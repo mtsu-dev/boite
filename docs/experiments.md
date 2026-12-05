@@ -7,10 +7,9 @@ Seven experiments exist today: the [new thread background](#new-thread-backgroun
 [Contacts](contacts.md), [Teams](mochis.md#teams),
 [automatic goals](goals.md#automatic-goals), session import,
 [background compaction](context.md) and the
-[live device stream](devices.md#live-device-stream). Contacts, Teams, automatic
-goals, session import, background compaction and the live device stream were
-on in every build for a few days from 2026-11-20 and came back here on
-2026-11-26: they had not been tried enough in real use.
+[live device stream](devices.md#live-device-stream). With session import on,
+Import a session, in the command palette and a project's menu, opens a Claude
+Code or Codex session started outside Boite as a thread.
 
 ## Where they exist
 
@@ -58,8 +57,8 @@ read.
 
 1. In Settings, Experiments, turn on New thread background.
 2. In Settings, Appearance, pick it under New thread background: Off,
-   Random or one of the four scenes. Random shows a different one each time
-   the screen opens.
+   Random or one of the four scenes. Random draws a scene each time the
+   screen opens, and may draw the same one again.
 
 The pick belongs to the device. A device that asks for reduced motion gets a
 still picture. On a device whose browser cannot draw it, the screen stays as
@@ -73,7 +72,7 @@ it was.
 | Whip | On, with a switch in Settings, Appearance ([first steps](first-steps.md#the-whip)) |
 | Council | On ([council](council.md)) |
 | Keep the prompt cache warm | Off by default, in Settings, System ([usage](usage.md)) |
-| Discord rich presence | Off by default, in every build, in Settings, General ([Discord rich presence](discord.md)). A computer that had the experiment on keeps it on |
+| Discord rich presence | Off by default, in every build, in Settings, General ([Discord rich presence](discord.md)) |
 
 ## Going further
 

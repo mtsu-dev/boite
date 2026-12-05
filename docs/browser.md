@@ -11,7 +11,8 @@ or a phone, and you can click, type and sign in there yourself.
 - Open pages, read them, click, type, fill forms and pick options in lists.
   It reads a page as a list of numbered elements. An element keeps its
   number while it stays on the page, and reading the same page again shows
-  the agent only what changed, so a long page costs it less each time. Each
+  the agent mostly what changed, so a long page costs it less each time. A
+  page that changed a lot comes back whole. Each
   click or keystroke shows it the page that results, so it needs no extra
   step to look.
 - Close a cookie banner or a dialog that covers a button before clicking the
@@ -24,8 +25,9 @@ or a phone, and you can click, type and sign in there yourself.
   sign-in.
 - Record a tab as a silent video. A recording still running when the turn
   ends is thrown away.
-- List the calls a page makes to its servers. Passwords, tokens, cookies and
-  keys in them are hidden before the agent sees them.
+- List the calls a page makes to its servers, from the agent's first look at
+  the list on. Passwords, tokens, cookies and keys in them are hidden before
+  the agent sees them.
 - Keep a script that worked on a site under a name, so the next agent with
   the same task runs it in one step. These scripts belong to the machine.
 - Download files. They go to a quarantine folder, never into your project,
@@ -131,7 +133,8 @@ Sign-ins follow the profile from one engine to the other. Only you choose the
 engine, in Settings: an agent can neither change it nor get around it.
 
 The macOS and Linux apps, and a machine without the desktop app, do not host
-tabs: the agent always uses Chrome there.
+tabs: the agent uses the browser described in
+[Which browser it uses](#which-browser-it-uses) there.
 
 ## Limits
 
@@ -144,12 +147,14 @@ tabs: the agent always uses Chrome there.
 - On Windows, a program on the same PC that finds the agent browser's port can
   drive it. Do not copy sign-ins into it on a PC other people have an account
   on.
-- A download weighs at most 1 GiB. One the agent does not save is deleted an
-  hour after it ends.
-- The live view is a series of pictures, about twenty per second while the
-  page moves on a good connection, not a video stream, and it has no sound.
-- The agent's browser draws without the graphics card. A heavy 3D page runs
-  slowly there.
+- A download weighs at most 1 GiB, and a machine holds at most 2 GiB of
+  downloads. A conversation lists its last 20. One the agent does not save is
+  deleted an hour after it ends.
+- Except for App window tabs watched in the desktop app that hosts them, the
+  live view is a series of pictures, about twenty per second while the page
+  moves on a good connection, not a video stream, and it has no sound.
+- On a machine without a usable graphics card, such as a Linux server or a
+  macOS virtual machine, pages get no 3D graphics.
 
 ## Going further
 

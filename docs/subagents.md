@@ -2,15 +2,15 @@
 
 A subagent is a child conversation that your agent starts to take one part of
 a task. It works on its own and its answer comes back to the conversation that
-started it. Delegation is on in every conversation, with nothing to set up.
+started it. Delegation is on by default, with nothing to set up.
 
 ## Hand out work
 
 1. Ask the agent to split the work, for example "have a second agent review
    the parser changes while you write the tests".
 2. The agent starts each child itself. For each one it picks a model and a
-   reasoning level, from any agent you have installed: a Claude conversation
-   can start a Codex reviewer.
+   reasoning level, from any installed agent with a signed-in account: a Claude
+   conversation can start a Codex reviewer.
 3. Your chat shows one "Started N subagents" row per launch, with the
    completed, failed and stopped counts and the elapsed time. Click it to see
    each child's model, task, status and result in the right panel.
@@ -115,7 +115,8 @@ worktree.
 - Agents launched from a shell appear under "Started from a command". On Linux
   and macOS, one launched inside another shell can be missing.
 - A paired phone can follow the children and stop them.
-- A mochi has its own Allow subagents switch, in its settings.
+- A mochi has its own Allow subagents switch, in its settings. Its children
+  use only the accounts its [Account access](mochis.md) allows.
 - A child can run on another machine of your group only while that machine's
   Threads from the other machines switch is on.
 

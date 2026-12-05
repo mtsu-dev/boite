@@ -30,6 +30,7 @@ to download it, how to install it on each system and which channel to follow.
 - Linux: x64 or ARM64, glibc 2.35 or newer and WebKitGTK 4.1. The packages are
   built on Ubuntu 22.04, so older distributions cannot start them.
 - AppImage only: FUSE 2 (the `libfuse2` package).
+- Android app: Android 7.0 or newer, on ARM64.
 
 ## Install on Windows
 
@@ -75,8 +76,8 @@ Release channel:
 
 | Channel | What you get |
 | --- | --- |
-| Release | Regular releases. Turned off until the first stable release is published. |
-| Nightly | Checked daily builds. They may contain unfinished changes. |
+| Release | Regular releases. You can select it before a stable build exists; it then finds nothing to install. |
+| Nightly | Checked daily builds. They may contain unfinished changes. Boite asks you to confirm before it switches. |
 
 Both channels share one installation, your conversations and your settings.
 A nightly build calls itself boite (de nuit) in the window title and the tray
@@ -93,8 +94,8 @@ server that already runs Boite; the agents run there, not on the phone.
 3. Open Boite and pair it with your computer ([phone](phone.md)).
 
 The app offers each newer build itself. The older Android app, which opened
-Boite in Chrome, is no longer built and does not update to this one: install
-it beside the old one, pair the phone again, then uninstall the old app.
+Boite in Chrome, does not update to this one: install the new app beside it,
+pair the phone again, then uninstall the old app.
 
 ## After installing
 

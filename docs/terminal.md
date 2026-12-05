@@ -6,6 +6,8 @@ agent works, or to finish a sign-in that asks questions in a terminal.
 
 ## Open and close the terminal
 
+The shortcuts on this page use Ctrl. On macOS, press Cmd instead.
+
 1. Press `Ctrl+J`, or the terminal button in the conversation header. Press it
    again to hide the drawer and go back to the message box.
 2. Drag the drawer's top edge to set its height. Each device keeps its own.
@@ -14,13 +16,12 @@ agent works, or to finish a sign-in that asks questions in a terminal.
 
 In a mochi or team chat, `Ctrl+J` keeps you in that conversation.
 
-The shell keeps running when you switch conversations, reload the app or open
-a second window: the screen comes back with its recent output. On macOS and
-Linux it also keeps running through an update or a restart of Boite, with what
-it printed meanwhile; Quit ends it. To turn that off, set `BOITE_KEEPER=0` in
+The shell keeps running when you switch conversations, reload the app, open a
+second window or quit the app: the screen comes back with its recent output.
+On macOS and Linux it also keeps running through an update or a restart of
+Boite, with what it printed meanwhile. To turn that off, set `BOITE_KEEPER=0` in
 the environment Boite starts with. Archiving the conversation closes its
-shells. Stopping a turn ends what the agent started,
-never your shell.
+shells. Stopping a turn ends what the agent started, never your shell.
 
 ## Tabs and splits
 
@@ -71,7 +72,8 @@ the shell:
 | `Ctrl+Shift+D` | Split down |
 | `Ctrl+W` | Close the shell |
 
-Because `Ctrl+D` splits, type `exit` to end a shell. Other Ctrl-letter keys
+Because `Ctrl+D` splits on Windows and Linux, type `exit` there to end a
+shell. Other Ctrl-letter keys
 such as `Ctrl+K`, `Ctrl+S` and `Ctrl+F` reach the shell, and the up arrow and
 `Ctrl+R` stay the shell's own history. On Windows and Linux, `Ctrl+C` copies
 a selection or interrupts when nothing is selected, and `Ctrl+V` pastes.
@@ -79,11 +81,12 @@ Settings, Keyboard, Terminal changes these keys.
 
 ## Settings
 
-In Settings, Appearance, for this device:
+For this device:
 
-- Terminal cursor: Bar (the default), Block or Underline.
-- Draw terminals on the GPU: on by default. Turn it off if a terminal draws
-  badly; it applies to terminals opened next.
+- Settings, System, Terminal and scrollbars, Terminal cursor: Bar (the
+  default), Block or Underline.
+- Settings, General, App, Draw terminals on the GPU: on by default. Turn it
+  off if a terminal draws badly; it applies to terminals opened next.
 
 ## Sign in from a terminal
 
@@ -104,8 +107,8 @@ opens that sign-in in the same kind of shell.
   htop. Their screen and colors work.
 - On Linux and macOS, a program that leaves its process group can keep
   running after its shell closes.
-- After five minutes hidden, a screen is rebuilt from the last 256 KiB of
-  output when it shows again, so older scrollback is gone.
+- After five minutes hidden, a screen is rebuilt from about the last
+  260,000 characters of output when it shows again, so older scrollback is gone.
 - zsh, fish, cmd, sh and the macOS login bash run without the prompt dots.
 
 ## Going further

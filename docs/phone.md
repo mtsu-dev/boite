@@ -9,8 +9,8 @@ once and it reaches every machine of your [group](machines.md).
 | App | How to get it |
 | --- | --- |
 | Web app on iPhone | Open a machine's HTTPS address in Safari, then Share, Add to Home Screen. There is no iOS package. |
-| Web app on Android | Open a machine's HTTPS address in the browser, then install Boite from the phone's Settings, Notifications screen, or the browser's install menu. |
-| Android app, preview | Download `boite-mobile_<version>_android.apk` from a nightly release on the phone, allow the browser to install unknown apps, open Boite. It needs no Chrome. |
+| Web app on Android | Open a machine's HTTPS address in the browser, then install Boite from the phone's Settings, General, Notifications screen, or the browser's install menu. |
+| Android app, preview | Download `boite-mobile_<version>_android.apk` from a nightly release on the phone, allow the browser to install unknown apps, open Boite. It needs an ARM64 phone on Android 7 or later, and no Chrome. |
 
 The Android app carries its own screens, so each release brings a new APK. It
 looks for one by itself: when Manage machines shows Update available, tap
@@ -18,14 +18,13 @@ Update. The browser downloads the new APK; open it and confirm the install,
 as for the first one. A nightly build carries the night icon, on the home
 screen and in the app.
 
-The older Android app, which opened Boite in Chrome, is no longer built. If
-it is on your phone, install the one above, add the phone again from it, then
-uninstall the old one.
+If your phone has the older Android app that opens Boite in Chrome, install
+the one above, add the phone again from it, then uninstall the old one.
 
 ## Make your computer reachable
 
 The phone talks to the machine directly. On the computer, open Settings,
-Advanced, Phone app and pick one way. Install, notifications and opening
+System, Phone app and pick one way. Install, notifications and opening
 offline need HTTPS.
 
 | Way | Setting | What you get |
@@ -66,7 +65,8 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 ## Use it
 
-- The bottom bar holds Threads, Activity and Mochis. The + for a new conversation sits in the thread list's header.
+- The bottom bar holds Threads, Activity, Contacts when it is on, and Mochis.
+  The + for a new conversation sits in the thread list's header.
 - Mark all as read, above Activity's list, clears failures, stops and
   finished work. Clearing a stop leaves unread replies in its conversation.
   Questions and permissions stay until you answer them.
@@ -82,21 +82,18 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 - Settings, General, In the conversation, Keep the screen on keeps the phone's
   screen lit while the conversation you look at, or one of its agents, works.
   It is off by default and set on each phone. The screen may turn off again
-  when the work ends, when its turn stops on your answer (a permission or a
-  plan), when something covers the conversation (the thread list, Settings,
-  the panel, search, a dialog such as Export, Linked threads, Move to project
-  or What the agent sees, a page, picture or video of the chat opened full screen), when Boite goes to the
-  background or loses its machine; it comes back on when you return to work
-  still running. After a lost connection it waits until Boite has read the
-  conversation and the thread list again. The Android app holds it itself; the web app needs
-  HTTPS and a browser with the Screen Wake Lock API (Safari 18.4 for a Home
-  Screen app). If the phone refuses, often under battery saver, the switch says
+  when the work ends, when the turn waits on your answer, when something
+  covers the conversation, or when Boite goes to the background or loses its
+  machine; it comes back on when you return to work still running. The web
+  app needs HTTPS and a browser that can keep the screen on (Safari 18.4 for a
+  Home Screen app). If the phone refuses, often under battery saver, the switch says
   so and Boite asks again at the next start of work.
 
 Open the three-dot menu to move a conversation when it offers Move. Its plan
 appears in the chat. On a phone connected as the owner, Settings includes
-Accounts, Providers, Brain, Worktrees, Voice, Memory and processes, the task
-manager and Diagnostics. A paired phone gets the task manager too. The owner can open the terminal, with each shell in its own tab.
+Providers, Plugins, MCP Servers, Instructions and skills, Browser, Voice,
+Memory and processes, Task manager and Diagnostics, with Worktrees under
+General. A paired phone gets the task manager too. The owner can open the terminal, with each shell in its own tab.
 Keyboard shortcut settings, server settings and conversation forks are on desktop.
 
 ## What a phone may do
@@ -106,8 +103,8 @@ A paired phone is limited to this:
 | It can | It cannot |
 | --- | --- |
 | Read, start and answer conversations and the agents' cards | Change settings or sign agents in |
-| Add a project on a machine of the group | Use the home folder, a folder that contains it, a disk root, Boite's data folder, a login folder such as `~/.codex` or folders like `.git` and `.ssh` as one |
-| Read the plan in a conversation, the task manager in Settings and the Changes and Files panels | Edit files or open the terminal |
+| Add, rename or archive a project on a machine of the group. Renaming or archiving moves no file | Use the home folder, a folder that contains it, a disk root, Boite's data folder, a login folder such as `~/.codex` or folders like `.git` and `.ssh` as one |
+| Read the plan in a conversation, the task manager in Settings and the Changes and Files panels. Use an emulator in the Device panel, watch a window in the Window panel and answer its capture request | Edit files, type in a watched window or open the terminal |
 | Click and type in the agent's browser, on sites signed in on that machine | Run scripts in it |
 | See the devices in Machines | Add or remove machines and devices |
 
@@ -119,7 +116,8 @@ cloud storage and work folders such as `~/.worktrees` remain readable.
 ## Notifications
 
 1. In an app installed from an HTTPS address (on iPhone, the Home Screen app
-   on iOS 16.4 or later), open Settings, Notifications, Enable notifications.
+   on iOS 16.4 or later), open Settings, General, Notifications, Enable
+   notifications. In the Android app, skip to step 3.
 2. Tap Send test notification to check the push service accepts it.
 3. Turn off the kinds you do not want: Approvals, Questions, Finished, Errors
    and Limits. The choice belongs to this device.
@@ -132,8 +130,9 @@ most 45 seconds after you stop. Questions and approvals arrive at once.
 ## When the connection drops
 
 An installed HTTPS app opens even with the machine off and shows Connecting
-until it is back, or opens on another machine of the group that answers. The
-phone stores no history. A prompt typed in a conversation already open waits
+until it is back, or opens on another machine of the group that answers.
+Where it can, the phone keeps a saved copy of the lists and recent
+conversations, as [machines](machines.md#when-a-machine-is-off) describes. A prompt typed in a conversation already open waits
 on the phone and leaves when the machine is back, even if you closed the app.
 Another network, a VPN or a blocked port all end on the Waiting for your
 computer screen.
@@ -151,5 +150,6 @@ computer screen.
 - [Machines](machines.md): groups, several computers and switching.
 - [Server](server.md): a machine without the desktop app, or on Android.
 - [Mochis](mochis.md): the Mochis tab.
-- [Contacts](contacts.md): other owners' Boites, in the contacts section under the projects.
+- [Contacts](contacts.md): other owners' Boites, in the Contacts tab or the
+  contacts section under the projects.
 - Technical reference: [phone](internals/phone.md), [Android app](internals/android-native.md).

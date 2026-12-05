@@ -26,7 +26,7 @@ export const fr: Translation = {
     betweenRounds: 'Le tour {round} est terminé. Le fil qui a lancé le council décide de la suite.',
     closed: 'Le council est clos. Ses avis sont repartis dans le fil.',
     closeRound: 'Clore ce tour',
-    closeRoundHint: 'Clore ce tour maintenant : les membres qui n’ont pas répondu n’y auront pas de note',
+    closeRoundHint: 'Clore ce tour maintenant : une réponse en cours d’écriture est perdue, et un membre sans réponse terminée n’a pas de note',
     stop: 'Arrêter le council',
     placeholder: 'Écrire au salon · @ pour viser une IA',
     send: 'Envoyer',

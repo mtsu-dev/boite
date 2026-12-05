@@ -41,7 +41,7 @@ existing settings; each one can be changed later on its own.
 | Buttons | Essentials: no terminal, no process trace | Every button |
 | Permission mode | Ask, set once | Left as it is |
 
-Settings, Appearance, Workspace holds where the app opens and the panel's
+Settings, General, Workspace holds where the app opens and the panel's
 first surface. Settings, Appearance, Buttons picks a set at the top,
 Essentials or Every button, and shows or hides each optional button under it;
 a mix that matches neither set reads My picks. On a computer, right-click a
@@ -85,11 +85,13 @@ computer is picked up on its own.
    says the download size first. Otherwise, press Open the installer page,
    run the installer and press Check again.
 4. Sign in on the page your browser opens. If Boite shows a code, enter it on
-   that page. If the page gives you a code, paste it in Boite.
+   that page. If the page gives you a code, paste it in Boite. Some agents
+   open a terminal in Boite instead: answer its questions there, and for pi
+   type `/login` and choose your sign-in method.
 5. Press Use followed by the agent's name. The text you were typing stays.
 
-On a phone the chip reads No AI connected: connect the agent from the
-computer that runs Boite. [Supported agents](supported-agents.md) lists every
+A device not connected as the owner shows No AI connected instead: connect
+the agent from the computer that runs Boite. [Supported agents](supported-agents.md) lists every
 agent and [accounts](accounts.md) covers several accounts.
 
 ## Open a project
@@ -104,8 +106,9 @@ A project is the folder an agent works in.
 
 ## Send your first message
 
-1. Start a new conversation. It opens in your last project or in Drafts,
-   depending on your preset.
+1. Start a new conversation. It opens in the project on screen. With no
+   project open, it opens in your last project or in Drafts, depending on
+   your preset.
 2. Pick the agent and model under the message box.
 3. Type what you want and press Send.
 

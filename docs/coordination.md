@@ -19,16 +19,15 @@ General, What agents may do alone, under Other conversations an agent reaches:
 | This machine | The conversations of every project on this machine |
 | All my machines | The conversations of every project, here and on the machines you trust |
 
-- An install that already held conversations before this setting existed
-  starts on All my machines, as it worked before. Boite writes that choice
-  once and never changes it again by itself.
+- An install that already had conversations before this setting existed
+  starts on All my machines, and Boite never changes that choice by itself.
 - The setting belongs to one machine and only its owner changes it. An agent
   that needs more asks with a card you approve or refuse.
 - It never cuts a conversation from the subagents it started, a workflow from
   its steps, a team from its members, a mochi from the projects you entrusted to
   it, or a project shared with a contact from that contact.
-- A conversation's own Communication between conversations still narrows it
-  further, never widens it.
+- A conversation's own Linked threads settings narrow it further, never widen
+  it.
 - It bounds what the agents of this machine reach. A message another machine
   sends here still arrives.
 
@@ -52,7 +51,7 @@ to write one to three short lines, and to keep to messages tied to work.
 1. In the chat, a burst of messages shows one row per discussion: Sent to,
    Received from or Exchange with, the other conversation's title, a tag for
    how it relates to this one, its project and machine, and the last words.
-2. Click a row to open the Discussions tab in the right panel, on that
+2. Click a row to open the Messages tab in the right panel, on that
    discussion.
 3. The tab lists every discussion of the conversation, most recent first.
    Letters this conversation received sit on the right in the accent color;
@@ -67,8 +66,7 @@ swap, with a back arrow.
 
 ## Turn it off or limit it
 
-Open the conversation's title menu and choose Communication between
-conversations.
+Open the side panel's menu and choose Linked threads.
 
 | Control | What it does |
 | --- | --- |
@@ -80,7 +78,8 @@ conversations.
 - Stop on a conversation also pauses its coordination until you write to it.
 - A pause Boite set by itself, after a restart or a failed turn, ends with
   your next message.
-- Archived conversations are never reachable.
+- An archived conversation is left out of the list and receives no message.
+  An agent allowed to reach it can still read it.
 - Only the owner changes these settings. A paired device can look at them.
 - A mochi's thread starts with coordination on like any other. Its letters to
   the threads of its projects still go when those threads are Off, paused or
@@ -119,7 +118,9 @@ connections stay open.
 ## Limits
 
 - A message holds up to 4,000 characters. Messages arrive in batches of up to
-  four and expire after 15 minutes of waiting.
+  four and expire after 15 minutes of waiting. A mochi's messages to the
+  threads of its projects wait six hours, and some messages to a contact wait
+  seven days.
 - There is no hourly cap on messages, wake turns or new conversations.
 - Coordination is advice, not a lock: Boite does not stop a command an agent
   runs, and has no loop detector. Pause or Off stops automatic delivery.
