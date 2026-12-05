@@ -79,9 +79,9 @@ test('a worktree holding changes asks first, then goes with force', async () => 
   expect(rows()).not.toContain('C:\\w\\dirty');
 });
 
-test('an unmerged worktree whose changes are on the default branch says so, and the sweep still leaves it', async () => {
+test('a row whose committed changes match the default branch is flagged, out of the sweep, and still asks before Remove when dirty', async () => {
   const call = vi.fn(async (method: string) => method === 'worktrees.list'
-    ? [entry('landed', { unmerged: true, applied: true }), entry('pending', { unmerged: true })]
+    ? [entry('landed', { unmerged: true, applied: true, dirty: true }), entry('pending', { unmerged: true })]
     : { ok: true, branchDeleted: true });
   const store = {
     owner: true, connection: 'ready', error: null, settingsSection: { id: 'worktrees', request: 1 },
@@ -91,7 +91,15 @@ test('an unmerged worktree whose changes are on the default branch says so, and 
   flushSync();
   await settle();
   const flagsOf = (name: string) => [...document.querySelectorAll(`[data-path="C:\\\\w\\\\${name}"] .flag`)].map((flag) => flag.textContent);
-  expect(flagsOf('landed')).toEqual(['commits on no other branch', 'its changes are already on the default branch; nothing was removed']);
+  expect(flagsOf('landed')).toEqual(['uncommitted changes', 'commits on no other branch', 'its committed changes match the default branch; nothing was removed']);
   expect(flagsOf('pending')).toEqual(['commits on no other branch']);
   expect(document.querySelector('[data-testid=worktrees-sweep]')).toBeNull();
+
+  document.querySelector<HTMLButtonElement>('[data-path="C:\\\\w\\\\landed"] button')!.click();
+  await settle();
+  expect(confirm.current?.body).toContain('uncommitted changes');
+  expect(call).not.toHaveBeenCalledWith('worktrees.remove', expect.anything());
+  confirm.answer(false);
+  await settle();
+  expect(call).not.toHaveBeenCalledWith('worktrees.remove', expect.anything());
 });

@@ -216,6 +216,8 @@ export class WorktreeCleanup {
     const reserved = await Promise.all(this.#core.drafts.reservedPaths().map(realKey));
     const ours: { worktree: Listed; key: string }[] = [];
     for (const worktree of listed) {
+      // A path on shared storage can take long to resolve: the pass stops between them, as on main.
+      if (this.#stopped(deadline) || budget.removals === 0) break;
       if (worktree.main || stagedForRemoval(worktree.path)) continue;
       const key = await realKey(worktree.path);
       if (key !== own && roots.some((root) => key !== root && inside(root, key))) ours.push({ worktree, key });

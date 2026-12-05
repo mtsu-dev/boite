@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import * as fs from 'node:fs';
 import * as promisedFs from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -458,52 +458,6 @@ describe('settled worktree cleanup', () => {
     rmSync(saved, { recursive: true });
     expect(await client.call('worktrees.recoveries', {})).toEqual([]);
     expect(harness.core.journal.getSetting('checkout-recoveries') ?? []).toEqual([]);
-  });
-
-  test('a recovery releases only the locks its interrupted removal took', async () => {
-    const project = await repoProject();
-    const thread = await worktreeThread(project, 'Stopped while locked');
-    const path = thread.cwd;
-    const staged = join(dirname(path), '.boite-removing-locked', 'checkout');
-    const admin = await realKey(git(path, 'rev-parse', '--absolute-git-dir'));
-    const commit = git(path, 'rev-parse', 'HEAD');
-    mkdirSync(dirname(staged));
-    git(project.path, 'worktree', 'move', path, staged);
-    // Its HEAD lock is a hard link to its mark; the index lock is another git's, with the same bytes.
-    writeFileSync(join(admin, 'boite-removal-own.mark'), 'boite checkout removal\n');
-    linkSync(join(admin, 'boite-removal-own.mark'), join(admin, 'HEAD.lock'));
-    writeFileSync(join(admin, 'index.lock'), 'boite checkout removal\n');
-    const key = `checkout-removal:${await realKey(path)}`;
-    harness.core.journal.setSetting(key, { path, staged, admin, commit, mark: 'boite-removal-own.mark' });
-
-    await restoreInterruptedCheckout(harness.core, harness.core.projects.require(project.id), path, thread.branch!, async (args, index) => gitResult(project.path, args, index));
-    expect(readFileSync(join(admin, 'index.lock'), 'utf8')).toBe('boite checkout removal\n');
-    expect(git(path, 'rev-parse', 'HEAD')).toBe(commit);
-    expect(existsSync(join(admin, 'HEAD.lock'))).toBe(false);
-    expect(existsSync(join(admin, 'boite-removal-own.mark'))).toBe(false);
-    expect(harness.core.journal.getSetting(key)).toBeUndefined();
-  });
-
-  test('a recovery releases no lock when the checkout git lists at the staged path names another admin folder', async () => {
-    const project = await repoProject();
-    const thread = await worktreeThread(project, 'Staged under its own admin');
-    const other = await worktreeThread(project, 'Recorded admin');
-    const path = thread.cwd;
-    const staged = join(dirname(path), '.boite-removing-other', 'checkout');
-    // Same path and branch as recorded, but the recorded admin folder is another registration's.
-    const admin = await realKey(git(other.cwd, 'rev-parse', '--absolute-git-dir'));
-    const commit = git(path, 'rev-parse', 'HEAD');
-    mkdirSync(dirname(staged));
-    git(project.path, 'worktree', 'move', path, staged);
-    writeFileSync(join(admin, 'boite-removal-own.mark'), 'boite checkout removal\n');
-    linkSync(join(admin, 'boite-removal-own.mark'), join(admin, 'HEAD.lock'));
-    const key = `checkout-removal:${await realKey(path)}`;
-    harness.core.journal.setSetting(key, { path, staged, admin, commit, mark: 'boite-removal-own.mark' });
-
-    const recovery = restoreInterruptedCheckout(harness.core, harness.core.projects.require(project.id), path, thread.branch!, async (args, index) => gitResult(project.path, args, index));
-    expect(String((await rejection(recovery)).reason)).toContain('cannot prove the checkout staged');
-    expect(existsSync(join(admin, 'HEAD.lock'))).toBe(true);
-    expect(existsSync(join(admin, 'boite-removal-own.mark'))).toBe(true);
   });
 
   test('inventories a completed interrupted removal after restart without compacting the saved files', async () => {
@@ -973,33 +927,6 @@ describe('why a settled worktree stays', () => {
     expect(git(thread.cwd, 'rev-parse', 'HEAD')).toBe(late!);
   });
 
-  test('no git can move the head or stage anything between the last check and the removal', async () => {
-    const project = await repoProject();
-    const thread = await worktreeThread(project, 'Head moved at removal');
-    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
-    const late = git(thread.cwd, 'commit-tree', '-p', 'HEAD', '-m', 'late', 'HEAD^{tree}');
-    await client.call('threads.archive', { threadId: thread.id });
-    let moved: ReturnType<typeof gitResult> | null = null;
-    let staged: ReturnType<typeof gitResult> | null = null;
-    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
-    const removing = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
-      if (moved === null && command === 'git' && args[0] === 'worktree' && args[1] === 'remove') {
-        moved = gitResult(project.path, ['--git-dir', admin, 'update-ref', '--no-deref', 'HEAD', late]);
-        // Index-only work would go with the registration's private index.
-        staged = gitResult(project.path, ['--git-dir', admin, 'read-tree', '--empty']);
-      }
-      return spawn(id, command, args, options);
-    });
-    restoreSpawn = () => removing.mockRestore();
-
-    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, reason: 'clean' })]);
-    expect(moved).not.toBeNull();
-    expect(moved!.code).not.toBe(0);
-    expect(moved!.stderr).toContain('HEAD.lock');
-    expect(staged!.code).not.toBe(0);
-    expect(staged!.stderr).toContain('index.lock');
-  });
-
   test('a detached worktree stays even when another branch holds its commit', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Detached with a witness');
@@ -1090,89 +1017,6 @@ describe('why a settled worktree stays', () => {
     expect(branches(project)).toContain(thread.branch!);
   });
 
-  test('a graft that makes the default branch seem to contain a head proves nothing', async () => {
-    const project = await repoProject();
-    const thread = await worktreeThread(project, 'Grafted under main');
-    const sha = commitWork(thread.cwd);
-    git(project.path, 'commit', '-q', '--allow-empty', '-m', 'main moves on');
-    // main's tip names the unpublished commit as its parent, and git stops saying grafts are deprecated.
-    git(project.path, 'config', 'advice.graftFileDeprecated', 'false');
-    writeFileSync(join(project.path, '.git', 'info', 'grafts'), `${git(project.path, 'rev-parse', 'HEAD')} ${sha}\n`);
-    expect(git(project.path, 'branch', '--contains', sha)).toContain('main');
-    await client.call('threads.archive', { threadId: thread.id });
-
-    expect(await cleanup.run()).toEqual([]);
-    expect(existsSync(thread.cwd)).toBe(true);
-    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
-  });
-
-  test('a graft written while the worktree goes keeps its branch', async () => {
-    const project = await repoProject();
-    const thread = await worktreeThread(project, 'Grafted at deletion');
-    const sha = commitWork(thread.cwd);
-    git(project.path, 'branch', 'witness', sha);
-    git(project.path, 'commit', '-q', '--allow-empty', '-m', 'main moves on');
-    const tip = git(project.path, 'rev-parse', 'HEAD');
-    git(project.path, 'config', 'advice.graftFileDeprecated', 'false');
-    await client.call('threads.archive', { threadId: thread.id });
-    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
-    const grafting = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
-      // The real witness goes and a graft takes its place before the branch is deleted.
-      if (command === 'git' && args[0] === 'worktree' && args[1] === 'remove') {
-        git(project.path, 'branch', '-D', 'witness');
-        writeFileSync(join(project.path, '.git', 'info', 'grafts'), `${tip} ${sha}\n`);
-      }
-      return spawn(id, command, args, options);
-    });
-    restoreSpawn = () => grafting.mockRestore();
-
-    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchDeleted: false })]);
-    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
-  });
-
-  test.skipIf(process.platform === 'win32')('a graft file whose name ends in a space proves nothing either', async () => {
-    const project = await repoProject();
-    const thread = await worktreeThread(project, 'Grafted through the environment');
-    const sha = commitWork(thread.cwd);
-    git(project.path, 'commit', '-q', '--allow-empty', '-m', 'main moves on');
-    git(project.path, 'config', 'advice.graftFileDeprecated', 'false');
-    // Git reads this exact name, trailing space included; the one without the space does not exist.
-    const grafts = join(harness.dataDir, 'grafts ');
-    writeFileSync(grafts, `${git(project.path, 'rev-parse', 'HEAD')} ${sha}\n`);
-    const grafted = Bun.spawnSync({ cmd: ['git', 'branch', '--contains', sha], cwd: project.path, env: { ...FIXTURE_GIT_ENV, GIT_GRAFT_FILE: grafts } });
-    expect(grafted.stdout.toString()).toContain('main');
-    await client.call('threads.archive', { threadId: thread.id });
-    const before = process.env.GIT_GRAFT_FILE;
-    process.env.GIT_GRAFT_FILE = grafts;
-    try {
-      expect(await cleanup.run()).toEqual([]);
-    } finally {
-      if (before === undefined) delete process.env.GIT_GRAFT_FILE;
-      else process.env.GIT_GRAFT_FILE = before;
-    }
-    expect(existsSync(thread.cwd)).toBe(true);
-    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
-  });
-
-  test('a lock another git took first is never released by the removal', async () => {
-    const project = await repoProject();
-    const thread = await worktreeThread(project, 'Index locked elsewhere');
-    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
-    // Same bytes as the removal's former marker: only the file itself tells whose lock it is.
-    writeFileSync(join(admin, 'index.lock'), 'boite checkout removal\n');
-    await client.call('threads.archive', { threadId: thread.id });
-    const logs = cleanupLogs();
-
-    expect(await cleanup.run()).toEqual([]);
-    expect(readFileSync(join(admin, 'index.lock'), 'utf8')).toBe('boite checkout removal\n');
-    expect(existsSync(join(admin, 'HEAD.lock'))).toBe(false);
-    expect(readdirSync(admin).filter((name) => name.startsWith('boite-removal'))).toEqual([]);
-    expect(existsSync(thread.cwd)).toBe(true);
-    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
-      expect.objectContaining({ message: expect.stringContaining('another git holds its index') }),
-    ]);
-  });
-
   test('a local main with the same change proves nothing when the project follows another default branch', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Only in an experimental main');
@@ -1191,44 +1035,6 @@ describe('why a settled worktree stays', () => {
     expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
     expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
       expect.objectContaining({ message: expect.stringContaining('not in origin/trunk, and') }),
-    ]);
-  });
-
-  test.skipIf(process.platform === 'win32')('a link at the marker\'s former fixed name, boite-removal.mark, is never written through', async () => {
-    const project = await repoProject();
-    const thread = await worktreeThread(project, 'Marker name taken');
-    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
-    const victim = join(harness.dataDir, 'victim.txt');
-    writeFileSync(victim, 'mine\n');
-    symlinkSync(victim, join(admin, 'boite-removal.mark'));
-    await client.call('threads.archive', { threadId: thread.id });
-
-    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, reason: 'clean' })]);
-    expect(readFileSync(victim, 'utf8')).toBe('mine\n');
-  });
-
-  test('a filesystem that gives the lock marker no inode keeps the worktree, and no lock is taken', async () => {
-    const project = await repoProject();
-    const thread = await worktreeThread(project, 'No inode to compare');
-    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
-    await client.call('threads.archive', { threadId: thread.id });
-    const logs = cleanupLogs();
-    const realSync = fs.lstatSync;
-    const sync = spyOn(fs, 'lstatSync').mockImplementation(((path: fs.PathLike, options?: object) => {
-      const found = realSync(path, options as never);
-      if (found === undefined || !String(path).endsWith('.mark')) return found;
-      return new Proxy(found, { get: (target, name) => {
-        if (name === 'ino') return typeof target.ino === 'bigint' ? 0n : 0;
-        const value = Reflect.get(target, name);
-        return typeof value === 'function' ? value.bind(target) : value;
-      } });
-    }) as typeof fs.lstatSync);
-    try { expect(await cleanup.run()).toEqual([]); }
-    finally { sync.mockRestore(); }
-    expect(existsSync(thread.cwd)).toBe(true);
-    expect(readdirSync(admin).filter((name) => name.endsWith('.lock') || name.startsWith('boite-removal'))).toEqual([]);
-    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
-      expect.objectContaining({ message: expect.stringContaining('gives the lock marker no inode to compare') }),
     ]);
   });
 
@@ -1320,6 +1126,55 @@ describe('why a settled worktree stays', () => {
       expect.objectContaining({ message: expect.stringContaining('assume-unchanged') }),
     ]);
     expect(readFileSync(join(thread.cwd, 'README.md'), 'utf8')).toBe('edited, hidden from git status\n');
+  });
+
+  test('a HEAD that a replacement gives staged changes in ordinary git is kept, by the cleanup and by Remove', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Replaced head');
+    const head = git(thread.cwd, 'rev-parse', 'HEAD');
+    // The replacement commit has one more file: ordinary git sees its deletion staged.
+    writeFileSync(join(harness.dataDir, 'extra.txt'), 'extra\n');
+    const blob = git(project.path, 'hash-object', '-w', join(harness.dataDir, 'extra.txt'));
+    const listing = git(project.path, 'ls-tree', 'HEAD');
+    const bigger = Bun.spawnSync({ cmd: ['git', 'mktree'], cwd: project.path, env: FIXTURE_GIT_ENV, stdin: Buffer.from(`${listing}\n100644 blob ${blob}\textra.txt\n`) }).stdout.toString().trim();
+    git(project.path, 'replace', head, git(project.path, 'commit-tree', '-m', 'replacement', bigger));
+    expect(git(thread.cwd, 'status', '--porcelain')).toBe('D  extra.txt');
+    await client.call('threads.archive', { threadId: thread.id });
+    const logs = cleanupLogs();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(existsSync(join(thread.cwd, 'README.md'))).toBe(true);
+    expect(registration(project, thread.branch!)).toBeDefined();
+    expect(branches(project)).toContain(thread.branch!);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([expect.stringContaining('uncommitted')]);
+    expect((await rejection(client.call('worktrees.remove', { projectId: project.id, path: thread.cwd }))).reason).toMatchObject({
+      rpc: { message: expect.stringContaining('uncommitted changes') },
+    });
+    expect(registration(project, thread.branch!)).toBeDefined();
+  });
+
+  test('a graft that cuts the default branch off a head keeps it, by the cleanup and by Remove', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Grafted away');
+    const sha = commitWork(thread.cwd);
+    git(project.path, 'merge', '-q', '--ff-only', sha);
+    git(project.path, 'commit', '-q', '--allow-empty', '-m', 'after');
+    // main's tip loses its parent in ordinary git: main no longer holds the work.
+    git(project.path, 'config', 'advice.graftFileDeprecated', 'false');
+    writeFileSync(join(project.path, '.git', 'info', 'grafts'), `${git(project.path, 'rev-parse', 'HEAD')}\n`);
+    expect(git(project.path, 'branch', '--contains', sha, '--format=%(refname:short)')).toBe(thread.branch!);
+    await client.call('threads.archive', { threadId: thread.id });
+    const logs = cleanupLogs();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(existsSync(join(thread.cwd, 'work.txt'))).toBe(true);
+    expect(registration(project, thread.branch!)).toBeDefined();
+    expect(branches(project)).toContain(thread.branch!);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([expect.stringContaining('commits on no other branch')]);
+    expect((await rejection(client.call('worktrees.remove', { projectId: project.id, path: thread.cwd }))).reason).toMatchObject({
+      rpc: { message: expect.stringContaining('commits on no other branch') },
+    });
+    expect(branches(project)).toContain(thread.branch!);
   });
 
   test('logs why a worktree stays once, and again only when the reason changes', async () => {

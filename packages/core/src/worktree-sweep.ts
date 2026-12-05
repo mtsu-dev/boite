@@ -32,11 +32,12 @@ import { followedRemote, withRegistration, worktreeRoot } from './worktree.ts';
 const DESCRIBE_AT_ONCE = 4;
 
 /**
- * What every git the sweep starts runs with, over the core's own environment:
- * no replacement object and no graft file, whatever the repository holds, so
- * no ancestry read (`--contains`, `merge-base`, `branch -d`) sees a parent a
- * commit does not record. Git opens the graft file by this exact name only,
- * and nothing can exist under a regular file such as the running executable.
+ * What the `applied` reads (`appliedIn`) run with: no replacement object and
+ * no graft file, whatever the repository holds, so the comparison sees the
+ * commits and trees as recorded. Git opens the graft file by this exact name
+ * only, and nothing can exist under a regular file such as the running
+ * executable. Only that report uses it: every read and command that decides
+ * or performs a removal sees the repository as the person's git does.
  */
 const ANCESTRY_ENV = { GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: join(process.execPath, 'no-grafts') } as const;
 
@@ -237,9 +238,9 @@ export class WorktreeSweep {
    * whose changes a default branch already has (`appliedIn`) proves nothing
    * here: the cleanup keeps it. Only a worktree on a branch goes: a
    * detached head would lose its last reference if its witness went during
-   * the removal. The checkout must still be there, on that branch at that
-   * head once staged, under git's locks on its HEAD and index
-   * (`removeCleanCheckout`). `late` is asked again as the removal takes its
+   * the removal. The checkout must still be there, and once staged still be
+   * that folder on that branch at that head (`removeCleanCheckout`, which
+   * takes no git lock, as on main). `late` is asked again as the removal takes its
    * reservation. The branch then goes only if it still points at that head
    * and no other worktree has it. Any ignored file keeps the worktree.
    */
@@ -499,7 +500,7 @@ export class WorktreeSweep {
    * branch holds it, as when the work landed rebased, cherry-picked or
    * squashed: each path `head` changed from its merge base with that branch
    * has the same mode and object in that branch. Objects are compared by id,
-   * with replacements and grafts off (`ANCESTRY_ENV`): no merge, no merge
+   * with replacements and grafts off (`ANCESTRY_ENV`, these reads only): no merge, no merge
    * driver, nothing written. Null when no default branch is known or a
    * change is missing. `own`, the worktree's branch, is no witness. It
    * proves the files only, never the commits behind them: it is reported,
@@ -509,7 +510,7 @@ export class WorktreeSweep {
   async appliedIn(project: Project, head: string, own: string | null, heads?: Promise<DefaultHead[]>): Promise<DefaultHead | null> {
     const bases = heads === undefined ? await this.defaultHeads(project, own) : (await heads).filter((base) => own === null || base.ref !== `refs/heads/${own}`);
     for (const base of bases) {
-      const fork = await this.read(project, project.path, ['merge-base', base.oid, head]);
+      const fork = await this.readAncestry(project, ['merge-base', base.oid, head]);
       if (fork.code !== 0) continue;
       const [changed, differs] = await Promise.all([this.changedPaths(project, fork.stdout.trim(), head), this.changedPaths(project, base.oid, head)]);
       if (changed !== null && differs !== null && ![...changed].some((path) => differs.has(path))) return base;
@@ -523,7 +524,7 @@ export class WorktreeSweep {
    * difference, never hide one.
    */
   private async changedPaths(project: Project, from: string, to: string): Promise<Set<string> | null> {
-    const diff = await this.read(project, project.path, ['diff-tree', '-r', '-z', '--no-renames', '--ignore-submodules=none', from, to]);
+    const diff = await this.readAncestry(project, ['diff-tree', '-r', '-z', '--no-renames', '--ignore-submodules=none', from, to]);
     if (diff.code !== 0) return null;
     // `:<modes> <objects> <status>` and the path, each ending in NUL.
     const fields = diff.stdout.split('\0');
@@ -554,10 +555,15 @@ export class WorktreeSweep {
   /**
    * A read under the project's trace id, through the panels' reader: a
    * deadline, a shared slot, no index lock and no fsmonitor hook, so a status
-   * in a worktree an agent is committing in takes no lock. `ANCESTRY_ENV` too.
+   * in a worktree an agent is committing in takes no lock.
    */
   private read(project: Project, cwd: string, args: string[]): Promise<GitRun> {
-    return readGit(this.core, traceId(project.id) as ThreadId, cwd, args, undefined, 'the worktree list', ANCESTRY_ENV);
+    return readGit(this.core, traceId(project.id) as ThreadId, cwd, args, undefined, 'the worktree list');
+  }
+
+  /** `read` in the project's folder with `ANCESTRY_ENV`: for the `applied` report alone. */
+  private readAncestry(project: Project, args: string[]): Promise<GitRun> {
+    return readGit(this.core, traceId(project.id) as ThreadId, project.path, args, undefined, 'the worktree list', ANCESTRY_ENV);
   }
 
   /** A registration command of the project's repository, behind the gate `Worktrees.add` holds. */
@@ -565,12 +571,11 @@ export class WorktreeSweep {
     return withRegistration(project.path, work);
   }
 
-  /** A change under the project's trace id, with `ANCESTRY_ENV`. No deadline: deleting a large tree takes what it takes. */
+  /** A change under the project's trace id. No deadline: deleting a large tree takes what it takes. */
   private async git(project: Project, cwd: string, args: string[], indexFile?: string, input?: string): Promise<GitRun> {
     let spawned;
     try {
-      // A piped git gets this environment alone: the core's own goes in first.
-      const options = { cwd, env: { ...process.env, ...ANCESTRY_ENV, ...(indexFile === undefined ? {} : { GIT_INDEX_FILE: indexFile }) } };
+      const options = { cwd, env: indexFile === undefined ? undefined : { GIT_INDEX_FILE: indexFile } };
       if (input === undefined) spawned = this.core.procs.spawn(traceId(project.id), 'git', args, options);
       else {
         const piped = this.core.procs.spawnPiped(traceId(project.id), 'git', args, options);
