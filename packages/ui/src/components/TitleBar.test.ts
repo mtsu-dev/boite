@@ -1,7 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { mount, unmount } from 'svelte';
+import { flushSync, mount, unmount } from 'svelte';
 import TitleBar from './TitleBar.svelte';
 import { Store } from '../lib/store.svelte';
+import { FakeClient } from '../lib/fake-client';
+import { announcements } from '../lib/announcements.svelte';
+import { inbox } from '../lib/inbox.svelte';
 
 const native = vi.hoisted(() => ({
   resize: vi.fn(async (_direction: string) => {}),
@@ -70,4 +73,38 @@ test('Windows client edges and corners start native resizing without a shadow fr
   native.isFullscreen.mockResolvedValue(false);
   callbacks.forEach(callback => callback());
   await vi.waitFor(() => expect(document.querySelectorAll('[data-resize-direction]')).toHaveLength(8));
+});
+
+test('with no list column, the bar keeps Activity in reach, its news dot on it, and opens and closes it', async () => {
+  history.replaceState(null, '', '/?announcements=seed');
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  try {
+    await store.connect();
+    // Booted, as the app's boot leaves it (lib/store/connection.svelte.ts): the bar's place buttons show from then on.
+    store.booted = true;
+    store.page = 'chat';
+    component = mount(TitleBar, { target: document.body, props: { store, desktop: true, listless: true } });
+    // No project and no mochi yet: the Boite team's news is still one press away.
+    const button = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLButtonElement>('[data-testid=titlebar-activity]');
+      expect(found?.querySelector('[data-testid=activity-news-dot]')).toBeTruthy();
+      return found!;
+    });
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)!.textContent).toBe('News from Boite, 2 unread');
+    button.click();
+    flushSync();
+    expect(inbox.open).toBe(true);
+    expect(button.getAttribute('aria-current')).toBe('page');
+    button.click();
+    flushSync();
+    expect(inbox.open).toBe(false);
+  } finally {
+    inbox.open = false;
+    announcements.follow(null, false);
+    store.detach();
+    client.close();
+    history.replaceState(null, '', '/');
+  }
 });

@@ -94,10 +94,12 @@
   <div class="group">
     <div class="slot" class:selected={onActivity}>
       <button type="button" class="ghost icon foot-btn" class:on={onActivity} aria-current={onActivity ? 'page' : undefined}
-        aria-label={waiting ? `${strings.mobile.activity}, ${waitingLabel}` : strings.mobile.activity}
+        aria-label={waiting ? `${strings.mobile.activity}, ${waitingLabel}` : strings.mobile.activity} aria-describedby="nav-activity-news"
         data-testid="nav-activity" onclick={toggleActivity} onmousedown={holdMiddle} onauxclick={clearFinished}>
         <Inbox size={17} strokeWidth={1.75} />
         {#if waiting}<span class="count" data-testid="rail-activity-waiting">{tally(waiting)}</span>{/if}
+        <!-- Unread news from the Boite team: a dot, never part of the count, shown while nothing waits. -->
+        <Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="nav-activity-news" hidden={waiting > 0} place="foot" />{/snippet}</Deferred>
       </button>
       {@render railName(strings.mobile.activity, null, [waiting ? waitingLabel : null, strings.app.rail.middleClickFinished].filter(Boolean).join(' · '))}
     </div>

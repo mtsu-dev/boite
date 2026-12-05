@@ -52,6 +52,10 @@
  * policy.get lets a paired device draw the controls the admin policy locks,
  * as the desktop does. It holds no secret, only what the file says and where
  * it lies; no RPC changes it, only an administrator editing the file.
+ * announcements.list and announcements.markRead reach paired devices: the
+ * text is the Boite team's public file, and a phone must be able to clear its
+ * own unread dot. Marking read writes only the list of read ids; the fetch
+ * itself follows the core's admin policy whoever asks.
  */
 
 import { accessRefusal, mayHearEvent, PLUGIN_SELF_EVENTS, type RpcEventName, type RpcMethodName } from '@boite/contracts';

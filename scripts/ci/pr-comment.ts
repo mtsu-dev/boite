@@ -222,6 +222,13 @@ async function jobConclusion(run: WorkflowRun, attempt: number, name: string): P
 
 const isNoReport = (value: unknown): value is NoReport => value === 'skipped' || value === 'absent' || value === 'missing';
 
+/** The signed-in `gh` user. A failed `gh api` prints its error body on stdout, which names no user. */
+function login(): string {
+  const result = Bun.spawnSync(['gh', 'api', 'user', '--jq', '.login'], { stdout: 'pipe', stderr: 'pipe' });
+  if (result.exitCode !== 0) throw new Error(`gh api user: ${result.stderr.toString().trim()}`);
+  return result.stdout.toString().trim();
+}
+
 /** Main's transfer numbers at `sha`, from thread-transfer.yml's push run. */
 async function mainTransfer(sha: string): Promise<Transfer | null> {
   const dir = await mainArtifact(sha, WORKFLOW, ARTIFACT);
@@ -240,7 +247,7 @@ async function main(args: string[]): Promise<void> {
   const event = local === undefined ? (JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH!, 'utf8')) as { workflow_run: WorkflowRun; repository: { default_branch: string } }) : undefined;
   const run = event?.workflow_run ?? await api<WorkflowRun>(`actions/runs/${local}`);
   const defaultBranch = event?.repository.default_branch ?? (await api<{ default_branch: string }>('')).default_branch;
-  const author = local === undefined ? 'github-actions[bot]' : (JSON.parse(Bun.spawnSync(['gh', 'api', 'user']).stdout.toString()) as { login: string }).login;
+  const author = local === undefined ? 'github-actions[bot]' : login();
   if (run.event !== 'pull_request') return console.log(`run ${run.id} came from ${run.event}, not a pull request`);
   const pr = await findPull(run, defaultBranch, api);
   if (pr === undefined) return console.log(`run ${run.id}: no single open pull request into ${defaultBranch} has ${run.head_sha} as its head`);

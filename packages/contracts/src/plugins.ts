@@ -198,6 +198,7 @@ export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'diagnostics.report', reason: 'the app reports its own errors' },
   { name: 'windows.consent', reason: 'only the owner lets an agent see a window' },
   { name: 'contacts.', reason: 'a contact letter speaks as the owner to another person' },
+  { name: 'announcements.', reason: 'messages from the Boite team and their read marks are for the owner and their paired devices' },
   { name: 'shared', reason: 'a shared project is open to the people it is shared with, not to plugins' },
 ];
 

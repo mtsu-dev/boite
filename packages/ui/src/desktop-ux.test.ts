@@ -17,6 +17,8 @@ import { AgentsView, openAgent } from './lib/agents.svelte';
 import { saveAgent } from './lib/agent-menu';
 import { teamsOf } from './lib/teams.svelte';
 import { botEngine } from './lib/agents-view.svelte';
+import { inbox } from './lib/inbox.svelte';
+import { announcements } from './lib/announcements.svelte';
 import { projectThreadView } from './lib/project-threads.svelte';
 import { agentDirectory } from './lib/agent-directory.svelte';
 
@@ -48,7 +50,7 @@ afterEach(() => {
   undo.dismiss();
 });
 
-test('a desktop draws one list: For you and the mochis at its head, the threads under them, a foot with Activity, Limits and Settings; folded, Mochis and Settings stay in the title bar', async () => {
+test('a desktop draws one list: For you and the mochis at its head, the threads under them, a foot with Activity, Limits and Settings; folded, Activity, Mochis and Settings stay in the title bar', async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
   try {
@@ -76,11 +78,14 @@ test('a desktop draws one list: For you and the mochis at its head, the threads 
     store.showChat();
     await waitFor(() => store.page === 'chat');
 
-    // Collapsing the sidebar removes the foot and puts Mochis and Settings in the title bar; status-connection stays mounted.
+    // Collapsing the sidebar removes the foot and puts Activity, Mochis and Settings in the title bar; status-connection stays mounted.
     expect(document.querySelectorAll('[data-testid=status-connection]')).toHaveLength(1);
+    expect(document.querySelector('[data-testid=titlebar-activity]')).toBeNull();
     store.sidebarCollapsed = true;
     flushSync();
     expect(document.querySelector('[data-testid=sidebar-foot]')).toBeNull();
+    expect(document.querySelector('[data-testid=nav-activity]')).toBeNull();
+    expect(document.querySelector('[data-testid=titlebar] [data-testid=titlebar-activity]')).not.toBeNull();
     expect(document.querySelector('[data-testid=titlebar] [data-testid=nav-settings]')).not.toBeNull();
     expect(document.querySelector('[data-testid=titlebar] [data-testid=nav-agents]')).not.toBeNull();
     expect(document.querySelectorAll('[data-testid=nav-settings]')).toHaveLength(1);
@@ -89,6 +94,7 @@ test('a desktop draws one list: For you and the mochis at its head, the threads 
     store.sidebarCollapsed = false;
     flushSync();
     expect(document.querySelector('[data-testid=titlebar] [data-testid=nav-settings]')).toBeNull();
+    expect(document.querySelector('[data-testid=titlebar-activity]')).toBeNull();
 
     // Filter > Display has no layout switch left: one desktop layout.
     query<HTMLButtonElement>('[data-testid=grouping-options]').click();
@@ -581,6 +587,38 @@ test('typed confirmation supports Enter and cancellation restores focus', async 
   expect(confirm.current).not.toBeNull();
   press(field, 'Enter');
   expect(await deletion).toBe(true);
+});
+
+test('the sidebar folded, the title bar Activity carries the news dot, opens Activity and reads one card at a time', async () => {
+  await mountOnFake('/?fake=1&announcements=seed&contactNotice=0');
+  try {
+    store.sidebarCollapsed = true;
+    await waitFor(() => document.querySelector('[data-testid=titlebar] [data-testid=titlebar-activity]') !== null);
+    const button = query<HTMLButtonElement>('[data-testid=titlebar] [data-testid=titlebar-activity]');
+    expect(button.getAttribute('aria-label')).toBe(strings.mobile.activity);
+    await waitFor(() => button.querySelector('[data-testid=activity-news-dot]') !== null);
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)!.textContent).toBe('News from Boite, 2 unread');
+    expect(button.getAttribute('aria-current')).toBeNull();
+
+    button.click();
+    flushSync();
+    expect(inbox.open).toBe(true);
+    expect(button.getAttribute('aria-current')).toBe('page');
+    await waitFor(() => document.querySelector('[data-testid=activity-news] [data-testid=announcement]') !== null);
+    // Opening one card reads that card only.
+    query<HTMLButtonElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-open]').click();
+    await waitFor(() => announcements.unread === 1);
+    await waitFor(() => document.getElementById(button.getAttribute('aria-describedby')!)!.textContent === 'News from Boite, 1 unread');
+
+    button.click();
+    flushSync();
+    expect(inbox.open).toBe(false);
+    expect(button.getAttribute('aria-current')).toBeNull();
+  } finally {
+    inbox.open = false;
+    store.sidebarCollapsed = false;
+    announcements.follow(null, false);
+  }
 });
 
 /** No question or permission open in the project: a row's state is then its status alone. */

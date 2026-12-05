@@ -27,6 +27,8 @@ export const parts = {
   PinnedQuota: new LazyComponent(() => import('../components/PinnedQuota.svelte')),
   CoordinationPanel: new LazyComponent(() => import('../components/CoordinationPanel.svelte')),
   UpdatesNotice: new LazyComponent(() => import('../components/UpdatesNotice.svelte')),
+  ActivityNews: new LazyComponent(() => import('../components/ActivityNews.svelte')),
+  ActivityNewsDot: new LazyComponent(() => import('../components/ActivityNewsDot.svelte')),
   RobotFace: new LazyComponent(() => import('../components/agents/RobotFace.svelte')),
   ModelPickerMenu: nested.ModelPickerMenu
 };
