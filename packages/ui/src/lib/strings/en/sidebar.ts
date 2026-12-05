@@ -87,7 +87,7 @@ export const strings = {
       title: 'This thread\'s folder was cleaned up',
       merged: 'Boite removed this thread\'s worktree {when}, after #{number} was merged.',
       clean: 'Boite removed this thread\'s worktree {when}: every commit in it was already on another branch.',
-      applied: 'Boite removed this thread\'s worktree {when}: its changes were already on the default branch.',
+      applied: 'Boite deleted this thread\'s files {when}: its changes were already on the default branch. Run git restore . in its folder to bring them back.',
       branchDeleted: 'Branch {branch} was deleted.',
       branchKept: 'Branch {branch} is still there.',
       done: 'This thread is done and its folder was cleaned up.'

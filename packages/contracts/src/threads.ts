@@ -120,8 +120,9 @@ export interface ThreadWorktreeRemoval {
    * change and no commit missing from every other branch. `applied`: its
    * commits were on no other branch, but the project's default branch already
    * had every file they changed as they left it (they landed rebased,
-   * cherry-picked or squashed). Only its files went: its branch stays, with
-   * those commits, and git keeps its registration, locked.
+   * cherry-picked or squashed). Only its tracked files went, in place: its
+   * branch stays, with those commits, and so do git's registration and the
+   * folder's `.git` file. `git restore .` there brings the files back.
    */
   reason: 'pr-merged' | 'clean' | 'applied';
   pullRequest?: { number: number; url: string };

@@ -8,7 +8,8 @@
  * The removal itself is `WorktreeSweep.removeSettled`, of that same
  * worktree only: a final check of the checkout, ignored files included, and
  * a branch deletion at the verified SHA, except on `applied`, where only
- * the files go: the branch and git's registration, locked, stay.
+ * the tracked files go, in place: the branch, git's registration and the
+ * checkout's `.git` file stay (`retireCheckout`).
  *
  * A registration whose folder is gone stays, for a person or
  * `git worktree prune` to drop, and never stops the rest of its project. Why
@@ -28,6 +29,7 @@ import { join, resolve } from 'node:path';
 import type { Project, ThreadId, ThreadSummary, ThreadWorktreeRemoval } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { stagedForRemoval } from './checkout-removal.ts';
+import { forgetRetirements, recoverRetirements, retiredCheckout } from './checkout-retire.ts';
 import { messageOf } from './errors.ts';
 import { claimsBranch, openLinkedHeads, type LinkedHead } from './linked-pull-requests.ts';
 import { occupiesCheckout } from './threads/occupancy.ts';
@@ -137,6 +139,10 @@ export class WorktreeCleanup {
     const removed: WorktreeCleanupResult[] = [];
     const now = Date.now();
     for (const [key, until] of this.#kept) if (until <= now) this.#kept.delete(key);
+    // A retirement a crash cut short gets its files back before any worktree is looked at.
+    await recoverRetirements(this.#core).catch((error: unknown) => {
+      this.#core.log('warn', `could not put back an interrupted cleanup: ${messageOf(error)}`, { source: 'worktree-cleanup', event: 'worktrees.cleanupFailed' });
+    });
     let holders: Holder[] | null = null;
     let heads: LinkedHead[] | null = null;
     for (const project of this.#core.journal.listProjects()) {
@@ -207,11 +213,16 @@ export class WorktreeCleanup {
     const own = await realKey(project.path);
     const reserved = await Promise.all(this.#core.drafts.reservedPaths().map(realKey));
     const ours: { worktree: Listed; key: string }[] = [];
+    const keys = new Set<string>();
     for (const worktree of listed) {
       if (worktree.main || stagedForRemoval(worktree.path)) continue;
       const key = await realKey(worktree.path);
+      keys.add(key);
+      // A finished retirement: only git's own state is left, for a person to restore or remove.
+      if (retiredCheckout(this.#core, key, worktree.path)) continue;
       if (key !== own && roots.some((root) => key !== root && inside(root, key))) ours.push({ worktree, key });
     }
+    forgetRetirements(this.#core, project.id, keys);
     // A folder deleted outside git: nothing left to check, only a registration git keeps.
     const vanished = (worktree: Listed) => !existsSync(worktree.path) && this.#core.worktrees.reservations.holder(worktree.path) === null;
     const done: WorktreeCleanupResult[] = [];
@@ -290,6 +301,8 @@ export class WorktreeCleanup {
     // Its branch keeps the commit once the worktree goes; a detached head has only its witness.
     if (worktree.branch === null) return 'a detached head: only a worktree on a branch is removed on its own';
     if (worktree.head === null) return 'git names no commit for it';
+    // A person's hold: git's own remove and prune pass it by, and so does the cleanup.
+    if (worktree.locked !== null) return `git keeps it locked${worktree.locked ? ` (${worktree.locked})` : ''}`;
     const { branch, head } = worktree;
     // Read before any check: the removal goes only from this same folder.
     const folder = await folderIdentity(worktree.path);

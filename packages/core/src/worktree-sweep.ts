@@ -19,7 +19,8 @@ import { inside, keyOf } from './checkouts.ts';
 import { fetchedRepositories } from './pull-requests.ts';
 
 export { inside } from './checkouts.ts';
-import { assertCheckoutVacant, publishInterruptedCheckoutRecoveries, realKey, removeCleanCheckout, restoreInterruptedCheckout, RETIRED_REASON, stagedForRemoval, withVacantCheckout } from './checkout-removal.ts';
+import { assertCheckoutVacant, publishInterruptedCheckoutRecoveries, realKey, removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout } from './checkout-removal.ts';
+import { retireCheckout, retiredCheckout } from './checkout-retire.ts';
 import { listCheckoutRecoveries } from './checkout-recovery.ts';
 export { realKey } from './checkout-removal.ts';
 import { followedRemote, withRegistration, worktreeRoot } from './worktree.ts';
@@ -52,9 +53,9 @@ interface GitRun {
  * `applied` (a default branch has every change of it, `appliedIn`), only the
  * worktree's files go: an equal tree says nothing of the commits behind it,
  * nor of the worktree's own git state, and the disk space is in the files.
- * The branch stays, and the registration stays locked (`RETIRED_REASON`)
- * with its admin folder: HEAD, index and reflogs, which gc reads, and its
- * private refs and ORIG_HEAD, which gc does not.
+ * The branch stays, and so do the registration, its admin folder and the
+ * checkout's `.git` file (`retireCheckout`): HEAD, index and reflogs, which
+ * gc reads, and private refs and ORIG_HEAD, which gc does not.
  */
 type BranchProof = { sha: string; branch: string | null; requireContainment?: true; applied?: true };
 
@@ -112,7 +113,7 @@ export interface Listed {
   head: string | null;
   branch: string | null;
   main: boolean;
-  /** Why git keeps it locked (`locked <reason>`), '' with no reason, null when it is not locked. */
+  /** Why git keeps it locked (`locked <reason>`), '' with no reason, null when it is not locked: a person's hold, which the cleanup keeps. */
   locked: string | null;
 }
 
@@ -186,11 +187,8 @@ export class WorktreeSweep {
       Promise.all(listed.map((worktree) => realKey(worktree.path))),
       this.holders(project, listed),
     ]);
-    // A finished retirement has no files left to show, and only git's unlock and prune take it away.
-    // One whose staged folder is still there may hold files: it stays listed.
-    const retired = await Promise.all(listed.map(async (worktree) => worktree.locked?.startsWith(RETIRED_REASON) === true
-      && stagedForRemoval(worktree.path) && await lstat(worktree.path).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT')));
-    const linked = listed.flatMap((worktree, at) => (worktree.main || keys[at] === own || retired[at] ? [] : [{ worktree, key: keys[at] as string }]));
+    // A finished retirement has no files left to show; one still running, cut short or given its files back stays listed.
+    const linked = listed.flatMap((worktree, at) => (worktree.main || keys[at] === own || retiredCheckout(this.core, keys[at]!, worktree.path) ? [] : [{ worktree, key: keys[at] as string }]));
     return inOrder(linked, DESCRIBE_AT_ONCE, ({ worktree, key }) => this.describe(project, worktree, key, holders));
   }
 
@@ -243,7 +241,7 @@ export class WorktreeSweep {
    * `applied`, when a default branch already has every change of the head
    * (`appliedIn`). Once the cleanup chose `applied` it stays the proof, even
    * if another branch has come to hold the head since: only the files go
-   * and the registration stays locked. Only a worktree on a branch goes: a
+   * and the registration stays. Only a worktree on a branch goes: a
    * detached head would lose its last reference if its witness went during
    * the removal. The checkout must still be there, on that branch at that
    * head once staged, under git's locks on its HEAD and index
@@ -291,8 +289,8 @@ export class WorktreeSweep {
    * keep a branch it does not see merged (`branch -d`); `force` deletes it
    * (`branch -D`); a proof deletes it only while it still points at the
    * proved head (`update-ref -d` compares first) and no worktree has it. An
-   * `applied` proof removes no registration and no branch: the files go and
-   * git keeps the registration, locked (`removeCleanCheckout` with `retire`).
+   * `applied` proof removes no registration and no branch, and makes no git
+   * write: only the tracked files go, in place (`retireCheckout`).
    */
   private async detach(project: Project, path: string, target: Listed, branchRule: 'force' | 'merged-only' | BranchProof, settledBy?: { checked: CheckedWorktree; late?: LateRefusal }): Promise<boolean> {
     // A vanished directory loses its registration to the same unforced `remove` (git 2.55 exits 0 on it).
@@ -302,12 +300,12 @@ export class WorktreeSweep {
     // A proof comes from `removeSettled` alone, for a checkout on its branch at the proved head.
     const settled = typeof branchRule === 'string' || target.branch === null || settledBy === undefined ? null : {
       branch: target.branch, head: branchRule.sha, folder: settledBy.checked.folder,
-      // Only `applied` keeps a branch that may not hold every commit the worktree made, so it keeps the registration too.
-      ...(branchRule.applied ? { retire: true as const } : {}),
     };
     const remove = () => {
       if (typeof branchRule === 'string') return git(removal);
       if (settled === null) throw refused(`${path} has a detached head: only a worktree on a branch is removed on its own`, { projectId: project.id, path });
+      // Only `applied` keeps a branch that may not hold every commit the worktree made: git keeps everything, only reads run.
+      if (branchRule.applied) return retireCheckout(this.core, project.id, target.path, settledBy!.checked.key, (args) => this.read(project, project.path, args), settled);
       return removeCleanCheckout(this.core, target.path, git, undefined, settled);
     };
     const removed = await this.registered(project, async (): Promise<GitRun> => {
@@ -318,7 +316,7 @@ export class WorktreeSweep {
         const again = await this.read(project, project.path, ['worktree', 'list', '--porcelain', '-z']);
         if (again.code !== 0) return again;
         const now = parseWorktreeList(again.stdout).find((worktree) => worktree.path === target.path);
-        const changed = now === undefined ? 'git no longer lists it' : await this.changedSince(project, now, settledBy.checked);
+        const changed = now === undefined ? 'git no longer lists it' : now.locked !== null ? 'git keeps it locked' : await this.changedSince(project, now, settledBy.checked);
         if (changed !== null) return { code: 1, stdout: '', stderr: `it is no longer the worktree the cleanup checked: ${changed}` };
       }
       return withVacantCheckout(this.core, project, target.path, remove, [path], undefined, settledBy?.late);
@@ -340,7 +338,7 @@ export class WorktreeSweep {
   /** `late` is asked again under the lock, with no await before the deletion starts. */
   private async deleteProvedBranch(project: Project, branch: string, proof: BranchProof, late?: LateRefusal): Promise<GitRun> {
     if (proof.branch !== branch) return { code: 1, stdout: '', stderr: `the merge proof is for ${proof.branch ?? 'a detached head'}, not ${branch}` };
-    if (proof.applied) return { code: 1, stdout: '', stderr: 'its changes are in a default branch, but its commits and its locked registration stay' };
+    if (proof.applied) return { code: 1, stdout: '', stderr: 'its changes are in a default branch, but its commits and its registration stay' };
     // One locked section: `update-ref` does not refuse a branch a worktree has, so
     // no registration may take the branch back between the list and the deletion.
     return this.registered(project, async () => {
@@ -461,8 +459,9 @@ export class WorktreeSweep {
   }
 
   /**
-   * The project's default branch, as local reads see it and as new
-   * worktrees start from (`Worktrees.defaultBase`): the branch the followed
+   * The project's default branch, as the cleanup's local lookup sees it,
+   * with no network call (new worktrees can start elsewhere: the remote's
+   * advertised HEAD or a sole local branch): the branch the followed
    * remote's HEAD names, read as a symref so that a name whose branch is
    * not fetched still counts, as that remote and the local branch have it.
    * Only when no remote HEAD names one, the first local branch of

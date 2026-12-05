@@ -72,7 +72,7 @@ export const fr: Translation = {
       title: 'Le dossier de ce fil a été nettoyé',
       merged: 'Boite a supprimé le worktree de ce fil {when}, après la fusion de #{number}.',
       clean: 'Boite a supprimé le worktree de ce fil {when} : chacun de ses commits était déjà sur une autre branche.',
-      applied: 'Boite a supprimé le worktree de ce fil {when} : ses changements étaient déjà sur la branche par défaut.',
+      applied: 'Boite a supprimé les fichiers de ce fil {when} : ses changements étaient déjà sur la branche par défaut. Lancez git restore . dans son dossier pour les retrouver.',
       branchDeleted: 'La branche {branch} a été supprimée.',
       branchKept: 'La branche {branch} existe toujours.',
       done: 'Ce fil est terminé et son dossier a été nettoyé.'

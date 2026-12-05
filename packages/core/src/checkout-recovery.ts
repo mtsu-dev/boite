@@ -38,9 +38,11 @@ function indexRecovery(core: Core, recovery: WorktreeRecovery): void {
   }
 }
 
-interface Blob { mode: string; oid: string }
+/** A file of a commit: its mode (`100644`, `100755` or `120000`) and object id. */
+export interface Blob { mode: string; oid: string }
 
-async function committedBlobs(git: CheckoutGit, commit: string): Promise<Map<string, Blob>> {
+/** The files of `commit` by path, with replacements off; empty when git cannot list them. */
+export async function committedBlobs(git: CheckoutGit, commit: string): Promise<Map<string, Blob>> {
   const blobs = new Map<string, Blob>();
   const tree = await git(['--no-replace-objects', 'ls-tree', '-r', '-z', '--full-tree', commit]).catch(() => null);
   if (tree === null || tree.code !== 0 || tree.stderr) return blobs;
