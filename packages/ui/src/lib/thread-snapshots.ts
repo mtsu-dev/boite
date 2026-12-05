@@ -136,16 +136,17 @@ function rowsWith(value: unknown, ...fields: string[]): boolean {
   return Array.isArray(value) && value.every(row => typeof row === 'object' && row !== null && fields.every(field => typeof (row as Record<string, unknown>)[field] === 'string'));
 }
 
-/** A model the chips can draw: its effort, when it has one, a list of levels. */
+/** Models the chips can draw: its effort, when one has it, a list of levels. */
 function drawableModels(value: unknown): boolean {
   return rowsWith(value, 'id', 'name') && (value as { effort?: { levels?: unknown } | null }[])
-    .every(model => model.effort == null || (typeof model.effort === 'object' && Array.isArray(model.effort.levels)));
+    .every(model => model.effort == null || (typeof model.effort === 'object' && rowsWith(model.effort.levels, 'id', 'label')));
 }
 
 function keptAgents(value: unknown): boolean {
   if (value === undefined) return true;
   const agents = value as Partial<KeptAgents> | null;
   return typeof agents === 'object' && agents !== null && rowsWith(agents.providers, 'id') && rowsWith(agents.accounts, 'id') &&
+    agents.providers!.every(provider => drawableModels(provider.models)) &&
     (agents.models === null || (typeof agents.models?.key === 'string' && drawableModels(agents.models.list)));
 }
 

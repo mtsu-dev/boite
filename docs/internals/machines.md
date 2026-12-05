@@ -526,7 +526,9 @@ applies a pick. The saved credential selects
 the list before hello. The core's identity and principal are checked when it
 answers, and live rows replace the cached data in place. The agents stay the
 copy's until `providers.list` and `accounts.list` answer, and a purge in that
-window takes them off with the rest of the copy. The kept model list stays out
+window takes them off with the rest of the copy. An account the machine sends
+alone before its list (`accounts.updated`) is its own; the copy's other
+accounts stay the copy's. The kept model list stays out
 of the names remembered across accounts and of the models cache until the
 machine sends its own (`Models.showKept`), so a purge leaves none of it. It
 stays the copy's after the agents are listed, until that account's own list
@@ -537,9 +539,11 @@ account list no longer names that account, even if its providers never list.
 While the providers or accounts on screen are the copy's, nothing is written
 from them outside the copy: the plain models cache waits for the machine's
 lists, and the copy's agents go back only into the copy's own scope. The composer asks the machine for
-model lists only once it answers, not from the copy's agents before hello. A
-copy whose agents do not read as providers, accounts and models opens without
-them. The
+model lists only once it answers, not from the copy's agents before hello, and
+its first look at the copy's model list does not force a fresh read: the
+machine answers with the catalog its agent holds. A copy whose agents do not
+read as providers, accounts and models (each model's effort a list of levels,
+the providers' own models included) opens without them. The
 agents are written after the rows and only whole: a catalog too large for what
 the rows leave is left out, and a model list that arrives after a write is
 written again.

@@ -446,6 +446,11 @@ brackets):
 | first tap on the field took it | - | 5/5 | - | 5/5 |
 | typed key kept | 5/5 | 5/5 | 5/5 | 5/5 |
 
+A rerun the same day at load about 13, after the model lists stopped
+forcing a fresh read and the copy's accounts were tracked row by row, kept
+every cell at 0 px moved, 5/5 keys kept and 5/5 first taps; its times run
+30 to 70% above these, as the load does, and are not a baseline.
+
 What the numbers show:
 
 - On a phone on the slow link, the field used to rise 48 px after it was
@@ -492,7 +497,8 @@ What the numbers show:
   (its page of the conversation is about 130 KB). On the slow link the saved
   copy draws the composer at 335 ms, 225 ms before the machine's first frame,
   and Send turns live with the machine's page, just before the ready mark.
-  That is why the slow link takes the key sooner than loopback on desktop.
+  The key goes in at 340 ms, 220 ms before the machine's first frame; on
+  loopback it waits for the machine's answers and goes in at 265 ms.
 - A phone on the slow link opens on its saved list, then the conversation
   slides in after the row is tapped: its composer is drawn about 200 ms after
   the tap, and the tap on the field lands about 380 ms later, once the 220 ms

@@ -228,7 +228,10 @@ export class Models {
    * into the same rows (`retainRows`).
    */
   #saveLists: { providers: unknown; accounts: unknown; json: string } | null = null;
-  /** A save asked while the agents were the copy's (`saveModels`). */
+  /**
+   * A save asked while the agents were the copy's (`saveModels`). A machine whose providers never list keeps it held
+   * for the session: the next launch reads the copy, which `changed` keeps writing, and only this cache misses it.
+   */
   #heldSave = false;
 
   /** The machine's own providers and accounts are in: a save held under the copy's goes out now. */
@@ -451,7 +454,9 @@ export class Models {
     if (!refresh && (account?.status === 'unauthenticated' || account?.status === 'error')) return Promise.resolve();
     this.probeAttempts.add(key);
     this.probeTimes.set(key, Date.now());
-    const force = refresh || (!options.validate && (stale || (!attempted && this.probedModels[key] !== undefined)));
+    // A list cached on this device is refreshed on its first look; the saved copy's is not: the machine answers with
+    // its own catalog, and a forced read would drop the one the agent holds (ACP) for a general list without its scales.
+    const force = refresh || (!options.validate && (stale || (!attempted && this.probedModels[key] !== undefined && !this.keeps(key))));
     const epoch = this.epochOf(providerId, accountId);
     if (!this.probingModels.includes(key)) this.probingModels = [...this.probingModels, key];
     const pending: ProbeRequest = { request: Promise.resolve(), reportFailure: refresh, epoch };

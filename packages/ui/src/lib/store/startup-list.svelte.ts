@@ -16,7 +16,12 @@ import { probeKey } from './models.svelte';
  * accounts (null once both are live) and the open conversation's models (`Models.keeps`) are each the copy's until their
  * own answer: a machine lists its agents at hello but probes an account's models only when asked.
  */
-interface ShownAgents { providers: unknown; accounts: unknown; models: string | null }
+/**
+ * What the copy put in the Store of the agents. The providers as the list it set, which only a whole list of the
+ * machine's replaces; the accounts row by row, since the machine also sends one alone (`accounts.updated`) and the
+ * others stay the copy's until its account list; the probe key of the models it kept.
+ */
+interface ShownAgents { providers: unknown; accounts: Set<unknown> | null; models: string | null }
 
 const encoder = new TextEncoder();
 /** How long a copy shows with no hello before its notice says so: a machine that answers says hello well within it. */
@@ -418,13 +423,19 @@ export class StartupListState {
   }
 
   #showsAgents(agents: ShownAgents | null): boolean {
-    return !!agents && (agents.providers !== null || agents.accounts !== null || (agents.models !== null && this.ctx.models.keeps(agents.models)));
+    return !!agents && (agents.providers !== null || this.#copyAccounts(agents) || (agents.models !== null && this.ctx.models.keeps(agents.models)));
   }
 
-  /** The Store's providers or accounts are still the copy's: nothing drawn from them is written outside the copy. */
+  /** Some account on screen is still a row the copy put there. */
+  #copyAccounts(agents: ShownAgents): boolean {
+    const rows = agents.accounts;
+    return !!rows && this.ctx.store.accounts.some(account => rows.has(account));
+  }
+
+  /** The Store's providers or some of its accounts are still the copy's: nothing drawn from them is written outside the copy. */
   holdsCopyAgents(): boolean {
-    const agents = this.#preview?.agents, { store } = this.ctx;
-    return !!agents && (store.providers === agents.providers || store.accounts === agents.accounts);
+    const agents = this.#preview?.agents;
+    return !!agents && (this.ctx.store.providers === agents.providers || this.#copyAccounts(agents));
   }
 
   /**
@@ -439,7 +450,8 @@ export class StartupListState {
     store.accounts = agents.accounts;
     const kept = agents.models && !store.probedModels[agents.models.key] ? agents.models : null;
     if (kept) this.ctx.models.showKept(kept.key, kept.list);
-    return { providers: store.providers, accounts: store.accounts, models: kept?.key ?? null };
+    // Read back through the Store: the rows as it holds them, which every partial update of the list keeps.
+    return { providers: store.providers, accounts: new Set(store.accounts), models: kept?.key ?? null };
   }
 
   /** What the copy showed of the agents and the machine did not replace goes with the rest of the copy. */
@@ -447,7 +459,8 @@ export class StartupListState {
     if (!agents) return;
     const { store } = this.ctx;
     if (store.providers === agents.providers) { store.providers = []; store.installStates = {}; }
-    if (store.accounts === agents.accounts) store.accounts = [];
+    const rows = agents.accounts;
+    if (rows && this.#copyAccounts(agents)) store.accounts = store.accounts.filter(account => !rows.has(account));
     if (agents.models !== null) this.ctx.models.dropKept(agents.models);
   }
 
@@ -456,12 +469,13 @@ export class StartupListState {
    * list stays the copy's until the machine answers that account's own (`Models.keeps`), and goes as soon as the
    * machine's account list no longer names that account, which no answer of its own will replace. An account that only
    * fails to list keeps it on screen as a failed probe keeps a cached list, until a purge or the next list.
+   * Its account list keeps the rows the copy put (`retainRows`), now the machine's own.
    */
-  agentsLoaded(): void {
+  agentsLoaded(list: 'providers' | 'accounts'): void {
     const agents = this.#preview?.agents, { store, models } = this.ctx;
     if (agents) {
       if (store.providers !== agents.providers) agents.providers = null;
-      if (store.accounts !== agents.accounts) agents.accounts = null;
+      if (list === 'accounts' || !this.#copyAccounts(agents)) agents.accounts = null;
       const kept = agents.models;
       if (agents.accounts === null && kept !== null && !store.accounts.some(account => probeKey(account.providerId, account.id) === kept)) models.dropKept(kept);
     }
