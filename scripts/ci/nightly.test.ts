@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { needsNightly, nightlyVersion } from './nightly.ts';
 
@@ -47,4 +48,54 @@ test('a draft nightly reaches no app and no server', () => {
   expect(publish.run).toMatch(/gh release create .*\$\{NIGHTLY_DRAFT:\+--draft\}/);
   const edits = publish.run!.split('\n').filter((line) => line.includes('gh release edit'));
   expect(edits.map((line) => line.includes('--draft=false'))).toEqual([false, true]);
+});
+
+test('the reservation creates a missing tag, keeps its own and refuses another commit or a failed read', () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/nightly.yml'), 'utf8')) as { jobs: Record<string, { steps?: { id?: string; run?: string }[] }> };
+  const run = jobs.publish!.steps!.find((step) => step.id === 'reserve')!.run!;
+  // The reservation alone: the rest of the step reads the published releases.
+  const end = run.indexOf('gh api --paginate');
+  expect(end).toBeGreaterThan(0);
+  const tag = 'v2.1.0-nightly.20261205.3';
+  const [sha, other] = ['a'.repeat(40), 'b'.repeat(40)];
+  const reserve = (read: string) => {
+    const temp = mkdtempSync(join(tmpdir(), 'boite-reserve-'));
+    try {
+      const gh = `gh() { echo "$*" >> "$RUNNER_TEMP/calls"; if [[ " $* " != *" POST "* ]]; then ${read}; fi; }`;
+      // The workflow's `shell: bash`.
+      const result = Bun.spawnSync(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', `${gh}\n${run.slice(0, end)}`], {
+        env: { PATH: process.env.PATH, GITHUB_REPOSITORY: 'owner/repo', RELEASE_TAG: tag, NIGHTLY_SHA: sha, RUNNER_TEMP: temp },
+        stdout: 'pipe', stderr: 'pipe',
+      });
+      const calls = existsSync(join(temp, 'calls')) ? readFileSync(join(temp, 'calls'), 'utf8').trimEnd().split('\n') : [];
+      return { code: result.exitCode, stderr: result.stderr.toString(), created: calls.filter((call) => call.includes(' POST ')) };
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  };
+  // As gh 2.103.0 fails: the error body on stdout even with --jq, the reason on stderr, exit 1.
+  const failed = (status: number, message: string) => `echo '{"message":"${message}","status":"${status}"}'; echo 'gh: ${message} (HTTP ${status})' >&2; return 1`;
+
+  // A missing tag is created on this commit; run 47558527313 took the 404 body for a tag.
+  const missing = reserve(failed(404, 'Not Found'));
+  expect(missing.code, missing.stderr).toBe(0);
+  expect(missing.created).toEqual([`api repos/owner/repo/git/refs --method POST -f ref=refs/tags/${tag} -f sha=${sha}`]);
+  // A tag on this commit, reserved before a rerun, is kept.
+  expect(reserve(`echo ${sha}`)).toEqual({ code: 0, stderr: '', created: [] });
+  // A tag on another commit is refused, naming both.
+  const moved = reserve(`echo ${other}`);
+  expect(moved.code).toBe(1);
+  expect(moved.stderr).toContain(`${tag} names ${other}, not ${sha}`);
+  expect(moved.created).toEqual([]);
+  // Any other failed read stops the job with its reason, neither creating nor keeping a tag.
+  for (const [read, reason] of [
+    [failed(401, 'Bad credentials'), 'gh: Bad credentials (HTTP 401)'],
+    [failed(502, 'Server Error'), 'gh: Server Error (HTTP 502)'],
+    [`echo 'error connecting to api.github.com' >&2; return 1`, 'error connecting to api.github.com'],
+  ]) {
+    const result = reserve(read!);
+    expect(result.code, reason).toBe(1);
+    expect(result.stderr).toContain(`${tag} could not be read: ${reason}`);
+    expect(result.created).toEqual([]);
+  }
 });

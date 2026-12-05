@@ -972,11 +972,14 @@ reserves the tag on the exact commit, promotes the tested image digests to
 `nightly`, the version and commit tags (the `server-manifest` action, which
 `server-manifest.yml` also runs for main), creates the release and moves the
 desktop feed. A publishing failure keeps that tag for retry, including on a
-later day. A reserved tag alone is not a successful release. A rerun of the
-job keeps a tag that names its commit and refuses one that names another,
-goes straight to the feed when the prerelease is already published, and does
-not move `nightly` once a newer nightly is published. It never moves
-stable Docker `latest` or GitHub's latest stable release.
+later day. A reserved tag alone is not a successful release. The tag is
+created only when GitHub answers 404 for it; any other failed read stops the
+job with its reason, since `gh api` prints an error body on stdout even with
+`--jq` (run 47558527313 took that body for a tag on another commit). A rerun of
+the job keeps a tag that names its commit and refuses, naming both commits, one
+that names another; it goes straight to the feed when the prerelease is already
+published, and does not move `nightly` once a newer nightly is published. It
+never moves stable Docker `latest` or GitHub's latest stable release.
 
 These were six jobs, each waiting for a runner of its own: on 2026-12-04 the
 tag reservation alone waited 1 min 12 s behind merge queue runs for a 7 s step,

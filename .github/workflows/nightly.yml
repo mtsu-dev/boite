@@ -185,12 +185,20 @@ jobs:
           NIGHTLY_DRAFT: ${{ inputs.draft && 'true' || '' }}
         run: |
           # A tag reserved by an earlier failed publication, or by this job
-          # before a rerun, is kept when it names this commit.
-          reserved=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>/dev/null || true)
-          if [[ -n "$reserved" ]]; then
-            test "$reserved" = "$NIGHTLY_SHA"
-          else
+          # before a rerun, is kept when it names this commit. On an error
+          # `gh api` prints the response body to stdout even with --jq, so only
+          # its exit status and a 404 tell a missing tag from a failed read
+          # (run 47558527313 took that body for a tag on another commit).
+          if reserved=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>"$RUNNER_TEMP/reserve.err"); then
+            if [[ "$reserved" != "$NIGHTLY_SHA" ]]; then
+              echo "::error::$RELEASE_TAG names $reserved, not $NIGHTLY_SHA" >&2
+              exit 1
+            fi
+          elif grep -q '(HTTP 404)$' "$RUNNER_TEMP/reserve.err"; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$NIGHTLY_SHA"
+          else
+            echo "::error::$RELEASE_TAG could not be read: $(cat "$RUNNER_TEMP/reserve.err")" >&2
+            exit 1
           fi
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
           # A draft moves no tag that a server follows, and a rerun after a
