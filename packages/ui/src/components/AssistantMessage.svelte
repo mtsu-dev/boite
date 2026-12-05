@@ -8,6 +8,7 @@
   import type { Store } from '../lib/store.svelte';
   import { count, formatTokens, providerName } from '../lib/format';
   import { isNamedModel } from '../lib/model-order';
+  import { modelLabel } from '../lib/model-label';
   import { planOf, writtenPlan as isWrittenPlan } from '../lib/plan';
   import Deferred from './Deferred.svelte';
   import { lazyTeamCard, parts } from '../lib/deferred-parts';
@@ -91,6 +92,18 @@
 
   const turn = $derived(store.openThread?.turns.find((turn) => turn.id === message.turnId));
   const execution = $derived(turn?.execution);
+  /**
+   * The model that answered in the thread's place when its own refused the
+   * message (a `model_fallback` notice of this turn): the signature names it,
+   * not the model the turn asked for.
+   */
+  const answeredBy = $derived.by(() => {
+    if (message.role !== 'assistant') return null;
+    const said = (store.openThread?.messages ?? [message]).filter(entry => entry.turnId === message.turnId).flatMap(entry => entry.parts)
+      .findLast(part => part.type === 'notice' && part.notice.kind === 'model_fallback');
+    return said?.type === 'notice' && said.notice.kind === 'model_fallback' ? said.notice.to : null;
+  });
+  const nameModel = (id: string) => execution ? modelLabel(store, execution.providerId, execution.accountId, id) : id;
   /** The failed call the error card already says: its line drops its exit code (`cardedCall`). */
   const carded = $derived(cardedCall(turn, store.openThread?.messages ?? [], message));
   /** A question at the top of the composer is its one copy: the stream draws no line for it meanwhile (`lib/one-status.ts`). */
@@ -160,7 +173,7 @@
 
 {#if showModel && message.role === 'assistant' && execution}
   {@const model = store.modelsOf(execution.providerId, execution.accountId).find((model) => model.id === execution.model)}
-  {@const engine = execution.model && isNamedModel(model ?? { id: execution.model, name: execution.model }) ? model?.name ?? execution.model : providerName(store, execution.providerId)}
+  {@const engine = answeredBy ? nameModel(answeredBy) : execution.model && isNamedModel(model ?? { id: execution.model, name: execution.model }) ? model?.name ?? execution.model : providerName(store, execution.providerId)}
   <!-- A persistent agent's answers are signed with its face, grey at rest (lib/avatar-lit.ts), and its name, at rest
        too, so a bot's words read as its own; the model it ran on is the tooltip. -->
   <div class="model-attribution" class:bot={agent} data-testid="message-model" title={agentName ? engine : undefined}>{#if agent}<span class="face" data-testid="message-bot"><AgentAvatar kind="profile" id={agent.id} name={agent.name} avatar={agent.avatar} size={18} /></span>{:else}<span class="face" data-testid="message-provider"><ProviderLogo providerId={execution.providerId} size={14} /></span>{/if}{agentName ?? engine}</div>
@@ -316,7 +329,7 @@
         </p>
       {:else if part.type === 'notice'}
         <!-- The agent warned and went on: a notice of the timeline, not a failure of the turn. -->
-        <AgentNoticeLine notice={part.notice} detail={part.detail} />
+        <AgentNoticeLine notice={part.notice} detail={part.detail} {nameModel} />
       {:else if part.type === 'window_capture'}
         <WindowCard {part} {store} threadId={message.threadId} messageId={message.id} />
       {:else if part.type === 'window_consent'}
