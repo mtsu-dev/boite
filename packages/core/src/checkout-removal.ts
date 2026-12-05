@@ -1,9 +1,8 @@
 import { existsSync, lstatSync, mkdtempSync } from 'node:fs';
-import { link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, rmdir, symlink, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { Project, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { leftovers } from './build-output.ts';
 import { inside, keyOf } from './checkouts.ts';
 import { finishCheckoutRecovery, type CheckoutGit, type CheckoutGitResult } from './checkout-recovery.ts';
 import { messageOf, refused } from './errors.ts';
@@ -125,22 +124,31 @@ async function emptyDirectories(root: string): Promise<void> {
   await rmdir(root);
 }
 
+/** What marks a HEAD lock as this removal's, so a recovery releases only its own. */
+const HEAD_LOCK_MARK = 'boite checkout removal\n';
+
 /**
- * Deletes the ignored build folders `git status` named in the staged
- * checkout (`build-output.ts`), links included, never what a link points at.
- * The only recursive deletion here: a build writes all of it again.
+ * Takes git's own lock on a worktree's HEAD: until it is released or the
+ * registration goes, no git can move that HEAD. Why it cannot, or null.
  */
-async function clearBuildOutput(staged: string, entries: readonly string[]): Promise<void> {
-  const root = await realKey(staged);
-  for (const name of entries) {
-    const from = resolve(staged, name);
-    if (!inside(keyOf(staged), keyOf(from)) || from === staged) throw refused(`invalid build output path ${name}`, { path: staged });
-    await containedParent(root, from);
-    await rm(from, { recursive: true, force: true });
+async function lockHead(admin: string): Promise<string | null> {
+  // A reftable keeps HEAD where a lock file does not reach.
+  if (lstatSync(join(admin, 'reftable'), { throwIfNoEntry: false })) return 'its HEAD is in a reftable this removal cannot lock';
+  try {
+    await writeFile(join(admin, 'HEAD.lock'), HEAD_LOCK_MARK, { flag: 'wx' });
+    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return 'another git holds its HEAD';
+    throw error;
   }
 }
 
-/** Only these Git index entries can leave the staged checkout. No other recursive file deletion. */
+async function unlockHead(admin: string): Promise<void> {
+  const lock = join(admin, 'HEAD.lock');
+  if ((await readFile(lock, 'utf8').catch(() => null)) === HEAD_LOCK_MARK) await unlink(lock);
+}
+
+/** Only these Git index entries can leave the staged checkout. No recursive file deletion. */
 async function setAside(staged: string, saved: string, files: string[]): Promise<string | null> {
   const root = await realKey(staged);
   for (const name of files) {
@@ -219,6 +227,8 @@ export async function restoreInterruptedCheckout(core: Core, project: Project, p
   const key = await moveKey(path);
   const move = core.journal.getSetting(key) as CheckoutMove | undefined;
   if (!move) return;
+  // A removal that stopped while it held the HEAD lets git move it again.
+  await unlockHead(move.admin);
   const listed = await git(['worktree', 'list', '--porcelain', '-z']);
   if (listed.code !== 0) throw refused(`cannot inspect the checkout staged for ${path}: ${listed.stderr}`, { path });
   const registered = listed.stdout.split('\0\0').map(record => record.split('\0'))
@@ -300,11 +310,12 @@ export interface CheckoutPreparation {
 
 /**
  * Reclaims a clean directory only by rmdir, then asks Git to remove its
- * obsolete registration. With `buildOutput`, ignored build folders
- * (`build-output.ts`) do not count as unclean and are deleted first; any other
- * ignored file still refuses.
+ * obsolete registration. With `settled`, the checkout must be on that branch
+ * at that head once staged, and its HEAD stays locked from that check until
+ * Git has removed the registration: no other git can leave the proved commit
+ * for one that only this registration would hold.
  */
-export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation, buildOutput = false): Promise<CheckoutGitResult> {
+export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation, settled?: { branch: string; head: string }): Promise<CheckoutGitResult> {
   if (!existsSync(path)) return git(['worktree', 'remove', path]);
   const admin = await checkoutAdmin(path);
   if (!admin) return failure(`cannot verify the Git directory of ${path}`);
@@ -314,16 +325,28 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
   if (head.code !== 0) return head;
   const commit = head.stdout.trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return failure(`cannot verify the Git commit of ${path}`);
+  if (settled && commit !== settled.head) return failure(`${path} is no longer at the commit its removal proved`);
   const temporary = mkdtempSync(join(dirname(path), TEMPORARY_PREFIX));
   const staged = join(temporary, 'checkout');
   const saved = savedAt(staged);
   const move = { path, staged, admin, commit };
   const release = core.worktrees.reservations.reserve(staged, [await realKey(temporary)]);
   let removed = false;
+  let locked = false;
   try {
     core.journal.setSetting(key, move);
     const moved = await git(['worktree', 'move', path, staged]);
     if (moved.code !== 0) return moved;
+    if (settled) {
+      const unlockable = await lockHead(admin);
+      if (unlockable !== null) return failure(`cannot hold the HEAD of ${path}: ${unlockable}`);
+      locked = true;
+      const branch = await git(['-C', staged, 'symbolic-ref', '-q', 'HEAD']);
+      const current = await git(['-C', staged, '--no-replace-objects', 'rev-parse', '--verify', 'HEAD^{commit}']);
+      if (branch.code !== 0 || current.code !== 0 || branch.stdout.trim() !== `refs/heads/${settled.branch}` || current.stdout.trim() !== settled.head) {
+        return failure(`${path} left ${settled.branch} at the commit its removal proved`);
+      }
+    }
     if (preparation) {
       // Check ownership again after moving out of the public path and before
       // undoing any of the unpublished transfer's imported changes.
@@ -341,11 +364,7 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
     }
     const status = await git(statusArgs(staged));
     if (status.code !== 0) return status;
-    const left = status.stderr ? null : await leftovers(staged, status.stdout);
-    if (!left || left.tracked.length + left.untracked.length + left.ignored.length > 0 || (!buildOutput && left.buildOutput.length > 0)) {
-      return failure('the checkout has uncommitted files, including ignored files');
-    }
-    await clearBuildOutput(staged, left.buildOutput);
+    if (status.stdout || status.stderr) return failure('the checkout has uncommitted files, including ignored files');
     const tracked = await git(['-C', staged, 'ls-files', '-z']);
     if (tracked.code !== 0) return tracked;
     const files = [...new Set(tracked.stdout.split('\0').filter(Boolean)), '.git'];
@@ -371,6 +390,7 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
   } finally {
     try {
       if (!removed) {
+        if (locked) await unlockHead(admin);
         if (existsSync(staged) || existsSync(saved)) await restoreCheckout(move, git);
         await rmdir(temporary);
         core.journal.deleteSetting(key);

@@ -257,7 +257,7 @@ describe('worktrees.remove', () => {
     expect(branches(project)).not.toContain('boite/gone');
   });
 
-  test('the prune after a removal drops registrations gone for over an hour, not fresh ones', async () => {
+  test('a removal leaves the other vanished registrations to git, however old', async () => {
     const project = await repoProject();
     const target = addWorktree(project, 'target');
     const old = addWorktree(project, 'old');
@@ -271,7 +271,8 @@ describe('worktrees.remove', () => {
     await client.call('worktrees.remove', { projectId: project.id, path: target });
     const listed = git(project.path, 'worktree', 'list', '--porcelain');
     expect(listed).not.toContain('boite/target');
-    expect(listed).not.toContain('boite/old');
+    // A prune would also take an unavailable worktree's private HEAD and index: only a person runs one.
+    expect(listed).toContain('boite/old');
     expect(listed).toContain('boite/fresh');
   });
 

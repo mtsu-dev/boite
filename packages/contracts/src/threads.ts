@@ -118,8 +118,9 @@ export interface ThreadWorktreeRemoval {
   /**
    * `pr-merged`: the checkout's exact tip was a merged PR's head. `clean`: no
    * change and no commit missing from every other branch. `applied`: its
-   * commits were on no other branch, but merging them into the project's
-   * default branch changes nothing (they landed rebased, cherry-picked or squashed).
+   * commits were on no other branch, but the project's default branch already
+   * had every file they changed as they left it (they landed rebased,
+   * cherry-picked or squashed).
    */
   reason: 'pr-merged' | 'clean' | 'applied';
   pullRequest?: { number: number; url: string };

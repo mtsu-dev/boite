@@ -186,8 +186,8 @@ keeps its name. The header shows the branch.
   after all its conversations are done or archived, only when its last commit
   is on another branch or in a merged pull request, or its changes are already
   on the default branch. It keeps worktrees with uncommitted changes, including
-  files Git ignores, except build folders such as `node_modules`, a Rust
-  `target` or a Unity `Library`, which it deletes with the worktree. Boite logs where it saved
+  files Git ignores such as `node_modules`, and worktrees on a detached HEAD.
+  Boite logs where it saved
   files that changed during removal or that Boite could not verify. Run
   `boite projects recoveries` from your terminal to find those files and
   check them before deleting them by hand. Deleted copies drop out of the list

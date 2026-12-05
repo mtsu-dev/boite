@@ -722,27 +722,36 @@ describe('why a settled worktree stays', () => {
     };
   }
 
-  test('a registration whose folder is gone is dropped once and never stops the rest of its project', async () => {
+  test('a folder gone by hand stops nothing and leaves every registration to git', async () => {
     const project = await repoProject();
     const gone = await worktreeThread(project, 'Folder deleted by hand');
     const clean = await worktreeThread(project, 'Clean');
     for (const thread of [gone, clean]) await client.call('threads.archive', { threadId: thread.id });
-    const admin = git(gone.cwd, 'rev-parse', '--absolute-git-dir');
+    // A detached worktree outside the core's folders, unavailable for now, its last commit on no branch.
+    const away = join(harness.dataDir, 'away');
+    git(project.path, 'worktree', 'add', '-q', '--detach', away);
+    git(away, 'commit', '-q', '--allow-empty', '-m', 'only here');
+    const orphan = git(away, 'rev-parse', 'HEAD');
+    const awayAdmin = git(away, 'rev-parse', '--absolute-git-dir');
+    renameSync(away, `${away}-unmounted`);
+    const goneAdmin = git(gone.cwd, 'rev-parse', '--absolute-git-dir');
     rmSync(gone.cwd, { recursive: true, force: true });
-    // Git keeps a vanished worktree's registration for the hour `prune --expire` waits.
+    // Old enough for `git worktree prune --expire 1.hour.ago` to drop both.
     const old = (Date.now() - 2 * 3_600_000) / 1000;
-    for (const name of readdirSync(admin)) utimesSync(join(admin, name), old, old);
+    for (const admin of [awayAdmin, goneAdmin]) for (const name of readdirSync(admin)) utimesSync(join(admin, name), old, old);
     const logs = cleanupLogs();
 
     expect((await cleanup.run()).map((entry) => entry.branch)).toEqual([clean.branch]);
-    expect(existsSync(clean.cwd)).toBe(false);
-    expect(git(project.path, 'worktree', 'list', '--porcelain')).not.toContain(basename(gone.cwd));
-    // Its branch keeps its commits: only the registration went.
-    expect(branches(project)).toContain(gone.branch!);
     expect(await cleanup.run()).toEqual([]);
+    expect(existsSync(clean.cwd)).toBe(false);
+    const listed = git(project.path, 'worktree', 'list', '--porcelain');
+    expect(listed).toContain(basename(gone.cwd));
+    expect(listed).toContain(`HEAD ${orphan}`);
+    expect(readFileSync(join(awayAdmin, 'HEAD'), 'utf8').trim()).toBe(orphan);
+    expect(branches(project)).toContain(gone.branch!);
     expect(logs.events().filter((entry) => entry.event === 'worktrees.cleanupSkipped')).toEqual([]);
-    expect(logs.events().filter((entry) => entry.event === 'worktrees.dropped')).toEqual([
-      expect.objectContaining({ message: expect.stringContaining('1 worktree registration') }),
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept' && entry.message.includes(gone.cwd))).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('folder is gone') }),
     ]);
   });
 
@@ -768,46 +777,123 @@ describe('why a settled worktree stays', () => {
     expect((await summary(applied.id)).worktreeRemoved).toMatchObject({ reason: 'applied', branch: applied.branch, branchDeleted: true });
   });
 
-  test.skipIf(process.platform === 'win32')('build folders go with a settled worktree; any other ignored file keeps it', async () => {
+  test('a merge driver that keeps the default side, or a replaced object, never proves a head applied', async () => {
     const project = await repoProject();
-    const tracked: Record<string, string> = {
-      '.gitignore': ['node_modules', 'target/', 'Library/', 'Temp/', 'Logs/', 'obj/', 'bin/', '__pycache__/', '.venv/', '.env', ''].join('\n'),
-      'Cargo.toml': '[package]\n',
-      'game/ProjectSettings/ProjectVersion.txt': 'm_EditorVersion: 6000.0\n',
-      'tools/Core/Core.csproj': '<Project />\n',
-    };
-    for (const [name, content] of Object.entries(tracked)) {
-      mkdirSync(dirname(join(project.path, name)), { recursive: true });
-      writeFileSync(join(project.path, name), content);
-    }
+    const driven = await worktreeThread(project, 'Edited what main edited too');
+    writeFileSync(join(driven.cwd, 'README.md'), 'mine\n');
+    git(driven.cwd, 'commit', '-qam', 'mine');
+    const replaced = await worktreeThread(project, 'Added what main added otherwise');
+    const sha = commitWork(replaced.cwd);
+    writeFileSync(join(project.path, 'README.md'), 'theirs\n');
+    writeFileSync(join(project.path, 'work.txt'), 'other\n');
     git(project.path, 'add', '-A');
-    git(project.path, 'commit', '-qm', 'a cargo crate, a unity project and a dotnet tool');
-    const write = (root: string, names: string[]) => {
-      for (const name of names) {
-        mkdirSync(dirname(join(root, name)), { recursive: true });
-        writeFileSync(join(root, name), 'built\n');
-      }
-    };
-    const built = await worktreeThread(project, 'Only build output');
-    write(built.cwd, ['node_modules/pkg/index.js', 'target/debug/app', 'game/Library/cache.bin', 'game/Temp/lock', 'game/Logs/editor.log', 'game/obj/a.o',
-      'tools/Core/bin/Core.dll', 'tools/Core/obj/project.assets.json', 'tools/__pycache__/m.pyc', '.venv/bin/python']);
-    // A link to a shared store goes, never what it points at.
-    const store = join(harness.dataDir, 'shared-store');
-    write(store, ['pkg/keep.js']);
-    mkdirSync(join(built.cwd, 'web'));
-    symlinkSync(store, join(built.cwd, 'web', 'node_modules'));
-    const kept: Record<string, ThreadSummary> = {};
-    // The same folder names where no build stands beside them, and a secret.
-    for (const name of ['docs/target/notes.md', 'art/Library/sketch.psd', 'scripts/bin/deploy.sh', '.env']) {
-      kept[name] = await worktreeThread(project, `Ignored ${name}`);
-      write(kept[name].cwd, [name]);
-    }
-    for (const thread of [built, ...Object.values(kept)]) await client.call('threads.archive', { threadId: thread.id });
+    git(project.path, 'commit', '-qm', 'main moves on');
+    // A driver that keeps the current side and reports success: the merge equals main.
+    writeFileSync(join(project.path, '.git', 'info', 'attributes'), 'README.md merge=keep\n');
+    git(project.path, 'config', 'merge.keep.driver', 'true');
+    // A replacement makes the worktree's file read as main's.
+    git(project.path, 'replace', git(project.path, 'rev-parse', `${sha}:work.txt`), git(project.path, 'rev-parse', 'main:work.txt'));
+    for (const thread of [driven, replaced]) await client.call('threads.archive', { threadId: thread.id });
 
-    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: built.branch, reason: 'clean', branchDeleted: true })]);
-    expect(existsSync(built.cwd)).toBe(false);
+    expect(await cleanup.run()).toEqual([]);
+    for (const thread of [driven, replaced]) expect(existsSync(thread.cwd)).toBe(true);
+    expect(branches(project).sort()).toEqual(['main', driven.branch!, replaced.branch!].sort());
+  });
+
+  test('ignored build output keeps a settled worktree whole', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitignore'), 'node_modules\ntarget/\n');
+    writeFileSync(join(project.path, 'Cargo.toml'), '[package]\n');
+    git(project.path, 'add', '-A');
+    git(project.path, 'commit', '-qm', 'a crate');
+    const built = await worktreeThread(project, 'Only build output');
+    for (const name of ['node_modules/pkg/index.js', 'target/debug/app']) {
+      mkdirSync(dirname(join(built.cwd, name)), { recursive: true });
+      writeFileSync(join(built.cwd, name), 'built\n');
+    }
+    // A link to a shared store: neither the link nor what it points at may go.
+    const store = join(harness.dataDir, 'shared-store');
+    mkdirSync(join(store, 'pkg'), { recursive: true });
+    writeFileSync(join(store, 'pkg', 'keep.js'), 'built\n');
+    if (process.platform !== 'win32') {
+      mkdirSync(join(built.cwd, 'web'));
+      symlinkSync(store, join(built.cwd, 'web', 'node_modules'));
+    }
+    await client.call('threads.archive', { threadId: built.id });
+    const logs = cleanupLogs();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(readFileSync(join(built.cwd, 'node_modules', 'pkg', 'index.js'), 'utf8')).toBe('built\n');
+    expect(readFileSync(join(built.cwd, 'target', 'debug', 'app'), 'utf8')).toBe('built\n');
     expect(readFileSync(join(store, 'pkg', 'keep.js'), 'utf8')).toBe('built\n');
-    for (const [name, thread] of Object.entries(kept)) expect(readFileSync(join(thread.cwd, name), 'utf8')).toBe('built\n');
+    expect(branches(project)).toContain(built.branch!);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('ignored') }),
+    ]);
+  });
+
+  test('a checkout that leaves its proved head while it is removed keeps its registration', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Detached under the removal');
+    await client.call('threads.archive', { threadId: thread.id });
+    let late: string | null = null;
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const moving = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
+      // Another git, after the sweep's read: a detached, clean commit no ref holds.
+      if (late === null && command === 'git' && args[0] === 'worktree' && args[1] === 'move') {
+        git(thread.cwd, 'checkout', '-q', '--detach');
+        git(thread.cwd, 'commit', '-q', '--allow-empty', '-m', 'late');
+        late = git(thread.cwd, 'rev-parse', 'HEAD');
+      }
+      return spawn(id, command, args, options);
+    });
+    restoreSpawn = () => moving.mockRestore();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(late).not.toBeNull();
+    expect(git(project.path, 'worktree', 'list', '--porcelain')).toContain(`HEAD ${late}`);
+    expect(git(thread.cwd, 'rev-parse', 'HEAD')).toBe(late!);
+  });
+
+  test('no git can move the head between the last check and the removal', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Head moved at removal');
+    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
+    const late = git(thread.cwd, 'commit-tree', '-p', 'HEAD', '-m', 'late', 'HEAD^{tree}');
+    await client.call('threads.archive', { threadId: thread.id });
+    let moved: ReturnType<typeof gitResult> | null = null;
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const removing = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
+      if (moved === null && command === 'git' && args[0] === 'worktree' && args[1] === 'remove') {
+        moved = gitResult(project.path, ['--git-dir', admin, 'update-ref', '--no-deref', 'HEAD', late]);
+      }
+      return spawn(id, command, args, options);
+    });
+    restoreSpawn = () => removing.mockRestore();
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, reason: 'clean' })]);
+    expect(moved).not.toBeNull();
+    expect(moved!.code).not.toBe(0);
+    expect(moved!.stderr).toContain('HEAD.lock');
+  });
+
+  test('a detached worktree stays even when another branch holds its commit', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Detached with a witness');
+    git(thread.cwd, 'checkout', '-q', '--detach');
+    const sha = commitWork(thread.cwd);
+    git(project.path, 'branch', 'witness', sha);
+    await client.call('threads.archive', { threadId: thread.id });
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const removing = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
+      // The witness goes as git removes the checkout: only the worktree's HEAD held the commit then.
+      if (command === 'git' && args[0] === 'worktree' && args[1] === 'remove') git(project.path, 'branch', '-D', 'witness');
+      return spawn(id, command, args, options);
+    });
+    restoreSpawn = () => removing.mockRestore();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(git(thread.cwd, 'rev-parse', 'HEAD')).toBe(sha);
   });
 
   test('logs why a worktree stays once, and again only when the reason changes', async () => {

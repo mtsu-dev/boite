@@ -1,22 +1,20 @@
 /*
  * Removes the worktrees the core created once their work is settled. A
  * worktree goes when every thread standing in it has been archived (or done,
- * or deleted) for an hour, nothing in it is uncommitted, and its head is on
- * another branch, is already in a default branch (it landed rebased,
- * cherry-picked or squashed, `WorktreeSweep.appliedIn`) or a merged pull
- * request names that exact head. Ignored build folders (`build-output.ts`) go
- * with it; any other ignored file keeps it. The removal itself is
+ * or deleted) for an hour, it is on a branch, nothing in it is uncommitted or
+ * ignored, and its head is on another branch, is already in a default branch
+ * (it landed rebased, cherry-picked or squashed, `WorktreeSweep.appliedIn`)
+ * or a merged pull request names that exact head. The removal itself is
  * `WorktreeSweep.removeSettled`: a final check of the checkout, ignored files
  * included, and a branch deletion at the verified SHA.
  *
- * A registration whose folder is gone is dropped once git's hour has passed,
- * and never stops the rest of its project. Why a worktree stays is logged
- * when that reason changes, not on every pass.
+ * A registration whose folder is gone stays, for a person or
+ * `git worktree prune` to drop, and never stops the rest of its project. Why
+ * a worktree stays is logged when that reason changes, not on every pass.
  *
  * Only worktrees under a folder the core places them in are considered: the
  * project's `.boite/worktrees`, or the shared storage folder of that project.
- * A worktree no thread stands in also needs a `boite/` branch (or a detached
- * head), no draft reservation and an hour since git last touched it. Any
+ * A worktree no thread stands in also needs a `boite/` branch, no draft reservation and an hour since git last touched it. Any
  * worktree stays while a live thread links an open pull request whose head is
  * its branch in a repository the project fetches from:
  * a delegated worker often runs from another folder and waits on CI there.
@@ -214,29 +212,14 @@ export class WorktreeCleanup {
     }
     // A folder deleted outside git: nothing left to check, only a registration git keeps.
     const vanished = (worktree: Listed) => !existsSync(worktree.path) && this.#core.worktrees.reservations.holder(worktree.path) === null;
-    const gone = ours.filter(({ worktree }) => vanished(worktree)).map(({ worktree }) => worktree.path);
-    let dropped: ReadonlySet<string> = new Set();
-    let undroppable: string | null = null;
-    if (gone.length > 0) {
-      try {
-        dropped = new Set(await this.sweep.dropGone(project, gone));
-      } catch (error) {
-        undroppable = messageOf(error);
-      }
-      if (dropped.size > 0) {
-        this.#core.log('info', `dropped ${dropped.size} worktree registration${dropped.size === 1 ? '' : 's'} of ${project.name} whose folder is gone; their branches stay`, {
-          source: 'worktree-cleanup', event: 'worktrees.dropped', data: { projectId: project.id, count: dropped.size },
-        });
-      }
-    }
     const done: WorktreeCleanupResult[] = [];
     const seen = new Set<string>();
     for (const { worktree, key } of ours) {
       if (this.#stopped(deadline) || budget.removals === 0) break;
-      if (dropped.has(worktree.path)) continue;
       seen.add(key);
       if (vanished(worktree)) {
-        this.#keep(project, worktree, key, undroppable === null ? 'its folder is gone; git drops the registration an hour after' : `its folder is gone and git could not drop it: ${undroppable}`);
+        // A prune would also drop the HEAD and index of any worktree that is only unavailable for now.
+        this.#keep(project, worktree, key, 'its folder is gone; its registration stays for `git worktree prune`');
         continue;
       }
       const memo = `${key}\0${worktree.head ?? ''}`;
@@ -300,23 +283,25 @@ export class WorktreeCleanup {
 
   /** The removal when its work is proved safe, else why it stays, or null when this pass has no proof left to spend. */
   private async settle(project: Project, worktree: Listed, standing: Holder[], claimed: Claims, budget: { proofs: number }): Promise<WorktreeCleanupResult | string | null> {
+    // Its branch keeps the commit once the worktree goes; a detached head has only its witness.
+    if (worktree.branch === null) return 'a detached head: only a worktree on a branch is removed on its own';
     // The cheap reads first; `removeSettled` reads everything again before it removes.
     const left = await this.sweep.leftovers(project, worktree.path);
     const unsaved = [
       ...(left.tracked.length > 0 ? [`${left.tracked.length} uncommitted change${left.tracked.length === 1 ? '' : 's'}`] : []),
       ...(left.untracked.length > 0 ? [`${left.untracked.length} untracked (${left.untracked.slice(0, 3).join(', ')})`] : []),
-      ...(left.ignored.length > 0 ? [`${left.ignored.length} ignored outside build output (${left.ignored.slice(0, 3).join(', ')})`] : []),
+      ...(left.ignored.length > 0 ? [`${left.ignored.length} ignored (${left.ignored.slice(0, 3).join(', ')})`] : []),
     ];
     if (unsaved.length > 0) return unsaved.join('; ');
     let reason: ThreadWorktreeRemoval['reason'] = 'clean';
     let merged: { sha: string; branch: string | null; number: number; url: string } | null = null;
     const unmerged = await this.sweep.unmerged(project, worktree);
     // A local read before any GitHub call: work that landed without a pull request, or under another head.
-    if (unmerged && worktree.head !== null && await this.sweep.appliedIn(project, worktree.head) !== null) reason = 'applied';
+    if (unmerged && worktree.head !== null && await this.sweep.appliedIn(project, worktree.head, worktree.branch) !== null) reason = 'applied';
     else if (unmerged) {
-      const defaults = (await this.sweep.defaultHeads(project)).map((head) => head.ref.replace(/^refs\/(heads|remotes)\//, ''));
+      const defaults = (await this.sweep.defaultHeads(project, worktree.branch)).map((head) => head.ref.replace(/^refs\/(heads|remotes)\//, ''));
       const unproved = `commits on no other branch, not in ${defaults.length > 0 ? defaults.join(' or ') : 'a default branch'}, and no merged pull request names its head`;
-      if (worktree.head === null || worktree.branch === null) return unproved;
+      if (worktree.head === null) return unproved;
       if (budget.proofs === 0) return null;
       budget.proofs--;
       const owner = standing.find((holder) => !holder.deleted) ?? standing[0];
