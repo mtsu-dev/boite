@@ -611,7 +611,7 @@ export class FakeContext {
     this.markdown = options.markdown ?? false;
     const coreId = options.coreId ?? `${secureId()}${secureId()}`;
     if (options.desktopApp) {
-      this.serverUpdate = { ...this.serverUpdate, mode: 'manual', phase: 'idle', version: null, publishedAt: null, received: 0, total: null, error: null };
+      this.serverUpdate = { ...this.serverUpdate, mode: 'manual', choosesChannel: false, phase: 'idle', version: null, publishedAt: null, received: 0, total: null, error: null };
       this.desktopUpdate = initialDesktopUpdate();
     }
     this.agentThreadId = options.agentThreadId ?? null;

@@ -149,6 +149,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'telemetry.export': when('analytics', values => values.analytics === 'off'),
   'telemetry.retryForget': when('analytics', values => values.analytics === 'off'),
   'core.updateInstall': when('updates.server', values => updatesOff(values, 'server')),
+  'core.updateChannel': when('updates.server', values => updatesOff(values, 'server')),
   'core.updateEverything': (values, params) => {
     if (Array.isArray(params.agents) && params.agents.length > 0 && updatesOff(values, 'agents')) return 'updates.agents';
     if (params.server !== undefined && params.server !== null && updatesOff(values, 'server')) return 'updates.server';
