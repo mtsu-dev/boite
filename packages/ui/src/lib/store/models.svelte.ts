@@ -135,7 +135,8 @@ export class Models {
   #lend(key: string, before: ModelInfo[], models: ModelInfo[], read?: string): void {
     const providerId = key.slice(0, key.indexOf('::'));
     const held = this.#lent[key];
-    const lent: Record<string, NonNullable<ModelInfo['effort']>> = {};
+    // Keyed by model id, which the agent names: no prototype, so `constructor` reads as no scale.
+    const lent: Record<string, NonNullable<ModelInfo['effort']>> = Object.create(null);
     if (this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol === 'acp') {
       for (const row of models) {
         if (row.effort !== undefined || row.id === read) continue;

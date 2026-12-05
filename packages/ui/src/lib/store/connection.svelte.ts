@@ -813,6 +813,10 @@ export class Connection {
     const slice = <T>(asked: Promise<T>, apply: (value: T) => void, cancel?: () => void): Promise<void> => asked.then(value => {
       if (current()) apply(value); else cancel?.();
     }).catch(error => { cancel?.(); if (current()) this.ctx.fail(error); });
+    // The cache holds lists under both the providers and the accounts: it is read back once the machine sent both,
+    // never against rows still the copy's.
+    let listsIn = 0;
+    const restoreModels = () => { if (++listsIn === 2) this.ctx.models.restoreModels(); };
     const primary = [
       slice(client.call('projects.list', {}), rows => {
         s.projects = retainRows(s.projects, this.ctx.projects.withPendingArchives(projectRead.apply(rows, s.projects)));
@@ -823,15 +827,14 @@ export class Connection {
       }, () => projectRead.cancel()),
       threadList,
       slice(client.call('providers.list', {}), value => {
-        if (revisions.providers !== this.ctx.metadataRevision.providers) return;
+        if (revisions.providers !== this.ctx.metadataRevision.providers) { restoreModels(); return; }
         s.providers = value.loaded; s.rejectedProviders = value.rejected; s.installStates = installStatesOf(value.loaded);
-        // The cache holds lists under both the providers and the accounts: whichever answers last lets it back in.
-        this.ctx.models.restoreModels();
+        restoreModels();
         this.startup.agentsLoaded('providers');
       }),
       slice(client.call('accounts.list', {}), rows => {
         s.accounts = retainRows(s.accounts, accountRead.apply(rows, s.accounts));
-        this.ctx.models.restoreModels();
+        restoreModels();
         this.startup.agentsLoaded('accounts');
       }, () => accountRead.cancel()),
       slice(client.call('settings.get', {}), value => {

@@ -539,8 +539,9 @@ account list no longer names that account, even if its providers never list.
 While the providers or accounts on screen are the copy's, nothing is written
 from them outside the copy: the plain models cache waits for the machine's
 lists, and the copy's agents go back only into the copy's own scope. That
-cache is read back once the machine's providers and accounts both match the
-ones it was written under, whichever of the two lists answers last. The composer asks the machine for
+cache is read back once the machine has sent both its providers and its
+accounts, and only if both match the ones it was written under, never against
+rows still the copy's. The composer asks the machine for
 model lists only once it answers, not from the copy's agents before hello, and
 its first look at the copy's model list does not force a fresh read: the
 machine answers with the catalog its agent holds. When an ACP agent's general
@@ -556,8 +557,10 @@ tracked for a purge, which takes it off, until then. The copy itself is written 
 its own scope only, so a model read that fails or never comes before the app
 closes leaves the next launch the same chip. A send on a lent level still waits
 for the model's own read before it trusts the level. Only the model in use is
-read on its own, so a lent scale on another model of that list stays until the
-user picks it; a changed account or a dropped catalog ends every scale lent to
+read on its own, so a lent scale on another model of that list
+stays until the user picks it, and after a forced reread of the list the model
+in use keeps its lent scale until the next send or a change of model asks its
+own read; a changed account or a dropped catalog ends every scale lent to
 it. An account label shared with the
 machines (an old per-device favorite, a model starred) comes only from the
 machine's own account rows, never from the copy's. A copy whose agents do not

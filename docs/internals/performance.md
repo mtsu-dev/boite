@@ -537,7 +537,10 @@ after the other with
 
 The machine's load was 15 during the before runs and 28 during the after runs,
 from other work: the times are not comparable between the two and are given
-for the after build only. The counts are what changed.
+for the after build only. The counts are what changed. A rerun of the phone
+cells on the final revision, at load 4, kept 0 px, 5/5 chips, 5/5 first taps
+and 5/5 keys, with the key typed at 1157 (1183) ms on loopback and
+1655 (1704) ms on the slow link.
 
 Two causes put the phone's field 48 px off, both on the way the models
 reach the composer:
@@ -545,8 +548,8 @@ reach the composer:
 - The plain models cache was read back only when the account list answered,
   and compared with the providers then on screen. When the account list came
   first, the providers were still empty, the cache was refused, and the
-  composer was drawn with no model at all. It is now read back by whichever of
-  the two lists answers last.
+  composer was drawn with no model at all. It is now read back once the
+  machine has sent both lists.
 - The agent's general list, answered by a restarted machine, names no scale
   for `fake-smart`. The cache and the copy showed one; the answer took it off
   until the model's own read put it back, and the row under the field changed

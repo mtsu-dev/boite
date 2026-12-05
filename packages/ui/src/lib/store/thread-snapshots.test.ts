@@ -1597,6 +1597,31 @@ test('the plain models cache comes back when the machine answers its accounts be
   expect(next.probedModels[key]).toEqual(list);
 });
 
+test('the plain models cache waits for the machine\'s own accounts: one renamed since is not matched against the copy\'s', async () => {
+  const { store, backend, threads, write } = await returning();
+  const row = threads.find(thread => thread.id === 't-descriptors')!;
+  const key = `${row.providerId}::${row.accountId}`;
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.probeModels(row.providerId, row.accountId, true);
+  expect(store.probedModels[key]?.length).toBeGreaterThan(0);
+  window.dispatchEvent(new Event('pagehide'));
+  // The copy keeps the same agents, but no model list.
+  await write({ agents: { providers: store.providers, accounts: store.accounts, models: null } });
+  const label = store.accountOf(row.accountId)!.label;
+  await backend.call('accounts.rename', { accountId: row.accountId, label: 'Renamed since' });
+  const next = new Store();
+  stores.push(next);
+  let hello = false;
+  const answered = stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'accounts.list' && !answered.includes('providers.list')));
+  const boot = next.boot();
+  await vi.waitFor(() => expect(next.accountOf(row.accountId)?.label).toBe(label));
+  hello = true;
+  await boot;
+  expect(next.accountOf(row.accountId)?.label).toBe('Renamed since');
+  expect(next.probedModels[key]).toBeUndefined();
+});
+
 test('a model starred on an account still the copy\'s, its account list having failed, shares no label of the copy', async () => {
   const { store, backend, row, model } = await keptAgents(accounts => accounts.map(account => ({ ...account, label: 'Copy label' })));
   const call = backend.call.bind(backend);

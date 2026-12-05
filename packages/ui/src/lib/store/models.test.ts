@@ -178,6 +178,18 @@ test.each([
   expect(cache.modelsOf('opencode', 'acc-o')[0]?.effort?.levels.map(level => level.id)).toEqual(['max']);
 });
 
+test('a model named like an object\'s own property is lent no scale it never showed', () => {
+  const opencode = { id: 'opencode', name: 'OpenCode', protocol: 'acp', models: [] };
+  const scale = { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' };
+  const key = 'opencode::acc-o';
+  const cache = models({ providers: [opencode], modelsOf: (provider: string, id: string) => cache.modelsOf(provider, id) });
+  cache.probedModels = { [key]: [{ id: 'm', name: 'M', effort: scale }, { id: 'constructor', name: 'C' }, { id: '__proto__', name: 'P' }] };
+  const general = [{ id: 'm', name: 'M' }, { id: 'constructor', name: 'C' }, { id: '__proto__', name: 'P' }];
+  cache.takeProbed(key, general);
+  cache.takeProbed(key, general);
+  expect(cache.modelsOf('opencode', 'acc-o').map(row => [row.id, row.effort])).toEqual([['m', scale], ['constructor', undefined], ['__proto__', undefined]]);
+});
+
 test('model discovery waits for the machine to answer: drawn from the saved copy before hello, it asks nothing', async () => {
   const account = { ...accounts[0]!, status: 'ok' };
   const call = vi.fn(() => Promise.resolve({ models: [{ id: 'm', name: 'M' }], probedAt: 1 }));
