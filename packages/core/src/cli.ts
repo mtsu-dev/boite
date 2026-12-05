@@ -36,8 +36,10 @@ export interface CliIo {
   err(text: string): void;
   env: Record<string, string | undefined>;
   cwd: string;
-  /** Everything piped in, for a command that reads `-`. */
-  stdin?(): Promise<string>;
+  /** Everything piped in, for a command that reads `-`; past `maxBytes`, only the first `maxBytes + 1` bytes. */
+  stdin?(maxBytes?: number): Promise<string>;
+  /** True when stdin is a terminal, not a pipe or a file. */
+  stdinIsTerminal?: boolean;
 }
 
 const STATUS_LETTER: Record<GitChange['status'], string> = {
@@ -707,8 +709,25 @@ export function processIo(): CliIo {
     err: (text) => process.stderr.write(text),
     env: process.env,
     cwd: process.cwd(),
-    stdin: () => Bun.stdin.text(),
+    stdin: (maxBytes) => maxBytes === undefined ? Bun.stdin.text() : readBounded(Bun.stdin.stream(), maxBytes),
+    stdinIsTerminal: process.stdin.isTTY === true,
   };
+}
+
+/** A stream's text, read no further than one byte past `maxBytes`, so a caller can refuse a longer one without waiting for its end. */
+export async function readBounded(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<string> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (total <= maxBytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  if (total > maxBytes) await reader.cancel();
+  reader.releaseLock();
+  return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, maxBytes + 1));
 }
 
 /** One line on what a watch last saw, for `boite pr watch` and `unwatch`. */

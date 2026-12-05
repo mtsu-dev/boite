@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { AGENT_ENV, RpcErrorCode, virtualDesktopCommandError, virtualDesktopSizeError } from '@boite/contracts';
-import { runCli } from '../src/cli.ts';
+import { readBounded, runCli } from '../src/cli.ts';
 import { desktopCommand, inBoiteWords } from '../src/desktop-cli.ts';
 import { AgentDesktopTool, type AgentDesktopRelease } from '../src/desktop/agent-desktop.ts';
 import { parse } from '../src/cli-args.ts';
@@ -99,6 +99,38 @@ test.skipIf(!posix)('a desktop the policy turned off takes no more commands, and
     for (const code of [RpcErrorCode.Unavailable, RpcErrorCode.MethodNotFound]) {
       expect((await desktopCommand(['click', '@s1:e1'], io, client({ available: true }, code), 'thr')).output?.stdout).toBe('own click @s1:e1\n');
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!posix)('--stdin hands agent-desktop the caller\'s piped text, kept off its command line', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-desktop-stdin-'));
+  try {
+    writeFileSync(join(dir, 'agent-desktop'), '#!/bin/sh\nprintf "%s|" "$@"\ncat\n');
+    chmodSync(join(dir, 'agent-desktop'), 0o755);
+    const session = { kind: 'x11', display: ':9', width: 1280, height: 800, apps: [], env: { DISPLAY: ':9' } };
+    const client = {
+      call: async (method: string) => method === 'desktop.status' ? { session, support: { available: true } } : { path: join(dir, 'agent-desktop') },
+    } as unknown as Parameters<typeof desktopCommand>[2];
+    const io = { cwd: dir, env: { PATH: '/usr/bin:/bin' }, out: () => {}, err: () => {} };
+    const piped = await desktopCommand(['set-value', '@s1:e1', '--stdin'], { ...io, stdin: async () => 'hunter2 --headed\n' }, client, 'thr');
+    expect(piped.output?.stdout).toBe('set-value|@s1:e1|--stdin|hunter2 --headed\n');
+    // A word after -- is text, not the flag: nothing is read.
+    const text = await desktopCommand(['set-value', '@s1:e1', '--', '--stdin'], { ...io, stdin: async () => { throw new Error('read'); } }, client, 'thr');
+    expect(text.output?.stdout).toBe('set-value|@s1:e1|--|--stdin|');
+    expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], io, client, 'thr'))).toThrow('type --stdin reads text piped or redirected from a file, which this caller does not provide');
+    // A terminal is no pipe: nothing is read, where reading would wait for an end of input.
+    expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], { ...io, stdinIsTerminal: true, stdin: async () => { throw new Error('read'); } }, client, 'thr'))).toThrow('which this caller does not provide');
+    expect(await thrown(desktopCommand(['type', '@s1:e1', '--stdin'], { ...io, stdin: async () => 'x'.repeat(128 * 1024 + 1) }, client, 'thr'))).toThrow('takes at most 131072 bytes');
+    // A pipe still open past the bound is read no further: the refusal does not wait for its end.
+    let more!: ReadableStreamDefaultController<Uint8Array>;
+    const open = new ReadableStream<Uint8Array>({ start: controller => { more = controller; } });
+    more.enqueue(new Uint8Array(100_000).fill(120));
+    more.enqueue(new Uint8Array(40_000).fill(120));
+    expect((await readBounded(open, 128 * 1024)).length).toBe(128 * 1024 + 1);
+    const ended = new ReadableStream<Uint8Array>({ start: controller => { controller.enqueue(new TextEncoder().encode('é ok')); controller.close(); } });
+    expect(await readBounded(ended, 128 * 1024)).toBe('é ok');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -228,6 +260,8 @@ test('agent-desktop\'s guide and help speak boite desktop, and its prose and app
   expect(inBoiteWords('```bash\\nsession_id=$(agent-desktop session start --name doc)\\n  agent-desktop session end "$session_id"\\n```'))
     .toBe('```bash\\nsession_id=$(boite desktop session start --name doc)\\n  boite desktop session end "$session_id"\\n```');
   expect(inBoiteWords('`AGENT_DESKTOP_HOME` or `~/.agent-desktop` stays')).toBe('`AGENT_DESKTOP_HOME` or `~/.agent-desktop` stays');
+  // boite desktop refuses these two, so the guide keeps agent-desktop's own name for them.
+  expect(inBoiteWords('```bash\\nagent-desktop sandbox start demo\\nagent-desktop mcp\\nagent-desktop snapshot\\n```')).toBe('```bash\\nagent-desktop sandbox start demo\\nagent-desktop mcp\\nboite desktop snapshot\\n```');
 });
 
 describe.skipIf(!posix)('the agent-desktop Boite installs', () => {
