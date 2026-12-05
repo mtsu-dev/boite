@@ -1740,9 +1740,11 @@ into a `model_fallback` notice (`from`, `to`; the refusal category in
 `detail`); the client words it and signs that turn's answer with `to`. The
 session also records `fallback_model` as the model the live query runs, as it
 records a permission mode the CLI changed by itself, so the next turn's live
-setup calls `setModel` with the thread's own model. The refused attempt's
-parts are dropped like an `api_retry`'s: a `refusal` stop reason keeps the
-attempt open until that frame, which retracts it. Without that, a warm
+setup calls `setModel` with the thread's own model. The turn keeps the
+range of parts of the last message a `refusal` stop reason ended, and the
+frame blanks that range: the CLI can send it before the fallback model's
+answer, during it or after it (CLI 2.1.337), so the range is not the current
+attempt. Without that, a warm
 session answered every later turn on the fallback model while the thread
 named its own. A `local` fallback (a subagent, `/btw`) leaves both alone.
 
