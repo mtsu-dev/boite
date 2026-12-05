@@ -438,6 +438,9 @@ export class StartupListState {
     return !!agents && (this.ctx.store.providers === agents.providers || this.#copyAccounts(agents));
   }
 
+  /** The Store's providers are still the copy's. */
+  holdsCopyProviders(): boolean { return !!this.#preview?.agents && this.ctx.store.providers === this.#preview.agents.providers; }
+
   /** The account on screen under `accountId` is still a row the copy put there. */
   isCopyAccount(accountId: string): boolean {
     const rows = this.#preview?.agents?.accounts, account = this.ctx.store.accountOf(accountId);

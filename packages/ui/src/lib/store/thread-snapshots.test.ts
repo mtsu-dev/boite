@@ -1829,6 +1829,28 @@ test('a core that sent one list and a catalog, then the client reaches another c
   holdAccounts = holdProviders = false;
 });
 
+test('a core that replaced the copy\'s providers but not its accounts leaves no provider behind on the next core', async () => {
+  const { store, backend } = await keptAgents();
+  let hello = false, holdProviders = false;
+  const pushed: Parameters<typeof stubSocket>[3] = {};
+  stubSocket(backend, method => method === 'hello' ? !hello : method === 'accounts.list' || (holdProviders && method === 'providers.list'), [], pushed);
+  void store.boot().catch(() => undefined);
+  await vi.waitFor(() => expect(store.providers.some(provider => provider.name === 'Kept agent')).toBe(true));
+  hello = true;
+  // The first core listed its providers; the accounts on screen are still the copy's.
+  await vi.waitFor(() => {
+    expect(store.providers.length).toBeGreaterThan(0);
+    expect(store.providers.some(provider => provider.name === 'Kept agent')).toBe(false);
+  }, { timeout: 5000 });
+  expect(store.accounts.length).toBeGreaterThan(0);
+  holdProviders = true;
+  pushed.core = { ...backend.core!, coreId: 'core-other' };
+  pushed.drop!();
+  await vi.waitFor(() => expect(store.core?.coreId).toBe('core-other'), { timeout: 5000 });
+  expect(store.providers).toEqual([]);
+  expect(store.installStates).toEqual({});
+});
+
 test('a socket that comes back on another core at the address drops the agents the last one listed, shown and kept', async () => {
   const { snapshots, store, backend, scope } = await returning();
   let holdAgents = false;

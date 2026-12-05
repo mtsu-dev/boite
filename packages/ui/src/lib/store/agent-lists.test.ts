@@ -1,0 +1,82 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { MODEL_CACHE_WRITE_MS, Models } from './models.svelte';
+import { AgentLists } from './agent-lists';
+import type { StoreContext } from './context';
+
+const providers = [{ id: 'claude', name: 'Claude', protocol: 'claude-sdk', models: [] }];
+const accounts = [{ id: 'acc-1', providerId: 'claude', label: 'Main', status: 'ok' }, { id: 'acc-2', providerId: 'claude', label: 'Other', status: 'ok' }];
+const first = [{ id: 'first', name: 'First' }];
+const later = [{ id: 'later', name: 'Later' }];
+
+/** A store on one core whose lists the machine sends on each load, with the real cache and its provenance. */
+function machine() {
+  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a' }, principal: 'owner', providers, accounts, installStates: {} };
+  const startup = { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyProviders: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false };
+  const ctx = { client: {}, store, accounts: { rejectedProviders: [] }, connection: { startup } } as unknown as StoreContext & { connection: { agents: AgentLists } };
+  const models = new Models(ctx);
+  Object.assign(ctx, { models });
+  const lists = new AgentLists(ctx);
+  ctx.connection.agents = lists;
+  /** One load: the providers, then the accounts, as the machine answers them now. */
+  const load = (now: Partial<typeof store> = {}) => {
+    lists.loading();
+    Object.assign(store, now);
+    lists.listIn('providers');
+    lists.listIn('accounts');
+  };
+  const cached = () => JSON.parse(localStorage.getItem('boite.models.v1:' + JSON.stringify([store.endpointUrl, store.core.dataDir])) ?? 'null') as { accounts: unknown; models: Record<string, unknown> } | null;
+  return { store, models, lists, load, cached };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.useFakeTimers();
+});
+
+afterEach(() => vi.useRealTimers());
+
+test('a write the last load armed goes under its lists, and a catalog of the next load never joins it', () => {
+  const { store, models, lists, cached } = machine();
+  lists.loading();
+  lists.listIn('providers');
+  lists.listIn('accounts');
+  models.takeProbed('claude::acc-1', first);
+  models.saveModels();
+  // The link comes back: the providers are in, the accounts not yet, and a catalog answers meanwhile.
+  lists.loading();
+  store.providers = providers.map(provider => ({ ...provider }));
+  lists.listIn('providers');
+  models.takeProbed('claude::acc-2', later);
+  models.saveModels();
+  expect(cached()?.models).toEqual({ 'claude::acc-1': first });
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()?.models).toEqual({ 'claude::acc-1': first });
+});
+
+test('a catalog of an account that changed while the link was down goes, on screen and on disk', () => {
+  const { models, load, cached } = machine();
+  load();
+  models.takeProbed('claude::acc-1', first);
+  models.saveModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  // Meanwhile the account was signed in again elsewhere: the core dropped its catalog, the client heard nothing.
+  const renamed = accounts.map(account => account.id === 'acc-1' ? { ...account, label: 'Signed in again' } : { ...account });
+  load({ accounts: renamed });
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
+  models.takeProbed('claude::acc-2', later);
+  models.saveModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()?.accounts).toEqual(renamed);
+  expect(cached()?.models).toEqual({ 'claude::acc-2': later });
+});
+
+test('a reload that brings the same rows keeps the catalogs probed under them', () => {
+  const { models, load, cached } = machine();
+  load();
+  models.takeProbed('claude::acc-1', first);
+  models.saveModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  load({ providers: providers.map(provider => ({ ...provider })), accounts: accounts.map(account => ({ ...account })) });
+  expect(models.probedModels['claude::acc-1']).toEqual(first);
+  expect(cached()?.models).toEqual({ 'claude::acc-1': first });
+});

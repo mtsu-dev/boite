@@ -543,8 +543,8 @@ paired again at its address), the copy keeps only providers and accounts that
 client sent, or the copy's own; a hello that names another core or principal
 than the last hello (the same client reaching another core at the address)
 drops what the last one sent, its lists even if only one came and its model
-lists, before anything draws them; the copy's own agents stay, checked against
-that hello on their own. While the providers or accounts on screen are the copy's, nothing is written
+lists, before anything draws them; each list still the copy's own stays,
+checked against that hello on its own. While the providers or accounts on screen are the copy's, nothing is written
 from them outside the copy: the plain models cache waits for the machine's
 lists, and the copy's agents go back only into the copy's own scope. The
 machine's providers are in whether they come as the answer to its list or as
@@ -559,7 +559,10 @@ page leaving): its lists go under this session's own first, so the disk never
 holds this session's lists alone. A write asked before the client sent both
 lists of a load (the first, or a reload after the link came back) goes under
 the ones that load brings, cache or not, so the next launch can read it; one
-asked after keeps the lists of its moment. A write the last connection still held for
+asked after keeps the lists of its moment, and one still waiting when a reload
+starts goes then, before a list of that reload joins it. A reload whose lists
+changed a provider or an account drops that one's model lists, as the event the
+client missed while the link was down would have. A write the last connection still held for
 its own read-back is dropped when the store attaches to the next one, and the list of an account the machine has not answered yet (the
 one the copy still shows) stays in it; a purge of the copy before that answer
 shows the cache's list for that account instead. A catalog the machine dropped on this
