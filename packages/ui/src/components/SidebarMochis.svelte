@@ -27,12 +27,11 @@
   import { deskRollup, deskThreads, holdsOpen, type DeskThread } from '../lib/mochi-desk';
   import FoldHeader from './FoldHeader.svelte';
   import FoldMore from './FoldMore.svelte';
-  import ForYou from './ForYou.svelte';
   import MochiCard from './MochiCard.svelte';
 
   /**
-   * The head of the desktop's sidebar, above the project cards: "For you" (ForYou.svelte), then the Mochis category,
-   * a fold like Inactive or No threads whose open state the list's layout keeps. Its header counts the mochis and
+   * The head of the desktop's sidebar, above the project cards: the Mochis category (what the mochis ask the user is
+   * listed in Activity too), a fold like Inactive or No threads whose open state the list's layout keeps. Its header counts the mochis and
    * teams of every machine and, folded or open, says how many need the user. Inside, a card each (MochiCard.svelte):
    * the ones that need the user first, then the ones at work, then the rest, each group in the order the user dragged
    * (lib/rail-order.svelte.ts), the arrow keys, Home and End moving a focused card within its group. Under a card, the
@@ -300,7 +299,6 @@
 {/snippet}
 
 <div class="sidebar-mochis" data-testid="sidebar-mochis">
-  <ForYou {store} />
   {#if botsOn}
     <section class="category" class:reordering={reorder.dragging !== null} aria-label={labels.heading} data-testid="sidebar-mochis-category">
       <div class="category-head">

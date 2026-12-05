@@ -202,8 +202,8 @@ embeds, and start inline fake cores, so `shellRust` follows those paths and the
 ones that select every check. 7 of the 100 PRs before 2026-10-19 touched them,
 yet all ran the tests: 3.6 runner minutes on Windows, 3.5 on Apple Silicon and
 0.9 on Linux per green PR run. Every check name is required; see
-[check names](#check-names) before renaming a job. The `release.yml` job names
-that `server-provenance.ts` checks stay fixed too.
+[check names](#check-names) before renaming a job. The `release-candidate.yml`
+job names that `server-provenance.ts` checks stay fixed too.
 
 Intel macOS packages are cross-built on the Apple Silicon runner with
 `BOITE_TARGET=x86_64-apple-darwin`. The core compiles for `bun-darwin-x64`, and
@@ -532,7 +532,9 @@ Fold-reveal coverage includes lazy rows arriving after the opening animation;
 the follow period starts when content is ready, and user input still cancels it.
 
 The Windows job shares release-profile Rust dependencies, builds the installer
-once, and stages its existing core beside the shell for native E2E. The shell's
+once, and stages its existing core beside the shell for native E2E. A build
+that does not publish signs its updater payload with a throwaway key, as the
+portable jobs do, so every run proves the `.sig` a release needs. The shell's
 Rust tests run beside it in their own job, which restores the same
 `desktop-release-v2` cache and never saves it: the test build turns on
 `tauri/test` and drops `custom-protocol`, so it needs neither the UI nor the
@@ -561,10 +563,30 @@ and 260 in pull request run 39165484727 to 1, 33 and 1 in run 39251281108 once
 neither was set. The desktop Rust caches moved
 to `-v2` keys at the same time: rust-cache never rewrites a key it restored in
 full, and the v1 caches of macOS x64 and Linux arm64 held only those crates.
-Both desktop jobs get 60 minutes instead of 35 when publishing. The cache is
-saved from `main`, so a publishing run also
-compiles its dependencies with LTO, an estimated 7 to 8 minutes more per
-platform. On Windows `stage:core` no longer compiles `dist/boite-core.exe`:
+Both desktop jobs get 60 minutes instead of 35 when publishing. Those flags
+change every crate's fingerprint, so a publishing build has a Rust cache of
+its own: the same keys with `-ship` added (`desktop-release-v2-ship`,
+`desktop-portable-<runner>-v2-ship`). The nightly saves it from `main`; a
+release candidate, on its release branch, restores it and never saves. The
+environment variables are set in the build step, after the cache step has
+hashed the environment, so without the suffix both profiles shared one key and
+rust-cache never rewrites a key it restored in full: every publishing build
+recompiled its dependencies. Measured on 2026-12-04 with `tauri build
+--no-bundle` on the shipped profile (run 47442227334, branch `bench/ship-lto`),
+first with the CI cache, then again on the same runner with the dependencies
+the first build left, which is what the `-ship` cache restores. Restoring a
+desktop cache of that size took 11 to 18 s in the same jobs, so the measured
+saving is that much smaller on a fresh runner:
+
+| runner | fat LTO, CI cache | fat LTO, dependencies built | thin LTO, dependencies built | binary fat / thin |
+| --- | ---: | ---: | ---: | ---: |
+| Windows x64 | 302 s | 173 s | 110 s | 14.6 / 15.9 MB |
+| Linux x64 | 265 s | 144 s | 93 s | 50.3 / 72.1 MB |
+| macOS arm64 | 310 s | 137 s | 88 s | 13.0 / 22.9 MB |
+
+The cache saves close to two minutes per platform. Fat LTO stays: thin would save about
+one more minute but grow the macOS shell by 77 % and the Linux one by 43 %,
+which every user downloads. On Windows `stage:core` no longer compiles `dist/boite-core.exe`:
 2026-10-17, four alternating local runs of the old and new command, median
 5.4 s against 3.4 s, and a 105 MB write less.
 
@@ -921,15 +943,26 @@ resetting the counter each UTC day. For example, September 15's first build is
 `2.0.0-nightly.20260915.1`, then `.2` for a new commit. Build inputs stamp the
 version; source manifests retain theirs.
 
-The CI check runs first, since it decides which commit gets built; the
-version, desktop builds, APKs and native image builds follow on that commit,
+The run has two small Ubuntu jobs around the builds. `CI passed` checks CI,
+since it decides which commit gets built, then computes the version on that
+commit; the desktop builds, APKs and native image builds follow on it,
 alongside one another. A scheduled run usually finds its CI long finished, so
 the wait costs nothing there; a dispatch right after a merge waits for that
-run before building. Only after all pass does reservation bind the tag to the exact commit. A publishing
-failure keeps that tag for retry, including on a later day. A reserved tag alone
-is not a successful release. `server-manifest.yml` promotes the tested digests
-to `nightly`, the version and commit tags after reservation. It never moves
+run before building. Only after all pass does `Publish release` start: it
+reserves the tag on the exact commit, promotes the tested image digests to
+`nightly`, the version and commit tags (the `server-manifest` action, which
+`server-manifest.yml` also runs for main), creates the release and moves the
+desktop feed. A publishing failure keeps that tag for retry, including on a
+later day. A reserved tag alone is not a successful release. A rerun of the
+job keeps a tag that names its commit and refuses one that names another,
+goes straight to the feed when the prerelease is already published, and does
+not move `nightly` once a newer nightly is published. It never moves
 stable Docker `latest` or GitHub's latest stable release.
+
+These were six jobs, each waiting for a runner of its own: on 2026-12-04 the
+tag reservation alone waited 1 min 12 s behind merge queue runs for a 7 s step,
+and the image promotion after it was queued again (run 47439844248). One job
+pays that wait once. A dry run stops before `Publish release`.
 
 Stable and nightly desktop tracks share the regular install and data; Boite Dev
 is separate ([updates](updates.md)). The server uses `dev`; use separate Compose
@@ -998,21 +1031,24 @@ push cancels the pull request's labeler run still queued or running: on
 
 A `v<version>` tag must match package, Cargo and Tauri versions. Manual `release`
 uses those versions and creates its tag after checks; neither entry increments
-them. Full CI produces the tested signed desktop/server artifacts, updater
-manifest and checksums for a maintainer-reviewed draft. Nightlies publish a
+them. The release branch's push runs full CI in `release-candidate.yml`, which
+produces the tested signed desktop/server artifacts; `release.yml` only drafts
+from that run, with the updater manifest and checksums, for a maintainer-reviewed
+draft ([the release candidate](releasing.md#the-release-candidate)). Nightlies publish a
 prerelease automatically. [Releasing](releasing.md#signed-update-artifacts)
 owns signing and the nine updater targets.
 
-Stable release images build and smoke-test once per architecture in `server.yml`,
-using release-intended telemetry flags with networking disabled for smoke.
-Run-specific staging tags retain the tested digests. The draft stores
-`server-images.json` with SHA, version, tag, run ID/attempt and both digests, and
-includes it in checksums. This metadata survives the one-day workflow digest
-artifact retention.
+Stable release images build and smoke-test once per architecture in the release
+candidate's `server.yml` call, using release-intended telemetry flags with
+networking disabled for smoke. Run-specific staging tags retain the tested
+digests, and the candidate keeps the digest artifacts 30 days. The draft stores
+`server-images.json` (schema 2) with SHA, version, tag, the candidate's
+run ID/attempt, ref, event and both digests, and includes it in checksums. This
+metadata survives the workflow artifacts.
 
 On publication, `publish-server.yml` validates that metadata against the exact
-release, tag commit, workflow run/attempt and successful version, verification,
-image and draft jobs. Skipped or unrelated runs cannot supply proof. Publication
+release, tag commit, `release-candidate.yml` run/attempt and its successful
+version, verification and image jobs. Skipped or unrelated runs cannot supply proof. Publication
 promotes those digests without rebuilding to the version tag and the compatible
 `sha-<full commit>` alias. The SHA alias is mutable: stable and nightly builds
 of the same commit can have different channels and versions, and either can

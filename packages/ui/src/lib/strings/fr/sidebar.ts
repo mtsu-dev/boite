@@ -191,10 +191,6 @@ export const fr: Translation = {
       yourTurnOne: '1 mochi vous attend',
       yourTurnMany: '{count} mochis vous attendent',
       desk: 'Fils gérés par {name}',
-      forYou: 'Pour vous',
-      forYouWaiting: 'Pour vous, {count} en attente',
-      forYouEmpty: 'Rien ne vous attend',
-      kind: { question: 'Question', permission: 'Permission', card: 'Changement à approuver' },
     }
   }
 };

@@ -47,7 +47,7 @@ thread is archived too and read-only; unarchiving the mochi restores it.
 
 On a desktop, every mochi and team of every machine sits in the Mochis
 category at the head of the thread list (`SidebarMochis.svelte`, mounted by
-`Sidebar.svelte`), under For you and above the project cards; the list stays
+`Sidebar.svelte`), above the project cards; the list stays
 drawn for them before any project (`mochisListed`, `lib/sidebar-mochis.ts`).
 The category is a fold like the project sections (`FoldHeader`, fold
 `mochis` of `projectThreadView`, open by default and kept in the startup
@@ -94,13 +94,11 @@ mochi, a team or opens the mochi engine; a right click or a long press on a
 card opens the row menu below, a team's its chat's (`teamMenuItems`, loaded
 with the Teams chunk).
 
-For you (`ForYou.svelte`) counts what waits on the user across every machine
-(`forYou`, `lib/for-you.ts`): each machine's `pendingQuestions` and
-`pendingPermissions`, once per request id, a setting, mochi setting or team
-card counted as a change to approve. Its list is a menu, newest first, each
-item naming the mochi whose conversation asks (else the thread's title) with
-the request's excerpt; a pick opens that mochi (`workspace.showAgents`) or
-the thread.
+A mochi's own conversation is listed in Activity only while it asks the user
+(`activityEvents`, `contracts/src/activity.ts`): a question, a permission or a
+setting, mochi setting or team card. Its picture says the rest of how it
+stands. The row's verb opens it through `workspace.select`, which takes a
+mochi's thread to the Mochis page (`Threads.pageOf`).
 
 Clicking a mochi opens the Mochis page in the main column, the sidebar left as
 it was: its conversation with `AgentHeader.svelte` in the window's top bar

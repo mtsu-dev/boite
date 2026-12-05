@@ -30,10 +30,11 @@ import type { ChainEntry } from './chain.ts';
 import { ContextUsage } from './context-usage.ts';
 import { CONTEXT_FULL, contextFullReason } from './context-full.ts';
 import { hookEndPart } from './hooks.ts';
-import { noticePart } from './notices.ts';
+import { noticePart, sessionFallbackModel } from './notices.ts';
 import { PROMPT_EFFORT } from './config.ts';
 import type { ClaudeSession } from './session.ts';
 import { claudeProgress } from './progress.ts';
+import { type BlockEntry, type ToolEntry, writesProgressAsThinking } from './turn-entries.ts';
 
 /** What the CLI answers a `resume` whose transcript is gone (CLI 2.1.282, probed offline). */
 const MISSING_SESSION = /^No conversation found with session ID: /;
@@ -45,51 +46,7 @@ function resultPromptIds(result: SDKResultMessage): string[] {
   return result.user_message_uuids ?? (result.user_message_uuid === undefined ? [] : [result.user_message_uuid]);
 }
 
-interface ToolEntry {
-  index: number;
-  name: string;
-  input: unknown;
-  /** The JSON of `input` while the model types it; null once the parsed input has landed. */
-  inputText: string | null;
-  output: string | null;
-  status: ToolStatus;
-  documents: ToolDocument[];
-  /** What the CLI's `tool_use_summary` said of the batch this call ran in. */
-  summary: string | null;
-  /**
-   * The call finished and its card was written: `input`, `output` and
-   * `documents` live in the stored part only, and a later change patches it.
-   */
-  released: boolean;
-  /**
-   * The result's image documents, kept past the release: a call that lands
-   * after its result (a replay) writes the card's documents again, its diffs
-   * first and these behind them.
-   */
-  images: ToolDocument[];
-}
-
 type UserMessage = Extract<SDKMessage, { type: 'user' }>;
-
-/** One block of the API message being read: what tells a progress update from reasoning. */
-interface BlockEntry {
-  kind: 'thinking' | 'other';
-  /** The part a thinking block writes into. */
-  index: number | null;
-  text: string;
-}
-
-/**
- * Claude 5.1 and later write the short line they put ahead of a tool call
- * ("Now I'll check the tests.") as a thinking block, at most one per call,
- * instead of a text block. Older models write it as text.
- */
-function writesProgressAsThinking(model: string | null): boolean {
-  const match = model === null ? null : /claude-[a-z]+-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(model);
-  if (match === null) return false;
-  const major = Number(match[1]);
-  return major > 5 || (major === 5 && Number(match[2] ?? 0) >= 1);
-}
 
 /** One turn: what it wrote, what it cost, and the promise the scheduler waits on. */
 export class ClaudeTurn extends TurnParts {
@@ -113,6 +70,8 @@ export class ClaudeTurn extends TurnParts {
   #detour: { id: string; entry: ChainEntry; undo: () => void; snapshots: [unknown, unknown][]; results: [string, number][] } | null = null;
   /** Parts of the current API attempt, until a message_delta confirms its completion. */
   #attemptStart: number | null = null;
+  /** Parts of each API message a refusal stopped, `end` set once another starts, until a fallback retracts them. */
+  #refused: { start: number; end: number | null }[] = [];
   readonly #tools = new Map<string, ToolEntry>();
   readonly #textBlocks = new Map<number, number>();
   readonly #thinkingBlocks = new Map<number, number>();
@@ -366,6 +325,8 @@ export class ClaudeTurn extends TurnParts {
    */
   #handleSystem(message: Extract<SDKMessage, { type: 'system' }>): void {
     if (message.subtype === 'api_retry') this.#discardAttempt();
+    if (sessionFallbackModel(message) !== null) this.#retractRefused();
+    if (message.subtype === 'model_refusal_no_fallback') this.#refused = [];
     if (message.subtype === 'commands_changed') this.ctx.commands(commandsOf(message.commands));
     if (message.subtype === 'informational' && message.prevent_continuation === true) {
       this.part(this.takeIndex(), hookEndPart(message.content));
@@ -450,6 +411,8 @@ export class ClaudeTurn extends TurnParts {
         // Give each request its own parts so a retry can replace just its failed attempt.
         this.textIndex = null;
         this.thinkingIndex = null;
+        const refused = this.#refused.at(-1);
+        if (refused) refused.end ??= this.nextIndex;
         this.#attemptStart = this.nextIndex;
         this.#requestAt = Date.now();
         this.#apiMessageId = event.message?.id || `anonymous:${++this.#anonymousStarts}`;
@@ -517,6 +480,7 @@ export class ClaudeTurn extends TurnParts {
         this.#context.noteDelta(this.#apiMessageId, event.usage);
         this.#firstReading();
         // The CLI also synthesizes message_stop when a stream is interrupted.
+        if (event.delta?.stop_reason === 'refusal' && this.#attemptStart !== null) this.#refused.push({ start: this.#attemptStart, end: null });
         if (event.delta?.stop_reason) this.#attemptStart = null;
         break;
       case 'message_stop':
@@ -529,14 +493,24 @@ export class ClaudeTurn extends TurnParts {
 
   /** An interrupted response is replaced on retry; earlier requests and tools remain. */
   #discardAttempt(): void {
-    const start = this.#attemptStart;
-    if (start === null) return;
-    for (let index = start; index < this.nextIndex; index += 1) this.part(index, { type: 'text', text: '' });
-    for (const [id, tool] of this.#tools) if (tool.index >= start) this.#tools.delete(id);
+    if (this.#attemptStart !== null) this.#blank(this.#attemptStart, this.nextIndex);
+    this.#attemptStart = null;
+  }
+
+  /** A refusal fallback retracts every message refused since the last one, before the fallback's answer or after it. */
+  #retractRefused(): void {
+    for (const refused of this.#refused.reverse()) this.#blank(refused.start, refused.end ?? this.nextIndex);
+    this.#refused = [];
+  }
+
+  /** Blanks parts `start` to `end`; the next part goes at `start` when none follows them. */
+  #blank(start: number, end: number): void {
+    for (let index = start; index < end; index += 1) this.part(index, { type: 'text', text: '' });
+    for (const [id, tool] of this.#tools) if (tool.index >= start && tool.index < end) this.#tools.delete(id);
+    if (end !== this.nextIndex) return;
     this.nextIndex = start;
     this.textIndex = null;
     this.thinkingIndex = null;
-    this.#attemptStart = null;
   }
 
   #streamContent(kind: 'text' | 'thinking', blockIndex: number | undefined, text: string): void {

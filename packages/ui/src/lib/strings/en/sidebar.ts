@@ -218,7 +218,7 @@ export const strings = {
     draftQueueFailed: 'Not started: {reason}',
     /** Its menu takes the queued prompt back into the draft, which then waits to be sent again. */
     cancelQueuedDraft: 'Cancel the start',
-    /** The head of the desktop's list (SidebarMochis.svelte): what waits on you, then the Mochis category, a card per mochi and team. */
+    /** The head of the desktop's list (SidebarMochis.svelte): the Mochis category, a card per mochi and team. */
     mochis: {
       heading: 'Mochis',
       /** The category's tooltip: what it gathers and in which order. */
@@ -233,10 +233,6 @@ export const strings = {
       yourTurnMany: '{count} mochis need you',
       /** The spoken name of the threads listed under a card. */
       desk: 'Threads {name} handles',
-      forYou: 'For you',
-      forYouWaiting: 'For you, {count} waiting',
-      forYouEmpty: 'Nothing waits on you',
-      kind: { question: 'Question', permission: 'Permission', card: 'Change to approve' },
     }
   }
 } as const;

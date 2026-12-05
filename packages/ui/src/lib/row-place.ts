@@ -7,6 +7,11 @@ type Placed = { machine: Host; project: Project | undefined; thread: Pick<Thread
 /** A row's place: its project's name, the machine as a place (`MachinePlace.svelte`), and both in words. */
 export type RowPlace = { project?: string; host?: HostMark; text: string };
 
+/** The place line's name, unless it is the bot's pill beside it: a thread outside any project is placed by its bot's name. */
+export function placeName(where: RowPlace | undefined, bot: { name: string } | null, inProject: boolean): string | null {
+  return where?.project && (inProject || where.project !== bot?.name) ? where.project : null;
+}
+
 /**
  * Where a flat list's row lives, for its secondary line, once the tile alone may not tell two rows apart: the list
  * spans several projects or machines, or two rows share a title. The project's name, then the machine's under

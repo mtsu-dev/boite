@@ -6,7 +6,7 @@ projects, and tells you what matters. Teams put a few mochis and you in one
 chat.
 
 On the desktop, the mochis and teams of every machine sit in the Mochis
-category at the head of the sidebar, under For you and above your projects. It
+category at the head of the sidebar, above your projects. It
 folds like Inactive or No threads, and stays the way you left it. Its header
 counts the mochis and, folded or not, shows "Your turn 2" in amber while some
 wait on you. Inside, each mochi has a card like a project's: its picture, its
@@ -28,9 +28,9 @@ order within their group, which this device keeps; with the keyboard, the
 arrow keys, Home and End move the one in focus. A phone shows a Mochis tab in
 its bottom bar.
 
-For you, above the mochis, counts what waits on you across every mochi and
-every machine: questions, permissions and changes to approve. Click it for the
-list, with who asks and what; pick one to open its conversation.
+What a mochi asks you (a question, a permission, a change to approve) is
+listed in Activity with your other threads, on every machine; Answer or Allow
+once opens that mochi.
 
 ## Create a mochi
 

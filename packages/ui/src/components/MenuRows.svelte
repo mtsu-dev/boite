@@ -177,5 +177,7 @@
   }
   .item.at-pointer { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; }
   .at-pointer .label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .at-pointer .hint { color: var(--color-subtle); white-space: nowrap; }
+  /* A hint is a shortcut or a count; a long one stops at half the row and ends in an ellipsis, so it never squeezes
+     the label down to a letter per line. */
+  .at-pointer .hint { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; color: var(--color-subtle); white-space: nowrap; }
 </style>

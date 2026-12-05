@@ -8,8 +8,8 @@ import { describeTool, permissionSentence } from './tool-summary';
  * act on), then the updates (finished, interrupted), each with why and since
  * when, one event per row. A sub-agent that asks for what its parent asks
  * sits under the parent's row, which is listed for it even when the parent
- * itself only waits on it; any other event of it is its own row. A bot's own
- * conversation stays out: its entry at the list's head already says how it stands.
+ * itself only waits on it; any other event of it is its own row. A mochi's own
+ * conversation comes in only while it asks the user: its picture says the rest.
  */
 export type FeedSource<M> = { machine: M; thread: ThreadSummary; project: Project | undefined };
 /** `needs`: the user acts; `updates`: the user reads. A sub-agent sits in its parent's section. */
