@@ -2757,9 +2757,9 @@ describe('codex driver', () => {
   }
 });
 
-test('a persistent agent\'s memory pass on Codex runs read-only, asks nothing, and starts no MCP server, plugin, hook or web search', async () => {
+test('a persistent agent\'s memory pass on Codex runs read-only, asks nothing, and starts no MCP server, plugin, hook or web search; the agent\'s own turns start without the user\'s hooks and instructions', async () => {
   const client = await startCore();
-  const { accountId } = await codexAccount(client);
+  const { projectId, accountId } = await codexAccount(client);
   process.env['CODEX_FAKE_MCP'] = '{"ssh":{"command":"ssh-mcp"}}';
   const agent = await client.call('agents.profile.save', { value: {
     name: 'Ada', domain: '', instructions: 'Keep notes.', avatar: '', status: 'active', projectIds: [],
@@ -2779,6 +2779,20 @@ test('a persistent agent\'s memory pass on Codex runs read-only, asks nothing, a
   const launched = (await client.call('trace.get', { threadId: child.id })).find(process => process.commandLine?.includes('app-server') || process.commandLine?.includes('codex-server'));
   for (const flag of ['features.hooks=false', 'features.plugins=false', 'features.apps=false', 'project_doc_max_bytes=0', 'web_search="disabled"']) expect(launched?.commandLine).toContain(flag);
   expect(harness!.core.agents.authenticate(harness!.core.agents.tokenFor(child.id))).toBeNull();
+  // Its own turns read neither the user's hooks nor their project instructions, and keep its servers, plugins and web search.
+  const appServer = async (threadId: string) => (await client.call('trace.get', { threadId })).find(process => process.commandLine?.includes('app-server') || process.commandLine?.includes('codex-server'));
+  const own = await appServer(self);
+  for (const flag of ['features.hooks=false', 'project_doc_max_bytes=0']) expect(own?.commandLine).toContain(flag);
+  for (const flag of ['features.plugins=false', 'features.apps=false', 'web_search="disabled"']) expect(own?.commandLine).not.toContain(flag);
+  // An ordinary thread on the same account reads them all.
+  const plain = (await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'plain', model: 'fake-codex' })).id;
+  await keepTitle(client, plain);
+  const finished = client.next('turn.finished', turn => turn.threadId === plain, 20000);
+  await client.call('turns.start', { threadId: plain, prompt: 'hello' });
+  await finished;
+  const ordinary = await appServer(plain);
+  expect(ordinary?.commandLine).toBeDefined();
+  for (const flag of ['features.hooks=false', 'project_doc_max_bytes=0']) expect(ordinary?.commandLine).not.toContain(flag);
 });
 
 test('Codex skills are the thread\'s slash commands, and /name sends the skill to Codex', async () => {

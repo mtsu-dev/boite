@@ -366,7 +366,7 @@ export function threadMethods(ctx: FakeContext) {
       // The core's rule: from the named message on, unless it is unknown or
       // the tail exceeds a page's count or bytes, and then a full page.
       const from = params.after === undefined ? -1 : thread.messages.findIndex((message) => message.id === params.after);
-      const project = projection(params);
+      const project = projection({ compactTools: params.compactTools, compactFiles: params.compactFiles, compactImages: params.compactImages, compactToolParts: params.compactToolParts, omitThinking: params.omitThinking, omitTools: params.omitTools });
       const known = params.sync && params.sync !== true ? params.sync : undefined;
       const prefix = known?.prefix;
       const preceding = from < 0 || !prefix ? undefined : thread.messages.slice(Math.max(0, from - prefix.count), from);

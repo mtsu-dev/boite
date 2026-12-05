@@ -1,6 +1,7 @@
 import type { ThreadLink } from './agent-door';
 import type { AgentSettingAsk } from './agent-setting-requests.ts';
 import type { CoreInfo } from './core';
+import type { DecisionAsk } from './decisions.ts';
 import type { ImageMimeType } from './attachment-limits.ts';
 import type { NativeAgentUpdate } from './delegation';
 import type { PluginActor } from './plugins';
@@ -139,6 +140,12 @@ export type AgentNotice =
   | { kind: 'attachments_missing'; missing: number; sent: number }
   | { kind: 'instructions_large'; chars: number; limit: number; files: number }
   | { kind: 'mirror_failed' }
+  /**
+   * The thread's model refused the message under its safety filter and
+   * another model answered it in its place (Claude's refusal fallback). The
+   * thread keeps its own model: the next message asks for it again.
+   */
+  | { kind: 'model_fallback'; from: string; to: string }
   /** A Compact the user asked for found too little to summarize: the conversation is unchanged. */
   | { kind: 'nothing_to_compact' };
 
@@ -241,6 +248,8 @@ export type MessagePart =
       team?: TeamAsk;
       /** A page to open: see `QuestionRequest.open`. */
       open?: { url: string };
+      /** A mochi's decision card: see `QuestionRequest.decision`. */
+      decision?: DecisionAsk;
     }
   /**
    * A secret card (`boite secret ask`): the name, the reason and how it ended,

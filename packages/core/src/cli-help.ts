@@ -58,6 +58,7 @@ ${CONTROL_HELP}
   status                         git status of the working directory
   server check|update|cancel      check or update this server, or cancel the
                                  pending update; no thread needed as owner
+  server channel [stable|nightly] its channel; nightly needs --yes
   journal-check [table rowid]     bounded read-only journal diagnostics, owner only
   logs [--min-level warn] [--since 2h]
                                  Boite diagnostics. Use logs help for filters,
@@ -71,6 +72,11 @@ ${CONTROL_HELP}
                                  arrives as a message. --open <url> adds a
                                  button for sign-in in your browser.
   ask list                      read this thread's pending questions
+  ask <title> <line> ... --decide --not-done <text> [--review <what>]
+                                 mochi only: a decision card with exactly what
+                                 goes; only the user answers, Go or Not yet;
+                                 Go is good once, for those lines. --review
+                                 diff[:path], <file>[:line] or <url>
   secret list                    compatibility: reports that no keys are stored
   secret ask <NAME> --why <text> ask the user for a key on a card; prints
                                  saved secret:<ref>, declined, cancelled or timed_out

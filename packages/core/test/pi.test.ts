@@ -1689,6 +1689,27 @@ describe('pi driver', () => {
     for (const flag of ['--no-tools', '--no-extensions', '--no-context-files', '--no-skills', '--no-prompt-templates']) expect(launched?.commandLine).toContain(flag);
   });
 
+  test('a mochi starts pi without the user\'s context files, skills or templates and keeps its tools and extensions; a thread keeps them all', async () => {
+    const client = await startCore();
+    const plain = await piThread(client);
+    await runTurn(client, plain, 'first');
+    const launch = async (threadId: string) => (await client.call('trace.get', { threadId })).find(process => process.commandLine?.includes('--session-id'));
+    const ordinary = await launch(plain);
+    expect(ordinary?.commandLine).toBeDefined();
+    for (const flag of ['--no-context-files', '--no-skills', '--no-prompt-templates']) expect(ordinary?.commandLine).not.toContain(flag);
+    const { accountId } = harness!.core.threads.require(plain);
+    const agent = await client.call('agents.profile.save', { value: {
+      name: 'Ada', domain: '', instructions: 'Keep notes.', avatar: '', status: 'active', projectIds: [],
+      selection: { providerId: 'pi-fake', accountId, model: null, effort: null, permissionMode: 'default' },
+    } });
+    const self = harness!.core.workforce.sessionOf(agent.id)!.threadId;
+    await waitFor(() => harness!.core.journal.listTurns(self).some(turn => turn.status !== 'queued' && turn.status !== 'running'), 20000);
+    const own = await launch(self);
+    for (const flag of ['--no-context-files', '--no-skills', '--no-prompt-templates']) expect(own?.commandLine).toContain(flag);
+    // Its extensions carry its MCP servers and the guards with the hooks: they stay.
+    for (const flag of ['--no-tools', '--no-extensions']) expect(own?.commandLine).not.toContain(flag);
+  });
+
   test('a thinking delta becomes a thinking part ahead of the answer', async () => {
     const { client, threadId } = await startThread();
 

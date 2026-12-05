@@ -11,7 +11,7 @@ that runs it.
 
 1. Press Panel in the conversation header.
 2. Pick a surface in the panel's menu. With the menu showing, one letter
-   opens a surface too: B the Browser, D the Device panel, M Discussions.
+   opens a surface too: B the Browser, D the Device panel, M Messages.
 3. Press **+** in the tab strip to open another surface beside the first.
 4. Drag the panel's left edge to resize it. A double click on the edge, or
    Home, restores the default width (420 px), and Escape cancels a drag.
@@ -31,14 +31,18 @@ each surface.
 | Changes | The working tree's changed files. Click one to see its diff. |
 | Files | The working directory as a tree, with a Filter field. |
 | File | One file: a text editor, an image viewer, or a video or sound player. |
-| Tasks | Goal and loop, Pull request watches, Agent tasks, Project todos. |
-| Trace | The processes of this conversation ([task manager](task-manager.md)). |
+| Goal and todos | Goal and loop, Pull request watches, Agent tasks, Project todos. |
+| Processes | The processes of this conversation ([task manager](task-manager.md)). |
 | Browser | The browser the agent drives ([the agent's browser](browser.md)). |
 | Preview | A local page the agent opened for you. |
 | Device | Simulators and emulators ([devices](devices.md)). |
 | Window | A desktop window an agent watches ([devices](devices.md)). |
 | Subagents | The conversation's subagents and workflow runs ([subagents](subagents.md)). |
-| Discussions | What the agents said to each other ([coordination](coordination.md)). |
+| Messages | What the agents said to each other ([coordination](coordination.md)). |
+
+The menu also offers Project board, the project's todos in columns, and
+Linked threads, which lets other agents find and message this conversation
+([coordination](coordination.md)).
 
 ## Changes and files
 
@@ -50,8 +54,9 @@ each surface.
 - The panel never locks the repository: the agent's own git commands keep
   working while you read.
 - A text file opens in an editor. Save with the Save button or your system's
-  save shortcut. An unsaved edit stays with its tab when you switch tabs or
-  conversations, and closing the tab asks first.
+  save shortcut. A file cut short at its size limit opens read only. An
+  unsaved edit stays with its tab when you switch tabs or conversations, and
+  closing the tab asks first.
 - An image opens fitted to the panel. The wheel zooms, a drag pans, and the
   bar has Fit and 1:1. Any other file shows its size and a download link.
 - Syntax colors follow the file's extension. A text over 200,000 characters
@@ -64,7 +69,7 @@ never runs the file.
 
 ## Tasks and pull requests
 
-The Tasks tab has four sections:
+The Goal and todos tab has four sections:
 
 - Goal and loop: the [goal](goals.md) or loop running in this conversation.
 - Pull request watches: the pull requests the agent asked Boite to watch.
@@ -107,11 +112,11 @@ machine's project cannot be added to this machine's message.
 
 ## Choose what the panel offers
 
-- Settings, Appearance, Workspace, The side panel opens on: Its menu, Files
+- Settings, General, Workspace, The side panel opens on: Its menu, Files
   or Changes.
 - Settings, Appearance, Buttons, Side panel menu hides surfaces you never use.
   A right click on a card in the menu does the same, and the menu's last row,
-  Choose the buttons, leads back there.
+  Customize, leads back there.
 
 A hidden surface still opens from the command palette, its shortcut, or when
 the agent opens it.
@@ -130,8 +135,9 @@ screen.
   without closing the agent's browser tabs.
 - The phone header's Browser button opens the agent's browser directly.
 - A reload keeps the tabs and starts with the panel closed.
-- A paired phone offers Changes, Files, Subagents and Discussions. Files are
-  read only, with no Save. Tasks and Trace stay in the owner's app.
+- A paired phone offers Changes, Files, Subagents, Messages, Browser, Device
+  and Window. Files are read only, with no Save. Goal and todos and Processes
+  stay in the owner's app.
 
 ## Limits
 
@@ -139,8 +145,9 @@ screen.
   path that leads outside, through a link or `..`, is refused.
 - Switching conversations keeps browser pages alive. Closing a tab, archiving
   the conversation or quitting the app releases them.
-- The Linux app has no built-in browser: it offers to open pages in your own
-  browser instead.
+- The Linux app has no built-in browser for your own pages: it offers to open
+  them in your system browser. The Browser tab still shows and controls the
+  agent's pages.
 
 ## Going further
 

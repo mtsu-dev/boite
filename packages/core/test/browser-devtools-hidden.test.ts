@@ -211,8 +211,12 @@ browserFixture.real('on the desktop app too, a public page cannot tell DevTools 
     const { owner, threadId } = browserFixture;
     await owner.call('threads.subscribe', { threadId });
     for (const driver of ['agent', 'panel']) {
+      let lastFrameAt = 0;
       const navigate = async (url: string) => {
         if (driver === 'agent') return command({ kind: 'open', url, reuse: true });
+        const waitMs = lastFrameAt + 130 - Date.now();
+        if (waitMs > 0) await Bun.sleep(waitMs);
+        lastFrameAt = Date.now();
         const frame = await picture(owner.call('browser.remoteFrame', { threadId }));
         return owner.call('browser.remoteInput', { threadId, frameId: frame.id, input: { kind: 'navigate', url } });
       };

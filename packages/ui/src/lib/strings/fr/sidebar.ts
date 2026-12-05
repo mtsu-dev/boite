@@ -184,12 +184,13 @@ export const fr: Translation = {
     cancelQueuedDraft: 'Annuler le démarrage',
     mochis: {
       heading: 'Mochis',
+      hint: 'Vos mochis et équipes : ceux qui vous attendent, puis ceux au travail. Chacun affiche ses fils en cours.',
       add: 'Nouveau mochi ou nouvelle équipe',
-      resting: '{count} au repos',
-      forYou: 'Pour vous',
-      forYouWaiting: 'Pour vous, {count} en attente',
-      forYouEmpty: 'Rien ne vous attend',
-      kind: { question: 'Question', permission: 'Permission', card: 'Changement à approuver' },
+      moreResting: '{count} autres au repos',
+      yourTurn: 'À vous',
+      yourTurnOne: '1 mochi vous attend',
+      yourTurnMany: '{count} mochis vous attendent',
+      desk: 'Fils gérés par {name}',
     }
   }
 };

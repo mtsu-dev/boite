@@ -19,6 +19,7 @@ import { PRESENCE_SCENARIOS } from './presence.ts';
 import { MESSAGE_SEARCH_SCENARIOS } from './message-search.ts';
 import { NOTEBOOK_SCENARIOS } from './notebooks.ts';
 import { TRANSCRIPT_SCENARIOS } from './transcripts.ts';
+import { DECISION_SCENARIOS } from './decisions.ts';
 import { MOCHI_MEMORY_SCENARIOS } from './mochi-memory.ts';
 import {
   GROUP_INVITE_PREFIX,
@@ -300,6 +301,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MESSAGE_SEARCH_SCENARIOS,
   ...NOTEBOOK_SCENARIOS,
   ...TRANSCRIPT_SCENARIOS,
+  ...DECISION_SCENARIOS,
   ...MOCHI_MEMORY_SCENARIOS,
   'worktree recovery paths are visible to the owner only': async env => {
     same(await env.call('worktrees.recoveries', {}), [], 'the empty recovery inventory');
@@ -402,9 +404,11 @@ export const SCENARIOS: Record<string, Scenario> = {
   'agents.session.new starts an idle mochi over at once, marks who asked with the note, and refuses a note over the limit': async (env) => {
     const setup = await echo(env);
     const selection = { providerId: setup.provider.id, accountId: setup.account.id, model: setup.model, effort: null, permissionMode: 'default' as const };
-    const agent = await env.call('agents.profile.save', { value: { name: 'Fresh', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+    // Paused, it holds its introduction: an active mochi first streams it back through echo, 7 KB in
+    // 5 ms steps, which outran the wait on a loaded macOS runner.
+    const agent = await env.call('agents.profile.save', { value: { name: 'Fresh', domain: '', instructions: '', avatar: '', selection, status: 'paused' } });
     const { threadId } = await env.call('agents.open', { agentId: agent.id });
-    await until('the mochi thread to settle', async () => (await summary(env, threadId)).status === 'idle');
+    same((await summary(env, threadId)).status, 'idle', 'the mochi thread runs no turn');
     await refusedWith(env.call('agents.session.new', { agentId: agent.id, note: 'x'.repeat(4001) }), RpcErrorCode.InvalidParams);
     same(await env.call('agents.session.new', { agentId: agent.id, note: 'Next: the changelog.' }), { agentId: agent.id, threadId, when: 'done' }, 'an idle thread starts over at once');
     const marks = (await env.call('threads.get', { threadId })).messages.flatMap(message => message.parts.flatMap(part => part.type === 'text' && part.newConversation ? [part.newConversation] : []));
@@ -601,6 +605,12 @@ export const SCENARIOS: Record<string, Scenario> = {
     await refusedWith(env.call('core.updateInstall', { version: '0.0.0-stale' }), RpcErrorCode.Refused);
     const cancelled = await env.call('core.updateCancel', {});
     same(cancelled.currentVersion, status.currentVersion, 'cancellation preserves the running version');
+  },
+  'a server never moves to Nightly without the owner\'s confirmation': async env => {
+    const before = await env.call('core.updateStatus', {});
+    same((await refusedWith(env.call('core.updateChannel', { channel: 'nightly' }), RpcErrorCode.InvalidParams))['field'], 'consent', 'the missing field');
+    same((await refusedWith(env.call('core.updateChannel', { channel: 'nightly', consent: false }), RpcErrorCode.InvalidParams))['field'], 'consent', 'a refused confirmation');
+    same((await env.call('core.updateStatus', {})).channel, before.channel, 'the channel after both refusals');
   },
   'questions.skip removes only its own pending card without another turn': async (env) => {
     const { setup, threadId, questionId } = await asked(env);

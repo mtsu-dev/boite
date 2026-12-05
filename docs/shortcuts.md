@@ -64,7 +64,8 @@ Interface size with the wheel, in General, has no shortcut until you give it
 one. Click it, hold Ctrl (or Alt, or several keys) and turn the mouse wheel:
 the wheel itself is the key. From then on, in the desktop app, turning the
 wheel up with those keys held enlarges the interface and turning it down
-shrinks it, one step of the Zoom row of Settings, Appearance per notch.
+shrinks it, one step of the Interface size row of Settings, Appearance per
+notch.
 
 - The keys must be exactly those: Ctrl and the wheel leaves Ctrl, Alt and the
   wheel alone.
@@ -75,8 +76,8 @@ shrinks it, one step of the Zoom row of Settings, Appearance per notch.
 
 ### Edit the shortcuts file
 
-The Keyboard page shows the Shortcuts file, with Open the file and Copy the
-path. It maps command ids to keys, or to `null` to take a key away:
+The Keyboard page shows the Shortcuts file, with Open the file, or Copy the
+path when this device cannot open it. It maps command ids to keys, or to `null` to take a key away:
 
 ```json
 {

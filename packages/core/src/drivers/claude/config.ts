@@ -41,17 +41,21 @@ export interface LiveSetup {
   disableHooks: boolean;
 }
 
-/** What this turn asks the running query to be, whatever the last one asked for. */
-export function liveSetup(thread: { model: string | null; effort: string | null; permissionMode: PermissionMode; speed?: string | null; contextMode?: { hooks: boolean } | null }, protectedExecution = false): LiveSetup {
+/**
+ * What this turn asks the running query to be, whatever the last one asked for.
+ * `mochi`: a mochi's own turn, which runs none of the user's hooks either.
+ */
+export function liveSetup(thread: { model: string | null; effort: string | null; permissionMode: PermissionMode; speed?: string | null; contextMode?: { hooks: boolean } | null }, protectedExecution = false, mochi = false): LiveSetup {
   const effort = thread.effort;
   return {
     model: claudeModelId(thread.model),
     effortLevel: effort !== null && SDK_EFFORTS.includes(effort) ? (effort as EffortLevel) : null,
     fastMode: thread.speed === 'fast',
     permissionMode: thread.permissionMode === 'yolo' ? 'bypassPermissions' : thread.permissionMode,
-    // Only a context mode without hooks turns them off. YOLO keeps them: a hook
-    // that answers `ask` reaches `canUseTool`, which allows it in YOLO.
-    disableHooks: protectedExecution || thread.contextMode?.hooks === false,
+    // A context mode without hooks turns them off, and so does a mochi's turn.
+    // YOLO keeps them: a hook that answers `ask` reaches `canUseTool`, which
+    // allows it in YOLO.
+    disableHooks: protectedExecution || mochi || thread.contextMode?.hooks === false,
   };
 }
 

@@ -85,7 +85,7 @@ import { fakeMachineMoveMethods } from './fake-client/thread-machine-move';
 import { folderRecoveryMethods, seedFolderGoneDemo } from './fake-client/folder-recovery';
 import { spawnMethods } from './fake-client/spawn';
 import { todoMethods } from './fake-client/todos';
-import { workdirMethods } from './fake-client/workdir';
+import { checkSurface, workdirMethods } from './fake-client/workdir';
 import { browserMethods } from './fake-client/browser';
 import { devicesMethods } from './fake-client/devices';
 import { seedWindowsDemo, windowsMethods } from './fake-client/windows';
@@ -708,7 +708,7 @@ export class FakeClient implements ObservableClient {
       ...folderRecoveryMethods(ctx),
       ...spawnMethods(ctx, threads['threads.create'], projects['projects.add']),
       ...activityMethods(ctx),
-      ...requestMethods(ctx),
+      ...requestMethods(ctx, checkSurface),
       ...stateMethods(ctx),
       ...secretMethods(ctx),
       ...teamMethods(ctx),

@@ -62,15 +62,20 @@ export const MAX_STASH = 64;
  * HEAD in `root`, or undefined when Git confirms `root` is in no repository.
  * Throws when Git cannot say (a timeout, a refused ownership, a broken HEAD).
  */
-export async function readHead(core: Core, scope: string, root: string): Promise<ReadHead | undefined> {
+export async function readHead(core: Core, scope: string, root: string, signal?: AbortSignal): Promise<ReadHead | undefined> {
+  signal?.throwIfAborted();
   // `--show-ref-format` is Git 2.45's; an older Git echoes it back, which reads as the files format it only has.
   // The stash read settles on its own: a list that fails or times out in a repository HEAD confirms is `StashUnreadable`.
   const [run, stash] = await Promise.all([
-    git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', '--show-ref-format', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000),
+    git(core, scope, root, ['rev-parse', '--git-path', 'logs/HEAD', '--show-ref-format', 'HEAD', '--symbolic-full-name', 'HEAD'], 5000, 'reading the changes', signal),
     // No signature check: `log.showSignature` would run the repository's `gpg.program` in the core's scope.
-    git(core, scope, root, ['stash', 'list', '--no-show-signature', '--date=raw', '--format=%H%x09%gd%x09%gs'], 5000)
-      .catch((error: unknown) => ({ code: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) })),
+    git(core, scope, root, ['stash', 'list', '--no-show-signature', '--date=raw', '--format=%H%x09%gd%x09%gs'], 5000, 'reading the changes', signal)
+      .catch((error: unknown) => {
+        if (signal?.aborted) throw error;
+        return { code: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) };
+      }),
   ]);
+  signal?.throwIfAborted();
   const [path, format, head, ref] = run.stdout.split(/\r?\n/);
   // Outside a repository nothing is printed; on a branch with no commit yet, the path and format are, then HEAD fails.
   if (!path || !format) {
@@ -83,7 +88,7 @@ export async function readHead(core: Core, scope: string, root: string): Promise
     if (!head || !OID.test(head)) throw new Error(`HEAD reads as ${JSON.stringify(head ?? '')}, not a commit`);
     current = { head, branch: ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null };
   } else {
-    const unborn = await git(core, scope, root, ['symbolic-ref', '-q', 'HEAD'], 5000);
+    const unborn = await git(core, scope, root, ['symbolic-ref', '-q', 'HEAD'], 5000, 'reading the changes', signal);
     const name = unborn.stdout.trim();
     if (unborn.code !== 0 || !name.startsWith('refs/heads/')) throw new Error(`HEAD names no commit and no branch: ${run.stderr.trim() || `exit ${run.code}`}`);
     current = { head: '', branch: name.slice('refs/heads/'.length) };
@@ -94,7 +99,7 @@ export async function readHead(core: Core, scope: string, root: string): Promise
   if (all.length) Object.assign(current, { stash: all.slice(0, MAX_STASH) }, all.length > MAX_STASH ? { stashTotal: all.length, stashTail: digest(all.slice(MAX_STASH)) } : {});
   Object.assign(current, { stashAll: all });
   if (format === 'reftable') {
-    const counted = current.head ? await git(core, scope, root, ['rev-list', '--walk-reflogs', '--count', 'HEAD', '--'], 5000) : undefined;
+    const counted = current.head ? await git(core, scope, root, ['rev-list', '--walk-reflogs', '--count', 'HEAD', '--'], 5000, 'reading the changes', signal) : undefined;
     const log = counted?.code === 0 ? Number(counted.stdout.trim()) : 0;
     return { ...current, stashAll: current.stashAll ?? [], log: Number.isSafeInteger(log) ? log : 0, reftable: true, logPath };
   }
@@ -156,9 +161,9 @@ interface Span { from: string; to: string; own: boolean }
  * (disabled, rewritten); throws when it holds more than can be read: taking the
  * whole move for one would miss what a move in between brought and the next took back.
  */
-async function spans(core: Core, scope: string, root: string, before: GitHead, after: ReadHead): Promise<Span[] | undefined> {
+async function spans(core: Core, scope: string, root: string, before: GitHead, after: ReadHead, signal?: AbortSignal): Promise<Span[] | undefined> {
   const moves = Boolean(before.reftable) !== Boolean(after.reftable) ? undefined
-    : after.reftable ? await reftableMoves(core, scope, root, before, after)
+    : after.reftable ? await reftableMoves(core, scope, root, before, after, signal)
     : await fileMoves(before, after);
   if (!moves) return undefined;
   const chained: Span[] = [];
@@ -228,11 +233,11 @@ async function fileMoves(before: GitHead, after: ReadHead): Promise<Move[] | und
  * and the oldest must be the head the turn began on, or the first entry of
  * all when the turn began on a branch with no commit.
  */
-async function reftableMoves(core: Core, scope: string, root: string, before: GitHead, after: GitHead): Promise<Move[] | undefined> {
+async function reftableMoves(core: Core, scope: string, root: string, before: GitHead, after: GitHead, signal?: AbortSignal): Promise<Move[] | undefined> {
   const count = after.log - before.log;
   if (count <= 0) return undefined;
   if (count > MAX_LOG_ENTRIES) throw new Error(`HEAD's reflog grew by ${count} entries, more than the ${MAX_LOG_ENTRIES} read`);
-  const run = await git(core, scope, root, ['log', '--walk-reflogs', '--no-color', '--no-show-signature', `--max-count=${count + 1}`, '--format=%H%x09%gs', 'HEAD', '--']);
+  const run = await git(core, scope, root, ['log', '--walk-reflogs', '--no-color', '--no-show-signature', `--max-count=${count + 1}`, '--format=%H%x09%gs', 'HEAD', '--'], undefined, undefined, signal);
   if (run.code !== 0) return undefined;
   const entries = run.stdout.split(/\r?\n/).filter(Boolean).map(line => {
     const tab = line.indexOf('\t');
@@ -248,8 +253,8 @@ function names(output: string): string[] {
   return output.split('\0').filter(Boolean);
 }
 
-async function listed(core: Core, scope: string, root: string, args: string[]): Promise<string[]> {
-  const run = await git(core, scope, root, args);
+async function listed(core: Core, scope: string, root: string, args: string[], signal?: AbortSignal): Promise<string[]> {
+  const run = await git(core, scope, root, args, undefined, undefined, signal);
   if (run.code !== 0) throw new Error(`git ${args[0]} failed: ${run.stderr.trim() || `exit ${run.code}`}`);
   return names(run.stdout);
 }
@@ -259,16 +264,17 @@ async function listed(core: Core, scope: string, root: string, args: string[]): 
  * and `after`, the heads read beside them. Throws when Git cannot answer: the
  * caller then keeps no rewind for the turn rather than guess.
  */
-export async function provenance(core: Core, scope: string, root: string, before: GitHead, after: ReadHead, start: FileSnapshot, end: FileSnapshot): Promise<GitProvenance> {
+export async function provenance(core: Core, scope: string, root: string, before: GitHead, after: ReadHead, start: FileSnapshot, end: FileSnapshot, signal?: AbortSignal): Promise<GitProvenance> {
+  signal?.throwIfAborted();
   const fromGit = new Set<string>();
   const fromOwn = new Set<string>();
   // An unreadable reflog makes the whole move one Git operation; one that comes back where it started hides it all.
-  const read = await spans(core, scope, root, before, after);
+  const read = await spans(core, scope, root, before, after, signal);
   if (!read && before.head === after.head) throw new Error('HEAD moved and came back, and its reflog cannot say through which commits');
   if (!after.head) throw new Error('HEAD no longer points to a commit');
   const moves = read ?? [{ from: before.head, to: after.head, own: false }];
   // Paths from the repository's top, so that an ignore file above the snapshot's root is seen too.
-  const prefixed = await git(core, scope, root, ['rev-parse', '--show-prefix']);
+  const prefixed = await git(core, scope, root, ['rev-parse', '--show-prefix'], undefined, undefined, signal);
   if (prefixed.code !== 0) throw new Error(`git rev-parse failed: ${prefixed.stderr.trim() || `exit ${prefixed.code}`}`);
   // Only the line's end goes: a folder's name may begin or end with a space.
   const prefix = prefixed.stdout.replace(/\r?\n$/, '');
@@ -276,7 +282,7 @@ export async function provenance(core: Core, scope: string, root: string, before
   const touched = await Promise.all(moves.filter(span => span.from !== span.to).map(async span =>
     ({ span, names: await listed(core, scope, root, span.from
       ? ['diff-tree', '-r', '-z', '--name-only', '--no-renames', span.from, span.to]
-      : ['ls-tree', '-r', '-z', '--name-only', '--full-tree', span.to]) })));
+      : ['ls-tree', '-r', '-z', '--name-only', '--full-tree', span.to], signal) })));
   let ignores = false;
   for (const { span, names } of touched) for (const name of names) {
     if (name === '.gitignore' || name.endsWith('/.gitignore')) {
@@ -298,11 +304,11 @@ export async function provenance(core: Core, scope: string, root: string, before
   // compare (assume-unchanged, skip-worktree), whose match therefore proves nothing. The comparison runs no filter
   // command of the repository's (`filter.<driver>.clean`, `.process`): Git runs them in the core's scope, not the
   // agent's. A file such a filter converts (Git LFS) then differs from HEAD, and is refused rather than kept.
-  const neutral = noFilterConfig(await listed(core, scope, root, ['config', '--null', '--name-only', '--list']));
+  const neutral = noFilterConfig(await listed(core, scope, root, ['config', '--null', '--name-only', '--list'], signal));
   const [tracked, differs, unchecked] = await Promise.all([
-    listed(core, scope, root, ['ls-tree', '-r', '-z', '--name-only', after.head]).then(list => new Set(list)),
-    listed(core, scope, root, [...neutral, 'diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '--relative', after.head]).then(list => new Set(list)),
-    listed(core, scope, root, ['ls-files', '-v', '-z']).then(list => new Set(list.filter(entry => /^[a-zS]/.test(entry)).map(entry => entry.slice(2)))),
+    listed(core, scope, root, ['ls-tree', '-r', '-z', '--name-only', after.head], signal).then(list => new Set(list)),
+    listed(core, scope, root, [...neutral, 'diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '--relative', after.head], signal).then(list => new Set(list)),
+    listed(core, scope, root, ['ls-files', '-v', '-z'], signal).then(list => new Set(list.filter(entry => /^[a-zS]/.test(entry)).map(entry => entry.slice(2)))),
   ]);
   const incoming: string[] = [];
   const mixed: string[] = [];
@@ -320,11 +326,12 @@ export async function provenance(core: Core, scope: string, root: string, before
  * bring back is work from before the turn, which a rewind must not take away again. Tracked changes and, when the
  * entry kept them, untracked files.
  */
-export async function unstashed(core: Core, scope: string, root: string, dropped: string[], start: FileSnapshot, end: FileSnapshot): Promise<string[]> {
+export async function unstashed(core: Core, scope: string, root: string, dropped: string[], start: FileSnapshot, end: FileSnapshot, signal?: AbortSignal): Promise<string[]> {
+  signal?.throwIfAborted();
   const paths = new Set<string>();
   for (const oid of dropped) {
-    for (const name of await listed(core, scope, root, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', `${oid}^1`, oid])) paths.add(name);
-    const untracked = await git(core, scope, root, ['ls-tree', '-r', '-z', '--name-only', `${oid}^3`]);
+    for (const name of await listed(core, scope, root, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', `${oid}^1`, oid], signal)) paths.add(name);
+    const untracked = await git(core, scope, root, ['ls-tree', '-r', '-z', '--name-only', `${oid}^3`], undefined, undefined, signal);
     if (untracked.code === 0) for (const name of names(untracked.stdout)) paths.add(name);
   }
   return [...paths].filter(name => !same(start[name], end[name]));

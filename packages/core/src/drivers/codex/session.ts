@@ -441,7 +441,7 @@ export class CodexSession {
   }
 
   #spawn(ctx: SessionContext, executable: string, args: string[]): CodexRpc {
-    const context = contextArgs(ctx.thread.contextMode);
+    const context = contextArgs(ctx.thread.contextMode, !!ctx.mochi);
     args = [...args, ...context, ...NO_NATIVE_SUBAGENTS, ...LIVE_TURN_SETTINGS];
     if (ctx.protectedExecution) {ctx.protectedExecution.check(); args = [...args, ...PROTECTED_CODEX_ARGS];}
     const child = ctx.spawnChild(executable, args, {

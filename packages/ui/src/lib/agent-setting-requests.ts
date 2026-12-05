@@ -39,6 +39,8 @@ export function agentSettingValueText(key: AgentSettingKey, value: unknown, name
     const ids = Array.isArray(value) ? value.map(String) : [];
     return ids.length === 0 ? words.noProjects : ids.map((id) => projectName(id, names)).join(', ');
   }
+  // The Alone list a card adds one line to, its rules in order.
+  if (key === 'alone') return Array.isArray(value) && value.length > 0 ? value.map(String).join(', ') : words.none;
   if (key === 'effort' && (value === null || value === undefined)) return words.defaultEffort;
   if (key === 'dailyBudget' && (value === null || value === undefined)) return words.noCap;
   if (key === 'watch' && (value === null || typeof value === 'number')) return watchPaceText(value);

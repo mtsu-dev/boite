@@ -36,7 +36,7 @@ export function cliOptions(ctx: SessionContext, host: OptionsHost, lazyMcp: Reco
   }
   // The same values the setters carry later, so what the query opens on
   // and what the session records as applied can never say different things.
-  const setup = liveSetup(ctx.thread, !!ctx.protectedExecution);
+  const setup = liveSetup(ctx.thread, !!ctx.protectedExecution, !!ctx.mochi);
   const mode = ctx.thread.contextMode ?? null;
   const duplicates = duplicateInstructions(ctx.thread.cwd);
   return {
@@ -85,7 +85,17 @@ export function cliOptions(ctx: SessionContext, host: OptionsHost, lazyMcp: Reco
       ...(setup.disableHooks ? { disableAllHooks: true } : {}),
       // A worktree inside its project would also get the project's own copy of its instructions.
       ...(duplicates.length > 0 ? { claudeMdExcludes: duplicates } : {}),
+      // A mochi's turn reads its own brain and nothing the user wrote for their
+      // own sessions: no CLAUDE.md or rules file at any level but managed
+      // policy, which no pattern can exclude, and Claude Code's default output
+      // style. `**` covers the duplicates above. The permissions, environment and
+      // sandbox of the same settings files still apply, and `disableHooks` above
+      // leaves managed hooks running.
+      ...(ctx.mochi ? { claudeMdExcludes: ['**'], outputStyle: 'default' } : {}),
     },
+    // No skill of the user's profile or plugins in the listing, and the Skill
+    // tool refuses them: a mochi reads its own skills and Boite's by their path.
+    ...(ctx.mochi ? { skills: [] } : {}),
     includePartialMessages: true,
     // The CLI's own guess at the owner's next message, after each turn but the first
     // (`prompt_suggestion`). It reuses the turn's prompt cache: no separate request is billed.

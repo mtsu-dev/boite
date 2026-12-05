@@ -151,20 +151,21 @@ export class CodeCheckpoints {
     try {
       for (const other of others) {
         if (!saving(other)) continue;
-        const shared = await overlap(this.#core, thread.id, root, other.checkpoint.root);
+        const shared = await overlap(this.#core, thread.id, root, other.checkpoint.root, signal);
         signal?.throwIfAborted();
         if (shared && saving(other)) checkpoint.reason = other.checkpoint.reason = 'turns ran concurrently in the same workspace';
       }
       this.#pruned ??= this.#prune();
       await this.#pruned;
       await this.#trims.get(thread.id);
+      signal?.throwIfAborted();
       // HEAD is read beside the snapshot: nothing moves it before the turn starts.
       // A Git that cannot answer here (a dubious owner, a broken HEAD) keeps the rewind it had before Git was read,
       // unless the end reads a repository that the start could not see. A repository whose stash Git cannot list
       // keeps none: a pop during the turn would go unseen whatever the end reads.
       const [head, before] = await Promise.all([
-        readHead(this.#core, gitScope(this.#core, thread.id), root).then(read => read ?? 'outside' as const, error => {
-          if (error instanceof StashUnreadable) throw error;
+        readHead(this.#core, gitScope(this.#core, thread.id), root, signal).then(read => read ?? 'outside' as const, error => {
+          if (signal?.aborted || error instanceof StashUnreadable) throw error;
           return 'unknown' as const;
         }),
         this.#cachedSnapshot(thread.id, root, signal),
@@ -196,13 +197,14 @@ export class CodeCheckpoints {
       const { checkpoint, threadId } = active;
       const signal = active.afterSignal;
       if (!checkpoint.reason) {
+        signal?.throwIfAborted();
         // Check the Git authority before launching either promise: revocation can throw synchronously. A folder whose
         // Git could not answer at the start either keeps its rewind without it, as before Git was read at all.
         let scope: string | undefined;
         try { scope = gitScope(this.#core, threadId); } catch (error) { if (active.start !== 'unknown') throw error; }
         // HEAD is read before and after the files: a Git operation still running (left in the background) that lands
         // in between would make its files read as the turn's edits.
-        const readNow = () => scope === undefined ? Promise.resolve(undefined) : readHead(this.#core, scope, checkpoint.root);
+        const readNow = () => scope === undefined ? Promise.resolve(undefined) : readHead(this.#core, scope, checkpoint.root, signal);
         const [head] = await Promise.allSettled([readNow()]);
         const after = await this.#cachedSnapshot(threadId, checkpoint.root, signal);
         checkpoint.after = after;
@@ -211,6 +213,7 @@ export class CodeCheckpoints {
         if (head.status === 'fulfilled' && scope !== undefined) {
           const first = head.value;
           const again = await readNow().then(value => ({ value }), () => undefined);
+          signal?.throwIfAborted();
           const now = again?.value;
           if (!again || (first ? !now || now.head !== first.head || now.log !== first.log || now.stashAll.join() !== first.stashAll.join() : now)) {
             throw new Error('Git moved HEAD while the turn\'s files were read');
@@ -258,9 +261,9 @@ export class CodeCheckpoints {
       // HEAD where it was and no reflog entry since: nothing moved it. An entry since, even back to the same
       // commit (a pull, then a soft reset), is read like any move.
       const still = head.head === git.before.head && head.log === git.before.log && !head.reftable === !git.before.reftable;
-      const moved = still ? undefined : await provenance(this.#core, scope, checkpoint.root, git.before, head, checkpoint.before!, checkpoint.after!);
+      const moved = still ? undefined : await provenance(this.#core, scope, checkpoint.root, git.before, head, checkpoint.before!, checkpoint.after!, signal);
       const dropped = stashDropped(git.before, head);
-      const restashed = dropped.length ? await unstashed(this.#core, scope, checkpoint.root, dropped, checkpoint.before!, checkpoint.after!) : [];
+      const restashed = dropped.length ? await unstashed(this.#core, scope, checkpoint.root, dropped, checkpoint.before!, checkpoint.after!, signal) : [];
       if (!moved && !restashed.length) return;
       const mixed = new Set([...moved?.mixed ?? [], ...restashed]);
       git.moved = { incoming: (moved?.incoming ?? []).filter(name => !mixed.has(name)), mixed: [...mixed] };

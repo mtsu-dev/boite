@@ -21,8 +21,11 @@ import { AgentNewSessions } from './new-session.ts';
 import { GroupBots, remoteGrant } from './group-bots.ts';
 import { GroupBotHost } from './group-host.ts';
 import { AgentSettingCards, registerAgentSettingMethods } from './setting-cards.ts';
+import { AgentDecisions } from './decisions.ts';
+import { rightsFields } from './rights.ts';
 import { MemoryKeeper, NOTE_MAX } from './memory.ts';
 import { ApartRuns } from './apart.ts';
+import { OWN_PROMPT, ownPromptNote, userInstructionFiles } from './own-prompt.ts';
 import { agentContextIf, deskPullRequest, deskState, descendantLinks, linkedPullRequests, type ContextSnapshot } from './context.ts';
 import { EVENT_PROMPT_MAX, eventPrompt, finalText, midnight, type AgentFact, type AgentWake } from './runtime.ts';
 import { agentSpend, rootThread } from './spend.ts';
@@ -96,6 +99,8 @@ export class AgentStore {
   /** The passes of routines run apart, and their checkpoints (apart.ts). */
   readonly apart: ApartRuns;
   readonly settingCards: AgentSettingCards;
+  /** Its decision cards and what each answer allows (decisions.ts). */
+  readonly decisions: AgentDecisions;
   /** A new conversation on a mochi's thread (new-session.ts). */
   readonly newSessions: AgentNewSessions;
   /** The bots Boite ships (builtin.ts). */
@@ -132,7 +137,7 @@ export class AgentStore {
     });
     for (const session of this.records.list('session')) this.#threads.set(session.threadId, session.agentId);
     this.entrusted = new AgentEntrustments(core, this);
-    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.apart = new ApartRuns(core, this); this.settingCards = new AgentSettingCards(core, this);
+    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.apart = new ApartRuns(core, this); this.settingCards = new AgentSettingCards(core, this); this.decisions = new AgentDecisions(core, this);
     this.newSessions = new AgentNewSessions(core);
     // The status of an agent follows its thread: a step, a card, a title, an answer.
     this.#off = core.bus.onAny((name, payload) => {
@@ -172,6 +177,7 @@ export class AgentStore {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Invalidation, at most once a second: the first change goes at once, the rest of the second after it. */
   changed(): void {
+    this.core.agentRuntime?.nudge();
     if (this.timer) return;
     const wait = this.last + CHANGED_EVERY_MS - Date.now();
     const emit = () => {
@@ -329,6 +335,7 @@ export class AgentStore {
       ...(kind === undefined ? {} : { builtin: kind }),
       ...(pinned ? { pinned: true } : {}),
       ...writingFields(v, previous),
+      ...rightsFields(v, previous, kind),
     };
     // A built-in bot's text is Boite's (builtin.ts). It is never put away, only reset, except a spare Contacts copy that `BuiltinBots.archive` retires (`retire`).
     if (previous?.builtin !== undefined) {
@@ -348,6 +355,8 @@ export class AgentStore {
         try { this.routines.morning(saved.id, AGENT_MORNING_TIME); } catch (error) { this.core.log('warn', `agent ${saved.id}: no morning brief: ${messageOf(error)}`); }
       }
       this.core.journal.setSetting(`${MORNING_OFFER}${saved.id}`, { turnId: null });
+      // A new mochi never read the user's own instructions: there is nothing to tell it about them.
+      this.core.journal.setSetting(`${OWN_PROMPT}${saved.id}`, { turnId: null });
       this.#createThread(saved, null);
       this.#wakeSoon(saved, 'intro', 'Just created', INTRO_PROMPT);
     } else this.#edited(previous, saved, resumeOnSwitch);
@@ -401,8 +410,30 @@ export class AgentStore {
     const handoff = this.newSessions.handoffFor(thread.id, turnId);
     const block = this.#contextBlock(agent, thread, sessionId, turnId);
     const offer = this.#morningOffer(agent, turnId);
-    // The block ends with a blank line, as the prefix it joins does (`turn-context.ts`): the handoff and the offer keep it.
-    return `${block}${handoff ? `${handoff}\n\n` : ''}${offer ? `${offer}\n\n` : ''}`;
+    const own = this.#ownPromptNote(agent, thread, turnId);
+    // The block ends with a blank line, as the prefix it joins does (`turn-context.ts`): the handoff and the notes keep it.
+    return `${block}${handoff ? `${handoff}\n\n` : ''}${offer ? `${offer}\n\n` : ''}${own ? `${own}\n\n` : ''}`;
+  }
+
+  /**
+   * The note that tells a mochi made before it stopped reading the user's own
+   * instructions where they are, once (`agents/own-prompt.ts`). The same turn
+   * built again (a retry on a fresh session) carries it again; a mochi whose
+   * user wrote none is marked told without a word.
+   */
+  #ownPromptNote(agent: AgentProfile, thread: ThreadSummary, turnId: string): string {
+    const key = `${OWN_PROMPT}${agent.id}`;
+    const sent = this.core.journal.getSetting(key) as { turnId: string | null } | undefined;
+    if (sent !== undefined && sent.turnId !== turnId) return '';
+    let paths: string[];
+    try { paths = userInstructionFiles(this.core, thread); }
+    catch (error) {
+      this.core.log('warn', `agent ${agent.id}: the user's instruction files could not be listed: ${messageOf(error)}`);
+      return '';
+    }
+    const note = paths.length ? ownPromptNote(paths, join(this.resident.brain(agent.id).path, 'AGENTS.md')) : '';
+    this.core.journal.setSetting(key, { turnId: paths.length ? turnId : null });
+    return note;
   }
 
   /**
@@ -450,6 +481,9 @@ export class AgentStore {
     const agentId = this.#threads.get(turn.threadId);
     const offer = agentId === undefined ? undefined : this.core.journal.getSetting(`${MORNING_OFFER}${agentId}`) as { turnId: string | null } | undefined;
     if (turn.status !== 'done' && offer?.turnId === turn.id) this.core.journal.deleteSetting(`${MORNING_OFFER}${agentId}`);
+    // So does the note about the user's own instructions.
+    const own = agentId === undefined ? undefined : this.core.journal.getSetting(`${OWN_PROMPT}${agentId}`) as { turnId: string | null } | undefined;
+    if (turn.status !== 'done' && own?.turnId === turn.id) this.core.journal.deleteSetting(`${OWN_PROMPT}${agentId}`);
     const key = `${CONTEXT}${turn.threadId}`;
     const sent = this.core.journal.getSetting(key) as ContextSent | undefined;
     if (!sent) return;

@@ -44,22 +44,25 @@ const read = (routineId: string) => h.core.workforce.records.get('routine', rout
 /** What a thread's system lines say. */
 const lines = (threadId: string) => h.core.journal.listMessages(threadId).filter(m => m.role === 'system').flatMap(m => m.parts.flatMap(p => p.type === 'text' ? [p.text] : []));
 
-test('a mochi\'s Boite guide is the thread guide less the project-bound commands, ending with the mochi section; its block carries that section only with the guide off', async () => {
+test('a mochi\'s Boite guide is its own prompt, without the thread guide\'s project-bound commands; its block carries that prompt less the tools section only with the guide off', async () => {
   const bot = agentGuide(true, false, [], true, false, [], false, true);
   const thread = agentGuide(true, false, [], false);
   // A bot also learns its teams: where its answer goes, group or private, when to propose one.
-  expect(bot).toEndWith(`${BOT_GUIDE}\n${TEAM_GUIDE}\n\n`);
-  expect(agentGuide(true, false, [], true)).toEndWith(`${BOT_GUIDE}\n\n`);
+  expect(bot).toContain(`\n${TEAM_GUIDE}\n`);
+  expect(agentGuide(true, false, [], true)).not.toContain(TEAM_GUIDE);
   expect(agentGuide(true, false, [], false)).not.toContain(TEAM_GUIDE);
   for (const team of ['[quiet]', 'boite team say', 'boite team dm', 'boite team propose', 'Go private only']) expect(TEAM_GUIDE).toContain(team);
   expect(TEAM_GUIDE).not.toMatch(/question/i);
-  expect(thread).not.toContain(BOT_GUIDE);
-  for (const command of ['boite pr link <url>', 'boite pr watch', 'boite ask', 'boite settings [mochi]', 'boite attach', 'boite browser']) expect(bot).toContain(command);
-  for (const projectBound of ['boite where', 'Stay in the checkout', 'boite todo', 'projects add']) {
+  expect(thread).not.toContain('# Mochi');
+  for (const command of ['boite help', 'boite ask', 'boite settings mochi', 'boite attach', 'boite browse <url>', 'boite browser help']) expect(bot).toContain(command);
+  for (const projectBound of ['boite where', 'Stay in the checkout', 'boite todo', 'projects add', 'boite pr link']) {
     expect(thread).toContain(projectBound);
     expect(bot).not.toContain(projectBound);
   }
   for (const own of ['[quiet]', 'boite mochi remember', 'boite mochi schedule', 'boite mochi watch|unwatch', 'boite mochi new-session','boite settings mochi request', '--open <url>', 'boite thread send <id> <text>', 'boite answer <id> <ask-id> <option-or-text>']) expect(BOT_GUIDE).toContain(own);
+  // The guide-off block leaves out what the Boite guide switch is about: Boite's tools.
+  expect(bot).toContain('## Boite tools');
+  expect(BOT_GUIDE).not.toContain('## Boite tools');
   // A bot proposes a setting that stopped fitting on its own, not only when asked: none of five real bots drew a card in about 970 turns.
   for (const when of ['When one no longer fits, propose the change yourself', 'eventWakes false', 'Never work around a setting']) expect(OWN_SETTINGS).toContain(when);
   expect(DELEGATION_WORDS.test(OWN_SETTINGS)).toBe(false);
@@ -70,8 +73,8 @@ test('a mochi\'s Boite guide is the thread guide less the project-bound commands
   const { agent, threadId } = await makeAgent(h, client);
   const first = (driver.prompts.get(threadId) ?? [])[0]!;
   // The guide says it once, the block not again.
-  expect(first).toContain('boite pr watch');
-  expect(first.split(BOT_GUIDE).length - 1).toBe(1);
+  expect(first).toContain('boite mochi remember');
+  expect(first.split('# Mochi\n').length - 1).toBe(1);
   expect(first).toContain(BLOCK);
   expect(agentContext(h.core, agent).text).not.toContain(BOT_GUIDE);
   // With the Boite guide off, the block is where a bot still learns how it works, and it goes again.
@@ -83,6 +86,9 @@ test('a mochi\'s Boite guide is the thread guide less the project-bound commands
   expect(second).toContain('Mochi guide:');
   expect(second).not.toContain('Your memory,');
   expect(second.split(BOT_GUIDE).length - 1).toBe(1);
+  // Its skills keep a file to read: the prompt names them.
+  expect(second).toMatch(/Your skills, read before using one: boite-morning-brief \(.+SKILL\.md\)/);
+  expect(second).not.toContain('## Boite tools');
 });
 
 test('a warm mochi gets each delegation policy change once and a fresh disabled mochi skips the guide', async () => {

@@ -58,13 +58,14 @@ follows the same rule.
 
 ### Moved to Release automatically
 
-Before the first Release, every copy of Boite followed Nightly. An app that
-follows Nightly without having confirmed Switch to Nightly? moves to Release
-by itself the first time it starts. The update button at the foot of the rail
-shows Boite is out in Release!, and on a wide window its card opens once with
-that message. Got it, closing the card or starting an update from it puts the
-message away. To
-stay on Nightly, choose it again in Settings, Machines and updates and confirm.
+An app that follows Nightly without having confirmed Switch to Nightly? moves
+to Release by itself the first time it starts, then downloads the Release and
+restarts into it without asking; work in progress gets a short wait first. The
+Android app offers the Release on its Update button instead. The update button
+at the foot of the sidebar shows Boite is out in Release!, and on a wide window
+its card opens once with that message. Got it, closing the card or starting an
+update from it puts the message away. To stay on Nightly, choose it again in
+Settings, Machines and updates and confirm.
 
 When the Release found cannot read your data yet, the card says so and Boite
 stays on the version it runs: the move finishes with the next Release that can
@@ -78,8 +79,10 @@ and offers the first build of that channel that can read it.
 
 ### Limits
 
-- Only installed builds update: the Windows x64 installer, the macOS app and
-  the Linux `.deb` or AppImage. A browser cannot install an update.
+- Only installed builds update: the Windows x64 installer, the macOS app,
+  the Linux `.deb` or AppImage, and the Android app, whose Update hands the
+  new APK to Android's installer with no Restart step
+  ([phone](phone.md#pick-an-app)). A browser cannot install an update.
 - A `.deb` update asks for the administrator password. An AppImage needs its
   file to stay writable. A macOS copy running from the mounted DMG cannot
   update.
@@ -99,10 +102,11 @@ for that machine and find the Agent updates card:
   it again brings back the skipped one.
 - Automatic updates makes that machine update its agents by itself. It is off
   by default.
-- An agent installed with npm that no longer starts after its update gets the
-  version it had before back, and the broken version is skipped. npm reports
-  success when a platform package is missing from the registry, which leaves
-  the agent with no program to run.
+- An agent installed with npm that no longer starts after its update is
+  reinstalled at the version it had before, and the broken version is
+  skipped. If that reinstall fails too, the agent shows the error. An agent
+  updated by its own tool, like Grok, gets no rollback: a failed update shows
+  its error.
 - An agent whose newest version Boite cannot read shows Checks by itself and
   Run its updater.
 

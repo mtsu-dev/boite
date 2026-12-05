@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM } from '../../../packages/contracts/src/index.ts';
 import { connect } from '../../../packages/core/src/client.ts';
 import { E2E_DIR_PREFIX, killProcessTreeAsync, removeDirectory } from './cleanup.ts';
+import { suiteUiDir } from './suite-build.ts';
 
 export { killProcessTree, removeDirectory } from './cleanup.ts';
 
@@ -52,8 +53,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       String(port),
       ...(options.args ?? []),
     ],
-    // An inherited UI override would serve an installed app instead of this checkout.
-    env: { ...process.env, BOITE_UI_DIR: '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_MODEL_PRICES_URL: '', BOITE_TAILNET: '0', ...options.env },
+    // An inherited UI override would serve an installed app instead of this checkout. The sources serve
+    // the suite's production UI once built (`prod-ui.ts`); a bundle or a compiled core serves its own.
+    env: { ...process.env, BOITE_UI_DIR: options.command === undefined ? suiteUiDir() : '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_MODEL_PRICES_URL: '', BOITE_TAILNET: '0', ...options.env },
     stdout: 'pipe',
     stderr: 'pipe',
   });

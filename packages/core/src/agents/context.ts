@@ -15,8 +15,10 @@ import { AGENT_MEMORY_MAX, spentAgentRoutine } from '@boite/contracts';
 import type { AgentProfile, AgentRoutine, AgentWatchPullRequest, LinkedPullRequest, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { scheduleText } from './routines.ts';
-import { BOT_GUIDE } from '../agent-guide.ts';
+import { unguidedMochiGuide } from '../agent-guide.ts';
+import { mochiSkills } from '../builtin-skills.ts';
 import { memoryChangeText } from './memory-change.ts';
+import { rightsText } from './rights.ts';
 import { longConversationFact } from './new-session.ts';
 import { notebooksContext } from './notebooks.ts';
 import { openContext } from './open-items.ts';
@@ -181,8 +183,9 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
     { name: 'Skills', text: skills.length ? `Your skills (read the file before using one):\n${skills.map(s => `- ${s.name}: ${s.path}`).join('\n')}` : `Your skills go in ${join(brain.path, 'skills')}, one folder with a SKILL.md each.` },
     { name: 'Routines', text: routineSection(routineLines), fingerprint: JSON.stringify(routinesHashed) },
     { name: 'Writing to the user', text: writingText(agent) },
+    { name: 'Rights', text: rightsText(agent) },
     { name: 'Projects', text: projects },
-    { name: 'Mochi guide', text: guided ? '' : BOT_GUIDE },
+    { name: 'Mochi guide', text: guided ? '' : unguidedMochiGuide(mochiSkills(core.dataDir, message => core.log('warn', message))) },
   ];
   const fingerprints = Object.fromEntries(sections.map(({ name, text, fingerprint }) => [name, digest(fingerprint ?? text)]));
   return { brainPath: brain.path, memoryPath, memory, sections, fingerprints, hash: digest(JSON.stringify(fingerprints)) };

@@ -199,7 +199,8 @@ export function createBrowserFixture() {
       if (path === '/ten') return new Response(`<title>Ten</title>${Array.from({ length: 10 }, (_, i) => `<button>Frame ${i + 1}</button>`).join('')}`, { headers: { 'content-type': 'text/html' } });
       // A frame of the same origin, walked with its page: a name its page also has is still its own.
       if (path === '/hint-frames') return new Response('<title>Hint frames</title><button id="save-main">Save</button><iframe title="Drafts" srcdoc="<button id=save-frame>Save</button><ul><li>Draft <button>Delete</button></li><li>Final <button>Delete</button></li></ul>"></iframe>', { headers: { 'content-type': 'text/html' } });
-      if (path === '/page-health') return new Response('<title>Restricted</title><script async src="/unavailable.js"></script><script async src="http://localhost:1/tracker.js"></script><script async src="/to-tracker.js"></script>', { status: 403, headers: { 'content-type': 'text/html' } });
+      // The same refused page at an address Chrome shows half unescaped: `café bio 100%25`.
+      if (path === '/page-health' || path === '/caf%C3%A9%20bio%20100%25') return new Response('<title>Restricted</title><script async src="/unavailable.js"></script><script async src="http://localhost:1/tracker.js"></script><script async src="/to-tracker.js"></script>', { status: 403, headers: { 'content-type': 'text/html' } });
       if (path === '/to-tracker.js') return Response.redirect('http://localhost:1/redirected.js', 302);
       if (path === '/unavailable.js') return later.response.then(() => new Response('', { status: 503 }));
       // An answer that takes longer than a fixed pause after a click would wait.

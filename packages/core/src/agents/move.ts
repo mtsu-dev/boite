@@ -32,6 +32,7 @@ import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AGENT_BUILTINS, AGENT_DAILY_BUDGET, AGENT_NOTIFY, AGENT_WATCH_MINUTES, AGENT_PICTURE_MAX_BYTES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX,
+  checkAgentRights, type AgentRights,
   type AgentBuiltin, type AgentMoveResult, type AgentNotify, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSchedule, type AgentSelection, type AgentSession,
   type CoordinationPeer, type MoveNotice, type RpcParams, type ThreadSummary,
 } from '@boite/contracts';
@@ -106,7 +107,7 @@ export interface BotMovePayload {
     /** Kept at the top of the bots list; a target that predates it reads the bot unpinned. */
     pinned?: true;
     /** When it writes to the user; a target that predates them reads the defaults. */
-    notify?: AgentNotify; watchMinutes?: number;
+    notify?: AgentNotify; watchMinutes?: number; rights?: AgentRights;
   };
   settings: MovedSettings | null;
   brain: Partial<Record<(typeof MOVED_BRAIN_FILES)[number], string>>;
@@ -233,6 +234,16 @@ export class BotMoves {
     return queued === undefined ? null : { ...queued };
   }
 
+  nextTickAt(now = Date.now()): number | null {
+    if (this.#queued.size === 0) return null;
+    let earliest = Infinity;
+    for (const queued of this.#queued.values()) {
+      if (this.#moving.has(queued.agentId)) continue;
+      earliest = Math.min(earliest, Math.max(now + 500, this.#retryAt.get(queued.agentId) ?? now + 500));
+    }
+    return earliest === Infinity ? now + 500 : earliest;
+  }
+
   /** Every scheduler pass: each waiting move whose bot's threads are all idle starts. */
   sweep(): void {
     const now = Date.now();
@@ -260,6 +271,7 @@ export class BotMoves {
       if (typeof reason === 'string' && UNFINISHED.has(reason) && this.#queued.get(agent.id)?.requestId === queued.requestId) {
         if (!this.#retryAt.has(agent.id)) this.#core.agentRuntime.line(agent.id, `Not moved yet: ${message}. The move tries again every ${Math.round(this.retryMs / 1000)} seconds until it is cancelled.`);
         this.#retryAt.set(agent.id, Date.now() + this.retryMs);
+        this.#core.agentRuntime?.nudge(this.retryMs);
         return;
       }
       this.#unqueue(agent.id);
@@ -380,6 +392,7 @@ export class BotMoves {
         id: agent.id, name: agent.name, domain: agent.domain, instructions: agent.instructions, avatar: agent.avatar, status: agent.status === 'paused' ? 'paused' : 'active',
         ...(agent.builtin === undefined ? {} : { builtin: agent.builtin }), ...(agent.pinned === true ? { pinned: true as const } : {}), projectIds,
         ...(agent.notify === undefined ? {} : { notify: agent.notify }), ...(agent.watchMinutes == null ? {} : { watchMinutes: agent.watchMinutes }),
+        ...(agent.rights == null ? {} : { rights: agent.rights }),
         selection: { providerId: agent.selection.providerId, model: agent.selection.model, effort: agent.selection.effort, permissionMode: agent.selection.permissionMode },
         ...(this.#store.pictures.has(agent.avatar) ? { picture: this.#store.pictures.get(agent.avatar).dataUrl } : {}),
       },
@@ -522,7 +535,7 @@ export class BotMoves {
       const placed = applied.profile !== profilePrint ? this.#place(peer, payload.profile) : null;
       const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, ...kept } = before;
       // The source's profile replaces the pin and when it writes with the rest: unpinned there while it moved, it is unpinned here.
-      const { pinned: _pinned, notify: _notify, watchMinutes: _watch, ...unpinned } = kept;
+      const { pinned: _pinned, notify: _notify, watchMinutes: _watch, rights: _rights, ...unpinned } = kept;
       const current = placed === null ? kept : unpinned;
       const after = this.#store.records.update('profile', before.id, before.revision, { ...current, ...placed?.value, selection });
       this.#store.group.profileChanged(before, after);
@@ -578,6 +591,7 @@ export class BotMoves {
         name: moved.name, domain: shipped?.domain ?? moved.domain, instructions: shipped?.instructions ?? moved.instructions, avatar: this.#picture(moved),
         status: moved.status, projectIds, ...(moved.builtin === undefined ? {} : { builtin: moved.builtin }), ...(moved.pinned === true ? { pinned: true } : {}),
         ...(moved.notify === undefined ? {} : { notify: moved.notify }), ...(moved.watchMinutes === undefined ? {} : { watchMinutes: moved.watchMinutes }),
+        ...(moved.rights === undefined ? {} : { rights: moved.rights }),
       },
       projectIds, groupProjects,
     };
@@ -722,6 +736,7 @@ function readPayload(raw: unknown): BotMovePayload {
     ...(p.pinned === undefined || !boolean(p.pinned, 'bot.move.profile.pinned') ? {} : { pinned: true as const }),
     ...(p.notify === undefined ? {} : { notify: oneOf(p.notify, 'bot.move.profile.notify', AGENT_NOTIFY) }),
     ...(p.watchMinutes === undefined ? {} : { watchMinutes: integer(p.watchMinutes, 'bot.move.profile.watchMinutes', AGENT_WATCH_MINUTES.min, AGENT_WATCH_MINUTES.max) }),
+    ...movedRights(p.rights),
     projectIds: ids(p.projectIds, 'bot.move.profile.projectIds', 50),
     ...(p.picture === undefined ? {} : { picture: text(p.picture, 'bot.move.profile.picture', PICTURE_URL_MAX) }),
     selection: {
@@ -781,4 +796,12 @@ function readPayload(raw: unknown): BotMovePayload {
     };
   });
   return { v: 1, requestId, from, profile, settings, brain, routines, history, facts };
+}
+
+/** The three lists a moving mochi carries, checked as a profile save checks them. */
+function movedRights(raw: unknown): { rights?: AgentRights } {
+  if (raw === undefined) return {};
+  const checked = checkAgentRights(raw);
+  if (!checked.ok) throw invalidParams(`bot.move.profile.${checked.message}`);
+  return checked.value === null ? {} : { rights: checked.value };
 }

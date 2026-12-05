@@ -882,7 +882,7 @@ export class ThreadStore {
     this.cards.skipQuestion(params, by);
   }
 
-  askAsync(params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean }): { questionId: RequestId } {
+  askAsync(params: { threadId: ThreadId; text: string; options?: string[]; multiple?: boolean; open?: string; decision?: unknown }): { questionId: RequestId } {
     return this.cards.askAsync(params);
   }
 

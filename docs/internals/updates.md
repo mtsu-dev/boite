@@ -207,6 +207,9 @@ the field is trusted only for v0.1.0, which writes schema 50; nightlies before
 the field wrote 49 or 50, so one of them is never offered to data of schema 50.
 The channel stays chosen, so the first release that reads the data is offered
 by the next check.
+Since the server channel, each `latest.json` also carries `server_channel: true`:
+its server core keeps a stored channel, so a server moved off Nightly may install
+it by itself ([update channel](server.md#update-channel)).
 
 Keep a backup before trying nightlies: the check covers the journal, not every
 file a nightly may write. Boite refuses a journal schema it
@@ -259,6 +262,15 @@ its top and opens by itself once per window, as for a release. Closing the card,
 pressing Got it, or starting an update or restart marks the notice seen. With
 the Release found in the `blocked` phase
 the notice adds the blocked text and that the move ends with the next Release.
+
+**The install.** A moved app whose build is still a nightly installs the
+Release without asking: `appUpdater.finishMove()` checks Release at once,
+downloads what it finds and calls `install`, at start and on each tick of the
+timer, whatever `autoInstallUpdates` says. The usual wait of the
+[restart handoff](restart-handoff.md) applies. A Release that is absent or
+`blocked` installs nothing, and the notice stays unseen so the Release that
+starts shows it. An owner back on Nightly by choice is left alone. The Android
+app only opens an APK, so it keeps its Update button.
 
 **Android.** The Android app keeps its channel in local storage
 (`app-update-android.ts`), so it applies the same rule with the keys

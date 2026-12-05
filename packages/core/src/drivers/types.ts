@@ -18,6 +18,7 @@ import type {
   QuestionOption,
   SettingCardAsk,
   AgentSettingAsk,
+  DecisionAsk,
   TeamAsk,
   RequestId,
   ThreadId,
@@ -90,6 +91,8 @@ export interface QuestionAsk {
   team?: TeamAsk;
   /** A page the card opens (`boite ask --open`). */
   open?: { url: string };
+  /** A mochi's decision card (`boite ask --decide`), always asynchronous. */
+  decision?: DecisionAsk;
 }
 
 /**
@@ -257,6 +260,14 @@ export interface TurnContext {
    */
   systemGuide?: string;
   /**
+   * A mochi's own turn: its conversation, a routine pass apart, a memory pass
+   * or its nightly tidy, never a thread it delegates or starts. The driver
+   * leaves out what the user set up for their own sessions (instruction files,
+   * hooks, skills); the account, the permission mode, the deny rules and the
+   * MCP servers stay (docs/internals/mochis.md#its-brain-and-nothing-else).
+   */
+  mochi?: boolean;
+  /**
    * `warmProcessMinutes` as it stands when this turn starts. Zero means the
    * driver drops its process with the turn; above zero it may keep it for that
    * many minutes of idleness and give the next turn of the thread the same one.
@@ -406,7 +417,7 @@ export interface NativeScheduledJob {
 /** Native session setup without a prompt, a turn or a message sink. */
 export type SessionContext = Pick<TurnContext,
   'thread' | 'account' | 'provider' | 'sessionId' | 'resumeAt' | 'sessionBefore' |
-  'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'systemGuide' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
+  'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'systemGuide' | 'mochi' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
   'background' | 'backgroundFinished' | 'backgroundLost' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
 
 type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error';

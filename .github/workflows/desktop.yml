@@ -61,6 +61,10 @@ on:
         description: Drive the built Windows shell with tests/e2e/shell.test.ts.
         type: boolean
         default: true
+      retention-days:
+        description: Days to keep the packages.
+        type: number
+        default: 7
 
 permissions:
   contents: read
@@ -120,7 +124,9 @@ jobs:
         with:
           workspaces: apps/shell/src-tauri -> target
           # v2: v1 held crates built with an explicit release profile, which no build uses any more.
-          shared-key: desktop-release-v2
+          # A published build's profile changes every crate's flags, so it has
+          # a cache of its own, which the nightly saves from main.
+          shared-key: desktop-release-v2${{ inputs.sign-updates && '-ship' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore the pinned Bun baseline runtime
         id: bun-baseline
@@ -133,20 +139,31 @@ jobs:
         env:
           NIGHTLY_VERSION: ${{ inputs.version }}
         run: bun scripts/ci/nightly-build.ts
+      # An unpublished installer signs its updater payload with a throwaway key,
+      # as the portable jobs do, so every run proves the .sig a release needs
+      # and a release dry run can write latest.json.
+      - name: Throwaway updater key
+        if: ${{ !inputs.sign-updates }}
+        shell: bash
+        run: |
+          bun run --cwd apps/shell tauri signer generate --ci -w "$RUNNER_TEMP/throwaway-updater.key" > /dev/null
+          echo "THROWAWAY_UPDATER_KEY=$RUNNER_TEMP/throwaway-updater.key" >> "$GITHUB_ENV"
       - name: Build installer once
         env:
           BUILD_CHANNEL: ${{ inputs.channel }}
-          BOITE_SIGN_UPDATES: ${{ inputs.sign-updates && '1' || '0' }}
+          BOITE_SIGN_UPDATES: '1'
+          SHIP_PROFILE: ${{ inputs.sign-updates && '1' || '0' }}
           # Only a published installer reports to the analytics relay; a pull
           # request's build stays silent (docs/internals/analytics.md).
           BOITE_RELEASE_TELEMETRY: ${{ inputs.sign-updates && '1' || '' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign-updates && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
         run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { $env:TAURI_SIGNING_PRIVATE_KEY = $env:THROWAWAY_UPDATER_KEY }
           # A published shell uses size optimization and fat LTO over one
           # codegen unit. Only this step, so the Rust tests keep Cargo's
           # defaults. Any other build sets neither: even `16`, the default,
           # changes every crate's fingerprint and misses the cache (docs/internals/ci.md#build-cost).
-          if ($env:BOITE_SIGN_UPDATES -eq '1') {
+          if ($env:SHIP_PROFILE -eq '1') {
             $env:CARGO_PROFILE_RELEASE_LTO = 'fat'
             $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
             $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = 's'
@@ -192,7 +209,7 @@ jobs:
             apps/shell/src-tauri/target/release/bundle/nsis/*.sig
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: ${{ inputs.retention-days }}
       - uses: ./.github/actions/upload-artifact
         if: failure() || cancelled()
         with:
@@ -241,7 +258,8 @@ jobs:
           workspaces: apps/shell/src-tauri -> target
           # Per runner and target: a cache built on Ubuntu 24.04 restored on 22.04 left crates rustc could not load.
           # v2: v1 held crates built with an explicit release profile, which no build uses any more.
-          shared-key: desktop-portable-${{ env.PORTABLE_RUNNER }}${{ env.BOITE_TARGET && format('-{0}', env.BOITE_TARGET) || '' }}-v2
+          # A published build has its own, as on Windows.
+          shared-key: desktop-portable-${{ env.PORTABLE_RUNNER }}${{ env.BOITE_TARGET && format('-{0}', env.BOITE_TARGET) || '' }}-v2${{ inputs.sign-updates && '-ship' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Set nightly artifact version
         if: inputs.channel == 'nightly' && inputs.version != ''
@@ -433,7 +451,7 @@ jobs:
           path: ${{ runner.temp }}/desktop-bundles/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: ${{ inputs.retention-days }}
 
   portable-linux-arm64:
     name: Linux arm64

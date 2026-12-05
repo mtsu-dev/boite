@@ -7,7 +7,7 @@ use the same brain on several computers.
 
 ## Connect a folder
 
-1. Open Settings, Brain.
+1. Open Settings, Instructions and skills.
 2. Press Browse and pick the folder, or type its path.
 3. Press Connect folder.
 4. Leave Share instructions automatically on to add the instructions and the
@@ -34,20 +34,25 @@ the reason.
 - Edits apply on the next turn, with no restart.
 - Skill bodies stay on disk; the agent reads one when it needs it.
 - A skill marked `disable-model-invocation: true` becomes a `/name` command in
-  the message box's slash menu. An agent's own command of the same name wins.
+  the message box's slash menu, even with Share instructions automatically
+  off. An agent's own command of the same name wins.
 - Boite does not install the plugins it lists. Install them through their
   agent. Boite's own plugins are a separate thing, in Settings, Plugins.
+- Your brain does not reach a [mochi](mochis.md#memory-and-brain): it works
+  from its own brain folder. Threads it starts read yours as any thread does.
 
 ## Use it outside Boite too
 
-Global AGENTS.md links the brain's `AGENTS.md` into each agent's own user
-profile on this machine, so the agents read it in a terminal as well. It is off
+Global AGENTS.md links the brain's `AGENTS.md` into the user profile of each
+agent listed under Connected harnesses on this machine, as `CLAUDE.md` for
+Claude Code and `GEMINI.md` for Antigravity, so the agents read it in a
+terminal as well. It is off
 by default and needs automatic sharing on. Existing files are backed up first
-and put back when you turn it off. Connected harnesses shows each link.
+and put back when you turn it off.
 
 On Windows, these links need Developer Mode. If Windows refuses them, press
 Win+R, open `ms-settings:developers`, turn on Developer Mode, accept the
-confirmation, then come back to Brain and press Try again.
+confirmation, then come back to Instructions and skills and press Try again.
 
 ## Sync between computers
 
@@ -67,10 +72,15 @@ Boite does not clone a repository or commit your edits.
 ## The Boite guide
 
 Separate from your brain, Boite gives every agent session a short guide to its
-own commands and panel, about 300 tokens. The Boite guide switch on this page
-turns it off. Short answers, in Settings, General, Agent replies, on by default, adds one
-paragraph to each turn asking for brief, plain answers; turning the Boite
-guide off removes it too.
+own commands and panel, about 300 tokens. The Boite guide switch, on the
+connected folder's card, turns it off; it needs Share instructions
+automatically on. Short answers, in Settings, General, Agent replies, on by
+default, adds one paragraph to each turn asking for brief, plain answers;
+turning the Boite guide off removes it too.
+
+A mochi gets a longer guide of its own instead, the same for every mochi: who
+it is, how it talks, its memory, its wakes and its settings. With the switch
+off it keeps that guide, less the part on Boite's tools.
 
 ## Hooks
 
@@ -99,7 +109,8 @@ this page, with or without a brain folder.
   Codex profile; the next start copies the trust to your other accounts.
 
 Hooks still run in a mode that skips approvals. They are off in a Neutral
-[subagent](subagents.md#context-modes) and in Boite's own background checks.
+[subagent](subagents.md#context-modes), in a mochi's own turns on Claude Code
+and Codex, and in Boite's own background checks.
 
 ## Limits
 

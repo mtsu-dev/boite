@@ -11,13 +11,15 @@ page shows what each looks like and where its limits are.
 2. Remove any file you added by mistake before you send.
 3. Send the message.
 
-A file you upload weighs at most 5 MB. Some agents take no images: the
+A file you upload weighs at most 5 MB once Boite has shrunk any image, and one
+message holds at most 50 files and 10 MB in all. Some agents take no images: the
 composer says so, and [supported agents](supported-agents.md) lists them.
 
 ## Files the agent sends
 
 Ask the agent to attach a file, a report or a video for instance, and it
-appears in its answer with a download button.
+appears in its answer with a download button. A file the agent sends weighs at
+most 512 MB.
 
 - Images, videos and sounds show in the conversation. A video never plays on
   its own and has seek and full screen controls.
@@ -63,8 +65,9 @@ file is not there loses its underline.
   Boite asks first, with Launch, Show in folder and Cancel.
 - A file that is not found shows a notice with where Boite looked and a Copy
   path button.
-- Right-click a file link, or press and hold it on a phone, for Open, Show in
-  folder, Copy path and Copy relative path.
+- Right-click a file link, or press and hold it on a phone, for Open and Copy
+  path. Copy relative path appears for a file of the conversation's project,
+  and Show in folder in the desktop app on the owner's computer.
 - A relative path that is not found as written is looked up by its end, so
   `core.md` can open `.local/core.md`. When two files match, Boite names both
   instead of guessing.

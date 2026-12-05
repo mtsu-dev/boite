@@ -4,7 +4,7 @@ import { messageOf } from '../../errors.ts';
 import type { SpawnedChild } from '../../procs.ts';
 import type { LiveTurnSettings, SessionContext, TurnContext } from '../types.ts';
 import { hookReport } from './hooks.ts';
-import { noticePart } from './notices.ts';
+import { noticePart, sessionFallbackModel } from './notices.ts';
 import { authenticationFailureOf, authenticationSuspectOf, commandsOf, isApiRetry, isAuthenticationFailure, subagentOf } from './mapping.ts';
 import { RunningTotals } from './totals.ts';
 import { toolGate } from './permissions.ts';
@@ -187,7 +187,7 @@ export class ClaudeSession {
     this.#retention.prepare(forTurn);
     if (!this.#started) {
       this.#started = true;
-      this.#applied = liveSetup(this.#ctx.thread, !!this.#ctx.protectedExecution);
+      this.#applied = liveSetup(this.#ctx.thread, !!this.#ctx.protectedExecution, !!this.#ctx.mochi);
       void this.#run();
     }
     return this.#ready;
@@ -247,7 +247,7 @@ export class ClaudeSession {
     if (!this.#started) {
       this.#started = true;
       // The options the query opens on are this turn's: nothing to apply yet.
-      this.#applied = liveSetup(turn.ctx.thread, !!turn.ctx.protectedExecution);
+      this.#applied = liveSetup(turn.ctx.thread, !!turn.ctx.protectedExecution, !!turn.ctx.mochi);
       if ((turn.ctx.autoCompactTokens?.() ?? null) === null) {
         this.#send(turn, turn.promptText(), turn.ctx.attachments);
         this.#forgetPrompt(turn);
@@ -285,7 +285,7 @@ export class ClaudeSession {
     const applied = this.#applied;
     const current = () => this.#head() === turn && !turn.settled && !turn.isStopped &&
       this.#query === query && this.#applied === applied && !this.#closing && !this.#ended;
-    const wanted = liveSetup({ ...turn.ctx.thread, permissionMode: mode }, !!turn.ctx.protectedExecution);
+    const wanted = liveSetup({ ...turn.ctx.thread, permissionMode: mode }, !!turn.ctx.protectedExecution, !!turn.ctx.mochi);
     this.#permissionTurn = turn;
     try {
       if (wanted.disableHooks !== applied.disableHooks) {
@@ -390,7 +390,7 @@ export class ClaudeSession {
     const query = this.#query;
     const applied = this.#applied;
     if (query === null || applied === null) return true;
-    const wanted = liveSetup(turn.ctx.thread, !!turn.ctx.protectedExecution);
+    const wanted = liveSetup(turn.ctx.thread, !!turn.ctx.protectedExecution, !!turn.ctx.mochi);
     const live = { ...applied };
     try {
       const modelChanged = wanted.model !== live.model;
@@ -621,6 +621,9 @@ export class ClaudeSession {
       this.#fastMode.note(message.fast_mode_state);
     }
     if (message.subtype === 'init' || message.subtype === 'status') this.#noteMode(message.permissionMode);
+    // A refusal swapped the session to another model: the next turn's `applyLive` asks for the thread's own again.
+    const fellBack = sessionFallbackModel(message);
+    if (fellBack !== null && this.#applied !== null) this.#applied.model = fellBack;
     if (message.subtype === 'hook_response') (this.#head()?.ctx ?? this.#ctx).hook?.(hookReport(message));
   }
 
