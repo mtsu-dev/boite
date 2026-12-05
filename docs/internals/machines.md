@@ -570,10 +570,13 @@ with, or that a live drop of their lists met (`accounts.updated`,
 before its list ever came included: a reload cut off before its accounts came
 compares them on the next one, and a list answered on the cut-off one counts
 as old there. A live `providers.updated` drops at once the lists of each agent
-whose setup it changed, as the core's `providers.catalogsDropped` that follows
-does, so a list answered under the old setup, even during a reload, is never
-read back or written under the new one when the link drops between the two
-events. The first load
+whose setup it changed from the row on screen, as the core's
+`providers.catalogsDropped` that follows does, so a list answered under the old
+setup, even during a reload, is never read back or written under the new one
+when the link drops between the two events; an agent with no row on screen yet
+(the first list, before the copy is drawn) loses nothing. A live change of an
+agent or account first sends the write held under the old rows, so a list
+answered under the new ones never joins it. The first load
 compares against the startup copy's rows, so the copy's model list of an agent
 or account changed while the app was closed goes too. A descriptor change the
 row does not show (its launch, environment or model sources) shows in

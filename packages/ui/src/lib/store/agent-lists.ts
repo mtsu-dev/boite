@@ -53,7 +53,7 @@ export class AgentLists {
 
   /**
    * The client dropped the model lists of these rows as a live event of the machine said (`accounts.updated`,
-   * `providers.updated`): the lists answered next are held under the rows now on screen.
+   * `accounts.removed`, `providers.updated`): the lists answered next are held under the rows now on screen.
    * A row a live event brought before its list ever came is held too, so a change while the link is down still shows.
    */
   droppedLive(list: List, ids: readonly string[]): void {
@@ -65,11 +65,12 @@ export class AgentLists {
     }
   }
 
-  /** The providers whose setup differs between these rows and the store's, as the core compares them before it drops
-   * their lists (`providers.catalogsDropped`): changed, gone or new. */
+  /** The providers these rows showed whose setup the store's now changed or no longer has, as the core compares them
+   * before it drops their lists (`providers.catalogsDropped`). A provider these rows did not show has no list they
+   * were answered under: a first list over a store the copy has not filled yet changes nothing. */
   changedProviders(before: readonly { id: string }[]): string[] {
-    const old = rowsOf(before, true), now = rowsOf(this.ctx.store.providers, true);
-    return [...new Set([...old.keys(), ...now.keys()])].filter(id => old.get(id) !== now.get(id));
+    const now = rowsOf(this.ctx.store.providers, true);
+    return [...rowsOf(before, true)].filter(([id, row]) => now.get(id) !== row).map(([id]) => id);
   }
 
   /** Once the machine sent both lists on this load, the plain models cache, held under both, is read back. */
@@ -85,7 +86,7 @@ export class AgentLists {
   }
 
   /** The lists of a provider or account that changed while the link was down go, as the events the client missed
-   * (`providers.catalogsDropped`, `accounts.updated`) would have dropped them; a list answered on this load stays. */
+   * (`providers.updated`, `accounts.updated`) would have dropped them; a list answered on this load stays. */
   #dropChanged(list: List): void {
     const old = this.#rows[list], now = rowsOf(this.ctx.store[list], list === 'providers');
     this.#rows[list] = now;

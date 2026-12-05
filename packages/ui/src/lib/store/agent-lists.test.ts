@@ -45,7 +45,7 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 test('a write the last load armed goes under its lists, and a catalog of the next load never joins it', () => {
   const { store, models, lists, cached } = machine();
@@ -196,3 +196,45 @@ test('a catalog answered under an account a live event brought before the first 
   load({ accounts: [{ ...accounts[0]!, label: 'Signed in again' }] });
   expect(models.probedModels['claude::acc-1']).toBeUndefined();
 });
+
+test('a cache that matches the core is read back when `providers.updated` is the first list, over a store the copy has not filled', () => {
+  const last = machine();
+  last.load();
+  last.models.takeProbed('claude::acc-1', first);
+  last.models.saveModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  // The next launch: nothing on screen yet, the providers come as an event before providers.list answers.
+  const { store, models, lists, event } = machine();
+  store.providers = [];
+  store.accounts = [];
+  lists.loading();
+  event('providers.updated', { loaded: providers.map(provider => ({ ...provider })), rejected: [] });
+  store.accounts = accounts.map(account => ({ ...account }));
+  lists.listIn('accounts');
+  expect(models.probedModels['claude::acc-1']).toEqual(first);
+});
+
+for (const [name, change] of [
+  ['a live setup change of another agent', (event: (name: string, payload: unknown) => void, two: typeof providers) =>
+    event('providers.updated', { loaded: two.map(provider => provider.id === 'codex' ? { ...provider, descriptorRevision: 'r2' } : { ...provider }), rejected: [] })],
+  ['a live change of the account', (event: (name: string, payload: unknown) => void) => event('accounts.updated', { ...accounts[1]!, label: 'Signed in again' })]
+] as const) {
+  test(`a write armed before ${name} goes under the old lists without the list answered after it`, () => {
+    const two = [...providers, { ...providers[0]!, id: 'codex', name: 'Codex' }];
+    const { models, load, event } = machine();
+    load({ providers: two });
+    const writes: string[] = [];
+    const setItem = Storage.prototype.setItem;
+    // A storage item, not a method, would take a spy set on the store itself.
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) { writes.push(value); setItem.call(this, key, value); });
+    models.takeProbed('claude::acc-1', first);
+    models.saveModels();
+    change(event, two);
+    event('providers.probed', { providerId: 'codex', accountId: 'acc-2', models: later });
+    vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+    const disk = writes.map(write => JSON.parse(write) as { providers: { id: string; descriptorRevision: string }[]; accounts: { id: string; label: string }[]; models: Record<string, unknown> });
+    const old = disk.filter(write => write.providers.find(provider => provider.id === 'codex')?.descriptorRevision === 'r1' && write.accounts.find(account => account.id === 'acc-2')?.label === 'Other');
+    expect(old.length).toBeGreaterThan(0);
+    for (const write of old) expect(write.models['codex::acc-2']).toBeUndefined();
+  });
+}

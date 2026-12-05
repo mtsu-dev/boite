@@ -359,6 +359,8 @@ export function listen(ctx: StoreContext, client: Client): void {
     };
   });
   on('accounts.updated', (account) => {
+    // A write held under the old row goes now, before a list answered under the new one can join it.
+    models.flushModels();
     ctx.accountReads.change(account.id, account);
     s.accounts = s.accounts.some((a) => a.id === account.id)
       ? s.accounts.map((a) => (a.id === account.id ? account : a))
@@ -371,6 +373,7 @@ export function listen(ctx: StoreContext, client: Client): void {
   // The five below also reach the client that made the call, so every handler
   // has to survive being applied twice.
   on('accounts.removed', ({ accountId }) => {
+    models.flushModels();
     ctx.accountReads.change(accountId, null);
     s.accounts = s.accounts.filter((a) => a.id !== accountId);
     accounts.loginChanges.set(accountId, ++accounts.loginRevision);
@@ -418,6 +421,8 @@ export function listen(ctx: StoreContext, client: Client): void {
     // A summary that just landed is newer than any progress this client kept.
     s.installStates = installStatesOf(loaded);
     const before = s.providers;
+    // A write held under the old rows goes now, before a list answered under the new ones can join it.
+    models.flushModels();
     // As `providers.list` would have: its answer, outdated by this event, is then dropped (`Connection.#load`).
     ctx.accounts.takeProviders(loaded, rejected);
     // A core that names no drop dropped every list on any change. One that does drops the lists of the agents whose
@@ -426,10 +431,9 @@ export function listen(ctx: StoreContext, client: Client): void {
     const dropped = s.core?.features?.catalogDrops === true
       ? ctx.connection.agents.changedProviders(before)
       : [...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])];
-    if (dropped.length > 0) {
-      models.dropProviderProbes(dropped);
-      ctx.connection.agents.droppedLive('providers', dropped);
-    }
+    if (dropped.length > 0) models.dropProviderProbes(dropped);
+    // Every row it brings is held, a new one too: a change while the link is down then shows at the next load.
+    ctx.connection.agents.droppedLive('providers', [...new Set([...before, ...loaded].map((provider) => provider.id))]);
     // The machine's providers are in: with its accounts, the plain models cache is read back before a held write goes.
     ctx.connection.agents.listIn('providers');
   });
