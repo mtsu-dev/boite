@@ -12,6 +12,8 @@ export interface WatchedPage {
   acting: boolean;
   page: AgentPage;
   title: string;
+  /** How many times `title` was published: a title read overtaken by a later one is dropped. */
+  titled: number;
   diagnostics: BrowserDiagnostic[];
   dropped: number;
   requests: Map<string, string>;
@@ -35,6 +37,48 @@ export function freshCalls(loading: Map<string, number>, now = Date.now()): numb
   return count;
 }
 
+/** Publishes a tab's title; every writer goes through here, so a title read can tell it was overtaken. */
+export function retitle(tab: Pick<WatchedPage, 'title' | 'titled'>, title: string): void {
+  tab.title = title.slice(0, 200);
+  tab.titled++;
+}
+
+/** What separates the parts of an address: written plain or escaped, it is not the same address. */
+const STRUCTURE = new Set(['%', '/', '\\', '?', '#', '&', '=', ';', '+', ':', '@']);
+const utf8 = new TextEncoder();
+
+/**
+ * An address in a form where each character compares equal escaped or not (`%C3%A9` and `é`, `%3A` and `:`),
+ * except a separator, which stays told apart from its escape.
+ */
+function addressForm(text: string): string {
+  let form = '';
+  for (let i = 0; i < text.length;) {
+    const escape = /^%[0-9a-f]{2}/i.exec(text.slice(i, i + 3))?.[0];
+    if (escape) {
+      const byte = parseInt(escape.slice(1), 16);
+      const char = String.fromCharCode(byte);
+      form += byte < 0x80 && STRUCTURE.has(char) ? `\u0100${escape.toUpperCase()}` : char;
+      i += 3;
+      continue;
+    }
+    const char = String.fromCodePoint(text.codePointAt(i)!);
+    for (const byte of utf8.encode(char)) form += String.fromCharCode(byte);
+    i += char.length;
+  }
+  return form;
+}
+
+/**
+ * Whether `title` is the one Chrome gives a document it has no title for yet: its address, without `http://`
+ * and a bare host's slash (`url_formatter::FormatUrl`), whichever of its characters Chrome shows decoded.
+ */
+export function namesAddress(title: string, url: string): boolean {
+  const bare = (text: string) => text.replace(/^http:\/\//, '').replace(/^((?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#]*)\/$/i, '$1');
+  const shown = addressForm(title);
+  return shown === addressForm(bare(url)) || shown === addressForm(url);
+}
+
 /** Credentials, query and fragment never enter diagnostics: they can carry tokens. */
 export function bareUrl(raw: string): string {
   try { const url = new URL(raw); return `${url.protocol}//${url.host}${url.pathname}`.slice(0, 2000); } catch { return raw.slice(0, 200); }
@@ -43,7 +87,8 @@ export function bareUrl(raw: string): string {
 /**
  * Listens to one tab's page: its top frame's navigations, its dialogs, its
  * console, exceptions and failed requests, the diagnostics an agent reads.
- * Returns a snapshot reader for the current document's loading and failures.
+ * Returns a snapshot reader for the current document's loading and failures,
+ * and `readTitle`, which reads the document's own title into `tab.title`.
  * `on` subscribes to an event of this tab's session only.
  */
 export function watchPage(
@@ -52,7 +97,7 @@ export function watchPage(
   answerDialog: (accept: boolean, promptText?: string) => void,
   navigated: (url: string) => void,
   changed: () => void,
-): () => BrowserPageHealth | undefined {
+): { health: () => BrowserPageHealth | undefined; readTitle: () => void } {
   const note = (entry: Omit<BrowserDiagnostic, 'at'>) => {
     tab.diagnostics.push({ at: Date.now(), ...entry, text: entry.text.slice(0, 2000) });
     if (tab.diagnostics.length > DIAGNOSTICS_MAX) { tab.diagnostics.shift(); tab.dropped++; }
@@ -79,6 +124,17 @@ export function watchPage(
     health = healthForDocument(frame.loaderId, frame.id);
     navigated(frame.url);
   });
+  /** Reads the current document's own title; a read that another document or a later published title overtook is dropped. */
+  function readTitle(): void {
+    const loaded = mainDocument;
+    if (!loaded) return;
+    const published = tab.titled;
+    void evaluate(tab.page, 'document.title', 5000).then(title => {
+      if (mainDocument !== loaded || tab.titled !== published || typeof title !== 'string' || title.slice(0, 200) === tab.title) return;
+      retitle(tab, title);
+      changed();
+    }).catch(() => {});
+  }
   on('Page.lifecycleEvent', ({ name, frameId, loaderId }) => {
     if (name === 'load') {
       const state = healthForDocument(loaderId, frameId);
@@ -91,12 +147,7 @@ export function watchPage(
     // A target can still report the URL as its title when manual navigation returns.
     const loaded = mainDocument;
     if (name !== 'DOMContentLoaded' || !loaded || loaded.id !== frameId || loaded.loaderId !== loaderId) return;
-    const previous = tab.title;
-    void evaluate(tab.page, 'document.title', 5000).then(title => {
-      if (mainDocument !== loaded || tab.title !== previous || typeof title !== 'string' || title === previous) return;
-      tab.title = title.slice(0, 200);
-      changed();
-    }).catch(() => {});
+    readTitle();
   });
   on('Page.javascriptDialogOpening', params => {
     // Nobody can answer a dialog in a headless page. One an agent command raised follows
@@ -178,9 +229,12 @@ export function watchPage(
     const url = tab.requests.get(String(params.requestId));
     note({ kind: 'network', level: 'error', text: String(params.errorText ?? 'request failed'), ...(url ? { url } : {}) });
   });
-  return () => {
-    if (!health) return;
-    const { loading, failedScripts, httpError } = health;
-    return { loading, failedScripts, ...(httpError ? { httpError } : {}) };
+  return {
+    health: () => {
+      if (!health) return;
+      const { loading, failedScripts, httpError } = health;
+      return { loading, failedScripts, ...(httpError ? { httpError } : {}) };
+    },
+    readTitle,
   };
 }

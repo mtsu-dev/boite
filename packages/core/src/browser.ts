@@ -40,7 +40,7 @@ import { machineName } from './paths.ts';
 import { findChromium } from './browser/chromium.ts';
 import { PageProbes, PROBE_TIMEOUT_MS, type PageProbe, type ViewCheckOptions } from './browser/probe.ts';
 import { TabRecorder } from './browser/recorder.ts';
-import { freshCalls, watchPage } from './browser/page-events.ts';
+import { freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
 import { BrowserHost } from './browser/host.ts';
 import { BrowserEngines } from './browser/engines.ts';
 import { addProfile, profileName, pruneProfiles } from './browser/profiles.ts';
@@ -288,7 +288,7 @@ export class AgentBrowser {
   async #attach(engine: Engine, threadId: ThreadId, targetId: string, url: string, running: Running | null = null, replacing?: Tab): Promise<Tab> {
     const { sessionId } = await engine.cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
     const tab: Tab = {
-      id: replacing?.id ?? `browser:${crypto.randomUUID()}`, threadId, engine, targetId, sessionId, url, title: replacing?.title ?? '',
+      id: replacing?.id ?? `browser:${crypto.randomUUID()}`, threadId, engine, targetId, sessionId, url, title: replacing?.title ?? '', titled: 0,
       viewport: null, colorScheme: 'system', diagnostics: [], dropped: 0, history: [], requests: new Map(), loading: new Map(), network: null,
       recorder: null, discarded: false, frame: null, screen: screenTurns(), off: [], frames: new Set(), acting: false, actor: null, stuck: null, sleep: sleepState(!engine.hosted),
       page: {
@@ -301,12 +301,12 @@ export class AgentBrowser {
     const on = (method: string, listener: (params: Record<string, unknown>) => void) =>
       tab.off.push(engine.cdp.on(method, (params, session) => { if (session === sessionId || (session && session === frames.runtime?.session)) listener(params); }));
     const frames = tab.page.frames = pageFrames(engine.cdp, sessionId, on, engine.hosted ? null : targetId);
-    tab.health = watchPage(tab, on, (accept, promptText) => void engine.cdp.send('Page.handleJavaScriptDialog', { accept, ...(promptText === undefined ? {} : { promptText }) }, sessionId).catch(() => {}),
+    ({ health: tab.health, readTitle: tab.readTitle } = watchPage(tab, on, (accept, promptText) => void engine.cdp.send('Page.handleJavaScriptDialog', { accept, ...(promptText === undefined ? {} : { promptText }) }, sessionId).catch(() => {}),
       url => {
         tab.url = url;
         if (this.#tabs.get(tab.id) === tab) { this.#remote.stale(tab); this.#changed(threadId); }
         this.#engines.saveCookiesSoon(engine);
-      }, () => { if (this.#tabs.get(tab.id) === tab) this.#changed(threadId); });
+      }, () => { if (this.#tabs.get(tab.id) === tab) this.#changed(threadId); }));
     watchNetwork(() => tab.network, on);
     on('Page.frameAttached', params => { if (tab.frames.size < 500) tab.frames.add(String(params.frameId)); });
     on('Page.frameNavigated', params => { const frame = params.frame as { id: string }; if (tab.frames.size < 500) tab.frames.add(String(frame.id)); });
@@ -323,7 +323,7 @@ export class AgentBrowser {
     const current = await engine.cdp.send<{ targetInfo: { url: string; title: string } }>('Target.getTargetInfo', { targetId }).catch(() => null);
     if (current) {
       tab.url = current.targetInfo.url || tab.url;
-      if (!replacing) tab.title = current.targetInfo.title.slice(0, 200);
+      if (!replacing) retitle(tab, current.targetInfo.title);
     }
     await frames.runtime?.adopt(tab.url);
     // Every tab counts as focused, so a page waiting for focus or visibility runs.
@@ -366,8 +366,12 @@ export class AgentBrowser {
   #info(engine: Engine, info: { targetId: string; url: string; title: string }): void {
     const tab = this.#tabAt(engine, info.targetId);
     if (!tab || (tab.url === info.url && tab.title === info.title)) return;
-    tab.url = info.url; tab.title = info.title.slice(0, 200);
+    const retitled = tab.url === info.url;
+    tab.url = info.url; retitle(tab, info.title);
     this.#changed(tab.threadId);
+    // Chrome names a committed document by its address until it hears its title, which can come after the page read its own
+    // title at DOMContentLoaded: the page's own title wins. A frozen or crashed page runs no script, so it is not asked.
+    if (retitled && namesAddress(info.title, info.url) && !tab.sleep.asleep && !tab.sleep.crashed) tab.readTitle?.();
   }
 
   /** A tab whose renderer died stays open and loads again at its next use (`sleep.ts`); a viewer gets a new screencast. */
@@ -436,7 +440,7 @@ export class AgentBrowser {
     }
     // A move within the same document has no loader and no new DOM to wait for.
     const { state, loading } = reply.loaderId ? await awaitDocument(tab.page, token, DOM_WAIT_MS) : { state: null, loading: false };
-    if (state) { tab.url = state.url; tab.title = state.title.slice(0, 200); }
+    if (state) { tab.url = state.url; retitle(tab, state.title); }
     // Viewers hear the page before the agent's answer: a cover never names the blank page it started on.
     this.#changed(tab.threadId, true);
     // A site's bot check is waited for, its checkbox clicked once (`browser/challenge.ts`); a page still loading has no DOM to look at yet.

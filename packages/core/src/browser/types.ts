@@ -40,7 +40,11 @@ export interface Tab {
   sessionId: string;
   url: string;
   title: string;
+  /** How many times `title` was published (`retitle` in `page-events.ts`). */
+  titled: number;
   health?: () => BrowserPageHealth | undefined;
+  /** Reads the current document's own title into `title` (`page-events.ts`). */
+  readTitle?: () => void;
   viewport: { width: number; height: number } | null;
   colorScheme: 'system' | 'light' | 'dark';
   diagnostics: BrowserDiagnostic[];
