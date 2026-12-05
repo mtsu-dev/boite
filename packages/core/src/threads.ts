@@ -716,6 +716,9 @@ export class ThreadStore {
 
     // Accept the prompt and its queued status in one commit before starting the driver.
     this.#core.bus.afterCommit(() => {
+      // Immediate: its first statement reads, and SQLite gives a transaction
+      // that already reads no busy wait for the write lock. Deferred, another
+      // connection writing for a moment refused the prompt at once.
       const accepted = this.#core.journal.db.transaction(() => {
         if (origin.kind === 'user') this.machineMoves.cancelForInput(threadId);
         let reservation: (() => void) | undefined, admitted: (() => void) | undefined;
@@ -735,7 +738,7 @@ export class ThreadStore {
         if (moved && this.#core.journal.getThread(threadId)?.status === 'queued') this.#core.bus.emit('thread.updated', this.#withLoad(this.require(threadId)));
         markQueued(this.#core, threadId);
         return { reservation, dismissal, admitted };
-      })();
+      }).immediate();
       // Nothing in memory consumes the wake or resumes the agent until the prompt exists on disk.
       this.limitResumes.admitted(thread, turn);
       accepted.admitted?.();

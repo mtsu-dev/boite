@@ -1,0 +1,74 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, expect, test } from 'bun:test';
+import { echoThread, startTestCore, type TestCore } from './harness.ts';
+
+let harness: TestCore | undefined;
+let holder: Bun.Subprocess | undefined;
+
+afterEach(async () => {
+  // A test that failed before the signal leaves the holder waiting on it.
+  holder?.kill();
+  await holder?.exited;
+  holder = undefined;
+  await harness?.stop();
+  harness = undefined;
+});
+
+/**
+ * Another process takes the journal's write lock and keeps it until `signal`
+ * exists, then `ms` longer. `startTurn` runs on the core's thread without
+ * yielding, so the release lands while SQLite waits on that thread, whatever
+ * the time the core took before it admitted the prompt.
+ */
+async function holdWriteLockUntil(file: string, signal: string, ms: number): Promise<{ held: () => boolean; released: Promise<number> }> {
+  const child = Bun.spawn([process.execPath, '-e', `
+    const { existsSync } = require('node:fs');
+    const { Database } = require('bun:sqlite');
+    const [file, signal, ms] = process.argv.slice(1);
+    const db = new Database(file);
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('BEGIN IMMEDIATE');
+    console.log('locked');
+    const deadline = Date.now() + 30000;
+    while (!existsSync(signal) && Date.now() < deadline) Bun.sleepSync(2);
+    const signalled = existsSync(signal);
+    Bun.sleepSync(Number(ms));
+    db.exec('ROLLBACK');
+    db.close();
+    process.exit(signalled ? 0 : 3);
+  `, file, signal, String(ms)], { stdout: 'pipe', stderr: 'inherit' });
+  holder = child;
+  const reader = child.stdout.getReader();
+  const first = await reader.read();
+  reader.releaseLock();
+  if (!new TextDecoder().decode(first.value).includes('locked')) throw new Error('the lock holder did not take the lock');
+  return { held: () => child.exitCode === null, released: child.exited };
+}
+
+// The installed AppImage smoke answered turns.start with "database is locked"
+// in about a millisecond: the prompt's commit read before it wrote, and SQLite
+// gives a transaction that already reads no busy wait for the write lock.
+test('a prompt waits for another connection that holds the journal write lock briefly', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  await client.call('threads.subscribe', { threadId });
+
+  const signal = join(harness.dataDir, 'start-turn-entered');
+  const threads = harness.core.threads;
+  const startTurn = threads.startTurn.bind(threads);
+  threads.startTurn = (...args) => {
+    writeFileSync(signal, '');
+    return startTurn(...args);
+  };
+  const lock = await holdWriteLockUntil(join(harness.dataDir, 'journal.db'), signal, 300);
+  const finished = client.next('turn.finished', turn => turn.threadId === threadId, 15_000);
+  expect(lock.held()).toBe(true);
+  const turn = await client.call('turns.start', { threadId, prompt: 'hello' });
+  expect(turn.threadId).toBe(threadId);
+  expect((await finished).status).toBe('done');
+  expect(await lock.released).toBe(0);
+  const messages = (await client.call('threads.get', { threadId })).messages;
+  expect(messages.some(message => message.role === 'user' && message.parts.some(part => part.type === 'text' && part.text === 'hello'))).toBe(true);
+});
