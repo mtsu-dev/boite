@@ -7,6 +7,8 @@
   import { workspace } from '../lib/workspace.svelte';
   import { followAgentDirectories } from '../lib/agent-directory.svelte';
   import { agentsAtWork, subagentsAtWork, threadsAtWork, workCountLabel } from '../lib/work-counts';
+  import Deferred from './Deferred.svelte';
+  import { parts } from '../lib/deferred-parts';
 
   /**
    * The phone's places, along the bottom edge where a thumb rests, the
@@ -48,8 +50,9 @@
       >{#if working}<span data-testid="mobile-threads-working">{tally(working)}</span>{/if}{#if helpers}<span class="helpers" data-testid="mobile-threads-subagents">{tally(helpers)}</span>{/if}</span
     >{/if}</span><span class="name ui-label">{strings.sidebar.threads}</span>
   </button>
-  <button type="button" class="tab" data-testid="mobile-activity" aria-current={page('activity')} aria-label={waiting ? `${strings.mobile.activity}, ${fill(strings.mobile.waitingElsewhere, { count: String(waiting) })}` : undefined} onclick={() => navigate('activity')}>
-    <span class="glyph"><Inbox size={20} />{#if waiting}<span class="badge" data-testid="mobile-activity-waiting">{waiting > 99 ? '99+' : waiting}</span>{/if}</span><span class="name ui-label">{strings.mobile.activity}</span>
+  <button type="button" class="tab" data-testid="mobile-activity" aria-current={page('activity')} aria-label={waiting ? `${strings.mobile.activity}, ${fill(strings.mobile.waitingElsewhere, { count: String(waiting) })}` : undefined} aria-describedby="mobile-activity-news" onclick={() => navigate('activity')}>
+    <span class="glyph"><Inbox size={20} />{#if waiting}<span class="badge" data-testid="mobile-activity-waiting">{waiting > 99 ? '99+' : waiting}</span>{/if}<!-- Unread news: a dot, never part of the count. -->
+      <Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="mobile-activity-news" hidden={waiting > 0} place="tab" />{/snippet}</Deferred></span><span class="name ui-label">{strings.mobile.activity}</span>
   </button>
   {#if contactsShown(store)}
     <button type="button" class="tab" data-testid="mobile-contacts" data-preload-view="home" aria-current={page('contacts')} onclick={() => store.showHome()}>

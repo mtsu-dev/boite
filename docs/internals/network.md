@@ -64,12 +64,14 @@ the OpenCode server, protected bridges, health checks).
 | 48b | MCP server sign-in | The server's protected resource metadata and its authorization server's metadata, registration, token and revocation endpoints; a listener on `127.0.0.1` for the browser's return | Connect on a server that signs in; token renewal while it is used; Disconnect, removal or a new URL | An unauthenticated `initialize`, Boite's registration (name, redirect address), the code and PKCE verifier, refresh and access tokens, the client ID and secret the owner gave | No: Connect is a click | Disconnect or remove the server | `mcp: false` (no sign-in, renewal or revocation goes out) |
 | 49 | Anonymized log download | The core selected in desktop Diagnostics, directly or through a group relay | Export anonymized logs | Short-lived file ticket; the core returns its anonymized report | No | Do not click | The export requires owner access; the connection follows the core's network policy |
 | 50 | Discord rich presence | The chat apps on this computer (Discord, Vesktop and other arRPC clients, a bridge to Fluxer), through local sockets `discord-ipc-N`; each publishes it to its own service; Discord fetches a Release's logo from its CDN and a Nightly's or Dev's from raw.githubusercontent.com through its media proxy | While this computer's `discordPresence` setting is on and the desktop app runs | Discord application id, `Playing Boite` with the build's name, the number of agents and sub agents at work, the tokens burned today, the start time; project names only when Show project names is on | No: off by default, in every build since 2026-12-03 | Settings > General > Discord rich presence: Show in Discord off | None yet |
+| 51 | Announcements | `raw.githubusercontent.com/mtsu-dev/boite/announcements/announcements.json`, or `BOITE_ANNOUNCEMENTS_URL` | A client's first `announcements.list`, then at most every 6 h while a client that asked stays connected; nothing at startup | GET, IP | On | None | `updates.app: "off"` or `updates.server: "off"` |
 
 ## Flows with no user switch
 
 Each one is either blocked by a policy key or started by the user:
 
 - Rows 4 and 6, the app and server update checks: `updates.app`, `updates.server`.
+- Row 51, the announcements file: `updates.app` or `updates.server` set to `off`.
 - Row 8, agent version checks: `updates.agents`.
 - Row 21, recommended plugin checks, including on opening Settings > Plugins: `plugins.recommended`.
 - Row 30, pull request discovery and watch: `pullRequests`.

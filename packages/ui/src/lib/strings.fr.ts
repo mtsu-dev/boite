@@ -89,6 +89,7 @@ import { fr as settings } from './strings/fr/settings';
 import { fr as keyboard } from './strings/fr/keyboard';
 import { fr as experiments } from './strings/fr/experiments';
 import { fr as presence } from './strings/fr/presence';
+import { fr as announcements } from './strings/fr/announcements';
 import { fr as features } from './strings/fr/features';
 import { fr as quotas } from './strings/fr/quotas';
 import { fr as harnessUpdates } from './strings/fr/harnessUpdates';
@@ -195,6 +196,7 @@ export const fr: Translation = {
   ...keyboard,
   ...experiments,
   ...presence,
+  ...announcements,
   ...features,
   ...quotas,
   ...harnessUpdates,

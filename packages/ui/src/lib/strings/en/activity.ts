@@ -88,7 +88,7 @@ export const strings = {
     in_progress: 'In progress',
     completed: 'Completed',
     /** The first line of each Activity card: what kind of decision it is, so its verbs are expected, or what happened (an update). */
-    kind: { permission: 'Permission', question: 'Question', request: 'Contact request', mail: 'Held message', failed: 'Failed', stopped: 'Stopped', done: 'Finished' },
+    kind: { permission: 'Permission', question: 'Question', request: 'Contact request', mail: 'Held message', failed: 'Failed', stopped: 'Stopped', done: 'Finished', news: 'News' },
     /** Under a text cut at four lines in Activity: it unfolds in place, then folds back. */
     textAll: 'Show all',
     textLess: 'Show less'

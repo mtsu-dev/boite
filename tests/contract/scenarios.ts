@@ -16,6 +16,7 @@ import { COUNCIL_SCENARIOS } from './council.ts';
 import { MCP_SCENARIOS } from './mcp.ts';
 import { STATE_SCENARIOS } from './state.ts';
 import { PRESENCE_SCENARIOS } from './presence.ts';
+import { ANNOUNCEMENTS_SCENARIOS } from './announcements.ts';
 import { MESSAGE_SEARCH_SCENARIOS } from './message-search.ts';
 import { NOTEBOOK_SCENARIOS } from './notebooks.ts';
 import { TRANSCRIPT_SCENARIOS } from './transcripts.ts';
@@ -298,6 +299,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MCP_SCENARIOS,
   ...STATE_SCENARIOS,
   ...PRESENCE_SCENARIOS,
+  ...ANNOUNCEMENTS_SCENARIOS,
   ...MESSAGE_SEARCH_SCENARIOS,
   ...NOTEBOOK_SCENARIOS,
   ...TRANSCRIPT_SCENARIOS,

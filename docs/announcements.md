@@ -1,0 +1,52 @@
+# News from Boite
+
+The Boite team sometimes has something to tell everyone who uses the app: a
+new release, a known problem, a change worth knowing about. These messages
+show up at the top of Activity, so nothing interrupts your work.
+
+## Reading the messages
+
+Open Activity: the sidebar's Activity button on the desktop, the Activity tab
+at the bottom of a phone. News from Boite is its first section, above what
+needs you. Before your first project and mochi, with the sidebar folded, or
+in a desktop window narrower than a phone, the Activity button sits in the
+title bar, beside Settings.
+
+- A dot on the Activity button or tab means a message you have not read yet.
+  It is a dot, never a number: news does not add to the count of what waits
+  on you, and while that count shows, the dot keeps out of its way.
+- Each message is a card with its date, its title and the first line of its
+  text. A dot on the card means you have not read it yet.
+- Press a card to read the whole message, and Read more when it has a link.
+  The link opens in your browser. Press it again to fold it.
+- Opening a message marks that one as read, on every device paired with the
+  same Boite: its dot goes away on your phone too. The others stay unread
+  until you open them.
+- The newest message and every unread one show. Earlier news lists the older
+  ones you have read.
+- With no message, Activity has no News from Boite section.
+
+If Boite could not check for new messages (no network, for example), the
+section keeps the last messages it received and says it could not check.
+
+When the app moved you from Nightly to Release by itself
+([Moved to Release automatically](updates.md#moved-to-release-automatically)),
+the first message says so. Opening it there counts as Got it.
+
+## Which messages you see
+
+A message can be meant for one channel (Release or Nightly), for some versions
+of Boite only, or until a date. You only see the ones that apply to the app
+you run. Messages are written in English, and in French when the team wrote a
+French version; the app shows the one in its language.
+
+## Privacy
+
+Boite fetches the list from GitHub the first time the app shows the Activity
+button, then at most every six hours while the app is open. The request carries nothing about
+you or your work. The list and what you have read stay on the machine that
+runs Boite.
+
+An organization that turns off update checks with its
+[policy file](privacy.md#the-admin-policy-file-for-organizations) turns this fetch off too. Messages received before stay, and the section says
+the organization turned the fetch off.
