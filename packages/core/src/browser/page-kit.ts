@@ -22,7 +22,8 @@
 function agentKit() {
   const KEY = Symbol.for('boite.agent.v1');
   if (window[KEY]) return window[KEY];
-  const K = { refs: new Map(), ids: new WeakMap(), blocks: [], used: 0, token: Math.random().toString(36).slice(2), leaving: false, changedAt: 0 };
+  // `seen`: the role and name each ref was listed with, to find the element again once the page replaced it.
+  const K = { refs: new Map(), ids: new WeakMap(), seen: new Map(), blocks: [], used: 0, token: Math.random().toString(36).slice(2), leaving: false, changedAt: 0 };
   Object.defineProperty(window, KEY, { value: K, configurable: true });
   addEventListener('beforeunload', () => { K.leaving = true; }, true);
   // When the document last changed: an action settles once it has been quiet a moment (`settle` in automation.ts).
@@ -154,6 +155,37 @@ function agentKit() {
       .filter(Boolean).map(part => part.slice(0, 48)).join('; ');
   };
 
+  /**
+   * What a ref was listed as: its role and name, read as that snapshot read
+   * them, and its document. A page that renders again (React, Vue) replaces an
+   * element with a copy: `K.find` follows a stale ref to the one element of the
+   * same document with the same role and name. The newest `SEEN_MAX` are kept.
+   */
+  const SEEN_MAX = 5000;
+  const remember = (ref, el, r, n, opts) => {
+    K.seen.delete(ref);
+    K.seen.set(ref, { r, n, interactive: !!opts.interactive, doc: new WeakRef(el.ownerDocument) });
+    for (const oldest of K.seen.keys()) { if (K.seen.size <= SEEN_MAX) break; K.seen.delete(oldest); }
+  };
+  const SEARCH_MAX = 20000;
+  // The visible elements of `seen`'s document with its role and name, open shadow roots included.
+  const twins = seen => {
+    const doc = seen.doc.deref();
+    if (!doc || !seen.n || !doc.defaultView) return [];
+    const found = [], stack = [doc.documentElement];
+    for (let walked = 0; stack.length && walked < SEARCH_MAX; walked++) {
+      const el = stack.pop();
+      if (!el) continue;
+      if (el.shadowRoot) stack.push(...el.shadowRoot.children);
+      stack.push(...el.children);
+      const r = role(el) ?? (seen.r === 'clickable' && visible(el) && clickable(el) ? 'clickable' : null);
+      if (r !== seen.r || !visible(el) || name(el, r, { interactive: seen.interactive }) !== seen.n) continue;
+      found.push(el);
+      if (found.length > 5) break;
+    }
+    return found;
+  };
+
   // `top` is the tab's own document, whose refs start in block 0; `grant` is the first block this document may
   // take, and the ones after it. `base` is the depth of a frame's document under its iframe. A frame of another
   // origin is listed in `frames` for the core to read through its own context.
@@ -209,6 +241,7 @@ function agentKit() {
           flush();
           const ref = INTERACTIVE.has(r) || r === 'heading' || r === 'iframe' ? refOf(el) : null;
           const at = out.length, n = name(el, r, opts);
+          if (ref) remember(ref, el, r, n, opts);
           emit(depth, describe(el, r, ref, opts, '', n));
           if (INTERACTIVE.has(r) && out.length > at) controls.push({ at, el, r, ref, depth, n });
           if (r === 'iframe') {
@@ -280,7 +313,20 @@ function agentKit() {
       // A number this document gave out names an element that left it.
       const n = Number(ref[1].slice(1)), block = Math.floor(n / BLOCK), at = n % BLOCK;
       const given = at > 0 && K.blocks.includes(block) && (block !== K.blocks[K.blocks.length - 1] || at <= K.used);
-      if (el || given) throw new Error('ref @' + ref[1] + ' is stale because the page changed; take a new snapshot');
+      if (el || given) {
+        const seen = K.seen.get(ref[1]), found = seen ? twins(seen) : [];
+        if (found.length === 1) {
+          K.refs.set(ref[1], new WeakRef(found[0]));
+          if (!K.ids.has(found[0])) K.ids.set(found[0], ref[1]);
+          K.followed = { ref: ref[1], line: seen.r + ' ' + JSON.stringify(seen.n) };
+          return found[0];
+        }
+        const what = seen ? seen.r + (seen.n ? ' ' + JSON.stringify(seen.n) : '') : '';
+        const why = !seen ? '' : !seen.n ? ': its ' + what + ' left the page, and it had no name to find it again by'
+          : found.length ? ': its ' + what + ' left the page, and ' + (found.length > 5 ? 'more than 5' : found.length) + ' elements now have that role and name'
+          : ': its ' + what + ' is no longer on it';
+        throw new Error('ref @' + ref[1] + ' is stale because the page changed' + why + '; take a new snapshot');
+      }
       throw new Error(K.used ? 'unknown ref @' + ref[1] + '; take a new snapshot' : 'ref @' + ref[1] + ' belongs to an earlier page: this one has no snapshot yet; take one');
     }
     if (t.startsWith('text=')) {
@@ -295,6 +341,22 @@ function agentKit() {
     try { nodes = document.querySelectorAll(t); } catch { throw new Error('invalid selector ' + JSON.stringify(t) + '; use @eN from snapshot, a CSS selector or text=...'); }
     if (nodes.length !== 1) throw new Error('selector must match exactly one element; matched ' + nodes.length + '. Use @eN from snapshot or a more specific selector');
     return nodes[0];
+  };
+
+  /**
+   * Before a command on ref `target`: refuses it when it came from another
+   * document than this one (`token`, the document of the tab's last snapshot,
+   * whose numbers a new page gives out again from e1), and says when `K.find`
+   * followed it to the element that replaced its own.
+   */
+  K.check = (target, token, url) => {
+    const ref = /^@?(e\d+)$/.exec(String(target).trim())?.[1];
+    if (token && token !== K.token) throw new Error('ref @' + ref + ' belongs to an earlier page' + (url ? ', ' + url : '') + '; take a new snapshot of this one');
+    delete K.followed;
+    K.find(target);
+    const followed = K.followed;
+    delete K.followed;
+    return followed ? { followed: 'the page replaced @' + followed.ref + '; the command went to the ' + followed.line + ' that took its place' } : {};
   };
 
   // `quiet`: milliseconds since the document last changed.
@@ -322,7 +384,18 @@ function agentKit() {
    * fixed or sticky ancestor that does not hold the target), with refs, so the
    * agent can close or accept it in its next command.
    */
-  const cover = (hit, target) => {
+  const cover = (hit, target, x, y) => {
+    // Nothing is drawn over it: the element takes no pointer, or a container around it clips it away at that point.
+    if (hit.contains(target)) {
+      if (getComputedStyle(target).pointerEvents === 'none') return named(hit).trim() + ' around it, since the element itself takes no pointer (pointer-events: none)';
+      for (let at = target.parentElement; at; at = at.parentElement) {
+        const style = getComputedStyle(at), b = at.getBoundingClientRect();
+        if ((style.overflowX !== 'visible' || style.overflowY !== 'visible' || style.clipPath !== 'none') && (style.clipPath !== 'none' || x < b.left || x >= b.right || y < b.top || y >= b.bottom)) {
+          return 'its container ' + named(at).trim() + ', which clips it out of view there';
+        }
+      }
+      return named(hit).trim() + ', which holds it and takes the click there';
+    }
     let box = hit;
     for (let at = hit; at && at.nodeType === 1 && at !== at.ownerDocument.body && !at.contains(target); at = at.parentElement) {
       const position = getComputedStyle(at).position;
@@ -335,22 +408,72 @@ function agentKit() {
     return named(hit) + (ref ? ' [ref=' + ref + ']' : '') + (listed.length ? '; controls there: ' + listed.join(', ') : '');
   };
 
+  // `it` for the element itself, else the ancestor named.
+  const whose = (at, el) => at === el ? 'it' : named(at).trim();
+  /**
+   * Why input cannot reach `el`, or ''. `aria` counts aria-disabled, which
+   * the page sets on a control it wants left alone but which a click still
+   * reaches: `--force` clicks it anyway.
+   */
+  const disabledWhy = (el, aria) => {
+    if (el.matches(':disabled')) {
+      const fieldset = el.closest('fieldset[disabled]');
+      return el.hasAttribute('disabled') || !fieldset ? 'it has the disabled attribute' : 'it is in ' + whose(fieldset, el) + ', a disabled fieldset';
+    }
+    const off = aria && el.closest('[aria-disabled=true]');
+    if (off) return off === el ? 'it has aria-disabled="true"' : 'it is in ' + whose(off, el) + ', which has aria-disabled="true"';
+    const inert = el.closest('[inert]');
+    if (inert) return 'it is in ' + whose(inert, el) + ', which is inert';
+    const modal = el.ownerDocument.querySelector('dialog:modal');
+    if (modal && !modal.contains(el)) return 'the modal dialog ' + named(modal).trim() + ' is open, and nothing outside it takes input; close it first';
+    return '';
+  };
+  // Why `el` is not drawn: the attribute or style that hides it, on it or the ancestor that sets it.
+  const hiddenWhy = el => {
+    const hidden = el.closest('[hidden]');
+    if (hidden && getComputedStyle(hidden).display === 'none') return 'the hidden attribute on ' + whose(hidden, el);
+    const details = el.closest('details:not([open])');
+    if (details && !el.closest('summary')) return 'it is in ' + whose(details, el) + ', a closed <details>; click its summary to open it';
+    for (let at = el; at && at.nodeType === 1; at = at.parentElement ?? at.getRootNode()?.host) {
+      const style = getComputedStyle(at);
+      if (style.display === 'none') return 'display: none on ' + whose(at, el);
+      if (style.contentVisibility === 'hidden' && at !== el) return 'content-visibility: hidden on ' + whose(at, el);
+    }
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.visibility === 'collapse') {
+      let at = el;
+      while (at.parentElement && getComputedStyle(at.parentElement).visibility === style.visibility) at = at.parentElement;
+      return 'visibility: ' + style.visibility + ' on ' + whose(at, el);
+    }
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return 'it has no size (' + Math.round(r.width) + ' x ' + Math.round(r.height) + ' pixels)';
+    return 'the page does not draw it';
+  };
+
   // Where to send native input, or null when the page must be driven through the DOM.
-  K.point = async (target, mode) => {
+  // `force` reaches a control the page marked aria-disabled.
+  K.point = async (target, mode, force) => {
     let el = K.find(target);
-    if (el.disabled && mode !== 'hover') throw new Error('element is disabled');
     const typing = mode === 'fill' || mode === 'type';
+    const off = mode === 'hover' ? '' : disabledWhy(el, !force && !typing);
+    if (off) throw new Error('element is disabled: ' + off + '; nothing was ' + (typing ? 'typed' : 'clicked'));
     if (typing && !(el.matches('input,textarea') || el.isContentEditable)) throw new Error('element does not accept text');
     if (typing && el.readOnly) throw new Error('element is read-only');
     el = operable(el);
+    // Checked before a hidden tab's DOM path too, which would otherwise act on what no one can see.
+    if (!visible(el) || !boxed(el)) throw new Error('element is not visible: ' + hiddenWhy(el) + '; nothing was ' + (typing ? 'typed' : mode === 'hover' ? 'hovered' : 'clicked'));
     if (document.visibilityState === 'hidden') return null;
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     // Native input lands on the composited page, which can lag behind DOM scrolling.
     await new Promise(resolve => { const done = setTimeout(resolve, 120); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(done); resolve(); })); });
     const r = el.getBoundingClientRect();
-    if (!r.width || !r.height || !visible(el)) throw new Error('element is not visible');
+    if (!r.width || !r.height || !visible(el)) throw new Error('element is not visible: ' + hiddenWhy(el));
     // An element in a frame of this origin is measured and hit in its own document.
     const doc = el.ownerDocument, view = doc.defaultView ?? window;
+    // Placed where no scrolling reaches, such as a skip link parked at -9999px: no point of it is on screen.
+    if (r.right <= 0 || r.bottom <= 0 || r.left >= view.innerWidth || r.top >= view.innerHeight) {
+      throw new Error('element is outside the viewport: its box is at ' + Math.round(r.left) + ', ' + Math.round(r.top) + ' in a view of ' + view.innerWidth + ' x ' + view.innerHeight + ' and scrolling does not bring it in; nothing was ' + (typing ? 'typed' : 'clicked'));
+    }
     let x = Math.max(0, Math.min(view.innerWidth - 1, r.left + r.width / 2));
     let y = Math.max(0, Math.min(view.innerHeight - 1, r.top + r.height / 2));
     // A person never hits the exact centre: a point in the middle of the box that still reaches the element.
@@ -373,7 +496,7 @@ function agentKit() {
     const out = outward(view, x, y);
     // A covered element is named with what covers it: the core refuses the click or, when forced, sends it through the DOM.
     if (typing) return { x: out.x, y: out.y };
-    const covered = !reached ? (hit ? cover(hit, el) : 'nothing at its center') : out.covered;
+    const covered = !reached ? (hit ? cover(hit, el, x, y) : 'nothing at its center') : out.covered;
     return covered ? { x: out.x, y: out.y, covered } : { x: out.x, y: out.y };
   };
 
@@ -495,7 +618,7 @@ function agentKit() {
   K.checked = target => checked(K.find(target));
   K.select = (target, values) => {
     const el = K.find(target);
-    if (el.tagName !== 'SELECT') throw new Error('select needs a <select> element; for a custom list, click it and then click the option');
+    if (el.tagName !== 'SELECT') throw new Error('select needs a <select> element');
     const wanted = values.map(v => String(v).trim());
     const options = Array.from(el.options);
     const picked = wanted.map(w => options.find(o => o.value === w) ?? options.find(o => o.text.trim() === w) ?? options.find(o => o.text.trim().toLowerCase() === w.toLowerCase()));
@@ -506,6 +629,36 @@ function agentKit() {
     for (const o of options) o.selected = picked.includes(o);
     fire(el, 'input'); fire(el, 'change');
     return Array.from(el.selectedOptions).map(o => o.text.trim());
+  };
+  /**
+   * A list `select` works on that is not a `<select>`: a combobox that opens
+   * a listbox (Radix, Headless UI, MUI), or a listbox already on the page. Its
+   * options are those of the listboxes it names with aria-controls or
+   * aria-owns, on it or on a combobox inside it; else, for a combobox whose
+   * page names none, the listboxes on screen. Each option gets a ref for the
+   * core's native click, from a block this document holds.
+   */
+  K.customList = target => {
+    const el = K.find(target), r = role(el);
+    if (el.tagName === 'SELECT') return { kind: 'native' };
+    const box = r === 'listbox' ? 'listbox' : r === 'combobox' || el.getAttribute('aria-haspopup') === 'listbox' ? 'combobox' : null;
+    if (!box) throw new Error('select needs a <select>, a combobox or a listbox, and this is ' + (r ? 'a ' + r : 'a <' + el.tagName.toLowerCase() + '>') + '; click it, then click the option');
+    const doc = el.ownerDocument;
+    const ids = [el, ...el.querySelectorAll('[role=combobox],input')].flatMap(at => (at.getAttribute('aria-controls') || '').split(/\s+/).concat((at.getAttribute('aria-owns') || '').split(/\s+/))).filter(Boolean);
+    let lists = box === 'listbox' ? [el] : ids.map(id => doc.getElementById(id)).filter(Boolean);
+    if (box === 'combobox' && !lists.length) lists = Array.from(doc.querySelectorAll('[role=listbox]')).filter(visible);
+    const options = Array.from(new Set(lists.flatMap(list => Array.from(list.querySelectorAll('[role=option]'))))).filter(o => visible(o) && boxed(o));
+    const multiple = lists.some(list => list.getAttribute('aria-multiselectable') === 'true');
+    return {
+      kind: box, multiple,
+      open: box === 'listbox' || el.getAttribute('aria-expanded') === 'true' || (!!ids.length && options.length > 0),
+      options: options.slice(0, 200).map(o => ({
+        ref: refFor(o), name: name(o, 'option').replace(/\u00a0/g, ' '),
+        value: o.getAttribute('data-value') ?? o.getAttribute('value'),
+        disabled: o.getAttribute('aria-disabled') === 'true' || o.hasAttribute('data-disabled'),
+        selected: o.getAttribute('aria-selected') === 'true' || o.getAttribute('aria-checked') === 'true',
+      })),
+    };
   };
   K.get = (what, target, attr) => {
     switch (what) {

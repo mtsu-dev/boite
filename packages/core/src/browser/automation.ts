@@ -64,6 +64,12 @@ interface SnapshotState {
    * with: `SNAPSHOT_KEPT` of them, `SNAPSHOT_CHARS` and a few notes each.
    */
   last: Map<string, { token: string; lines: string[]; truncated: boolean }>;
+  /**
+   * The top document the last snapshot read, script's or agent's: a new page
+   * numbers its refs from e1 again, so a top-document ref is refused on any
+   * other document rather than reaching whatever took its number there.
+   */
+  top?: { token: string; url: string };
 }
 const SNAPSHOT_KEPT = 4;
 const REF_BLOCK = 1000;
@@ -120,18 +126,34 @@ async function enter(page: AgentPage, channel: FrameChannel, ref: string): Promi
   return frameId ? page.frames.reach(channel, frameId) : null;
 }
 
-/** A target's document, and the iframes of other origins that lead there from the top one. */
-interface Scope { channel: FrameChannel; path: Array<{ parent: FrameChannel; owner: string }> }
+/**
+ * A target's document, and the iframes of other origins that lead there from
+ * the top one. `followed` says the ref's element was replaced and the command
+ * goes to the one that took its place (`K.check`).
+ */
+interface Scope { channel: FrameChannel; path: Array<{ parent: FrameChannel; owner: string }>; followed?: string }
 
-/** Where `target` lives: a ref a snapshot read in a frame of another origin is reached through its iframes. */
+/**
+ * Where `target` lives: a ref a snapshot read in a frame of another origin is
+ * reached through its iframes. A ref is checked there before anything runs:
+ * one of the top document belongs to the document of the last snapshot, and a
+ * stale one is followed or refused (`K.check`).
+ */
 async function scopeOf(page: AgentPage, target: string | undefined): Promise<Scope> {
   const scope: Scope = { channel: page, path: [] };
   const ref = target === undefined ? undefined : /^@?(e\d+)$/.exec(target.trim())?.[1];
-  for (const owner of (ref && page.snapshots?.routes.get(Math.floor(Number(ref.slice(1)) / REF_BLOCK))) || []) {
+  const route = ref ? page.snapshots?.routes.get(Math.floor(Number(ref.slice(1)) / REF_BLOCK)) : undefined;
+  for (const owner of route ?? []) {
     const child = await enter(page, scope.channel, `@${owner}`).catch(() => null);
     if (!child) throw new Error(`ref @${ref} is inside a frame that changed or is gone; take a new snapshot`);
     scope.path.push({ parent: scope.channel, owner: `@${owner}` });
     scope.channel = child;
+  }
+  if (ref) {
+    // A frame's blocks are never granted twice, so only a top-document ref can land on another page's element.
+    const top = route ? undefined : page.snapshots?.top;
+    const checked = await run<{ followed?: string }>(scope.channel, `return K.check(${js(ref)}, ${js(top?.token ?? null)}, ${js(top?.url ?? null)})`);
+    if (checked.followed) scope.followed = checked.followed;
   }
   return scope;
 }
@@ -167,11 +189,12 @@ function shorten(lines: string[], max: number): string {
  */
 async function snapshot(page: AgentPage, action: Extract<BrowserAction, { kind: 'snapshot' }>): Promise<{ text: string; refs: number; url: string; title: string; diff?: true; unchanged?: true }> {
   const options = { interactive: action.interactive, compact: action.compact, depth: action.depth, urls: action.urls };
-  const state = page.snapshots ??= { next: 1, routes: new Map(), last: new Map() };
+  const state: SnapshotState = page.snapshots ??= { next: 1, routes: new Map(), last: new Map() };
   const max = SNAPSHOT_CHARS;
   const top = await run<SnapshotPart & { url: string; title: string; token: string }>(page, `return { ...K.snapshot(${js({ ...options, selector: action.selector, top: true, grant: state.next, maxChars: max, limit: max })}), url: location.href, title: document.title, token: K.token }`);
   // The top document's later blocks need no route: a ref without one is its own.
   for (const block of blocksOf(top)) if (block >= state.next) state.next = block + 1;
+  state.top = { token: top.token, url: top.url };
   const reading: Reading = { left: max - top.text.length, max, frames: 0, refs: top.refs, truncated: top.truncated === true, state, options };
   const { lines, hinted } = await withFrames(page, page, [], top, reading);
   addHints(lines, hinted, max);
@@ -445,9 +468,9 @@ type Point = { x: number; y: number; covered?: string } | null;
  * scrolled into its parent's view. Something drawn over an iframe covers the
  * element too.
  */
-async function pointOf(scope: Scope, selector: string, mode: string): Promise<Point> {
+async function pointOf(scope: Scope, selector: string, mode: string, force = false): Promise<Point> {
   for (const { parent, owner } of scope.path) await run(parent, `return K.reveal(${js(owner)})`);
-  let point = await run<Point>(scope.channel, `return K.point(${js(selector)}, ${js(mode)})`);
+  let point = await run<Point>(scope.channel, `return K.point(${js(selector)}, ${js(mode)}, ${force})`);
   for (const { parent, owner } of [...scope.path].reverse()) {
     if (!point) return point;
     const out: NonNullable<Point> = await run(parent, `return K.through(${js(owner)}, ${point.x}, ${point.y})`);
@@ -466,9 +489,9 @@ async function pointOf(scope: Scope, selector: string, mode: string): Promise<Po
  * on, are never pressed through the DOM.
  */
 async function click(page: AgentPage, scope: Scope, selector: string, press: Press, force = false, command = 'click'): Promise<{ note?: string; closed?: CdpSessionDetachedError }> {
-  const point = await pointOf(scope, selector, 'click');
+  const point = await pointOf(scope, selector, 'click', force);
   if (point && !point.covered) return { closed: await nativeClick(page, scope, selector, point, press) };
-  if (point?.covered && !force) throw new Error(`${selector} is covered by ${point.covered}, which a click there would hit; nothing was clicked. Close or accept what covers it first, or ${command} --force to click it through the DOM`);
+  if (point?.covered && !force) throw new Error(`${selector} is covered by ${point.covered}: a click there would reach that instead; nothing was clicked. Close or accept what covers it first, or ${command} --force to click it through the DOM`);
   // The back and forward buttons move through history in the browser, not in the page: an event cannot do that.
   if (press.button === 'back' || press.button === 'forward') throw new Error(`${selector} ${point?.covered ? `is covered by ${point.covered}` : 'cannot take native input'} and a click through the DOM cannot press the ${press.button} button; nothing was clicked. Use ${press.button} to move through the tab's history`);
   await run(scope.channel, `return K.dom('click', ${js(selector)}, ${js(press)})`);
@@ -508,6 +531,64 @@ async function check(page: AgentPage, scope: Scope, selector: string, wanted: bo
   await run(scope.channel, `return K.dom('click', ${js(selector)}, 1)`);
   if (await run<boolean>(scope.channel, `return K.checked(${js(selector)})`) === wanted) return 'a native click did not change it; it was clicked through the DOM';
   throw new Error(`the element stayed ${wanted ? 'unchecked' : 'checked'}; it may be a custom control, take a snapshot`);
+}
+
+interface ListOption { ref: string | null; name: string; value: string | null; disabled: boolean; selected: boolean }
+interface CustomList { kind: 'native' | 'combobox' | 'listbox'; multiple?: boolean; open?: boolean; options?: ListOption[] }
+/** How long a combobox has to draw its options once clicked open. */
+const LIST_OPEN_MS = 2000;
+
+/** The option `wanted` names: its value, its name, then its name in any case, spaces evened out. */
+function optionFor(options: ListOption[], wanted: string): ListOption | undefined {
+  const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const want = plain(wanted);
+  return options.find(option => option.value === wanted) ?? options.find(option => plain(option.name) === want)
+    ?? options.find(option => plain(option.name).toLowerCase() === want.toLowerCase());
+}
+
+/**
+ * `select` on a `<select>`, or on a list a page builds itself: a combobox is
+ * clicked open, as a person opens it, unless it is open already, and each
+ * option is clicked with native input. An option the page marks disabled, or
+ * none matching, is refused with the options listed; a combobox that lists
+ * nothing once opened may want text first.
+ */
+async function select(page: AgentPage, scope: Scope, selector: string, values: string[]): Promise<{ value: unknown; note?: string }> {
+  const read = () => run<CustomList>(scope.channel, `return K.customList(${js(selector)})`);
+  let list = await read();
+  if (list.kind === 'native') return { value: await run(scope.channel, `return K.select(${js(selector)}, ${js(values)})`) };
+  if (values.length > 1 && !list.multiple && list.open) throw new Error(`this ${list.kind} takes one value`);
+  const picked: string[] = [];
+  let note: string | undefined;
+  for (const wanted of values) {
+    if (!list.open || !list.options?.length) {
+      if (list.kind === 'listbox') throw new Error(`${selector} lists no option to select; take a snapshot`);
+      const opened = await click(page, scope, selector, { count: 1 });
+      if (opened.closed) throw opened.closed;
+      note ??= opened.note;
+      // Open once the page says so; a page that never does is read as it stands when the wait ends.
+      for (const end = Date.now() + LIST_OPEN_MS; ; await sleep(50)) {
+        list = await read();
+        if ((list.open && list.options?.length) || Date.now() >= end) break;
+      }
+      if (!list.options?.length) throw new Error(`${selector} showed no options once clicked; a combobox that searches may need text first: fill it, then select`);
+      if (values.length > 1 && !list.multiple) throw new Error(`this ${list.kind} takes one value`);
+    }
+    const options = list.options ?? [];
+    const option = optionFor(options, wanted);
+    if (!option) throw new Error(`no option ${JSON.stringify(wanted)}; options are ${JSON.stringify(options.slice(0, 25).map(o => o.name))}${options.length > 25 ? ` and ${options.length - 25} more` : ''}`);
+    if (option.disabled) throw new Error(`option ${JSON.stringify(option.name)} is disabled; nothing was selected`);
+    if (!option.ref) throw new Error('the page holds too many refs to name the option; take a snapshot, then click the option');
+    // A multiple list keeps an option picked: clicking it again would drop it.
+    if (!(list.multiple && option.selected)) {
+      // A list in a popup window may close it with the click that picks.
+      if ((await click(page, scope, `@${option.ref}`, { count: 1 })).closed) return { value: [...picked, option.name], ...(note ? { note } : {}) };
+    }
+    picked.push(option.name);
+    await sleep(30);
+    list = await read().catch(() => ({ kind: list.kind }));
+  }
+  return { value: picked, ...(note ? { note } : {}) };
 }
 
 async function wait(page: AgentPage, action: Extract<BrowserAction, { kind: 'wait' }>): Promise<BrowserActionResult> {
@@ -559,10 +640,11 @@ async function act(page: AgentPage, tabId: string, action: BrowserAction): Promi
         note = clicked.note;
       }
       else if (action.kind === 'check' || action.kind === 'uncheck') note = await check(page, scope, action.selector, action.kind === 'check', action.force === true);
-      else if (action.kind === 'select') value = await run(scope.channel, `return K.select(${js(action.selector)}, ${js(action.values)})`);
+      else if (action.kind === 'select') ({ value, note } = await select(page, scope, action.selector, action.values));
       else if (action.kind === 'fill' || action.kind === 'type') note = await write(page, scope, action.kind, action.selector, action.text);
       else if (action.kind === 'press') await press(page, action.key);
       const result = await settle(page, before, dialogs, 0, downloads);
+      note = [scope.followed, note].filter(Boolean).join('; ') || undefined;
       return reply({ ...result, ...(note ? { note } : {}), ...(value === undefined ? {} : { value }) });
     }
     case 'hover': {
@@ -573,7 +655,7 @@ async function act(page: AgentPage, tabId: string, action: BrowserAction): Promi
       if (point && !point.covered) { await approach(page, point); await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none' }); }
       else await run(scope.channel, `return K.dom('hover', ${js(action.selector)})`);
       // A menu that opens on hover is drawn before the agent looks at it.
-      return reply(await settle(page, before, dialogs, 0, downloads));
+      return reply({ ...await settle(page, before, dialogs, 0, downloads), ...(scope.followed ? { note: scope.followed } : {}) });
     }
     case 'focus': await run((await scopeOf(page, action.selector)).channel, `return K.focus(${js(action.selector)})`); return reply({ ok: true });
     case 'scrollintoview': {

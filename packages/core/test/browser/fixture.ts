@@ -168,6 +168,44 @@ const HINTS = `<!doctype html><title>Hints</title>
 <div onclick="void 0">Archive</div>`;
 
 /** Register an independent loopback site and fresh core hooks for each browser test file. */
+// Lists a page builds itself, controls input cannot reach for a reason, and buttons a script renders again.
+const LISTS = `<!doctype html><title>Lists</title>
+<style>[role=listbox]{border:1px solid;margin:4px 0} [role=option]{padding:2px}</style>
+<button id=fruit role=combobox aria-haspopup=listbox aria-expanded=false>Pick a fruit</button>
+<ul role=listbox aria-label=Sizes aria-multiselectable=true><li role=option aria-selected=false>Small</li><li role=option aria-selected=false>Large</li></ul>
+<div id=hidden-parent style="display:none"><button>Lost</button></div>
+<button style="visibility:hidden">Ghost</button>
+<details><summary>More</summary><button>Inside</button></details>
+<fieldset disabled><button>Locked</button></fieldset>
+<button aria-disabled=true onclick="document.title='soft clicked'">Soft</button>
+<a href="#main" style="position:absolute;left:-9999px">Skip</a>
+<div id=clip style="height:30px;overflow:clip;margin-bottom:80px"><div style="height:60px"></div><button>Clipped</button></div>
+<div id=again><button onclick="document.title='saved'">Save</button></div>
+<button id=redraw onclick="again.innerHTML=again.innerHTML">Redraw</button>
+<div id=twice><button>Edit</button></div>
+<button id=double onclick="twice.innerHTML='<button>Edit</button><button>Edit</button>'">Double</button>
+<script>
+const fruit = document.getElementById('fruit');
+fruit.onclick = () => {
+  if (document.getElementById('fruits')) return;
+  // Drawn at the end of the page, as a portal draws it, after a moment.
+  setTimeout(() => {
+    const list = document.createElement('ul');
+    list.id = 'fruits'; list.setAttribute('role', 'listbox');
+    for (const [name, disabled] of [['Apple', false], ['Banana', true], ['Cherry\\u00a0pie', false]]) {
+      const item = document.createElement('li');
+      item.setAttribute('role', 'option'); item.textContent = name; item.dataset.value = name.slice(0, 1).toLowerCase();
+      if (disabled) item.setAttribute('aria-disabled', 'true');
+      item.onclick = () => { if (disabled) return; fruit.textContent = name; fruit.setAttribute('aria-expanded', 'false'); fruit.removeAttribute('aria-controls'); list.remove(); };
+      list.append(item);
+    }
+    document.body.append(list);
+    fruit.setAttribute('aria-controls', 'fruits'); fruit.setAttribute('aria-expanded', 'true');
+  }, 150);
+};
+for (const option of document.querySelectorAll('[aria-label=Sizes] [role=option]')) option.onclick = () => option.setAttribute('aria-selected', String(option.getAttribute('aria-selected') !== 'true'));
+</script>`;
+
 export function createBrowserFixture() {
   const real = findChromium().path ? test : test.skip;
   let site: ReturnType<typeof Bun.serve>;
@@ -194,6 +232,7 @@ export function createBrowserFixture() {
       if (path === '/late') return new Response(LATE, { headers: { 'content-type': 'text/html' } });
       if (path === '/click-probe') return new Response(CLICK_PROBE, { headers: { 'content-type': 'text/html' } });
       if (path === '/hints') return new Response(HINTS, { headers: { 'content-type': 'text/html' } });
+      if (path === '/lists') return new Response(LISTS, { headers: { 'content-type': 'text/html' } });
       // A long list of icon buttons, then a frame of another site with ten named ones: hints must leave the frame its share.
       if (path === '/crowded') return new Response(`<title>Crowded</title><ul>${Array.from({ length: 550 }, (_, i) => `<li>Row ${i + 1} of the long list of things to sort <button><i class="fa-solid fa-trash-can"></i></button></li>`).join('')}</ul><iframe src="http://localhost:${new URL(request.url).port}/ten" style="width:400px;height:300px"></iframe>`, { headers: { 'content-type': 'text/html' } });
       if (path === '/ten') return new Response(`<title>Ten</title>${Array.from({ length: 10 }, (_, i) => `<button>Frame ${i + 1}</button>`).join('')}`, { headers: { 'content-type': 'text/html' } });
