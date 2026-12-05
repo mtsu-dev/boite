@@ -855,17 +855,20 @@ describe('why a settled worktree stays', () => {
     expect(git(thread.cwd, 'rev-parse', 'HEAD')).toBe(late!);
   });
 
-  test('no git can move the head between the last check and the removal', async () => {
+  test('no git can move the head or stage anything between the last check and the removal', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Head moved at removal');
     const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
     const late = git(thread.cwd, 'commit-tree', '-p', 'HEAD', '-m', 'late', 'HEAD^{tree}');
     await client.call('threads.archive', { threadId: thread.id });
     let moved: ReturnType<typeof gitResult> | null = null;
+    let staged: ReturnType<typeof gitResult> | null = null;
     const spawn = harness.core.procs.spawn.bind(harness.core.procs);
     const removing = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
       if (moved === null && command === 'git' && args[0] === 'worktree' && args[1] === 'remove') {
         moved = gitResult(project.path, ['--git-dir', admin, 'update-ref', '--no-deref', 'HEAD', late]);
+        // Index-only work would go with the registration's private index.
+        staged = gitResult(project.path, ['--git-dir', admin, 'read-tree', '--empty']);
       }
       return spawn(id, command, args, options);
     });
@@ -875,6 +878,8 @@ describe('why a settled worktree stays', () => {
     expect(moved).not.toBeNull();
     expect(moved!.code).not.toBe(0);
     expect(moved!.stderr).toContain('HEAD.lock');
+    expect(staged!.code).not.toBe(0);
+    expect(staged!.stderr).toContain('index.lock');
   });
 
   test('a detached worktree stays even when another branch holds its commit', async () => {
@@ -894,6 +899,169 @@ describe('why a settled worktree stays', () => {
 
     expect(await cleanup.run()).toEqual([]);
     expect(git(thread.cwd, 'rev-parse', 'HEAD')).toBe(sha);
+  });
+
+  test('a folder that goes after the last check keeps its registration, its detached commit and its staged change', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Unmounted at removal');
+    const admin = git(thread.cwd, 'rev-parse', '--absolute-git-dir');
+    await client.call('threads.archive', { threadId: thread.id });
+    let late: string | null = null;
+    const reservations = harness.core.worktrees.reservations;
+    const reserve = reservations.reserve.bind(reservations);
+    const unmounting = spyOn(reservations, 'reserve').mockImplementation((path, keys) => {
+      // Another git leaves the proved head, then the storage goes offline, as the removal starts.
+      if (late === null && basename(path) === basename(thread.cwd)) {
+        git(thread.cwd, 'checkout', '-q', '--detach');
+        git(thread.cwd, 'commit', '-q', '--allow-empty', '-m', 'late');
+        writeFileSync(join(thread.cwd, 'staged.txt'), 'staged\n');
+        git(thread.cwd, 'add', 'staged.txt');
+        late = git(thread.cwd, 'rev-parse', 'HEAD');
+        renameSync(thread.cwd, `${thread.cwd}-offline`);
+      }
+      return reserve(path, keys);
+    });
+    restoreSpawn = () => unmounting.mockRestore();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(late).not.toBeNull();
+    expect(readFileSync(join(admin, 'HEAD'), 'utf8').trim()).toBe(late!);
+    renameSync(`${thread.cwd}-offline`, thread.cwd);
+    expect(git(thread.cwd, 'diff', '--cached', '--name-only')).toBe('staged.txt');
+  });
+
+  test('a checkout that replaces the checked one at its path is not removed', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Replaced at its path');
+    await client.call('threads.archive', { threadId: thread.id });
+    git(project.path, 'branch', 'feature');
+    const removeSettled = cleanup.sweep.removeSettled.bind(cleanup.sweep);
+    const replacing = spyOn(cleanup.sweep, 'removeSettled').mockImplementation(async (...args) => {
+      // After every check of the cleanup: another checkout, on a branch no rule of the cleanup admitted, takes the path.
+      git(project.path, 'worktree', 'remove', thread.cwd);
+      git(project.path, 'worktree', 'add', '-q', thread.cwd, 'feature');
+      return removeSettled(...args);
+    });
+    restoreSpawn = () => replacing.mockRestore();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(git(thread.cwd, 'symbolic-ref', '--short', 'HEAD')).toBe('feature');
+    expect(branches(project)).toContain('feature');
+  });
+
+  test('a live thread that links a pull request on the branch during the removal keeps it', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Claimed at removal');
+    await client.call('threads.archive', { threadId: thread.id });
+    const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo');
+    if (account === undefined) throw new Error('no echo account');
+    const worker = await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Worker' });
+    const removeSettled = cleanup.sweep.removeSettled.bind(cleanup.sweep);
+    const claiming = spyOn(cleanup.sweep, 'removeSettled').mockImplementation(async (...args) => {
+      // A worker in another folder links its pull request on this branch after the cleanup's last claim check.
+      harness.core.journal.setSetting(`linked-pull-requests:${worker.id}`, [{
+        url: 'https://github.com/example/repo/pull/8', repository: 'example/repo', number: 8, title: 'work', state: 'OPEN', draft: false,
+        head: thread.branch, base: 'main', headRepository: 'example/repo', checkedAt: Date.now(),
+      }]);
+      return removeSettled(...args);
+    });
+    restoreSpawn = () => claiming.mockRestore();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(existsSync(thread.cwd)).toBe(true);
+    expect(branches(project)).toContain(thread.branch!);
+  });
+
+  test('a graft that makes the default branch seem to contain a head proves nothing', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Grafted under main');
+    const sha = commitWork(thread.cwd);
+    git(project.path, 'commit', '-q', '--allow-empty', '-m', 'main moves on');
+    // main's tip names the unpublished commit as its parent, and git stops saying grafts are deprecated.
+    git(project.path, 'config', 'advice.graftFileDeprecated', 'false');
+    writeFileSync(join(project.path, '.git', 'info', 'grafts'), `${git(project.path, 'rev-parse', 'HEAD')} ${sha}\n`);
+    expect(git(project.path, 'branch', '--contains', sha)).toContain('main');
+    await client.call('threads.archive', { threadId: thread.id });
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(existsSync(thread.cwd)).toBe(true);
+    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
+  });
+
+  test('a graft written while the worktree goes keeps its branch', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Grafted at deletion');
+    const sha = commitWork(thread.cwd);
+    git(project.path, 'branch', 'witness', sha);
+    git(project.path, 'commit', '-q', '--allow-empty', '-m', 'main moves on');
+    const tip = git(project.path, 'rev-parse', 'HEAD');
+    git(project.path, 'config', 'advice.graftFileDeprecated', 'false');
+    await client.call('threads.archive', { threadId: thread.id });
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const grafting = spyOn(harness.core.procs, 'spawn').mockImplementation((id, command, args, options) => {
+      // The real witness goes and a graft takes its place before the branch is deleted.
+      if (command === 'git' && args[0] === 'worktree' && args[1] === 'remove') {
+        git(project.path, 'branch', '-D', 'witness');
+        writeFileSync(join(project.path, '.git', 'info', 'grafts'), `${tip} ${sha}\n`);
+      }
+      return spawn(id, command, args, options);
+    });
+    restoreSpawn = () => grafting.mockRestore();
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchDeleted: false })]);
+    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
+  });
+
+  test('a local main with the same change proves nothing when the project follows another default branch', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Only in an experimental main');
+    const sha = commitWork(thread.cwd);
+    // The project follows origin/trunk, which lacks the change.
+    git(project.path, 'update-ref', 'refs/remotes/origin/trunk', git(project.path, 'rev-parse', 'main'));
+    git(project.path, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
+    // An unrelated local main reproduces it.
+    writeFileSync(join(project.path, 'work.txt'), 'done\n');
+    git(project.path, 'add', 'work.txt');
+    git(project.path, 'commit', '-qm', 'experiment');
+    await client.call('threads.archive', { threadId: thread.id });
+    const logs = cleanupLogs();
+
+    expect(await cleanup.run()).toEqual([]);
+    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('not in origin/trunk, and') }),
+    ]);
+  });
+
+  test.skipIf(process.platform === 'win32')('a tracked folder swapped for a link during the removal moves nothing from outside', async () => {
+    const project = await repoProject();
+    mkdirSync(join(project.path, 'dir'));
+    writeFileSync(join(project.path, 'dir', 'file.txt'), 'same\n');
+    git(project.path, 'add', 'dir');
+    git(project.path, 'commit', '-qm', 'a folder');
+    const thread = await worktreeThread(project, 'Parent swapped');
+    const outside = join(harness.dataDir, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'file.txt'), 'same\n');
+    await client.call('threads.archive', { threadId: thread.id });
+    let swapped = false;
+    const lstat = promisedFs.lstat;
+    const swapping = spyOn(promisedFs, 'lstat').mockImplementation((async (path: fs.PathLike, options?: fs.StatOptions) => {
+      const info = await lstat(path, options);
+      // Once the removal has looked at the tracked folder or a file in it, the folder becomes a link out.
+      const at = /^(.*\/\.boite-removing-[^/]+\/checkout\/dir)(\/|$)/.exec(String(path));
+      if (!swapped && at) {
+        swapped = true;
+        renameSync(at[1]!, join(harness.dataDir, 'swapped-dir'));
+        symlinkSync(outside, at[1]!);
+      }
+      return info;
+    }) as typeof promisedFs.lstat);
+    restoreSpawn = () => swapping.mockRestore();
+
+    await cleanup.run();
+    expect(swapped).toBe(true);
+    expect(readFileSync(join(outside, 'file.txt'), 'utf8')).toBe('same\n');
   });
 
   test('logs why a worktree stays once, and again only when the reason changes', async () => {

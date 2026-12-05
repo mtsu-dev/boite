@@ -456,6 +456,8 @@ describe('worktrees.remove', () => {
     const sha = git(removable, 'rev-parse', 'HEAD').trim();
     const fresh = join(dirname(removable), 'reused-again');
     const sweep = new WorktreeSweep(harness.core);
+    const entry = (await sweep.listed(row)).find((worktree) => worktree.branch === 'boite/reused')!;
+    const checked = { path: entry.path, key: await removalKey(entry.path), branch: 'boite/reused', head: sha };
     let removed = false, listing = 0;
     let reusing: Promise<unknown> | null = null;
     const reuse = (): Promise<unknown> => (reusing = harness.core.worktrees.ensure('thr_reused', row, 'boite/reused', fresh).catch((error: unknown) => error));
@@ -475,7 +477,7 @@ describe('worktrees.remove', () => {
       return answer;
     });
     try {
-      await sweep.removeSettled(row, removable, { sha, branch: 'boite/reused' });
+      await sweep.removeSettled(row, checked, { sha, branch: 'boite/reused' });
       await reusing;
     } finally { spy.mockRestore(); between.mockRestore(); }
     expect(reusing).not.toBeNull();

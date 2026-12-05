@@ -69,13 +69,18 @@ export async function assertCheckoutVacant(core: Core, project: Project, path: s
   }
 }
 
-/** No await separates the final occupancy check and reservation, held through the actual deletion. */
-export async function withVacantCheckout<T>(core: Core, project: Project, path: string, remove: () => Promise<T>, aliases: readonly string[] = [], retiringThreadId?: ThreadId): Promise<T> {
+/**
+ * No await separates the final occupancy check, `late` and the reservation,
+ * held through the actual deletion.
+ */
+export async function withVacantCheckout<T>(core: Core, project: Project, path: string, remove: () => Promise<T>, aliases: readonly string[] = [], retiringThreadId?: ThreadId, late?: () => string | null): Promise<T> {
   const keys = await Promise.all([path, ...aliases].map(realKey));
   for (;;) {
     const holder = (await occupancy(core, path, retiringThreadId))();
     if (holder === 'moved') continue;
     refuseOccupied(project, path, holder);
+    const why = late?.() ?? null;
+    if (why !== null) throw refused(why, { projectId: project.id, path });
     core.worktrees.reservations.assertFree(path, 'another checkout removal');
     const release = core.worktrees.reservations.reserve(path, keys);
     try { return await remove(); }
@@ -124,28 +129,43 @@ async function emptyDirectories(root: string): Promise<void> {
   await rmdir(root);
 }
 
-/** What marks a HEAD lock as this removal's, so a recovery releases only its own. */
-const HEAD_LOCK_MARK = 'boite checkout removal\n';
+/** What marks a lock as this removal's, so a recovery releases only its own. */
+const LOCK_MARK = 'boite checkout removal\n';
+/** The worktree's own files that git writes under `<name>.lock`. */
+const LOCKED = ['HEAD', 'index'] as const;
 
 /**
- * Takes git's own lock on a worktree's HEAD: until it is released or the
- * registration goes, no git can move that HEAD. Why it cannot, or null.
+ * Takes git's own locks on a worktree's HEAD and index: until they are
+ * released or the registration goes, no git can move that HEAD or stage
+ * anything. Each lock is a hard link to a marker written whole beforehand,
+ * so a lock never exists without its mark. Why it cannot, or null.
  */
-async function lockHead(admin: string): Promise<string | null> {
+async function lockCheckout(admin: string): Promise<string | null> {
   // A reftable keeps HEAD where a lock file does not reach.
   if (lstatSync(join(admin, 'reftable'), { throwIfNoEntry: false })) return 'its HEAD is in a reftable this removal cannot lock';
+  const mark = join(admin, 'boite-removal.mark');
+  await writeFile(mark, LOCK_MARK);
   try {
-    await writeFile(join(admin, 'HEAD.lock'), HEAD_LOCK_MARK, { flag: 'wx' });
+    for (const name of LOCKED) {
+      try { await link(mark, join(admin, `${name}.lock`)); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+          await unlockCheckout(admin);
+          throw error;
+        }
+        await unlockCheckout(admin);
+        return `another git holds its ${name}`;
+      }
+    }
     return null;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return 'another git holds its HEAD';
-    throw error;
-  }
+  } finally { await unlink(mark).catch(() => undefined); }
 }
 
-async function unlockHead(admin: string): Promise<void> {
-  const lock = join(admin, 'HEAD.lock');
-  if ((await readFile(lock, 'utf8').catch(() => null)) === HEAD_LOCK_MARK) await unlink(lock);
+async function unlockCheckout(admin: string): Promise<void> {
+  for (const name of LOCKED) {
+    const lock = join(admin, `${name}.lock`);
+    if ((await readFile(lock, 'utf8').catch(() => null)) === LOCK_MARK) await unlink(lock);
+  }
 }
 
 /** Only these Git index entries can leave the staged checkout. No recursive file deletion. */
@@ -165,6 +185,44 @@ async function setAside(staged: string, saved: string, files: string[]): Promise
     const to = join(saved, name);
     await mkdir(dirname(to), { recursive: true });
     await rename(from, to);
+  }
+  return null;
+}
+
+/**
+ * Moves what holds the tracked files out of the staged checkout: each
+ * top-level file or folder a tracked path starts with, then `.git`. Every
+ * move names an entry of the staged folder itself, never a path through a
+ * tracked folder that could become a link after it was checked; a link moves
+ * as itself. Anything else in a moved folder is caught by the status of the
+ * saved copy, or kept with the recovery.
+ */
+async function setAsideCheckout(staged: string, saved: string, tracked: { mode: string; path: string }[]): Promise<string | null> {
+  const files = new Set<string>();
+  const folders = new Set<string>();
+  for (const { mode, path } of tracked) {
+    // A gitlink keeps its checkout, as a replaced directory does.
+    if (mode === '160000' && lstatSync(resolve(staged, path), { throwIfNoEntry: false })) return `checkout entry ${resolve(staged, path)} is not a file or symlink`;
+    const slash = path.indexOf('/');
+    if (slash === -1) files.add(path);
+    else folders.add(path.slice(0, slash));
+  }
+  files.add('.git');
+  const root = await realKey(staged);
+  await mkdir(saved, { recursive: true });
+  for (const name of [...files, ...folders]) {
+    const from = join(staged, name);
+    if (name === '' || name === '.' || name === '..' || dirname(from) !== staged || files.has(name) && folders.has(name)) throw refused(`invalid tracked path ${name}`, { path: staged });
+    await containedParent(root, from);
+    const info = await lstat(from).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    });
+    // An absent sparse entry needs no move.
+    if (!info) continue;
+    if (files.has(name) && !info.isFile() && !info.isSymbolicLink()) return `checkout entry ${from} is not a file or symlink`;
+    if (folders.has(name) && !info.isDirectory()) return `checkout entry ${from} is not a folder`;
+    await rename(from, join(saved, name));
   }
   return null;
 }
@@ -195,15 +253,22 @@ async function restoreSymlink(from: string, to: string): Promise<void> {
 
 async function putBack(saved: string, staged: string): Promise<void> {
   const root = await realKey(staged);
-  for (const entry of await readdir(saved, { withFileTypes: true, recursive: true })) {
-    if (entry.isDirectory()) continue;
-    const from = join(entry.parentPath, entry.name);
-    const to = join(staged, relative(saved, from));
-    await containedParent(root, to);
-    await mkdir(dirname(to), { recursive: true });
-    if (entry.isSymbolicLink()) await restoreSymlink(from, to);
-    else await restoreFile(from, to);
-  }
+  // Folder by folder, never through a saved link: a recursive listing follows links to folders.
+  const walk = async (dir: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const from = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(from);
+        continue;
+      }
+      const to = join(staged, relative(saved, from));
+      await containedParent(root, to);
+      await mkdir(dirname(to), { recursive: true });
+      if (entry.isSymbolicLink()) await restoreSymlink(from, to);
+      else await restoreFile(from, to);
+    }
+  };
+  await walk(saved);
   await emptyDirectories(saved);
 }
 
@@ -227,8 +292,8 @@ export async function restoreInterruptedCheckout(core: Core, project: Project, p
   const key = await moveKey(path);
   const move = core.journal.getSetting(key) as CheckoutMove | undefined;
   if (!move) return;
-  // A removal that stopped while it held the HEAD lets git move it again.
-  await unlockHead(move.admin);
+  // A removal that stopped while it held the HEAD and index lets git use them again.
+  await unlockCheckout(move.admin);
   const listed = await git(['worktree', 'list', '--porcelain', '-z']);
   if (listed.code !== 0) throw refused(`cannot inspect the checkout staged for ${path}: ${listed.stderr}`, { path });
   const registered = listed.stdout.split('\0\0').map(record => record.split('\0'))
@@ -310,13 +375,15 @@ export interface CheckoutPreparation {
 
 /**
  * Reclaims a clean directory only by rmdir, then asks Git to remove its
- * obsolete registration. With `settled`, the checkout must be on that branch
- * at that head once staged, and its HEAD stays locked from that check until
- * Git has removed the registration: no other git can leave the proved commit
- * for one that only this registration would hold.
+ * obsolete registration. With `settled`, the checkout must still be there
+ * and on that branch at that head once staged, and its HEAD and index stay
+ * locked from that check until Git has removed the registration: no other
+ * git can leave the proved commit, or stage work, that only this
+ * registration would hold. Without its folder nothing is checked, so a
+ * settled removal refuses: git would drop the registration's HEAD and index.
  */
 export async function removeCleanCheckout(core: Core, path: string, git: CheckoutGit, preparation?: CheckoutPreparation, settled?: { branch: string; head: string }): Promise<CheckoutGitResult> {
-  if (!existsSync(path)) return git(['worktree', 'remove', path]);
+  if (!existsSync(path)) return settled ? failure(`${path} is gone: its registration stays with its HEAD and index`) : git(['worktree', 'remove', path]);
   const admin = await checkoutAdmin(path);
   if (!admin) return failure(`cannot verify the Git directory of ${path}`);
   const key = await moveKey(path);
@@ -338,8 +405,8 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
     const moved = await git(['worktree', 'move', path, staged]);
     if (moved.code !== 0) return moved;
     if (settled) {
-      const unlockable = await lockHead(admin);
-      if (unlockable !== null) return failure(`cannot hold the HEAD of ${path}: ${unlockable}`);
+      const unlockable = await lockCheckout(admin);
+      if (unlockable !== null) return failure(`cannot hold the HEAD and index of ${path}: ${unlockable}`);
       locked = true;
       const branch = await git(['-C', staged, 'symbolic-ref', '-q', 'HEAD']);
       const current = await git(['-C', staged, '--no-replace-objects', 'rev-parse', '--verify', 'HEAD^{commit}']);
@@ -365,10 +432,16 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
     const status = await git(statusArgs(staged));
     if (status.code !== 0) return status;
     if (status.stdout || status.stderr) return failure('the checkout has uncommitted files, including ignored files');
-    const tracked = await git(['-C', staged, 'ls-files', '-z']);
+    const tracked = await git(['-C', staged, 'ls-files', '-s', '-z']);
     if (tracked.code !== 0) return tracked;
-    const files = [...new Set(tracked.stdout.split('\0').filter(Boolean)), '.git'];
-    const obstruction = await setAside(staged, saved, files);
+    const entries = tracked.stdout.split('\0').filter(Boolean).flatMap(row => {
+      const match = /^(\d{6}) [0-9a-f]+ \d\t([\s\S]+)$/.exec(row);
+      return match ? [{ mode: match[1]!, path: match[2]! }] : [];
+    });
+    // After an import undo, `saved` already holds some of these folders: move the files one by one.
+    const obstruction = preparation
+      ? await setAside(staged, saved, [...new Set(entries.map(entry => entry.path)), '.git'])
+      : await setAsideCheckout(staged, saved, entries);
     if (obstruction !== null) return failure(obstruction);
     if (await checkoutAdmin(saved) !== admin) return failure('the Git directory changed during cleanup');
     const savedStatus = await git(statusArgs(saved));
@@ -390,7 +463,7 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
   } finally {
     try {
       if (!removed) {
-        if (locked) await unlockHead(admin);
+        if (locked) await unlockCheckout(admin);
         if (existsSync(staged) || existsSync(saved)) await restoreCheckout(move, git);
         await rmdir(temporary);
         core.journal.deleteSetting(key);

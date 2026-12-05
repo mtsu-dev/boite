@@ -2,11 +2,12 @@
  * Removes the worktrees the core created once their work is settled. A
  * worktree goes when every thread standing in it has been archived (or done,
  * or deleted) for an hour, it is on a branch, nothing in it is uncommitted or
- * ignored, and its head is on another branch, is already in a default branch
- * (it landed rebased, cherry-picked or squashed, `WorktreeSweep.appliedIn`)
- * or a merged pull request names that exact head. The removal itself is
- * `WorktreeSweep.removeSettled`: a final check of the checkout, ignored files
- * included, and a branch deletion at the verified SHA.
+ * ignored, and its head is on another branch, is already in the project's
+ * default branch (it landed rebased, cherry-picked or squashed,
+ * `WorktreeSweep.appliedIn`) or a merged pull request names that exact head.
+ * The removal itself is `WorktreeSweep.removeSettled`, of that same
+ * worktree only: a final check of the checkout, ignored files included, and
+ * a branch deletion at the verified SHA.
  *
  * A registration whose folder is gone stays, for a person or
  * `git worktree prune` to drop, and never stops the rest of its project. Why
@@ -232,7 +233,7 @@ export class WorktreeCleanup {
           this.#keep(project, worktree, key, waiting);
           continue;
         }
-        outcome = await this.settle(project, worktree, standing, claimed, budget);
+        outcome = await this.settle(project, worktree, key, standing, claimed, budget);
       } catch (error) {
         // One worktree git cannot read says nothing about the others.
         outcome = `git could not check it: ${messageOf(error)}`;
@@ -270,8 +271,10 @@ export class WorktreeCleanup {
     if (worktree.branch !== null && await claimed(worktree.branch)) return `a live thread links an open pull request on ${worktree.branch}`;
     if (standing.length > 0) {
       // Automatic Done may still have a prompt, including a runtime with no tracked process.
-      const live = standing.filter((holder) => occupiesCheckout(this.#core, holder) || holder.settledAt === null);
-      if (live.length > 0) return `${live.length} thread${live.length === 1 ? '' : 's'} not archived, done or deleted (${live.map((holder) => holder.id).join(', ')})`;
+      const open = standing.filter((holder) => holder.settledAt === null);
+      if (open.length > 0) return `${open.length} thread${open.length === 1 ? '' : 's'} not archived, done or deleted (${open.map((holder) => holder.id).join(', ')})`;
+      const running = standing.filter((holder) => occupiesCheckout(this.#core, holder));
+      if (running.length > 0) return `${running.length} put-away thread${running.length === 1 ? '' : 's'} still using it (${running.map((holder) => holder.id).join(', ')})`;
       return standing.every((holder) => now - holder.settledAt! >= this.graceMs) ? null : 'a thread in it was put away less than an hour ago';
     }
     // No thread: only a branch the core names, and not one a draft is about to adopt.
@@ -282,9 +285,11 @@ export class WorktreeCleanup {
   }
 
   /** The removal when its work is proved safe, else why it stays, or null when this pass has no proof left to spend. */
-  private async settle(project: Project, worktree: Listed, standing: Holder[], claimed: Claims, budget: { proofs: number }): Promise<WorktreeCleanupResult | string | null> {
+  private async settle(project: Project, worktree: Listed, key: string, standing: Holder[], claimed: Claims, budget: { proofs: number }): Promise<WorktreeCleanupResult | string | null> {
     // Its branch keeps the commit once the worktree goes; a detached head has only its witness.
     if (worktree.branch === null) return 'a detached head: only a worktree on a branch is removed on its own';
+    if (worktree.head === null) return 'git names no commit for it';
+    const { branch, head } = worktree;
     // The cheap reads first; `removeSettled` reads everything again before it removes.
     const left = await this.sweep.leftovers(project, worktree.path);
     const unsaved = [
@@ -297,11 +302,10 @@ export class WorktreeCleanup {
     let merged: { sha: string; branch: string | null; number: number; url: string } | null = null;
     const unmerged = await this.sweep.unmerged(project, worktree);
     // A local read before any GitHub call: work that landed without a pull request, or under another head.
-    if (unmerged && worktree.head !== null && await this.sweep.appliedIn(project, worktree.head, worktree.branch) !== null) reason = 'applied';
+    if (unmerged && await this.sweep.appliedIn(project, head, branch) !== null) reason = 'applied';
     else if (unmerged) {
-      const defaults = (await this.sweep.defaultHeads(project, worktree.branch)).map((head) => head.ref.replace(/^refs\/(heads|remotes)\//, ''));
+      const defaults = (await this.sweep.defaultHeads(project, branch)).map((base) => base.ref.replace(/^refs\/(heads|remotes)\//, ''));
       const unproved = `commits on no other branch, not in ${defaults.length > 0 ? defaults.join(' or ') : 'a default branch'}, and no merged pull request names its head`;
-      if (worktree.head === null) return unproved;
       if (budget.proofs === 0) return null;
       budget.proofs--;
       const owner = standing.find((holder) => !holder.deleted) ?? standing[0];
@@ -309,10 +313,10 @@ export class WorktreeCleanup {
         const proof = await this.#core.pullRequests.proveMerged({
           id: owner?.id ?? (`worktrees:${project.id}` as ThreadId),
           cwd: worktree.path,
-          branch: owner?.branch ?? worktree.branch,
+          branch: owner?.branch ?? branch,
           projectId: project.id,
         });
-        if (proof === null || proof.sha !== worktree.head) return unproved;
+        if (proof === null || proof.sha !== head) return unproved;
         merged = { sha: proof.sha, branch: proof.branch, number: proof.number, url: proof.url };
         reason = 'pr-merged';
       } catch {
@@ -321,11 +325,14 @@ export class WorktreeCleanup {
       }
     }
     // A restore or a thread that arrived during the awaits above is one
-    // `removeSettled` refuses: it checks every thread again as git deletes.
-    if (worktree.branch !== null && await claimed(worktree.branch, openLinkedHeads(this.#core.journal))) return null;
+    // `removeSettled` refuses: it checks every thread again as git deletes,
+    // and the pull requests linked by then as it takes the reservation.
+    if (await claimed(branch, openLinkedHeads(this.#core.journal))) return null;
+    const remotes = await this.sweep.fetched(project);
+    const late = () => claimsBranch(openLinkedHeads(this.#core.journal), branch, remotes) ? `a live thread links an open pull request on ${branch}` : null;
     let removal: { branch: string | null; branchDeleted: boolean };
     try {
-      removal = await this.sweep.removeSettled(project, worktree.path, merged, reason === 'applied');
+      removal = await this.sweep.removeSettled(project, { path: worktree.path, key, branch, head }, merged, reason === 'applied', late);
     } catch (error) {
       return `the removal refused: ${messageOf(error)}`;
     }
