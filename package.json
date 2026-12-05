@@ -38,7 +38,7 @@
     "test:shell": "cargo test --manifest-path apps/shell/src-tauri/Cargo.toml --lib",
     "test:stress": "bun test tests/stress --timeout 120000",
     "bench:stress": "bun run bench/agent-stress.ts",
-    "e2e": "bun run build:ui && bun test tests/e2e",
+    "e2e": "bun tests/e2e/lib/prod-ui.ts && bun test tests/e2e",
     "bench": "bun run bench/run.ts"
   },
   "devDependencies": {

@@ -91,6 +91,7 @@
       ...(entry.missing ? [{ text: s.missing, tone: 'muted' as const }] : []),
       ...(entry.dirty ? [{ text: s.dirty, tone: 'warn' as const }] : []),
       ...(entry.unmerged ? [{ text: s.unmerged, tone: 'warn' as const }] : []),
+      ...(entry.applied ? [{ text: s.applied, tone: 'muted' as const }] : []),
       ...(entry.threadTitle !== null
         ? [{ text: fill(entry.threadArchived ? s.archivedThread : s.heldBy, { title: entry.threadTitle }), tone: 'muted' as const }]
         : [])

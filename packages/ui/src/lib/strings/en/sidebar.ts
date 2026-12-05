@@ -218,16 +218,12 @@ export const strings = {
     draftQueueFailed: 'Not started: {reason}',
     /** Its menu takes the queued prompt back into the draft, which then waits to be sent again. */
     cancelQueuedDraft: 'Cancel the start',
-    /** The head of the desktop's list (SidebarMochis.svelte): what waits on you, then the mochis and teams. */
+    /** The head of the desktop's list (SidebarMochis.svelte): the mochis and teams. */
     mochis: {
       heading: 'Mochis',
       add: 'New mochi or team',
       /** The mochis and teams with nothing in hand, folded into small faces before this count. */
       resting: '{count} at rest',
-      forYou: 'For you',
-      forYouWaiting: 'For you, {count} waiting',
-      forYouEmpty: 'Nothing waits on you',
-      kind: { question: 'Question', permission: 'Permission', card: 'Change to approve' },
     }
   }
 } as const;

@@ -270,7 +270,7 @@ export {
 export {
   BUILD_KINDS, FEATURE_CUTS, buildKindOf, featureCompiled, featureDefines, featureFlag, featureMarker, featureRuns, isExperimentId, markFeature, stageRuns,
   EXPERIMENT_IDS, EXPERIMENT_STAGES, FINISHED_EXPERIMENT_IDS, withFinished, effectiveExperiments, experimentListed, experimentRefusal, experimentStartRefusal, experimentsRun,
-  isReleaseVersion, listedExperiments,
+  isReleaseVersion, listedExperiments, testBuildVersion,
   EXPERIMENT_SETTINGS, experimentOfSetting, experimentalSettingRefusal, holdExperimentalSettings, isSettingExperiment, keepStoredExperimentalSettings,
   type BuildKind, type ExperimentId, type ExperimentalSetting, type FeatureStage, type FinishedExperimentId, type SettingExperimentId,
 } from './experiments.ts';
@@ -285,6 +285,8 @@ export {
   BOT_CARD_NOTE, checkAgentCreate,
   type AgentCreateApproveParams, type AgentCreateAsked, type AgentCreateContext, type AgentCreated, type AgentCreateParams, type AgentCreateResult, type AgentCreation,
 } from './agent-create.ts';
+export { DECISION_HOLD_MS, DECISION_LINE_MAX, DECISION_LINES_MAX, DECISION_OPTIONS, DECISION_TITLE_MAX, checkDecisionAsk, decisionAnswerText, sameDecision, type DecisionAsk, type DecisionReview } from './decisions.ts';
+export { AGENT_RIGHT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_RIGHTS_PROPOSED, checkAgentRights, checkRightsList, rightLine, sameRight, savedRights, type AgentRights, type AgentRightsList } from './agent-rights.ts';
 export { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_CATALOGUE, SPEECH_COHERE_MIN_MEMORY, SPEECH_CUSTOM_ID, isSpeechModelId, speechDefaultModel, speechUrlProblem, type SpeechBackend, type SpeechCatalogueModel, type SpeechModelTier } from './speech-models.ts';
 
 export { sideQuestionSnapshot } from './side-question-snapshot.ts';

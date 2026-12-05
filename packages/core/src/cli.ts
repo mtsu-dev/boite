@@ -17,7 +17,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { AGENT_ENV } from '../../contracts/src/agent-door.ts';
 import { AGENT_SETTING_KEYS } from '../../contracts/src/agent-setting-requests.ts';
 import { SETTINGS_PAGES } from '../../contracts/src/setting-requests.ts';
-import type { AgentTask, AgentTaskChange, GitChange, PanelSurface, RpcParams, SettingsReading, Todo } from '@boite/contracts';
+import type { AgentTask, AgentTaskChange, DecisionReview, GitChange, PanelSurface, RpcParams, ServerUpdateStatus, SettingsReading, Todo } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import { CORE_VERSION } from './version.ts';
 import { resolveDataDir } from './paths.ts';
@@ -147,6 +147,15 @@ function absolute(cwd: string, path: string): string {
   return isAbsolute(path) ? path : resolve(cwd, path);
 }
 
+/** `ask --review`: `diff`, `diff:<path>`, a page's address, or `<file>[:line]` as `boite show` takes it. */
+function decisionReview(cwd: string, spec: string): DecisionReview {
+  if (spec === 'diff') return { kind: 'diff' };
+  if (spec.startsWith('diff:')) return { kind: 'diff', path: absolute(cwd, spec.slice(5)) };
+  if (/^https?:\/\//i.test(spec)) return { kind: 'browser', url: spec };
+  const { path, line } = splitLine(spec);
+  return { kind: 'file', path: absolute(cwd, path), ...(line === undefined ? {} : { line }) };
+}
+
 function taskRow(task: AgentTask): string {
   return `${task.id} ${TASK_MARK[task.status]} ${task.text}`;
 }
@@ -241,8 +250,26 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     issue: async () => (await families()).issueCommand(rest, client, threadId, agentCaller, io.cwd, print),
     transcripts: async () => (await families()).transcriptsCommand(rest, client, threadId, agentCaller, print),
     server: async () => {
+      // What the row shows: why a build waits, and how a move off Nightly ends.
+      const serverLines = (state: ServerUpdateStatus): string[] => [`server: ${state.currentVersion}`, `channel: ${state.channel}`, `update: ${state.phase}`,
+        ...(state.version ? [`version: ${state.version}`] : []),
+        ...(state.phase === 'blocked' && state.blocked ? [`blocked: ${state.version} reads journal schema ${state.blocked.schema}, older than this server's data (${state.blocked.data}); it waits for a build of the ${state.channel} channel that reads it`] : []),
+        ...(state.pendingMove ? [`moving to release: from ${state.pendingMove.from}, ${state.pendingMove.install === 'auto' ? 'installs by itself' : state.pendingMove.install === 'held' ? 'install it with boite server update' : 'waits for a release that keeps the channel'}`] : []),
+        ...(state.error ? [`error: ${state.error}`] : [])];
       const action = rest[0] ?? 'check';
-      if (!['check', 'update', 'cancel'].includes(action)) throw new Usage('server expects check, update or cancel');
+      if (!['check', 'update', 'cancel', 'channel'].includes(action)) throw new Usage('server expects check, update, cancel or channel');
+      if (action === 'channel') {
+        const [chosen, ...extra] = rest.slice(1).filter(word => word !== '--yes');
+        if (extra.length > 0 || (chosen !== undefined && chosen !== 'stable' && chosen !== 'nightly')) throw new Usage('server channel expects stable or nightly');
+        // Nightly only on an explicit confirmation, as the app's Switch to Nightly dialog asks.
+        if (chosen === 'nightly' && !rest.includes('--yes')) {
+          throw new Usage('Nightly builds are unstable and meant for developers and testers; back up the data directory, then confirm with boite server channel nightly --yes');
+        }
+        const state = chosen === undefined ? await client.call('core.updateStatus', {})
+          : await client.call('core.updateChannel', chosen === 'nightly' ? { channel: chosen, consent: true } : { channel: chosen });
+        print([...serverLines(state), ...(state.movedToRelease ? [`moved to release: ${state.movedToRelease.at} from ${state.movedToRelease.from}`] : [])], state);
+        return;
+      }
       let state = action === 'cancel' ? await client.call('core.updateCancel', {}) : await client.call('core.updateStatus', { refresh: true });
       if (action === 'update') {
         // An error with a version is an offer the check confirmed that still carries the last worker failure, which
@@ -255,7 +282,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
           if (failure) io.err(`the last attempt failed: ${failure}\n`);
         }
       }
-      print([`server: ${state.currentVersion}`, `update: ${state.phase}`, ...(state.version ? [`version: ${state.version}`] : []), ...(state.error ? [`error: ${state.error}`] : [])], state);
+      print(serverLines(state), state);
     },
     bot: async () => {
       if (rest[0] === 'event') {
@@ -550,6 +577,17 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
         return;
       }
       const text = want(0, 'a question');
+      if (parsed.decide) {
+        const lines = rest.slice(1);
+        if (lines.length === 0) throw new Usage('ask --decide needs the title, then one argument per line of exactly what goes');
+        if (parsed.notDone === undefined) throw new Usage('ask --decide needs --not-done "<what you leave undone>"');
+        if (parsed.multiple || parsed.open !== undefined) throw new Usage('ask --decide takes no --multiple or --open: the card offers Go and Not yet, and --review opens what to check');
+        const review = parsed.review === undefined ? undefined : decisionReview(io.cwd, parsed.review);
+        const asked = await client.call('questions.ask', { threadId, text, decision: { lines, notDone: parsed.notDone, ...(review === undefined ? {} : { review }) } });
+        print([`asked: ${asked.questionId}`, 'Wait for the answer, a message: Go is good once, for exactly these lines; Not yet means nothing goes.'], asked);
+        return;
+      }
+      if (parsed.notDone !== undefined || parsed.review !== undefined) throw new Usage('--not-done and --review go with ask --decide');
       const options = rest.slice(1);
       const asked = await client.call('questions.ask', { threadId, text, ...(options.length > 0 ? { options } : {}), ...(parsed.multiple ? { multiple: true } : {}), ...(parsed.open === undefined ? {} : { open: parsed.open }) });
       print([`asked: ${asked.questionId}`, 'Keep working. The answer arrives as a message quoting the question; without one, go on with a sensible default.'], asked);

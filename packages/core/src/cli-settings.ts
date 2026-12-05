@@ -22,7 +22,7 @@ export function settingValue(raw: string): unknown {
  */
 export function agentSettingArg(key: string, tokens: string[]): unknown {
   const raw = tokens.join(' ').trim();
-  if (['name', 'domain', 'instructions', 'avatar', 'status'].includes(key)) return raw;
+  if (['name', 'domain', 'instructions', 'avatar', 'status', 'alone'].includes(key)) return raw;
   if (key !== 'projects') return settingValue(raw);
   if (raw.startsWith('[') || raw.startsWith('{')) return settingValue(raw);
   const items = raw.split(/[\s,]+/).filter(item => item.length > 0);

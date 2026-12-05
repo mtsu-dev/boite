@@ -38,6 +38,8 @@ the reason.
   off. An agent's own command of the same name wins.
 - Boite does not install the plugins it lists. Install them through their
   agent. Boite's own plugins are a separate thing, in Settings, Plugins.
+- Your brain does not reach a [mochi](mochis.md#memory-and-brain): it works
+  from its own brain folder. Threads it starts read yours as any thread does.
 
 ## Use it outside Boite too
 
@@ -76,6 +78,10 @@ automatically on. Short answers, in Settings, General, Agent replies, on by
 default, adds one paragraph to each turn asking for brief, plain answers;
 turning the Boite guide off removes it too.
 
+A mochi gets a longer guide of its own instead, the same for every mochi: who
+it is, how it talks, its memory, its wakes and its settings. With the switch
+off it keeps that guide, less the part on Boite's tools.
+
 ## Hooks
 
 A hook is a script an agent runs on its own events, such as before a tool
@@ -103,7 +109,8 @@ this page, with or without a brain folder.
   Codex profile; the next start copies the trust to your other accounts.
 
 Hooks still run in a mode that skips approvals. They are off in a Neutral
-[subagent](subagents.md#context-modes) and in Boite's own background checks.
+[subagent](subagents.md#context-modes), in a mochi's own turns on Claude Code
+and Codex, and in Boite's own background checks.
 
 ## Limits
 

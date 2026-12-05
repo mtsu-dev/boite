@@ -1,8 +1,9 @@
 /** Permission requests and questions: asked by a turn, answered by the user. */
-import { RpcErrorCode, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn } from '@boite/contracts';
+import { RpcErrorCode, DECISION_OPTIONS, decisionAnswerText, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import { checkAnswer, checkAsk } from './checks';
+import { checkDecision, ownerAnswers, recordDecision, settledDecision, type SurfaceCheck } from './decisions';
 import { QUESTION_OPTIONS, QUESTION_TEXT } from './conversation';
 import type { FakeContext, FakeMethods } from './context';
 
@@ -111,6 +112,7 @@ export function settleQuestion(
       ...(request.agentSetting === undefined ? {} : { agentSetting: request.agentSetting }),
       ...(request.team === undefined ? {} : { team: request.team }),
       ...(request.open === undefined ? {} : { open: request.open }),
+      ...(request.decision === undefined ? {} : { decision: request.decision }),
       answer
     }
   });
@@ -216,7 +218,7 @@ function drawAsync(
   thread: Thread,
   turn: Turn,
   running: Message | null,
-  asked: { text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; team?: TeamAsk; open?: { url: string } }
+  asked: { text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; team?: TeamAsk; open?: { url: string }; decision?: DecisionAsk }
 ): string {
   const questionId = `qst-${++ctx.seq}`;
   const text = asked.text;
@@ -239,6 +241,11 @@ function drawAsync(
       settleQuestion(ctx, thread, host, partIndex, request, answer);
       countOpenQuestions(ctx, thread);
       if (answer === null) return;
+      settledDecision(ctx, request, answer);
+      if (asked.decision) {
+        holdAnswer(ctx, thread, `> ${text}\n\n${decisionAnswerText(questionId, answer)}`);
+        return;
+      }
       if (asked.setting) {
         holdAnswer(ctx, thread, `> ${text}\n\n${settingAnswerText(asked.setting, answer)}`);
         return;
@@ -329,7 +336,7 @@ export function clearRequestsOf(ctx: FakeContext, threadId: ThreadId): void {
   }
 }
 
-export function requestMethods(ctx: FakeContext) {
+export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
   return {
     'permissions.list': async (params) => {
       const requests = [...ctx.pendingPermissions.values()]
@@ -355,6 +362,15 @@ export function requestMethods(ctx: FakeContext) {
     'questions.ask': async (params) => {
       const thread = ctx.thread(params.threadId);
       if (thread.archived) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'cannot ask on an archived thread', data: { threadId: thread.id } });
+      if (params.decision !== undefined) {
+        // As the core: a mochi's decision card, Go or Not yet, written down by its book.
+        const { agentId, text, decision } = checkDecision(ctx, thread, params, checkSurface);
+        const turn = thread.turns.find((entry) => entry.status === 'running') ?? thread.turns.at(-1);
+        if (!turn) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the thread has no turn to ask in yet', data: { threadId: params.threadId } });
+        const questionId = drawAsync(ctx, thread, turn, null, { text, options: DECISION_OPTIONS.map((option) => ({ ...option })), allowText: false, multiple: false, decision });
+        recordDecision(ctx, agentId, questionId, decision);
+        return { questionId };
+      }
       const asked = checkAsk(params);
       const turn = thread.turns.find((entry) => entry.status === 'running') ?? thread.turns.at(-1);
       if (!turn) {
@@ -391,10 +407,12 @@ export function requestMethods(ctx: FakeContext) {
     'questions.skip': async (params) => {
       const pending = ctx.pendingQuestions.get(params.questionId);
       if (!pending) throw ctx.notFound('question', params.questionId);
+      ownerAnswers(pending.request, ctx.bus.principal);
       if (pending.request.threadId !== params.threadId) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the question belongs to another thread', data: { ...params, expected: pending.request.threadId } });
       }
       ctx.pendingQuestions.delete(params.questionId);
+      settledDecision(ctx, pending.request, null);
       pending.resolve(null);
       return { ok: true };
     },
@@ -402,6 +420,7 @@ export function requestMethods(ctx: FakeContext) {
       const pending = ctx.pendingQuestions.get(params.questionId);
       if (!pending) throw ctx.notFound('question', params.questionId);
       // Every refusal comes before the delete, so a refused answer leaves the card pending.
+      ownerAnswers(pending.request, ctx.bus.principal);
       checkAnswer(pending.request, params);
       ctx.pendingQuestions.delete(params.questionId);
       const text = params.text ?? '';

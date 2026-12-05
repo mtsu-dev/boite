@@ -40,6 +40,14 @@ const RPC_PARAMS: { readonly [M in RpcMethodName]?: (params: unknown) => RpcPara
     const checked = checkSettingsPatch(params);
     return checked.ok ? { ok: true, params: checked.patch } : checked;
   },
+  // Nightly only on the owner's confirmation: a client that skips the dialog, or predates it, cannot move a server there.
+  'core.updateChannel': params => {
+    const { channel, consent } = (params ?? {}) as Record<string, unknown>;
+    if (channel !== 'stable' && channel !== 'nightly') return { ok: false, field: 'channel', message: "core.updateChannel.channel: expected 'stable' or 'nightly'" };
+    if (consent !== undefined && typeof consent !== 'boolean') return { ok: false, field: 'consent', message: 'core.updateChannel.consent: expected a boolean' };
+    if (channel === 'nightly' && consent !== true) return { ok: false, field: 'consent', message: 'core.updateChannel.consent: expected true, given once the owner confirms Switch to Nightly' };
+    return { ok: true, params: { channel, ...(consent === undefined ? {} : { consent }) } };
+  },
   'threads.subscribe': channelsRule<'threads.subscribe'>,
   'threads.get': params => {
     const channels = channelsRule<'threads.get'>(params);

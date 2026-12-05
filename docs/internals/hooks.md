@@ -44,6 +44,11 @@ A conversation started in a [context mode](context-modes.md) carries
 guides. A hook that adds context at session start or on each prompt can check
 the second and print nothing; `neutral` runs none of the user's hooks.
 
+A [mochi](mochis.md#its-brain-and-nothing-else)'s own turns run none of them
+either: Claude gets `settings.disableAllHooks`, Codex `features.hooks=false`.
+Managed hooks and Boite's own SDK callbacks still run on Claude, and pi keeps
+its extensions. The threads a mochi starts keep the user's hooks.
+
 ## What Boite reports
 
 Claude runs with the SDK's `includeHookEvents`, which sends a `hook_response`
@@ -90,7 +95,7 @@ The Claude model probe sets `settings.disableAllHooks`, so discovery does not
 fire `SessionStart`. [Providers](providers.md#the-models-probe) owns the other
 protocol-specific probe restrictions. YOLO keeps hooks: it skips approvals, not
 the user's hooks. They are off only in a [context mode](context-modes.md)
-without hooks, in protected execution (Claude and Codex remove native tools
+without hooks, on a mochi's own turns, in protected execution (Claude and Codex remove native tools
 there, and a hook must not bring them back) and in Boite's internal runs (model
 and quota probes, Codex title generation).
 

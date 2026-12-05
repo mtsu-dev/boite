@@ -294,7 +294,7 @@ export class BrainStore {
     if (!enabled || !path) return '';
     const { entries, texts } = this.current(path);
     const blocks = [`Shared agent brain: ${path}. Instructions below apply to every turn of this session and come again only when they change. Project instructions still apply.`];
-    for (const entry of entries.filter(entry => entry.kind === 'instructions' && (entry.path.endsWith('AGENTS.md') || (entry.path === 'CLAUDE.md' && providerId === 'claude') || (entry.path === 'GEMINI.md' && providerId === 'antigravity')))) {
+    for (const entry of entries.filter(entry => readsInstructions(entry, providerId))) {
       if (entry.error) throw refused(entry.error);
       blocks.push(`Instructions from ${entry.path}:\n${texts.get(entry.path) ?? read(path, join(path, entry.path))}`);
     }
@@ -303,6 +303,16 @@ export class BrainStore {
     const text = blocks.join('\n\n');
     if (Buffer.byteLength(text) > INSTRUCTIONS_LIMIT) throw refused(`Brain instructions and skill catalog exceed ${INSTRUCTIONS_LIMIT} bytes; reduce the entry files or catalog`);
     return `${text}\n\n`;
+  }
+
+  /**
+   * The entry files `instructions` reads for that provider, by full path: what
+   * a mochi, which never reads them, is pointed to once (`agents/own-prompt.ts`).
+   */
+  instructionFiles(providerId?: string): string[] {
+    const { path, enabled } = this.config();
+    if (!enabled || !path) return [];
+    return this.current(path).entries.filter(entry => readsInstructions(entry, providerId) && !entry.error).map(entry => join(path, entry.path));
   }
 
   /** Manual skills remain available with a connected folder, independently of automatic sharing. */
@@ -440,6 +450,11 @@ export class BrainStore {
 }
 
 const NONE: ReadonlySet<string> = new Set();
+
+/** An instruction entry the agent of that provider reads: every AGENTS.md, and its own file. */
+function readsInstructions(entry: BrainEntry, providerId: string | undefined): boolean {
+  return entry.kind === 'instructions' && (entry.path.endsWith('AGENTS.md') || (entry.path === 'CLAUDE.md' && providerId === 'claude') || (entry.path === 'GEMINI.md' && providerId === 'antigravity'));
+}
 
 function listedSkill(listed: ReadonlySet<string>, file: string): boolean {
   if (listed.size === 0) return false;

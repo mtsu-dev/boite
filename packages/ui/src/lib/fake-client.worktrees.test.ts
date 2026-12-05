@@ -49,7 +49,8 @@ test('the seeded repository lists every kind of worktree, main checkout left out
   expect(entries.some((entry) => entry.path === 'C:\\src\\boite')).toBe(false);
   expect(at('fix-the-login')).toMatchObject({ dirty: false, unmerged: false, missing: false, threadId: null });
   expect(at('try-a-bigger-cache')).toMatchObject({ dirty: true, threadId: null });
-  expect(at('spike-the-tray')).toMatchObject({ unmerged: true, threadId: null });
+  expect(at('spike-the-tray')).toMatchObject({ unmerged: true, applied: true, threadId: null });
+  expect(at('rework-the-parser')).toMatchObject({ applied: false });
   expect(at('old-bench')).toMatchObject({ missing: true, dirty: false });
   expect(at('port-the-scheduler')).toMatchObject({ threadId: 't-scheduler', threadTitle: 'Port the scheduler', threadArchived: false });
   expect(at('rework-the-parser')).toMatchObject({ threadId: 't-parser', threadArchived: true, unmerged: true });

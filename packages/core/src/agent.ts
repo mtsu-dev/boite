@@ -292,10 +292,15 @@ export function registerAgentMethods(core: Core): void {
   core.router.register('questions.openPage', async (params, { connection }) => {
     const thread = core.threads.require(params.threadId);
     if (connection.identity.principal !== 'owner' && (thread.archived || !connection.subscriptions.has(thread.id))) throw refused('subscribe to the active conversation before opening its page');
-    const url = core.threads.listQuestions(thread.id).find((question) => question.id === params.questionId)?.open?.url;
-    if (url === undefined) throw refused(`questions.openPage: ${params.questionId} is not a pending question with a page`, { questionId: params.questionId });
-    const surface = checkSurface(thread.cwd, { kind: 'browser', url });
-    if (surface.kind !== 'browser') return { ok: true } as const;
+    const question = core.threads.listQuestions(thread.id).find((pending) => pending.id === params.questionId);
+    // A decision card's Review: a page opens as a tab like `open`, a file or the changes on the conversation's panel.
+    const target = question?.open !== undefined ? { kind: 'browser' as const, url: question.open.url } : question?.decision?.review;
+    if (target === undefined) throw refused(`questions.openPage: ${params.questionId} is not a pending question with a page`, { questionId: params.questionId });
+    const surface = checkSurface(thread.cwd, target);
+    if (surface.kind !== 'browser') {
+      core.bus.emit('panel.requested', { threadId: thread.id, surface, at: Date.now() });
+      return { ok: true } as const;
+    }
     const key = `${thread.id}:${params.questionId}`, opened = pageTabs.get(key);
     if (opened !== undefined && core.browser.status({ threadId: thread.id }).tabs.some((tab) => tab.tabId === opened)) {
       await core.browser.command({ threadId: thread.id, tabId: opened, action: { kind: 'activate' } });

@@ -17,9 +17,9 @@ mochis and teams in your own order, which this device keeps. With the keyboard,
 the arrow keys, Home and End move the one in focus. A phone shows a Mochis tab
 in its bottom bar.
 
-For you, above the mochis, counts what waits on you across every mochi and
-every machine: questions, permissions and changes to approve. Click it for the
-list, with who asks and what; pick one to open its conversation.
+What a mochi asks you (a question, a permission, a change to approve) is
+listed in Activity with your other threads, on every machine; Answer or Allow
+once opens that mochi.
 
 ## Create a mochi
 
@@ -264,9 +264,22 @@ proposal is noted as still waiting for your answer. To stop the tidy alone, ask
 the mochi: it proposes a Tidy memory at night card that you apply. Turning off
 Update memory after each answer stops it too.
 
+A mochi works from its own brain and nothing else. What you wrote for your own
+sessions does not reach it: not your Boite brain, nor your agent's own global
+instructions (Claude Code's CLAUDE.md files, pi's AGENTS.md), hooks, skills or
+output style. Its account, permission mode, the tools you denied, its
+connectors and its servers still apply, and so does Boite's own guide for
+mochis, the same for all of them. What it should know of your ways goes in its
+own `AGENTS.md`. A mochi made before this hears it once, with the files your
+instructions are in: it copies into its own `AGENTS.md` only how to talk to
+you and what must never be done, when that matters for its role, and tells
+you in one line what it kept. On Codex, your global `AGENTS.md` and Codex
+skills still reach it.
+
 The model, effort and permission chips under its message box change its
 settings, as its settings page does, and its next answer uses them. On a
-paired device they only show its settings.
+paired device they only show its settings. The mochi never comments on its
+model or effort, nor proposes changing them, unless you ask.
 
 Under Engine settings, Brain folder moves every mochi's brain to a folder you
 choose, a Git repository of your own for example. Each mochi gets a folder named
@@ -304,6 +317,45 @@ and opens on the note.
 - Deleting a thread and approving a tool permission always stay yours.
 - A mochi can propose a change to its own settings on a card. Nothing changes
   until you apply it.
+
+## What it may do
+
+In its settings, What it may do holds three lists, one rule per line, eight
+lines at most:
+
+- **Alone**: what it does without asking you.
+- **Shows you and waits**: what it puts on a Your call card first.
+- **Never, even with your go**: set apart under the other two. It does not do
+  these, even if you say yes.
+
+A new mochi starts from proposed lists, shown on the creation form so you can
+change them before Create: reading, searching, preparing a fix or a draft and
+committing locally alone; pushing, merging, sending a message or a mail,
+writing to an outside service, touching a server and spending money on a
+card; never force-pushing, deleting a thread or reading a password. A mochi
+made before these lists has none and works as it did; press Start from the
+proposed lists in its settings to give it some. Only you write the lists.
+
+The lists are rules the mochi follows, not a lock: its permission mode still
+decides what its tools may run.
+
+### Your call
+
+When something on Shows you and waits is ready, the mochi shows a Your call
+card: what it is about, Exactly what goes with up to six lines, what is not
+done, then Not yet, Review and Go ahead.
+
+- **Go ahead** is good once, for exactly those lines. Anything more needs a
+  new card.
+- **Not yet** sends nothing. The same card cannot come back for a day; a card
+  about something that changed can.
+- **Review** opens the file, the changes or the page the card names.
+- Only you answer it, in the app or on a paired phone. Another conversation,
+  another mochi, a subagent or a plugin cannot.
+
+After a Go ahead, the mochi may propose once to move that kind of action to
+Alone, on a settings card. Refuse it and the mochi never proposes that line
+again. No card touches the Never list.
 
 ## Connectors
 

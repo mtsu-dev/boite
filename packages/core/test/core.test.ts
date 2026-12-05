@@ -7,7 +7,7 @@ import type { TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 import { newId } from '../src/ids.ts';
 import { lockDataDir } from '../src/data-lock.ts';
-import { parseFlags, prepareDataDir, withUtf8Locale } from '../src/main.ts';
+import { parseFlags, prepareDataDir, sourceBuildVersion, withUtf8Locale } from '../src/main.ts';
 import { resolveHost } from '../src/listen-host.ts';
 import { dataDirName, defaultDataDir, resolveDataDir } from '../src/paths.ts';
 import { processPlatform } from '../src/platform/index.ts';
@@ -364,6 +364,14 @@ test('a core started without a locale gives its agents UTF-8, and keeps any loca
   const windows: Record<string, string | undefined> = {};
   withUtf8Locale(windows, 'win32');
   expect(windows).toEqual({});
+});
+
+test('a core from the sources runs as the build the test harness names, and a bundle keeps its stamped version', () => {
+  expect(sourceBuildVersion({ BOITE_BUILD_VERSION: '2.0.0-test.0' }, false)).toBe('2.0.0-test.0');
+  expect(sourceBuildVersion({ BOITE_BUILD_VERSION: '' }, false)).toBeUndefined();
+  expect(sourceBuildVersion({}, false)).toBeUndefined();
+  // A Release bundle told to be a Dev build stays the Release it was compiled as.
+  expect(sourceBuildVersion({ BOITE_BUILD_VERSION: '2.0.0-test.0' }, true)).toBeUndefined();
 });
 
 describe('the data directory lock', () => {

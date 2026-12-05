@@ -3,7 +3,7 @@
   import { secureId } from '../../lib/secure-id';
   import { onMount, untrack } from 'svelte';
   import { Dices, ImagePlus, Lock, Palette, RotateCcw } from '@lucide/svelte';
-  import { AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, type AgentProfile, type AgentSelection as ExecutionSelection, type RpcParams } from '@boite/contracts';
+  import { AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, type AgentProfile, type AgentRights as Rights, type AgentSelection as ExecutionSelection, type RpcParams } from '@boite/contracts';
   import { agentPictures, pictureDataUrl } from '../../lib/agent-pictures.svelte';
   import { Autosave, TYPING_MS } from '../../lib/autosave.svelte';
   import { fill, strings } from '../../lib/strings';
@@ -25,6 +25,7 @@
   import AgentMachine from './AgentMachine.svelte';
   import AgentConnectors from './AgentConnectors.svelte';
   import AgentWhenItWrites from './AgentWhenItWrites.svelte';
+  import AgentRights from './AgentRights.svelte';
 
   /**
    * Creates an agent with its Create button, or edits one in its settings (`embedded`), where
@@ -78,6 +79,8 @@
   let saving = $state(false);
   /** The projects the owner entrusts to the agent. */
   let projectIds = $state(profile?.projectIds ?? []);
+  /** A new mochi's three lists, from the proposed ones (AgentRights); a saved mochi's save themselves there. */
+  let rights = $state<Rights>();
   const projectKey = (ids: readonly string[] | undefined) => JSON.stringify([...(ids ?? [])].sort());
   /** The agent's projects this form last read: what tells an edit here from a change made elsewhere. */
   let projectsRead = projectKey(profile?.projectIds);
@@ -230,14 +233,14 @@
       const unchanged = (r: AgentProfile, now: AgentProfile) => fields(now) === fields(r) || now.revision > r.revision && fields(now) === fields({ ...r, name: nameRead, status: statusRead });
       const rebase = !!latest && !!base && unchanged(base, latest) && projects(latest);
       const version = base ? { id: base.id, expectedRevision: (rebase ? latest! : base).revision } : {};
-      return { ...version, value: { name, domain, instructions, avatar: avatar(), selection: creating || !rebase ? selection : latest!.selection, status, projectIds } };
+      return { ...version, value: { name, domain, instructions, avatar: avatar(), selection: creating || !rebase ? selection : latest!.selection, status, projectIds, ...(creating && rights ? { rights } : {}) } };
     });
   }
   async function create() {
     if (busy) return;
     saving = true;
     try {
-      if (host !== view.store) return await createOn(host, { name, domain, instructions, avatar: avatar(), selection, status, projectIds });
+      if (host !== view.store) return await createOn(host, { name, domain, instructions, avatar: avatar(), selection, status, projectIds, ...(rights ? { rights } : {}) });
       const result = await save(params => view.call('agents.profile.save', params()));
       if (result) ondone(result);
     } finally { saving = false; }
@@ -348,6 +351,7 @@
       {/each}
       {#if projectMachines.some(m => m.projects.length)}<p class="hint agent-projects-hint">{labels.projectsHint}</p>{/if}
     </fieldset>
+    {#if !builtin}<AgentRights {view} agent={creating ? null : stored() ?? profile ?? null} bind:draft={rights} />{/if}
     {#if embedded}
       <div class="agent-field"><span>{labels.status}</span>
         <Menu placement="bottom" label={labels.status} items={(builtin ? ['active', 'paused'] as const : ['active', 'paused', 'archived'] as const).map(id => ({ id, label: labels[id], checked: status === id, radio: true }))} onpick={id => void pickStatus(id as AgentProfile['status'])} testid="agent-status"><span class="ui-label">{labels[status]}</span></Menu>

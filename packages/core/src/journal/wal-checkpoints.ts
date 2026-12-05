@@ -35,6 +35,8 @@ type CheckpointReply = { busy: number; log: number; checkpointed: number } | { e
 
 export const WAL_LIMIT_BYTES = 4 * 1024 * 1024;
 const TICK_MS = 1_000;
+/** Poll interval while the journal is clean and no checkpoint is in flight. */
+const IDLE_TICK_MS = 10_000;
 const IDLE_MS = 30_000;
 const WORKER_IDLE_MS = 15_000;
 /** Passive passes the Worker runs per request, at most. */
@@ -93,10 +95,13 @@ function startWorker(): CheckpointWorker {
 
 export class WalCheckpoints {
   readonly #limitBytes: number;
+  readonly #tickMs: number;
+  readonly #adaptive: boolean;
   readonly #idleMs: number;
   readonly #workerIdleMs: number;
   readonly #makeWorker: () => CheckpointWorker;
-  readonly #timer: ReturnType<typeof setInterval>;
+  #timer: ReturnType<typeof setTimeout> | null = null;
+  #timerDelay: number | null = null;
   /** 1 while the Worker runs a request: its connection is open. */
   readonly #state = new Int32Array(new SharedArrayBuffer(4));
   #worker: CheckpointWorker | null = null;
@@ -128,13 +133,33 @@ export class WalCheckpoints {
     this.#file = file;
     this.#onError = onError;
     this.#limitBytes = options.limitBytes ?? WAL_LIMIT_BYTES;
+    this.#tickMs = options.tickMs ?? TICK_MS;
+    this.#adaptive = options.tickMs === undefined;
     this.#idleMs = options.idleMs ?? IDLE_MS;
     this.#workerIdleMs = options.workerIdleMs ?? WORKER_IDLE_MS;
     this.#onIdle = onIdle;
     this.#makeWorker = options.worker ?? startWorker;
     db.exec('PRAGMA wal_autocheckpoint = 0');
     this.#changes = this.#totalChanges();
-    this.#timer = setInterval(() => this.tick(), options.tickMs ?? TICK_MS);
+    this.#schedule();
+  }
+
+  /** Wakes an idle poll immediately after a journal write so WAL checks keep their 1 s cadence under load. */
+  noteActivity(): void {
+    if (this.#stopped || !this.#adaptive) return;
+    if (this.#timerDelay !== null && this.#timerDelay > this.#tickMs) this.#schedule(this.#tickMs);
+  }
+
+  #schedule(overrideMs?: number): void {
+    if (this.#stopped) return;
+    const delay = overrideMs ?? (!this.#adaptive || this.running || this.#writtenSincePassive || this.#writtenSinceTruncate ? this.#tickMs : IDLE_TICK_MS);
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timerDelay = delay;
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      this.#timerDelay = null;
+      this.tick();
+    }, delay);
     this.#timer.unref?.();
   }
 
@@ -174,6 +199,8 @@ export class WalCheckpoints {
       }
     } catch (error) {
       this.#onError(`journal checkpoint: ${messageOfError(error)}`);
+    } finally {
+      this.#schedule();
     }
   }
 
@@ -184,7 +211,9 @@ export class WalCheckpoints {
   close(): void {
     if (this.#stopped) return;
     this.#stopped = true;
-    clearInterval(this.#timer);
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    this.#timerDelay = null;
     this.#cancelIdle();
     this.#mode = null;
     if (this.#worker !== null) {

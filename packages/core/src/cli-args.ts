@@ -23,6 +23,10 @@ export interface Parsed {
   title?: string;
   /** `boite ask --open <url>`: the page the card opens. */
   open?: string;
+  /** `boite ask --decide`: a mochi's decision card, with `--not-done` and `--review`. */
+  decide: boolean;
+  notDone?: string;
+  review?: string;
   name?: string;
   model?: string;
   effort?: string;
@@ -69,10 +73,10 @@ export interface Parsed {
 /** The flags that start a thread or a subagent without part of the user's setup. */
 const CONTEXT_FLAGS = { '--context': 'preset', '--keep': 'keep', '--drop': 'drop', '--tools': 'tools', '--rules': 'rules', '--rules-file': 'rulesFile' } as const;
 
-const BOOLEAN_OPTIONS = ['json', 'multiple', 'worktree', 'wait', 'archived', 'skip', 'refresh'] as const;
+const BOOLEAN_OPTIONS = ['json', 'multiple', 'worktree', 'wait', 'archived', 'skip', 'refresh', 'decide'] as const;
 const NUMBER_OPTIONS = ['timeout', 'last', 'before', 'offset'] as const;
 const TEXT_OPTIONS = {
-  '--request-id': 'requestId', '--title': 'title', '--open': 'open', '--name': 'name',
+  '--request-id': 'requestId', '--title': 'title', '--open': 'open', '--name': 'name', '--not-done': 'notDone', '--review': 'review',
   '--project': 'project', '--why': 'why', '--domain': 'domain',
   '--instructions-file': 'instructionsFile', '--picture': 'picture', '--core': 'core',
   '--machine': 'machine', '--entry': 'entry', '--thread': 'thread', '--data-dir': 'dataDir',
@@ -148,7 +152,7 @@ function browserText(words: string[]): boolean {
 }
 
 export function parse(argv: string[]): Parsed {
-  const parsed: Parsed = { positional: [], json: false, multiple: false, worktree: false, wait: false, archived: false, skip: false, refresh: false, thread: undefined, dataDir: undefined, channel: 'stable' };
+  const parsed: Parsed = { positional: [], json: false, multiple: false, worktree: false, wait: false, archived: false, skip: false, refresh: false, decide: false, thread: undefined, dataDir: undefined, channel: 'stable' };
   let helpFlag = false;
   let literalFrom = Infinity;
   const usage = (message: string) => {
@@ -215,6 +219,7 @@ export function parse(argv: string[]): Parsed {
     else if (arg === '--output' && parsed.positional[0] === 'device' && parsed.positional[1] === 'screenshot') parsed.positional.push(arg, next());
     else if (arg === '--platform' && parsed.positional[0] === 'device' && parsed.positional[1] === 'open') parsed.positional.push(arg, next());
     else if (arg === '--shutdown' && parsed.positional[0] === 'device' && parsed.positional[1] === 'close') parsed.positional.push(arg);
+    else if (arg === '--yes' && parsed.positional[0] === 'server' && parsed.positional[1] === 'channel') parsed.positional.push(arg);
     else if (arg === '--details' && ((parsed.positional[0] === 'workflow' && parsed.positional[1] === 'show')
       || (parsed.positional[0] === 'delegate' && ['list', 'status'].includes(parsed.positional[1] ?? '')))) parsed.positional.push(arg);
     else if (Object.hasOwn(CONTEXT_FLAGS, arg)) parsed.context = { ...parsed.context, [CONTEXT_FLAGS[arg as keyof typeof CONTEXT_FLAGS]]: next() };

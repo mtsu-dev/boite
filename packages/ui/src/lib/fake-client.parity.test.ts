@@ -203,10 +203,11 @@ test('removing a project drains questions left on archived threads, as projects.
   const { seed } = await import('./fake-client/seed');
   const { projectMethods } = await import('./fake-client/projects');
   const { requestMethods } = await import('./fake-client/requests');
+  const { checkSurface } = await import('./fake-client/workdir');
   const ctx = new FakeContext({});
   seed(ctx);
   const thread = ctx.thread('t-trace');
-  const requests = requestMethods(ctx);
+  const requests = requestMethods(ctx, checkSurface);
   const result = await requests['questions.ask']({ threadId: thread.id, text: 'Keep working?', options: ['Yes', 'No'] });
   thread.archived = true;
   await projectMethods(ctx)['projects.remove']({ projectId: thread.projectId! });

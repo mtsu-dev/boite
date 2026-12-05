@@ -40,7 +40,8 @@ interface ReadSlots {
 const readSlots = new WeakMap<Core, ReadSlots>();
 
 /** Takes one of the core's read slots; the function it resolves to gives it back, once. */
-async function readSlot(core: Core): Promise<() => void> {
+async function readSlot(core: Core, signal?: AbortSignal): Promise<() => void> {
+  signal?.throwIfAborted();
   let pool = readSlots.get(core);
   if (pool === undefined) {
     pool = { running: 0, waiting: [] };
@@ -49,7 +50,19 @@ async function readSlot(core: Core): Promise<() => void> {
   const slots = pool;
   if (slots.running < GIT_READ_SLOTS) slots.running += 1;
   // A freed slot passes straight to the next waiter, so `running` never drops under the queue.
-  else await new Promise<void>((resolve) => slots.waiting.push(resolve));
+  else await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      const index = slots.waiting.indexOf(wake);
+      if (index >= 0) slots.waiting.splice(index, 1);
+      reject(signal!.reason);
+    };
+    const wake = () => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    };
+    slots.waiting.push(wake);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
   let released = false;
   return () => {
     if (released) return;
@@ -61,10 +74,12 @@ async function readSlot(core: Core): Promise<() => void> {
 }
 
 /** Runs `work` in a read slot when its deadline is a short one; a longer or absent deadline does not queue. */
-async function inReadSlot<T>(core: Core, timeoutMs: number, work: () => Promise<T>): Promise<T> {
+async function inReadSlot<T>(core: Core, timeoutMs: number, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
   if (timeoutMs > GIT_READ_TIMEOUT_MS) return work();
-  const release = await readSlot(core);
+  const release = await readSlot(core, signal);
   try {
+    signal?.throwIfAborted();
     return await work();
   } finally {
     release();
@@ -88,10 +103,10 @@ function startFailure(threadId: ThreadId, cwd: string, args: string[], needs: st
   throw refused(`git did not start (${messageOf(error)}): ${needs} needs git on PATH`, { args });
 }
 
-/** A git that only reads, with `READ_ENV` and `READ_CONFIG`. */
-function spawnRead(core: Core, threadId: ThreadId, cwd: string, args: string[], needs: string) {
+/** A git that only reads, with `READ_ENV` and `READ_CONFIG`, and `env` over them. */
+function spawnRead(core: Core, threadId: ThreadId, cwd: string, args: string[], needs: string, env?: Readonly<Record<string, string>>) {
   try {
-    return core.procs.spawn(threadId, 'git', [...READ_CONFIG, ...args], { cwd, env: { ...READ_ENV } });
+    return core.procs.spawn(threadId, 'git', [...READ_CONFIG, ...args], { cwd, env: { ...READ_ENV, ...env } });
   } catch (error) {
     return startFailure(threadId, cwd, args, needs, error);
   }
@@ -128,20 +143,34 @@ async function bounded<T>(spawned: { stop(): Promise<void> }, cwd: string, args:
 /**
  * One git read, its output whole. `needs` names what asked, for the message
  * when git does not start. A deadline over `GIT_READ_TIMEOUT_MS` skips the
- * shared read slots.
+ * shared read slots. `env` adds to git's environment.
  */
-export async function git(core: Core, threadId: ThreadId, cwd: string, args: string[], timeoutMs = GIT_READ_TIMEOUT_MS, needs = 'reading the changes'): Promise<GitRun> {
+export async function git(core: Core, threadId: ThreadId, cwd: string, args: string[], timeoutMs = GIT_READ_TIMEOUT_MS, needs = 'reading the changes', signal?: AbortSignal, env?: Readonly<Record<string, string>>): Promise<GitRun> {
   return inReadSlot(core, timeoutMs, async () => {
-    const spawned = spawnRead(core, threadId, cwd, args, needs);
+    signal?.throwIfAborted();
+    const spawned = spawnRead(core, threadId, cwd, args, needs, env);
     const at = performance.now();
-    const [stdout, stderr, code] = await bounded(spawned, cwd, args, Promise.all([
-      new Response(spawned.proc.stdout).text(),
-      new Response(spawned.proc.stderr).text(),
-      spawned.exited,
-    ]), timeoutMs, () => logGitTimeout(core, threadId, args, timeoutMs, at));
+    const onAbort = () => {
+      try { void spawned.stop().catch(() => undefined); } catch { /* ignore */ }
+    };
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+    let stdout: string;
+    let stderr: string;
+    let code: number;
+    try {
+      [stdout, stderr, code] = await bounded(spawned, cwd, args, Promise.all([
+        new Response(spawned.proc.stdout).text(),
+        new Response(spawned.proc.stderr).text(),
+        spawned.exited,
+      ]), timeoutMs, () => logGitTimeout(core, threadId, args, timeoutMs, at));
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+    signal?.throwIfAborted();
     try { logGit(core, threadId, args, code, performance.now() - at, stderr); } catch { /* A diagnostic storage failure must not break reads. */ }
     return { code, stdout, stderr };
-  });
+  }, signal);
 }
 
 /** A git read stopped at its deadline, under the same thread rule as `logGit`. */

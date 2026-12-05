@@ -334,6 +334,8 @@ const TURN_MARKERS: TurnMarker[] = [
   } },
   // The fake's own: the four notices an agent sends beside a turn that goes on.
   { matches: prompt => prompt.includes('[notices]'), run: (ctx, thread, _turn, message) => integrityNotices(ctx, thread, message) },
+  // The thread's model refused and another answered (Claude's refusal fallback), as the driver maps it.
+  { matches: prompt => prompt.includes('[fallback]'), run: (ctx, thread, turn, message) => refusalFallback(ctx, thread, turn, message) },
   { matches: prompt => prompt.includes('[background]'), run: (ctx, thread, _turn, message) => backgroundShell(ctx, thread, message) },
   { matches: prompt => prompt.includes('[monitor]'), run: (ctx, thread, _turn, message) => backgroundShell(ctx, thread, message, 'monitor') },
   { matches: prompt => prompt.includes('[tool-stream]'), run: (ctx, thread, _turn, message) => streamToolInput(ctx, thread, message) },
@@ -378,6 +380,14 @@ function integrityNotices(ctx: FakeContext, thread: Thread, message: Message): v
     message.parts.push(part);
     ctx.emitToThread(thread.id, 'message.part', { threadId: thread.id, messageId: message.id, partIndex, part: structuredClone(part) });
   }
+}
+
+function refusalFallback(ctx: FakeContext, thread: Thread, turn: Turn, message: Message): void {
+  const from = turn.execution?.model ?? thread.model ?? 'claude-fable-5-2';
+  const part: MessagePart = { type: 'notice', notice: { kind: 'model_fallback', from, to: 'claude-opus-4-8' }, detail: `model_refusal_fallback: ${from} to claude-opus-4-8; category cyber` };
+  const partIndex = message.parts.length;
+  message.parts.push(part);
+  ctx.emitToThread(thread.id, 'message.part', { threadId: thread.id, messageId: message.id, partIndex, part: structuredClone(part) });
 }
 
 function finishThinking(ctx: FakeContext, thread: Thread, message: Message): void {

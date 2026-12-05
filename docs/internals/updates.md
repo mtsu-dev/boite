@@ -207,6 +207,9 @@ the field is trusted only for v0.1.0, which writes schema 50; nightlies before
 the field wrote 49 or 50, so one of them is never offered to data of schema 50.
 The channel stays chosen, so the first release that reads the data is offered
 by the next check.
+Since the server channel, each `latest.json` also carries `server_channel: true`:
+its server core keeps a stored channel, so a server moved off Nightly may install
+it by itself ([update channel](server.md#update-channel)).
 
 Keep a backup before trying nightlies: the check covers the journal, not every
 file a nightly may write. Boite refuses a journal schema it

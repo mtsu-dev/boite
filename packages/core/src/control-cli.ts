@@ -104,7 +104,9 @@ function listLine(row: ProjectThreadRow): string {
 function questionLines(question: QuestionRequest): string[] {
   const options = question.options.map(option => `  option ${option.id}: ${option.label}`);
   const kind = question.options.length === 0 ? 'free text' : question.multiple ? 'several options' : 'one option';
-  return [`question ${question.id} (${question.threadId}, ${kind}${question.allowText && question.options.length ? ', or text' : ''}): ${question.text}`, ...options];
+  // A decision card: what goes and what does not, for the owner only to answer.
+  const decision = question.decision === undefined ? [] : [...question.decision.lines.map(line => `  goes: ${line}`), `  not done: ${question.decision.notDone}`, '  only the owner answers it'];
+  return [`question ${question.id} (${question.threadId}, ${kind}${question.allowText && question.options.length ? ', or text' : ''}): ${question.text}`, ...decision, ...options];
 }
 
 /** The turn the agent scheduled for itself with ScheduleWakeup, when one is pending. */
