@@ -510,9 +510,10 @@ export class StartupListState {
     // Providers or accounts still the copy's are written back only into the copy's own scope.
     if (preview?.agents && preview.scope !== scope && this.holdsCopyAgents()) return undefined;
     const ours = key !== null && (!models.keeps(key) || (preview?.scope === scope && preview.agents?.models === key));
-    const answered = ours ? store.probedModels[key] : undefined;
-    // A scale the copy lent that list (`Models.lends`) is written back only into the copy's own scope, so the next
-    // launch draws it again even when the model's own read never answers.
+    const answered = ours ? models.answeredOf(key) : undefined;
+    // A scale the machine or the plain cache named and the last answer did not stays with the list (`Models.answeredOf`);
+    // one the copy lent it (`Models.lends`) is written back only into the copy's own scope, so the next launch draws it
+    // again even when the model's own read never answers.
     const list = answered && preview?.scope === scope && preview.agents?.models === key ? models.modelsOf(open!.providerId, open!.accountId) : answered;
     return {
       providers: $state.snapshot(store.providers), accounts: $state.snapshot(store.accounts),

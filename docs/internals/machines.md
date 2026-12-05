@@ -538,7 +538,9 @@ back only into the copy's own scope. It goes as soon as the machine's
 account list no longer names that account, even if its providers never list.
 While the providers or accounts on screen are the copy's, nothing is written
 from them outside the copy: the plain models cache waits for the machine's
-lists, and the copy's agents go back only into the copy's own scope. That
+lists, and the copy's agents go back only into the copy's own scope. The
+machine's providers are in whether they come as the answer to its list or as
+its `providers.updated` event first, which outdates that answer. That
 cache is read back once the machine has sent both its providers and its
 accounts, and only if both match the ones it was written under, never against
 rows still the copy's. The composer asks the machine for
@@ -551,11 +553,13 @@ forgotten every session but the current one), the chip keeps that scale until
 the model's own read answers, whether it came from the copy, the plain models
 cache or an earlier answer: the same general list delivered again (the core
 sends it as an event and as an answer) keeps it. That scale is drawn over the
-machine's list (`Models.lends`), never put in it, so neither the models cache
-nor the remembered names hold it, and a copy that showed the list stays
-tracked for a purge, which takes it off, until then. The copy itself is written back with that scale, in
-its own scope only, so a model read that fails or never comes before the app
-closes leaves the next launch the same chip. A send on a lent level still waits
+machine's list (`Models.lends`), never put in it, so the remembered names never
+hold it. A scale the copy showed is written back with the list only into the
+copy's own scope, never into the plain models cache, and a copy that showed the
+list stays tracked for a purge, which takes it off, until then. A scale an
+earlier answer of the machine or the plain cache named is written with the list
+into both the copy and the plain cache. Either way, a model read that fails or
+never comes before the app closes leaves the next launch the same chip. A send on a lent level still waits
 for the model's own read before it trusts the level. Only the model in use is
 read on its own, so a lent scale on another model of that list
 stays until the user picks it, and after a forced reread of the list the model

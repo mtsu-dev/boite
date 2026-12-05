@@ -1,5 +1,5 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
-import { RpcErrorCode, type Account, type Thread, type ThreadSummary } from '@boite/contracts';
+import { RpcErrorCode, type Account, type ModelInfo, type Thread, type ThreadSummary } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
 import { Workspace } from '../workspace.svelte';
@@ -1571,6 +1571,81 @@ test.each([
   await store.probeModels(row.providerId, row.accountId);
   expect(store.probedModels[key]?.[0]?.name).toBe(model.name);
   expect(shown()).toBeUndefined();
+});
+
+test('a scale the machine named, still drawn over its forced reread, is written into both caches and drawn by the next launch', async () => {
+  const { store, backend, threads, snapshots, scope, write } = await returning();
+  const row = threads.find(thread => thread.id === 't-descriptors')!;
+  const key = `${row.providerId}::${row.accountId}`;
+  await write({ open: row.id });
+  const model = { id: row.model ?? 'live-model', name: 'Live model' };
+  const effort = { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' };
+  const call = backend.call.bind(backend);
+  const hold = { targeted: false };
+  onTestFinished(() => { hold.targeted = false; });
+  // An ACP agent (OpenCode): only the model's own read names its scale.
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'providers.probe') {
+      if (!(params as { model?: string }).model) return { models: [model], probedAt: Date.now() };
+      while (hold.targeted) await new Promise(resolve => setTimeout(resolve, 5));
+      return { models: [{ ...model, effort }], probedAt: Date.now() };
+    }
+    const answer = await call(method as never, params);
+    return method === 'providers.list'
+      ? { ...(answer as { loaded: { id: string }[] }), loaded: (answer as { loaded: { id: string }[] }).loaded.map(provider => provider.id === row.providerId ? { ...provider, protocol: 'acp' } : provider) }
+      : answer;
+  }) as never);
+  stubSocket(backend, () => false);
+  await store.boot();
+  const shown = (on: Store) => on.modelsOf(row.providerId, row.accountId).find(listed => listed.id === model.id)?.effort;
+  await store.probeModels(row.providerId, row.accountId);
+  await store.probeModelEffort(row.providerId, row.accountId, model.id);
+  expect(shown(store)).toEqual(effort);
+  // A forced reread: the restarted agent's general list names no scale, the chip keeps the one it showed.
+  await store.probeModels(row.providerId, row.accountId, true);
+  expect(store.probedModels[key]?.[0]?.effort).toBeUndefined();
+  expect(shown(store)).toEqual(effort);
+  const writes = vi.spyOn(snapshots, 'writeList');
+  window.dispatchEvent(new Event('pagehide'));
+  await vi.waitFor(() => expect(writes).toHaveBeenCalled(), { timeout: 3000 });
+  await writes.mock.results.at(-1)!.value;
+  const cached = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
+    .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, ModelInfo[]> }).models?.[key]?.[0]?.effort);
+  expect(cached).toEqual([effort]);
+  const kept = (await snapshots.readList(scope, backend.core!.coreId!))?.list.agents?.models;
+  expect(kept?.key).toBe(key);
+  expect(kept?.list.find(listed => listed.id === model.id)?.effort).toEqual(effort);
+  // The next launch, the model's own read held: the chip draws the scale before and after the general list.
+  hold.targeted = true;
+  const next = new Store();
+  stores.push(next);
+  stubSocket(backend, () => false);
+  await next.boot();
+  await next.probeModels(row.providerId, row.accountId);
+  expect(next.probedModels[key]?.[0]?.effort).toBeUndefined();
+  expect(shown(next)).toEqual(effort);
+});
+
+test('agents the machine sends as an event before its answer let the models cache write go out', async () => {
+  const { store, backend, row, key } = await keptAgents();
+  let hello = false, release = false;
+  const pushed: { event?: (method: string, params: unknown) => void } = {};
+  const answered = stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'providers.list' && !release), [], pushed);
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).toBe('Kept agent'));
+  hello = true;
+  await vi.waitFor(() => expect(answered).toContain('accounts.list'));
+  // A list answered while the agents are still the copy's waits for the machine's.
+  await store.probeModels(row.providerId, row.accountId, true);
+  expect(store.providerOf(row.providerId)?.name).toBe('Kept agent');
+  expect(store.probedModels[key]?.length).toBeGreaterThan(0);
+  pushed.event!('providers.updated', await backend.call('providers.list', {}));
+  release = true;
+  await boot;
+  window.dispatchEvent(new Event('pagehide'));
+  const cached = Object.keys(localStorage).filter(name => name.startsWith('boite.models.v1'))
+    .map(name => (JSON.parse(localStorage.getItem(name) ?? '{}') as { models?: Record<string, ModelInfo[]> }).models?.[key]);
+  expect(cached).toEqual([store.probedModels[key]]);
 });
 
 test('a send on a lent scale still asks the model\'s own read before it trusts the level', async () => {

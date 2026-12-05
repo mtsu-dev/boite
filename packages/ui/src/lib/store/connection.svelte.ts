@@ -828,9 +828,9 @@ export class Connection {
       threadList,
       slice(client.call('providers.list', {}), value => {
         if (revisions.providers !== this.ctx.metadataRevision.providers) { restoreModels(); return; }
-        s.providers = value.loaded; s.rejectedProviders = value.rejected; s.installStates = installStatesOf(value.loaded);
+        s.installStates = installStatesOf(value.loaded);
+        this.ctx.accounts.takeProviders(value.loaded, value.rejected);
         restoreModels();
-        this.startup.agentsLoaded('providers');
       }),
       slice(client.call('accounts.list', {}), rows => {
         s.accounts = retainRows(s.accounts, accountRead.apply(rows, s.accounts));

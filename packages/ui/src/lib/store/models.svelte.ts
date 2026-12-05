@@ -76,6 +76,8 @@ export function sameJson(live: unknown, stored: unknown): boolean {
  */
 
 /** A model read in flight, with the drops it was asked under (`epochOf`). */
+/** A scale drawn over a list that names none (`Models.#lent`), and whether the copy showed it. */
+interface LentScale { effort: NonNullable<ModelInfo['effort']>; kept: boolean }
 interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown }
 export class Models {
   prefs = $state<ComposerPrefs>(defaultPrefs());
@@ -121,12 +123,14 @@ export class Models {
    * Scales the list shown before (the copy's, the plain cache's or an earlier answer) named and the machine's general
    * list did not, by probe key and model: an ACP agent (OpenCode) names a model's scale only once a session is on it,
    * and a restarted core has forgotten every session but the current one. They are drawn over the machine's list
-   * (`modelsOf`), never put in it, so no cache or remembered name holds them. A general list answered again (the
-   * core sends it as an event and as an answer) keeps them; the model's own read, an answer naming its scale or
-   * dropping it, a drop of the account's or agent's lists, or a purge of the copy (`dropKept`) ends them.
+   * (`modelsOf`), never put in it. One the copy showed (`kept`) is written back only into the copy's own scope; one an
+   * answer of the machine or the plain cache named goes into both caches with the list (`answeredOf`), so the next
+   * launch draws it again. A general list answered again (the core sends it as an event and as an answer) keeps them;
+   * the model's own read, an answer naming its scale or dropping it, a drop of the account's or agent's lists, or a
+   * purge of the copy (`dropKept`) ends them.
    */
-  #lent = $state<Record<string, Record<string, NonNullable<ModelInfo['effort']>>>>({});
-  #lentViews = new Map<string, { list: ModelInfo[]; lent: Record<string, NonNullable<ModelInfo['effort']>>; view: ModelInfo[] }>();
+  #lent = $state<Record<string, Record<string, LentScale>>>({});
+  #lentViews = new Map<string, { list: ModelInfo[]; lent: Record<string, LentScale>; view: ModelInfo[] }>();
 
   /**
    * The list shown gives way to the machine's answer: what it showed a scale for and the answer did not is lent. A
@@ -136,11 +140,14 @@ export class Models {
     const providerId = key.slice(0, key.indexOf('::'));
     const held = this.#lent[key];
     // Keyed by model id, which the agent names: no prototype, so `constructor` reads as no scale.
-    const lent: Record<string, NonNullable<ModelInfo['effort']>> = Object.create(null);
+    const lent: Record<string, LentScale> = Object.create(null);
     if (this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol === 'acp') {
+      // The list shown is the copy's until the machine's first answer replaces it.
+      const kept = this.keeps(key);
       for (const row of models) {
         if (row.effort !== undefined || row.id === read) continue;
-        const shown = held?.[row.id] ?? before.find(model => model.id === row.id)?.effort;
+        const effort = before.find(model => model.id === row.id)?.effort;
+        const shown = held?.[row.id] ?? (effort && { effort, kept });
         if (shown) lent[row.id] = shown;
       }
     }
@@ -162,15 +169,34 @@ export class Models {
     return this.#lent[key] !== undefined;
   }
 
-  /** The machine's list under `key` as drawn: with the copy's scales it lends (`#lent`). */
+  /** The machine's list under `key` as drawn: with the scales it is lent (`#lent`). */
   #drawn(key: string, list: ModelInfo[]): ModelInfo[] {
     const lent = this.#lent[key];
     if (!lent) return list;
     const held = this.#lentViews.get(key);
     if (held?.list === list && held.lent === lent) return held.view;
-    const view = list.map(row => row.effort === undefined && lent[row.id] ? { ...row, effort: lent[row.id] } : row);
+    const view = list.map(row => {
+      const scale = row.effort === undefined ? lent[row.id] : undefined;
+      return scale ? { ...row, effort: scale.effort } : row;
+    });
     this.#lentViews.set(key, { list, lent, view });
     return view;
+  }
+
+  /** The machine's list under `key` as the caches keep it: with the scales lent by anything but the copy. */
+  #written(key: string, list: ModelInfo[]): ModelInfo[] {
+    const lent = this.#lent[key];
+    if (!lent) return list;
+    return list.map(row => {
+      const scale = row.effort === undefined ? lent[row.id] : undefined;
+      return scale && !scale.kept ? { ...row, effort: scale.effort } : row;
+    });
+  }
+
+  /** The list the machine answered under `key`, as the caches keep it (`#written`). */
+  answeredOf(key: string): ModelInfo[] | undefined {
+    const list = this.probedModels[key];
+    return list && this.#written(key, list);
   }
 
   /** Whether the list under `key` is still the copy's: no answer of the machine replaced it. */
@@ -349,7 +375,8 @@ export class Models {
     const lists = this.#saveLists;
     this.#saveLists = null;
     if (lists === null) return;
-    try { localStorage.setItem(this.#saveKey, `{${lists.json},"models":${JSON.stringify(this.#answered())}}`); }
+    const models = Object.fromEntries(Object.entries(this.#answered()).map(([key, list]) => [key, this.#written(key, list)]));
+    try { localStorage.setItem(this.#saveKey, `{${lists.json},"models":${JSON.stringify(models)}}`); }
     catch { /* Storage unavailable: keep the in-memory cache. */ }
   }
 

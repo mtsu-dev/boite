@@ -412,10 +412,10 @@ export function listen(ctx: StoreContext, client: Client): void {
   });
   on('providers.updated', ({ loaded, rejected }) => {
     ctx.metadataRevision.providers++;
-    s.providers = loaded;
-    s.rejectedProviders = rejected;
     // A summary that just landed is newer than any progress this client kept.
     s.installStates = installStatesOf(loaded);
+    // As `providers.list` would have: its answer, outdated by this event, is then dropped (`Connection.#load`).
+    ctx.accounts.takeProviders(loaded, rejected);
     // A core that names no drop dropped every list on any change.
     if (s.core?.features?.catalogDrops !== true) {
       models.dropProviderProbes([...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])]);
