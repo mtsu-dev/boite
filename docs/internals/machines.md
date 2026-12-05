@@ -543,9 +543,11 @@ machine's providers are in whether they come as the answer to its list or as
 its `providers.updated` event first, which outdates that answer. That
 cache is read back once the machine has sent both its providers and its
 accounts, and only if both match the ones it was written under, never against
-rows still the copy's. It is read before a write held for the machine's agents
-goes out, and the lists of accounts not read yet in this session are written
-back over that write. The composer asks the machine for
+rows still the copy's. Its lists go under this session's own before any write
+held for the machine's agents goes out, so the disk never holds this session's
+lists alone, and the list of an account the machine has not answered yet (the
+one the copy still shows) stays in it. A catalog the machine dropped on this
+connection does not come back from it. The composer asks the machine for
 model lists only once it answers, not from the copy's agents before hello, and
 its first look at the copy's model list does not force a fresh read: the
 machine answers with the catalog its agent holds. When an ACP agent's general

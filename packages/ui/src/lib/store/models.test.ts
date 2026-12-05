@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { MODEL_CACHE_WRITE_MS, Models, sameJson } from './models.svelte';
 import type { StoreContext } from './context';
 import type { ModelInfo } from '@boite/contracts';
@@ -204,6 +204,65 @@ test('a purge of the copy takes off the scales the copy lent, not one an answer 
   expect(cache.modelsOf('opencode', 'acc-o').map(row => [row.id, row.effort])).toEqual([['a', scale], ['b', scale]]);
   cache.dropKept(key);
   expect(cache.modelsOf('opencode', 'acc-o').map(row => [row.id, row.effort])).toEqual([['a', undefined], ['b', scale]]);
+});
+
+describe('a restore of the plain models cache', () => {
+  const opencode = { id: 'opencode', name: 'OpenCode', protocol: 'acp', models: [] };
+  const scale = { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' };
+  const key = 'opencode::acc-o', other = 'opencode::acc-p';
+  const acp = () => {
+    const cache: Models = models({ providers: [opencode], modelsOf: (provider: string, id: string) => cache.modelsOf(provider, id) });
+    return cache;
+  };
+  const stored = () => (JSON.parse(localStorage.getItem(Object.keys(localStorage).find(name => name.startsWith('boite.models.v1'))!)!) as { models: Record<string, { id: string; effort?: unknown }[]> }).models;
+  const cacheOf = (lists: Record<string, ModelInfo[]>) => {
+    const writer = acp();
+    writer.probedModels = lists;
+    writer.saveModels();
+    writer.flushModels();
+  };
+
+  test('lands on disk with the write held for this session, the lists of accounts not read yet included', () => {
+    cacheOf({ [other]: [{ id: 'p', name: 'P' }] });
+    const reader = acp();
+    reader.probedModels = { [key]: [{ id: 'm', name: 'M' }] };
+    reader.saveModels();
+    reader.restoreModels();
+    // No second write a second later: the disk holds both lists at once.
+    expect(Object.keys(stored()).sort()).toEqual([other, key].sort());
+  });
+
+  test('keeps on disk the list of the account the copy still shows', () => {
+    cacheOf({ [key]: [{ id: 'm', name: 'M' }], [other]: [{ id: 'p', name: 'P' }] });
+    const reader = acp();
+    reader.showKept(key, [{ id: 'm', name: 'M' }]);
+    reader.probedModels = { ...reader.probedModels, [other]: [{ id: 'p', name: 'P2' }] };
+    reader.saveModels();
+    reader.restoreModels();
+    expect(stored()[key]).toEqual([{ id: 'm', name: 'M' }]);
+    expect(stored()[other]).toEqual([{ id: 'p', name: 'P2' }]);
+  });
+
+  test('makes a scale the copy lent before it the machine\'s when the cache names it: written, and kept by a purge', () => {
+    cacheOf({ [key]: [{ id: 'm', name: 'M', effort: scale }] });
+    const reader = acp();
+    reader.showKept(key, [{ id: 'm', name: 'M', effort: scale }]);
+    // The machine's general list answers before the restore and names no scale.
+    reader.takeProbed(key, [{ id: 'm', name: 'M' }]);
+    reader.saveModels();
+    reader.restoreModels();
+    expect(stored()[key]).toEqual([{ id: 'm', name: 'M', effort: scale }]);
+    reader.dropKept(key);
+    expect(reader.modelsOf('opencode', 'acc-o')[0]?.effort).toEqual(scale);
+  });
+
+  test('brings back no catalog the machine dropped before it', () => {
+    cacheOf({ [key]: [{ id: 'm', name: 'M' }] });
+    const reader = acp();
+    reader.dropProviderProbes(['opencode']);
+    reader.restoreModels();
+    expect(reader.probedModels[key]).toBeUndefined();
+  });
 });
 
 test('model discovery waits for the machine to answer: drawn from the saved copy before hello, it asks nothing', async () => {

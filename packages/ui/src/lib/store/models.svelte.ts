@@ -50,6 +50,12 @@ export const MODEL_CACHE_WRITE_MS = 1_000;
  * builds no string, where comparing two `JSON.stringify` results serialized
  * every provider and account on each accounts list.
  */
+/** A list under `key` belongs to a dropped provider (`p:<id>`) or account (`a:<id>`) scope. */
+function droppedBy(scope: string, key: string): boolean {
+  const id = scope.slice(2);
+  return scope.startsWith('p:') ? key.startsWith(`${id}::`) : key.endsWith(`::${id}`);
+}
+
 export function sameJson(live: unknown, stored: unknown): boolean {
   if (live === stored) return true;
   if (live === undefined) return stored === null;
@@ -238,6 +244,7 @@ export class Models {
     this.#lent = {};
     this.#lentViews.clear();
     this.#restored = {};
+    this.#droppedHere.clear();
     this.probedModels = {};
     if (kept) this.showKept(kept.key, kept.list);
   }
@@ -290,7 +297,11 @@ export class Models {
 
   #drop(scope: string): void {
     this.#dropped.set(scope, (this.#dropped.get(scope) ?? 0) + 1);
+    this.#droppedHere.add(scope);
+    this.#restored = Object.fromEntries(Object.entries(this.#restored).filter(([key]) => !droppedBy(scope, key)));
   }
+  /** The provider (`p:<id>`) and account (`a:<id>`) scopes whose lists this connection dropped: the cache's stay out. */
+  #droppedHere = new Set<string>();
   /** The keys a probe is running for, so the picker can say it is reading. */
   probingModels = $state<string[]>([]);
 
@@ -392,9 +403,9 @@ export class Models {
 
   #flush = () => this.flushModels();
 
-  /** The write `saveModels` holds, now: whether there was one. */
-  flushModels(): boolean {
-    if (this.#saveTimer === null) return false;
+  /** The write `saveModels` holds, now. */
+  flushModels(): void {
+    if (this.#saveTimer === null) return;
     clearTimeout(this.#saveTimer);
     this.#saveTimer = null;
     if (this.#onPageHide !== null) {
@@ -403,11 +414,11 @@ export class Models {
     }
     const lists = this.#saveLists;
     this.#saveLists = null;
-    if (lists === null) return false;
-    const models = Object.fromEntries(Object.entries(this.#answered()).map(([key, list]) => [key, this.#written(key, list)]));
+    if (lists === null) return;
+    // A list read back from the cache that the machine has not answered yet (the one the copy still shows) stays.
+    const models = { ...this.#restored, ...Object.fromEntries(Object.entries(this.#answered()).map(([key, list]) => [key, this.#written(key, list)])) };
     try { localStorage.setItem(this.#saveKey, `{${lists.json},"models":${JSON.stringify(models)}}`); }
     catch { /* Storage unavailable: keep the in-memory cache. */ }
-    return true;
   }
 
   restoreModels(): void {
@@ -416,20 +427,22 @@ export class Models {
     let cached: { providers?: unknown; accounts?: unknown; models?: Record<string, unknown> } | null = null;
     try { cached = JSON.parse(localStorage.getItem(key) ?? 'null'); }
     catch { /* A malformed cache is read again from the agent. */ }
-    // A write still held goes out now; the lists read before it, of accounts this session has not read yet, come back
-    // over it below rather than being lost to it.
-    const flushed = this.flushModels();
-    if (!cached || typeof cached !== 'object' || !sameJson(s.providers, cached.providers ?? null) || !sameJson(s.accounts, cached.accounts ?? null)) return;
-    const entries = Object.entries(cached.models ?? {}).filter((entry): entry is [string, ModelInfo[]] =>
-      Array.isArray(entry[1]) && entry[1].every(m => typeof m?.id === 'string' && typeof m?.name === 'string'));
-    this.#restored = Object.fromEntries(entries);
-    // A scale the copy lent that the cache names too is the machine's, as the cache's own would be.
-    for (const lentKey of Object.keys(this.#lent)) {
-      this.#relend(lentKey, (scale, id) => scale.kept && this.#cacheNames(lentKey, id, scale.effort) ? { ...scale, kept: false } : scale);
+    if (cached && typeof cached === 'object' && sameJson(s.providers, cached.providers ?? null) && sameJson(s.accounts, cached.accounts ?? null)) {
+      // A catalog the machine dropped on this connection stays out: the cache still holds the old one.
+      const dropped = [...this.#droppedHere];
+      const entries = Object.entries(cached.models ?? {}).filter((entry): entry is [string, ModelInfo[]] =>
+        Array.isArray(entry[1]) && entry[1].every(m => typeof m?.id === 'string' && typeof m?.name === 'string') &&
+        !dropped.some(scope => droppedBy(scope, entry[0])));
+      this.#restored = Object.fromEntries(entries);
+      // A scale the copy lent that the cache names too is the machine's, as the cache's own would be.
+      for (const lentKey of Object.keys(this.#lent)) {
+        this.#relend(lentKey, (scale, id) => scale.kept && this.#cacheNames(lentKey, id, scale.effort) ? { ...scale, kept: false } : scale);
+      }
+      this.probedModels = { ...this.#restored, ...this.probedModels };
     }
-    const added = entries.some(([listKey]) => !Object.hasOwn(this.probedModels, listKey));
-    this.probedModels = { ...this.#restored, ...this.probedModels };
-    if (flushed && added) this.saveModels();
+    // A write held for this session goes out now, over the lists just read back: the disk never holds this session's
+    // lists alone.
+    this.flushModels();
   }
 
   /**
