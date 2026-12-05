@@ -14,6 +14,7 @@
 import type { BrowserReply } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { Tab } from './types.ts';
+import { retitle } from './page-events.ts';
 
 /** What the wait needs of a tab: an evaluation in its top document and DevTools input. */
 export interface ChallengePage {
@@ -244,7 +245,7 @@ export async function settleChallenge(tab: Tab, evaluate: ChallengePage['evaluat
   const outcome = await passChallenge({ evaluate, send: (method, params) => tab.engine.cdp.send(method, params ?? {}, tab.sessionId) }).catch(() => null);
   if (!outcome) return {};
   const now = await evaluate('({ url: location.href, title: document.title })', 3000).catch(() => null) as { url?: string; title?: string } | null;
-  if (now?.url) { tab.url = now.url; tab.title = (now.title ?? '').slice(0, 200); }
+  if (now?.url) { tab.url = now.url; retitle(tab, now.title ?? ''); }
   // Viewers hear the page the check gave way to before the agent's answer.
   changed();
   logs.debug(`browser tab ${tab.id} met ${outcome.vendor}'s check: ${outcome.note}`, { source: 'browser', event: 'browser.challenge', threadId: tab.threadId, durationMs: outcome.ms, data: { vendor: outcome.vendor, kind: outcome.kind, passed: outcome.passed, clicked: outcome.clicked } });
