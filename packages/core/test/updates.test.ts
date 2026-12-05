@@ -530,6 +530,30 @@ describe('harness updates', () => {
     expect(update.message).not.toEndWith('Failed');
   });
 
+  test('a failed update whose agent has reached the newest release since calms down on Retry, and at the next check', async () => {
+    const { client, state } = await start('npm', 'update-unknown-method');
+    await client.call('providers.updates', { refresh: true });
+    const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 20000);
+    await client.call('providers.update', { providerId: 'update-fake' });
+    expect(only(await failed)).toMatchObject({ current: '1.0.0', latest: '1.1.0', pending: true });
+    await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
+
+    // Updated by hand meanwhile: Retry reads the program again rather than run an updater that fails whatever it finds.
+    writeFileSync(state, '1.1.0');
+    expect(await client.call('providers.update', { providerId: 'update-fake' })).toMatchObject({ state: 'idle', current: '1.1.0', latest: '1.1.0', pending: false, message: null });
+    expect(harness!.core.updates.updating('update-fake')).toBe(false);
+    expect(only(await client.call('providers.updates', {}))).toMatchObject({ state: 'idle', current: '1.1.0', pending: false });
+
+    // The same row failed again, and the next check finds the program on its newest release.
+    writeFileSync(state, '1.0.0');
+    await client.call('providers.updates', { refresh: true });
+    const again = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 20000);
+    await client.call('providers.update', { providerId: 'update-fake' });
+    await again;
+    writeFileSync(state, '1.1.0');
+    expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ state: 'idle', current: '1.1.0', latest: '1.1.0', pending: false, message: null });
+  });
+
   test('an updater that fails and exits with zero is failed with its own reason, not its closing line', async () => {
     const { client } = await start('npm', 'update-stuck');
     await client.call('providers.updates', { refresh: true });

@@ -246,6 +246,21 @@ export class HarnessUpdates {
       return this.#describe(providerId)!;
     }
     if (entry.state === 'updating') throw refused(`${target.descriptor.name} is already updating`, { providerId });
+    // A failed row keeps what was read before it failed: the program may have
+    // reached the newest release since, by hand or by its own updater. It is read
+    // again, and one that has calms down rather than run an updater for nothing.
+    if (entry.state === 'failed' && target.route === 'self') {
+      const read = await this.#read(target).catch(() => null);
+      this.#assertOpen();
+      const now = this.#entries.get(providerId);
+      if (now?.state === 'updating') throw refused(`${target.descriptor.name} is already updating`, { providerId });
+      if (read !== null && now?.state === 'failed') {
+        entry = { route: target.route, ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program };
+        this.#put(providerId, entry);
+        this.#writeReadings();
+        if (entry.latest !== null && !this.#newer(entry)) return this.#describe(providerId)!;
+      } else if (now !== undefined) entry = now;
+    }
     // An agent with no way to name its newest release is still updated on request:
     // its updater checks by itself, and what it installed is read afterwards.
     const blind = target.route === 'self' && entry.latest === null && entry.current !== null;

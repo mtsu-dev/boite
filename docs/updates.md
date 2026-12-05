@@ -112,6 +112,8 @@ for that machine and find the Agent updates card:
   changes. If the new version does not start, the one you had comes back and
   the new version is skipped. If Boite cannot write that folder, the error says
   so and what to do instead.
+- After a failed update, Update or Try again first checks the agent's version
+  again. An agent that already has the newest version leaves the list.
 - An agent whose newest version Boite cannot read shows Checks by itself and
   Run its updater.
 

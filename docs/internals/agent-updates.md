@@ -337,6 +337,9 @@ on the next core like any turn it cut.
   `opencode upgrade` exits with zero on every failure, so that line is the
   only reason it gives. With no newer release known, the same run reads
   `Up to date`.
+- A failed row is read again before Update runs it again: an agent that reached
+  the newest release meanwhile, by hand or by its own updater, reads as up to
+  date and the row goes, with no updater run. The next check does the same.
 - Skips live in `<dataDir>/harness-updates.json`. An unreadable file skips
   nothing and says so in the core log.
 - The methods are owner-only. A paired phone neither sees nor starts an update.
