@@ -516,9 +516,17 @@ creates a new request.
 
 The last thread list is encrypted on the device alongside the recent pages.
 It holds projects, thread summaries, expanded groups and the open thread, and
-uses up to 2 MiB per list and 4 MiB across lists. The saved credential selects
+uses up to 2 MiB per list and 4 MiB across lists. It also keeps the machine's
+providers and accounts, and the models the open thread's account listed
+(`StartupList.agents`). The composer's chips (the model, its effort, the
+permission) read them before hello, so the row under the field is drawn whole
+and does not change when the machine's lists come. The model and effort chips
+stay disabled until the first connection settles (`booted`), since the machine
+applies a pick. The saved credential selects
 the list before hello. The core's identity and principal are checked when it
-answers, and live rows replace the cached data in place.
+answers, and live rows replace the cached data in place. The agents stay the
+copy's until `providers.list` and `accounts.list` answer, and a purge in that
+window takes them off with the rest of the copy.
 
 Until that hello, the list's core id and principal stand in for the live ones
 (`StartupListState.identity`): `DeviceSnapshots` reads (`mayHold`, `read`, never

@@ -15,6 +15,7 @@ import { StartupListState } from './startup-list.svelte';
 import { summaryOf } from '../thread-rows';
 import { unreachableFailure } from '../rpc-error';
 import { experimentOn } from '../experiments.svelte';
+import { chipChoice } from '../composer-choice';
 import { setExperiment } from '../experiments';
 
 type Params = { threadId?: string; after?: string };
@@ -1286,4 +1287,67 @@ test('revoking the old credential keeps a saved page of the new one', async () =
     hello = releasePage = true;
     await booting;
   }
+});
+
+/** A copy whose agents only it names: no live list or probe of another test can supply them. */
+async function keptAgents() {
+  const harness = await returning();
+  const row = harness.threads.find(thread => thread.id === 't-descriptors')!;
+  // The conversation's own model, with a scale no live list gives it.
+  const model = { id: row.model ?? 'kept-model', name: 'Kept model', effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' } };
+  const providers = (await harness.backend.call('providers.list', {})).loaded.map(provider =>
+    provider.id === row.providerId ? { ...provider, name: 'Kept agent', models: [model] } : provider);
+  const accounts = await harness.backend.call('accounts.list', {});
+  const key = `${row.providerId}::${row.accountId}`;
+  await harness.write({ open: row.id, agents: { providers, accounts, models: { key, list: [model] } } });
+  return { ...harness, row, model, key };
+}
+
+test('a launch from the copy draws the open conversation\'s chips before the machine answers, so the row under the field does not change when it does', async () => {
+  const { store, backend, row, model } = await keptAgents();
+  let hello = false;
+  stubSocket(backend, method => method === 'hello' && !hello);
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.openThread?.id).toBe(row.id));
+    expect(store.connection).not.toBe('ready');
+    const choice = chipChoice(store, store.openThread)!;
+    expect(store.providerOf(choice.providerId)?.name).toBe('Kept agent');
+    expect(store.accountOf(choice.accountId)?.id).toBe(row.accountId);
+    expect(store.modelOf(choice)?.effort?.levels.map(level => level.id)).toEqual(model.effort.levels.map(level => level.id));
+  } finally {
+    hello = true;
+    await boot;
+  }
+  // The machine's own lists take over.
+  expect(store.providerOf(row.providerId)?.name).not.toBe('Kept agent');
+});
+
+test('the copy\'s agents go with the rest of it when the machine answers as someone else', async () => {
+  const { store, backend, row } = await keptAgents();
+  let hello = false;
+  stubSocket(backend, method => (method === 'hello' && !hello) || (hello && method !== 'hello'), [], {}, 'session');
+  const boot = store.boot();
+  await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).toBe('Kept agent'));
+  hello = true;
+  await vi.waitFor(() => expect(store.startupListPainted).toBe(false));
+  expect(store.providers).toEqual([]);
+  expect(store.accounts).toEqual([]);
+  expect(store.modelsOf(row.providerId, row.accountId)).toEqual([]);
+  void boot.catch(() => undefined);
+});
+
+test('the copy keeps the agents and the models of the open conversation\'s account', async () => {
+  const { snapshots, store, scope, backend } = await returning();
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.open('t-descriptors');
+  const choice = chipChoice(store, store.openThread)!;
+  const key = `${choice.providerId}::${choice.accountId}`;
+  store.probedModels = { ...store.probedModels, [key]: [{ id: 'listed', name: 'Listed' }] };
+  store.rememberStartupList();
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, backend.core!.coreId!))?.list).toMatchObject({
+    open: 't-descriptors',
+    agents: { providers: JSON.parse(JSON.stringify(store.providers)), accounts: JSON.parse(JSON.stringify(store.accounts)), models: { key, list: [{ id: 'listed', name: 'Listed' }] } }
+  }), { timeout: 4000 });
 });

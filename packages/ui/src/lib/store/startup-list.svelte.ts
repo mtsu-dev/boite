@@ -1,13 +1,18 @@
-import { withoutTrailingSlashes, type ThreadSummary } from '@boite/contracts';
+import { withoutTrailingSlashes, type Thread, type ThreadSummary } from '@boite/contracts';
 import type { Client } from '../client';
 import { heldDeviceKey, loadSigner } from '../device-key';
 import type { Endpoint } from '../endpoint-storage';
 import { whenIdle } from '../idle';
 import { projectThreadView, type ProjectGroupLayout } from '../project-thread-view.svelte';
 import { projectKey } from '../project-view.svelte';
-import { deviceScope, SNAPSHOT_READ_WAIT_MS, STARTUP_LIST_BYTES, threadSnapshots, tokenScope, type StartupList } from '../thread-snapshots';
+import { deviceScope, SNAPSHOT_READ_WAIT_MS, STARTUP_LIST_BYTES, threadSnapshots, tokenScope, type KeptAgents, type StartupList } from '../thread-snapshots';
 import { summaryOf } from '../thread-rows';
+import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
+import { probeKey } from './models.svelte';
+
+/** The copy's agents as the Store holds them: a list the machine replaced is no longer the same object. */
+interface ShownAgents { providers: unknown; accounts: unknown; models: { key: string; list: unknown } | null }
 
 const encoder = new TextEncoder();
 /** How long a copy shows with no hello before its notice says so: a machine that answers says hello well within it. */
@@ -124,6 +129,8 @@ export class StartupListState {
     history: Set<string>;
     /** The rows still the copy's: one the machine sent whole since (`heard`) is live, and a purge keeps it. */
     rows: { projects: Set<string>; threads: Set<string> };
+    /** The agents the copy put in the Store, as it holds them, until the machine lists its own (`agentsLoaded`). */
+    agents: ShownAgents | null;
   } | null = null;
   #projectsLoaded = false;
   #threadsLoaded = false;
@@ -289,7 +296,8 @@ export class StartupListState {
         this.#preview = {
           scope, machine, principal: list.principal, keys, folds: store.visible && list.layout?.folds !== undefined,
           projects: true, threads: true, history: new Set(this.history.map(row => row.id)),
-          rows: { projects: new Set(list.projects.map(project => project.id)), threads: new Set(list.threads.map(row => row.id)) }
+          rows: { projects: new Set(list.projects.map(project => project.id)), threads: new Set(list.threads.map(row => row.id)) },
+          agents: this.#showAgents(list.agents)
         };
         this.#hold({ machine, principal: list.principal });
         store.projects = list.projects;
@@ -402,7 +410,54 @@ export class StartupListState {
   /** Every part the copy showed was answered live: a purge has nothing of it left to take off. */
   #settlePreview(): void {
     const preview = this.#preview;
-    if (preview && this.#verified && !preview.projects && !preview.threads && !preview.history.size) this.#preview = null;
+    if (preview && this.#verified && !preview.projects && !preview.threads && !preview.history.size && !preview.agents) this.#preview = null;
+  }
+
+  /**
+   * The copy's agents, while the machine has listed none of its own: the composer's chips (the model, its effort,
+   * the permission) read them, so the row under the field is drawn whole before hello and stays as it is after.
+   */
+  #showAgents(agents: KeptAgents | undefined): ShownAgents | null {
+    const { store } = this.ctx;
+    if (!agents || store.providers.length > 0 || store.accounts.length > 0) return null;
+    store.providers = agents.providers;
+    store.installStates = installStatesOf(agents.providers);
+    store.accounts = agents.accounts;
+    const kept = agents.models && !store.probedModels[agents.models.key] ? agents.models : null;
+    if (kept) store.probedModels = { ...store.probedModels, [kept.key]: kept.list };
+    return { providers: store.providers, accounts: store.accounts, models: kept ? { key: kept.key, list: store.probedModels[kept.key]! } : null };
+  }
+
+  /** What the copy showed of the agents and the machine did not replace goes with the rest of the copy. */
+  #dropAgents(agents: ShownAgents | null): void {
+    if (!agents) return;
+    const { store } = this.ctx;
+    if (store.providers === agents.providers) { store.providers = []; store.installStates = {}; }
+    if (store.accounts === agents.accounts) store.accounts = [];
+    const models = agents.models;
+    if (models && store.probedModels[models.key] === models.list) {
+      store.probedModels = Object.fromEntries(Object.entries(store.probedModels).filter(([key]) => key !== models.key));
+    }
+  }
+
+  /** The machine listed its providers or its accounts: once both are its own, a purge leaves the agents alone. */
+  agentsLoaded(): void {
+    const agents = this.#preview?.agents, { store } = this.ctx;
+    if (agents && store.providers !== agents.providers && store.accounts !== agents.accounts) this.#preview!.agents = null;
+    this.#settlePreview();
+    this.changed();
+  }
+
+  /** The agents a copy keeps: the composer of the conversation it opens on reads them before hello. */
+  #keptAgents(open: Thread | null): KeptAgents | undefined {
+    const { store } = this.ctx;
+    if (store.providers.length === 0) return undefined;
+    const key = open ? probeKey(open.providerId, open.accountId) : null;
+    const list = key === null ? undefined : store.probedModels[key];
+    return {
+      providers: $state.snapshot(store.providers), accounts: $state.snapshot(store.accounts),
+      models: key !== null && list ? { key, list: $state.snapshot(list) } : null
+    };
   }
 
   #projectKeys(endpoint: Endpoint, projects: StartupList['projects']): Map<string, string> {
@@ -475,7 +530,8 @@ export class StartupListState {
         const { hostname, dataDir, channel } = store.core!;
         const layout = projectThreadView.snapshot(new Set(this.#projectKeys(endpoint, projects).values()), store.visible);
         const history: ThreadSummary[] = [];
-        const held: StartupList = { principal, projectIdentity: { hostname, dataDir, channel }, layout, projects, collapsed, open: id, threads: [], history };
+        const agents = this.#keptAgents(id ? shown : null);
+        const held: StartupList = { principal, projectIdentity: { hostname, dataDir, channel }, layout, projects, collapsed, open: id, threads: [], history, ...agents ? { agents } : {} };
         const budget = STARTUP_LIST_BYTES - encoder.encode(JSON.stringify(held)).byteLength;
         const live = new Map(store.threads.map(row => [row.id, row]));
         if (shown && id && !live.has(id) && !this.#pages.has(id) && !this.#preview?.history.has(id)) live.set(id, summaryOf(shown));
@@ -512,6 +568,7 @@ export class StartupListState {
     store.projects = [];
     store.collapsedProjects = [];
     store.threads = [];
+    this.#dropAgents(preview.agents);
     threads.clearStartup();
     this.projectIdentity = undefined;
     this.#hold(null);
@@ -545,6 +602,7 @@ export class StartupListState {
         store.projects = store.projects.filter(project => !preview.rows.projects.has(project.id));
       }
       if (preview.threads) store.threads = store.threads.filter(row => !preview.rows.threads.has(row.id));
+      this.#dropAgents(preview.agents);
       this.#preview = null;
       this.#shownOpen = null;
     }

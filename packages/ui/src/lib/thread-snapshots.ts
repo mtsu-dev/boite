@@ -30,7 +30,7 @@
  * A browser without IndexedDB or `crypto.subtle` skips all of it.
  */
 
-import type { CoreInfo, MessageId, Principal, Project, Thread, ThreadSummary } from '@boite/contracts';
+import type { Account, CoreInfo, MessageId, ModelInfo, Principal, Project, ProviderSummary, Thread, ThreadSummary } from '@boite/contracts';
 import type { ProjectGroupLayout } from './project-thread-view.svelte';
 
 export const SNAPSHOT_THREADS = 8;
@@ -117,6 +117,25 @@ export interface StartupList {
   history?: ThreadSummary[];
   collapsed: string[];
   open: string | null;
+  /**
+   * The agents as the machine last listed them, and the models the open conversation's account listed: a launch
+   * draws the composer's chips whole from them, so the row under the field does not change when the lists come.
+   */
+  agents?: KeptAgents;
+}
+
+export interface KeptAgents {
+  providers: ProviderSummary[];
+  accounts: Account[];
+  /** Under its probe key (`probeKey`); null when the open conversation's account was not probed. */
+  models: { key: string; list: ModelInfo[] } | null;
+}
+
+function keptAgents(value: unknown): boolean {
+  if (value === undefined) return true;
+  const agents = value as Partial<KeptAgents> | null;
+  return typeof agents === 'object' && agents !== null && Array.isArray(agents.providers) && Array.isArray(agents.accounts) &&
+    (agents.models === null || (typeof agents.models?.key === 'string' && Array.isArray(agents.models.list)));
 }
 
 export function transcriptKey(threadId: string, scope?: string): string {
@@ -704,7 +723,7 @@ export class ThreadSnapshots {
       const list = await this.#read<StartupList>(machine, key, parsed =>
         (parsed?.principal === 'owner' || parsed?.principal === 'session') &&
         Array.isArray(parsed.projects) && Array.isArray(parsed.threads) && Array.isArray(parsed.collapsed) &&
-        (parsed.open === null || typeof parsed.open === 'string'));
+        (parsed.open === null || typeof parsed.open === 'string') && keptAgents(parsed.agents));
       return list && { machine, list };
     } catch {
       return undefined;

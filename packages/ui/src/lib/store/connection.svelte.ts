@@ -825,8 +825,13 @@ export class Connection {
       slice(client.call('providers.list', {}), value => {
         if (revisions.providers !== this.ctx.metadataRevision.providers) return;
         s.providers = value.loaded; s.rejectedProviders = value.rejected; s.installStates = installStatesOf(value.loaded);
+        this.startup.agentsLoaded();
       }),
-      slice(client.call('accounts.list', {}), rows => { s.accounts = retainRows(s.accounts, accountRead.apply(rows, s.accounts)); this.ctx.models.restoreModels(); }, () => accountRead.cancel()),
+      slice(client.call('accounts.list', {}), rows => {
+        s.accounts = retainRows(s.accounts, accountRead.apply(rows, s.accounts));
+        this.ctx.models.restoreModels();
+        this.startup.agentsLoaded();
+      }, () => accountRead.cancel()),
       slice(client.call('settings.get', {}), value => {
         if (revisions.settings === this.ctx.metadataRevision.settings) { s.settings = value; void accounts.readProxyQuotas(client); }
       }),
