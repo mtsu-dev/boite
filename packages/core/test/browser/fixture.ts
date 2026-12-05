@@ -131,6 +131,41 @@ let more = false;
 addEventListener('scroll', () => { if (!more && scrollY > 500) { more = true; add('More'); } });
 </script>`;
 
+/**
+ * Logs each mouse event its button hears as `type:b<button>:d<detail>:` and
+ * the keys held (c, s, a, m) and whether the event is trusted, in `log`, and
+ * tells the page that frames it.
+ */
+const CLICK_PROBE = `<!doctype html><title>Click probe</title>
+<button id=target style="width:200px;height:80px">Target</button>
+<script>
+window.log = [];
+for (const type of ['mousedown', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']) target.addEventListener(type, event => {
+  const entry = type + ':b' + event.button + ':d' + event.detail + ':c' + +event.ctrlKey + 's' + +event.shiftKey + 'a' + +event.altKey + 'm' + +event.metaKey + ':t' + +event.isTrusted;
+  log.push(entry);
+  if (parent !== window) parent.postMessage(entry, '*');
+  if (type === 'contextmenu') event.preventDefault();
+});
+</script>`;
+
+/**
+ * agent-browser 0.43's own case for snapshot hints: icon buttons with no name,
+ * an image link, two fields named Email and two rows' Edit controls, beside a
+ * Save button and an Archive control nothing else is named like.
+ */
+const HINTS = `<!doctype html><title>Hints</title>
+<a href="/cart"><img src="/img/cart.png" width=16 height=16></a>
+<ul><li>Blue mug
+<button><svg width="16" height="16"><use href="#icon-trash"/></svg></button>
+<button><i class="fa fa-heart"></i></button>
+<button id="edit-btn"><img src="/img/pencil.png" width=16 height=16></button>
+</li></ul>
+<input type="email" name="login-email" placeholder="Email">
+<label>Email <input type="email" name="newsletter-email"></label>
+<button>Save</button>
+<ul id=invoices><li>Invoice 1 <div onclick="void 0">Edit</div></li><li>Invoice 2 <div onclick="void 0">Edit</div></li></ul>
+<div onclick="void 0">Archive</div>`;
+
 /** Register an independent loopback site and fresh core hooks for each browser test file. */
 export function createBrowserFixture() {
   const real = findChromium().path ? test : test.skip;
@@ -156,6 +191,8 @@ export function createBrowserFixture() {
       if (path === '/app') return new Response(APP, { headers: { 'content-type': 'text/html' } });
       if (path === '/widgets') return new Response(WIDGETS, { headers: { 'content-type': 'text/html' } });
       if (path === '/late') return new Response(LATE, { headers: { 'content-type': 'text/html' } });
+      if (path === '/click-probe') return new Response(CLICK_PROBE, { headers: { 'content-type': 'text/html' } });
+      if (path === '/hints') return new Response(HINTS, { headers: { 'content-type': 'text/html' } });
       if (path === '/page-health') return new Response('<title>Restricted</title><script async src="/unavailable.js"></script><script async src="http://localhost:1/tracker.js"></script><script async src="/to-tracker.js"></script>', { status: 403, headers: { 'content-type': 'text/html' } });
       if (path === '/to-tracker.js') return Response.redirect('http://localhost:1/redirected.js', 302);
       if (path === '/unavailable.js') return later.response.then(() => new Response('', { status: 503 }));

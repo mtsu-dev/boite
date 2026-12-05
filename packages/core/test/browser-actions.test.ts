@@ -275,3 +275,78 @@ real('a click right after the viewport changes size lands on its element, and wh
     expect(entries.some(entry => entry.kind === 'network' && entry.text.includes('404'))).toBe(true);
   } finally { page.stop(true); }
 }, 150_000);
+
+real('click and dblclick press the button and hold the keys they are given, in the page and in a frame of another site', async () => {
+  const { agent, threadId, harness } = browserFixture;
+  const io: CliIo = { cwd: harness.dataDir, env: {}, out: () => {}, err: () => {} };
+  const cli = async (...args: string[]) => (await browserCommand(args, io, agent, threadId)).lines.join('\n');
+  const log = async () => await evaluate('log.splice(0)') as string[];
+  await cli('open', '-q', url('/click-probe'));
+  // A right click opens the page's context menu and clicks nothing. The menu opens on the press or on the
+  // release depending on the OS, so only the press, release and auxclick keep their places.
+  await cli('click', '-q', '#target', '--button', 'right');
+  const right = await log();
+  expect(right.filter(entry => !entry.startsWith('contextmenu:'))).toEqual(['mousedown:b2:d1:c0s0a0m0:t1', 'mouseup:b2:d1:c0s0a0m0:t1', 'auxclick:b2:d1:c0s0a0m0:t1']);
+  expect(right.filter(entry => entry.startsWith('contextmenu:'))).toEqual([expect.stringMatching(/^contextmenu:b2:d\d:c0s0a0m0:t1$/)]);
+  // A middle click with keys held: auxclick, never click. The list takes a comma or a plus, in any case.
+  await cli('click', '-q', '--button', 'middle', '--modifiers', 'Control+shift', '#target');
+  expect(await log()).toEqual(['mousedown:b1:d1:c1s1a0m0:t1', 'mouseup:b1:d1:c1s1a0m0:t1', 'auxclick:b1:d1:c1s1a0m0:t1']);
+  await cli('click', '-q', '#target', '--modifiers', 'alt,cmd');
+  expect(await log()).toEqual(['mousedown:b0:d1:c0s0a1m1:t1', 'mouseup:b0:d1:c0s0a1m1:t1', 'click:b0:d1:c0s0a1m1:t1']);
+  // A double click is two whole clicks, then dblclick, with the keys held throughout.
+  await cli('dblclick', '-q', '#target', '--modifiers', 'shift');
+  expect(await log()).toEqual(['mousedown:b0:d1:c0s1a0m0:t1', 'mouseup:b0:d1:c0s1a0m0:t1', 'click:b0:d1:c0s1a0m0:t1',
+    'mousedown:b0:d2:c0s1a0m0:t1', 'mouseup:b0:d2:c0s1a0m0:t1', 'click:b0:d2:c0s1a0m0:t1', 'dblclick:b0:d2:c0s1a0m0:t1']);
+  // A wrong button or key is refused before anything is pressed.
+  expect(String((await rejection(browserCommand(['click', '#target', '--button', 'side'], io, agent, threadId))).reason)).toContain('--button takes left, right, middle, back, forward');
+  expect(String((await rejection(browserCommand(['click', '#target', '--modifiers', 'ctrl,super'], io, agent, threadId))).reason)).toContain('unknown modifier "super"');
+  expect(await log()).toEqual([]);
+  // Through the DOM, past a cover, the same button and keys reach the page, which can tell they are not a person's.
+  await evaluate(`document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;z-index:5"></div>'); true`);
+  await cli('click', '-q', '#target', '--button', 'right', '--modifiers', 'meta', '--force');
+  expect(await log()).toEqual(['mousedown:b2:d1:c0s0a0m1:t0', 'contextmenu:b2:d0:c0s0a0m1:t0', 'mouseup:b2:d1:c0s0a0m1:t0', 'auxclick:b2:d1:c0s0a0m1:t0']);
+  // In a frame of another site, the native press reaches its element with the same button and keys.
+  await cli('open', '-q', url());
+  const framed = url('/click-probe').replace('127.0.0.1', 'localhost');
+  await evaluate(`new Promise(done => { const frame = document.createElement('iframe'); frame.src = ${JSON.stringify(framed)}; frame.style = 'position:absolute;left:100px;top:500px;width:400px;height:200px'; frame.onload = () => done(true); document.body.append(frame); })`);
+  const ref = /button "Target" \[ref=(e\d+)\]/.exec(await cli('snapshot', '-i'))?.[1];
+  expect(ref).toBeDefined();
+  await cli('click', '-q', `@${ref}`, '--button', 'right', '--modifiers', 'shift');
+  let messages: string[] = [];
+  for (let i = 0; i < 50 && !messages.some(entry => entry.startsWith('auxclick:')); i++) { await Bun.sleep(50); messages = await evaluate('messages') as string[]; }
+  expect(messages.filter(entry => !entry.startsWith('contextmenu:'))).toEqual(['mousedown:b2:d1:c0s1a0m0:t1', 'mouseup:b2:d1:c0s1a0m0:t1', 'auxclick:b2:d1:c0s1a0m0:t1']);
+  expect(messages.filter(entry => entry.startsWith('contextmenu:'))).toEqual([expect.stringMatching(/^contextmenu:b2:d\d:c0s1a0m0:t1$/)]);
+}, 60_000);
+
+real('a snapshot hints at what tells apart controls with no name or a shared one, and a repeated snapshot stays a quiet diff', async () => {
+  const { agent, threadId, harness } = browserFixture;
+  const io: CliIo = { cwd: harness.dataDir, env: {}, out: () => {}, err: () => {} };
+  const cli = async (...args: string[]) => (await browserCommand(args, io, agent, threadId)).lines.join('\n');
+  await cli('open', '-q', url('/hints'));
+  const lines = [
+    '- link [ref=e1] hint="img:cart"',
+    '- button [ref=e2] hint="icon:icon-trash; in:Blue mug"',
+    '- button [ref=e3] hint="icon:fa-heart; in:Blue mug"',
+    '- button [ref=e4] hint="img:pencil; id:edit-btn; in:Blue mug"',
+    '- textbox "Email" [ref=e5] hint="name:login-email"',
+    '- textbox "Email" [ref=e6] hint="name:newsletter-email"',
+    '- button "Save" [ref=e7]',
+    '- clickable "Edit" [ref=e8] hint="in:Invoice 1"',
+    '- clickable "Edit" [ref=e9] hint="in:Invoice 2"',
+    '- clickable "Archive" [ref=e10]',
+  ];
+  const tree = async (interactive = true) => String(((await agent.call('browser.command', { threadId, action: { kind: 'snapshot', view: 'diff', ...(interactive ? { interactive } : {}) } })).value as { text: string }).text);
+  expect((await tree()).split('\n')).toEqual(lines);
+  // The full tree hints the same lines, indented where they stand.
+  const full = await tree(false);
+  expect(full).toContain('    - button [ref=e3] hint="icon:fa-heart; in:Blue mug"');
+  expect(full).toContain('- textbox "Email" [ref=e6] hint="name:newsletter-email"');
+  expect(full).toContain('- button "Save" [ref=e7]\n');
+  // Nothing changed, nothing printed; a third row adds its own line and leaves the hinted ones as they were.
+  expect(await tree()).toBe('no change since your last snapshot of this page, 10 lines unchanged; snapshot --full prints everything');
+  await evaluate(`invoices.insertAdjacentHTML('beforeend', '<li>Invoice 3 <div onclick="void 0">Edit</div></li>'); true`);
+  expect(await tree()).toBe('diff since your last snapshot of this page, 10 lines unchanged (+ added, - removed, = context); snapshot --full prints everything\n+ - clickable "Edit" [ref=e11] hint="in:Invoice 3"');
+  // A name no longer shared drops its hint, on both controls that shared it. On a page this short the whole list is shorter than its diff.
+  await evaluate(`document.querySelector('[name=login-email]').placeholder = 'Sign-in email'; true`);
+  expect((await tree()).split('\n')).toEqual([...lines.slice(0, 4), '- textbox "Sign-in email" [ref=e5]', '- textbox "Email" [ref=e6]', ...lines.slice(6, 9), '- clickable "Edit" [ref=e11] hint="in:Invoice 3"', ...lines.slice(9)]);
+}, 60_000);

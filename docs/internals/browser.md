@@ -483,6 +483,23 @@ iframe still receive that point. This also works in popups whose CSS `:hover` st
 If movement misses the target, the command fails without pressing; it never
 retries the click.
 
+`click` and `dblclick` take agent-browser 0.44's `--button` and `--modifiers`.
+`--button` presses `left` (the default), `right`, `middle`, `back` or
+`forward`: a right click fires the page's `contextmenu` and `auxclick`, never
+`click`, and a middle one `auxclick`. `--modifiers` holds `alt`, `control`
+(`ctrl`), `meta` (`cmd`, `command`) and `shift`, in any case, joined by a comma
+or a plus. They travel in the action as `button` and `modifiers`
+(`BROWSER_MOUSE_BUTTONS`, `BROWSER_MODIFIERS` in the contract) and reach
+`Input.dispatchMouseEvent` as its `button`, its `buttons` bit and its
+`modifiers` mask on the last move, each press and each release; no key event
+is sent for them. A double click is two whole clicks, the second pressed with a
+`clickCount` of 2, so the page hears `mousedown`, `mouseup` and `click` twice,
+then `dblclick`. A frame of another origin gets the same input, since it is sent
+to the tab in the top document's coordinates. Through the DOM (`--force`, a
+hidden tab) the kit fires the same events with the same `button` and keys, in
+Chromium's order on Linux, and an untrusted `click` instead of `click()` when a
+key is held.
+
 ## Frames from other origins
 
 The page kit reads a frame of its own origin through the iframe, and measures
@@ -517,6 +534,24 @@ box, scaled with it. A point outside a parent's view, or where something is
 drawn over an iframe, is refused like any covered element, and `--force`
 clicks it through the DOM. After a navigation of the top document the iframe refs of a route
 name nothing, so an old frame ref is refused by name.
+
+A control whose name is empty, or the same as another control's of the same
+role in the snapshot of its document, carries a hint after its ref and flags,
+as agent-browser 0.43 prints it: `- button [ref=e2] hint="icon:icon-trash; in:Blue mug"`.
+`hintOf` in the page kit reads, in this order and joined by `; `: `icon:`, the
+sprite id of an `<svg><use href="#...">` inside, else an SVG's `id` or
+`data-icon`, else an icon font's class (`lucide-`, `fa-`, `bi-`, `mdi-`, `ri-`,
+`ti-`, `icon-`); `img:`, the file name of the control's image without its
+extension (a `data:` image has none); the first of `data-testid`, `name` and
+`id` that does not look generated (three digits in a row); and `in:`, the text
+of the closest table row, list item or article around the control without the
+control's own. Each part keeps 48 characters. A control with nothing to read
+gets no hint, a heading or an iframe never does, and a hint that would take the
+snapshot past its size is left out. The hint is computed from the page alone,
+so a snapshot of an unchanged page prints the same lines and its diff stays
+empty; a line changes only when its control's name stops or starts being
+shared. The hint is not a name: targets match refs, selectors and `text=` as
+before.
 
 The core keeps, per tab, the last snapshot an agent was shown for each set
 of options, four sets at most: its lines and document
@@ -999,6 +1034,13 @@ inserted above it, that a removed row's ref is stale, and that a repeated
 snapshot prints the added, removed and renamed lines alone, that a snapshot
 without a view is whole and does not move the base of the next diff, and the
 whole tree with `view: 'full'`, other options or a new document.
+It reads agent-browser's own page of icon buttons, an image link, two Email
+fields and two rows' Edit controls into hinted lines, checks that a repeated
+snapshot prints no change, that an added row prints its line alone and that a
+name no longer shared drops its hint. It right-clicks, middle-clicks with
+Control and Shift held, double-clicks with Shift held and clicks through a
+cover with `--force`, and right-clicks a button in a frame of another site,
+each against the events the page logged.
 It also clicks into a frame nested in an offset frame and into a scaled one,
 and through the DOM when a button is drawn over the frame. The desktop app's
 relay of frames is not covered.

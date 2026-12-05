@@ -107,8 +107,7 @@ function agentKit() {
   // A clickable card whose text is too long for a name has it listed under it instead.
   const long = el => (el.innerText ?? '').replace(/\s+/g, ' ').trim().length > 100;
   const checked = el => el.tagName === 'INPUT' ? el.checked : el.getAttribute('aria-checked') === 'true';
-  const describe = (el, r, ref, opts) => {
-    const n = name(el, r, opts);
+  const describe = (el, r, ref, opts, hint, n = name(el, r, opts)) => {
     let line = r + (n ? ' ' + JSON.stringify(n) : '');
     if (ref) line += ' [ref=' + ref + ']';
     if (r === 'heading') line += ' [level=' + (Number(el.getAttribute('aria-level')) || Number(el.tagName.slice(1)) || 2) + ']';
@@ -117,6 +116,7 @@ function agentKit() {
     const expanded = el.getAttribute('aria-expanded'); if (expanded) line += ' [expanded=' + expanded + ']';
     if (el.getAttribute('aria-selected') === 'true' || (r === 'tab' && el.getAttribute('aria-current'))) line += ' [selected]';
     if (opts.urls && r === 'link' && el.href) line += ' [url=' + el.href + ']';
+    if (hint) line += ' hint=' + JSON.stringify(hint);
     if (el.tagName === 'SELECT') {
       const options = Array.from(el.options);
       line += ': ' + JSON.stringify(clip(Array.from(el.selectedOptions).map(o => o.text).join(', '), 80));
@@ -127,6 +127,31 @@ function agentKit() {
       else if (el.getAttribute('placeholder') && n !== clip(el.getAttribute('placeholder'), 100)) line += ' [placeholder=' + JSON.stringify(clip(el.getAttribute('placeholder'), 60)) + ']';
     }
     return line;
+  };
+
+  /**
+   * What tells apart a control whose name is empty or shared, as agent-browser
+   * 0.43 reads it: the icon inside (an SVG sprite, the SVG's id or
+   * data-icon, an icon font's class), the file name of its image, its
+   * data-testid, name or id unless generated, and the text of the row or list
+   * item around it. Each part at most 48 characters.
+   */
+  const ICON_CLASS = /^(lucide|fa|bi|mdi|ri|ti|icon)-/;
+  const hintOf = el => {
+    const tail = (s, sep) => String(s || '').split(sep).pop();
+    const use = el.querySelector('svg use'), svg = el.querySelector('svg[id], svg[data-icon]'), mark = el.querySelector('svg[class], i[class]');
+    const IMAGE = 'img[src]:not([src^="data:"])';
+    const img = el.matches(IMAGE) ? el : el.querySelector(IMAGE);
+    const icon = use ? tail(use.getAttribute('href') || use.getAttribute('xlink:href'), '#')
+      : svg ? svg.id || svg.getAttribute('data-icon')
+      : mark ? mark.getAttribute('class').split(/\s+/).filter(c => ICON_CLASS.test(c)).join(' ')
+      : '';
+    const file = img ? tail(img.getAttribute('src').split(/[?#]/)[0], '/').replace(/\.\w+$/, '') : '';
+    const key = ['data-testid', 'name', 'id'].find(k => /^(?!.*\d{3})[a-z][\w-]*$/i.test(el.getAttribute(k) || ''));
+    const row = el.closest('tr, li, article, [role=row], [role=listitem]');
+    const near = row && row !== el ? (row.innerText ?? '').replace(el.innerText ?? '', '').replace(/\s+/g, ' ').trim() : '';
+    return [icon && 'icon:' + icon, file && 'img:' + file, key && key + ':' + el.getAttribute(key), near && 'in:' + near]
+      .filter(Boolean).map(part => part.slice(0, 48)).join('; ');
   };
 
   // `top` is the tab's own document, whose refs start in block 0; `grant` is the first block this document may
@@ -152,6 +177,8 @@ function agentKit() {
       return ref;
     };
     const out = []; const frames = []; let size = 0; const MAX = opts.maxChars || 40000; let truncated = false;
+    // The controls listed, with their line and name, for the hints of those an agent cannot tell apart.
+    const controls = [];
     const emit = (depth, text) => {
       if (truncated) return;
       const line = '  '.repeat(opts.interactive ? 0 : depth) + '- ' + text;
@@ -181,8 +208,9 @@ function agentKit() {
         if (r && (INTERACTIVE.has(r) || r === 'heading' || r === 'iframe' || (!opts.interactive && r === 'img'))) {
           flush();
           const ref = INTERACTIVE.has(r) || r === 'heading' || r === 'iframe' ? refOf(el) : null;
-          const at = out.length;
-          emit(depth, describe(el, r, ref, opts));
+          const at = out.length, n = name(el, r, opts);
+          emit(depth, describe(el, r, ref, opts, '', n));
+          if (INTERACTIVE.has(r) && out.length > at) controls.push({ at, el, r, ref, depth, n });
           if (r === 'iframe') {
             let foreign = false;
             if (boxed(el) && !truncated && (!opts.depth || depth + 1 < opts.depth)) {
@@ -221,6 +249,19 @@ function agentKit() {
     if (opts.selector && !roots.length) throw new Error('no element matches ' + opts.selector);
     for (const root of roots) walk(root, opts.base || 0);
     flush();
+    // A hint after the ref of a control whose name is empty or another control's of the same role in this snapshot.
+    // A line only ever changes when the page does, so a repeated snapshot's diff stays as quiet as before.
+    const shared = new Map();
+    for (const c of controls) shared.set(c.r + ' ' + c.n, (shared.get(c.r + ' ' + c.n) ?? 0) + 1);
+    for (const c of controls) {
+      if (c.n && shared.get(c.r + ' ' + c.n) === 1) continue;
+      const hint = hintOf(c.el);
+      if (!hint) continue;
+      const line = '  '.repeat(opts.interactive ? 0 : c.depth) + '- ' + describe(c.el, c.r, c.ref, opts, hint, c.n);
+      // The snapshot stays within its size: a hint that would pass it is left out.
+      if (size + line.length - out[c.at].length > MAX) continue;
+      size += line.length - out[c.at].length; out[c.at] = line;
+    }
     if (truncated) out.push('  '.repeat(opts.interactive ? 0 : opts.base || 0) + '- note: snapshot truncated at ' + (opts.limit || MAX) + ' characters; use snapshot -i, -s <selector> or -d <depth>');
     if (!out.length && !opts.base) out.push(document.readyState === 'loading' ? '- note: the page is still loading' : '- note: no visible content');
     return { text: out.join('\n'), refs: n, frames, truncated, blocks: K.blocks.slice(-50) };
@@ -380,16 +421,28 @@ function agentKit() {
     }
     fire(el, 'input', { inputType: 'insertText', data: value }); fire(el, 'change');
   };
-  const domClick = (el, count) => {
+  // A button's `button` number and `buttons` bit, as a mouse event carries them.
+  const BUTTONS = { left: [0, 1], middle: [1, 4], right: [2, 2], back: [3, 8], forward: [4, 16] };
+  // The events a person's click fires, in Chromium's order on Linux: the left button clicks, another fires auxclick,
+  // and the right one opens the context menu once pressed.
+  const domClick = (el, press) => {
+    const { count = 1, button: name = 'left', modifiers = [] } = typeof press === 'number' ? { count: press } : press ?? {};
+    const [button, bit] = BUTTONS[name] ?? BUTTONS.left;
+    const keys = { altKey: modifiers.includes('alt'), ctrlKey: modifiers.includes('control'), metaKey: modifiers.includes('meta'), shiftKey: modifiers.includes('shift') };
     el = operable(el);
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     for (let i = 1; i <= count; i++) {
-      fire(el, 'pointerover'); fire(el, 'mouseover'); fire(el, 'pointerdown', { detail: i, buttons: 1 }); fire(el, 'mousedown', { detail: i, buttons: 1 });
+      fire(el, 'pointerover', keys); fire(el, 'mouseover', keys);
+      fire(el, 'pointerdown', { detail: i, button, buttons: bit, ...keys }); fire(el, 'mousedown', { detail: i, button, buttons: bit, ...keys });
       if (typeof el.focus === 'function') el.focus();
-      fire(el, 'pointerup', { detail: i }); fire(el, 'mouseup', { detail: i });
-      el.click();
+      if (name === 'right') fire(el, 'contextmenu', { button, buttons: bit, ...keys });
+      fire(el, 'pointerup', { detail: i, button, ...keys }); fire(el, 'mouseup', { detail: i, button, ...keys });
+      if (button) fire(el, 'auxclick', { detail: i, button, ...keys });
+      // `click()` runs the element's own behaviour (a link, a checkbox) but holds no key.
+      else if (modifiers.length) fire(el, 'click', { detail: i, ...keys });
+      else el.click();
     }
-    if (count === 2) fire(el, 'dblclick', { detail: 2 });
+    if (count === 2 && !button) fire(el, 'dblclick', { detail: 2, ...keys });
   };
   const KEYCODES = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32 };
   const focusable = () => Array.from(document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,[tabindex],[contenteditable=true]')).filter(el => !el.disabled && el.tabIndex >= 0 && visible(el));

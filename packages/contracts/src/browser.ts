@@ -75,11 +75,15 @@ export type BrowserAction =
   | { kind: 'recipe-result'; name: string; ok: boolean; error?: string }
   /**
    * `selector` is an `@eN` ref from a snapshot of the page, a CSS selector matching
-   * one element, or `text=...`. `count: 2` double-clicks. Something drawn over
-   * the element refuses the click and is named; `force` clicks it through the
-   * DOM instead, as check and uncheck do with it.
+   * one element, or `text=...`. `count: 2` double-clicks: two full clicks,
+   * then the page's `dblclick`. `button` presses another mouse button than the
+   * left one (a right click opens the page's context menu, a middle one fires
+   * `auxclick`) and `modifiers` are held during the click, as agent-browser's
+   * `--button` and `--modifiers` do. Something drawn over the element refuses
+   * the click and is named; `force` clicks it through the DOM instead, as
+   * check and uncheck do with it.
    */
-  | { kind: 'click'; selector: string; count?: 1 | 2; force?: boolean }
+  | { kind: 'click'; selector: string; count?: 1 | 2; force?: boolean; button?: BrowserMouseButton; modifiers?: BrowserModifier[] }
   | { kind: 'hover' | 'focus' | 'scrollintoview'; selector: string }
   | { kind: 'check' | 'uncheck'; selector: string; force?: boolean }
   /** `fill` replaces the field's text, `type` adds to it. */
@@ -98,6 +102,13 @@ export type BrowserAction =
   | { kind: 'resize'; width: number; height: number }
   | { kind: 'reset-viewport' }
   | { kind: 'close' };
+
+/** The mouse buttons a click presses, as DevTools names them. */
+export const BROWSER_MOUSE_BUTTONS = ['left', 'right', 'middle', 'back', 'forward'] as const;
+export type BrowserMouseButton = typeof BROWSER_MOUSE_BUTTONS[number];
+/** The keys a click can hold, as agent-browser's `--modifiers` names them. */
+export const BROWSER_MODIFIERS = ['alt', 'control', 'meta', 'shift'] as const;
+export type BrowserModifier = typeof BROWSER_MODIFIERS[number];
 
 export const BROWSER_GET_PROPERTIES = ['text', 'html', 'value', 'attr', 'title', 'url', 'count', 'box', 'visible', 'enabled', 'checked'] as const;
 export type BrowserGetProperty = typeof BROWSER_GET_PROPERTIES[number];
@@ -525,6 +536,8 @@ const ACTION_CHECKS: BrowserActionChecks = {
   'click': action => {
     if (action.count !== undefined && action.count !== 1 && action.count !== 2) return 'browser click count must be 1 or 2';
     if (action.force !== undefined && typeof action.force !== 'boolean') return 'browser force must be a boolean';
+    if (action.button !== undefined && !BROWSER_MOUSE_BUTTONS.includes(action.button)) return `browser click button must be ${BROWSER_MOUSE_BUTTONS.join(', ')}`;
+    if (action.modifiers !== undefined && !(Array.isArray(action.modifiers) && action.modifiers.length <= BROWSER_MODIFIERS.length && action.modifiers.every(key => BROWSER_MODIFIERS.includes(key)) && new Set(action.modifiers).size === action.modifiers.length)) return `browser click modifiers must be distinct keys among ${BROWSER_MODIFIERS.join(', ')}`;
     return text(action.selector, 4000) ? null : 'browser selector must contain 1 to 4000 characters';
   },
   'hover': checkSelector,

@@ -113,6 +113,19 @@ test('the browser CLI reads agent-browser command lines into actions', () => {
   expect(read(['snapshot', '-i', '-c', '-d', '3', '-s', '#main', '-u']).action).toEqual({ kind: 'snapshot', interactive: true, compact: true, urls: true, depth: 3, selector: '#main', view: 'diff' });
   expect(read(['snapshot', '--full', '-i']).action).toEqual({ kind: 'snapshot', interactive: true, view: 'full' });
   expect(read(['dblclick', '@e2']).action).toEqual({ kind: 'click', selector: '@e2', count: 2 });
+  // agent-browser's --button and --modifiers, before or after the target: a list joined by commas or pluses, in any case, with its aliases.
+  expect(read(['click', '--button', 'right', '@e2']).action).toEqual({ kind: 'click', selector: '@e2', button: 'right' });
+  expect(read(['dblclick', '@e2', '--button', 'Middle', '--modifiers', 'Shift,ctrl+cmd']).action).toEqual({ kind: 'click', selector: '@e2', count: 2, button: 'middle', modifiers: ['control', 'meta', 'shift'] });
+  expect(read(['click', '@e2', '--button', 'left', '--modifiers', 'alt']).action).toEqual({ kind: 'click', selector: '@e2', modifiers: ['alt'] });
+  expect(() => read(['click', '@e2', '--button', 'side'])).toThrow('browser click --button takes left, right, middle, back, forward');
+  expect(() => read(['click', '@e2', '--modifiers', 'ctrl,super'])).toThrow('unknown modifier "super"');
+  expect(() => read(['click', '@e2', '--modifiers', 'shift,'])).toThrow('unknown modifier ""');
+  expect(() => read(['click', '@e2', '--button'])).toThrow('--button needs a value');
+  expect(() => read(['click', '@e2', '--bogus'])).toThrow('does not take "--bogus"');
+  // A script or a client sends the action itself: the contract refuses what the CLI would.
+  expect(browserActionError({ kind: 'click', selector: '@e2', button: 'side' as 'left' })).toBe('browser click button must be left, right, middle, back, forward');
+  expect(browserActionError({ kind: 'click', selector: '@e2', modifiers: ['shift', 'shift'] })).toContain('distinct keys among alt, control, meta, shift');
+  expect(parse(['browser', 'click', '@e2', '--button', 'right', '--modifiers', 'shift', '--json']).positional).toEqual(['browser', 'click', '@e2', '--button', 'right', '--modifiers', 'shift']);
   // Unquoted words after the target are the text, as a shell splits them.
   expect(read(['fill', '@e3', 'Ada', 'Lovelace']).action).toEqual({ kind: 'fill', selector: '@e3', text: 'Ada Lovelace' });
   // -q leaves out the page an action prints after it: anywhere on a line, but only first in a line whose words are text.

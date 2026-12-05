@@ -4,7 +4,7 @@
  * the dialogs it raised. Page work runs in the page kit (page-kit.ts); this
  * module sends it and the native input over the tab's DevTools session.
  */
-import type { BrowserAction, BrowserActionResult, BrowserDialog, BrowserReply } from '@boite/contracts';
+import type { BrowserAction, BrowserActionResult, BrowserDialog, BrowserModifier, BrowserMouseButton, BrowserReply } from '@boite/contracts';
 import { kit } from './page-kit.ts';
 import { snapshotDiff } from './snapshot-diff.ts';
 import { CdpSessionDetachedError } from './cdp.ts';
@@ -366,14 +366,21 @@ async function approach(page: AgentPage, point: { x: number; y: number }): Promi
   page.pointer = { x: point.x, y: point.y };
 }
 
-async function nativeClick(page: AgentPage, scope: Scope, selector: string, point: { x: number; y: number }, count: 1 | 2): Promise<CdpSessionDetachedError | undefined> {
+/** The button a click presses and the keys it holds: agent-browser's `--button` and `--modifiers`. */
+interface Press { count: 1 | 2; button?: BrowserMouseButton; modifiers?: BrowserModifier[] }
+/** DevTools' `buttons` bit for each button, and its `modifiers` bit for each key. */
+const BUTTON_BITS: Record<BrowserMouseButton, number> = { left: 1, right: 2, middle: 4, back: 8, forward: 16 };
+const MODIFIER_BITS: Record<BrowserModifier, number> = { alt: 1, control: 2, meta: 4, shift: 8 };
+
+async function nativeClick(page: AgentPage, scope: Scope, selector: string, point: { x: number; y: number }, press: Press): Promise<CdpSessionDetachedError | undefined> {
+  const button = press.button ?? 'left', modifiers = (press.modifiers ?? []).reduce((sum, key) => sum | MODIFIER_BITS[key], 0);
   // A newly drawn cross-process frame can still route input to its iframe.
   // Confirm the native move reached the target before pressing, never retry a click.
   await run(scope.channel, `K.watchPointer(${js(selector)})`);
   await approach(page, point);
   try {
     for (const end = Date.now() + 2000;;) {
-      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none', modifiers });
       let local: Point = point;
       for (const { parent, owner } of scope.path) {
         if (!local) break;
@@ -384,11 +391,12 @@ async function nativeClick(page: AgentPage, scope: Scope, selector: string, poin
       await sleep(16);
     }
   } finally { await run(scope.channel, 'K.stopPointer()').catch(() => {}); }
-  for (let click = 1; click <= count; click++) {
-    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: click });
+  // A double click is two whole clicks, the second with a count of 2, after which Chromium fires dblclick.
+  for (let click = 1; click <= press.count; click++) {
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button, buttons: BUTTON_BITS[button], clickCount: click, modifiers });
     // A press lasts a few tens of milliseconds, never zero.
     await sleep(30 + Math.random() * 40);
-    try { await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: click }); }
+    try { await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button, buttons: 0, clickCount: click, modifiers }); }
     catch (error) {
       // A popup may close itself on release without acknowledging that input.
       // Earlier input failures and detachment of another session remain errors.
@@ -425,11 +433,11 @@ async function pointOf(scope: Scope, selector: string, mode: string): Promise<Po
  * tell from a person's. A hidden tab has no native input and is always driven
  * through the DOM.
  */
-async function click(page: AgentPage, scope: Scope, selector: string, count: 1 | 2, force = false, command = 'click'): Promise<{ note?: string; closed?: CdpSessionDetachedError }> {
+async function click(page: AgentPage, scope: Scope, selector: string, press: Press, force = false, command = 'click'): Promise<{ note?: string; closed?: CdpSessionDetachedError }> {
   const point = await pointOf(scope, selector, 'click');
-  if (point && !point.covered) return { closed: await nativeClick(page, scope, selector, point, count) };
+  if (point && !point.covered) return { closed: await nativeClick(page, scope, selector, point, press) };
   if (point?.covered && !force) throw new Error(`${selector} is covered by ${point.covered}, which a click there would hit; nothing was clicked. Close or accept what covers it first, or ${command} --force to click it through the DOM`);
-  await run(scope.channel, `return K.dom('click', ${js(selector)}, ${count})`);
+  await run(scope.channel, `return K.dom('click', ${js(selector)}, ${js(press)})`);
   return { note: point?.covered ? `the element was covered by ${point.covered}; it was clicked through the DOM` : undefined };
 }
 
@@ -459,7 +467,7 @@ async function write(page: AgentPage, scope: Scope, kind: 'fill' | 'type', selec
 
 async function check(page: AgentPage, scope: Scope, selector: string, wanted: boolean, force = false): Promise<string | undefined> {
   if (await run<boolean>(scope.channel, `return K.checked(${js(selector)})`) === wanted) return undefined;
-  const { note, closed } = await click(page, scope, selector, 1, force, wanted ? 'check' : 'uncheck');
+  const { note, closed } = await click(page, scope, selector, { count: 1 }, force, wanted ? 'check' : 'uncheck');
   if (closed) throw closed;
   await sleep(30);
   if (await run<boolean>(scope.channel, `return K.checked(${js(selector)})`) === wanted) return note;
@@ -512,7 +520,7 @@ async function act(page: AgentPage, tabId: string, action: BrowserAction): Promi
       const dialogs = page.dialogs.length, downloads = page.downloads;
       let note: string | undefined, value: unknown;
       if (action.kind === 'click') {
-        const clicked = await click(page, scope, action.selector, action.count ?? 1, action.force === true);
+        const clicked = await click(page, scope, action.selector, { count: action.count ?? 1, button: action.button, modifiers: action.modifiers }, action.force === true, action.count === 2 ? 'dblclick' : 'click');
         if (clicked.closed) return reply({ ok: true });
         note = clicked.note;
       }
