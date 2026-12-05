@@ -21,7 +21,7 @@ import { trustLetters } from '../contacts/letter-scopes.ts';
 import { searchJournalMessages } from '../journal-reads.ts';
 import { stopTarget } from '../delegation/composer-results.ts';
 import { recoverFolder } from './folder-recovery.ts';
-import type { Connection } from '../router.ts';
+import type { Connection, RpcContext } from '../router.ts';
 
 /**
  * A turn in a folder that is gone gets it back from its branch when it can
@@ -351,18 +351,23 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   });
   core.router.register('questions.list', (params) => core.threads.listQuestions(params.threadId));
   core.router.register('questions.ask', (params) => core.threads.askAsync(params));
-  core.router.register('questions.skip', (params) => {
-    core.threads.skipQuestion(params);
+  // A plugin answers as itself, so a card only the owner answers (a decision card, the Contacts bot's) refuses it.
+  const answeredBy = (ctx: RpcContext): string => {
+    const plugin = pluginActor(core, ctx.connection.identity);
+    return plugin === undefined ? 'user' : `the plugin ${plugin.pluginName}`;
+  };
+  core.router.register('questions.skip', (params, ctx) => {
+    core.threads.skipQuestion(params, answeredBy(ctx));
     return { ok: true } as const;
   });
-  core.router.register('questions.answer', (params) => {
+  core.router.register('questions.answer', (params, ctx) => {
     core.threads.answerQuestion({
       threadId: params.threadId,
       questionId: params.questionId,
       optionIds: params.optionIds,
       ...(params.text === undefined ? {} : { text: params.text }),
       ...(params.attachments === undefined ? {} : { attachments: params.attachments }),
-    });
+    }, answeredBy(ctx));
     return { ok: true } as const;
   });
 }

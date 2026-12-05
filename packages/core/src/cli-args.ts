@@ -23,6 +23,10 @@ export interface Parsed {
   title?: string;
   /** `boite ask --open <url>`: the page the card opens. */
   open?: string;
+  /** `boite ask --decide`: a mochi's decision card, with `--not-done` and `--review`. */
+  decide: boolean;
+  notDone?: string;
+  review?: string;
   name?: string;
   model?: string;
   effort?: string;
@@ -69,10 +73,10 @@ export interface Parsed {
 /** The flags that start a thread or a subagent without part of the user's setup. */
 const CONTEXT_FLAGS = { '--context': 'preset', '--keep': 'keep', '--drop': 'drop', '--tools': 'tools', '--rules': 'rules', '--rules-file': 'rulesFile' } as const;
 
-const BOOLEAN_OPTIONS = ['json', 'multiple', 'worktree', 'wait', 'archived', 'skip', 'refresh'] as const;
+const BOOLEAN_OPTIONS = ['json', 'multiple', 'worktree', 'wait', 'archived', 'skip', 'refresh', 'decide'] as const;
 const NUMBER_OPTIONS = ['timeout', 'last', 'before', 'offset'] as const;
 const TEXT_OPTIONS = {
-  '--request-id': 'requestId', '--title': 'title', '--open': 'open', '--name': 'name',
+  '--request-id': 'requestId', '--title': 'title', '--open': 'open', '--name': 'name', '--not-done': 'notDone', '--review': 'review',
   '--project': 'project', '--why': 'why', '--domain': 'domain',
   '--instructions-file': 'instructionsFile', '--picture': 'picture', '--core': 'core',
   '--machine': 'machine', '--entry': 'entry', '--thread': 'thread', '--data-dir': 'dataDir',
@@ -148,7 +152,7 @@ function browserText(words: string[]): boolean {
 }
 
 export function parse(argv: string[]): Parsed {
-  const parsed: Parsed = { positional: [], json: false, multiple: false, worktree: false, wait: false, archived: false, skip: false, refresh: false, thread: undefined, dataDir: undefined, channel: 'stable' };
+  const parsed: Parsed = { positional: [], json: false, multiple: false, worktree: false, wait: false, archived: false, skip: false, refresh: false, decide: false, thread: undefined, dataDir: undefined, channel: 'stable' };
   let helpFlag = false;
   let literalFrom = Infinity;
   const usage = (message: string) => {

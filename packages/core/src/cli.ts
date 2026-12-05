@@ -17,7 +17,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { AGENT_ENV } from '../../contracts/src/agent-door.ts';
 import { AGENT_SETTING_KEYS } from '../../contracts/src/agent-setting-requests.ts';
 import { SETTINGS_PAGES } from '../../contracts/src/setting-requests.ts';
-import type { AgentTask, AgentTaskChange, GitChange, PanelSurface, RpcParams, ServerUpdateStatus, SettingsReading, Todo } from '@boite/contracts';
+import type { AgentTask, AgentTaskChange, DecisionReview, GitChange, PanelSurface, RpcParams, ServerUpdateStatus, SettingsReading, Todo } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import { CORE_VERSION } from './version.ts';
 import { resolveDataDir } from './paths.ts';
@@ -145,6 +145,15 @@ function placeHint(caption: string, source: string): string {
 
 function absolute(cwd: string, path: string): string {
   return isAbsolute(path) ? path : resolve(cwd, path);
+}
+
+/** `ask --review`: `diff`, `diff:<path>`, a page's address, or `<file>[:line]` as `boite show` takes it. */
+function decisionReview(cwd: string, spec: string): DecisionReview {
+  if (spec === 'diff') return { kind: 'diff' };
+  if (spec.startsWith('diff:')) return { kind: 'diff', path: absolute(cwd, spec.slice(5)) };
+  if (/^https?:\/\//i.test(spec)) return { kind: 'browser', url: spec };
+  const { path, line } = splitLine(spec);
+  return { kind: 'file', path: absolute(cwd, path), ...(line === undefined ? {} : { line }) };
 }
 
 function taskRow(task: AgentTask): string {
@@ -568,6 +577,17 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
         return;
       }
       const text = want(0, 'a question');
+      if (parsed.decide) {
+        const lines = rest.slice(1);
+        if (lines.length === 0) throw new Usage('ask --decide needs the title, then one argument per line of exactly what goes');
+        if (parsed.notDone === undefined) throw new Usage('ask --decide needs --not-done "<what you leave undone>"');
+        if (parsed.multiple || parsed.open !== undefined) throw new Usage('ask --decide takes no --multiple or --open: the card offers Go and Not yet, and --review opens what to check');
+        const review = parsed.review === undefined ? undefined : decisionReview(io.cwd, parsed.review);
+        const asked = await client.call('questions.ask', { threadId, text, decision: { lines, notDone: parsed.notDone, ...(review === undefined ? {} : { review }) } });
+        print([`asked: ${asked.questionId}`, 'Wait for the answer, a message: Go is good once, for exactly these lines; Not yet means nothing goes.'], asked);
+        return;
+      }
+      if (parsed.notDone !== undefined || parsed.review !== undefined) throw new Usage('--not-done and --review go with ask --decide');
       const options = rest.slice(1);
       const asked = await client.call('questions.ask', { threadId, text, ...(options.length > 0 ? { options } : {}), ...(parsed.multiple ? { multiple: true } : {}), ...(parsed.open === undefined ? {} : { open: parsed.open }) });
       print([`asked: ${asked.questionId}`, 'Keep working. The answer arrives as a message quoting the question; without one, go on with a sensible default.'], asked);

@@ -1,5 +1,6 @@
 import type { DelegationConfig, DelegationProfile, PermissionMode, RequestId } from './index';
 import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';
+import type { AgentRights } from './agent-rights.ts';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
 import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
@@ -289,6 +290,15 @@ export interface AgentProfile extends AgentRecord {
    * null clears it, and a stored profile never holds null.
    */
   watchMinutes?: number | null;
+  /**
+   * What it does alone, shows on a decision card and waits for, and never
+   * does (`AgentRights`): instructions its context block carries. Only the
+   * owner writes them; a card may add one line to `alone`. A save that omits
+   * it keeps it; null or three empty lists clear it. A new mochi whose
+   * creation names none starts from `AGENT_RIGHTS_PROPOSED`; one made before
+   * has none until the owner writes them.
+   */
+  rights?: AgentRights | null;
 }
 export interface AgentMoveParams { agentId: string; machine: string; requestId?: string }
 export interface AgentMoveResult {

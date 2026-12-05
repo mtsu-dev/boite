@@ -19,6 +19,7 @@ import type { FakeContext } from './context';
 import { pickModel } from './delegation';
 import { modelsOf } from './provider-catalog';
 import { askAgentSetting, askSetting } from './requests';
+import { checkAloneProposal, spendGo } from './decisions';
 import { BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './builtin-bots';
 
 const refused = (message: string, data?: Record<string, unknown>) => new RpcFailure({ code: RpcErrorCode.Refused, message, ...(data ? { data } : {}) });
@@ -113,7 +114,11 @@ export function requestAgentSetting(ctx: FakeContext, thread: Thread, turn: Turn
   if (agent.builtin && params.key === 'status' && params.value === 'archived') throw refused(BUILTIN_NEVER_ARCHIVED, { field: 'value', key: 'status' });
   const checked = checkAgentSettingRequest(params, context(ctx, agent), openOn(ctx, thread.id));
   if (!checked.ok) throw refused(checked.message, checked.data);
-  return { questionId: askAgentSetting(ctx, thread, turn, checked.reason, checked.options, checked.setting), setting: checked.setting };
+  // As the core: a line for Alone is the mochi's own proposal, once per Go on a decision card.
+  if (checked.setting.key === 'alone') checkAloneProposal(ctx, thread, agent, params.value);
+  const questionId = askAgentSetting(ctx, thread, turn, checked.reason, checked.options, checked.setting);
+  if (checked.setting.key === 'alone') spendGo(ctx, agent.id);
+  return { questionId, setting: checked.setting };
 }
 
 /** Every open card the agents' settings now answer settles; one about a removed or archived agent closes. */
@@ -168,6 +173,7 @@ function write(ctx: FakeContext, agent: AgentProfile, key: AgentSettingAsk['key'
     case 'watch': return ctx.agents.writeSetting(agent.id, { profile: { watchMinutes: value as number | null } });
     // The morning brief is a routine: the profile stays as it was.
     case 'morningBrief': ctx.agents.morning(agent.id, value as string | null); return ctx.agents.profileOf(agent.id)!;
+    case 'alone': return ctx.agents.writeSetting(agent.id, { profile: { rights: { alone: value as string[], ask: agent.rights?.ask ?? [], never: agent.rights?.never ?? [] } } });
   }
 }
 
@@ -294,8 +300,8 @@ export function agentSettingMethods(ctx: FakeContext): Handlers {
       if (!agent) throw refused(`unknown profile ${setting.agentId}`);
       if (agent.status === 'archived') throw refused(`agents.settings.apply: ${agent.name} is archived`, { field: 'questionId' });
       let value = setting.value;
-      // As the core: a name is checked again, another card may have given it away since; a model too.
-      if (params.value !== undefined || setting.key === 'name' || setting.key === 'model') {
+      // As the core: a name is checked again, another card may have given it away since; a model and an Alone line too.
+      if (params.value !== undefined || setting.key === 'name' || setting.key === 'model' || setting.key === 'alone') {
         const normalized = normalizeAgentSetting(setting.key, params.value ?? agentSettingProposal(setting, agent), context(ctx, agent, true));
         if (!normalized.ok) throw refused(normalized.message, { field: 'value', key: setting.key });
         value = normalized.value;

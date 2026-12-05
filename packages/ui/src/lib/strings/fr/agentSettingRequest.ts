@@ -45,6 +45,7 @@ export const fr: Translation = {
       notify: 'Me prévenir',
       watch: 'Rythme de veille',
       morningBrief: 'Point du matin',
+      alone: 'Fait seul',
     },
   }
 };
