@@ -85,6 +85,8 @@ export class InstallManager {
   #failed = new Map<ProviderId, ProviderInstallState>();
   /** How many live processes are running out of this provider's managed files. */
   #leases = new Map<ProviderId, number>();
+  /** Whoever waits for the last of those processes to end. */
+  #unleased = new Map<ProviderId, (() => void)[]>();
   #waiters = new Map<ProviderId, ((outcome: InstallOutcome) => void)[]>();
   /** The record `current` held when last read, with the file's identity then: every provider list reads it. */
   #records = new Map<ProviderId, { stamp: string; record: ReleaseRecord }>();
@@ -208,11 +210,32 @@ export class InstallManager {
       this.#leases.delete(providerId);
       // The last process may have run out of a release an update replaced.
       queueMicrotask(() => this.prune(providerId));
+      const waiting = this.#unleased.get(providerId) ?? [];
+      this.#unleased.delete(providerId);
+      for (const resolve of waiting) resolve();
     } else this.#leases.set(providerId, count - 1);
   }
 
   leaseCount(providerId: ProviderId): number {
     return this.#leases.get(providerId) ?? 0;
+  }
+
+  /** True once no process this provider launched is left, false when some still run after `timeoutMs`. */
+  whenUnleased(providerId: ProviderId, timeoutMs: number): Promise<boolean> {
+    if (this.leaseCount(providerId) === 0) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        const left = (this.#unleased.get(providerId) ?? []).filter((waiter) => waiter !== done);
+        if (left.length === 0) this.#unleased.delete(providerId);
+        else this.#unleased.set(providerId, left);
+        resolve(false);
+      }, timeoutMs);
+      this.#unleased.set(providerId, [...(this.#unleased.get(providerId) ?? []), done]);
+    });
   }
 
   /**

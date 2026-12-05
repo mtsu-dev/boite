@@ -3,8 +3,9 @@ import { gzipSync } from 'fflate';
 /**
  * A gzipped ustar archive the way npm packs a package. A name past the
  * 100-byte field goes in a pax header before its entry, as npm writes it.
+ * `level` 0 stores a large member as it is, so packing it costs no time.
  */
-export function tarball(entries: { name: string; bytes?: Uint8Array; type?: string }[]): Uint8Array {
+export function tarball(entries: { name: string; bytes?: Uint8Array; type?: string }[], level?: 0): Uint8Array {
   const blocks: Uint8Array[] = [];
   const text = new TextEncoder();
   const header = (name: string, size: number, type: string): Uint8Array => {
@@ -42,5 +43,5 @@ export function tarball(entries: { name: string; bytes?: Uint8Array; type?: stri
     blocks.push(header(entry.name, bytes.byteLength, entry.type ?? '0'), body(bytes));
   }
   blocks.push(new Uint8Array(1024));
-  return gzipSync(Buffer.concat(blocks));
+  return gzipSync(Buffer.concat(blocks), level === undefined ? {} : { level });
 }

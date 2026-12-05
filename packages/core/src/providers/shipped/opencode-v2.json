@@ -9,7 +9,7 @@
   "profiles": {
     "windows": {
       "detect": {},
-      "update": { "args": ["upgrade"], "latestNpm": "@opencode/cli" },
+      "update": { "args": ["upgrade"], "latestNpm": "@opencode/cli", "standalone": { "npm": "@opencode/cli-windows-{arch}", "path": "package/bin/opencode.exe" } },
       "executable": [
         { "kind": "file", "value": "{agentsDir}/package/bin/opencode.exe" },
         { "kind": "file", "value": "{npmRoot}/@opencode/cli/bin/opencode.exe" },
@@ -32,7 +32,7 @@
     },
     "linux": {
       "detect": {},
-      "update": { "args": ["upgrade"], "latestNpm": "@opencode/cli" },
+      "update": { "args": ["upgrade"], "latestNpm": "@opencode/cli", "standalone": { "npm": "@opencode/cli-linux-{arch}", "path": "package/bin/opencode" } },
       "executable": [
         { "kind": "path", "value": "opencode2" },
         { "kind": "file", "value": "{home}/.opencode/bin/opencode2" },
@@ -46,7 +46,7 @@
     },
     "macos": {
       "detect": {},
-      "update": { "args": ["upgrade"], "latestNpm": "@opencode/cli" },
+      "update": { "args": ["upgrade"], "latestNpm": "@opencode/cli", "standalone": { "npm": "@opencode/cli-darwin-{arch}", "path": "package/bin/opencode" } },
       "executable": [
         { "kind": "path", "value": "opencode2" },
         { "kind": "file", "value": "{home}/.opencode/bin/opencode2" },

@@ -1,14 +1,12 @@
 import { ACTIVE_THREAD_STATUSES } from '@boite/contracts';
-import { realpathSync } from 'node:fs';
-import { userInfo } from 'node:os';
-import { resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { HarnessUpdate, OsProfile, ProviderDescriptor, ProviderId, ProviderInstall, ProviderSelfUpdate, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { notFound, refused } from '../errors.ts';
-import { currentOs } from '../paths.ts';
+import { providerAgentDir } from '../paths.ts';
 import type { InstallOutcome } from './install.ts';
-import { npmCli, npmInstallOf, unwritableDir, type NpmCommand } from './npm.ts';
+import { npmCli, type NpmCommand } from './npm.ts';
 import { UpdateUndone, installKeepingStart, npmLatest, npmUpdate, runNpmUpdate, type NpmUpdate } from './update-npm.ts';
 import { profileFor, programBehindWrappers, resolveCommand } from './resolve.ts';
 import { BACKGROUND_LIMIT_MS, backgroundHolders, resumeCut, withCut } from './update-background.ts';
@@ -20,8 +18,10 @@ import { forgetWhich } from './which.ts';
 import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, upToDate } from './install-latest.ts';
 import { logUpdate } from './install-log.ts';
 import { capture, failureSummary, stuckReason } from './update-output.ts';
+import { NPM_REGISTRY, replaceStandalone, STANDALONE_IDLE_MS, STANDALONE_WAIT_MS, standaloneRelease, type StandaloneRelease } from './update-standalone.ts';
+import { assertNpmWritable, inside, programIdentity, updaterEnv, whoRuns } from './update-program.ts';
 
-export { readVersion };
+export { inside, readVersion };
 
 /**
  * The earliest automatic check after the core is up, so nothing spawns or
@@ -52,12 +52,6 @@ function updateThreadId(providerId: ProviderId): string {
   return `update:${providerId}`;
 }
 
-
-/** True when the path sits under that directory, a sibling sharing its first letters left out. */
-export function inside(dir: string, path: string): boolean {
-  const fold = (value: string): string => (currentOs() === 'linux' ? value : value.toLowerCase());
-  return fold(path).startsWith(fold(dir.endsWith(sep) ? dir : dir + sep));
-}
 
 /**
  * An update asked for while agents of its provider work. `background`: an
@@ -90,46 +84,6 @@ interface Target {
 }
 
 /**
- * Which copy of an agent a reading belongs to: the program with its links
- * followed, so `~/.local/bin/claude` moved from an npm install to a native one
- * is another program even though its path did not change.
- */
-function programIdentity(program: string): string {
-  try {
-    return realpathSync(program);
-  } catch {
-    return program;
-  }
-}
-
-/** The account the core runs as, for a message about what it may write. */
-function whoRuns(): string {
-  try {
-    return userInfo().username;
-  } catch {
-    return 'the core\'s user';
-  }
-}
-
-/**
- * The environment an agent's own program runs under here. An npm install is
- * updated by `npm install -g`, which writes under npm's configured prefix: it
- * is pointed at the prefix the running copy lives in, whatever the user's npm
- * configuration names, so the updater replaces the copy Boite runs.
- */
-function updaterEnv(program: string, updateEnv: Record<string, string>, npmPrefix?: string): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = {};
-  // npm's own install keeps the prefix read before it ran: a release that broke the program also breaks reading it.
-  const prefix = npmPrefix ?? npmInstallOf(program)?.prefix ?? null;
-  for (const [key, value] of Object.entries(process.env)) {
-    if (prefix !== null && key.toLowerCase() === 'npm_config_prefix') continue;
-    env[key] = value;
-  }
-  if (prefix !== null) env['npm_config_prefix'] = prefix;
-  return { ...env, ...updateEnv };
-}
-
-/**
  * Keeps the agents of this machine current. Each core looks after its own:
  * a client connected to three machines hears three lists and asks the machine
  * that owns the agent to update it, and a server with `autoUpdateHarnesses`
@@ -148,6 +102,11 @@ export class HarnessUpdates {
   #lastCheckAt: number | null = null;
   /** Test seams: the registry read, npm's own CLI, the only providers a check may touch, how long a version read, an updater, a pause and background work may take. */
   npmLatest: (name: string) => Promise<string> = (name) => npmLatest(name, VERSION_TIMEOUT_MS);
+  /** Test seams: the registry a standalone copy's release comes from, and how long its swap waits for the agent's processes. */
+  npmRegistry = NPM_REGISTRY;
+  standaloneWaitMs = STANDALONE_WAIT_MS;
+  /** Ends a standalone download in flight when the core closes. */
+  readonly #stop = new AbortController();
   npmCli: () => NpmCommand | null = npmCli;
   only: ReadonlySet<ProviderId> | null = null;
   versionTimeoutMs = VERSION_TIMEOUT_MS;
@@ -229,6 +188,7 @@ export class HarnessUpdates {
 
   close(): void {
     this.#closed = true;
+    this.#stop.abort();
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     for (const id of this.#entries.keys()) this.#core.procs.killTree(updateThreadId(id));
@@ -286,6 +246,21 @@ export class HarnessUpdates {
       return this.#describe(providerId)!;
     }
     if (entry.state === 'updating') throw refused(`${target.descriptor.name} is already updating`, { providerId });
+    // A failed row keeps what was read before it failed: the program may have
+    // reached the newest release since, by hand or by its own updater. It is read
+    // again, and one that has calms down rather than run an updater for nothing.
+    if (entry.state === 'failed' && target.route === 'self') {
+      const read = await this.#read(target).catch(() => null);
+      this.#assertOpen();
+      const now = this.#entries.get(providerId);
+      if (now?.state === 'updating') throw refused(`${target.descriptor.name} is already updating`, { providerId });
+      if (read !== null && now?.state === 'failed') {
+        entry = { route: target.route, ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program };
+        this.#put(providerId, entry);
+        this.#writeReadings();
+        if (entry.latest !== null && !this.#newer(entry)) return this.#describe(providerId)!;
+      } else if (now !== undefined) entry = now;
+    }
     // An agent with no way to name its newest release is still updated on request:
     // its updater checks by itself, and what it installed is read afterwards.
     const blind = target.route === 'self' && entry.latest === null && entry.current !== null;
@@ -595,10 +570,14 @@ export class HarnessUpdates {
       if (target.route === 'managed') await this.#runManaged(target);
       else if (pkg !== null) said = await this.#apt.upgrade(pkg, target.program, this.versionTimeoutMs, this.updateTimeoutMs, (...run) => this.#run(target, ...run));
       else {
-        this.#assertWritable(target);
         const spec = target.profile.update as ProviderSelfUpdate;
-        const npm = npmUpdate(target.program, spec.latestNpm, before.latest, this.npmCli());
-        said = npm === null ? await this.#run(target, spec.args, this.updateTimeoutMs) : await this.#runNpm(target, before, npm);
+        const standalone = standaloneRelease(target.program, target.profile);
+        if (standalone !== null) said = await this.#runStandalone(target, before, standalone);
+        else {
+          assertNpmWritable(target.descriptor.name, target.program);
+          const npm = npmUpdate(target.program, spec.latestNpm, before.latest, this.npmCli());
+          said = npm === null ? await this.#run(target, spec.args, this.updateTimeoutMs) : await this.#runNpm(target, before, npm);
+        }
       }
       // The new release may list other models: its lists go before anything waits on a registry (a managed one's as it landed).
       ran = true;
@@ -647,34 +626,40 @@ export class HarnessUpdates {
       starts: () => this.#current(target),
       profile: target.profile,
       install,
-      broken: () => {
-        this.#skips[id] = npm.version;
-        writeSkips(this.#core.dataDir, this.#skips);
-      },
-      // The program came back or is gone for good: clients list it as it stands.
-      settled: async () => {
-        forgetReleaseCatalogs(this.#core, id);
-        await this.#core.providers.settle(this.versionTimeoutMs);
-        if (this.#closed || this.#core.stopping) return;
-        this.#core.bus.emit('providers.updated', this.#core.providers.list());
-      },
+      broken: () => this.#skipBroken(id, npm.version),
+      settled: () => this.#settleUndone(id),
     });
   }
 
-  /**
-   * Refuses, before anything runs, an npm install this user cannot replace: a
-   * copy root installed system-wide would otherwise run its updater for nothing
-   * and bury the one fact that matters in npm's output.
-   */
-  #assertWritable(target: Target): void {
-    const install = npmInstallOf(target.program);
-    const denied = install === null ? null : unwritableDir(install);
-    if (install === null || denied === null) return;
-    const user = whoRuns();
-    throw new Error(
-      `${target.descriptor.name} is installed under ${install.prefix}, and ${user} cannot write ${denied}, so its updater cannot replace it. ` +
-        `Install it under an npm prefix ${user} owns and put that prefix's bin directory first on the core's PATH.`,
-    );
+  /** The newest release put in place of a copy no installer owns ({@link replaceStandalone}), skipped once it does not start here. */
+  async #runStandalone(target: Target, before: Entry, release: StandaloneRelease): Promise<string> {
+    const id = target.descriptor.id;
+    const installs = this.#core.providers.installs;
+    // An update asked for with no reading of the newest release reads it now.
+    const version = before.latest ?? await this.npmLatest(release.latestNpm);
+    return replaceStandalone({
+      name: target.descriptor.name, program: target.program, version, pkg: release.pkg, member: release.member, registry: this.npmRegistry,
+      stageDir: join(providerAgentDir(this.#core.dataDir, id), 'standalone'), dataDir: this.#core.dataDir, user: whoRuns(),
+      signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(this.updateTimeoutMs)]), idleMs: STANDALONE_IDLE_MS,
+      // The file under the program's path changed: what was read of it before no longer counts.
+      starts: () => { forgetWhich(); recheckVersions(); return this.#current(target); },
+      unleased: (timeoutMs) => installs.whenUnleased(id, timeoutMs), leases: () => installs.leaseCount(id), leaseWaitMs: this.standaloneWaitMs,
+      broken: () => this.#skipBroken(id, version), settled: () => this.#settleUndone(id), log: (level, message) => this.#core.log(level, message),
+    });
+  }
+
+  /** A release that did not start here is skipped until a newer one. */
+  #skipBroken(id: ProviderId, version: string): void {
+    this.#skips[id] = version;
+    writeSkips(this.#core.dataDir, this.#skips);
+  }
+
+  /** A release undone left the program back or gone for good: clients list it as it stands. */
+  async #settleUndone(id: ProviderId): Promise<void> {
+    forgetReleaseCatalogs(this.#core, id);
+    await this.#core.providers.settle(this.versionTimeoutMs);
+    if (this.#closed || this.#core.stopping) return;
+    this.#core.bus.emit('providers.updated', this.#core.providers.list());
   }
 
   /**

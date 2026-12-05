@@ -3,6 +3,7 @@ import type { ExecutableCandidate, ProviderInstall, ProviderInstallLatest, Provi
 import { isNpmSpec } from './npm.ts';
 import { NPM_ROOT } from './resolve.ts';
 import { PLAIN_VERSION, SHA256_HEX } from './install-latest.ts';
+import { safeEntryPath } from './install-unpack.ts';
 import { reject, asObject, asString, asBoolean, asArray, asPositiveInteger, checkKeys, checkStringMap } from './validate-primitives.ts';
 
 const CANDIDATE_KINDS: readonly ExecutableCandidate['kind'][] = ['path', 'file', 'npm'];
@@ -123,7 +124,7 @@ function checkInstallLatest(value: unknown, file: string, field: string): Provid
 
 export function checkUpdate(value: unknown, file: string, field: string): ProviderSelfUpdate {
   const obj = asObject(value, file, field);
-  checkKeys(obj, ['versionArgs', 'latestNpm', 'latestArgs', 'args'], file, field);
+  checkKeys(obj, ['versionArgs', 'latestNpm', 'latestArgs', 'args', 'standalone'], file, field);
   const strings = (key: string): string[] =>
     asArray(obj[key], file, `${field}.${key}`).map((entry, index) => asString(entry, file, `${field}.${key}[${index}]`));
   const update: ProviderSelfUpdate = { args: strings('args') };
@@ -143,6 +144,26 @@ export function checkUpdate(value: unknown, file: string, field: string): Provid
   if (update.latestNpm !== undefined && update.latestArgs !== undefined) {
     reject(file, field, 'latestNpm or latestArgs, not both', `${field} names two sources for the newest version`);
   }
+  if (obj['standalone'] !== undefined) update.standalone = checkStandalone(obj['standalone'], update, file, `${field}.standalone`);
   return update;
+}
+
+/** The npm package and member a standalone copy is replaced with: a registry name once `{arch}` is in, and a path inside the tarball. */
+function checkStandalone(value: unknown, update: ProviderSelfUpdate, file: string, field: string): { npm: string; path: string } {
+  const obj = asObject(value, file, field);
+  checkKeys(obj, ['npm', 'path'], file, field);
+  // The version it installs is the one `latestNpm` names: without it there is nothing to install.
+  if (update.latestNpm === undefined) {
+    reject(file, field, 'latestNpm beside it', `${field} needs latestNpm, which names the release it installs`);
+  }
+  const npm = asString(obj['npm'], file, `${field}.npm`);
+  if (!/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(npm.replaceAll('{arch}', 'x64'))) {
+    reject(file, `${field}.npm`, 'an npm package name, such as @scope/name-{arch}', `${npm} is not an npm package name`);
+  }
+  const path = asString(obj['path'], file, `${field}.path`);
+  if (safeEntryPath(path) !== path || path.endsWith('/')) {
+    reject(file, `${field}.path`, 'a relative member path inside the tarball, such as package/bin/agent', `${field}.path is not a plain member path: ${path}`);
+  }
+  return { npm, path };
 }
 

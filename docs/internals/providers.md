@@ -1095,6 +1095,11 @@ accounts for, each point read off OpenCode 2.0.24 on Linux:
   `{agentsDir}/package/bin/opencode.exe`, the first executable candidate. It
   never claims the `opencode` name, so OpenCode 1 stays where it is. Linux and
   macOS have no managed install and link to the install guide.
+- An `opencode2` that no installer owns, its binary copied by hand into a
+  folder such as `~/.local/bin`, updates from the platform package of its
+  system, `@opencode/cli-<windows|linux|darwin>-<x64|arm64>`, which Boite puts
+  in its place ([standalone copies](agent-updates.md#standalone-copies)).
+  `opencode2 upgrade` cannot tell how such a copy was installed and fails.
 
 `test/opencode2.live.test.ts`, opt-in behind `BOITE_E2E_OPENCODE2=1`, turns the
 provider on, runs a turn, resumes it on a new process and moves the session to
