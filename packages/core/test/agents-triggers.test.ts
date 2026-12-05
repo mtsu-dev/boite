@@ -408,7 +408,7 @@ test.skipIf(process.platform === 'win32')('a file event queued behind a busy moc
   mkdirSync(folder);
   const project = await owner.call('projects.add', { path: folder, name: 'Project' });
   const { agent, threadId } = await makeAgent(h, owner, { projectIds: [project.id] });
-  const { trigger } = await save(agent.id, { kind: 'file', projectId: project.id, patterns: ['notes.txt'], debounceMs: 100 });
+  const { trigger } = await saveWatching(folder, agent.id, { kind: 'file', projectId: project.id, patterns: ['notes.txt'], debounceMs: 100 });
 
   await owner.call('turns.start', { threadId, prompt: 'manual hold' });
   await waitFor(() => driver.held.length === 1);
