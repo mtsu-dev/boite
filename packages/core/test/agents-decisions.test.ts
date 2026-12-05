@@ -118,3 +118,19 @@ test('a new mochi reads the proposed rights in its block, one saved without them
   expect(profileOf(agent.id).rights?.never).toEqual(AGENT_RIGHTS_PROPOSED.never);
   expect((await propose('push tags')).err).toContain('once per Go');
 });
+
+test('Apply checks an Alone line again: one the owner put on Never since the card was drawn is refused, and Alone stays as it was', async () => {
+  const driver = scripted(() => ({ text: 'Noted.' })); restore = driver.restore;
+  const { agent, threadId } = await makeAgent(h, client);
+  const { questionId } = await client.call('questions.ask', { threadId, text: 'Push the fix?', decision: DECISION });
+  await client.call('questions.answer', { threadId, questionId, optionIds: ['go'] });
+  const line = 'push to my own branches';
+  const card = await client.call('agents.settings.request', { threadId, key: 'alone', value: line, reason: 'The push went fine.' });
+  const { id, revision, createdAt: _created, updatedAt: _updated, ...value } = profileOf(agent.id);
+  const never = [...AGENT_RIGHTS_PROPOSED.never, line];
+  await client.call('agents.profile.save', { id, expectedRevision: revision, value: { ...value, rights: { ...AGENT_RIGHTS_PROPOSED, never } } });
+  // Never is not what the card asked about: it stays open.
+  expect(h.core.threads.listQuestions(threadId).map(question => question.id)).toContain(card.questionId);
+  expect(await thrown(client.call('agents.settings.apply', { threadId, questionId: card.questionId }))).toThrow(`alone: "${line}" is on the Never list, which no card changes`);
+  expect(profileOf(agent.id).rights).toEqual({ ...AGENT_RIGHTS_PROPOSED, never });
+});

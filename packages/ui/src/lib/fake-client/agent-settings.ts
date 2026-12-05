@@ -300,8 +300,8 @@ export function agentSettingMethods(ctx: FakeContext): Handlers {
       if (!agent) throw refused(`unknown profile ${setting.agentId}`);
       if (agent.status === 'archived') throw refused(`agents.settings.apply: ${agent.name} is archived`, { field: 'questionId' });
       let value = setting.value;
-      // As the core: a name is checked again, another card may have given it away since; a model too.
-      if (params.value !== undefined || setting.key === 'name' || setting.key === 'model') {
+      // As the core: a name is checked again, another card may have given it away since; a model and an Alone line too.
+      if (params.value !== undefined || setting.key === 'name' || setting.key === 'model' || setting.key === 'alone') {
         const normalized = normalizeAgentSetting(setting.key, params.value ?? agentSettingProposal(setting, agent), context(ctx, agent, true));
         if (!normalized.ok) throw refused(normalized.message, { field: 'value', key: setting.key });
         value = normalized.value;
