@@ -369,9 +369,8 @@ export class AgentBrowser {
     const retitled = tab.url === info.url;
     tab.url = info.url; retitle(tab, info.title);
     this.#changed(tab.threadId);
-    // Chrome names a committed document by its address until it hears its title, from the browser process,
-    // and that can come after the page read its own title at DOMContentLoaded: the page's own title wins.
-    // A frozen or crashed page runs no script, so it is not asked.
+    // Chrome names a committed document by its address until it hears its title, which can come after the page read its own
+    // title at DOMContentLoaded: the page's own title wins. A frozen or crashed page runs no script, so it is not asked.
     if (retitled && namesAddress(info.title, info.url) && !tab.sleep.asleep && !tab.sleep.crashed) tab.readTitle?.();
   }
 
