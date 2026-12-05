@@ -508,6 +508,67 @@ What the numbers show:
   On loopback the machine answers before the list is placed, and the phone
   opens on the conversation itself.
 
+### On an agent that names a model's scale late
+
+`--agent acp` runs the same launch with the conversation on the ACP fixture
+(`packages/core/test/fixtures/acp-agent.ts`) on its `fake-smart` model at
+`high`. Like OpenCode, it names a model's effort scale only once a session is
+on that model, so its general list gives `fake-smart` no scale and a second
+read for that model alone does. Before each measured launch the bench changes
+the agent's descriptor and puts it back, so the machine forgets every list it
+read, as after a restart, while the device's models cache still matches the
+agent. The "effort chip drawn with the field" row says whether the effort
+control was on screen in the frame the field first was reachable.
+
+On 2026-12-05, same container, 5 runs each, before and after builds run one
+after the other with
+`BOITE_E2E_PREBUILT_UI=1 bun run bench/startup-restore.ts --agent acp --runs 5`:
+
+| | desktop, loopback | phone, loopback | desktop, +150 ms RTT | phone, +150 ms RTT |
+| --- | ---: | ---: | ---: | ---: |
+| field moved after it was drawn, px, before | 0 (0) | 48 (48) | 0 (0) | 48 (48) |
+| field moved after it was drawn, px, after | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
+| effort chip drawn with the field, before | 5/5 | 0/5 | 5/5 | 2/5 |
+| effort chip drawn with the field, after | 5/5 | 5/5 | 5/5 | 5/5 |
+| first tap on the field took it, before | - | 4/5 | - | 4/5 |
+| first tap on the field took it, after | - | 5/5 | - | 5/5 |
+| typed key kept, before / after | 5/5, 5/5 | 4/5, 5/5 | 5/5, 5/5 | 4/5, 5/5 |
+| typed key in the composer, after | 377 (445) | 1597 (1900) | 453 (483) | 2850 (4052) |
+
+The machine's load was 15 during the before runs and 28 during the after runs,
+from other work: the times are not comparable between the two and are given
+for the after build only. The counts are what changed.
+
+Two causes put the phone's field 48 px off, both on the way the models
+reach the composer:
+
+- The plain models cache was read back only when the account list answered,
+  and compared with the providers then on screen. When the account list came
+  first, the providers were still empty, the cache was refused, and the
+  composer was drawn with no model at all. It is now read back by whichever of
+  the two lists answers last.
+- The agent's general list, answered by a restarted machine, names no scale
+  for `fake-smart`. The cache and the copy showed one; the answer took it off
+  until the model's own read put it back, and the row under the field changed
+  height each time. The scale the list on screen showed
+  now stays drawn until that read answers, whatever list showed it: the copy,
+  the cache or an earlier answer ([machines](machines.md)).
+
+Desktop is unaffected: at 1280 px the effort control fits on the same row,
+so the field does not move when it comes and goes.
+
+### Not measured
+
+- The Android app. It loads its own `--mode mobile` files in Android's
+  WebView, with no service worker and no entry page to fetch
+  ([android-native](android-native.md)). The phone cells run the web bundle in
+  Chromium at phone size with a slowed CPU; they share the store, the
+  composer and the row that moved, not the WebView's start or its file
+  loading. Measuring it needs a phone on `adb`, which this run did not have.
+- The desktop app. It loads its UI from itself in the system webview:
+  WebKitGTK on Linux has no DevTools protocol for this bench to drive, and
+  WebView2 needs Windows. Its start is in `bench/startup.ts`.
+
 ## Naming a long conversation
 
 `bun run bench/retitle.ts` creates 5,000 messages containing about 40 MB of text

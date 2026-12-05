@@ -1366,9 +1366,12 @@ test.each([
   ['a scale that is not a list', listing([{ id: 'm', name: 'M', effort: { levels: {}, default: 'high' } }])],
   ['a scale holding something other than a level', listing([{ id: 'm', name: 'M', effort: { levels: [null] } }])],
   ['an alias that is not one', listing([{ id: 'm', name: 'M', aliases: [null] }])],
+  ['an account whose label is not text', { providers: [], accounts: [{ id: 'a', providerId: 'echo', label: 42, identity: null }], models: null }],
+  ['an account whose identity is neither text nor null', { providers: [], accounts: [{ id: 'a', providerId: 'echo', label: 'A', identity: {} }], models: null }],
   ['a speed that is not one', listing([{ id: 'm', name: 'M', speeds: [null, { id: 'fast', label: 'Fast' }] }])],
-  ['an agent without its capabilities', { providers: [{ id: 'echo', models: [] }], accounts: [], models: null }],
-  ['an agent whose own models are not models', { providers: [{ id: 'echo', capabilities: { approvals: true }, models: [{ id: 'm', name: 'M', effort: { levels: [{ label: 'High' }] } }] }], accounts: [], models: null }],
+  ['an agent without its capabilities', { providers: [{ id: 'echo', name: 'Echo', shortName: 'Echo', protocol: 'echo', models: [] }], accounts: [], models: null }],
+  ['an agent whose name is not text', { providers: [{ id: 'echo', name: 42, shortName: 'Echo', protocol: 'echo', capabilities: { approvals: true }, models: [] }], accounts: [], models: null }],
+  ['an agent whose own models are not models', { providers: [{ id: 'echo', name: 'Echo', shortName: 'Echo', protocol: 'echo', capabilities: { approvals: true }, models: [{ id: 'm', name: 'M', effort: { levels: [{ label: 'High' }] } }] }], accounts: [], models: null }],
 ])('a copy with %s is read without its agents', async (_case, agents) => {
   const { snapshots, scope, write, backend, threads } = await returning();
   await write({ agents });
@@ -1574,6 +1577,24 @@ test('a send on a lent scale still asks the model\'s own read before it trusts t
   const { store, row, model, hold } = await lentScale();
   void store.prepareDraftChoice({ providerId: row.providerId, accountId: row.accountId, permissionMode: 'default', model: model.id, effort: 'high' }, { background: true });
   await vi.waitFor(() => expect(hold.reads).toBe(1));
+});
+
+test('the plain models cache comes back when the machine answers its accounts before its agents', async () => {
+  const { store, backend, threads } = await returning();
+  const row = threads.find(thread => thread.id === 't-descriptors')!;
+  const key = `${row.providerId}::${row.accountId}`;
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.probeModels(row.providerId, row.accountId, true);
+  const list = store.probedModels[key];
+  expect(list?.length).toBeGreaterThan(0);
+  window.dispatchEvent(new Event('pagehide'));
+  // The next launch, no copy of the agents kept: the agents' list lands after the accounts'.
+  const next = new Store();
+  stores.push(next);
+  const answered = stubSocket(backend, method => method === 'providers.list' && !answered.includes('accounts.list'));
+  await next.boot();
+  expect(next.probedModels[key]).toEqual(list);
 });
 
 test('a model starred on an account still the copy\'s, its account list having failed, shares no label of the copy', async () => {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MODEL_CACHE_WRITE_MS, Models, sameJson } from './models.svelte';
 import type { StoreContext } from './context';
+import type { ModelInfo } from '@boite/contracts';
 import { retainRows } from './snapshot-reads';
 import { speedControl } from '../model-speeds';
 import { modelFavorites, resolveFavorites } from '../model-favorites.svelte';
@@ -151,7 +152,11 @@ test('a look asks nothing for an account that is signed out or failing', () => {
   expect(call).toHaveBeenCalledTimes(1);
 });
 
-test('the copy\'s scale stays on an agent whose general list names none, until that model\'s own read answers', async () => {
+test.each([
+  ['the copy', (cache: Models, key: string, list: ModelInfo[]) => cache.showKept(key, list)],
+  // A restart of the machine forgets every scale but the session's own: the plain cache still held them.
+  ['the plain cache', (cache: Models, key: string, list: ModelInfo[]) => { cache.probedModels = { [key]: list }; }],
+])('the scale %s showed stays on an agent whose general list names none, until that model\'s own read answers', async (_source, show) => {
   const opencode = { id: 'opencode', name: 'OpenCode', protocol: 'acp', models: [] };
   const account = { id: 'acc-o', providerId: 'opencode', label: 'Main', status: 'ok' };
   const key = 'opencode::acc-o';
@@ -163,7 +168,7 @@ test('the copy\'s scale stays on an agent whose general list names none, until t
   const store = { providers: [opencode], accounts: [account], accountOf: () => account,
     modelsOf: (provider: string, id: string) => cache.modelsOf(provider, id), probeModels: (provider: string, id: string) => cache.probeModels(provider, id) };
   const cache: Models = new Models({ client: { state: 'ready', call }, connection, store } as unknown as StoreContext);
-  cache.showKept(key, [{ id: 'm', name: 'M', effort: scale }]);
+  show(cache, key, [{ id: 'm', name: 'M', effort: scale }]);
   const effort = cache.probeModelEffort('opencode', 'acc-o', 'm');
   await vi.waitFor(() => expect(call).toHaveBeenCalledWith('providers.probe', expect.objectContaining({ model: 'm' })));
   // The general list came without it: the chip keeps the copy's scale while the model's own read runs.

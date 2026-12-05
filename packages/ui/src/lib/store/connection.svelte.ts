@@ -825,6 +825,8 @@ export class Connection {
       slice(client.call('providers.list', {}), value => {
         if (revisions.providers !== this.ctx.metadataRevision.providers) return;
         s.providers = value.loaded; s.rejectedProviders = value.rejected; s.installStates = installStatesOf(value.loaded);
+        // The cache holds lists under both the providers and the accounts: whichever answers last lets it back in.
+        this.ctx.models.restoreModels();
         this.startup.agentsLoaded('providers');
       }),
       slice(client.call('accounts.list', {}), rows => {

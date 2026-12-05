@@ -118,28 +118,28 @@ export class Models {
   }
 
   /**
-   * Scales the copy showed that the machine's general list did not name, by probe key and model: an ACP agent
-   * (OpenCode) names a model's scale only once a session is on it. They are drawn over the machine's list
+   * Scales the list shown before (the copy's, the plain cache's or an earlier answer) named and the machine's general
+   * list did not, by probe key and model: an ACP agent (OpenCode) names a model's scale only once a session is on it,
+   * and a restarted core has forgotten every session but the current one. They are drawn over the machine's list
    * (`modelsOf`), never put in it, so no cache or remembered name holds them. A general list answered again (the
    * core sends it as an event and as an answer) keeps them; the model's own read, an answer naming its scale or
-   * dropping it, or a purge of the copy (`dropKept`) ends them.
+   * dropping it, a drop of the account's or agent's lists, or a purge of the copy (`dropKept`) ends them.
    */
   #lent = $state<Record<string, Record<string, NonNullable<ModelInfo['effort']>>>>({});
   #lentViews = new Map<string, { list: ModelInfo[]; lent: Record<string, NonNullable<ModelInfo['effort']>>; view: ModelInfo[] }>();
 
   /**
-   * The copy's list gives way to the machine's: what it showed a scale for and the answer did not is lent. A later
-   * answer keeps what was lent and still names no scale, except for `read`, the model that answer read on its own.
+   * The list shown gives way to the machine's answer: what it showed a scale for and the answer did not is lent. A
+   * later answer keeps what was lent and still names no scale, except for `read`, the model that answer read on its own.
    */
   #lend(key: string, before: ModelInfo[], models: ModelInfo[], read?: string): void {
     const providerId = key.slice(0, key.indexOf('::'));
     const held = this.#lent[key];
-    const kept = this.keeps(key);
     const lent: Record<string, NonNullable<ModelInfo['effort']>> = {};
-    if ((kept || held) && this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol === 'acp') {
+    if (this.ctx.store.providers.find(provider => provider.id === providerId)?.protocol === 'acp') {
       for (const row of models) {
         if (row.effort !== undefined || row.id === read) continue;
-        const shown = kept ? before.find(model => model.id === row.id)?.effort : held?.[row.id];
+        const shown = held?.[row.id] ?? before.find(model => model.id === row.id)?.effort;
         if (shown) lent[row.id] = shown;
       }
     }

@@ -7,7 +7,7 @@
  *
  *   bun run build:ui
  *   bun run bench/startup-restore.ts [--runs 5] [--rtt 150] [--only desktop|phone] [--link loopback|slow] [--cpu 4] [--json out.json]
- *     [--profile launch.cpuprofile]
+ *     [--profile launch.cpuprofile] [--agent echo|acp]
  *
  * The core holds the long conversation of `tests/e2e/lib/long-thread.ts` (200
  * messages, about 48 MB of parts) and a short one. Each run is a new browser
@@ -40,10 +40,17 @@
  * to read it in source names. Its launches open the worker's own file first,
  * so the profiler runs in the page's process, and so start with the service
  * worker running: read their profile, not their times.
+ *
+ * `--agent acp` puts the long conversation on an ACP agent that names a model's scale only once a session is on it,
+ * as OpenCode does (`packages/core/test/fixtures/acp-agent.ts`, on its `fake-smart` model at `high`): its general list
+ * gives that model no scale, and a second read for the model alone does. Before each measured launch its descriptor
+ * changes and comes back, so the machine forgets every list it read, as after a restart, and the agent stays the
+ * same one: the device's plain models cache still matches it. The first visit waits for the effort chip, so the
+ * device's copy and cache hold the scale.
  */
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { connect } from '../packages/core/src/client.ts';
 import { BrowserPage } from '../tests/e2e/lib/cdp.ts';
 import { mintPairing, pairingUrlOf, removeDirectory } from '../tests/e2e/lib/core.ts';
@@ -63,6 +70,8 @@ const LINK = flag('link', '');
 const JSON_OUT = flag('json', '');
 const PROFILE_OUT = flag('profile', '');
 const CPU = Number(flag('cpu', '4'));
+const AGENT = flag('agent', 'echo');
+if (AGENT !== 'echo' && AGENT !== 'acp') throw new Error(`--agent: expected echo or acp, got ${AGENT}`);
 const KEY = 'h';
 const RETAP_MS = 1_000;
 
@@ -90,13 +99,15 @@ interface Marks {
   jump: number;
   /** Phone only: what the first tap aimed at the drawn field reached instead of it, by its test id. */
   missed: string | null;
+  /** Whether the effort chip was on screen in the frame the field first was reachable; null when it never was. */
+  chip: boolean | null;
 }
 /** `taps`: the taps on the phone's field before it took the focus, 0 on desktop. */
 interface Run extends Marks { kept: boolean; taps: number; /** The first input event in any field, kept or not. */ typedAny: number | null }
 
 /** Installed before the page's own scripts on every document of the measured launch. */
 const PROBE = `(() => {
-  const marks = window.__restore = { list: null, fcp: null, socket: null, hello: null, transcript: null, composer: null, focus: null, typed: null, send: null, ready: null, jump: 0, missed: null };
+  const marks = window.__restore = { list: null, fcp: null, socket: null, hello: null, transcript: null, composer: null, focus: null, typed: null, send: null, ready: null, jump: 0, missed: null, chip: null };
   const Native = WebSocket;
   window.WebSocket = class extends Native {
     constructor(...args) {
@@ -132,7 +143,10 @@ const PROBE = `(() => {
   const frame = () => {
     const now = performance.now();
     if (marks.transcript === null && shown()) marks.transcript = now;
-    if (marks.composer === null && reachable(field())) marks.composer = now;
+    if (marks.composer === null && reachable(field())) {
+      marks.composer = now;
+      marks.chip = !!document.querySelector('[data-testid="composer-effort"]')?.checkVisibility();
+    }
     if (marks.focus === null && field() && document.activeElement === field()) marks.focus = now;
     const send = document.querySelector('[data-testid="composer-send"]');
     if (marks.typed !== null && marks.send === null && send && !send.disabled && field()?.value) marks.send = now;
@@ -232,7 +246,7 @@ async function typeWhenReady(page: BrowserPage, device: Device, longId: string, 
   return taps;
 }
 
-async function once(target: string, firstUrl: () => Promise<string>, longId: string, device: Device): Promise<Run> {
+async function once(target: string, firstUrl: () => Promise<string>, longId: string, device: Device, beforeLaunch: () => Promise<void>): Promise<Run> {
   const profile = mkdtempSync(join(tmpdir(), 'boite-bench-restore-'));
   try {
     // The visit before: the long conversation opened, then kept on this device.
@@ -256,12 +270,15 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       }
       await page.waitFor('document.querySelector(\'[data-testid="timeline"] [data-mid^="msg_fixture"]\')', 60_000);
       await page.waitFor(holds(longId), 30_000);
+      // The scale the agent names for this model alone, read before the copy is kept.
+      if (AGENT === 'acp') await page.waitFor('!!document.querySelector(\'[data-testid="composer-effort"]\')?.checkVisibility()', 30_000);
       // The startup list is written when the page is idle: let the open land in it.
       await sleep(2_500);
     } finally {
       await page.close();
     }
 
+    await beforeLaunch();
     // The launch measured.
     page = await browser(profile, device);
     try {
@@ -308,7 +325,7 @@ function median(values: (number | null)[]): number | null {
   return present.length % 2 === 1 ? present[middle]! : (present[middle - 1]! + present[middle]!) / 2;
 }
 
-const PHASES: [Exclude<keyof Marks, 'jump' | 'missed'>, string][] = [
+const PHASES: [Exclude<keyof Marks, 'jump' | 'missed' | 'chip'>, string][] = [
   ['fcp', 'first contentful paint'],
   ['socket', 'socket open'],
   ['hello', 'first frame from the machine'],
@@ -321,11 +338,37 @@ const PHASES: [Exclude<keyof Marks, 'jump' | 'missed'>, string][] = [
   ['send', 'Send live with the key typed'],
 ];
 
+/** The ACP agent of `--agent acp`; `run` changes its descriptor, so the machine forgets the lists it read. */
+function describeAcp(dataDir: string, run: number): void {
+  const profile = { detect: {}, executable: [{ kind: 'path', value: 'bun' }], isolation: {},
+    launch: { args: [resolve('packages/core/test/fixtures/acp-agent.ts')] }, env: { BENCH_RUN: String(run) } };
+  mkdirSync(join(dataDir, 'providers'), { recursive: true });
+  writeFileSync(join(dataDir, 'providers', 'bench-acp.json'), JSON.stringify({
+    id: 'bench-acp', schemaVersion: 1, name: 'Bench ACP', shortName: 'ACP', protocol: 'acp',
+    roots: ['{isolationDir}'], profiles: { windows: profile, linux: profile, macos: profile },
+    auth: { kind: 'none' }, models: [{ id: 'default', name: 'Agent default', default: true }],
+    capabilities: { approvals: true, hooks: false, checkpoint: false, images: true, planMode: false, resume: true },
+  }));
+}
+
 async function main(): Promise<void> {
   ensureProductionUi();
   const directory = mkdtempSync(join(tmpdir(), 'boite-bench-restore-project-'));
-  const seeded = await startCoreWithLongThread({}, directory);
+  const seeded = await startCoreWithLongThread({}, directory, undefined,
+    AGENT === 'acp' ? { providerId: 'bench-acp', model: 'fake-smart', effort: 'high', prepare: dataDir => describeAcp(dataDir, 0) } : undefined);
   const { core } = seeded;
+  let launches = 0;
+  const beforeLaunch = async () => {
+    if (AGENT !== 'acp') return;
+    const owner = await connect(core.url, core.token, { client: { name: 'bench', version: '0' } });
+    try {
+      // Changed and back: the machine forgets the lists it read, as after a restart, and the agent is the same one.
+      describeAcp(core.dataDir, ++launches);
+      await owner.call('providers.reload', {});
+      describeAcp(core.dataDir, 0);
+      await owner.call('providers.reload', {});
+    } finally { owner.close(); }
+  };
   const wires: Wire[] = [];
   const results: { device: Device; link: string; runs: Run[] }[] = [];
   try {
@@ -351,10 +394,10 @@ async function main(): Promise<void> {
         };
         const runs: Run[] = [];
         for (let index = 0; index < RUNS; index += 1) {
-          const run = await once(`${base}/`, firstUrl, seeded.long, device);
+          const run = await once(`${base}/`, firstUrl, seeded.long, device, beforeLaunch);
           runs.push(run);
           const ms = (value: number | null) => value === null ? 'never' : `${Math.round(value)}`;
-          console.log(`${device} ${link} run ${index + 1}: ${PHASES.map(([key]) => `${key} ${ms(run[key])}`).join(', ')}${device === 'phone' ? `, taps ${run.taps}` : ''}, jump ${run.jump}${run.missed === null ? '' : `, missed on ${run.missed}`}${run.kept ? '' : `, TYPED KEY LOST (input at ${ms(run.typedAny)})`}`);
+          console.log(`${device} ${link} run ${index + 1}: ${PHASES.map(([key]) => `${key} ${ms(run[key])}`).join(', ')}${device === 'phone' ? `, taps ${run.taps}` : ''}, jump ${run.jump}, chip ${run.chip === null ? 'never' : run.chip ? 'drawn' : 'missing'}${run.missed === null ? '' : `, missed on ${run.missed}`}${run.kept ? '' : `, TYPED KEY LOST (input at ${ms(run.typedAny)})`}`);
         }
         results.push({ device, link, runs });
       }
@@ -370,7 +413,7 @@ async function main(): Promise<void> {
 
   const label = (link: string) => link === 'slow' ? `+${RTT_MS} ms RTT` : 'loopback';
   // Shared machines skew every phase: the load says how far.
-  console.log(`\n${new Date().toISOString().slice(0, 10)}, ${RUNS} runs each, medians (worst) in ms from navigation start, ${seeded.messages}-message conversation restored, phone CPU slowed ${CPU}x${PROFILE_OUT === '' ? '' : ', PROFILED: not comparable'}, load ${loadavg().map((value) => value.toFixed(1)).join(' ')} on ${availableParallelism()} threads`);
+  console.log(`\n${new Date().toISOString().slice(0, 10)}, ${RUNS} runs each, medians (worst) in ms from navigation start, ${seeded.messages}-message conversation restored on ${AGENT === 'acp' ? 'a cold ACP agent' : 'Echo'}, phone CPU slowed ${CPU}x${PROFILE_OUT === '' ? '' : ', PROFILED: not comparable'}, load ${loadavg().map((value) => value.toFixed(1)).join(' ')} on ${availableParallelism()} threads`);
   console.log(`| phase | ${results.map((result) => `${result.device}, ${label(result.link)}`).join(' | ')} |`);
   console.log(`| --- | ${results.map(() => '---:').join(' | ')} |`);
   for (const [key, name] of PHASES) {
@@ -393,8 +436,9 @@ async function main(): Promise<void> {
     // Taken means one tap and the field's focus seen, not only no other control reached.
     return `${result.runs.filter((run) => run.taps === 1 && run.missed === null && run.focus !== null).length}/${result.runs.length}${missed.length > 0 ? `, others reached ${missed.join(', ')}` : ''}`;
   }).join(' | ')} |`);
+  console.log(`| effort chip drawn with the field | ${results.map((result) => `${result.runs.filter((run) => run.chip === true).length}/${result.runs.length}`).join(' | ')} |`);
   console.log(`| typed key kept | ${results.map((result) => `${result.runs.filter((run) => run.kept).length}/${result.runs.length}`).join(' | ')} |`);
-  if (JSON_OUT !== '') writeFileSync(JSON_OUT, `${JSON.stringify({ date: new Date().toISOString(), runs: RUNS, rttMs: RTT_MS, results }, null, 2)}\n`);
+  if (JSON_OUT !== '') writeFileSync(JSON_OUT, `${JSON.stringify({ date: new Date().toISOString(), agent: AGENT, runs: RUNS, rttMs: RTT_MS, results }, null, 2)}\n`);
 }
 
 await main();

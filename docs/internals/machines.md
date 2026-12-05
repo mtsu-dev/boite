@@ -538,17 +538,21 @@ back only into the copy's own scope. It goes as soon as the machine's
 account list no longer names that account, even if its providers never list.
 While the providers or accounts on screen are the copy's, nothing is written
 from them outside the copy: the plain models cache waits for the machine's
-lists, and the copy's agents go back only into the copy's own scope. The composer asks the machine for
+lists, and the copy's agents go back only into the copy's own scope. That
+cache is read back once the machine's providers and accounts both match the
+ones it was written under, whichever of the two lists answers last. The composer asks the machine for
 model lists only once it answers, not from the copy's agents before hello, and
 its first look at the copy's model list does not force a fresh read: the
 machine answers with the catalog its agent holds. When an ACP agent's general
-list names no scale for a model the copy showed one for (OpenCode names it
-only once a session is on the model), the chip keeps the copy's scale until
-the model's own read answers: the same general list delivered again (the core
+list names no scale for a model the list on screen showed one for (OpenCode
+names it only once a session is on the model, and a restarted core has
+forgotten every session but the current one), the chip keeps that scale until
+the model's own read answers, whether it came from the copy, the plain models
+cache or an earlier answer: the same general list delivered again (the core
 sends it as an event and as an answer) keeps it. That scale is drawn over the
 machine's list (`Models.lends`), never put in it, so neither the models cache
-nor the remembered names hold it, and the copy stays tracked for a purge, which
-takes it off, until then. The copy itself is written back with that scale, in
+nor the remembered names hold it, and a copy that showed the list stays
+tracked for a purge, which takes it off, until then. The copy itself is written back with that scale, in
 its own scope only, so a model read that fails or never comes before the app
 closes leaves the next launch the same chip. A send on a lent level still waits
 for the model's own read before it trusts the level. Only the model in use is
@@ -557,9 +561,10 @@ user picks it; a changed account or a dropped catalog ends every scale lent to
 it. An account label shared with the
 machines (an old per-device favorite, a model starred) comes only from the
 machine's own account rows, never from the copy's. A copy whose agents do not
-read as providers, accounts and models (each provider with its capabilities,
-each model's effort a list of levels, its aliases and speeds rows, the providers' own
-models included) opens without them. The
+read as providers, accounts and models (each provider with its names, protocol
+and capabilities, each account with its provider, label and identity, each
+model's effort a list of levels, its aliases and speeds rows, the providers'
+own models included) opens without them. The
 agents are written after the rows and only whole: a catalog too large for what
 the rows leave is left out, and a model list that arrives after a write is
 written again.

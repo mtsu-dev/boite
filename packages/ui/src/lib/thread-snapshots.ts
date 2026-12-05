@@ -146,7 +146,8 @@ function drawableModels(value: unknown): boolean {
 function keptAgents(value: unknown): boolean {
   if (value === undefined) return true;
   const agents = value as Partial<KeptAgents> | null;
-  return typeof agents === 'object' && agents !== null && rowsWith(agents.providers, 'id') && rowsWith(agents.accounts, 'id') &&
+  return typeof agents === 'object' && agents !== null && rowsWith(agents.providers, 'id', 'name', 'shortName', 'protocol') && rowsWith(agents.accounts, 'id', 'providerId', 'label') &&
+    agents.accounts!.every(account => account.identity === null || typeof account.identity === 'string') &&
     agents.providers!.every(provider => typeof provider.capabilities === 'object' && provider.capabilities !== null && drawableModels(provider.models)) &&
     (agents.models === null || (typeof agents.models?.key === 'string' && drawableModels(agents.models.list)));
 }
