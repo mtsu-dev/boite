@@ -38,13 +38,16 @@ test('legacy catalog aliases share model controls and keep distinct favorite eff
 });
 
 /** A probe asks the startup copy to be written again: it keeps the open conversation's list. */
-const connection = { startup: { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false } };
+// Whether the store's providers and accounts are the ones the client sent (`Connection.agentsListed`).
+let listed = true;
+const connection = { agentsListed: () => listed, startup: { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false } };
 
 function models(store: Record<string, unknown> = {}): Models {
   return new Models({ connection, store: { providers, accounts, endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data' }, ...store } } as unknown as StoreContext);
 }
 
 beforeEach(() => {
+  listed = true;
   localStorage.clear();
   vi.useFakeTimers();
 });
@@ -264,18 +267,20 @@ describe('a restore of the plain models cache', () => {
     expect(Object.keys(stored()).sort()).toEqual([other, key].sort());
   });
 
-  test('a write asked under lists still incomplete goes out under the ones the cache was read back against', () => {
-    cacheOf({ [other]: [{ id: 'p', name: 'P' }] });
+  test.each([['the cache holds the other accounts', true], ['no cache yet', false]])('a write asked before the client sent its lists goes out under them: %s', (_case, cached) => {
+    if (cached) cacheOf({ [other]: [{ id: 'p', name: 'P' }] });
     const reader: Models = models({ providers: [opencode], accounts: [], modelsOf: (provider: string, id: string) => reader.modelsOf(provider, id) });
     const live = (reader as unknown as { ctx: { store: { accounts: unknown[] } } }).ctx.store;
     // An answer comes while the machine's accounts are not all in yet; then they are, and the cache is read back.
+    listed = false;
     reader.takeProbed(key, [{ id: 'm', name: 'M' }]);
     reader.saveModels();
     live.accounts = accounts;
+    listed = true;
     reader.restoreModels();
     const next = acp();
     next.restoreModels();
-    expect(next.probedModels[other]).toEqual([{ id: 'p', name: 'P' }]);
+    if (cached) expect(next.probedModels[other]).toEqual([{ id: 'p', name: 'P' }]);
     expect(next.probedModels[key]).toEqual([{ id: 'm', name: 'M' }]);
   });
 

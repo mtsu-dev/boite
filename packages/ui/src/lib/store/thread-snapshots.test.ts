@@ -1783,6 +1783,27 @@ test('the copy keeps the agents and the models of the open conversation\'s accou
   }), { timeout: 4000 });
 });
 
+test('a machine paired again at its address writes into its copy no agents the last connection listed', async () => {
+  const { snapshots, store, backend, endpoint } = await returning();
+  let holdAgents = false;
+  stubSocket(backend, method => holdAgents && (method === 'providers.list' || method === 'accounts.list'));
+  await store.boot();
+  expect(store.providers.length).toBeGreaterThan(0);
+  // Paired again with a new key, as the add form does: its projects and conversations come, its agents not yet.
+  holdAgents = true;
+  store.client?.close();
+  store.detach();
+  const repaired = { url: endpoint.url, token: 'new-key', paired: true };
+  const scope = await tokenScope(repaired.url, repaired.token);
+  void store.connectEndpoint(repaired);
+  await vi.waitFor(() => expect(store.threads.length).toBeGreaterThan(0));
+  store.rememberStartupList();
+  const machine = backend.core!.coreId!;
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.threads.length).toBeGreaterThan(0), { timeout: 4000 });
+  expect((await snapshots.readList(scope, machine))?.list.agents).toBeUndefined();
+  holdAgents = false;
+});
+
 test('the copy\'s models leave no name behind when the machine answers as someone else', async () => {
   const { store, backend, row, key, model } = await keptAgents();
   let hello = false;

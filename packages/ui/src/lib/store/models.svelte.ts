@@ -366,10 +366,8 @@ export class Models {
   /** The lists the held write's models were probed under, and their JSON: read at the flush, they could already say
    * what a later `accounts.list` wrote into the same rows (`retainRows`). */
   #saveLists: { providers: unknown; accounts: unknown; json: string } | null = null;
-  /**
-   * A save asked while the agents were the copy's (`saveModels`). A machine whose providers never list keeps it held
-   * for the session: the next launch reads the copy, which `changed` keeps writing, and only this cache misses it.
-   */
+  /** A save asked while the agents were the copy's (`saveModels`). A machine whose providers never list keeps it held
+   * for the session: the next launch reads the copy, which `changed` keeps writing, and only this cache misses it. */
   #heldSave = false;
 
   /** The machine's own providers and accounts are in: a save held under the copy's goes out now. */
@@ -397,7 +395,9 @@ export class Models {
     // Another machine's cache, or models probed under other lists, is written before this one waits.
     if (this.#saveTimer !== null && changed) this.flushModels();
     this.#saveKey = key;
-    if (this.#saveLists === null || changed) this.#saveUnder(providers, accounts);
+    // Lists this client has not sent (empty, partial or the last connection's): the read-back with its own captures those.
+    if (!this.ctx.connection.agentsListed()) this.#saveLists = null;
+    else if (this.#saveLists === null || changed) this.#saveUnder(providers, accounts);
     if (this.#saveTimer !== null) return;
     this.#saveTimer = setTimeout(() => this.flushModels(), MODEL_CACHE_WRITE_MS);
     if (this.#onPageHide === null && typeof window !== 'undefined') {
@@ -458,11 +458,10 @@ export class Models {
         this.#relend(lentKey, (scale, id) => scale.kept && this.#cacheNames(lentKey, id, scale.effort) ? { ...scale, kept: false } : scale);
       }
       this.probedModels = { ...this.#restored, ...this.probedModels };
-      // The write goes under the lists the cache was just read back against, or the next launch could not read it.
-      if (this.#saveTimer !== null) { this.#saveKey = key; this.#saveUnder(s.providers, s.accounts); }
     }
+    if (this.#saveTimer !== null && this.#saveLists === null) { this.#saveKey = key; this.#saveUnder(s.providers, s.accounts); }
     // A write held for this session goes out now, over the lists just read back: the disk never holds this session's
-    // lists alone. A write `flushModels` held back until this read (its timer already gone) goes out here too.
+    // lists alone. A write held back until this read goes out here too, under these lists if it was asked before them.
     this.flushModels();
   }
 

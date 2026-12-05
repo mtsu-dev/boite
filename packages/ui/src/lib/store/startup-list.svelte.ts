@@ -509,6 +509,8 @@ export class StartupListState {
     const preview = this.#preview;
     // Providers or accounts still the copy's are written back only into the copy's own scope.
     if (preview?.agents && preview.scope !== scope && this.holdsCopyAgents()) return undefined;
+    // Lists neither the copy's nor sent by this client may be another machine's.
+    if (!this.holdsCopyAgents() && !this.ctx.connection.agentsListed()) return undefined;
     const ours = key !== null && (!models.keeps(key) || (preview?.scope === scope && preview.agents?.models === key));
     const answered = ours ? models.answeredOf(key) : undefined;
     // A scale the machine or the plain cache named and the last answer did not stays with the list (`Models.answeredOf`);

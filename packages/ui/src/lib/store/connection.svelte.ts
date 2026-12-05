@@ -785,15 +785,17 @@ export class Connection {
 
   /** The machine's own lists of this load that are in: its providers (answer or `providers.updated` event) and accounts. */
   #listsIn = new Set<'providers' | 'accounts'>();
+  /** The client that sent the providers and accounts in the store: another's (the last machine at this address) are not. */
+  #listedBy: Client | null = null;
+  agentsListed(): boolean { return this.#listedBy !== null && this.#listedBy === this.ctx.client; }
 
-  /**
-   * The plain models cache holds lists under both the providers and the accounts: it is read back once the machine sent
-   * both on this load, never against rows still the copy's, and before any write held for them goes out.
-   */
+  /** Once the machine sent both lists on this load, the plain models cache, held under both, is read back. */
   listIn(list: 'providers' | 'accounts'): void {
     if (this.#listsIn.has(list)) return;
     this.#listsIn.add(list);
-    if (this.#listsIn.size === 2) this.ctx.models.restoreModels();
+    if (this.#listsIn.size !== 2) return;
+    this.#listedBy = this.ctx.client;
+    this.ctx.models.restoreModels();
   }
 
   async #load(client: Client, generation: number, epoch: number, ready: () => void): Promise<void> {
