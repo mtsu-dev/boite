@@ -483,6 +483,31 @@ iframe still receive that point. This also works in popups whose CSS `:hover` st
 If movement misses the target, the command fails without pressing; it never
 retries the click.
 
+`click` and `dblclick` take agent-browser 0.44's `--button` and `--modifiers`.
+`--button` presses `left` (the default), `right`, `middle`, `back` or
+`forward`: a right click fires the page's `contextmenu` and `auxclick`, never
+`click`, and a middle one `auxclick`. `--modifiers` holds `alt`, `control`
+(`ctrl`), `meta` (`cmd`, `command`) and `shift`, in any case, joined by a comma
+or a plus. They travel in the action as `button` and `modifiers`
+(`BROWSER_MOUSE_BUTTONS`, `BROWSER_MODIFIERS` in the contract) and reach
+`Input.dispatchMouseEvent` as its `button`, its `buttons` bit and its
+`modifiers` mask on the last move, each press and each release; no key event
+is sent for them. A double click is two whole clicks, the second pressed with a
+`clickCount` of 2, so the page hears `mousedown`, `mouseup` and `click` twice,
+then `dblclick`. A frame of another origin gets the same input, since it is sent
+to the tab in the top document's coordinates. Through the DOM (`--force`, a
+hidden tab) the kit fires the same events with the same `button` and keys, in
+Chromium's order on Linux, of the same types: `click`, `auxclick` and
+`contextmenu` are `PointerEvent`s from the mouse (`pointerType` `mouse`,
+pointer 1), as are the press and release, beside plain `mousedown`, `mouseup`
+and `dblclick`. The `click` it dispatches runs the element's own behaviour as
+`click()` would, keys held or not. The back and forward buttons move the tab
+through its history in the browser, which no page event can do, so a click
+that would go through the DOM refuses them and nothing is clicked; `back` and
+`forward` are the commands for that. The CLI reads `--modifiers` through a
+`Map`, so a name an object inherits (`constructor`, `__proto__`) is refused as
+unknown.
+
 ## Frames from other origins
 
 The page kit reads a frame of its own origin through the iframe, and measures
@@ -517,6 +542,30 @@ box, scaled with it. A point outside a parent's view, or where something is
 drawn over an iframe, is refused like any covered element, and `--force`
 clicks it through the DOM. After a navigation of the top document the iframe refs of a route
 name nothing, so an old frame ref is refused by name.
+
+A control whose name is empty, or the same as another control's of the same
+role in the snapshot of its document, carries a hint after its ref and flags,
+as agent-browser 0.43 prints it: `- button [ref=e2] hint="icon:icon-trash; in:Blue mug"`.
+`hintOf` in the page kit reads, in this order and joined by `; `: `icon:`, the
+sprite id of an `<svg><use href="#...">` inside, else an SVG's `id` or
+`data-icon`, else an icon font's class (`lucide-`, `fa-`, `bi-`, `mdi-`, `ri-`,
+`ti-`, `icon-`); `img:`, the file name of the control's image without its
+extension (a `data:` image has none); the first of `data-testid`, `name` and
+`id` that does not look generated (three digits in a row); and `in:`, the text
+of the closest table row, list item or article around the control without the
+control's own. Each part keeps 48 characters. A control with nothing to read
+gets no hint, a heading or an iframe never does. Names are counted per
+document, as upstream reads each frame apart: a frame of the same origin,
+walked with its page, counts its own. The page sends the hinted lines beside
+the text (`hints` in its part), not in it: the core reads every frame of
+another origin first with the size the plain text leaves, then puts hints in
+from the top while the whole stays within the snapshot's size, and leaves out
+the rest. Hints never take a frame's share, so 550 icon buttons above a frame
+still leave its controls listed. The hint is computed from the page alone,
+so a snapshot of an unchanged page prints the same lines and its diff stays
+empty; a line changes only when its control's name stops or starts being
+shared. The hint is not a name: targets match refs, selectors and `text=` as
+before.
 
 The core keeps, per tab, the last snapshot an agent was shown for each set
 of options, four sets at most: its lines and document
@@ -999,6 +1048,19 @@ inserted above it, that a removed row's ref is stale, and that a repeated
 snapshot prints the added, removed and renamed lines alone, that a snapshot
 without a view is whole and does not move the base of the next diff, and the
 whole tree with `view: 'full'`, other options or a new document.
+It reads agent-browser's own page of icon buttons, an image link, two Email
+fields and two rows' Edit controls into hinted lines, checks that a repeated
+snapshot prints no change, that an added row prints its line alone and that a
+name no longer shared drops its hint. It counts a name in a frame of the same
+origin apart from its page's, and lists all ten buttons of a frame of another
+site below 550 hinted icon buttons, within the size and with a quiet repeat.
+It right-clicks, middle-clicks with Control and Shift held, double-clicks with
+Shift held, right-clicks and double-clicks through a cover with `--force`,
+checking the pointer type of each event, refuses back and forward there,
+goes back with the native back button, and right-clicks a button in a frame of
+another site, each against the events the page logged. The UI's fake client
+counts taps as the core clicks: none for a right or middle click, two for a
+double click, and back and forward move through its history.
 It also clicks into a frame nested in an offset frame and into a scaled one,
 and through the DOM when a button is drawn over the frame. The desktop app's
 relay of frames is not covered.

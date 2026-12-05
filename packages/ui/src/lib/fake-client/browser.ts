@@ -113,6 +113,12 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
     tab.url = url; tab.title = titleOf(url); tab.taps = 0; tab.text = ''; tab.scrollY = 0;
     moved(browser, tab);
   };
+  /** A step through the tab's history, as the back and forward buttons take it. */
+  const step = (browser: Browser, tab: Tab, threadId: ThreadId, direction: 'back' | 'forward') => {
+    const at = tab.historyIndex + (direction === 'back' ? -1 : 1);
+    const url = tab.history[at];
+    if (url) { tab.historyIndex = at; tab.url = url; tab.title = titleOf(url); tab.taps = 0; tab.text = ''; tab.scrollY = 0; moved(browser, tab); changed(threadId); }
+  };
 
   const command = async (params: RpcParams<'browser.command'>): Promise<BrowserReply> => {
     const { threadId, action } = params;
@@ -194,7 +200,14 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
       case 'snapshot': return { tabId: tab.tabId, url: tab.url, title: tab.title, value: { url: tab.url, title: tab.title, refs: 3, text: [`- heading ${JSON.stringify(tab.title)} [ref=e1] [level=1]`, `- text: Taps: ${tab.taps}`, `- textbox [ref=e2]: ${JSON.stringify(tab.text)}`, `- combobox [ref=e3]: ${JSON.stringify(tab.choice ?? FAKE_SELECT.options[0]!.label)}`].join('\n') } };
       case 'activate': browser.active = tab.tabId; changed(threadId); return { tabId: tab.tabId, url: tab.url, title: tab.title, value: { ok: true } };
       case 'screenshot': return { tabId: tab.tabId, screenshot: { mime: 'image/png', base64: PIXEL_PNG } };
-      case 'click': tab.taps++; return reply();
+      // As in the core: each left click is a tap, a double click two; the right and middle buttons click nothing,
+      // and back and forward move through history.
+      case 'click': {
+        const button = action.button ?? 'left';
+        if (button === 'left') tab.taps += action.count ?? 1;
+        else if (button === 'back' || button === 'forward') step(browser, tab, threadId, button);
+        return reply();
+      }
       case 'fill': tab.text = action.text; return reply();
       case 'type': tab.text += action.text; return reply();
       case 'press': if (action.key === 'Backspace') tab.text = tab.text.slice(0, -1); return reply();
@@ -321,12 +334,7 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
         case 'viewport': tab.width = input.width; tab.height = input.height; moved(browser, tab); break;
         case 'reset-viewport': Object.assign(tab, VIEWPORT); moved(browser, tab); break;
         case 'navigate': go(browser, tab, input.url); changed(threadId); break;
-        case 'history': {
-          const at = tab.historyIndex + (input.direction === 'back' ? -1 : 1);
-          const url = tab.history[at];
-          if (url) { tab.historyIndex = at; tab.url = url; tab.title = titleOf(url); tab.taps = 0; tab.text = ''; tab.scrollY = 0; moved(browser, tab); changed(threadId); }
-          break;
-        }
+        case 'history': step(browser, tab, threadId, input.direction); break;
         case 'reload': moved(browser, tab); break;
       }
       return { ok: true };

@@ -4,7 +4,7 @@
  * the dialogs it raised. Page work runs in the page kit (page-kit.ts); this
  * module sends it and the native input over the tab's DevTools session.
  */
-import type { BrowserAction, BrowserActionResult, BrowserDialog, BrowserReply } from '@boite/contracts';
+import type { BrowserAction, BrowserActionResult, BrowserDialog, BrowserModifier, BrowserMouseButton, BrowserReply } from '@boite/contracts';
 import { kit } from './page-kit.ts';
 import { snapshotDiff } from './snapshot-diff.ts';
 import { CdpSessionDetachedError } from './cdp.ts';
@@ -141,7 +141,10 @@ const SNAPSHOT_FRAMES_MAX = 30;
 /** What a snapshot holds at most, frames included; the page kit stops there too. */
 const SNAPSHOT_CHARS = 40_000;
 
-interface SnapshotPart { text: string; refs: number; truncated: boolean; blocks: unknown; frames?: Array<{ ref: string; at: number; depth: number }> }
+/** `hints`: the lines of controls the agent could not tell apart, as they read with their hint, by line number. */
+interface SnapshotPart { text: string; refs: number; truncated: boolean; blocks: unknown; frames?: Array<{ ref: string; at: number; depth: number }>; hints?: unknown }
+/** A snapshot's lines, and beside each the same line with its hint when it has one. */
+interface SnapshotLines { lines: string[]; hinted: Array<string | undefined> }
 interface Reading { left: number; max: number; frames: number; refs: number; truncated: boolean; state: SnapshotState; options: Record<string, unknown> }
 
 /** The first lines that fit in `max` characters, and a line counting the rest. */
@@ -170,7 +173,8 @@ async function snapshot(page: AgentPage, action: Extract<BrowserAction, { kind: 
   // The top document's later blocks need no route: a ref without one is its own.
   for (const block of blocksOf(top)) if (block >= state.next) state.next = block + 1;
   const reading: Reading = { left: max - top.text.length, max, frames: 0, refs: top.refs, truncated: top.truncated === true, state, options };
-  const lines = await withFrames(page, page, [], top, reading);
+  const { lines, hinted } = await withFrames(page, page, [], top, reading);
+  addHints(lines, hinted, max);
   const key = js({ ...options, selector: action.selector }), previous = state.last.get(key), full = lines.join('\n');
   const same = action.view === 'diff' && previous && previous.token === top.token && !previous.truncated && !reading.truncated;
   const diff = same ? snapshotDiff(previous.lines, lines) : null;
@@ -192,20 +196,47 @@ function blocksOf(part: SnapshotPart): number[] {
   return Array.isArray(part.blocks) ? part.blocks.filter((block): block is number => Number.isSafeInteger(block) && block >= 0 && block < 1e9) : [];
 }
 
-async function withFrames(page: AgentPage, channel: FrameChannel, route: string[], part: SnapshotPart, reading: Reading): Promise<string[]> {
+/**
+ * Hints go in once every document has been read, in the room the text left
+ * under `max`, from the top: a frame gets the share of the size it would get
+ * without them. A hint that would pass `max` is left out.
+ */
+function addHints(lines: string[], hinted: Array<string | undefined>, max: number): void {
+  let room = max - lines.join('\n').length;
+  for (let at = 0; at < lines.length; at++) {
+    const line = hinted[at];
+    if (line === undefined || line.length - lines[at]!.length > room) continue;
+    room -= line.length - lines[at]!.length; lines[at] = line;
+  }
+}
+
+/** The hinted lines a document gave, placed by line; the page can write anything there. */
+function hintsOf(part: SnapshotPart, count: number): Array<string | undefined> {
+  const hinted: Array<string | undefined> = new Array(count).fill(undefined);
+  if (!Array.isArray(part.hints)) return hinted;
+  for (const entry of part.hints) {
+    if (!Array.isArray(entry) || !Number.isSafeInteger(entry[0]) || entry[0] < 0 || entry[0] >= count || typeof entry[1] !== 'string') continue;
+    hinted[entry[0]] = entry[1];
+  }
+  return hinted;
+}
+
+async function withFrames(page: AgentPage, channel: FrameChannel, route: string[], part: SnapshotPart, reading: Reading): Promise<SnapshotLines> {
   const lines = part.text ? part.text.split('\n') : [];
+  const hinted = hintsOf(part, lines.length);
   const { state } = reading;
   let shift = 0;
   for (const frame of part.frames ?? []) {
     const indent = '  '.repeat(reading.options.interactive ? 0 : frame.depth);
-    let inner: string[];
-    if (reading.frames >= SNAPSHOT_FRAMES_MAX || reading.left <= 0) { reading.truncated = true; inner = [`${indent}- note: not read, the snapshot is full; snapshot -s <selector> reads a part of the page`]; }
+    let inner: SnapshotLines;
+    const note = (text: string): SnapshotLines => ({ lines: [`${indent}- note: ${text}`], hinted: [undefined] });
+    if (reading.frames >= SNAPSHOT_FRAMES_MAX || reading.left <= 0) { reading.truncated = true; inner = note('not read, the snapshot is full; snapshot -s <selector> reads a part of the page'); }
     else {
       reading.frames++;
       const child = await enter(page, channel, frame.ref).catch(() => null);
       const granted = state.next;
       const read = child && await run<SnapshotPart>(child, `return K.snapshot(${js({ ...reading.options, grant: granted, base: frame.depth, maxChars: reading.left, limit: reading.max })})`, 5000).catch(() => null);
-      if (!child || !read) inner = [`${indent}- note: this frame could not be read`];
+      if (!child || !read) inner = note('this frame could not be read');
       else {
         const inside = [...route, frame.ref];
         for (const block of blocksOf(read)) {
@@ -220,10 +251,10 @@ async function withFrames(page: AgentPage, channel: FrameChannel, route: string[
       }
     }
     // With -i, a frame with nothing to act on says nothing.
-    if (!inner.length && reading.options.interactive) { lines.splice(frame.at - 1 + shift, 1); shift--; continue; }
-    lines.splice(frame.at + shift, 0, ...inner); shift += inner.length;
+    if (!inner.lines.length && reading.options.interactive) { lines.splice(frame.at - 1 + shift, 1); hinted.splice(frame.at - 1 + shift, 1); shift--; continue; }
+    lines.splice(frame.at + shift, 0, ...inner.lines); hinted.splice(frame.at + shift, 0, ...inner.hinted); shift += inner.lines.length;
   }
-  return lines;
+  return { lines, hinted };
 }
 
 interface PageState { url: string; title: string; ready: 'loading' | 'interactive' | 'complete'; token: string; leaving: boolean; quiet?: number }
@@ -366,14 +397,21 @@ async function approach(page: AgentPage, point: { x: number; y: number }): Promi
   page.pointer = { x: point.x, y: point.y };
 }
 
-async function nativeClick(page: AgentPage, scope: Scope, selector: string, point: { x: number; y: number }, count: 1 | 2): Promise<CdpSessionDetachedError | undefined> {
+/** The button a click presses and the keys it holds: agent-browser's `--button` and `--modifiers`. */
+interface Press { count: 1 | 2; button?: BrowserMouseButton; modifiers?: BrowserModifier[] }
+/** DevTools' `buttons` bit for each button, and its `modifiers` bit for each key. */
+const BUTTON_BITS: Record<BrowserMouseButton, number> = { left: 1, right: 2, middle: 4, back: 8, forward: 16 };
+const MODIFIER_BITS: Record<BrowserModifier, number> = { alt: 1, control: 2, meta: 4, shift: 8 };
+
+async function nativeClick(page: AgentPage, scope: Scope, selector: string, point: { x: number; y: number }, press: Press): Promise<CdpSessionDetachedError | undefined> {
+  const button = press.button ?? 'left', modifiers = (press.modifiers ?? []).reduce((sum, key) => sum | MODIFIER_BITS[key], 0);
   // A newly drawn cross-process frame can still route input to its iframe.
   // Confirm the native move reached the target before pressing, never retry a click.
   await run(scope.channel, `K.watchPointer(${js(selector)})`);
   await approach(page, point);
   try {
     for (const end = Date.now() + 2000;;) {
-      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none', modifiers });
       let local: Point = point;
       for (const { parent, owner } of scope.path) {
         if (!local) break;
@@ -384,11 +422,12 @@ async function nativeClick(page: AgentPage, scope: Scope, selector: string, poin
       await sleep(16);
     }
   } finally { await run(scope.channel, 'K.stopPointer()').catch(() => {}); }
-  for (let click = 1; click <= count; click++) {
-    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: click });
+  // A double click is two whole clicks, the second with a count of 2, after which Chromium fires dblclick.
+  for (let click = 1; click <= press.count; click++) {
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button, buttons: BUTTON_BITS[button], clickCount: click, modifiers });
     // A press lasts a few tens of milliseconds, never zero.
     await sleep(30 + Math.random() * 40);
-    try { await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: click }); }
+    try { await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button, buttons: 0, clickCount: click, modifiers }); }
     catch (error) {
       // A popup may close itself on release without acknowledging that input.
       // Earlier input failures and detachment of another session remain errors.
@@ -423,13 +462,16 @@ async function pointOf(scope: Scope, selector: string, mode: string): Promise<Po
  * is refused and the cover named with its controls, so the agent deals with it
  * first, unless `force` asks for a click through the DOM, which a page can
  * tell from a person's. A hidden tab has no native input and is always driven
- * through the DOM.
+ * through the DOM. The back and forward buttons, which only the browser acts
+ * on, are never pressed through the DOM.
  */
-async function click(page: AgentPage, scope: Scope, selector: string, count: 1 | 2, force = false, command = 'click'): Promise<{ note?: string; closed?: CdpSessionDetachedError }> {
+async function click(page: AgentPage, scope: Scope, selector: string, press: Press, force = false, command = 'click'): Promise<{ note?: string; closed?: CdpSessionDetachedError }> {
   const point = await pointOf(scope, selector, 'click');
-  if (point && !point.covered) return { closed: await nativeClick(page, scope, selector, point, count) };
+  if (point && !point.covered) return { closed: await nativeClick(page, scope, selector, point, press) };
   if (point?.covered && !force) throw new Error(`${selector} is covered by ${point.covered}, which a click there would hit; nothing was clicked. Close or accept what covers it first, or ${command} --force to click it through the DOM`);
-  await run(scope.channel, `return K.dom('click', ${js(selector)}, ${count})`);
+  // The back and forward buttons move through history in the browser, not in the page: an event cannot do that.
+  if (press.button === 'back' || press.button === 'forward') throw new Error(`${selector} ${point?.covered ? `is covered by ${point.covered}` : 'cannot take native input'} and a click through the DOM cannot press the ${press.button} button; nothing was clicked. Use ${press.button} to move through the tab's history`);
+  await run(scope.channel, `return K.dom('click', ${js(selector)}, ${js(press)})`);
   return { note: point?.covered ? `the element was covered by ${point.covered}; it was clicked through the DOM` : undefined };
 }
 
@@ -459,7 +501,7 @@ async function write(page: AgentPage, scope: Scope, kind: 'fill' | 'type', selec
 
 async function check(page: AgentPage, scope: Scope, selector: string, wanted: boolean, force = false): Promise<string | undefined> {
   if (await run<boolean>(scope.channel, `return K.checked(${js(selector)})`) === wanted) return undefined;
-  const { note, closed } = await click(page, scope, selector, 1, force, wanted ? 'check' : 'uncheck');
+  const { note, closed } = await click(page, scope, selector, { count: 1 }, force, wanted ? 'check' : 'uncheck');
   if (closed) throw closed;
   await sleep(30);
   if (await run<boolean>(scope.channel, `return K.checked(${js(selector)})`) === wanted) return note;
@@ -512,7 +554,7 @@ async function act(page: AgentPage, tabId: string, action: BrowserAction): Promi
       const dialogs = page.dialogs.length, downloads = page.downloads;
       let note: string | undefined, value: unknown;
       if (action.kind === 'click') {
-        const clicked = await click(page, scope, action.selector, action.count ?? 1, action.force === true);
+        const clicked = await click(page, scope, action.selector, { count: action.count ?? 1, button: action.button, modifiers: action.modifiers }, action.force === true, action.count === 2 ? 'dblclick' : 'click');
         if (clicked.closed) return reply({ ok: true });
         note = clicked.note;
       }

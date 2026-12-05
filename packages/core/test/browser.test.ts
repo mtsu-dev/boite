@@ -205,7 +205,7 @@ real('an agent drives a page with agent-browser commands: refs, forms, dialogs a
     '- heading "Shop" [ref=e1] [level=1]',
     '- textbox "Name" [ref=e2]',
     '- button "Send" [ref=e3]',
-    '- combobox [ref=e4]: "Small" [options=["Small","Large"]]',
+    '- combobox [ref=e4] hint="id:size": "Small" [options=["Small","Large"]]',
     '- checkbox "Gift" [ref=e5] [checked]',
     '- button "Ask" [ref=e6]',
     '- button "Later" [ref=e7]',
