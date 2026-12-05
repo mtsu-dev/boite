@@ -13,7 +13,7 @@ import type { CliIo } from './cli.ts';
 import { Usage } from './cli-args.ts';
 import { DESKTOP_MARK, withDesktopEnv } from './desktop/env.ts';
 import { desktopExecCommand } from './desktop/launcher.ts';
-import { descendants, flagValue, parsePs, macosTargetProblem, ownedListing, sharedSessionRefusal, type ListedWindow } from './desktop/scope.ts';
+import { descendants, flagValue, flagWords, parsePs, macosTargetProblem, ownedListing, sharedSessionRefusal, type ListedWindow } from './desktop/scope.ts';
 
 export const DESKTOP_HELP = `boite desktop <command> [args]
   status                         this conversation's desktop, its apps, and what
@@ -106,7 +106,8 @@ async function agentDesktopBinary(io: CliIo, client: CoreClient, threadId: strin
  * start (a JSON-escaped `\n` included) or after `Usage: `.
  */
 export function inBoiteWords(text: string): string {
-  return text.replace(/(`|\$\(|(?:^|\\n)[ \t]*|Usage: )agent-desktop (?=[\w@<[-])/gm, '$1boite desktop ');
+  // Not `mcp` or `sandbox`: boite desktop refuses them, so the guide keeps naming agent-desktop's own.
+  return text.replace(/(`|\$\(|(?:^|\\n)[ \t]*|Usage: )agent-desktop (?!(?:mcp|sandbox)\b)(?=[\w@<[-])/gm, '$1boite desktop ');
 }
 
 function size(rest: string[]): { width?: number; height?: number } {
@@ -122,14 +123,22 @@ function done(rest: string[]): void {
   if (rest.length > 0) throw new Usage(`desktop does not take ${rest[0]}\n${DESKTOP_HELP}`);
 }
 
+/** agent-desktop's own bound on a `--stdin` text (`src/cli_args/stdin.rs`). */
+const STDIN_LIMIT = 128 * 1024;
+
 async function agentDesktop(binary: string, args: string[], io: CliIo, env: Record<string, string> | null, session: VirtualDesktopSession | null = null): Promise<DesktopCliResult> {
   const command = [binary, ...args];
+  // `--stdin` keeps a text out of the command line and agent-desktop's output: hand it the caller's pipe.
+  const piped = env !== null && flagWords(args).includes('--stdin');
+  if (piped && (!io.stdin || io.stdinIsTerminal)) throw new Error(`${args[0]} --stdin reads text piped or redirected from a file, which this caller does not provide`);
+  const text = piped ? new TextEncoder().encode(await io.stdin!(STDIN_LIMIT)) : null;
+  if (text && text.byteLength > STDIN_LIMIT) throw new Error(`${args[0]} --stdin takes at most ${STDIN_LIMIT} bytes; ${text.byteLength} were piped`);
   const child = Bun.spawn({
     cmd: session?.kind === 'windows' ? desktopExecCommand(`WinSta0\\${session.display}`, command) : command,
     cwd: io.cwd,
     env: env ? withDesktopEnv(io.env, env) : io.env,
     windowsHide: true,
-    stdin: 'ignore',
+    stdin: text ?? 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
   });
