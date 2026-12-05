@@ -182,6 +182,11 @@ export const strings = {
     namePlaceholder: 'Mira, Scout, Pixel', whatItDoes: 'What it does', instructionsPlaceholder: 'For example: every morning, read the new issues and sum them up in five lines.',
     openAgent: 'Open {name}',
     projects: 'Projects', projectsHint: 'It follows their threads, starts new ones, answers their questions and tells you what matters.', noProjects: 'Open a project first.',
+    /** The project picker's tools (AgentProjectPicker.svelte): a filter over every machine's projects, the total checked, then per machine its count and two buttons that act on the projects the filter shows. */
+    projectsFilter: 'Filter projects', projectsCheckedOne: '1 project checked', projectsCheckedMany: '{count} projects checked',
+    projectsCount: '{checked} / {total}', projectsCountLabel: '{checked} of {total} checked',
+    projectsAll: 'Select all', projectsNone: 'None', projectsAllOn: 'Select all shown projects on {machine}', projectsNoneOn: 'Clear the shown projects on {machine}',
+    projectsNoMatch: 'No project matches.',
     projectsBotsOff: 'Enable "{setting}" in {page} on this machine to add its projects.',
     projectsOutsideGroup: 'This machine is no longer in the group.',
     addProjects: 'Add projects', addProjectsHint: 'The mochi can add a folder of this machine as a project; it is entrusted to it at once.',

@@ -9,9 +9,10 @@
    * count at the end of the row. A count never sits in the label's text, so two
    * folds stacked in the sidebar read the same way. Opening a fold scrolls its list
    * along with it, so a fold at the bottom of the list shows what it holds.
-   * `hint` says what the fold gathers, under the pointer.
+   * `hint` says what the fold gathers, under the pointer. `badge` stands before
+   * the count, folded or open: what in the fold needs the user.
    */
-  let { label, count, open, onclick, controls, testid, icon, beforeReveal, hint }: {
+  let { label, count, open, onclick, controls, testid, icon, beforeReveal, hint, badge }: {
     label: string;
     count: number;
     open: boolean;
@@ -21,6 +22,7 @@
     icon?: Snippet;
     beforeReveal?: () => Promise<void>;
     hint?: string;
+    badge?: Snippet;
   } = $props();
   let stopReveal: (() => void) | undefined;
   $effect(() => { if (!open) stopReveal?.(); });
@@ -37,7 +39,7 @@
 <button type="button" class="ghost fold-header" data-testid={testid} title={hint} aria-expanded={open} aria-controls={controls} onclick={(event) => toggle(event.currentTarget)}>
   <span class="fold-caret" class:open><ChevronRight size={12} aria-hidden="true" /></span>
   {#if icon}{@render icon()}{/if}
-  <span class="label ui-label">{label}</span> <span class="fold-count ui-label">{formatCount(count)}</span>
+  <span class="label ui-label">{label}</span>{#if badge}{@render badge()}{/if} <span class="fold-count ui-label">{formatCount(count)}</span>
 </button>
 
 <style>

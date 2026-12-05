@@ -277,8 +277,8 @@ and an update of the app.
 
 Turn on Teams in Settings > Experiments in Nightly or Dev. A Teams section
 then heads the Mochis list on a phone and below 720 px, above the mochis
-(`components/agents/AgentsRail.svelte`); on the desktop the teams lead the mochis
-at the head of the sidebar (`SidebarMochis.svelte`), whose `+` makes one. The heading stays while there is no
+(`components/agents/AgentsRail.svelte`); on the desktop a team is a card of the sidebar's Mochis category
+(`SidebarMochis.svelte`), first among the cards in the same state, and the category's `+` makes one. The heading stays while there is no
 team yet, with one line under it, "No team yet: put a few mochis in one chat.",
 and beside it the New team button; a search shows the section only over the
 teams it finds. Each team that is not archived is a

@@ -22,32 +22,32 @@ export interface AgentDesktopRelease {
 }
 
 const AGENT_DESKTOP_RELEASE: AgentDesktopRelease = {
-  version: '1.0.2',
-  url: 'https://registry.npmjs.org/agent-desktop/-/agent-desktop-1.0.2.tgz',
-  sha256: '6a2bbcc1bda2cf92a23e52675ad7ca3f36fd8cb2ac649cd01361bfc8b3820b28',
+  version: '1.4.0',
+  url: 'https://registry.npmjs.org/agent-desktop/-/agent-desktop-1.4.0.tgz',
+  sha256: '32dd409726a6e7e2fa697e21cadd9f1801b097711161172a5674026820d3dc13',
   builds: {
     'linux-x64': [
-      { entry: 'package/bin/agent-desktop-linux-x64', name: 'agent-desktop', sha256: '05427281a6746489bc0e15c16698a70a86322125c76c7a9e2f4c2d7a12bf7c5b' },
+      { entry: 'package/bin/agent-desktop-linux-x64', name: 'agent-desktop', sha256: '08faed0c1d4fc770c51bacc99fe4190d9ca842e1a0deeee0acdd662e67c81542' },
       // agent-desktop runs its helpers from its own folder, under these names.
-      { entry: 'package/bin/agent-desktop-linux-clipboard-owner-linux-x64', name: 'agent-desktop-linux-clipboard-owner', sha256: 'bf17de139902724e86b3616970b7b7f16f5f1fb4143910b532a38dd2182720fa' },
+      { entry: 'package/bin/agent-desktop-linux-clipboard-owner-linux-x64', name: 'agent-desktop-linux-clipboard-owner', sha256: '8d8f63fe7f5eb54c2b91cb2f4e1ab18470dbf705a37672c6c851c8f82e140f9b' },
     ],
     'linux-arm64': [
-      { entry: 'package/bin/agent-desktop-linux-arm64', name: 'agent-desktop', sha256: '529ae49006278f778bcda6b68d7460a55148e2cefb1cb69a23485381d9dbdec0' },
-      { entry: 'package/bin/agent-desktop-linux-clipboard-owner-linux-arm64', name: 'agent-desktop-linux-clipboard-owner', sha256: 'dcd6f2ce9a0e92e42f4d2ee9161ea1b9f2b11c0e4b1878119a19c0a2db3630a6' },
+      { entry: 'package/bin/agent-desktop-linux-arm64', name: 'agent-desktop', sha256: '6d3a2c5057cdcd16b8e3087f791df7e7d9e58bb0e7f2fcf68d5e0581c9cd9d31' },
+      { entry: 'package/bin/agent-desktop-linux-clipboard-owner-linux-arm64', name: 'agent-desktop-linux-clipboard-owner', sha256: 'e6acd6eef44326edf1ff25032ae1d004a9052cb8d3b155c84a24b47147a5dff3' },
     ],
     'win32-x64': [
-      { entry: 'package/bin/agent-desktop-win32-x64.exe', name: 'agent-desktop.exe', sha256: '409e58cbdd6aed47e29771ffa60bc122a9843505a227af488cded85215943988' },
+      { entry: 'package/bin/agent-desktop-win32-x64.exe', name: 'agent-desktop.exe', sha256: '0a07be6eb122c0a27e3a21e559fe060feedf78178facb98ea8d55db7d2a9f8ff' },
     ],
     'win32-arm64': [
-      { entry: 'package/bin/agent-desktop-win32-arm64.exe', name: 'agent-desktop.exe', sha256: '5877fbca41fb85806353d0aaf67c23cfdf06a58a77c5d9cba005727a2891034e' },
+      { entry: 'package/bin/agent-desktop-win32-arm64.exe', name: 'agent-desktop.exe', sha256: 'c2e8870c4a29e51ce9b631ef122c7c610b742d826a0ede1a099bd4ea0c8f6ccb' },
     ],
     'darwin-x64': [
-      { entry: 'package/bin/agent-desktop-darwin-x64', name: 'agent-desktop', sha256: '9684916bb4b5486c02cef8b2d480e55a551639b08358284f90a87cef43b2da8b' },
-      { entry: 'package/bin/agent-desktop-macos-helper-darwin-x64', name: 'agent-desktop-macos-helper', sha256: 'ce52467818ac601ae1145a0b9ecaa14aaf04d2e72d24cf6d29d26757340f9c6b' },
+      { entry: 'package/bin/agent-desktop-darwin-x64', name: 'agent-desktop', sha256: '72778add97bb73854656ff19f8df4640c06d9b60eb998dcb20727c1cd4f76b6a' },
+      { entry: 'package/bin/agent-desktop-macos-helper-darwin-x64', name: 'agent-desktop-macos-helper', sha256: 'cd1693591ab41da08a8b9101fd2490ebe3aa992964956f5652316014edcd8301' },
     ],
     'darwin-arm64': [
-      { entry: 'package/bin/agent-desktop-darwin-arm64', name: 'agent-desktop', sha256: 'bf0a3c9256512f2f57288d37ccd17d7f03665fccc53c2f74011a49b98e61ba59' },
-      { entry: 'package/bin/agent-desktop-macos-helper-darwin-arm64', name: 'agent-desktop-macos-helper', sha256: '522829116cb006b5770c6a82b361f466a4775f794d6af4083e75231a2d6bb551' },
+      { entry: 'package/bin/agent-desktop-darwin-arm64', name: 'agent-desktop', sha256: '66bd2ee63fcf7a8dfe489ee001aeb44e6b1b75831412038daa7dfa0011c8ee0b' },
+      { entry: 'package/bin/agent-desktop-macos-helper-darwin-arm64', name: 'agent-desktop-macos-helper', sha256: 'e0b0bfdc0d6ed061ffc6566debd5cf8fadb5ab1deed5e6f450fd94698c8eff80' },
     ],
   },
 };
