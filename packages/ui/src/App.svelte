@@ -626,8 +626,9 @@
       {:else}
       <main>
         <div class="thread-chat framed">
-          <!-- Desktop Activity is the card's page while the rail has it on (lib/inbox.svelte.ts). -->
-          {#if inbox.open && !narrow.current}
+          <!-- Desktop Activity is the card's page while the rail or the title bar has it on (lib/inbox.svelte.ts), a
+               shell window narrower than a phone included; a phone's browser has its own (MobileNavigation.svelte). -->
+          {#if inbox.open && (inShell || !narrow.current)}
             <Deferred part={activityPage}>{#snippet children(ActivityPage)}<ActivityPage {store} />{/snippet}</Deferred>
           {:else}
             {#key store}

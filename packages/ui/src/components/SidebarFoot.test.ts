@@ -94,23 +94,33 @@ test("the list foot's Activity still opens on a left click and clears nothing", 
   expect(local.threads.find(thread => thread.id === 't-descriptors')!.unread).toBe(true);
 });
 
-test("the list foot's megaphone sits right after the update button, named by the foot's card like its neighbours", async () => {
+test("unread news puts a dot on the list foot's Activity, never a number, and only while nothing waits", async () => {
   history.replaceState(null, '', '/?announcements=seed');
   const local = await machine('local');
   workspace.machines = [{ id: 'local', label: 'Local', store: local }];
   workspace.active = local;
   mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
-  await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=nav-announcements-dot]')).not.toBeNull(); });
-  const button = document.querySelector<HTMLButtonElement>('[data-testid=sidebar-foot] [data-testid=nav-announcements]')!;
-  const slot = button.closest('.slot')!;
-  expect(slot.classList.contains('extra')).toBe(true);
-  // The update button's slot comes just before it, empty while no release waits.
-  expect(slot.previousElementSibling!.classList.contains('extra')).toBe(true);
-  expect(slot.previousElementSibling!.querySelector('[data-testid=nav-announcements]')).toBeNull();
-  // The foot's card names it in place of a native tooltip.
-  expect(button.getAttribute('title')).toBeNull();
-  expect(slot.querySelector('.rail-name')!.textContent).toBe('News from Boite, 2 unread');
-  button.click();
+  await vi.waitFor(async () => { await settle(); expect(announcements.unread).toBe(2); });
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=nav-activity]')!;
+  const count = () => document.querySelector('[data-testid=rail-activity-waiting]')?.textContent ?? null;
+  const dot = () => document.querySelector('[data-testid=nav-activity] [data-testid=activity-news-dot]');
+  // No megaphone of its own any more: the news lives in Activity.
+  expect(document.querySelector('[data-testid=nav-announcements]')).toBeNull();
+  // The seed's two threads wait: the count shows them, the news adds nothing to it and keeps its dot back.
+  const waiting = count();
+  expect(waiting).not.toBeNull();
+  expect(dot()).toBeNull();
+  expect(button.getAttribute('aria-label')).toContain(waiting!);
+
+  local.threads = [];
   await settle();
-  expect(document.querySelector('[data-testid=announcements-card]')).not.toBeNull();
+  expect(count()).toBeNull();
+  expect(dot()).not.toBeNull();
+  expect(button.getAttribute('aria-label')).toBe(strings.mobile.activity);
+  // A screen reader hears the news through the words the button is described by.
+  expect(document.getElementById(button.getAttribute('aria-describedby')!)!.textContent).toBe('News from Boite, 2 unread');
+
+  await announcements.markRead(announcements.items.filter(item => !item.read));
+  await vi.waitFor(async () => { await settle(); expect(dot()).toBeNull(); });
+  expect(document.getElementById('nav-activity-news')).toBeNull();
 });

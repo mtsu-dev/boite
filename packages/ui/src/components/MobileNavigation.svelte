@@ -379,10 +379,6 @@
     {#if create.items}<Menu items={create.items} onpick={id => create.onpick(id)} label={create.label} placement="bottom" align="end" variant="ghost" testid={create.testid}><Plus size={20} /></Menu>
     {:else}<button class="ghost icon new" data-testid={create.testid} aria-label={create.label} title={create.label} onclick={() => create.onpick()}><Plus size={20} /></button>{/if}
   {/if}
-  <!-- The team's news waits on the other lists too; its card opens as a sheet. -->
-  {#if tabbed && !recover && !newShown && !(searching && searchable)}
-    <Deferred part={parts.AnnouncementsButton} quiet>{#snippet children(AnnouncementsButton)}<AnnouncementsButton {store} mobile />{/snippet}</Deferred>
-  {/if}
   {#if tabbed && !recover && !(searching && searchable)}
     <!-- Settings, a page with its way back: the gear closes every list's header. It names the machine in its label
          when there are several; only a machine out of reach marks it, with a grey dot. -->
@@ -512,6 +508,8 @@
       <!-- The section's number is the tab's badge: its top rows (a sub-agent counts on its parent) and what contacts ask. -->
       <!-- The amber dot beside "Needs you", as on the desktop page; only updates left, one line says nothing waits. -->
       <!-- The first line carries Mark all as read on its right, whichever line it is, as on the desktop page. -->
+      <!-- The Boite team's news over it all, as on the desktop page; a search lists threads only. -->
+      {#if !query}<Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} />{/snippet}</Deferred>{/if}
       {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
         {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="feed-count">{count(needsCount)}</span></h2>
         {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
@@ -668,6 +666,8 @@
     .project-heading :global(.counters) { margin: -8px 0; }
     /* The list's content box, the empty view a little above its centre, where the eye lands. */
     .activity-empty { display: grid; place-items: center; min-height: 100%; padding-bottom: 10%; }
+    /* Under the Boite team's news, the line follows them as on the desktop page: the screen does not grow a scroll. */
+    .mobile-list:has(:global([data-testid=activity-news])) .activity-empty { min-height: 0; padding: 48px 0; }
     .empty-state { display: flex; align-items: center; flex-direction: column; text-align: center; padding: 44px 16px; }
     .empty-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--radius-xl); border: 1px solid var(--color-edge); background: var(--color-surface-2); color: var(--color-muted-foreground); margin-bottom: 18px; }
     .empty-state h2 { font-size: var(--text-base); font-weight: 600; margin: 0 0 8px; }

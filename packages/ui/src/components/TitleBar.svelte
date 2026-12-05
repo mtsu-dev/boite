@@ -1,7 +1,7 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { onMount } from 'svelte';
-  import { Bot, PanelLeftClose, PanelLeftOpen, Settings } from '@lucide/svelte';
+  import { Bot, Inbox, PanelLeftClose, PanelLeftOpen, Settings } from '@lucide/svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import ThreadHeader from './ThreadHeader.svelte';
   import { strings } from '../lib/strings';
@@ -17,6 +17,8 @@
   import { contactsShownAnywhere } from '../lib/contacts-anywhere';
   import { contactsParts } from '../lib/contacts-entry';
   import WindowResizeHandles from './WindowResizeHandles.svelte';
+  import Deferred from './Deferred.svelte';
+  import { parts } from '../lib/deferred-parts';
 
   /**
    * The main column's top bar, on the chrome above its panel: the sidebar's
@@ -106,11 +108,20 @@
    * took room from the project or the thread.
    */
   let heading = $derived(store.page === 'settings' ? strings.settings.heading : store.openProject ? projectName(store.openProject) : '');
-  /** Desktop Activity takes the chat's card (App.svelte): the bar names it, not the draft left under it. */
-  let activity = $derived(inbox.open && !mobile.current && store.page === 'chat');
+  /** Desktop Activity takes the chat's card (App.svelte), in a shell window of any width: the bar names it, not the draft left under it. */
+  let activity = $derived(inbox.open && (inShell || !mobile.current) && store.page === 'chat');
   /** The first run's screen is no thread yet: no "New thread" crumb over it, and no project name either. */
   let firstRun = $derived(store.page === 'chat' && !activity && !store.openThread && needsAnAI(store));
   let threadHeader = $derived(store.page === 'chat' && !activity && !firstRun && (store.openThread || store.draft));
+  /** Activity from the bar, as the list foot's button opens it: over the draft, the conversation left for later. */
+  function toggleActivity() {
+    if (activity) { inbox.open = false; return; }
+    inbox.open = true;
+    // A narrow shell window's list is a drawer over the card: it closes on the page it opened.
+    if (mobile.current) store.sidebarOpen = false;
+    if (store.page !== 'chat') store.showChat();
+    if (store.openThread) store.startDraft(undefined, { refresh: false });
+  }
   /** The dev install runs beside the stable one, so the bar has to say which is open. */
   let dev = $derived(store.core?.channel === 'dev');
 
@@ -141,7 +152,12 @@
   {/if}
   {#if contactNotice && ContactRequestNotice}<ContactRequestNotice {store} />{/if}
   {#if desktop && !mobile.current && store.booted && store.page !== 'settings' && (listless || store.sidebarCollapsed)}
-    <!-- With no list column visible, its mochis and its foot's Settings stay one press away here. -->
+    <!-- With no list column visible, its foot's Activity, its mochis and its foot's Settings stay one press away here.
+         Activity carries the news dot (ActivityNewsDot.svelte), so the Boite team's messages stay in reach before the
+         first project and mochi. -->
+    <button type="button" class="ghost icon edge-settings" class:on={activity} aria-current={activity ? 'page' : undefined} title={strings.mobile.activity} aria-label={strings.mobile.activity}
+      aria-describedby="titlebar-activity-news" data-testid="titlebar-activity" onclick={toggleActivity}><Inbox size={16} strokeWidth={1.75} />
+      <Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="titlebar-activity-news" place="foot" />{/snippet}</Deferred></button>
     {#if experimentOn('resident-agents') && store.page !== 'agents'}
       <button type="button" class="ghost icon edge-settings" title={strings.agents.heading} aria-label={strings.agents.heading}
         data-testid="nav-agents" data-preload-view="agents" onclick={() => store.showAgents()}><Bot size={16} strokeWidth={1.75} /></button>
@@ -150,7 +166,11 @@
       data-testid="nav-settings" data-preload-view="settings" onclick={() => store.showSettings()}><Settings size={16} strokeWidth={1.75} /></button>
   {/if}
   {#if inShell && store.booted && store.page !== 'settings'}
-    <!-- A shell window narrower than a phone has no list foot: Settings stays one press away here. -->
+    <!-- A shell window narrower than a phone has no list foot, drawer open or not: Activity, its news dot with it,
+         and Settings stay one press away here. -->
+    <button type="button" class="ghost icon narrow-activity" class:on={activity} aria-current={activity ? 'page' : undefined} title={strings.mobile.activity} aria-label={strings.mobile.activity}
+      aria-describedby="titlebar-narrow-activity-news" data-testid="titlebar-narrow-activity" onclick={toggleActivity}><Inbox size={17} strokeWidth={1.75} />
+      {#if mobile.current}<Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="titlebar-narrow-activity-news" place="foot" />{/snippet}</Deferred>{/if}</button>
     <button type="button" class="ghost icon narrow-settings" title={strings.sidebar.settings} aria-label={strings.sidebar.settings}
       data-testid="titlebar-settings" onclick={() => store.showSettings()}><Settings size={17} strokeWidth={1.75} /></button>
   {/if}
@@ -206,9 +226,14 @@
   .titlebar.browser, .titlebar.linux { padding-right: 4px; }
   .titlebar.mac { padding-right: 8px; }
   .sidebar-toggle { flex: none; }
-  .edge-settings { flex: none; color: var(--color-muted-foreground); }
+  .edge-settings { position: relative; flex: none; color: var(--color-muted-foreground); --foot-ring: var(--color-frame); }
+  .edge-settings:hover:not(:disabled) { --foot-ring: var(--color-hover); }
+  .edge-settings.on { background: var(--color-active); color: var(--color-foreground); --foot-ring: var(--color-active); }
   .edge-settings:hover:not(:disabled) { color: var(--color-foreground); }
-  .narrow-settings { flex: none; display: none; margin-left: auto; }
+  .narrow-settings, .narrow-activity { flex: none; display: none; }
+  .narrow-activity { position: relative; margin-left: auto; --foot-ring: var(--color-frame); }
+  .narrow-activity:hover:not(:disabled) { --foot-ring: var(--color-hover); }
+  .narrow-activity.on { background: var(--color-active); --foot-ring: var(--color-active); }
   .slot-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; padding-right: 8px; }
   @media (min-width: 721px) {
     /* Right of the list column, which reaches the window's top. */
@@ -218,7 +243,7 @@
   }
   @media (max-width: 720px) {
     .titlebar.mac { padding-left: 80px; }
-    .narrow-settings { display: inline-flex; }
+    .narrow-settings, .narrow-activity { display: inline-flex; }
   }
   @media (max-width: 720px) {
     .titlebar { background: var(--color-frame); border-bottom: 1px solid var(--color-border); }

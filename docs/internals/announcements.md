@@ -106,19 +106,32 @@ the desktop too. Agents cannot call them.
 
 ## The app
 
-`components/AnnouncementsButton.svelte` is a megaphone in the sidebar's foot
-(`SidebarFoot.svelte`), in its own slot right after the update button's, named
-by the foot's tooltip card like its neighbours; its card opens beside the
-sidebar column (`.rail`), its foot on the button's, as the update card does.
-It is also in the narrow desktop window's drawer foot (`RailFrame.svelte`) and
-in the phone header (`MobileNavigation`) on every list but the thread list,
-whose row is full, beside the gear. On a phone its card opens as a sheet.
-`lib/announcements.svelte.ts` holds one feed for every button: the core's list
-for the sidebar's machine (or the app's first machine), plus, on the desktop
+The news lives at the top of Activity: `components/ActivityNews.svelte` is its
+first section on the desktop page (`ActivityList.svelte`) and the phone's
+(`MobileNavigation.svelte`), its cards in the form of Activity's
+(`ContactInboxRows.svelte`) with the kind `news` (`ActivityKind.svelte`). The
+newest item and every unread one show; the older read ones wait behind a fold.
+Opening a card shows its whole text and its link, and marks that one item
+read. There is no button of its own: `components/ActivityNewsDot.svelte` puts
+an accent dot on each Activity entry (the sidebar foot's button in
+`SidebarFoot.svelte`, the phone's tab in `MobileTabs.svelte`, and the title
+bar's in `TitleBar.svelte` when no list column shows, before the first project
+and mochi or with the sidebar folded, or in a shell window under 720 px, whose
+list is a drawer and whose card then shows Activity too) while an item is unread and the
+entry's Needs you count is empty. The dot never adds to that count; the
+entry's `aria-describedby` reads it to a screen reader. Both components are
+deferred parts (`lib/deferred-parts.ts`), out of the entry chunk.
+
+`lib/announcements.svelte.ts` holds one feed for all of them: the core's list
+for the shown machine (or the app's first machine), plus, on the desktop
 and Android apps, the move to Release (`movedToRelease` in the update
-snapshot) as a local first item with the copy of the update card's notice. Opening the card marks what it shows read; the
-local item is marked through `app_update_moved_seen`. A core without the
-method shows no button unless the local item is there.
+snapshot) as a local first item with the copy of the update card's notice.
+`follow` asks the core once per client and connection round
+(`Store.returns`), however many components follow it, so a reconnect while
+none is mounted still asks again on the next. The cards a reader opened and
+the fold are kept for the client shown: another machine may list the same ids. The local item is marked through
+`app_update_moved_seen`. A core without the method shows no section and no
+dot unless the local item is there.
 
 The in-memory client serves the same contract: `?fake=1&announcements=seed`
 seeds three invented messages (one read), `announcements=failed` the same list

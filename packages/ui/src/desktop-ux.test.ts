@@ -46,7 +46,7 @@ afterEach(() => {
   undo.dismiss();
 });
 
-test('a desktop draws one list: For you and the mochis at its head, the threads under them, a foot with Activity, Limits and Settings; folded, Mochis and Settings stay in the title bar', async () => {
+test('a desktop draws one list: For you and the mochis at its head, the threads under them, a foot with Activity, Limits and Settings; folded, Activity, Mochis and Settings stay in the title bar', async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1&agents=1');
   try {
@@ -74,11 +74,14 @@ test('a desktop draws one list: For you and the mochis at its head, the threads 
     store.showChat();
     await waitFor(() => store.page === 'chat');
 
-    // Collapsing the sidebar removes the foot and puts Mochis and Settings in the title bar; status-connection stays mounted.
+    // Collapsing the sidebar removes the foot and puts Activity, Mochis and Settings in the title bar; status-connection stays mounted.
     expect(document.querySelectorAll('[data-testid=status-connection]')).toHaveLength(1);
+    expect(document.querySelector('[data-testid=titlebar-activity]')).toBeNull();
     store.sidebarCollapsed = true;
     flushSync();
     expect(document.querySelector('[data-testid=sidebar-foot]')).toBeNull();
+    expect(document.querySelector('[data-testid=nav-activity]')).toBeNull();
+    expect(document.querySelector('[data-testid=titlebar] [data-testid=titlebar-activity]')).not.toBeNull();
     expect(document.querySelector('[data-testid=titlebar] [data-testid=nav-settings]')).not.toBeNull();
     expect(document.querySelector('[data-testid=titlebar] [data-testid=nav-agents]')).not.toBeNull();
     expect(document.querySelectorAll('[data-testid=nav-settings]')).toHaveLength(1);
@@ -87,6 +90,7 @@ test('a desktop draws one list: For you and the mochis at its head, the threads 
     store.sidebarCollapsed = false;
     flushSync();
     expect(document.querySelector('[data-testid=titlebar] [data-testid=nav-settings]')).toBeNull();
+    expect(document.querySelector('[data-testid=titlebar-activity]')).toBeNull();
 
     // Filter > Display has no layout switch left: one desktop layout.
     query<HTMLButtonElement>('[data-testid=grouping-options]').click();
