@@ -10,6 +10,7 @@ import { letterPrompt } from '../src/coordination-letter.ts';
 import { senderContext } from '../src/coordination-relation.ts';
 import { contactAnswer } from '../src/contacts/answers.ts';
 import { searchJournalChat, type ChatSearchReply } from '../src/journal-reads.ts';
+import { ensureMessageSearchTriggers } from '../src/journal/message-search.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
@@ -37,10 +38,14 @@ test('the server handles health requests during a conversation search', async ()
   h.core.journal.putMessage({ id: 'old-spoken-text', threadId: b, turnId: 'history', role: 'user', state: 'complete', createdAt: 1,
     parts: [{ type: 'text', text: 'a durable unique phrase' }] });
   // Exercise a long history without depending on any wall-clock performance threshold.
+  // The chat scan reads the messages, not the full-text index: indexing these 70 MB took
+  // most of the 15 s on macOS x64, so they skip it.
+  h.core.journal.db.exec('DROP TRIGGER message_search_insert');
   h.core.journal.db.query(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 128)
     INSERT INTO messages (id, thread_id, turn_id, role, state, created_at, parts)
     SELECT 'bulk-' || i, ?, 'history', 'assistant', 'complete', i + 1, ? FROM n`).run(b,
     JSON.stringify([{ type: 'text', text: 'ordinary history '.repeat(32_768) }]));
+  ensureMessageSearchTriggers(h.core.journal.db);
   const health = fetch(h.url.replace(/^ws/, 'http').replace(/\/rpc$/, '/health')).then(async response => { await response.text(); return response.status; });
   const search = h.core.coordination.search(a, 'durable deployment');
   expect(await Promise.race([search.then(() => 'search'), health])).toBe(200);
