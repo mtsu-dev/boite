@@ -2,6 +2,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, rea
 import * as fs from 'node:fs';
 import * as promisedFs from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { ThreadSummary } from '@boite/contracts';
 import { assertAllowed } from '../src/access.ts';
@@ -1245,7 +1246,7 @@ describe('why a settled worktree stays', () => {
     git(bare, 'config', 'uploadpack.allowFilter', 'true');
     git(bare, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
     const path = join(harness.dataDir, 'repo');
-    git(harness.dataDir, 'clone', '-q', '--filter=tree:0', `file://${bare}`, path);
+    git(harness.dataDir, 'clone', '-q', '--filter=tree:0', pathToFileURL(bare).href, path);
     git(path, 'config', 'core.autocrlf', 'false');
     const project = await client.call('projects.add', { path, name: 'repo' });
     const thread = await worktreeThread(project, 'Applied in a partial clone');

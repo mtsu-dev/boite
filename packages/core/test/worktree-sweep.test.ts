@@ -170,12 +170,12 @@ test('a rename in the worktree column carries its source, so no source reads as 
   mkdirSync(repo, { recursive: true });
   git(repo, 'init', '-q', '-b', 'main');
   writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
-  // A source whose name starts like an untracked record.
-  writeFileSync(join(repo, '?? odd'), 'x\n');
+  // A source whose name starts like an ignored record (a name Windows allows too).
+  writeFileSync(join(repo, '!! odd'), 'x\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'init');
   // Renamed in the worktree only: the new names are intent-to-add.
-  for (const [from, to] of [['a.txt', 'b.txt'], ['?? odd', 'moved']] as const) {
+  for (const [from, to] of [['a.txt', 'b.txt'], ['!! odd', 'moved']] as const) {
     writeFileSync(join(repo, to), readFileSync(join(repo, from)));
     rmSync(join(repo, from));
     git(repo, 'add', '-N', to);

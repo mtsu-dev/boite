@@ -58,8 +58,10 @@ export interface WorktreeEntry {
   /**
    * Unmerged, but the project's default branch already has every file its
    * commits changed, as they left it (they landed rebased, cherry-picked or
-   * squashed). Reported only: the automatic cleanup keeps such a worktree
-   * and its branch, and those commits are still on no other branch.
+   * squashed). Reported only, it never authorizes a removal: the automatic
+   * cleanup keeps such a worktree and its branch, since those commits are
+   * still on no other branch, unless a merged pull request it proves on its
+   * own names the exact head, which removes it as any merged head.
    */
   applied: boolean;
   /** Git still lists the worktree but its directory is gone. */
