@@ -865,8 +865,9 @@ export class Models {
   /** What was probed for one account, dropped: the account itself changed. */
   dropProbes(accountId: string): void { this.#dropLists([`a:${accountId}`]); }
 
-  /** The drops a reload finds the link missed (`AgentLists`): a list answered since it began (not one of `before`'s)
-   * stays, and no read is outdated, since every read the old link had died with it. */
+  /** The drops a reload finds the link missed (`AgentLists`): a list answered since it began stays, and no read is
+   * outdated, since every read the old link had died with it. Every answer stores a new array and nothing else copies
+   * one, so a list still `before`'s own is one the reload did not answer. Scales lent from the old lists go either way. */
   dropMissed(scopes: string[], before: Record<string, ModelInfo[]>): void {
     if (scopes.length > 0) this.#dropLists(scopes, key => this.probedModels[key] === before[key]);
   }
@@ -881,8 +882,8 @@ export class Models {
     const efforts = scopes.some(scope => scope.startsWith('p:'));
     for (const keys of [this.probeAttempts, this.confirmed, ...(efforts ? [this.effortAttempts] : [])]) for (const key of keys) if (dropped(key)) keys.delete(key);
     for (const key of this.probeTimes.keys()) if (dropped(key)) this.probeTimes.delete(key);
-    // A scale the copy lent was the old catalog's: the next list must not take it back.
-    for (const key of Object.keys(this.#lent)) if (dropped(key)) this.#unlend(key);
+    // A scale lent was the old catalog's, even over a list answered since: the next list must not take it back.
+    for (const key of Object.keys(this.#lent)) if (scopes.some(scope => droppedBy(scope, key))) this.#unlend(key);
     const kept = Object.entries(this.probedModels).filter(([key]) => !dropped(key));
     if (kept.length !== Object.keys(this.probedModels).length) {
       this.probedModels = Object.fromEntries(kept);

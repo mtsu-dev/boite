@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { forgetWhich } from './which.ts';
@@ -132,7 +133,16 @@ export function summarize(
     ...(policy !== undefined ? { policy } : {}),
     ...(entry.descriptor.experimental === true ? { experimental: true } : {}),
     ...(entry.descriptor.deprecated === undefined ? {} : { deprecated: entry.descriptor.deprecated }),
+    descriptorRevision: descriptorRevision(entry.descriptor),
   };
+}
+
+/** Each descriptor read, hashed once: the same content as the probe cache compares (`sameSetupAs`). */
+const revisions = new WeakMap<ProviderDescriptor, string>();
+function descriptorRevision(descriptor: ProviderDescriptor): string {
+  let revision = revisions.get(descriptor);
+  if (revision === undefined) revisions.set(descriptor, revision = createHash('sha256').update(JSON.stringify(descriptor)).digest('base64url').slice(0, 16));
+  return revision;
 }
 
 /** The versions read from the programs a candidate names with a `major`, kept across restarts. */

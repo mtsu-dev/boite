@@ -480,6 +480,12 @@ export interface ProviderSummary {
   experimental?: boolean;
   /** The descriptor's `deprecated`. */
   deprecated?: { replacedBy?: ProviderId };
+  /**
+   * Opaque, and different whenever the descriptor is (its launch, environment and model sources included, which the
+   * rest of this summary may not show): the core drops this provider's model lists on such a change, so a client that
+   * kept them over a lost link or in a cache drops them too. Missing on older cores.
+   */
+  descriptorRevision?: string;
 }
 
 /** Whether a provider is turned on. A summary from a core older than the switch has no field and is on. */

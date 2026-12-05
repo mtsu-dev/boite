@@ -4,7 +4,7 @@ import { AgentLists } from './agent-lists';
 import type { StoreContext } from './context';
 import { retainRows } from './snapshot-reads';
 
-const providers = [{ id: 'claude', name: 'Claude', protocol: 'claude-sdk', models: [] as unknown[], available: true, install: null as null | { latest: string } }];
+const providers = [{ id: 'claude', name: 'Claude', protocol: 'acp', models: [] as unknown[], available: true, install: null as null | { latest: string }, descriptorRevision: 'r1' }];
 const accounts = [{ id: 'acc-1', providerId: 'claude', label: 'Main', status: 'ok' }, { id: 'acc-2', providerId: 'claude', label: 'Other', status: 'ok' }];
 const first = [{ id: 'first', name: 'First' }];
 const later = [{ id: 'later', name: 'Later' }];
@@ -18,12 +18,14 @@ function machine() {
   Object.assign(ctx, { models });
   const lists = new AgentLists(ctx);
   ctx.connection.agents = lists;
-  /** One load: the providers, then the accounts, as the machine answers them now, written into the rows held. */
-  const load = (now: { providers?: typeof providers; accounts?: typeof accounts } = {}, between = () => {}) => {
+  /** One load: the providers, then the accounts, as the machine answers them now, written into the rows held. `before`
+   * runs before the providers come, and a load cut off there brings no accounts. */
+  const load = (now: { providers?: typeof providers; accounts?: typeof accounts | 'cut' } = {}, before = () => {}) => {
     lists.loading();
+    before();
     if (now.providers) store.providers = retainRows(store.providers, now.providers);
     lists.listIn('providers');
-    between();
+    if (now.accounts === 'cut') return;
     if (now.accounts) store.accounts = retainRows(store.accounts, now.accounts);
     lists.listIn('accounts');
   };
@@ -94,10 +96,38 @@ test('a catalog the core answers during a reload whose provider changed stays wh
   models.takeProbed('claude::acc-2', first);
   models.saveModels();
   vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
-  // The descriptor changed while the link was down; its new list for one account answers before accounts.list.
-  load({ providers: providers.map(provider => ({ ...provider, models: [{ id: 'new', name: 'New' }] })), accounts: accounts.map(account => ({ ...account })) },
+  // The descriptor changed while the link was down (its launch: nothing else in the row shows it); the new list for
+  // one account answers before the providers list does.
+  load({ providers: providers.map(provider => ({ ...provider, descriptorRevision: 'r2' })), accounts: accounts.map(account => ({ ...account })) },
     () => models.takeProbed('claude::acc-1', later));
   expect(models.probedModels).toEqual({ 'claude::acc-1': later });
   vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
   expect(cached()?.models).toEqual({ 'claude::acc-1': later });
+});
+
+test('a scale the old list named is not lent to the list answered during a reload whose provider changed', () => {
+  const { models, load, cached } = machine();
+  const scaled = [{ id: 'm', name: 'M', effort: { default: 'high', levels: [{ id: 'high', label: 'High' }] } }];
+  load();
+  models.takeProbed('claude::acc-1', scaled);
+  models.saveModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  // The general list of the new setup names no scale for the model: the old one's would be lent to it.
+  load({ providers: providers.map(provider => ({ ...provider, descriptorRevision: 'r2' })) }, () => {
+    models.takeProbed('claude::acc-1', [{ id: 'm', name: 'M' }]);
+    models.saveModels();
+  });
+  expect(models.answeredOf('claude::acc-1')).toEqual([{ id: 'm', name: 'M' }]);
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()?.models).toEqual({ 'claude::acc-1': [{ id: 'm', name: 'M' }] });
+});
+
+test('a list answered on a reload cut off before the accounts came counts as old on the next one', () => {
+  const { models, load } = machine();
+  load();
+  // The link comes back, the providers list, a catalog answers, and the link drops again before accounts.list.
+  load({ accounts: 'cut' }, () => models.takeProbed('claude::acc-1', first));
+  // Meanwhile the account changes: the next load names it anew.
+  load({ accounts: accounts.map(account => account.id === 'acc-1' ? { ...account, label: 'Signed in again' } : { ...account }) });
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
 });

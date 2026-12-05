@@ -340,6 +340,23 @@ describe('providers', () => {
     await waitFor(() => broadcasts.length === settled + 1);
   });
 
+  test('a descriptor change the rest of the summary does not show changes its revision, and a reload of the same file does not', async () => {
+    writeUserDescriptor('mine.json', validDescriptor());
+    harness.core.providers.load();
+    const before = harness.core.providers.summary('mine')!;
+    expect(before.descriptorRevision).toEqual(expect.any(String));
+    harness.core.providers.load();
+    expect(harness.core.providers.summary('mine')!.descriptorRevision).toBe(before.descriptorRevision);
+    const body = validDescriptor();
+    (body.profiles as Record<string, Record<string, unknown>>)[currentOs()]!.launch = { args: ['--other'] };
+    writeUserDescriptor('mine.json', body);
+    harness.core.providers.load();
+    const after = harness.core.providers.summary('mine')!;
+    const { descriptorRevision: _before, ...shown } = before, { descriptorRevision: _after, ...now } = after;
+    expect(now).toEqual(shown);
+    expect(after.descriptorRevision).not.toBe(before.descriptorRevision);
+  });
+
   test('an unsupported executable resolver is rejected at its field', () => {
     const body = validDescriptor();
     body.profiles = { windows: { detect: {}, executable: [{ kind: 'registry', value: 'anything' }], isolation: {} } };

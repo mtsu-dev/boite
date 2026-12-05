@@ -1,15 +1,13 @@
+import type { ModelInfo } from '@boite/contracts';
 import type { Client } from '../client';
 import type { StoreContext } from './context';
 
-import type { ModelInfo } from '@boite/contracts';
-
 /** Each row's JSON by id, frozen: a reload writes the new rows into the same objects (`retainRows`). */
 type Rows = Map<string, string>;
-/** What the last load left before a reload: its rows, and the model lists then on screen. */
-type Before = { providers: Rows; accounts: Rows; probed: Record<string, ModelInfo[]> };
+type List = 'providers' | 'accounts';
 
-/** A provider's rows as its lists depend on them, like the core's own drop (`sameSetupAs`): its descriptor, switch and
- * policy, not whether it is found, where, or how its install goes. */
+/** A provider's rows as its lists depend on them, like the core's own drop (`sameSetupAs`): its descriptor (through
+ * `descriptorRevision`), switch and policy, not whether it is found, where, or how its install goes. */
 const rowsOf = (rows: readonly { id: string }[], provider: boolean): Rows => new Map(rows.map(row => {
   if (!provider) return [row.id, JSON.stringify(row)];
   const { available: _available, executable: _executable, install: _install, ...setup } = row as Record<string, unknown>;
@@ -23,14 +21,16 @@ const rowsOf = (rows: readonly { id: string }[], provider: boolean): Rows => new
  */
 export class AgentLists {
   /** The machine's own lists of this load that are in: its providers (answer or `providers.updated` event) and accounts. */
-  #in = new Set<'providers' | 'accounts'>();
+  #in = new Set<List>();
   /** The client that sent both lists; kept over a reload on the same client. */
   #by: Client | null = null;
   /** Who the last hello named; anything the machine sent before (lists, catalogs) is that core's and principal's. */
   #heard: string | null = null;
-  /** Set when a reload starts over the last load's lists: the model lists probed under them hold for the rows it
-   * brings unchanged. */
-  #before: Before | null = null;
+  /** The rows each list last came with, as live events then kept them: a load that brings a row otherwise drops the
+   * model lists probed under it. A load cut off before a list came leaves that list's rows as they were. */
+  #rows: Partial<Record<List, Rows>> = {};
+  /** The model lists on screen when this load began: the ones answered since were answered under its rows. */
+  #probedAtLoad: Record<string, ModelInfo[]> = {};
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -39,28 +39,30 @@ export class AgentLists {
   loading(): void {
     const { models, store } = this.ctx;
     models.flushModels();
-    if (this.loaded()) this.#before = { providers: rowsOf(store.providers, true), accounts: rowsOf(store.accounts, false), probed: models.probedModels };
+    // Live events since a list came are not changes the link missed; a list `heard` or `forget` let go stays untracked.
+    for (const list of this.#in) if (this.#rows[list]) this.#rows[list] = rowsOf(store[list], list === 'providers');
+    this.#probedAtLoad = models.probedModels;
     this.#in = new Set();
   }
 
   /** Once the machine sent both lists on this load, the plain models cache, held under both, is read back. */
-  listIn(list: 'providers' | 'accounts'): void {
+  listIn(list: List): void {
     if (this.#in.has(list)) return;
     this.#in.add(list);
+    this.#dropChanged(list);
     if (this.#in.size !== 2) return;
     this.#by = this.ctx.client;
-    const before = this.#before;
-    this.#before = null;
-    if (before) this.#dropChanged(before);
     this.ctx.models.restoreModels();
   }
 
   /** The lists of a provider or account that changed while the link was down go, as the events the client missed
-   * (`providers.catalogsDropped`, `accounts.updated`) would have dropped them; a list answered since stays. */
-  #dropChanged(before: Before): void {
-    const { models, store } = this.ctx;
-    const changed = (old: Rows, now: Rows, scope: string) => [...old].filter(([id, row]) => now.get(id) !== row).map(([id]) => scope + id);
-    models.dropMissed([...changed(before.providers, rowsOf(store.providers, true), 'p:'), ...changed(before.accounts, rowsOf(store.accounts, false), 'a:')], before.probed);
+   * (`providers.catalogsDropped`, `accounts.updated`) would have dropped them; a list answered on this load stays. */
+  #dropChanged(list: List): void {
+    const old = this.#rows[list], now = rowsOf(this.ctx.store[list], list === 'providers');
+    this.#rows[list] = now;
+    if (!old) return;
+    const scope = list === 'providers' ? 'p:' : 'a:';
+    this.ctx.models.dropMissed([...old].filter(([id, row]) => now.get(id) !== row).map(([id]) => scope + id), this.#probedAtLoad);
   }
 
   /** Whether the providers and accounts in the store are the ones the attached client sent: a hello that named another
@@ -83,7 +85,8 @@ export class AgentLists {
     if (before === null || before === now) return;
     // Each list goes unless it is still the copy's: one the last core sent while the other was the copy's goes too.
     const startup = this.ctx.connection.startup, s = this.ctx.store;
-    this.#by = this.#before = null;
+    this.#by = null;
+    this.#rows = {};
     if (!startup.holdsCopyProviders()) { s.providers = []; s.installStates = {}; }
     s.accounts = s.accounts.filter(account => startup.isCopyAccount(account.id));
     this.ctx.accounts.rejectedProviders = [];
@@ -92,7 +95,8 @@ export class AgentLists {
 
   /** Another machine's agents, kept until it lists its own, would be drawn and written into its startup copy. */
   forget(): void {
-    this.#by = this.#before = null;
+    this.#by = null;
+    this.#rows = {};
     const s = this.ctx.store;
     s.providers = []; s.accounts = []; s.installStates = {}; this.ctx.accounts.rejectedProviders = [];
   }

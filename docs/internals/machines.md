@@ -564,7 +564,13 @@ starts goes then, before a list of that reload joins it. A reload whose lists
 changed an account, or a provider's descriptor, switch or policy (not where it
 was found or how its install goes), drops that one's model lists as the event
 the client missed while the link was down would have, except a list the machine
-answered during that reload. A write the last connection still held for
+answered during that reload. Each list counts against the rows it last came
+with, so a reload cut off before its accounts came compares them on the next
+one, and a list answered on the cut-off one counts as old there. A descriptor
+change the row does not show (its launch, environment or model sources) shows
+in `descriptorRevision`; a core without that field leaves such a change to the
+next look, which answers the new list. So does an update that ran while the
+link was down: it leaves the descriptor as it was. A write the last connection still held for
 its own read-back is dropped when the store attaches to the next one, and the list of an account the machine has not answered yet (the
 one the copy still shows) stays in it; a purge of the copy before that answer
 shows the cache's list for that account instead. A catalog the machine dropped on this
