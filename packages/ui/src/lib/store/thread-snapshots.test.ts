@@ -1405,6 +1405,30 @@ test('the copy\'s models leave once the machine lists its accounts without that 
   expect(store.probedModels[key]).toBeUndefined();
 });
 
+test('an agent whose descriptor changed while the app was closed loses the copy\'s model list at the first load, its model read still pending', async () => {
+  const { store, backend, row, key, model } = await keptAgents();
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    const answer = await call(method as never, params);
+    if (method !== 'providers.list') return answer;
+    // Its launch changed: nothing else of the row shows it.
+    const list = answer as { loaded: { id: string }[] };
+    return { ...list, loaded: list.loaded.map(provider => provider.id === row.providerId ? { ...provider, descriptorRevision: 'changed' } : provider) };
+  }) as never);
+  let hello = false, probes = true;
+  onTestFinished(() => { probes = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'providers.probe' && probes));
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  } finally {
+    hello = true;
+    await boot;
+  }
+  expect(store.connection).toBe('ready');
+  expect(store.probedModels[key]).toBeUndefined();
+});
+
 test('the copy\'s models leave when the account list says the account is gone, even if the agents never list', async () => {
   const { store, backend, row, key, model } = await keptAgents();
   const call = backend.call.bind(backend);

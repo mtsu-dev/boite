@@ -1,5 +1,7 @@
 import { currentOs, homePath } from '../src/paths.ts';
-import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { ProviderRegistry } from '../src/providers/loader.ts';
 import type { Account } from '@boite/contracts';
 import { assertDriverRunnable } from '../src/drivers/index.ts';
 import { resolveCommand } from '../src/providers/resolve.ts';
@@ -355,6 +357,24 @@ describe('providers', () => {
     const { descriptorRevision: _before, ...shown } = before, { descriptorRevision: _after, ...now } = after;
     expect(now).toEqual(shown);
     expect(after.descriptorRevision).not.toBe(before.descriptorRevision);
+  });
+
+  test('a revision is keyed to its installation: it holds over a restart, and the same descriptor elsewhere gives another', () => {
+    writeUserDescriptor('mine.json', validDescriptor());
+    harness.core.providers.load();
+    const revision = harness.core.providers.summary('mine')!.descriptorRevision;
+    // A restart reads the same key; another installation, holding the same descriptor, has its own.
+    expect(new ProviderRegistry(harness.dataDir).summary('mine')!.descriptorRevision).toBe(revision);
+    const other = mkdtempSync(join(tmpdir(), 'boite-revision-'));
+    try {
+      mkdirSync(join(other, 'providers'));
+      writeFileSync(join(other, 'providers', 'mine.json'), JSON.stringify(validDescriptor()), 'utf8');
+      const elsewhere = new ProviderRegistry(other).summary('mine')!.descriptorRevision;
+      expect(elsewhere).toEqual(expect.any(String));
+      expect(elsewhere).not.toBe(revision);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
   });
 
   test('an unsupported executable resolver is rejected at its field', () => {

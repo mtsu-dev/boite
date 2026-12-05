@@ -6,12 +6,13 @@ import type { StoreContext } from './context';
 type Rows = Map<string, string>;
 type List = 'providers' | 'accounts';
 
-/** A provider's rows as its lists depend on them, like the core's own drop (`sameSetupAs`): its descriptor (through
- * `descriptorRevision`), switch and policy, not whether it is found, where, or how its install goes. */
+/** A provider's rows as its lists depend on them, like the core's own drop (`sameSetupAs`): its descriptor, switch and
+ * policy, not whether it is found, where, or how its install goes. A core without `descriptorRevision` shows the
+ * descriptor only through the rest of the row. */
 const rowsOf = (rows: readonly { id: string }[], provider: boolean): Rows => new Map(rows.map(row => {
   if (!provider) return [row.id, JSON.stringify(row)];
   const { available: _available, executable: _executable, install: _install, ...setup } = row as Record<string, unknown>;
-  return [row.id, JSON.stringify(setup)];
+  return [row.id, JSON.stringify(setup.descriptorRevision === undefined ? setup : [setup.descriptorRevision, setup.enabled, setup.policy ?? null])];
 }));
 
 /**
@@ -41,6 +42,12 @@ export class AgentLists {
     models.flushModels();
     // Live events since a list came are not changes the link missed; a list `heard` or `forget` let go stays untracked.
     for (const list of this.#in) if (this.#rows[list]) this.#rows[list] = rowsOf(store[list], list === 'providers');
+    // Before any list of this core, the copy's rows stand for its last ones: its model list of an agent changed while
+    // the app was closed goes as a reload's would.
+    const startup = this.ctx.connection.startup;
+    if (!this.#rows.providers && startup.holdsCopyProviders()) this.#rows.providers = rowsOf(store.providers, true);
+    const copied = store.accounts.filter(account => startup.isCopyAccount(account.id));
+    if (!this.#rows.accounts && copied.length > 0) this.#rows.accounts = rowsOf(copied, false);
     this.#probedAtLoad = models.probedModels;
     this.#in = new Set();
   }
@@ -51,6 +58,8 @@ export class AgentLists {
     this.#in.add(list);
     this.#dropChanged(list);
     if (this.#in.size !== 2) return;
+    // Its lists are compared: the old ones need not stay in memory.
+    this.#probedAtLoad = {};
     this.#by = this.ctx.client;
     this.ctx.models.restoreModels();
   }
@@ -87,6 +96,7 @@ export class AgentLists {
     const startup = this.ctx.connection.startup, s = this.ctx.store;
     this.#by = null;
     this.#rows = {};
+    this.#probedAtLoad = {};
     if (!startup.holdsCopyProviders()) { s.providers = []; s.installStates = {}; }
     s.accounts = s.accounts.filter(account => startup.isCopyAccount(account.id));
     this.ctx.accounts.rejectedProviders = [];
@@ -97,6 +107,7 @@ export class AgentLists {
   forget(): void {
     this.#by = null;
     this.#rows = {};
+    this.#probedAtLoad = {};
     const s = this.ctx.store;
     s.providers = []; s.accounts = []; s.installStates = {}; this.ctx.accounts.rejectedProviders = [];
   }

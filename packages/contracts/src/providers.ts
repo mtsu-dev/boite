@@ -483,7 +483,8 @@ export interface ProviderSummary {
   /**
    * Opaque, and different whenever the descriptor is (its launch, environment and model sources included, which the
    * rest of this summary may not show): the core drops this provider's model lists on such a change, so a client that
-   * kept them over a lost link or in a cache drops them too. Missing on older cores.
+   * kept them over a lost link or in a cache drops them too. Keyed with a value of the core's installation, so it says
+   * nothing of the descriptor's content. Missing on older cores.
    */
   descriptorRevision?: string;
 }

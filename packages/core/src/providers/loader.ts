@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createHmac, randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { forgetWhich } from './which.ts';
 import {
@@ -97,6 +97,7 @@ export function summarize(
   enabled = true,
   install: ProviderInstall | undefined = profileFor(entry.descriptor)?.install,
   policy?: PolicyRefusalData,
+  descriptorRevision?: string,
 ): ProviderSummary {
   const profile = profileFor(entry.descriptor);
   // A provider that is turned off is listed from what is already known: asking its program its version would start it.
@@ -133,17 +134,12 @@ export function summarize(
     ...(policy !== undefined ? { policy } : {}),
     ...(entry.descriptor.experimental === true ? { experimental: true } : {}),
     ...(entry.descriptor.deprecated === undefined ? {} : { deprecated: entry.descriptor.deprecated }),
-    descriptorRevision: descriptorRevision(entry.descriptor),
+    ...(descriptorRevision === undefined ? {} : { descriptorRevision }),
   };
 }
 
-/** Each descriptor read, hashed once: the same content as the probe cache compares (`sameSetupAs`). */
-const revisions = new WeakMap<ProviderDescriptor, string>();
-function descriptorRevision(descriptor: ProviderDescriptor): string {
-  let revision = revisions.get(descriptor);
-  if (revision === undefined) revisions.set(descriptor, revision = createHash('sha256').update(JSON.stringify(descriptor)).digest('base64url').slice(0, 16));
-  return revision;
-}
+/** The key `descriptorRevision` is computed with, kept across restarts so a client's cached lists outlive one. */
+const REVISION_KEY_FILE = 'descriptor-revision.key';
 
 /** The versions read from the programs a candidate names with a `major`, kept across restarts. */
 const VERSIONS_FILE = 'executable-versions.json';
@@ -216,6 +212,9 @@ export class ProviderRegistry {
   versionTimeoutMs = VERSION_TIMEOUT_MS;
 
   readonly #dataDir: string;
+  #revisionKey: Buffer | null = null;
+  /** Each descriptor read, keyed-hashed once: the same content as the probe cache compares (`sameSetupAs`). */
+  readonly #revisions = new WeakMap<ProviderDescriptor, string>();
 
   constructor(dataDir: string) {
     this.#dataDir = dataDir;
@@ -231,6 +230,36 @@ export class ProviderRegistry {
       const install = this.installBlock(id);
       if (install !== undefined) this.installs.prune(id, install.latest === undefined ? install.version : undefined);
     }
+  }
+
+  /**
+   * A descriptor's revision for clients. Keyed with a random value of this installation: a descriptor may hold values
+   * only the owner reads (its environment), and a plain digest of it, sent to every paired device, would let one test
+   * guesses of them.
+   */
+  #revision(descriptor: ProviderDescriptor): string {
+    let revision = this.#revisions.get(descriptor);
+    if (revision === undefined) {
+      revision = createHmac('sha256', this.#key()).update(JSON.stringify(descriptor)).digest('base64url').slice(0, 16);
+      this.#revisions.set(descriptor, revision);
+    }
+    return revision;
+  }
+
+  #key(): Buffer {
+    if (this.#revisionKey !== null) return this.#revisionKey;
+    const file = join(this.#dataDir, REVISION_KEY_FILE);
+    let text = '';
+    try { text = readFileSync(file, 'utf8').trim(); } catch { /* the first start, or a key to replace */ }
+    if (/^[0-9a-f]{64}$/.test(text)) return this.#revisionKey = Buffer.from(text, 'hex');
+    const key = randomBytes(32);
+    // A key that cannot be saved still serves this run; the next one makes another, and clients drop their lists once.
+    try {
+      mkdirSync(this.#dataDir, { recursive: true });
+      writeFileSync(file, `${key.toString('hex')}\n`, { mode: 0o600 });
+      if (process.platform !== 'win32') chmodSync(file, 0o600);
+    } catch { /* kept in memory */ }
+    return this.#revisionKey = key;
   }
 
   /**
@@ -353,7 +382,7 @@ export class ProviderRegistry {
   list(): ProviderLoadResult {
     return {
       loaded: [...this.entries.values()].map((entry) =>
-        summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(entry.descriptor.id), this.#policyOf(entry.descriptor.id))),
+        summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(entry.descriptor.id), this.#policyOf(entry.descriptor.id), this.#revision(entry.descriptor))),
       rejected: [...this.rejected],
     };
   }
@@ -475,7 +504,7 @@ export class ProviderRegistry {
 
   summary(id: ProviderId): ProviderSummary | undefined {
     const entry = this.entries.get(id);
-    return entry === undefined ? undefined : summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(id), this.#policyOf(id));
+    return entry === undefined ? undefined : summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(id), this.#policyOf(id), this.#revision(entry.descriptor));
   }
 
   /** The file a user descriptor was read from; undefined for a shipped or unknown provider. */
