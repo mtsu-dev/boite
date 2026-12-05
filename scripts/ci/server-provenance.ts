@@ -4,11 +4,12 @@ import { join } from 'node:path';
 
 export type ReleaseIdentity = { repository: string; tag: string; sha: string };
 export type ServerProvenance = ReleaseIdentity & {
-  schema: 1;
+  schema: 2;
   version: string;
   channel: 'stable';
   telemetry: true;
-  workflow: '.github/workflows/release.yml';
+  /** The release candidate that tested and staged the images; release.yml only drafts from it. */
+  workflow: '.github/workflows/release-candidate.yml';
   runId: number;
   runAttempt: number;
   ref: string;
@@ -16,16 +17,16 @@ export type ServerProvenance = ReleaseIdentity & {
   digests: { amd64: string; arm64: string };
 };
 
-// `draft` needs `verify`, the whole of ci.yml, so its success proves every
-// verify job passed or skipped as planned; the planning job proves verify planned them.
+// The candidate run's success proves every verify job, the whole of ci.yml,
+// passed or skipped as planned; the planning job proves verify planned them.
 const REQUIRED_JOBS = [
   'version',
   'verify / Plan',
   'verify / Repository checks',
   'image / test and stage server (amd64)',
   'image / test and stage server (arm64)',
-  'draft',
 ];
+const WORKFLOW = '.github/workflows/release-candidate.yml';
 
 function object(value: unknown, field: string): Record<string, unknown> {
   assert(value && typeof value === 'object' && !Array.isArray(value), `${field}: expected an object`);
@@ -50,24 +51,24 @@ export function validateProvenance(value: unknown, expected: ReleaseIdentity): S
   for (const field of ['repository', 'tag', 'sha'] as const) {
     assert.equal(proof[field], expected[field], `${field}: expected ${expected[field]}`);
   }
-  assert.equal(proof.schema, 1, 'schema: expected 1');
+  assert.equal(proof.schema, 2, 'schema: expected 2');
   assert.equal(proof.version, expected.tag.slice(1), 'version: expected the release tag version');
-  assert.equal(proof.workflow, '.github/workflows/release.yml', 'workflow: expected release.yml');
+  assert.equal(proof.workflow, WORKFLOW, 'workflow: expected release-candidate.yml');
   assert.equal(proof.channel, 'stable', 'channel: expected stable');
   assert.equal(proof.telemetry, true, 'telemetry: expected release-intended images');
   positiveInteger(proof.runId, 'runId');
   positiveInteger(proof.runAttempt, 'runAttempt');
-  const tagRef = `refs/tags/${expected.tag}`;
   assert(proof.event === 'push' || proof.event === 'workflow_dispatch', 'event: expected push or workflow_dispatch');
-  const branchDispatch = proof.event === 'workflow_dispatch' && typeof proof.ref === 'string'
-    && proof.ref.startsWith('refs/heads/') && proof.ref.length > 'refs/heads/'.length && !/[\r\n\0]/.test(proof.ref);
-  assert(proof.ref === tagRef || branchDispatch, 'ref: expected the release tag, or a branch for manual preparation');
+  // A push starts the candidate on a release branch only; a dispatch may start it on any branch.
+  const prefix = proof.event === 'push' ? 'refs/heads/release/' : 'refs/heads/';
+  assert(typeof proof.ref === 'string' && proof.ref.startsWith(prefix) && proof.ref.length > prefix.length && !/[\r\n\0]/.test(proof.ref),
+    'ref: expected a release branch for a push, or a branch for a dispatch');
   const digests = object(proof.digests, 'digests');
   assert.deepEqual(Object.keys(digests).sort(), ['amd64', 'arm64'], 'digests: expected exactly amd64 and arm64');
-  const prefix = `${imageName(expected.repository)}@`;
+  const image = `${imageName(expected.repository)}@`;
   for (const arch of ['amd64', 'arm64']) {
     const digest = digests[arch];
-    assert(typeof digest === 'string' && digest.startsWith(prefix) && /^sha256:[a-f0-9]{64}$/.test(digest.slice(prefix.length)), `digests.${arch}: expected ${prefix}sha256:<64 lowercase hex digits>`);
+    assert(typeof digest === 'string' && digest.startsWith(image) && /^sha256:[a-f0-9]{64}$/.test(digest.slice(image.length)), `digests.${arch}: expected ${image}sha256:<64 lowercase hex digits>`);
   }
   assert.notEqual(digests.amd64, digests.arm64, 'digests: expected two different native images');
   return proof as ServerProvenance;
@@ -75,8 +76,8 @@ export function validateProvenance(value: unknown, expected: ReleaseIdentity): S
 
 export function stageProvenance(expected: ReleaseIdentity, run: { id: number; attempt: number; ref: string; event: string }, digests: ServerProvenance['digests']): ServerProvenance {
   return validateProvenance({
-    ...expected, schema: 1, version: expected.tag.slice(1), channel: 'stable', telemetry: true,
-    workflow: '.github/workflows/release.yml', runId: run.id, runAttempt: run.attempt,
+    ...expected, schema: 2, version: expected.tag.slice(1), channel: 'stable', telemetry: true,
+    workflow: WORKFLOW, runId: run.id, runAttempt: run.attempt,
     ref: run.ref, event: run.event, digests,
   }, expected);
 }
@@ -93,9 +94,9 @@ export function verifyRelease(provenance: unknown, expected: ReleaseIdentity, re
   const run = object(runValue, 'run');
   assert.equal(run.id, proof.runId, 'run.id: expected the tested run');
   assert.equal(run.run_attempt, proof.runAttempt, 'run.run_attempt: expected the tested attempt');
-  assert.equal(run.path, proof.workflow, 'run.path: expected release.yml');
+  assert.equal(run.path, proof.workflow, 'run.path: expected release-candidate.yml');
   assert.equal(run.head_sha, expected.sha, 'run.head_sha: expected the release commit');
-  assert.equal(run.head_branch, proof.ref.replace(/^refs\/(heads|tags)\//, ''), 'run.head_branch: expected the preparation ref');
+  assert.equal(run.head_branch, proof.ref.slice('refs/heads/'.length), 'run.head_branch: expected the candidate branch');
   assert.equal(run.event, proof.event, 'run.event: expected the preparation event');
   assert.equal(object(run.repository, 'run.repository').full_name, expected.repository, 'run.repository: expected the release repository');
   assert.equal(object(run.head_repository, 'run.head_repository').full_name, expected.repository, 'run.head_repository: expected the release repository');
@@ -143,9 +144,10 @@ if (import.meta.main) {
   if (command === 'stage') {
     const [directory, output] = paths;
     assert(directory && output, 'stage: expected DIGEST_DIRECTORY OUTPUT_JSON');
+    // The candidate run release.yml drafts from, as scripts/ci/commit-ci.ts found it.
+    const { CANDIDATE_RUN_ID: id, CANDIDATE_RUN_ATTEMPT: attempt, CANDIDATE_RUN_EVENT: event = '', CANDIDATE_RUN_BRANCH: branch = '' } = process.env;
     const proof = stageProvenance(expected, {
-      id: Number(process.env.GITHUB_RUN_ID), attempt: Number(process.env.GITHUB_RUN_ATTEMPT),
-      ref: process.env.GITHUB_REF ?? '', event: process.env.GITHUB_EVENT_NAME ?? '',
+      id: Number(id), attempt: Number(attempt), ref: `refs/heads/${branch}`, event,
     }, { amd64: readFileSync(join(directory, 'amd64'), 'utf8').trim(), arm64: readFileSync(join(directory, 'arm64'), 'utf8').trim() });
     writeFileSync(output, JSON.stringify(proof, null, 2) + '\n');
   } else if (command === 'inspect') {

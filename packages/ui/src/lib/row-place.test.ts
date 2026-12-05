@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Project } from '@boite/contracts';
-import { rowPlaces } from './row-place';
+import { placeName, rowPlaces } from './row-place';
 
 const project = (id: string, name: string) => ({ id, name, path: `/p/${name}` }) as unknown as Project;
 const machine = (id: string) => ({ id, label: id });
@@ -48,4 +48,11 @@ test('the machine is a place apart from its state: "on m2", then Offline as its 
   const place = rowPlaces(rows, 'm1')(rows[1]!);
   expect(place?.project).toBe('orbit');
   expect(place?.host).toMatchObject({ label: 'm2', state: 'offline', away: true });
+});
+
+test('the place line drops a name only when it is the bot\'s pill, never a project that shares it', () => {
+  const where = { project: 'Iris', text: 'Iris' };
+  expect(placeName(where, { name: 'Iris' }, false)).toBeNull();
+  expect(placeName(where, { name: 'Iris' }, true)).toBe('Iris');
+  expect(placeName(where, null, false)).toBe('Iris');
 });

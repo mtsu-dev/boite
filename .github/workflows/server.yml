@@ -24,6 +24,10 @@ on:
       version:
         type: string
         default: ''
+      retention-days:
+        description: Days to keep the tested digests; a release candidate keeps them until its release.
+        type: number
+        default: 1
 
 permissions:
   contents: read
@@ -90,7 +94,7 @@ jobs:
           name: server-digest-${{ matrix.arch }}
           path: digests/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ inputs.retention-days }}
 
   manifest:
     if: inputs.publish && !inputs.defer-manifest

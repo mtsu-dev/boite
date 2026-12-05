@@ -51,6 +51,12 @@ files did not reach it, or its instruction files are too long. The warning
 shows as a warning line in the reply, with the agent's own report behind its
 "i". The turn goes on.
 
+When Claude's model refuses a message under its safety filter, Claude Code has
+the message go to another model instead. The reply then says which model
+refused and which one took the message, and the name under the reply is that
+model. What the refusing model had started writing is dropped. The
+conversation keeps the model you picked: your next message goes to it again.
+
 After the agent answers, the empty message box can show the next message the
 agent expects, in grey with a Tab key beside it. Press Tab to write it in as
 a draft you can edit, then send it as usual; Tab never sends. Press Esc to
@@ -188,7 +194,11 @@ keeps its name. The header shows the branch.
 - Remove settled worktrees, in Manage project, retires a worktree an hour
   after all its conversations are done or archived, only when its last commit
   is on another branch or in a merged pull request. It keeps worktrees with
-  uncommitted changes, including files Git ignores. Boite logs where it saved
+  uncommitted changes, including files Git ignores such as `node_modules`, and
+  worktrees on a detached HEAD. A worktree whose commits are on no other branch
+  stays even when its committed changes match the default branch, unless a
+  merged pull request names its exact last commit; Settings marks it so you
+  can remove it yourself. Boite logs where it saved
   files that changed during removal or that Boite could not verify. Run
   `boite projects recoveries` from your terminal to find those files and
   check them before deleting them by hand. Deleted copies drop out of the list

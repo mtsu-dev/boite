@@ -8,10 +8,11 @@
   /**
    * The agent warned that something it saves or reads went wrong, and its turn
    * went on: one line in the user's language that says what happened and what
-   * it means, the agent's own report behind the "i". A Compact that found
+   * it means, the agent's own report behind the "i". A model that refused the
+   * message names itself and the one that answered instead. A Compact that found
    * nothing to summarize reads the same way, as information.
    */
-  let { notice, detail }: { notice: AgentNotice; detail: string } = $props();
+  let { notice, detail, nameModel = (id: string) => id }: { notice: AgentNotice; detail: string; nameModel?: (id: string) => string } = $props();
 
   const t = $derived(strings.chat.notice);
   const quiet = $derived(notice.kind === 'nothing_to_compact');
@@ -27,6 +28,8 @@
         return fill(notice.files === 1 ? t.instructionsLargeOne : t.instructionsLarge, { chars: count(notice.chars), limit: count(notice.limit) });
       case 'mirror_failed':
         return t.mirrorFailed;
+      case 'model_fallback':
+        return fill(t.modelFallback, { from: nameModel(notice.from), to: nameModel(notice.to) });
       case 'nothing_to_compact':
         return t.nothingToCompact;
     }

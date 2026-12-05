@@ -4,7 +4,7 @@ import { messageOf } from '../../errors.ts';
 import type { SpawnedChild } from '../../procs.ts';
 import type { LiveTurnSettings, SessionContext, TurnContext } from '../types.ts';
 import { hookReport } from './hooks.ts';
-import { noticePart } from './notices.ts';
+import { noticePart, sessionFallbackModel } from './notices.ts';
 import { authenticationFailureOf, authenticationSuspectOf, commandsOf, isApiRetry, isAuthenticationFailure, subagentOf } from './mapping.ts';
 import { RunningTotals } from './totals.ts';
 import { toolGate } from './permissions.ts';
@@ -621,6 +621,9 @@ export class ClaudeSession {
       this.#fastMode.note(message.fast_mode_state);
     }
     if (message.subtype === 'init' || message.subtype === 'status') this.#noteMode(message.permissionMode);
+    // A refusal swapped the session to another model: the next turn's `applyLive` asks for the thread's own again.
+    const fellBack = sessionFallbackModel(message);
+    if (fellBack !== null && this.#applied !== null) this.#applied.model = fellBack;
     if (message.subtype === 'hook_response') (this.#head()?.ctx ?? this.#ctx).hook?.(hookReport(message));
   }
 

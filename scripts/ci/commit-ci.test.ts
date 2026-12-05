@@ -132,7 +132,7 @@ test('without follow, or in a dry run, a cancelled run still fails', () => {
 });
 
 /** Runs the gate as the nightly does, against a fake API answering `runs`, and returns its exit code and step output. */
-async function gate(runs: CiRun[], started: string) {
+async function gate(runs: CiRun[], started: string, extra: Record<string, string> = {}) {
   const requests: URL[] = [];
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => {
     const url = new URL(request.url);
@@ -148,12 +148,14 @@ async function gate(runs: CiRun[], started: string) {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, 'commit-ci.ts')], {
       env: {
         ...env, GITHUB_API_URL: server.url.origin, GITHUB_REPOSITORY: 'mtsu-dev/boite', GH_TOKEN: 'test',
-        GITHUB_SHA: started, COMMIT_CI_FOLLOW: '1', GITHUB_OUTPUT: output,
+        GITHUB_SHA: started, COMMIT_CI_FOLLOW: '1', GITHUB_OUTPUT: output, ...extra,
       },
       stdout: 'pipe', stderr: 'pipe',
     });
     const code = await child.exited;
-    return { code, output: Bun.file(output).size ? readFileSync(output, 'utf8') : '', requests, log: await new Response(child.stdout).text() };
+    const lines = Bun.file(output).size ? readFileSync(output, 'utf8').trim().split('\n') : [];
+    const outputs = Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+    return { code, outputs, requests, log: await new Response(child.stdout).text() };
   } finally {
     server.stop(true);
     rmSync(dir, { recursive: true, force: true });
@@ -161,11 +163,9 @@ async function gate(runs: CiRun[], started: string) {
 }
 
 test('the gate hands the nightly the commit it passed, its own or the one it followed', async () => {
-  expect(await gate([run({ head_branch: null }), run()], sha)).toMatchObject({ code: 0, output: `sha=${sha}
-` });
+  expect(await gate([run({ head_branch: null }), run()], sha)).toMatchObject({ code: 0, outputs: { sha } });
   const passed = nightRuns.map((each) => each.head_sha === green ? { ...each, status: 'completed', conclusion: 'success' } : each);
-  expect(await gate(passed, night)).toMatchObject({ code: 0, output: `sha=${green}
-` });
+  expect(await gate(passed, night)).toMatchObject({ code: 0, outputs: { sha: green } });
 });
 
 test('the nightly fetches every event for its exact SHA even when following main', async () => {
@@ -177,10 +177,46 @@ test('the nightly fetches every event for its exact SHA even when following main
 test('the nightly accepts and logs the queue run when the push failed to start', async () => {
   const queue = run({ id: 9, event: 'merge_group', head_branch: 'gh-readonly-queue/main/pr-723' });
   const result = await gate([run({ conclusion: 'startup_failure' }), queue], sha);
-  expect(result).toMatchObject({ code: 0, output: `sha=${sha}\n` });
+  expect(result).toMatchObject({ code: 0, outputs: { sha } });
   expect(result.log).toContain(`${queue.html_url} (merge_group) passed on ${sha}`);
 });
 
 test('the nightly accepts a manual run on main when no push run exists', async () => {
-  expect(await gate([run({ event: 'workflow_dispatch' })], sha)).toMatchObject({ code: 0, output: `sha=${sha}\n` });
+  expect(await gate([run({ event: 'workflow_dispatch' })], sha)).toMatchObject({ code: 0, outputs: { sha } });
+});
+
+const release = { sha, dryRun: false, scope: 'release' as const };
+const candidate = (fields: Partial<CiRun> = {}) => run({ head_branch: 'release/2.1', display_title: 'release candidate', ...fields });
+
+test('a release drafts from a candidate pushed to a release branch or dispatched, never from a dry run', () => {
+  expect(decide([candidate()], release, fresh)).toMatchObject({ action: 'pass' });
+  expect(decide([candidate({ event: 'workflow_dispatch', head_branch: 'main' })], release, fresh)).toMatchObject({ action: 'pass' });
+  // A dry run used throwaway keys and pushed no image; a push elsewhere is not a release branch.
+  const refused = [candidate({ display_title: 'release candidate, dry run', event: 'workflow_dispatch' }), candidate({ head_branch: 'feature' })];
+  expect(decide(refused, release, { elapsedMs: NO_RUN_GRACE_MS }))
+    .toMatchObject({ action: 'fail', message: expect.stringContaining('dispatch release-candidate.yml') });
+  // The release's own dry run takes either.
+  expect(decide(refused.slice(0, 1), { ...release, dryRun: true }, fresh)).toMatchObject({ action: 'pass' });
+});
+
+test('a release waits for its candidate and reruns a failed one once', () => {
+  expect(decide([candidate({ status: 'in_progress', conclusion: null })], release, fresh)).toMatchObject({ action: 'wait' });
+  expect(decide([candidate({ conclusion: 'failure' })], release, fresh)).toMatchObject({ action: 'rerun' });
+  // A newer push replaced it: only the branch head is a candidate.
+  expect(decide([candidate({ conclusion: 'cancelled' })], { ...release, follow: true }, fresh)).toMatchObject({ action: 'fail' });
+});
+
+test('a release skips a candidate whose files expired and waits for the one replacing it', () => {
+  const now = Date.parse('2026-12-31T00:00:00Z');
+  const expired = candidate({ id: 1, created_at: '2026-12-01T00:00:00Z' });
+  const replacing = candidate({ id: 2, status: 'in_progress', conclusion: null, event: 'workflow_dispatch', head_branch: 'release/2.1', created_at: '2026-12-30T23:00:00Z' });
+  expect(decide([expired, replacing], { ...release, now }, fresh)).toMatchObject({ action: 'wait', run: { id: 2 } });
+  expect(decide([expired], { ...release, now }, { elapsedMs: NO_RUN_GRACE_MS }))
+    .toMatchObject({ action: 'fail', message: expect.stringContaining('within 29 days') });
+});
+
+test('the release gate reads release-candidate.yml and names the run whose files the draft takes', async () => {
+  const result = await gate([candidate({ id: 42, run_attempt: 2 })], sha, { COMMIT_CI_SCOPE: 'release', COMMIT_CI_FOLLOW: '' });
+  expect(result).toMatchObject({ code: 0, outputs: { sha, 'run-id': '42', 'run-attempt': '2', 'run-event': 'push', 'run-branch': 'release/2.1' } });
+  expect(result.requests.every((url) => url.pathname === '/repos/mtsu-dev/boite/actions/workflows/release-candidate.yml/runs')).toBe(true);
 });

@@ -5,7 +5,7 @@ import type { WorktreeEntry } from '@boite/contracts';
 import { realKey as removalKey } from '../src/checkout-removal.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoDriver } from '../src/drivers/echo.ts';
-import { parseWorktreeList, WorktreeSweep } from '../src/worktree-sweep.ts';
+import { folderIdentity, parseLeftovers, parseWorktreeList, WorktreeSweep } from '../src/worktree-sweep.ts';
 import { worktreeRoot } from '../src/worktree.ts';
 import { startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
@@ -111,12 +111,13 @@ describe('worktrees.list', () => {
     expect(entries).toHaveLength(7);
     expect(entries.some((entry) => realKey(entry.path) === realKey(project.path))).toBe(false);
     expect(byPath(entries, clean)).toEqual({
-      path: expect.any(String), branch: 'boite/clean', dirty: false, unmerged: false, missing: false,
+      path: expect.any(String), branch: 'boite/clean', dirty: false, unmerged: false, applied: false, missing: false,
       threadId: null, threadTitle: null, threadArchived: false,
     });
     expect(byPath(entries, modified)).toMatchObject({ dirty: true, unmerged: false });
     expect(byPath(entries, untracked)).toMatchObject({ dirty: true, unmerged: false });
-    expect(byPath(entries, unmerged)).toMatchObject({ dirty: false, unmerged: true });
+    // An empty commit changes nothing the default branch lacks: reported as applied, still unmerged.
+    expect(byPath(entries, unmerged)).toMatchObject({ dirty: false, unmerged: true, applied: true });
     expect(byPath(entries, kept)).toMatchObject({ dirty: false, unmerged: false });
     expect(byPath(entries, gone)).toMatchObject({ missing: true, dirty: false, unmerged: false, branch: 'boite/gone' });
     expect(byPath(entries, manual)).toMatchObject({ branch: null, dirty: false, unmerged: false, missing: false });
@@ -162,6 +163,26 @@ describe('worktrees.list', () => {
       [null, 'def', false],
     ]);
   });
+});
+
+test('a rename in the worktree column carries its source, so no source reads as another file', () => {
+  const repo = join(harness.dataDir, 'renames');
+  mkdirSync(repo, { recursive: true });
+  git(repo, 'init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
+  // A source whose name starts like an ignored record (a name Windows allows too).
+  writeFileSync(join(repo, '!! odd'), 'x\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'init');
+  // Renamed in the worktree only: the new names are intent-to-add.
+  for (const [from, to] of [['a.txt', 'b.txt'], ['!! odd', 'moved']] as const) {
+    writeFileSync(join(repo, to), readFileSync(join(repo, from)));
+    rmSync(join(repo, from));
+    git(repo, 'add', '-N', to);
+  }
+  const porcelain = git(repo, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignored=matching');
+  expect(porcelain).toContain(' R b.txt\0a.txt\0');
+  expect(parseLeftovers(porcelain)).toEqual({ tracked: ['b.txt', 'moved'], untracked: [], ignored: [] });
 });
 
 describe('worktrees.remove', () => {
@@ -257,7 +278,7 @@ describe('worktrees.remove', () => {
     expect(branches(project)).not.toContain('boite/gone');
   });
 
-  test('the prune after a removal drops registrations gone for over an hour, not fresh ones', async () => {
+  test('a removal leaves the other vanished registrations to git, however old', async () => {
     const project = await repoProject();
     const target = addWorktree(project, 'target');
     const old = addWorktree(project, 'old');
@@ -271,7 +292,8 @@ describe('worktrees.remove', () => {
     await client.call('worktrees.remove', { projectId: project.id, path: target });
     const listed = git(project.path, 'worktree', 'list', '--porcelain');
     expect(listed).not.toContain('boite/target');
-    expect(listed).not.toContain('boite/old');
+    // A prune would also take an unavailable worktree's private HEAD and index: only a person runs one.
+    expect(listed).toContain('boite/old');
     expect(listed).toContain('boite/fresh');
   });
 
@@ -455,6 +477,8 @@ describe('worktrees.remove', () => {
     const sha = git(removable, 'rev-parse', 'HEAD').trim();
     const fresh = join(dirname(removable), 'reused-again');
     const sweep = new WorktreeSweep(harness.core);
+    const entry = (await sweep.listed(row)).find((worktree) => worktree.branch === 'boite/reused')!;
+    const checked = { path: entry.path, key: await removalKey(entry.path), branch: 'boite/reused', head: sha, folder: (await folderIdentity(entry.path))! };
     let removed = false, listing = 0;
     let reusing: Promise<unknown> | null = null;
     const reuse = (): Promise<unknown> => (reusing = harness.core.worktrees.ensure('thr_reused', row, 'boite/reused', fresh).catch((error: unknown) => error));
@@ -474,7 +498,7 @@ describe('worktrees.remove', () => {
       return answer;
     });
     try {
-      await sweep.removeSettled(row, removable, { sha, branch: 'boite/reused' });
+      await sweep.removeSettled(row, checked, { sha, branch: 'boite/reused' });
       await reusing;
     } finally { spy.mockRestore(); between.mockRestore(); }
     expect(reusing).not.toBeNull();

@@ -14,6 +14,9 @@ type NoticePart = Extract<MessagePart, { type: 'notice' }>;
  * - `instruction_size_warning`: `total_chars`, `total_limit_chars`,
  *   `file_count`, `largest_chars` when one file alone is over the limit.
  * - `mirror_error`: `error`, `key` (`projectKey`, `sessionId`, `subpath`).
+ * - `model_refusal_fallback` (in the SDK's types): the session's model
+ *   refused and `fallback_model` answered. Only a `session` scope, or none
+ *   from an older CLI, is the thread's answer; a subagent's (`local`) is not.
  * None ends the turn. Null for any other frame.
  */
 export function noticePart(message: unknown): NoticePart | null {
@@ -25,6 +28,7 @@ export function noticePart(message: unknown): NoticePart | null {
     : subtype === 'file_attachments_missing' ? attachmentsMissing(frame)
     : subtype === 'instruction_size_warning' ? instructionsLarge(frame)
     : subtype === 'mirror_error' ? mirrorFailed(frame)
+    : subtype === 'model_refusal_fallback' ? modelFallback(frame)
     : null;
   if (read === null) return null;
   return { type: 'notice', notice: read.notice, detail: `${String(subtype)}: ${read.detail}`.slice(0, DETAIL_MAX) };
@@ -66,6 +70,22 @@ function instructionsLarge(frame: Record<string, unknown>): { notice: AgentNotic
     notice: { kind: 'instructions_large', chars, limit, files },
     detail: `${chars} chars in ${files} ${files === 1 ? 'file' : 'files'}, limit ${limit}${largest === null ? '' : `; largest ${largest}`}`,
   };
+}
+
+/** The model the CLI says now answers the session, from a refusal fallback; null for any other frame. */
+export function sessionFallbackModel(message: unknown): string | null {
+  if (typeof message !== 'object' || message === null) return null;
+  const frame = message as Record<string, unknown>;
+  if (frame['type'] !== 'system' || frame['subtype'] !== 'model_refusal_fallback' || frame['scope'] === 'local') return null;
+  return text(frame['fallback_model']) || null;
+}
+
+function modelFallback(frame: Record<string, unknown>): { notice: AgentNotice; detail: string } | null {
+  const to = sessionFallbackModel(frame);
+  const from = text(frame['original_model']);
+  if (to === null || !from) return null;
+  const category = text(frame['api_refusal_category']);
+  return { notice: { kind: 'model_fallback', from, to }, detail: `${from} to ${to}${category ? `; category ${category}` : ''}` };
 }
 
 function mirrorFailed(frame: Record<string, unknown>): { notice: AgentNotice; detail: string } {

@@ -21,23 +21,8 @@ async function refused(call: Promise<unknown>, code: number, field?: string): Pr
   if (field !== undefined) check(got.data?.field === field, `expected field ${field}, got ${String(got.data?.field)}`);
 }
 
-async function until(what: string, test: () => Promise<boolean>, timeoutMs = 5000): Promise<void> {
-  const end = Date.now() + timeoutMs;
-  while (!(await test())) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-}
-
-async function idle(env: ContractEnv, threadId: string): Promise<void> {
-  await until('the thread to settle', async () => {
-    const row = (await env.call('threads.list', { includeArchived: true })).find(entry => entry.id === threadId);
-    return row !== undefined && !['queued', 'running', 'waiting'].includes(row.status);
-  });
-}
-
 /** A mochi saved on the echo provider; `rights: null` saves it without lists, as one made before them. */
-async function saved(env: ContractEnv, name: string, rights?: null): Promise<{ agent: AgentProfile; selection: AgentSelection }> {
+async function saved(env: ContractEnv, name: string, options: { rights?: null; status?: 'active' | 'paused' } = {}): Promise<{ agent: AgentProfile; selection: AgentSelection }> {
   const { loaded } = await env.call('providers.list', {});
   const provider = loaded.find(entry => entry.protocol === 'echo');
   check(provider !== undefined, 'no echo provider');
@@ -46,22 +31,24 @@ async function saved(env: ContractEnv, name: string, rights?: null): Promise<{ a
   const model = provider.models.find(entry => entry.default === true) ?? provider.models[0];
   check(model !== undefined, 'the echo provider lists no model');
   const selection: AgentSelection = { providerId: provider.id, accountId: account.id, model: model.id, effort: null, permissionMode: 'default' };
-  const agent = await env.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'active', ...(rights === null ? { rights: null } : {}) } });
+  const agent = await env.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: options.status ?? 'active', ...(options.rights === null ? { rights: null } : {}) } });
   return { agent, selection };
 }
 
-/** A mochi whose conversation settled with a turn to ask in, and with `plain`, a plain thread beside it. */
+/**
+ * A mochi with a turn running to ask in, as it asks from its own turn, and with
+ * `plain`, a plain thread beside it. Paused, it says no hello of its own when
+ * it opens; nothing waits for its turn to end, since a mochi's first turn on
+ * echo streams its whole context back, seconds on a slow runner.
+ */
 async function mochi(env: ContractEnv, name: string, plain = false): Promise<{ agentId: string; threadId: string; plainId: string | null }> {
-  const { agent, selection } = await saved(env, name);
+  const { agent, selection } = await saved(env, name, { status: 'paused' });
   const { threadId } = await env.call('agents.open', { agentId: agent.id });
-  await idle(env, threadId);
   await env.call('turns.start', { threadId, prompt: 'hello' });
-  await idle(env, threadId);
   if (!plain) return { agentId: agent.id, threadId, plainId: null };
   const project = await env.call('projects.add', { path: await env.newFolder(), name: `${name} plain` });
   const thread = await env.call('threads.create', { projectId: project.id, providerId: selection.providerId, accountId: selection.accountId, title: 'plain' });
   await env.call('turns.start', { threadId: thread.id, prompt: 'hello' });
-  await idle(env, thread.id);
   return { agentId: agent.id, threadId, plainId: thread.id };
 }
 
@@ -78,7 +65,6 @@ async function decide(env: ContractEnv, threadId: string, decision: DecisionAsk,
 }
 
 export const DECISION_SCENARIOS: Record<string, Scenario> = {
-  // Each scenario pays for a new mochi, whose first turn on echo streams its whole context: they stay short.
   'a decision card is a mochi\'s own and carries exactly its lines, and the same card is not asked twice while open': async (env) => {
     const { threadId, plainId } = await mochi(env, 'Decider', true);
     await refused(env.call('questions.ask', { threadId: plainId!, text: 'Push the fix?', decision: PUSH }), RpcErrorCode.Refused, 'decision');
@@ -118,7 +104,7 @@ export const DECISION_SCENARIOS: Record<string, Scenario> = {
   'a new mochi starts from the proposed rights, one saved without them keeps none, and a list holds at most 8 lines of 120 characters': async (env) => {
     const { agent: profile } = await saved(env, 'Rights new');
     check(profile.rights !== undefined && profile.rights !== null && profile.rights.alone.length > 0 && profile.rights.ask.length > 0 && profile.rights.never.length > 0, 'a new mochi has the proposed lists');
-    const { agent: before } = await saved(env, 'Rights old', null);
+    const { agent: before } = await saved(env, 'Rights old', { rights: null });
     const old = { agentId: before.id };
     check((before.rights ?? null) === null, 'a mochi saved without lists has none');
     const { id: _id, revision, createdAt: _created, updatedAt: _updated, ...value } = before;

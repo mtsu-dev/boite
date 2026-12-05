@@ -44,7 +44,7 @@ test('the mochis scroll with the threads under them, and the scroll leaves the l
     const threads = `document.querySelector('[data-testid=sidebar] .scroll')`;
     const header = `document.querySelector('[data-testid=sidebar] .views')`;
     await page.waitFor(`${mochis}?.querySelector('[data-testid=sidebar-mochi]') && ${threads}?.scrollHeight > ${threads}?.clientHeight`);
-    // The list's head, For you and the mochis, sits in the threads' one scroll: no box of its own squeezes them.
+    // The list's head, the mochis, sits in the threads' one scroll: no box of its own squeezes them.
     expect(await page.evaluate(`${threads}.contains(${mochis})`)).toBe(true);
     // A busy mochi's live line keeps its elapsed time beside the step it names, on one line.
     const lines = await page.evaluate<{ height: number; line: number }[]>(`[...${mochis}.querySelectorAll('[data-testid=sidebar-mochi-live]')].filter(line => line.querySelector('.live-time [data-testid=agent-elapsed]'))

@@ -428,6 +428,7 @@ export const strings = {
       remove: 'Remove',
       dirty: 'uncommitted changes',
       unmerged: 'commits on no other branch',
+      applied: 'its committed changes match the default branch; nothing was removed',
       missing: 'folder gone',
       heldBy: 'used by "{title}"',
       archivedThread: 'thread archived: "{title}"',

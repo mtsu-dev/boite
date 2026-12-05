@@ -33,12 +33,16 @@ test('the nightly plans the commit whose CI passed, even with the planner of an 
 });
 
 test('a draft nightly reaches no app and no server', () => {
-  type Job = { if?: string; with?: { tags?: string }; steps?: { run?: string; env?: Record<string, string> }[] };
-  const { jobs } = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/nightly.yml'), 'utf8')) as { jobs: Record<string, Job> };
+  type Step = { id?: string; name?: string; if?: string; uses?: string; run?: string; with?: { tags?: string }; env?: Record<string, string> };
+  const { jobs } = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/nightly.yml'), 'utf8')) as { jobs: Record<string, { steps?: Step[] }> };
+  const steps = jobs.publish!.steps!;
   // Apps read the feed, servers the moving image tag and the published releases.
-  expect(jobs['desktop-feed']!.if).toBe('${{ !inputs.draft }}');
-  expect(jobs['publish-image']!.with!.tags!.split('\n')[0]).toBe("${{ !inputs.draft && 'nightly' || '' }}");
-  const publish = jobs.release!.steps!.find((step) => step.run?.includes('gh release create'))!;
+  expect(steps.find((step) => step.name === 'Publish nightly desktop feed')!.if).toBe('${{ !inputs.draft }}');
+  const reserve = steps.find((step) => step.id === 'reserve')!;
+  expect(reserve.env!.NIGHTLY_DRAFT).toBe("${{ inputs.draft && 'true' || '' }}");
+  expect(reserve.run).toMatch(/channel=\$\(\[\[ "\$NIGHTLY_DRAFT" != true && /);
+  expect(steps.find((step) => step.uses === './.github/actions/server-manifest')!.with!.tags!.split('\n')[0]).toBe('${{ steps.reserve.outputs.channel }}');
+  const publish = steps.find((step) => step.run?.includes('gh release create'))!;
   expect(publish.env!.NIGHTLY_DRAFT).toBe("${{ inputs.draft && 'true' || '' }}");
   expect(publish.run).toMatch(/gh release create .*\$\{NIGHTLY_DRAFT:\+--draft\}/);
   const edits = publish.run!.split('\n').filter((line) => line.includes('gh release edit'));

@@ -186,10 +186,6 @@ export const fr: Translation = {
       heading: 'Mochis',
       add: 'Nouveau mochi ou nouvelle équipe',
       resting: '{count} au repos',
-      forYou: 'Pour vous',
-      forYouWaiting: 'Pour vous, {count} en attente',
-      forYouEmpty: 'Rien ne vous attend',
-      kind: { question: 'Question', permission: 'Permission', card: 'Changement à approuver' },
     }
   }
 };

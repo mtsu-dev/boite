@@ -10,6 +10,13 @@ test('stable publication promotes tested images without calling the image builde
   expect(workflow('publish-server.yml')).not.toContain('uses: ./.github/workflows/server.yml');
 });
 
+test('a release drafts from its candidate run and never builds or tests again', () => {
+  const release = workflow('release.yml');
+  expect(release).not.toMatch(/uses: \.\/\.github\/workflows\/(ci|server|desktop)\.yml/);
+  expect(release).toContain("COMMIT_CI_SCOPE: release");
+  expect(workflow('release-candidate.yml')).toContain('uses: ./.github/workflows/ci.yml');
+});
+
 test('different stable release refs keep separate concurrency groups', () => {
   for (const file of ['release.yml', 'publish-server.yml']) {
     expect(workflow(file)).toMatch(/group: .*\$\{\{ github\.ref \}\}.*\$\{\{ github\.sha \}\}/);
@@ -48,16 +55,16 @@ const digests = {
 };
 
 function fixture() {
-  const provenance = stageProvenance(expected, { id: 123, attempt: 2, ref: 'refs/tags/v2.0.0', event: 'push' }, { ...digests });
+  const provenance = stageProvenance(expected, { id: 123, attempt: 2, ref: 'refs/heads/release/2.0', event: 'push' }, { ...digests });
   const run = {
-    id: 123, run_attempt: 2, path: '.github/workflows/release.yml',
-    head_sha: expected.sha, head_branch: 'v2.0.0', event: 'push',
+    id: 123, run_attempt: 2, path: '.github/workflows/release-candidate.yml',
+    head_sha: expected.sha, head_branch: 'release/2.0', event: 'push',
     repository: { full_name: expected.repository }, head_repository: { full_name: expected.repository },
     status: 'completed', conclusion: 'success',
   };
   const jobs = [
     'version', 'verify / Plan', 'verify / Repository checks', 'image / test and stage server (amd64)',
-    'image / test and stage server (arm64)', 'draft',
+    'image / test and stage server (arm64)',
   ].map((name) => ({ name, run_id: 123, run_attempt: 2, head_sha: expected.sha, status: 'completed', conclusion: 'success' }));
   return { provenance, run, jobs, release: { tag_name: expected.tag, draft: false, prerelease: false }, tag: { sha: expected.sha } };
 }
@@ -70,15 +77,17 @@ test('matching published release promotes both exact tested digests from its suc
   expect(verify(fixture()).digests).toEqual(digests);
 });
 
-test('manual preparation on a branch is bound to that ref, version and commit', () => {
+test('a dispatched candidate on any branch is bound to that branch, version and commit; a pushed one to a release branch', () => {
   const input = fixture();
-  input.provenance = stageProvenance(expected, { id: 123, attempt: 2, ref: 'refs/heads/release/2.0', event: 'workflow_dispatch' }, digests);
+  input.provenance = stageProvenance(expected, { id: 123, attempt: 2, ref: 'refs/heads/main', event: 'workflow_dispatch' }, digests);
   input.run.event = 'workflow_dispatch';
-  input.run.head_branch = 'release/2.0';
+  input.run.head_branch = 'main';
   expect(verify(input).tag).toBe(expected.tag);
   input.run.head_branch = 'unrelated';
   expect(() => verify(input)).toThrow('run.head_branch: expected');
-  expect(() => stageProvenance(expected, { id: 123, attempt: 2, ref: 'refs/tags/v2.0.1', event: 'workflow_dispatch' }, digests)).toThrow('ref: expected');
+  for (const [ref, event] of [['refs/heads/main', 'push'], ['refs/tags/v2.0.0', 'workflow_dispatch'], ['refs/heads/', 'workflow_dispatch']]) {
+    expect(() => stageProvenance(expected, { id: 123, attempt: 2, ref: ref!, event: event! }, digests)).toThrow('ref: expected');
+  }
 });
 
 test.each([
@@ -87,6 +96,8 @@ test.each([
   ['wrong version', { version: '2.0.1' }, 'version: expected'],
   ['different repository', { repository: 'another/repo' }, 'repository: expected'],
   ['non-release workflow', { workflow: '.github/workflows/nightly.yml' }, 'workflow: expected'],
+  ['draft run of release.yml', { workflow: '.github/workflows/release.yml' }, 'workflow: expected'],
+  ['earlier schema', { schema: 1 }, 'schema: expected'],
   ['unrelated ref', { ref: 'refs/tags/v2.0.1' }, 'ref: expected'],
   ['fork PR event', { event: 'pull_request' }, 'event: expected'],
   ['unintended telemetry build', { telemetry: false }, 'telemetry: expected'],
@@ -123,7 +134,7 @@ test.each([
   expect(() => verify(input)).toThrow(message);
 });
 
-test.each(['version', 'verify / Plan', 'verify / Repository checks', 'image / test and stage server (amd64)', 'image / test and stage server (arm64)', 'draft'])('a successful run cannot hide skipped required job %s', (name) => {
+test.each(['version', 'verify / Plan', 'verify / Repository checks', 'image / test and stage server (amd64)', 'image / test and stage server (arm64)'])('a successful run cannot hide skipped required job %s', (name) => {
   const input = fixture();
   input.jobs.find((job) => job.name === name)!.conclusion = 'skipped';
   expect(() => verify(input)).toThrow(`${name}.conclusion: expected success`);
@@ -132,7 +143,7 @@ test.each(['version', 'verify / Plan', 'verify / Repository checks', 'image / te
 test('missing, duplicate and unrelated-attempt jobs cannot prove verification', () => {
   const missing = fixture();
   missing.jobs.pop();
-  expect(() => verify(missing)).toThrow('draft: expected exactly one job');
+  expect(() => verify(missing)).toThrow('image / test and stage server (arm64): expected exactly one job');
   const duplicate = fixture();
   duplicate.jobs.push({ ...duplicate.jobs[0]! });
   expect(() => verify(duplicate)).toThrow('version: expected exactly one job');
@@ -146,7 +157,7 @@ test('missing, duplicate and unrelated-attempt jobs cannot prove verification', 
 
 test('partial reruns carry earlier successful jobs without accepting later or skipped executions', () => {
   const input = fixture();
-  for (const job of input.jobs) if (job.name !== 'draft') job.run_attempt = 1;
+  for (const job of input.jobs) if (job.name !== 'image / test and stage server (arm64)') job.run_attempt = 1;
   input.jobs.push({ ...input.jobs[0]!, run_attempt: 3, conclusion: 'failure' });
   expect(verify(input).digests).toEqual(digests);
   input.jobs.push({ ...input.jobs[0]!, run_attempt: 2, conclusion: 'skipped' });
@@ -186,7 +197,9 @@ test('persisted release JSON is sufficient for CLI verification after digest art
     const output = resolve(directory, 'outputs');
     const env = {
       GITHUB_REPOSITORY: expected.repository, RELEASE_TAG: expected.tag, GITHUB_SHA: expected.sha, GITHUB_OUTPUT: output,
-      GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_REF: 'refs/tags/v2.0.0', GITHUB_EVENT_NAME: 'push',
+      // release.yml's own run, then the candidate's coordinates, which the proof names.
+      GITHUB_RUN_ID: '999', GITHUB_RUN_ATTEMPT: '1', GITHUB_REF: 'refs/tags/v2.0.0', GITHUB_EVENT_NAME: 'push',
+      CANDIDATE_RUN_ID: '123', CANDIDATE_RUN_ATTEMPT: '2', CANDIDATE_RUN_EVENT: 'push', CANDIDATE_RUN_BRANCH: 'release/2.0',
     };
     const cli = (...args: string[]) => Bun.spawnSync([process.execPath, resolve(import.meta.dir, 'server-provenance.ts'), ...args], {
       env, stdout: 'pipe', stderr: 'pipe', windowsHide: true,

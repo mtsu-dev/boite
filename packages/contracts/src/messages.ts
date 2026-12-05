@@ -140,6 +140,12 @@ export type AgentNotice =
   | { kind: 'attachments_missing'; missing: number; sent: number }
   | { kind: 'instructions_large'; chars: number; limit: number; files: number }
   | { kind: 'mirror_failed' }
+  /**
+   * The thread's model refused the message under its safety filter and
+   * another model answered it in its place (Claude's refusal fallback). The
+   * thread keeps its own model: the next message asks for it again.
+   */
+  | { kind: 'model_fallback'; from: string; to: string }
   /** A Compact the user asked for found too little to summarize: the conversation is unchanged. */
   | { kind: 'nothing_to_compact' };
 

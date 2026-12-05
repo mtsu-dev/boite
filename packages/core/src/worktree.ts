@@ -80,6 +80,12 @@ export function worktreeRoot(projectPath: string, storage?: WorktreeStorage, pro
   return join(projectPath, PROJECT_FOLDER, 'worktrees');
 }
 
+/** The remote new checkouts follow: `checkout.defaultRemote` (`preferred`), else `origin`, else the first one; null without any. */
+export function followedRemote(remotes: readonly string[], preferred: string): string | null {
+  if (remotes.length === 0) return null;
+  return remotes.includes(preferred) ? preferred : remotes.includes('origin') ? 'origin' : remotes[0]!;
+}
+
 /**
  * Runs `work` alone among the registration commands of one repository: every
  * `worktree add`, `list`, `remove` and `prune` of its linked checkouts and of
@@ -483,12 +489,11 @@ export class Worktrees {
     return result.stdout.trim();
   }
 
-  /** The remote new checkouts follow: `checkout.defaultRemote`, else `origin`, else the first one; null without any. */
+  /** The remote new checkouts follow (`followedRemote`). */
   async #remote(threadId: ThreadId, cwd: string): Promise<string | null> {
     const remotes = (await this.git(threadId, cwd, ['remote'])).stdout.trim().split(/\s+/).filter(Boolean);
     if (remotes.length === 0) return null;
-    const preferred = (await this.git(threadId, cwd, ['config', '--get', 'checkout.defaultRemote'])).stdout.trim();
-    return remotes.includes(preferred) ? preferred : remotes.includes('origin') ? 'origin' : remotes[0]!;
+    return followedRemote(remotes, (await this.git(threadId, cwd, ['config', '--get', 'checkout.defaultRemote'])).stdout.trim());
   }
 
   /**

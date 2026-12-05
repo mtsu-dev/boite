@@ -17,9 +17,9 @@ mochis and teams in your own order, which this device keeps. With the keyboard,
 the arrow keys, Home and End move the one in focus. A phone shows a Mochis tab
 in its bottom bar.
 
-For you, above the mochis, counts what waits on you across every mochi and
-every machine: questions, permissions and changes to approve. Click it for the
-list, with who asks and what; pick one to open its conversation.
+What a mochi asks you (a question, a permission, a change to approve) is
+listed in Activity with your other threads, on every machine; Answer or Allow
+once opens that mochi.
 
 ## Create a mochi
 
