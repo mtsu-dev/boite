@@ -638,7 +638,8 @@ export class HarnessUpdates {
     return installKeepingStart(npm, before.current, target.descriptor.name, {
       starts: () => this.#current(target),
       profile: target.profile,
-      startsInstalled: () => this.#current(target, target.program),
+      startsInstalled: (program) => this.#current(target, program),
+      program: target.program,
       install,
       broken: () => this.#skipBroken(id, npm.version),
       settled: () => this.#settleUndone(id),

@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { delimiter, isAbsolute, resolve } from 'node:path';
 import { launchOf as gitLaunchOf } from './git/command.ts';
 import { nodeManagerLaunchPath, nodeManagersApplied } from './providers/node-managers.ts';
@@ -24,7 +25,8 @@ export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E
   if (!nodeManagersApplied() || PATH === undefined || program.length === 0) return [program, env];
   const seen = PATH.split(delimiter).map((entry) => (isAbsolute(entry) ? entry : resolve(cwd, entry))).join(delimiter);
   // A path named outright (`./.nvm/.../bin/agent`) is read from the child's directory; a bare name is looked up.
-  const found = isAbsolute(program) ? program : program.includes('/') ? resolve(cwd, program) : resolveSpawnCommand(program, { PATH: seen });
+  // The system follows a link before a `..` after it: the path is resolved as it does, not by its text.
+  const found = isAbsolute(program) ? program : program.includes('/') ? realpathOr(`${cwd}/${program}`) : resolveSpawnCommand(program, { PATH: seen });
   if (!isAbsolute(found)) return [program, env];
   const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, seen, cwd), PATH);
   // A bare name a lookup of its own would answer otherwise (a manager's shim Boite passes over) goes by its path too.
@@ -41,4 +43,12 @@ export function withOwnNode<E extends Env | undefined>(program: string, env: E, 
 export function launchOf<E extends Env | undefined>(cmd: string, env: E, cwd?: string): [string, E] {
   const [command, launchEnv] = gitLaunchOf(cmd, env);
   return ownNodeLaunch(command, launchEnv, cwd);
+}
+
+function realpathOr(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
 }

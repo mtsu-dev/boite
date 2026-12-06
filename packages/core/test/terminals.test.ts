@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join, relative } from 'node:path';
@@ -171,6 +171,14 @@ describe('terminals', () => {
         harness.core.terminals.open(`${id}:relative`, { cwd: home, env: { ...process.env, HOME: home }, cols: 80, rows: 24, type: [`./${relative(home, join(fnm, 'agent-login'))}`] });
         await waitFor(() => existsSync(result), 5000);
         expect(readFileSync(result, 'utf8')).toBe('fnm');
+        // A link followed by `..` leads where the system follows it, not where the text points.
+        rmSync(result, { force: true });
+        mkdirSync(join(fnm, 'inner'), { recursive: true });
+        symlinkSync(join(fnm, 'inner'), join(home, 'jump'));
+        harness.core.terminals.open(`${id}:dotdot`, { cwd: home, env: { ...process.env, HOME: home }, cols: 80, rows: 24, type: ['./jump/../agent-login'] });
+        await waitFor(() => existsSync(result), 5000);
+        expect(readFileSync(result, 'utf8')).toBe('fnm');
+        await harness.core.terminals.close(`${id}:dotdot`);
       } finally {
         stop();
         await harness.core.terminals.close(`${id}:relative`);

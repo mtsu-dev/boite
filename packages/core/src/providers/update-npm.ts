@@ -109,8 +109,10 @@ export interface PutBack {
   settled: () => Promise<void>;
   /** The agent's profile, resolved again after the install to find the program it now runs. */
   profile: OsProfile;
-  /** Starts the copy npm installed by its own path and returns the version it prints, throwing when it does not start. */
-  startsInstalled?: () => Promise<string>;
+  /** Starts `program` by its own path and returns the version it prints, throwing when it does not start. */
+  startsInstalled?: (program: string) => Promise<string>;
+  /** The program the agent ran before the install, the copy to start when the package names no command. */
+  program?: string;
 }
 
 /** Reads of the version after an install before the release counts as broken: the first start of a fresh program can be slow. */
@@ -151,13 +153,21 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
     }
     return reason;
   };
+  // The copy npm wrote, started by its own path whatever PATH answers now, and only when its version fits the profile.
+  const installedRuns = async (): Promise<boolean> => {
+    const entry = io.startsInstalled === undefined ? null : installedEntry(npm.install, io.profile, io.program);
+    const version = entry === null ? null : await io.startsInstalled!(entry).catch(() => null);
+    if (version === null || !fitsProfile(io.profile, version)) return false;
+    answered = version;
+    return true;
+  };
   const reason = await fails();
   if (reason === null) return said;
   // Another copy answers while the one npm installed starts by its own path: something else (a reload following a
   // Node manager's new default) moved the agent, and the release is fine: nothing to put back or skip.
   const now = resolveCommand(io.profile, false, true);
   const elsewhere = now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)));
-  if (elsewhere && io.startsInstalled !== undefined && (await io.startsInstalled().then(() => true, () => false))) {
+  if (elsewhere && (await installedRuns())) {
     throw new Error(`\`${npm.label}\` installed into ${npm.install.prefix}, where it starts, but ${name} now runs from another copy: check again`);
   }
   const broken = `\`${npm.label}\` left ${name} unable to start (${reason})`;
@@ -176,12 +186,34 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
       throw new UpdateUndone(`${broken}, and putting back ${previous} failed: ${messageOf(error)}; ${skipped}`, null);
     }
     const still = await fails();
-    if (still !== null) throw new UpdateUndone(`${broken}, and ${previous} put back does not start either (${still}); ${skipped}`, null);
+    // The release put back may start while PATH answers with another copy.
+    if (still !== null && !(await installedRuns())) throw new UpdateUndone(`${broken}, and ${previous} put back does not start either (${still}); ${skipped}`, null);
     const reports = answered === previous ? '' : `, which reports ${answered}`;
     throw new UpdateUndone(`${broken}; Boite put back ${previous}${reports}; ${skipped}`, answered);
   } finally {
     await io.settled();
   }
+}
+
+/**
+ * What npm wrote for the agent: the `<prefix>/bin` link of a command its
+ * package declares that leads into it, a name the profile runs first; else
+ * `program`, the copy that ran before, when it is still in the package.
+ */
+function installedEntry(install: NpmInstall, profile: OsProfile, program: string | undefined): string | null {
+  const names = binNames(install.packageDir);
+  const own = profile.executable.map((candidate) => basename(candidate.value));
+  for (const name of [...names.filter((name) => own.includes(name)), ...names]) {
+    const link = join(install.prefix, 'bin', name);
+    if (existsSync(link) && installedBy(install, realpathOr(link))) return link;
+  }
+  return program !== undefined && existsSync(program) && installedBy(install, realpathOr(program)) ? program : null;
+}
+
+/** True when `version` is a major one of the profile's candidates asks for, or none asks for one. */
+function fitsProfile(profile: OsProfile, version: string): boolean {
+  const majors = profile.executable.flatMap((candidate) => (candidate.major === undefined ? [] : [candidate.major]));
+  return majors.length === 0 || majors.includes(Number.parseInt(version, 10));
 }
 
 /** An npm update that did not hold: `current` is the version put back, null when none starts. */
