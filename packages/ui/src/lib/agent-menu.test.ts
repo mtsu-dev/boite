@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { RpcErrorCode, type AgentProfile } from '@boite/contracts';
 import { agentMenuItems, pickAgentAction } from './agent-menu';
+import { agentMerge, closeAgentMerge } from './agent-merge.svelte';
 import { AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
 import { contextMenu } from './context-menu.svelte';
@@ -22,6 +23,7 @@ afterEach(() => {
   workspace.machines = [];
   workspace.active = primary;
   localStorage.clear();
+  closeAgentMerge();
 });
 
 const agent = (patch: Partial<AgentProfile> = {}) => ({
@@ -232,4 +234,54 @@ test('New conversation follows Edit once the mochi has a conversation, on a phon
   pickAgentAction(view, profile, 'new-session', actions);
   await flush();
   expect(page.reportError).toHaveBeenCalledWith(expect.objectContaining({ message: 'this mochi has no conversation yet' }), 'minor');
+});
+
+test('an owner merges a mochi from its menu, after Move; a merged one offers its undo, greyed with the reason while it cannot; an older core, a built-in or a paired device offers neither', () => {
+  const merging = (owner = true) => ({ owner, group: null, core: { features: { botMerge: true } } }) as unknown as Store;
+  const ids = (items: { id: string }[]) => items.map(item => item.id);
+  const words = strings.agents.merge;
+  expect(ids(agentMenuItems(merging(), agent(), { open: false }))).toEqual(['open', 'sep-open', 'rename', 'pin', 'edit', 'merge', 'sep-archive', 'pause', 'archive', 'sep-tools', 'copy']);
+  expect(agentMenuItems(merging(), agent(), { open: false }).find(item => item.id === 'merge')).toMatchObject({ label: words.menu });
+  expect(ids(agentMenuItems(merging(), agent(), { open: false, phone: true }))).toEqual(['rename', 'pin', 'edit', 'merge', 'sep-archive', 'pause', 'archive']);
+  expect(ids(agentMenuItems(alone(), agent(), { open: false })).filter(id => id.startsWith('merge'))).toEqual([]);
+  expect(ids(agentMenuItems(merging(), agent({ builtin: 'contacts' }), { open: false })).filter(id => id.startsWith('merge'))).toEqual([]);
+  expect(ids(agentMenuItems(merging(false), agent(), { open: false })).filter(id => id.startsWith('merge'))).toEqual([]);
+  const merged = { at: 1, from: [{ agentId: 'ada', name: 'Ada' }, { agentId: 'bea', name: 'Bea' }], undo: null };
+  const undo = agentMenuItems(merging(), agent(), { open: false, merged }).find(item => item.id === 'merge-undo');
+  expect(undo).toMatchObject({ label: words.undoMenu });
+  expect(undo?.disabled).toBeUndefined();
+  expect(agentMenuItems(merging(), agent(), { open: false, merged: { ...merged, undo: 'restored' } }).find(item => item.id === 'merge-undo')).toMatchObject({ disabled: true, hint: words.undoBlocked.restored });
+  expect(ids(agentMenuItems(merging(), agent({ status: 'archived' }), { open: false, merged })).filter(id => id.startsWith('merge'))).toEqual([]);
+});
+
+test('Merge opens the screen on the mochi\'s own machine; Undo the merge asks first, then undoes through that machine', async () => {
+  const profile = agent();
+  const { view, call, page, actions } = machine(profile);
+  const refresh = vi.fn(async () => {});
+  Object.assign(view, { refresh });
+  pickAgentAction(view, profile, 'merge', actions);
+  expect(agentMerge.request).toEqual({ store: view.store, agentId: 'mira' });
+  closeAgentMerge();
+
+  const merged = { at: 1, from: [{ agentId: 'ada', name: 'Ada' }, { agentId: 'bea', name: 'Bea' }], undo: null };
+  Object.assign(view.snapshot!, { status: [{ agentId: 'mira', merged }] });
+  pickAgentAction(view, profile, 'merge-undo', actions);
+  await vi.waitFor(() => expect(confirm.current?.title).toBe(fill(strings.agents.merge.undoTitle, { name: 'Mira' })));
+  expect(confirm.current?.body).toBe(fill(strings.agents.merge.undoBody, { name: 'Mira', names: 'Ada, Bea' }));
+  confirm.answer(false);
+  await flush();
+  expect(call).not.toHaveBeenCalled();
+  pickAgentAction(view, profile, 'merge-undo', actions);
+  await vi.waitFor(() => expect(confirm.current).not.toBeNull());
+  confirm.answer(true);
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(call).toHaveBeenCalledWith('agents.merge.undo', { agentId: 'mira', requestId: expect.stringMatching(/^merge-/) });
+  expect(page.reportError).not.toHaveBeenCalled();
+  // One that cannot be undone now does nothing: its row is greyed with the reason.
+  call.mockClear();
+  Object.assign(view.snapshot!, { status: [{ agentId: 'mira', merged: { ...merged, undo: 'busy' } }] });
+  pickAgentAction(view, profile, 'merge-undo', actions);
+  await flush();
+  expect(confirm.current).toBeNull();
+  expect(call).not.toHaveBeenCalled();
 });

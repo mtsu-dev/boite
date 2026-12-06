@@ -78,6 +78,11 @@ export class FakeNotebooks {
     return { folder: this.#folder(agentId), notebooks: [...book.keys()].sort().map(name => this.#entry(agentId, name, book.get(name)!)) };
   }
 
+  /** A notebook written whole, as a merge (the core's `agents/merge.ts`) writes the merged mochi's. */
+  put(agentId: string, name: string, text: string): void {
+    this.#book(agentId).set(this.#name(name), { text, updatedAt: Date.now() });
+  }
+
   get(agentId: string, params: Pick<RpcParams<'agents.notebook.get'>, 'name'>): AgentNotebookText {
     const name = this.#name(params.name);
     const page = this.#book(agentId).get(name);

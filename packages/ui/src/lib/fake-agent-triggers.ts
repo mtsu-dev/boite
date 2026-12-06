@@ -104,6 +104,12 @@ export class FakeAgentTriggers {
     return { removed: true };
   }
 
+  /** The core's merge and its undo (`agents/merge.ts`): the trigger changes hands with its address and secret, its switch as given. */
+  handOver(id: string, agentId: string, enabled: boolean): void {
+    const trigger = this.#get(id);
+    this.#put({ ...trigger, agentId, enabled, revision: trigger.revision + 1, configRevision: trigger.revision + 1, updatedAt: Date.now() });
+  }
+
   removeForAgent(agentId: string): void {
     for (const trigger of this.list()) if (trigger.agentId === agentId) this.remove({ triggerId: trigger.id });
   }

@@ -378,10 +378,10 @@ test('a mochi\'s menu opens on its sidebar entry on a desktop and on its row\'s 
   await page.evaluate(`document.querySelector('${id('right-panel')} ${id('panel-close')}')?.click()`);
   await page.waitFor(`document.querySelectorAll('${faces}').length >= 3 && document.querySelector('${sidebarBot(orion.id)}') && document.querySelector('${sidebarBot(vega.id)}')`);
 
-  // The mochi lists' menu: Open, then what the owner does to it, Copy path, and Archive last as every menu puts a danger (dangerLast); alone in no group, it has nowhere to move.
+  // The mochi lists' menu: Open, then what the owner does to it, Copy path, and Archive last as every menu puts a danger (dangerLast); alone in no group, it has nowhere to move, and it may merge with the others.
   const last = (await page.evaluate<string[]>(order)).filter(agentId => agentId !== orion.id && agentId !== vega.id).at(-1)!;
   await openMenu(last);
-  expect(await page.evaluate(items)).toEqual(['open', 'rename', 'pin', 'edit', 'pause', 'copy', 'archive']);
+  expect(await page.evaluate(items)).toEqual(['open', 'rename', 'pin', 'edit', 'merge', 'pause', 'copy', 'archive']);
   // Its conversation is the one open.
   expect(await page.evaluate(`document.querySelector('${menu} [data-value="open"]').disabled`)).toBe(true);
   await capture('menu-desktop.png');
@@ -472,7 +472,7 @@ test('a mochi\'s menu opens on its sidebar entry on a desktop and on its row\'s 
     await page.click(id('agent-back'));
     await page.waitFor(`document.querySelector('.agents-rail')?.getBoundingClientRect().width === ${PHONE.width} && document.querySelector('${id(`agent-entry-${last}`)}')?.getBoundingClientRect().width > 0`);
     await hold(last);
-    expect(await page.evaluate(items)).toEqual(['rename', 'pin', 'edit', 'new-session', 'pause', 'archive']);
+    expect(await page.evaluate(items)).toEqual(['rename', 'pin', 'edit', 'new-session', 'merge', 'pause', 'archive']);
     expect(await page.evaluate(`document.querySelector('.agents-main')?.getBoundingClientRect().width > 0`)).toBe(false);
     expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
     await capture('menu-phone.png');
