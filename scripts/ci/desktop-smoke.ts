@@ -22,6 +22,11 @@ writeFileSync(join(projectDirectory, filename), 'Before\n');
 mkdirSync(join(home, '.local', 'bin'), { recursive: true });
 if (process.platform !== 'win32') {
   writeFileSync(join(home, '.local', 'bin', 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  // Only nvm's startup file would put this one on PATH, and a desktop launch reads none.
+  mkdirSync(join(home, '.nvm', 'versions', 'node', 'v22.11.0', 'bin'), { recursive: true });
+  mkdirSync(join(home, '.nvm', 'alias'), { recursive: true });
+  writeFileSync(join(home, '.nvm', 'alias', 'default'), '22\n');
+  writeFileSync(join(home, '.nvm', 'versions', 'node', 'v22.11.0', 'bin', 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 }
 let client: CoreClient | undefined;
 let corePid: number | undefined;
@@ -78,6 +83,9 @@ try {
   if (providers.rejected.length) throw new Error(`Rejected bundled providers: ${JSON.stringify(providers.rejected)}`);
   if (process.platform !== 'win32' && !providers.loaded.find(value => value.id === 'claude')?.available) {
     throw new Error('Desktop launch did not discover a CLI installed in ~/.local/bin');
+  }
+  if (process.platform !== 'win32' && !providers.loaded.find(value => value.id === 'codex')?.available) {
+    throw new Error("Desktop launch did not discover a CLI installed in nvm's default Node");
   }
   const project = await client.call('projects.add', { path: projectDirectory });
   const account = (await client.call('accounts.list', {})).find(value => value.providerId === 'echo');

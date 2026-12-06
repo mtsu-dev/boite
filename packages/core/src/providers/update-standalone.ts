@@ -1,11 +1,12 @@
 // A copy of an agent no installer owns, updated by putting its npm platform package's program in its place.
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { OsProfile, ProviderInstall } from '@boite/contracts';
 import { currentOs } from '../paths.ts';
 import { compareVersions } from './install-latest.ts';
 import { extractRelease, reachesThroughLink } from './install-unpack.ts';
 import { freeBytesAt } from './install.ts';
+import { nodeManagerOf } from './node-managers.ts';
 import { npmInstallOf } from './npm.ts';
 import { NPM_ROOT } from './resolve.ts';
 import { UpdateUndone } from './update-npm.ts';
@@ -14,8 +15,8 @@ import { programIdentity } from './update-program.ts';
 /**
  * Folders package managers keep what they install in, as one path segment:
  * a copy under one belongs to that manager, whose updater the agent's own may
- * drive. npm, pnpm, Yarn, Bun, Volta and mise all keep theirs in a
- * `node_modules`.
+ * drive. npm, pnpm, Yarn, Bun, Volta and mise all keep JavaScript packages in a
+ * `node_modules`; Volta, mise and asdf keep the rest under their own folder.
  */
 const MANAGER_SEGMENTS: Record<string, string> = {
   node_modules: 'a JavaScript package manager',
@@ -24,6 +25,20 @@ const MANAGER_SEGMENTS: Record<string, string> = {
   winget: 'winget',
   scoop: 'Scoop',
   chocolatey: 'Chocolatey',
+  '.volta': 'Volta',
+  '.asdf': 'asdf',
+};
+
+/**
+ * The one binary a Node version manager links under every command name it
+ * shims (`node`, `npm`, each global package's): a copy that resolves to it is
+ * the manager, and replacing it would turn every one of those names into the agent.
+ */
+const SHIM_PROGRAMS: Record<string, string> = {
+  'volta-shim': 'Volta',
+  volta: 'Volta',
+  mise: 'mise',
+  asdf: 'asdf',
 };
 
 /** Room left after the archive and the program, so a replacement never fills the disk. */
@@ -54,11 +69,18 @@ function fold(path: string): string {
 export function standaloneOwner(program: string, profile: OsProfile): string | null {
   if (npmInstallOf(program) !== null) return 'npm';
   const real = programIdentity(program);
+  const shim = SHIM_PROGRAMS[basename(real).toLowerCase().replace(/\.exe$/, '')];
+  if (shim !== undefined) return shim;
+  // A Node manager's folders as this home sets them (`MISE_DATA_DIR`, `VOLTA_HOME`), whatever their names.
+  const managed = nodeManagerOf(real);
+  if (managed !== null) return managed;
   // Any case: Homebrew's own is `Cellar`, Chocolatey's `chocolatey`.
   for (const segment of real.split(/[\\/]/).slice(0, -1)) {
     const manager = MANAGER_SEGMENTS[segment.toLowerCase()];
     if (manager !== undefined) return manager;
   }
+  // mise's data folder has no dot, and `mise` is a common word: only its own layout counts.
+  if (/[\\/]mise[\\/](installs|shims)[\\/]/i.test(real)) return 'mise';
   if (real.startsWith('/nix/store/')) return 'Nix';
   if (real.startsWith('/snap/')) return 'snap';
   const folder = fold(dirname(real));

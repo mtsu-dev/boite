@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { HarnessUpdate, OsProfile } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
-import { isNativeBinary, standaloneOwner } from '../src/providers/update-standalone.ts';
+import { isNativeBinary, standaloneOwner, standaloneRelease } from '../src/providers/update-standalone.ts';
 import { tarball } from './fixtures/tarball.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 
@@ -161,6 +161,18 @@ describe('standalone agent updates', () => {
       expect(standaloneOwner(at('pnpm', 'global', 'node_modules', 'x', 'bin', `agent${EXE}`), profile)).toBe('a JavaScript package manager');
       expect(standaloneOwner(at('homebrew', 'Cellar', 'agent', '2.4.5', 'bin', 'agent'), profile)).toBe('Homebrew');
       expect(standaloneOwner(at('scoop', 'apps', 'agent', 'current', `agent${EXE}`), profile)).toBe('Scoop');
+      // A Node manager's shim is one binary behind every command name: replacing it would break all of them.
+      const elf = (...parts: string[]): string => {
+        const file = at(...parts);
+        writeFileSync(file, new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]));
+        return file;
+      };
+      const releaseProfile: OsProfile = { ...profile, update: { args: ['upgrade'], latestNpm: '@boite-test/agent', standalone: { npm: '@boite-test/agent-linux-{arch}', path: 'package/bin/agent' } } };
+      for (const shim of [elf('.volta', 'bin', 'volta-shim'), elf('moved-volta', 'bin', 'volta-shim'), elf('tools', 'mise'), elf('tools', 'asdf')]) {
+        expect(standaloneOwner(shim, profile)).not.toBeNull();
+        if (!WINDOWS && (process.arch === 'x64' || process.arch === 'arm64')) expect(standaloneRelease(shim, releaseProfile)).toBeNull();
+      }
+      expect(standaloneOwner(elf('home', '.local', 'share', 'mise', 'installs', 'opencode', '2.0.0', 'bin', 'opencode2'), profile)).toBe('mise');
       // A script or a shim found first on PATH is not the binary a package holds.
       writeFileSync(join(root, 'script'), '#!/bin/sh\necho 1.0.0\n');
       expect(isNativeBinary(join(root, 'script'))).toBe(false);

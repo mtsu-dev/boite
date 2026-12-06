@@ -102,9 +102,11 @@ ones it started. Turn the switch off on the same page to stop it.
 ## Common problems on every system
 
 - An agent is not found: at startup Boite looks in the usual installation
-  folders, but does not read your shell configuration or every Node version
-  manager. An agent that only exists in an interactive shell may stay
-  missing.
+  folders and in the default Node of nvm, fnm, Volta, mise and asdf, but does
+  not read your shell configuration. An agent that only exists in an
+  interactive shell for another reason may stay missing. After changing your
+  default Node version, press Check again on the Accounts page or restart
+  Boite.
 - On macOS and Linux, a process that leaves its group can outlive its
   conversation, and a hard crash of the app can leave its core running.
 - The CPU cap, focus protection and audio muting work on Windows only, and

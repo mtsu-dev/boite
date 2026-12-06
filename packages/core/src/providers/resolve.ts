@@ -4,6 +4,7 @@ import type { ExecutableCandidate, Os, OsProfile, ProviderDescriptor } from '@bo
 import { currentOs } from '../paths.ts';
 import { codexBehindLauncher } from './codex-launcher.ts';
 import { substituteHome } from './expand.ts';
+import { nodeManagerOf } from './node-managers.ts';
 import { globalRoots, resolveNpm } from './npm.ts';
 import { BOITEOS_AGENT_SHIM } from './opencode.ts';
 import { prefixPackageOf } from './termux.ts';
@@ -168,7 +169,8 @@ export function programBehindWrappers(found: string): string {
  */
 export function wrapperChain(found: string, every = false): string[] {
   if (process.platform === 'win32') return [];
-  const wraps = (path: string): boolean => startsWithShebang(path) && !realpathOr(path).includes(`${sep}node_modules${sep}`) && prefixPackageOf(path) === null;
+  // A Node manager's shim (asdf, mise) is a script that picks its own install, never the next copy on PATH.
+  const wraps = (path: string): boolean => startsWithShebang(path) && !realpathOr(path).includes(`${sep}node_modules${sep}`) && prefixPackageOf(path) === null && nodeManagerOf(path) === null;
   if (!wraps(found)) return [];
   const name = basename(found);
   const chain: string[] = [];

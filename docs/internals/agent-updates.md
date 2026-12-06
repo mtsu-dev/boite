@@ -159,8 +159,11 @@ method`, and its `--method curl` needs a Bash that MinGit does not have
 (2026-12-05). When the profile's `update` block names `standalone`, Boite
 replaces such a copy itself. A copy is standalone by where it sits, never by
 what its updater prints: not a global npm install; no `node_modules`, `Cellar`,
-`Caskroom`, `WinGet`, `scoop` or `chocolatey` folder in its real path; not
-under `/nix/store/` or `/snap/`; not in the folder of one of the profile's
+`Caskroom`, `WinGet`, `scoop`, `chocolatey`, `.volta` or `.asdf` folder, nor
+mise's `mise/installs` or `mise/shims`, in its real path; not under a Node
+manager's folder as this home sets it (`MISE_DATA_DIR`, `VOLTA_HOME`); not a Node manager's
+shim binary (`volta-shim`, `volta`, `mise`, `asdf`), which every command it
+shims links to; not under `/nix/store/` or `/snap/`; not in the folder of one of the profile's
 `file` candidates (the agent's own installer, Boite's managed release); and a
 native executable of the system, not a script or a shim. On another
 architecture than x64 and arm64, and for any other copy, the agent's own

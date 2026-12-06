@@ -416,9 +416,11 @@ export function main(argv: string[]): void {
   // Commands do not need the server graph. Finish imports before taking its data lock.
   void Promise.all([
     import('./core.ts'), import('./server.ts'), import('./journal/vacuum.ts'), import('./listen-host.ts'), import('./errors.ts'),
-    import('./platform/index.ts'), import('./server-update/restore.ts'), import('./data-lock.ts'),
+    import('./platform/index.ts'), import('./server-update/restore.ts'), import('./data-lock.ts'), import('./providers/node-managers.ts'),
   ]).then(([{ Core }, { PREFERRED_PORTS, startServerOnStickyPort }, { vacuumAtStart, VACUUM_WHEN }, { listenHost }, { messageOf },
-    { processPlatform }, { openDataDir }, { lockDataDir }]) => {
+    { processPlatform }, { openDataDir }, { lockDataDir }, { useNodeManagers }]) => {
+    // Before the providers resolve their programs: a desktop launch read no shell file that put a Node manager on PATH.
+    useNodeManagers();
     let flags: Flags;
     let dataDir: string;
     let unlock: () => void;

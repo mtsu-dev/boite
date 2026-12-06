@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { refreshNodeManagers } from './node-managers.ts';
 import { forgetWhich } from './which.ts';
 import {
   acpSteeringKind,
@@ -334,14 +335,19 @@ export class ProviderRegistry {
     return stale;
   }
 
-  /** What `restore` puts back: the providers loaded and the rejections. */
-  snapshot(): { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[] } {
-    return { entries: this.entries, rejected: this.rejected };
+  /** What `restore` puts back: the providers loaded, the rejections and the PATH they were found on (a load reads the Node managers again). */
+  snapshot(): { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; path: string | undefined } {
+    return { entries: this.entries, rejected: this.rejected, path: process.env['PATH'] };
   }
 
-  restore(snapshot: { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[] }): void {
+  restore(snapshot: { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; path?: string | undefined }): void {
     this.entries = snapshot.entries;
     this.rejected = snapshot.rejected;
+    if ('path' in snapshot && process.env['PATH'] !== snapshot.path) {
+      if (snapshot.path === undefined) delete process.env['PATH'];
+      else process.env['PATH'] = snapshot.path;
+      forgetWhich();
+    }
   }
 
   /** What the clients were told of while a reload holds a setup it has not announced (`reloadNow`), else null. */
@@ -358,6 +364,7 @@ export class ProviderRegistry {
 
   load(): ProviderLoadResult {
     // A reload is also how a program installed or moved outside Boite is found at once.
+    refreshNodeManagers();
     forgetWhich();
     const entries = new Map<ProviderId, LoadedProvider>();
     const rejected: ProviderRejected[] = [];
