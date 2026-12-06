@@ -94,6 +94,21 @@ mochi, a team or opens the mochi engine; a right click or a long press on a
 card opens the row menu below, a team's its chat's (`teamMenuItems`, loaded
 with the Teams chunk).
 
+The category heads the list's scroller, and its height changes on its own: a
+turn that ends folds a card at rest away, one that starts brings a folded card
+out. `SteadyAfter` (`lib/steady-after.ts`) keeps what follows it on screen,
+as `WindowList` keeps its rows: while the project cards below show, the
+category leaves scroll anchoring to them (`overflow-anchor: none`), since the
+engine would otherwise hold the category's first visible element and move
+everything under the change. WebKit has no scroll anchoring: there the
+category's change goes into `scrollTop` by hand. A list at its top keeps its
+offset. What the user does in the category opens under the hand, as before:
+opening or folding it or "N more at rest", moving a card, and the threads of a
+card opened from the category or its menu unfolding once its conversation is
+on screen each `hold` anchoring on the category until the change and its
+transitions are laid out. A card that folds because another thread opened
+elsewhere is not held: the row clicked below stays put.
+
 A mochi's own conversation is listed in Activity only while it asks the user
 (`activityEvents`, `contracts/src/activity.ts`): a question, a permission or a
 setting, mochi setting or team card. Its picture says the rest of how it

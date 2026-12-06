@@ -21,7 +21,9 @@ Folded, a mark beside the name says what they do, as on a folded project: the
 amber dot when one waits on you, the red disc when one failed, the turning arc
 while one works. They stay in their project's card too. A mochi at rest without threads shows only its line; past
 four of them, the others wait under "3 more at rest", which opens them in
-place. A circle runs around the picture while the mochi works; a mochi with
+place. When a mochi finishes or starts work and its card folds away or comes
+out, the projects below the category stay where they are on screen. A circle
+runs around the picture while the mochi works; a mochi with
 unread answers shows how many, and a team shows a dot. Click a card to open
 its conversation. Drag a card up or down to put mochis and teams in your own
 order within their group, which this device keeps; with the keyboard, the
