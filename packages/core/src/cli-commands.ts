@@ -110,6 +110,25 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
                                  [text], close <id> [how]; --blocked, --see
   mochi tidy [undo [<id>]]       its nightly tidy's notes, or undo one
   mochi routines|triggers        list routines or event triggers
+  mochi trigger <json>           create or edit one of its triggers: name, prompt,
+                                 source, enabled, cooldownSeconds; with id, an
+                                 edit keeps what it leaves out ({"id":…,
+                                 "enabled":false} turns it off). A Mail trigger
+                                 is created only as a Go on its plan card names it
+  mochi untrigger <trigger-id>   remove one trigger
+  mochi trigger-test <trigger-id>
+                                 wake once with a sample event; a Mail trigger's
+                                 sample reads nothing from the mailbox
+  mochi mail [list]              its mailboxes: id, address, status
+  mochi mail plan <json>         the plan card for a Mail trigger: name, prompt,
+                                 filter (all or no-bulk), cooldownSeconds
+  mochi mail client <mailbox-id> <download-id>
+                                 hand Boite the OAuth client file the browser
+                                 downloaded, after a Go: Boite reads and deletes it
+  mochi mail connect <mailbox-id>
+                                 the access card: the user signs in on Google's page
+  mochi mail disconnect <mailbox-id>
+                                 revoke the mailbox's access; its client stays
   mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled, check (a command: wake only when it prints something new) and apart (true: a pass apart prepares it, you hear only what it found)
   mochi checkpoints [routine]    what the passes of routines run apart left: the
                                  last of each, or the last few of one routine
