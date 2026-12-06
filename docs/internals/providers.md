@@ -618,16 +618,21 @@ reads no commands from Muse's session protocol.
   reload reads the file before its own; a failed add deletes the file again,
   and a removal moves the file aside (`<id>.json.removing`, which the loader
   skips) and renames it back when its reload fails, so the provider and its
-  file return together. In the transaction that stores the reload's default
-  accounts, before any client hears of them or of the removal, the file set aside is deleted,
-  or, when the disk refuses (a file held open on Windows), marked removed with
-  an empty `<id>.json.removed` beside it; when neither works, the reload fails,
-  its new default accounts with it, and the provider stays. A removal that finds only the set-aside file (an
-  earlier one could not put it back) takes it as its own. Before the first load,
-  a start deletes a set-aside file that is marked or whose `<id>.json` is back,
-  and puts back one with no mark: its removal never finished, and it may be
-  the only copy of a provider the clients still list. What it cannot settle is
-  logged and the start goes on. Default accounts made outside a reload (a
+  file return together. The decision that a removal stands is a journal
+  setting (`provider-removed:<id>.json`) written as the last step of the
+  transaction that stores the reload's default accounts, before any client
+  hears of them or of the removal: when that transaction fails, at its commit
+  included, the reload fails, its new default accounts and the setting with
+  it, and the provider stays. The file set aside is deleted only once the
+  transaction committed, then the setting; a file the disk keeps (held open on
+  Windows) stays with its setting until the next start. A removal first clears
+  what an earlier one of the same file left. Before the first load, a start
+  deletes a set-aside file whose setting is there or whose `<id>.json` is back,
+  and puts back one with no setting: its removal never finished, and it may be
+  the only copy of a provider the clients still list. A setting whose file is
+  gone goes too. What it cannot settle is logged and the start goes on. Adding
+  an account waits until no reload runs or waits, so a provider a failing
+  reload takes back does not keep an account added meanwhile. Default accounts made outside a reload (a
   gateway turned on, a Muse pool found) and the account checks that go with
   them wait until no reload runs or waits; a gateway change clears the sign-in
   refusals of the accounts it serves at once, judged on the descriptors the

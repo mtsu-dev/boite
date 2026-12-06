@@ -518,7 +518,9 @@ The last thread list is encrypted on the device alongside the recent pages.
 It holds projects, thread summaries, expanded groups and the open thread, and
 uses up to 2 MiB per list and 4 MiB across lists. It also keeps the machine's
 providers and accounts, and the models the open thread's account listed
-(`StartupList.agents`). The composer's chips (the model, its effort, the
+(`StartupList.agents`). Within the budget the open thread and its parents
+come first, then those agents, whole or not at all, then the other rows, so a
+long list does not crowd them out. The composer's chips (the model, its effort, the
 permission) read them before hello, so the row under the field is drawn whole
 and does not change when the machine's lists come. The model and effort chips
 stay disabled until the first connection settles (`booted`), since the machine

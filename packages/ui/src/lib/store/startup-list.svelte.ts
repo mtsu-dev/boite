@@ -53,7 +53,8 @@ const moved = (was: LayoutState, now: LayoutState, keys: ReadonlySet<string>): b
 /** Set each time a startup list is kept: `bench/startup-restore.ts` waits on it. */
 const LIST_MARK = 'boite:startup-list';
 
-function visibleRows(rows: readonly ThreadSummary[], open: string | null, budget: number): ThreadSummary[] {
+/** The rows a copy keeps within `budget`: the open conversation and its parents first (alone with `openOnly`), then pinned and recent ones. */
+function visibleRows(rows: readonly ThreadSummary[], open: string | null, budget: number, openOnly = false): ThreadSummary[] {
   const byId = new Map(rows.filter(row => !row.incognito && !row.incognitoParent).map(row => [row.id, row]));
   const kept = new Map<string, ThreadSummary>();
   const add = (row: ThreadSummary): void => {
@@ -72,6 +73,7 @@ function visibleRows(rows: readonly ThreadSummary[], open: string | null, budget
     }
   };
   if (open !== null) withParents(byId.get(open));
+  if (openOnly) return [...kept.values()];
   for (const row of byId.values()) if (row.pinned) withParents(row);
   // Keep the newest visible groups first when a very large journal exceeds the device budget.
   const recent = [...byId.values()].filter(row => !row.archived).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -622,18 +624,18 @@ export class StartupListState {
         const budget = STARTUP_LIST_BYTES - encoder.encode(JSON.stringify(held)).byteLength;
         const live = new Map(store.threads.map(row => [row.id, row]));
         if (shown && id && !live.has(id) && !this.#pages.has(id) && !this.#preview?.history.has(id)) live.set(id, summaryOf(shown));
-        held.threads = visibleRows([...live.values()], id, budget);
-        if (!held.threads.some(row => row.id === id)) held.open = null;
-        const threadBytes = encoder.encode(JSON.stringify(held.threads)).byteLength;
-        let historyBudget = budget - threadBytes;
-        // The agents come after the rows, and only whole: a machine with a catalog too large for what is left keeps its
-        // list and its open conversation, and its composer draws its chips once the machine lists them.
-        const agents = this.#keptAgents(held.open ? shown : null, scope);
+        const rows = [...live.values()];
+        // The open conversation and its parents first, then the agents its composer draws its chips from, then the
+        // other rows: a long list never leaves that field without them, to move once they come. The agents go only
+        // whole: a catalog too large for what the open conversation leaves goes, and the copy keeps its rows.
+        const openRows = id === null ? [] : visibleRows(rows, id, budget, true);
+        const agents = this.#keptAgents(openRows.some(row => row.id === id) ? shown : null, scope);
         const agentBytes = agents ? encoder.encode(JSON.stringify(agents)).byteLength + ',"agents":'.length : 0;
-        if (agents && agentBytes <= historyBudget) {
-          held.agents = agents;
-          historyBudget -= agentBytes;
-        }
+        const reserved = agents && agentBytes <= budget - encoder.encode(JSON.stringify(openRows)).byteLength ? agentBytes : 0;
+        held.threads = visibleRows(rows, id, budget - reserved);
+        if (!held.threads.some(row => row.id === id)) held.open = null;
+        if (reserved > 0 && (held.open !== null || id === null)) held.agents = agents;
+        let historyBudget = budget - reserved - encoder.encode(JSON.stringify(held.threads)).byteLength;
         const projectIds = new Set(projects.map(project => project.id));
         for (const saved of this.history) {
           if (this.#preview && this.#preview.scope !== scope && this.#preview.history.has(saved.id)) continue;

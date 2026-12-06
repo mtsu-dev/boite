@@ -7,7 +7,8 @@ export function registerAccountMethods(core: Core): void {
   core.router.register('accounts.threads', (params) => ({ count: core.accounts.threadCount(params.accountId) }));
   core.router.register('accounts.add', (params) => {
     if (typeof params.label !== 'string') throw refused('an account needs a label', { field: 'label' });
-    return core.accounts.add(params);
+    // Between reloads: a provider a running reload read may leave again if it fails, and its account would stay.
+    return core.providers.betweenReloads(() => core.accounts.add(params));
   });
   core.router.register('accounts.remove', async (params) => {
     await core.accounts.remove(params.accountId);

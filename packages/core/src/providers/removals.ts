@@ -1,59 +1,57 @@
 /**
  * A local descriptor's removal (`providers.removeLocal`) in files: the descriptor moves aside to `<id>.json.removing`
- * while its reload runs, since the loader reads only `*.json`. Once the reload passed, the file goes; when the disk
- * refuses that (a file held open on Windows), a `<id>.json.removed` mark beside it says the removal stands. A file set
- * aside with no mark is a removal that never finished, and the next start puts it back.
+ * while its reload runs, since the loader reads only `*.json`. The decision that the removal stands is a journal
+ * setting written in the reload's own transaction (`commitRemoval`), so it commits or rolls back with that reload's
+ * default accounts; the file goes only once that transaction committed. A file set aside with no such setting is a
+ * removal that never finished, and the next start puts it back.
  */
-import { existsSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { messageOf } from '../errors.ts';
+import type { Journal } from '../journal.ts';
 
 export const REMOVING = '.removing';
-const REMOVED = '.removed';
+const PREFIX = 'provider-removed:';
+/** Keyed by the descriptor's file name, which is all a start sees of a file set aside. */
+const keyOf = (moved: string) => PREFIX + basename(moved).slice(0, -REMOVING.length);
 
 type Log = (level: 'warn' | 'error', message: string) => void;
 
-/** Before a removal sets its file aside: what an earlier one of the same id left goes first, its mark with it. Throws when it cannot. */
-export function clearRemoval(moved: string): void {
+/** Before a removal sets its file aside: what an earlier one of the same file left goes first. Throws when it cannot. */
+export function clearRemoval(journal: Journal, moved: string): void {
   rmSync(moved, { force: true });
-  rmSync(moved.slice(0, -REMOVING.length) + REMOVED, { force: true });
+  journal.deleteSetting(keyOf(moved));
 }
 
-/**
- * The reload left the provider out and is about to tell the clients: the file set aside goes, or is marked to go.
- * Throws when neither can be done, so that reload fails and the provider stays, as the next start would put it back.
- */
-export function commitRemoval(moved: string, log: Log): void {
+/** In the reload's transaction, before any client hears of it: the removal stands, and the next start keeps it so. */
+export function commitRemoval(journal: Journal, moved: string): void {
+  journal.setSetting(keyOf(moved), true);
+}
+
+/** After that transaction committed: the file goes, then its setting; a file the disk keeps (held open) goes at the next start. */
+export function finishRemoval(journal: Journal, moved: string, log: Log): void {
   try {
     rmSync(moved, { force: true });
-    return;
+    journal.deleteSetting(keyOf(moved));
   } catch (error) {
-    const mark = moved.slice(0, -REMOVING.length) + REMOVED;
-    try {
-      writeFileSync(mark, '');
-    } catch (marking) {
-      throw new Error(`${moved} could not be deleted (${messageOf(error)}) or marked removed (${messageOf(marking)})`);
-    }
     log('warn', `${moved} stays until the next start: ${messageOf(error)}`);
   }
 }
 
 /**
- * Before the first load: a file set aside and marked removed goes with its mark, as does one whose descriptor is back
- * under its own name; one with no mark is put back, since its removal never told a client the provider left. Nothing
- * here stops the start: what fails stays and is logged.
+ * Before the first load: a file set aside whose removal the journal recorded goes, as does one whose descriptor is
+ * back under its own name; one with no record is put back, since no client heard its provider leave. A record whose
+ * file is gone goes too. Nothing here stops the start: what fails stays and is logged.
  */
-export function settleRemovals(dir: string, log: Log): void {
-  const names = existsSync(dir) ? readdirSync(dir) : [];
-  for (const name of names) {
+export function settleRemovals(dir: string, journal: Journal, log: Log): void {
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
     if (!name.endsWith(`.json${REMOVING}`)) continue;
     const moved = join(dir, name);
     const file = moved.slice(0, -REMOVING.length);
-    const mark = file + REMOVED;
     try {
-      if (existsSync(mark) || existsSync(file)) {
+      if (journal.getSetting(keyOf(moved)) === true || existsSync(file)) {
         rmSync(moved, { force: true });
-        rmSync(mark, { force: true });
+        journal.deleteSetting(keyOf(moved));
       } else {
         renameSync(moved, file);
         log('warn', `${file} is back: the removal that set it aside did not finish`);
@@ -62,10 +60,12 @@ export function settleRemovals(dir: string, log: Log): void {
       log('warn', `${moved} stays: ${messageOf(error)}`);
     }
   }
-  // A mark whose file is gone has nothing left to say.
-  for (const name of names) {
-    if (!name.endsWith(`.json${REMOVED}`) || existsSync(join(dir, name.slice(0, -REMOVED.length) + REMOVING))) continue;
-    try { rmSync(join(dir, name), { force: true }); }
-    catch (error) { log('warn', `${join(dir, name)} stays: ${messageOf(error)}`); }
+  try {
+    const records = journal.db.query(`SELECT key FROM settings WHERE key LIKE '${PREFIX}%'`).all() as { key: string }[];
+    for (const { key } of records) {
+      if (!existsSync(join(dir, key.slice(PREFIX.length) + REMOVING))) journal.deleteSetting(key);
+    }
+  } catch (error) {
+    log('warn', `removal records stay: ${messageOf(error)}`);
   }
 }

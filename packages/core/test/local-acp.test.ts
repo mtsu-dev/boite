@@ -330,8 +330,8 @@ test('a removal whose reload passed answers once the provider left, even when it
   locked.mockRestore();
   expect(list.loaded.some((entry) => entry.id === 'first')).toBe(false);
   expect(existsSync(file)).toBe(false);
-  // Marked removed, so the next start deletes it rather than putting it back.
-  expect(existsSync(`${file}.removed`)).toBe(true);
+  // Recorded removed, so the next start deletes it rather than putting it back.
+  expect(harness.core.journal.getSetting('provider-removed:first.json')).toBe(true);
   expect((await client.call('providers.reload', {})).loaded.some((entry) => entry.id === 'first')).toBe(false);
   rmSync(aside, { recursive: true, force: true });
 });
@@ -342,19 +342,22 @@ test('at the next start, a file set aside by a removal that passed is deleted an
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-local-removing-'));
   const dir = join(dataDir, 'providers');
   mkdirSync(dir, { recursive: true });
-  // Removed and announced, the file locked at the time: marked removed.
+  // Removals the journal recorded: one whose file was locked at the time, one it cannot delete yet (a folder here),
+  // and a record whose file is gone.
+  const before = await startTestCore({ dataDir });
+  for (const name of ['gone.json', 'held.json', 'lone.json']) before.core.journal.setSetting(`provider-removed:${name}`, true);
+  await before.stop();
   writeFileSync(join(dir, 'gone.json.removing'), '{"env":{"TOKEN":"secret"}}', { mode: 0o600 });
-  writeFileSync(join(dir, 'gone.json.removed'), '');
+  mkdirSync(join(dir, 'held.json.removing', 'inside'), { recursive: true });
   // Its reload failed and the rename back too: the only copy of a provider the clients still list.
   writeFileSync(join(dir, 'back.json.removing'), JSON.stringify({ ...descriptor, id: 'back', name: 'back', shortName: 'back' }), { mode: 0o600 });
-  // One it cannot delete (held, here a folder) leaves the start alone, and a name that is no descriptor's is not its to touch.
-  mkdirSync(join(dir, 'held.json.removing', 'inside'), { recursive: true });
-  writeFileSync(join(dir, 'held.json.removed'), '');
+  // A name that is no descriptor's is not the start's to touch.
   writeFileSync(join(dir, 'notes.removing'), 'mine');
   const again = await startTestCore({ dataDir });
   try {
-    expect(readdirSync(dir).sort()).toEqual(['back.json', 'held.json.removed', 'held.json.removing', 'notes.removing']);
+    expect(readdirSync(dir).sort()).toEqual(['back.json', 'held.json.removing', 'notes.removing']);
     expect(again.core.providers.get('back')).toBeDefined();
+    expect(['gone.json', 'held.json', 'lone.json'].map((name) => again.core.journal.getSetting(`provider-removed:${name}`))).toEqual([undefined, true, undefined]);
   } finally {
     await again.stop();
     rmSync(dataDir, { recursive: true, force: true });
@@ -435,36 +438,58 @@ test('a gateway change clears the sign-in refusals it answers for at once, and a
   expect(harness.core.journal.getSetting(mark)).toBe(true);
 });
 
-test('a removal whose file set aside can neither be deleted nor marked removed fails, and the provider stays', async () => {
+test('a removal whose default accounts\' transaction fails at its commit keeps the descriptor and stores no account', async () => {
   await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
   const file = join(harness.dataDir, 'providers', 'first.json');
-  const aside = `${file}.removing`;
-  // The same reload finds a descriptor written by hand meanwhile: its default account fails with the removal.
-  const first = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  const before = readFileSync(file, 'utf8');
+  // The same reload finds a descriptor written by hand meanwhile, so its default account opens the transaction.
+  const first = JSON.parse(before) as Record<string, unknown>;
   writeFileSync(join(harness.dataDir, 'providers', 'second.json'), JSON.stringify({ ...first, id: 'second', name: 'second', shortName: 'second' }));
   const heard: string[] = [];
   client.on('accounts.updated', (account) => { heard.push(account.providerId); });
-  // Held (a folder here, as a locked file on Windows), and a folder where its mark would go.
-  const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
-  const locked = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce((commit) => {
-    const descriptor = readFileSync(aside, 'utf8');
-    rmSync(aside, { force: true });
-    mkdirSync(aside);
-    writeFileSync(join(aside, 'held'), descriptor);
-    mkdirSync(join(`${file}.removed`, 'held'), { recursive: true });
-    ensureDefaults(commit);
-  });
+  // Everything the transaction wrote, then the COMMIT fails (a full disk): it all rolls back.
+  const db = harness.core.journal.db;
+  const transaction = db.transaction.bind(db);
+  const failing = spyOn(db, 'transaction').mockImplementationOnce(((work: (...args: unknown[]) => unknown) => transaction((...args: unknown[]) => {
+    work(...args);
+    throw new Error('database or disk is full');
+  })) as typeof db.transaction);
   expect((await refusal(client.call('providers.removeLocal', { providerId: 'first' }))).code).toBe(RpcErrorCode.Internal);
-  locked.mockRestore();
+  failing.mockRestore();
   await Bun.sleep(50);
+  expect(harness.core.providers.get('first')).toBeDefined();
+  expect(readFileSync(file, 'utf8')).toBe(before);
+  expect(harness.core.journal.getSetting('provider-removed:first.json')).toBeUndefined();
   expect(harness.core.accounts.list().some((account) => account.providerId === 'second')).toBe(false);
   expect(heard).not.toContain('second');
-  // Never told the provider left, the clients still list it, as the next start would put it back.
-  expect(harness.core.providers.get('first')).toBeDefined();
-  expect((await client.call('providers.list', {})).loaded.some((entry) => entry.id === 'first')).toBe(true);
-  rmSync(file, { recursive: true, force: true });
-  rmSync(aside, { recursive: true, force: true });
-  rmSync(`${file}.removed`, { recursive: true, force: true });
+});
+
+test('an account added for a provider a reload read waits for that reload, and is refused when it fails', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const dir = join(harness.dataDir, 'providers');
+  const first = JSON.parse(readFileSync(join(dir, 'first.json'), 'utf8')) as Record<string, unknown>;
+  writeFileSync(join(dir, 'second.json'), JSON.stringify({ ...first, id: 'second', name: 'second', shortName: 'second' }));
+  const providers = harness.core.providers;
+  const load = providers.load.bind(providers);
+  const settle = providers.settle.bind(providers);
+  let armed = false;
+  let fail: ((error: Error) => void) | undefined;
+  spyOn(providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((_, reject) => { fail = reject; });
+  });
+  spyOn(providers, 'load').mockImplementation(() => { armed = true; return load(); });
+  const reloaded = refusal(client.call('providers.reload', {}));
+  await waitFor(() => fail !== undefined);
+  expect(providers.get('second')).toBeDefined();
+  const added = refusal(client.call('accounts.add', { providerId: 'second', label: 'Work', useDefaultLocation: true }));
+  await Bun.sleep(50);
+  expect(harness.core.accounts.list().some((account) => account.providerId === 'second')).toBe(false);
+  fail!(new Error('the version read failed'));
+  await reloaded;
+  expect((await added).code).not.toBe(0);
+  expect(harness.core.accounts.list().some((account) => account.providerId === 'second')).toBe(false);
 });
 
 test('removing a provider whose only file an earlier failed removal left aside deletes that file', async () => {

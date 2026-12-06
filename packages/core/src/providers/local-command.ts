@@ -18,7 +18,7 @@ import {
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, notFound, refused } from '../errors.ts';
 import { currentOs } from '../paths.ts';
-import { clearRemoval, commitRemoval, REMOVING } from './removals.ts';
+import { clearRemoval, commitRemoval, finishRemoval, REMOVING } from './removals.ts';
 import { launcherScriptOnly, profileFor, resolveCommand } from './resolve.ts';
 import { Rejection, validateDescriptor } from './validate.ts';
 
@@ -142,7 +142,7 @@ export function registerLocalCommands(core: Core, reload: (commit?: () => void) 
     if (file !== undefined) {
       const moved = `${file}${REMOVING}`;
       if (existsSync(file)) {
-        clearRemoval(moved);
+        clearRemoval(core.journal, moved);
         renameSync(file, moved);
         aside = { file, moved };
       } else if (existsSync(moved)) {
@@ -152,8 +152,9 @@ export function registerLocalCommands(core: Core, reload: (commit?: () => void) 
     }
     let list: ProviderList;
     try {
-      // Settled before the clients hear the provider left: a removal they were told of is one the next start keeps.
-      list = await reload(aside === null ? undefined : () => commitRemoval(aside.moved, (level, message) => core.log(level, message)));
+      // Recorded in the reload's transaction, before the clients hear the provider left: a removal they were told of
+      // is one the next start keeps, and one rolled back leaves no record.
+      list = await reload(aside === null ? undefined : () => commitRemoval(core.journal, aside.moved));
     } catch (error) {
       // The failed reload put the provider back: its file comes back with it, or the next reload would remove it unasked.
       if (aside !== null) {
@@ -162,6 +163,7 @@ export function registerLocalCommands(core: Core, reload: (commit?: () => void) 
       }
       throw error;
     }
+    if (aside !== null) finishRemoval(core.journal, aside.moved, (level, message) => core.log(level, message));
     return list;
   }));
 }

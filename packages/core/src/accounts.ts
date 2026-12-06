@@ -432,7 +432,7 @@ export class AccountStore {
           catch (error) { this.#core.log('warn', `accounts: preparing ${account.label} (${provider.id}): ${messageOf(error)}`); }
           stored[stored.length - 1]!.next = this.#storeStatus(account, this.#statusOf(account));
         }
-        // A reload's last step that may fail (a removal's file) fails these accounts with it, before anyone hears of them.
+        // A reload's last write (a removal's record) commits or rolls back with these accounts, before anyone hears of them.
         commit?.();
       })();
     } catch (error) {

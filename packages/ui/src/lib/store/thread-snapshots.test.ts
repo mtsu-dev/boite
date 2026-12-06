@@ -2078,6 +2078,31 @@ test('a model list that comes after the copy was written is written into it', as
   await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.agents?.models).not.toEqual(first), { timeout: 3000 });
 });
 
+test('a journal whose rows would fill the copy leaves room for the open conversation\'s agents', async () => {
+  const { snapshots, store, scope, backend } = await returning();
+  const target = 't-descriptors';
+  const machine = backend.core!.coreId!;
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.open(target);
+  await vi.waitFor(async () => expect((await snapshots.readList(scope, machine))?.list.open).toBe(target), { timeout: 4000 });
+  const writeList = vi.spyOn(snapshots, 'writeList');
+  const thread = store.openThread!;
+  const key = `${thread.providerId}::${thread.accountId}`;
+  store.probedModels = { ...store.probedModels, [key]: [{ id: 'test-model', name: 'Test model' }] };
+  // About 2.4 MB of rows, newer than the open conversation: more than the whole copy may hold.
+  const template = store.threads.find(row => row.id === target)!;
+  const rows = Array.from({ length: 7000 }, (_, index) => ({ ...template, id: `t-filler-${index}`, title: 'a'.repeat(300), pinned: false, parentThreadId: null, updatedAt: template.updatedAt + 1 + index }));
+  store.threads = [...store.threads, ...rows];
+  store.rememberStartupList();
+  await vi.waitFor(() => expect(writeList).toHaveBeenCalled(), { timeout: 4000 });
+  expect(await writeList.mock.results.at(-1)?.value).not.toBe(false);
+  const list = (await snapshots.readList(scope, machine))?.list;
+  expect(list?.open).toBe(target);
+  expect(list!.threads.length).toBeLessThan(rows.length);
+  expect(list?.agents?.models?.key).toBe(key);
+});
+
 test('a model list too large for the copy leaves the copy its conversations', async () => {
   const { snapshots, store, scope, backend } = await returning();
   const target = 't-descriptors';

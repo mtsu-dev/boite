@@ -438,7 +438,7 @@ export class Core {
       this.version,
     );
     // A removal the last core stopped in the middle of settles before the first load reads the folder.
-    settleRemovals(join(this.dataDir, 'providers'), (level, message) => this.log(level, message));
+    settleRemovals(join(this.dataDir, 'providers'), this.journal, (level, message) => this.log(level, message));
     this.providers = new ProviderRegistry(this.dataDir, message => this.logs.warn(message, { source: 'providers', event: 'provider.revision-key-failed' }));
     this.providers.loadSwitches(this.journal.getSetting(PROVIDER_SWITCHES));
     this.providers.policyBlock = (id) => {
