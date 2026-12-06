@@ -10,6 +10,7 @@ import { Core } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
 import { npmInstallOf } from '../src/providers/npm.ts';
 import { resolveCommand } from '../src/providers/resolve.ts';
+import { forgetWhich } from '../src/providers/which.ts';
 import { AptPackages } from '../src/providers/termux.ts';
 import { inside, readVersion } from '../src/providers/updates.ts';
 import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
@@ -821,6 +822,37 @@ describe('harness updates', () => {
     // The resumed run goes on in the session the paused one had.
     expect(core.threads.require(thread.id).sessionId).toBe(`echo-${thread.id}`);
     await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
+  }, 30000);
+
+  test('an update that waited on a turn does not run when the agent now runs from another copy', async () => {
+    const saved = process.env['PATH'];
+    let first: ReturnType<typeof npmLayout> | null = null;
+    let second: ReturnType<typeof npmLayout> | null = null;
+    try {
+      const { client, state } = await start('command', 'update-gated', undefined, (dataDir) => {
+        first = npmLayout(dataDir);
+        second = npmLayout(join(dataDir, 'other'));
+        process.env['PATH'] = [dirname(first.link), saved].join(delimiter);
+        return { kind: 'path', value: 'fake-agent' };
+      });
+      await client.call('providers.updates', { refresh: true });
+      const project = await client.call('projects.add', { path: harness!.dataDir, name: 'updates' });
+      const account = await client.call('accounts.add', { providerId: 'update-fake', label: 'Fake', useDefaultLocation: true });
+      const thread = await client.call('threads.create', { projectId: project.id, providerId: 'update-fake', accountId: account.id, title: 'busy' });
+      const running = toolRunning(thread.id);
+      await client.call('turns.start', { threadId: thread.id, prompt: '[tool:1500]done' });
+      await running;
+      expect((await client.call('providers.update', { providerId: 'update-fake' })).waitingFor).toBe(1);
+      // Meanwhile a reload made another install the one that runs, as a Node manager's new default does.
+      process.env['PATH'] = [dirname(second!.link), dirname(first!.link), saved].join(delimiter);
+      forgetWhich();
+      const failed = only(await client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 20000));
+      expect(failed.message).toContain('the update was asked for: check again');
+      expect(existsSync(`${state}.running`)).toBe(false);
+      expect(readFileSync(state, 'utf8')).toBe('1.0.0');
+    } finally {
+      process.env['PATH'] = saved;
+    }
   }, 30000);
 
   test('turns that cannot pause in time let the paused ones go on, and the update waits for them to end', async () => {

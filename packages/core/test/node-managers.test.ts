@@ -189,8 +189,16 @@ describe.skipIf(!posix)('Node version managers', () => {
     // `os` may be one name, and name an architecture.
     file(join(home, '.config/mise/config.toml'), '[tools]\nnode = { version = "20", os = "macos" }\n');
     expect(dirs()).toEqual([]);
-    file(join(home, '.config/mise/config.toml'), `[tools]\nnode = [{ version = "22", os = ["linux-riscv9"] }, { version = "20", os = ["linux-${process.arch}"] }]\n`);
+    file(join(home, '.config/mise/config.toml'), `[tools]\nnode = [{ version = "22", os = ["linux/riscv9"] }, { version = "20", os = ["linux/${process.arch}"] }]\n`);
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
+    // `unix` is every system but Windows; a quoted key is the same key; `[tools.node]` is the same table.
+    file(join(home, '.config/mise/config.toml'), '[tools]\nnode = [{ version = "22", "os" = "macos" }, { version = "20", os = ["unix"] }]\n');
+    expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
+    file(join(home, '.config/mise/config.toml'), '[tools.node]\nversion = "22"\nos = ["linux"]\n');
+    expect(dirs()).toEqual([bin]);
+    // A file mise could not read either gives nothing.
+    file(join(home, '.config/mise/config.toml'), '[tools]\nnode = [\n');
+    expect(dirs()).toEqual([]);
     file(join(home, '.config/mise/config.toml'), "[tools]\nnode = '20'\n");
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
     // A name only mise resolves is left to its shims, never guessed from the newest install.

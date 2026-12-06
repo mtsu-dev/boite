@@ -134,24 +134,37 @@ describe('terminals', () => {
       'exec "$real" "$@"',
       '',
     ].join('\n'));
+    // A mise shim Node 20 left, which the selected 22 does not answer for, ahead of everything.
+    mkdirSync(join(home, '.local/share/mise/installs/node/22.11.0/bin'), { recursive: true });
+    put(join(home, '.config/mise/config.toml'), '[tools]\nnode = "22.11.0"\n');
+    const shims = join(home, '.local/share/mise/shims');
+    put(join(shims, 'agent-login'), `#!/bin/sh\nprintf shim > ${commandLine('posix', [result])}\n`);
     const chosen = process.env['BOITE_TERMINAL_SHELL'];
     process.env['BOITE_TERMINAL_SHELL'] = '/bin/sh';
     const PATH = process.env['PATH'];
-    // fnm's version is on PATH after the system one, as a shell that ran `fnm use` left it.
-    process.env['PATH'] = `${launchers}:${system}:/usr/bin:/bin:${fnm}`;
-    const stop = useNodeManagers(process.env, home, 'linux');
-    forgetWhich();
     try {
-      harness.core.terminals.open(id, { cwd: harness.dataDir, env: { ...process.env, HOME: home }, cols: 80, rows: 24, type: ['agent-login'] });
-      await waitFor(() => existsSync(result), 5000);
-      expect(readFileSync(result, 'utf8')).toBe('fnm');
-      // The launcher that answered for the name ran: the shell did not look the name up again.
-      expect(readFileSync(`${result}.via`, 'utf8')).toBe('launcher');
+      // fnm's version is on PATH after the system one, as a shell that ran `fnm use` left it; then the login's PATH puts the stale shim Boite added first.
+      for (const [n, first] of [`${launchers}`, `${shims}:${launchers}`].entries()) {
+        rmSync(result, { force: true });
+        rmSync(`${result}.via`, { force: true });
+        process.env['PATH'] = `${launchers}:${system}:/usr/bin:/bin:${fnm}`;
+        const stop = useNodeManagers(process.env, home, 'linux');
+        forgetWhich();
+        try {
+          const env = { ...process.env, HOME: home, PATH: `${first}:${system}:/usr/bin:/bin:${fnm}` };
+          harness.core.terminals.open(`${id}:${n}`, { cwd: harness.dataDir, env, cols: 80, rows: 24, type: ['agent-login'] });
+          await waitFor(() => existsSync(result) && existsSync(`${result}.via`), 5000);
+          expect([first, readFileSync(result, 'utf8')]).toEqual([first, 'fnm']);
+          // The launcher that answered for the name ran: the shell did not look the name up again.
+          expect(readFileSync(`${result}.via`, 'utf8')).toBe('launcher');
+        } finally {
+          stop();
+          await harness.core.terminals.close(`${id}:${n}`);
+        }
+      }
     } finally {
-      stop();
       process.env['PATH'] = PATH;
       forgetWhich();
-      await harness.core.terminals.close(id);
       if (chosen === undefined) delete process.env['BOITE_TERMINAL_SHELL'];
       else process.env['BOITE_TERMINAL_SHELL'] = chosen;
     }

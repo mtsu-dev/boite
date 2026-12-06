@@ -216,67 +216,41 @@ function volta({ home, env }: NodeManagerHome): Manager {
 }
 
 /**
- * The versions a TOML `[tools]` table gives `node`, in order: `"22"`, `'22'`,
- * `["22", "20"]` (over several lines too) or `{ version = "22" }`, an entry
- * whose `os` list leaves this system out skipped, as mise skips it.
+ * The versions a mise config gives `node` in `[tools]`, in order: a version,
+ * a list of them, or a table with its `version` (`[tools.node]` too), an entry
+ * whose `os` leaves this system out skipped, as mise skips it.
  */
 function miseNode(toml: string, os: NodeManagerHome['os']): string[] {
-  let inTools = false;
-  let value: string | null = null;
-  for (const raw of toml.split('\n')) {
-    const line = raw.replace(/\s+#.*$/, '').trim();
-    if (value !== null) {
-      value += ` ${line}`;
-    } else {
-      if (line.startsWith('[')) {
-        inTools = /^\[\s*tools\s*\]$/.test(line);
-        continue;
-      }
-      if (!inTools) continue;
-      const match = /^(?:node|"node"|'node')\s*=\s*(.+)$/.exec(line);
-      if (match === null) continue;
-      value = match[1] ?? '';
-    }
-    // An array or table runs until its brackets close.
-    if (balance(value) === 0) break;
+  let parsed: unknown;
+  try {
+    parsed = Bun.TOML.parse(toml);
+  } catch {
+    return [];
   }
-  if (value === null) return [];
-  value = value.trim();
-  const here = os === 'macos' ? ['macos', 'darwin'] : [os];
-  // `os` is a name or a list of them, each a system (`linux`) or a system and architecture (`linux-x64`).
-  const arch = process.arch === 'x64' ? ['x64', 'x86_64', 'amd64'] : process.arch === 'arm64' ? ['arm64', 'aarch64'] : [process.arch];
-  const fits = (entry: string): boolean => {
-    const [system = '', cpu] = entry.split('-', 2);
-    return here.includes(system) && (cpu === undefined || arch.includes(cpu));
-  };
+  const node = fieldOf(fieldOf(parsed, 'tools'), 'node');
   const versions: string[] = [];
-  const items = value.startsWith('[') ? value.slice(1) : value;
-  for (const item of items.matchAll(/\{[^}]*\}|"([^"]*)"|'([^']*)'/g)) {
-    const text = item[0];
-    if (!text.startsWith('{')) {
-      versions.push(item[1] ?? item[2] ?? '');
-    } else {
-      const only = /\bos\s*=\s*(\[[^\]]*\]|"[^"]*"|'[^']*')/.exec(text);
-      if (only !== null && !quotedIn(only[1] ?? '').some(fits)) continue;
-      versions.push(quotedIn(/\bversion\s*=\s*("[^"]*"|'[^']*')/.exec(text)?.[1] ?? '')[0] ?? '');
-    }
-    if (!value.startsWith('[')) break;
+  for (const entry of Array.isArray(node) ? node : [node]) {
+    if (typeof entry === 'string') versions.push(entry);
+    const version = fieldOf(entry, 'version');
+    if (typeof version !== 'string') continue;
+    const only = fieldOf(entry, 'os');
+    const names = typeof only === 'string' ? [only] : Array.isArray(only) ? only.filter((name) => typeof name === 'string') : null;
+    if (names === null || names.some((name) => miseOsFits(name, os))) versions.push(version);
   }
   return versions.filter((version) => version.length > 0);
 }
 
-/** How many `[` and `{` are still open in `text`, outside quotes. */
-function balance(text: string): number {
-  let open = 0;
-  for (const part of text.replace(/"[^"]*"|'[^']*'/g, '').split('')) {
-    if (part === '[' || part === '{') open++;
-    else if (part === ']' || part === '}') open--;
-  }
-  return open;
+/** A mise `os` entry, `linux`, `unix` or `macos/arm64`, read the way mise reads it for this system. */
+function miseOsFits(entry: string, os: NodeManagerHome['os']): boolean {
+  const [system = '', cpu] = entry.split('/', 2);
+  // Managers are read on Linux and macOS only, both in the `unix` family.
+  const name = system === 'darwin' ? 'macos' : system;
+  const arch = (named: string): string => (['x86_64', 'amd64', 'x64'].includes(named) ? 'x64' : ['aarch64', 'arm64'].includes(named) ? 'arm64' : named);
+  return (name === os || name === 'unix') && (cpu === undefined || arch(cpu) === arch(process.arch));
 }
 
-function quotedIn(text: string): string[] {
-  return [...text.matchAll(/"([^"]*)"|'([^']*)'/g)].map((quoted) => quoted[1] ?? quoted[2] ?? '');
+function fieldOf(value: unknown, key: string): unknown {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>)[key] : undefined;
 }
 
 /** Every version, in order, the first line of `~/.tool-versions` for one of these tools gives. */
@@ -443,7 +417,6 @@ export function pathWithNodeManagers(PATH: string, at: NodeManagerHome): string 
   return compose(PATH, at).path ?? PATH;
 }
 
-/** The manager whose folders hold `path` in this home (`nvm`, `fnm`, `Volta`, `mise`, `asdf`), or null. */
 /** True when `path` is a shim Boite added that no selected Node version answers for ({@link withShims}). */
 export function staleNodeShim(path: string): boolean {
   if (applied === null) return false;
@@ -452,6 +425,7 @@ export function staleNodeShim(path: string): boolean {
   return applied.places.some((place) => place.dir === dir && place.hides?.has(name) === true);
 }
 
+/** The manager whose folders hold `path` in this home (`nvm`, `fnm`, `Volta`, `mise`, `asdf`), or null. */
 export function nodeManagerOf(path: string, at?: NodeManagerHome): string | null {
   if (!isAbsolute(path)) return null;
   // The core's own home: the managers read at the last refresh, not read again per call.

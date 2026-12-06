@@ -844,7 +844,7 @@ one: its directories are not appended again, only the other managers'.
 | nvm | the first of `$NVM_DIR`, `$XDG_CONFIG_HOME/nvm`, `~/.nvm` | `alias/default`, followed through alias files (`lts/*`, `lts/iron`); a partial version or `node` picks the newest matching `versions/node/v*` |
 | fnm | `$FNM_DIR`, else the first of `$XDG_DATA_HOME/fnm` (`~/.local/share/fnm`), `~/.fnm`, `~/Library/Application Support/fnm` on macOS, as fnm picks it | the install the `aliases/default` link points at, inside that folder |
 | Volta | `$VOLTA_HOME`, `~/.volta` | its `bin` shims |
-| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | each version, in order, of `$MISE_NODE_VERSION`, else of `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml` (an entry whose `os`, a name or a list, `linux` or `linux-x64`, leaves this system out skipped), else of `~/.tool-versions`, matched in `installs/node`; then `shims` |
+| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | each version, in order, of `$MISE_NODE_VERSION`, else of `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml` (`[tools.node]` too; an entry whose `os`, a name or a list of `linux`, `unix` or `linux/x64`, leaves this system out skipped), else of `~/.tool-versions`, matched in `installs/node`; then `shims` |
 | asdf | `$ASDF_DATA_DIR`, `~/.asdf` | the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` (`$ASDF_TOOL_VERSIONS_FILENAME`, `$ASDF_DEFAULT_TOOL_VERSIONS_FILENAME`) names in `installs/nodejs`, each version of that line in order as its shims try them, then its `shims` |
 
 Alias and config files are read only when they are small regular files; an
@@ -868,7 +868,8 @@ mise, the names no other tool's install holds (`npm:` or `aqua:` backends, in
 `installs/<tool>/<version>`, one folder below or its `node_modules/.bin`). A launcher whose next copy is
 such a shim counts as missing too, since it would run it, and the updater reads
 that shim behind it. A login started by a bare name runs the copy Boite found
-by its path, so a shell lookup cannot fall back on a shim Boite passed over. A root set only in a shell file
+by its path, so a shell lookup cannot fall back on a shim Boite passed over,
+and a launcher behind such a shim still gets its Node manager's Node. A root set only in a shell file
 (`NVM_DIR` in `.bashrc` pointing elsewhere) is not seen; mise's `conf.d` and
 project files are not read. A copy under a manager's folders, as this home
 sets them (`MISE_DATA_DIR`, `VOLTA_HOME`), or found through a Volta, mise or
@@ -888,7 +889,9 @@ the inherited PATH, so a changed default replaces the old directory (fnm's
 too, since its install is on PATH rather than the link); a reload that fails
 puts the previous PATH back with the previous list.
 An npm update writes into the prefix of the copy that runs, with the `npm` and
-`node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)). Windows
+`node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)).
+An update that waited on a turn does not run when a reload meanwhile made
+another copy the one that runs: it fails asking to check again. Windows
 is left alone: nvm-windows, Volta and the installers put their directory on
 the system PATH a desktop launch inherits.
 

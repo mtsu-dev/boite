@@ -566,6 +566,12 @@ export class HarnessUpdates {
     const id = target.descriptor.id;
     let said = '', ran = false;
     try {
+      // What was asked for may have moved while the update waited (a reload followed a Node manager's new default):
+      // installing into the old place would leave the copy that runs untouched and read as broken.
+      const now = this.#targetOf(id);
+      if (now !== null && (now.route !== target.route || now.program !== target.program)) {
+        throw new Error(`${target.descriptor.name} now runs from ${now.program}, not the ${target.program} the update was asked for: check again`);
+      }
       const pkg = target.route === 'self' ? prefixPackageOf(target.program) : null;
       if (target.route === 'managed') await this.#runManaged(target);
       else if (pkg !== null) said = await this.#apt.upgrade(pkg, target.program, this.versionTimeoutMs, this.updateTimeoutMs, (...run) => this.#run(target, ...run));

@@ -202,8 +202,8 @@ export function wrapperChain(found: string, every = false, PATH = process.env['P
   // A relative or empty entry (the current directory) is read from the directory the program starts in.
   for (const entry of (PATH ?? '').split(delimiter)) {
     const dir = isAbsolute(entry) ? entry : resolve(cwd, entry);
-    // What the launcher reaches: a shim `which` passes over still runs.
-    const hit = whichAny(name, dir);
+    // The program is where Boite's lookup finds it, past a shim it skips; what the launcher reaches after it is any file, that shim included.
+    const hit = first ? which(name, dir) : whichAny(name, dir);
     if (hit === null) continue;
     // Only the program PATH resolves runs a wrapper's contract; a file named outright is what it says.
     if (first) {
