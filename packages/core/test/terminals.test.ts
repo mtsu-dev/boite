@@ -122,7 +122,18 @@ describe('terminals', () => {
     put(join(system, 'node'), `#!/bin/sh\nprintf system > ${commandLine('posix', [result])}\n`);
     // A launcher first on PATH that runs the next `agent-login`, as the BoiteOS one does.
     const launchers = join(home, 'launchers');
-    put(join(launchers, 'agent-login'), `#!/bin/sh\nPATH=\${PATH#${launchers}:}\nexec agent-login "$@"\n`);
+    // Under the BoiteOS shim's rule: the first copy after its own folder, wherever that folder sits.
+    put(join(launchers, 'agent-login'), [
+      '#!/bin/sh',
+      `here=${launchers}; seen=; real=; IFS=:`,
+      'for d in $PATH; do',
+      '  if [ "$d" = "$here" ]; then seen=1; continue; fi',
+      '  if [ -n "$seen" ] && [ -x "$d/agent-login" ]; then real=$d/agent-login; break; fi',
+      'done',
+      `printf launcher > ${commandLine('posix', [`${result}.via`])}`,
+      'exec "$real" "$@"',
+      '',
+    ].join('\n'));
     const chosen = process.env['BOITE_TERMINAL_SHELL'];
     process.env['BOITE_TERMINAL_SHELL'] = '/bin/sh';
     const PATH = process.env['PATH'];
@@ -134,6 +145,8 @@ describe('terminals', () => {
       harness.core.terminals.open(id, { cwd: harness.dataDir, env: { ...process.env, HOME: home }, cols: 80, rows: 24, type: ['agent-login'] });
       await waitFor(() => existsSync(result), 5000);
       expect(readFileSync(result, 'utf8')).toBe('fnm');
+      // The launcher that answered for the name ran: the shell did not look the name up again.
+      expect(readFileSync(`${result}.via`, 'utf8')).toBe('launcher');
     } finally {
       stop();
       process.env['PATH'] = PATH;

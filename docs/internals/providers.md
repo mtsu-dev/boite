@@ -820,8 +820,10 @@ manager's own files at core startup, without starting a shell, and:
   ahead of an install counts as a launcher of the next copy. A program named
   bare is the copy that PATH resolves, and Boite then starts it by that path,
   a login terminal's command included, so the launcher that answered for the
-  name still runs. A script is only read when it is a regular file. A child
-  given no PATH keeps none
+  name still runs. A relative or empty PATH entry is read from the child's
+  own directory, where its lookups start, so a copy the project holds there
+  is the one that counts. A script is only read when it is a regular file. A
+  child given no PATH keeps none
   (`withOwnNode` in `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`,
   `spawnChild` and the login terminal). A script agent's `#!/usr/bin/env node`
   and the `node` or `npm` its commands call are then its own Node's, not an
@@ -841,8 +843,8 @@ one: its directories are not appended again, only the other managers'.
 | nvm | the first of `$NVM_DIR`, `$XDG_CONFIG_HOME/nvm`, `~/.nvm` | `alias/default`, followed through alias files (`lts/*`, `lts/iron`); a partial version or `node` picks the newest matching `versions/node/v*` |
 | fnm | `$FNM_DIR`, else the first of `$XDG_DATA_HOME/fnm` (`~/.local/share/fnm`), `~/.fnm`, `~/Library/Application Support/fnm` on macOS, as fnm picks it | the install the `aliases/default` link points at, inside that folder |
 | Volta | `$VOLTA_HOME`, `~/.volta` | its `bin` shims |
-| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | `$MISE_NODE_VERSION`, else `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml`, else `~/.tool-versions`, matched in `installs/node`; then `shims` |
-| asdf | `$ASDF_DATA_DIR`, `~/.asdf` | the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` (`$ASDF_TOOL_VERSIONS_FILENAME`, `$ASDF_DEFAULT_TOOL_VERSIONS_FILENAME`) names in `installs/nodejs`, each version of that line in order as its shims try them, then its `shims` |
+| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | each version of `$MISE_NODE_VERSION` in order, else `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml`, else `~/.tool-versions`, matched in `installs/node`; its `shims` only when none matches |
+| asdf | `$ASDF_DATA_DIR`, `~/.asdf` | the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` (`$ASDF_TOOL_VERSIONS_FILENAME`, `$ASDF_DEFAULT_TOOL_VERSIONS_FILENAME`) names in `installs/nodejs`, each version of that line in order as its shims try them; its `shims` only when none matches |
 
 Alias and config files are read only when they are small regular files; an
 nvm alias is never read through a link, nor through a folder that leads out of
@@ -851,7 +853,11 @@ mise and asdf an install named outright counts (mise keeps `22`, `latest`
 and `lts` links beside its versions; the version a link points at goes on
 PATH, so a moved link is a new directory), else, for mise, the newest install a numeric version
 is a prefix of; asdf takes exact versions only. A name only the manager resolves (`lts-iron`, `ref:`, `path:`)
-adds no install: the shims answer for it. A root set only in a shell file
+adds no install: the shims answer for it. Beside a known install the shims are
+left out: a shim stays for a command any version ever installed, and the
+manager refuses it for a selected version without it, so a Codex installed
+under Node 20 is not shown available once the default moved to a 22 that
+lacks it. A root set only in a shell file
 (`NVM_DIR` in `.bashrc` pointing elsewhere) is not seen; mise's `conf.d` and
 project files are not read. A copy under a manager's folders, as this home
 sets them (`MISE_DATA_DIR`, `VOLTA_HOME`), or found through a Volta, mise or
@@ -860,8 +866,8 @@ asdf shim is never replaced by the standalone updater
 mise or asdf shim, or a link to one, is a script that picks its install
 itself, so an update targets the shim, never the next copy of the name further
 down PATH (`wrapperChain` in `providers/resolve.ts`). mise's global install
-`bin` comes before its shims, as `mise activate` puts it: a project's own mise
-version is not followed for the `node` the agents run. An asdf agent is looked
+`bin` is used, as `mise activate` puts it: a project's own mise version is not
+followed for the `node` the agents run. An asdf agent is looked
 up in its install first and runs with that install's `node`, so it starts in a
 project pinned to another Node and without `asdf` on a desktop PATH; its
 commands use that Node too, not the project's pin.

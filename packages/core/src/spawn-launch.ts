@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { delimiter, isAbsolute, resolve } from 'node:path';
 import { launchOf as gitLaunchOf } from './git/command.ts';
 import { nodeManagerLaunchPath, nodeManagersApplied } from './providers/node-managers.ts';
 import { programBehindWrappers } from './providers/resolve.ts';
@@ -15,24 +15,26 @@ type Env = Record<string, string | undefined>;
  * it gets resolves, and comes back as that path when the PATH changed: looked
  * up again with the Node first, it could skip the launcher that answered.
  * Anything else is returned as is: an absent env stays absent (inherited), one
- * without PATH keeps none.
+ * without PATH keeps none. A relative or empty PATH entry is read from `cwd`,
+ * the child's directory, where its own lookups start.
  */
-export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E): [string, E] {
+export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E, cwd = process.cwd()): [string, E] {
   const PATH = (env ?? process.env)['PATH'];
   if (!nodeManagersApplied() || PATH === undefined || program.length === 0) return [program, env];
-  const found = isAbsolute(program) ? program : resolveSpawnCommand(program, { PATH });
+  const seen = PATH.split(delimiter).map((entry) => (isAbsolute(entry) ? entry : resolve(cwd, entry))).join(delimiter);
+  const found = isAbsolute(program) ? program : resolveSpawnCommand(program, { PATH: seen });
   if (!isAbsolute(found)) return [program, env];
-  const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, PATH), PATH);
+  const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, seen), PATH);
   return own === null ? [program, env] : [found, { ...(env ?? process.env), PATH: own } as E];
 }
 
 /** The env of {@link ownNodeLaunch} for a program named by its path. */
-export function withOwnNode<E extends Env | undefined>(program: string, env: E): E {
-  return isAbsolute(program) ? ownNodeLaunch(program, env)[1] : env;
+export function withOwnNode<E extends Env | undefined>(program: string, env: E, cwd?: string): E {
+  return isAbsolute(program) ? ownNodeLaunch(program, env, cwd)[1] : env;
 }
 
 /** The executable and environment a process starts with, for `procs.ts`: git's Windows launch (`git/command.ts`), then `withOwnNode` on the program PATH resolves. */
-export function launchOf<E extends Env | undefined>(cmd: string, env: E): [string, E] {
+export function launchOf<E extends Env | undefined>(cmd: string, env: E, cwd?: string): [string, E] {
   const [command, launchEnv] = gitLaunchOf(cmd, env);
-  return ownNodeLaunch(command, launchEnv);
+  return ownNodeLaunch(command, launchEnv, cwd);
 }

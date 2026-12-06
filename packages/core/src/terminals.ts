@@ -471,7 +471,7 @@ export class TerminalStore {
    * the history, the first chunk after a quiet window sent at once and the
    * rest batched every `OUTPUT_WINDOW_MS`.
    */
-  #output(id: string, options: Pick<StartOptions, 'threadId' | 'type' | 'env'>, picked: { shell: Shell; integrated: boolean }, described?: TerminalShell): Output {
+  #output(id: string, options: Pick<StartOptions, 'threadId' | 'type' | 'env' | 'cwd'>, picked: { shell: Shell; integrated: boolean }, described?: TerminalShell): Output {
     const { shell, integrated } = picked;
     const announce = integrated ? new HistoryAnnounce() : null;
     const decoder = new TextDecoder();
@@ -480,7 +480,7 @@ export class TerminalStore {
     // quiet profile may still be reading stdin, so PTY keystrokes cannot start them safely.
     const prepared = process.platform !== 'win32' && options.type !== undefined;
     // A login run from a manager's Node (Pi, OpenCode, an ACP login tool) gets that Node first, and a bare name its resolved path, as when Boite starts it (`spawn-launch.ts`).
-    const [program, env] = prepared ? ownNodeLaunch(options.type?.[0] ?? '', options.env) : ['', options.env];
+    const [program, env] = prepared ? ownNodeLaunch(options.type?.[0] ?? '', options.env, options.cwd) : ['', options.env];
     const launchShell = prepared ? {
       exe: '/bin/sh',
       args: ['-c', `"$@"\nexec ${commandLine('posix', [shell.exe, ...shell.args])}`, 'boite-login', program, ...(options.type ?? []).slice(1)],

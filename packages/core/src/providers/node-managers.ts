@@ -240,37 +240,43 @@ function toolVersions(text: string | null, tools: readonly string[]): string[] {
   return [];
 }
 
-function toolVersion(text: string | null, tools: readonly string[]): string | null {
-  return toolVersions(text, tools)[0] ?? null;
+/**
+ * A manager's shims, only when no selected version names an install. A shim
+ * stays for a command any version ever installed, and the manager refuses it
+ * for a version without it: beside a known install it could only answer for a
+ * command that install lacks. A name only the manager resolves (`lts`, a `22`
+ * for asdf) leaves the choice to it, through its shims.
+ */
+function shimsUnless(found: Place[], dir: string): Place[] {
+  return found.length === 0 && isDir(dir) ? [shimPlace(dir)] : found;
 }
 
-/** mise: the global Node of its config (or `~/.tool-versions`), then its shims, which a shim-based setup relies on. */
+/** mise: the global Node of its config (or `~/.tool-versions`), else its shims ({@link shimsUnless}). */
 function mise({ home, env }: NodeManagerHome): Manager {
   const data = absolute(env, 'MISE_DATA_DIR') ?? join(absolute(env, 'XDG_DATA_HOME') ?? join(home, '.local', 'share'), 'mise');
   const config = absolute(env, 'MISE_CONFIG_DIR') ?? join(absolute(env, 'XDG_CONFIG_HOME') ?? join(home, '.config'), 'mise');
   // `MISE_GLOBAL_CONFIG_FILE` replaces the global `config.toml`; `conf.d` and project files are not read.
-  // `MISE_NODE_VERSION` overrides every config, as mise reads it.
-  let wanted = (env['MISE_NODE_VERSION']?.trim() || null) ?? miseNode(readText(absolute(env, 'MISE_GLOBAL_CONFIG_FILE') ?? join(config, 'config.toml')) ?? '');
-  wanted ??= toolVersion(readText(join(home, '.tool-versions')), ['node', 'nodejs']);
+  // `MISE_NODE_VERSION` overrides every config, as mise reads it, and may name several versions, tried in order.
+  const set = env['MISE_NODE_VERSION']?.trim().split(/\s+/).filter((version) => version.length > 0) ?? [];
+  let wanted = set.length > 0 ? set : [miseNode(readText(absolute(env, 'MISE_GLOBAL_CONFIG_FILE') ?? join(config, 'config.toml')) ?? '')].filter((version) => version !== null);
+  if (wanted.length === 0) wanted = toolVersions(readText(join(home, '.tool-versions')), ['node', 'nodejs']).slice(0, 1);
   const found: Place[] = [];
-  const bin = wanted === null ? null : binOf(installFor(join(data, 'installs', 'node'), wanted));
-  if (bin !== null) found.push(installPlace(bin));
-  const shims = join(data, 'shims');
-  if (isDir(shims)) found.push(shimPlace(shims));
-  return { name: 'mise', roots: existing([data]), places: found };
+  for (const version of wanted) {
+    const bin = binOf(installFor(join(data, 'installs', 'node'), version));
+    if (bin !== null && !found.some((place) => place.dir === bin)) found.push(installPlace(bin));
+  }
+  return { name: 'mise', roots: existing([data]), places: shimsUnless(found, join(data, 'shims')) };
 }
 
 /**
- * asdf: the install `ASDF_NODEJS_VERSION` or the `nodejs` (or `node`) line of
- * the home's tool-versions file names, then its shims. An agent is looked up in
- * the install first and runs with that install's `node`, so it starts in a
- * project pinned to another Node, and with no `asdf` on a desktop PATH for the
- * shims to call.
+ * asdf: the installs `ASDF_NODEJS_VERSION` or the `nodejs` (or `node`) line of
+ * the home's tool-versions file names. An agent there runs with that install's
+ * `node`, so it starts in a project pinned to another Node, and with no `asdf`
+ * on a desktop PATH. Else its shims ({@link shimsUnless}).
  */
 function asdf({ home, env }: NodeManagerHome): Manager {
   const data = absolute(env, 'ASDF_DATA_DIR') ?? join(home, '.asdf');
   if (!isDir(data)) return { name: 'asdf', roots: [], places: [] };
-  const shims = join(data, 'shims');
   // asdf 0.16 reads `ASDF_TOOL_VERSIONS_FILENAME`; the shell versions before it, the longer name.
   const name = env['ASDF_TOOL_VERSIONS_FILENAME'] || env['ASDF_DEFAULT_TOOL_VERSIONS_FILENAME'] || '.tool-versions';
   const text = readText(isAbsolute(name) ? name : join(home, name));
@@ -285,8 +291,7 @@ function asdf({ home, env }: NodeManagerHome): Manager {
     }
     if (found.length > 0) break;
   }
-  if (isDir(shims)) found.push(shimPlace(shims));
-  return { name: 'asdf', roots: [data], places: found };
+  return { name: 'asdf', roots: [data], places: shimsUnless(found, join(data, 'shims')) };
 }
 
 function managers(at: NodeManagerHome): Manager[] {

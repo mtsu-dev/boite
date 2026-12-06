@@ -195,7 +195,7 @@ export class ProcRegistry {
     opts = this.#admitted(opts);
     const protectedLaunch = this.protection.launch(threadId, cmd, args, opts);
     const [command, env] = launchOf(protectedLaunch?.command ?? cmd,
-      protectedLaunch?.env ?? (opts.envIsComplete ? opts.env ?? {} : { ...process.env, ...opts.env }));
+      protectedLaunch?.env ?? (opts.envIsComplete ? opts.env ?? {} : { ...process.env, ...opts.env }), protectedLaunch?.cwd ?? opts.cwd);
     const extra = Math.max(0, Math.floor(opts.extraPipes ?? 0));
     const proc = startResolved(command, env, (executable) => this.#start({
       cmd: [executable, ...(protectedLaunch?.args ?? args)],
@@ -250,7 +250,7 @@ export class ProcRegistry {
   spawnPiped(threadId: ThreadId, cmd: string, args: string[], opts: SpawnOptions = {}): SpawnedPipedProcess {
     opts = this.#admitted(opts);
     const protectedLaunch = this.protection.launch(threadId, cmd, args, opts);
-    const [command, env] = launchOf(protectedLaunch?.command ?? cmd, protectedLaunch?.env ?? opts.env ?? process.env);
+    const [command, env] = launchOf(protectedLaunch?.command ?? cmd, protectedLaunch?.env ?? opts.env ?? process.env, protectedLaunch?.cwd ?? opts.cwd);
     const extra = Math.max(0, Math.floor(opts.extraPipes ?? 0));
     const proc = startResolved(command, env, (executable) => this.#start({
       cmd: [executable, ...(protectedLaunch?.args ?? args)],
@@ -365,7 +365,7 @@ export class ProcRegistry {
   spawnChild(threadId: ThreadId, cmd: string, args: string[], opts: SpawnOptions = {}): SpawnedChild {
     opts = this.#admitted(opts);
     const protectedLaunch = this.protection.launch(threadId, cmd, args, opts);
-    const [command, env] = launchOf(protectedLaunch?.command ?? cmd, protectedLaunch?.env ?? opts.env);
+    const [command, env] = launchOf(protectedLaunch?.command ?? cmd, protectedLaunch?.env ?? opts.env, protectedLaunch?.cwd ?? opts.cwd);
     const executable = resolveSpawnCommand(command, env ?? process.env);
     const kept = opts.keep === undefined || protectedLaunch !== null ? null : this.keptSpawn?.(threadId, cmd, executable, args, { ...opts, env });
     if (kept != null) return kept;

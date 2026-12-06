@@ -166,7 +166,7 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs({ VOLTA_HOME: moved })).toEqual([join(moved, 'bin')]);
   });
 
-  test('mise: the global node of config.toml, through its prefix link or the newest match, then its shims', () => {
+  test('mise: the global node of config.toml, through its prefix link or the newest match, else its shims', () => {
     const installs = join(home, '.local/share/mise/installs/node');
     const bin = prefix(join(installs, '22.11.0'));
     prefix(join(installs, '20.1.0'));
@@ -185,13 +185,16 @@ describe.skipIf(!posix)('Node version managers', () => {
     file(join(home, '.config/mise/config.toml'), '[tools]\nnode = { version = "lts" }\n');
     file(join(home, '.local/share/mise/shims/claude'), '#!/bin/sh\n', 0o755);
     expect(dirs()).toEqual([join(home, '.local/share/mise/shims')]);
+    // Beside a known install the shims are left out: a `claude` shim left by another version is not this one's.
     link('./22.11.0', join(installs, 'lts'));
-    expect(dirs()).toEqual([bin, join(home, '.local/share/mise/shims')]);
+    expect(dirs()).toEqual([bin]);
     // MISE_GLOBAL_CONFIG_FILE replaces config.toml.
     file(join(home, 'mise-global.toml'), '[tools]\nnode = "20.1.0"\n');
-    expect(dirs({ MISE_GLOBAL_CONFIG_FILE: join(home, 'mise-global.toml') })).toEqual([join(installs, '20.1.0', 'bin'), join(home, '.local/share/mise/shims')]);
-    // MISE_NODE_VERSION wins over every config, as in mise.
-    expect(dirs({ MISE_NODE_VERSION: '20' })).toEqual([join(installs, '20.1.0', 'bin'), join(home, '.local/share/mise/shims')]);
+    expect(dirs({ MISE_GLOBAL_CONFIG_FILE: join(home, 'mise-global.toml') })).toEqual([join(installs, '20.1.0', 'bin')]);
+    // MISE_NODE_VERSION wins over every config, as in mise, each version it names in order.
+    expect(dirs({ MISE_NODE_VERSION: '20' })).toEqual([join(installs, '20.1.0', 'bin')]);
+    expect(dirs({ MISE_NODE_VERSION: '23 20' })).toEqual([join(installs, '23.0.0', 'bin'), join(installs, '20.1.0', 'bin')]);
+    expect(dirs({ MISE_NODE_VERSION: '21 20' })).toEqual([join(installs, '20.1.0', 'bin')]);
   });
 
   test('nvm: an alias that climbs out of its folder or loops gives nothing', () => {
@@ -205,7 +208,7 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs()).toEqual([]);
   });
 
-  test('asdf: the install ASDF_NODEJS_VERSION or ~/.tool-versions names, then its shims', () => {
+  test('asdf: the installs ASDF_NODEJS_VERSION or ~/.tool-versions names, else its shims', () => {
     const bin = prefix(join(home, '.asdf/installs/nodejs/22.11.0'));
     const older = prefix(join(home, '.asdf/installs/nodejs/20.1.0'));
     file(join(home, '.tool-versions'), 'python 3.12.0\nnodejs 22.11.0 20.1.0\n');
@@ -221,7 +224,9 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs({ ASDF_NODEJS_VERSION: '22' })).toEqual([]);
     const shims = join(home, '.asdf/shims');
     file(join(shims, 'codex'), '#!/bin/sh\n', 0o755);
-    expect(dirs()).toEqual([bin, older, shims]);
+    // A `codex` shim another version left, beside known installs that lack it, is not added: asdf would refuse it.
+    expect(dirs()).toEqual([bin, older]);
+    expect(dirs({ ASDF_NODEJS_VERSION: '22' })).toEqual([shims]);
     rmSync(join(home, '.tool-versions'));
     expect(dirs()).toEqual([shims]);
     expect(dirs({ ASDF_DATA_DIR: join(home, 'nowhere') })).toEqual([]);
@@ -371,7 +376,29 @@ describe.skipIf(!posix)('Node version managers', () => {
       // A PATH with an empty entry (the current directory) keeps it, and a bare name there is not looked up from the core.
       expect(withOwnNode(join(old, 'pi'), { PATH: `:${system}` })).toEqual({ PATH: `${old}::${system}` });
       expect(withOwnNode(join(old, 'pi'), { PATH: '' })).toEqual({ PATH: `${old}:` });
-      expect(ownNodeLaunch('pi', { PATH: `:${system}:${old}` })).toEqual(['pi', { PATH: `:${system}:${old}` }]);
+      // An empty or relative entry is read from the child's directory, as its own lookups are: a project
+      // holding its own `pi` or `codex` there keeps the PATH; without one, the copy further down gets its Node.
+      const project = join(home, 'project');
+      expect(ownNodeLaunch('pi', { PATH: `:${system}:${old}` }, project)).toEqual([join(old, 'pi'), { PATH: `${old}::${system}:${old}` }]);
+      file(join(project, 'pi'), 'ELF', 0o755);
+      forgetWhich();
+      expect(ownNodeLaunch('pi', { PATH: `:${system}:${old}` }, project)).toEqual(['pi', { PATH: `:${system}:${old}` }]);
+      expect(ownNodeLaunch('pi', { PATH: `.:${system}:${old}` }, project)).toEqual(['pi', { PATH: `.:${system}:${old}` }]);
+      expect(ownNodeLaunch('pi', { PATH: `.:${system}:${old}` }, home)).toEqual([join(old, 'pi'), { PATH: `${old}:.:${system}:${old}` }]);
+      file(join(project, 'codex'), 'ELF', 0o755);
+      forgetWhich();
+      expect(withOwnNode(join(launchers, 'codex'), { PATH: `${launchers}::${fnm}` }, project)).toEqual({ PATH: `${launchers}::${fnm}` });
+      expect(withOwnNode(join(launchers, 'codex'), { PATH: `${launchers}::${fnm}` }, home)).toEqual({ PATH: `${fnm}:${launchers}::${fnm}` });
+      // Through procs, the directory is the spawn's own: its `rel/codex` (no script header, a program as
+      // far as Boite reads) answers behind the launcher, with the PATH's own Node.
+      file(join(home, 'rel/codex'), 'exec node\n', 0o755);
+      process.env['PATH'] = `${launchers}:rel:${system}:/usr/bin:/bin:${fnm}`;
+      forgetWhich();
+      const spawned = procs.spawn('node-managers', join(launchers, 'codex'), [], { agentRoot: false, cwd: home });
+      expect((await new Response(spawned.proc.stdout as ReadableStream).text()).trim()).toBe('system');
+      await spawned.exited;
+      process.env['PATH'] = `${launchers}:${own}:${system}:/usr/bin:/bin:${fnm}`;
+      forgetWhich();
       // A named pipe on PATH is no script to read: the launch never blocks on it.
       const pipes = join(home, 'pipes');
       mkdirSync(pipes, { recursive: true });
@@ -478,6 +505,36 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
     const all = ['claude', 'codex', 'opencode', 'pi'];
     expect(found).toEqual({ nvm: all, fnm: all, volta: all, mise: all, asdf: all });
+  });
+
+  test('an asdf or mise shim another version left does not make an agent the selected version lacks available', () => {
+    const layouts = {
+      asdf: { installs: join(home, '.asdf/installs/nodejs'), shims: join(home, '.asdf/shims'), pick: (version: string) => file(join(home, '.tool-versions'), `nodejs ${version}\n`) },
+      mise: { installs: join(home, '.local/share/mise/installs/node'), shims: join(home, '.local/share/mise/shims'), pick: (version: string) => file(join(home, '.config/mise/config.toml'), `[tools]\nnode = "${version}"\n`) },
+    };
+    for (const [name, at] of Object.entries(layouts)) {
+      rmSync(home, { recursive: true, force: true });
+      mkdirSync(home);
+      // Codex was installed under 20, then the default moved to 22, which lacks it: the shim stays.
+      const v20 = prefix(join(at.installs, '20.1.0'));
+      const v22 = prefix(join(at.installs, '22.11.0'));
+      rmSync(join(v22, 'codex'));
+      for (const cli of CLIS) file(join(at.shims, cli.bin), `#!/usr/bin/env bash\nexec ${name} exec "${cli.bin}" "$@"\n`, 0o755);
+      at.pick('22.11.0');
+      process.env['PATH'] = DESKTOP_PATH;
+      let stop = useNodeManagers(process.env, home, 'linux');
+      forgetWhich();
+      expect([name, resolveCommand(shippedLinux('codex'))?.shown ?? null]).toEqual([name, null]);
+      expect([name, resolveCommand(shippedLinux('claude'))?.shown]).toEqual([name, join(v22, 'claude')]);
+      stop();
+      // Selected again, 20 answers for it with its own copy.
+      at.pick('20.1.0');
+      process.env['PATH'] = DESKTOP_PATH;
+      stop = useNodeManagers(process.env, home, 'linux');
+      forgetWhich();
+      expect([name, resolveCommand(shippedLinux('codex'))?.shown]).toEqual([name, join(v20, 'codex')]);
+      stop();
+    }
   });
 
   test('a reload follows a changed default without stacking the old one', () => {
