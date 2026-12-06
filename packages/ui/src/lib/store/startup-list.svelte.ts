@@ -649,7 +649,9 @@ export class StartupListState {
           // The startup bench starts its launch once a kept copy names the conversation it opened; one mark, the last.
           if (!kept || typeof performance === 'undefined') return;
           performance.clearMarks?.(LIST_MARK);
-          performance.mark?.(LIST_MARK, { detail: { open: held.open, agents: held.agents !== undefined } });
+          // The models of the open conversation that came with an effort scale: the composer draws its chip from it.
+          const scaled = held.agents?.models?.list.filter(model => (model.effort?.levels.length ?? 0) > 0).map(model => model.id) ?? [];
+          performance.mark?.(LIST_MARK, { detail: { open: held.open, scaled } });
         });
       }, { timeout: 1000, fallback: 20 });
     }, 350);

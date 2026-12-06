@@ -73,6 +73,8 @@ const CPU = Number(flag('cpu', '4'));
 const AGENT = flag('agent', 'echo');
 if (AGENT !== 'echo' && AGENT !== 'acp') throw new Error(`--agent: expected echo or acp, got ${AGENT}`);
 const KEY = 'h';
+/** The model the ACP conversation runs, whose effort scale the composer draws. */
+const ACP_MODEL = 'fake-smart';
 const RETAP_MS = 1_000;
 
 /** Milliseconds from navigation start, null when it never happened within the run. */
@@ -282,8 +284,8 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       // The scale the agent names for this model alone, read before the copy is kept.
       if (AGENT === 'acp') await page.waitFor('!!document.querySelector(\'[data-testid="composer-effort"]\')?.checkVisibility()', 30_000);
       // The startup list is written when the page is idle: the launch waits for a kept copy that opens this conversation
-      // (with the agents its composer reads), or it could start from one written before the open.
-      await page.waitFor(`performance.getEntriesByName('boite:startup-list').some(entry => entry.detail?.open === '${longId}'${AGENT === 'acp' ? ' && entry.detail?.agents' : ''})`, 30_000);
+      // (with the effort scale of its model for ACP), or it could start from one written before the open.
+      await page.waitFor(`performance.getEntriesByName('boite:startup-list').some(entry => entry.detail?.open === '${longId}'${AGENT === 'acp' ? ` && entry.detail?.scaled.includes('${ACP_MODEL}')` : ''})`, 30_000);
     } finally {
       await page.close();
     }
@@ -368,7 +370,7 @@ async function main(): Promise<void> {
   ensureProductionUi();
   const directory = mkdtempSync(join(tmpdir(), 'boite-bench-restore-project-'));
   const seeded = await startCoreWithLongThread({}, directory, undefined,
-    AGENT === 'acp' ? { providerId: 'bench-acp', model: 'fake-smart', effort: 'high', prepare: dataDir => describeAcp(dataDir, 0) } : undefined);
+    AGENT === 'acp' ? { providerId: 'bench-acp', model: ACP_MODEL, effort: 'high', prepare: dataDir => describeAcp(dataDir, 0) } : undefined);
   const { core } = seeded;
   let launches = 0;
   const beforeLaunch = async () => {

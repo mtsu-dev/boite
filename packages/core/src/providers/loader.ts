@@ -711,11 +711,13 @@ export function registerProviderMethods(core: Core): void {
   });
   // One fingerprint for every change found behind a list, so the next one is not announced twice.
   // A reload's own announce is strict: default accounts it cannot store fail it, and nothing is announced.
-  const announce = (after: string, strict = false): void => {
-    if (core.stopping || core.journal.isClosed()) return;
+  // `commit` is a reload's last step that may fail, after its default accounts and before any client hears of it.
+  const announce = (after: string, strict = false, commit?: () => void): void => {
+    if (core.stopping || core.journal.isClosed()) { commit?.(); return; }
     // A running reload announces at its end what changed until then.
     if (!strict && reloading > 0) return;
     if (strict) core.accounts.ensureDefaults();
+    commit?.();
     if (!noteListed(core.providers.list())) return;
     if (!strict) {
       try { core.accounts.ensureDefaults(); }
@@ -757,14 +759,14 @@ export function registerProviderMethods(core: Core): void {
   }, () => { settledOnce = true; });
   // The reload announces what the load changed, once, before any client is answered with it.
   // A reload that fails puts back the registry last announced: nothing may read a setup no client was told of.
-  const reloadNow = async (): Promise<ProviderLoadResult> => {
+  const reloadNow = async (commit?: () => void): Promise<ProviderLoadResult> => {
     const announced = core.providers.snapshot();
     core.providers.holdAnnounced(announced.entries);
     core.providers.load();
     try {
       await settledReads();
       core.providers.holdAnnounced(null);
-      announce('a reload', true);
+      announce('a reload', true, commit);
     } catch (error) {
       core.providers.restore(announced);
       throw error;

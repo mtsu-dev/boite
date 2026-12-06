@@ -84,6 +84,8 @@ export class AccountStore {
   readonly #checks = new Map<AccountId, Promise<Account>>();
   readonly #logins = new Map<AccountId, LoginRun>();
   readonly #removing = new Set<AccountId>();
+  /** Sign-in refusals recorded by this core, per account (`refusalsRecorded`). */
+  readonly #refusals = new Map<AccountId, number>();
   /** The share problems last logged per account, so a spawn repeats a warning only when it changed. */
   readonly #shareLog = new Map<AccountId, string>();
 
@@ -301,6 +303,11 @@ export class AccountStore {
     return announceAccount(this.#core, next);
   }
 
+  /** How many sign-in refusals this core recorded for the account: a gateway change tells a later one by it. */
+  refusalsRecorded(accountId: AccountId): number {
+    return this.#refusals.get(accountId) ?? 0;
+  }
+
   /** The native agent rejected this login, including during session preparation. */
   authenticationFailed(accountId: AccountId): void {
     if (this.#core.journal.isClosed() || this.#removing.has(accountId) || !this.#core.journal.getAccount(accountId)) return;
@@ -308,6 +315,7 @@ export class AccountStore {
     // Once per sign-out: later rejected turns of an account already marked signed out add nothing.
     const already = this.#core.journal.getSetting(`account-auth-rejected:${accountId}`) === true && current.status === 'unauthenticated';
     this.#core.journal.setSetting(`account-auth-rejected:${accountId}`, true);
+    this.#refusals.set(accountId, (this.#refusals.get(accountId) ?? 0) + 1);
     if (!already) this.#core.logs.warn(`The agent rejected the login of account ${accountId}; it is marked signed out`, { source: 'accounts', event: 'account.auth-rejected', data: { accountId, providerId: current.providerId } });
     this.#saveCheck(accountId, { status: 'unauthenticated', identity: current.identity });
   }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -433,6 +433,80 @@ test('a gateway change clears the sign-in refusals it answers for at once, and a
   await reloaded;
   await Bun.sleep(50);
   expect(harness.core.journal.getSetting(mark)).toBe(true);
+});
+
+test('a removal whose file set aside can neither be deleted nor marked removed fails, and the provider stays', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const file = join(harness.dataDir, 'providers', 'first.json');
+  const aside = `${file}.removing`;
+  // Held (a folder here, as a locked file on Windows), and a folder where its mark would go.
+  const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+  const locked = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce(() => {
+    ensureDefaults();
+    const descriptor = readFileSync(aside, 'utf8');
+    rmSync(aside, { force: true });
+    mkdirSync(aside);
+    writeFileSync(join(aside, 'held'), descriptor);
+    mkdirSync(join(`${file}.removed`, 'held'), { recursive: true });
+  });
+  expect((await refusal(client.call('providers.removeLocal', { providerId: 'first' }))).code).toBe(RpcErrorCode.Internal);
+  locked.mockRestore();
+  // Never told the provider left, the clients still list it, as the next start would put it back.
+  expect(harness.core.providers.get('first')).toBeDefined();
+  expect((await client.call('providers.list', {})).loaded.some((entry) => entry.id === 'first')).toBe(true);
+  rmSync(file, { recursive: true, force: true });
+  rmSync(aside, { recursive: true, force: true });
+  rmSync(`${file}.removed`, { recursive: true, force: true });
+});
+
+test('removing a provider whose only file an earlier failed removal left aside deletes that file', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const file = join(harness.dataDir, 'providers', 'first.json');
+  // The earlier removal's reload failed and its rename back too: the provider is listed, its file is aside.
+  renameSync(file, `${file}.removing`);
+  const list = await client.call('providers.removeLocal', { providerId: 'first' });
+  expect(list.loaded.some((entry) => entry.id === 'first')).toBe(false);
+  expect(readdirSync(join(harness.dataDir, 'providers')).filter((name) => name.startsWith('first.'))).toEqual([]);
+});
+
+test('a gateway turned on during a reload that passes clears the refusals of an agent that reload made it serve, not one recorded since', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  await client.call('providers.addLocal', { name: 'Second', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const providers = harness.core.providers;
+  const accounts = await client.call('accounts.list', {});
+  const first = accounts.find((entry) => entry.providerId === 'first')!;
+  const second = accounts.find((entry) => entry.providerId === 'second')!;
+  harness.core.journal.setSetting(`account-auth-rejected:${first.id}`, true);
+  harness.core.journal.setSetting(`account-auth-rejected:${second.id}`, true);
+  const load = providers.load.bind(providers);
+  const settle = providers.settle.bind(providers);
+  let armed = false;
+  let open: (() => void) | undefined;
+  spyOn(providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((resolve) => { open = resolve; });
+  });
+  // The reload reads both agents as ones the gateway serves, and passes.
+  spyOn(providers, 'load').mockImplementation(() => {
+    armed = true;
+    const result = load();
+    const entries = (providers as unknown as { entries: Map<string, { descriptor: Record<string, unknown> }> }).entries;
+    for (const id of ['first', 'second']) {
+      const entry = entries.get(id)!;
+      entries.set(id, { ...entry, descriptor: { ...entry.descriptor, protocol: 'claude-sdk' } });
+    }
+    return result;
+  });
+  const reloaded = client.call('providers.reload', {});
+  await waitFor(() => open !== undefined);
+  harness.core.settings.set({ subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/' } });
+  // Refused again by its own login after the change.
+  harness.core.accounts.authenticationFailed(second.id);
+  open!();
+  await reloaded;
+  await waitFor(() => harness.core.journal.getSetting(`account-auth-rejected:${first.id}`) === undefined);
+  expect(harness.core.journal.getSetting(`account-auth-rejected:${second.id}`)).toBe(true);
 });
 
 test('a default account whose files cannot be prepared is still stored, so the reload passes', async () => {

@@ -64,7 +64,7 @@ function refusal(message: string, field: string, expected: string, extra: Record
  * `exclusive`, the queue every reload shares, so the descriptor written or removed here, the reload that loads it and
  * the undo of a failed one are one turn of that queue: no other reload reads the file before its own does.
  */
-export function registerLocalCommands(core: Core, reload: () => Promise<ProviderList>, exclusive: <T>(work: () => Promise<T>) => Promise<T>): void {
+export function registerLocalCommands(core: Core, reload: (commit?: () => void) => Promise<ProviderList>, exclusive: <T>(work: () => Promise<T>) => Promise<T>): void {
   const dir = join(core.dataDir, 'providers');
 
   core.router.register('providers.addLocal', async (params) => {
@@ -138,14 +138,22 @@ export function registerLocalCommands(core: Core, reload: () => Promise<Provider
     for (const thread of threads) core.threads.releaseAgent(thread.id);
     const file = core.providers.userFile(id);
     // Moved aside, not deleted: the loader reads only `*.json`, and a rename back needs no room on the disk.
-    const aside = file !== undefined && existsSync(file) ? { file, moved: `${file}${REMOVING}` } : null;
-    if (aside !== null) {
-      clearRemoval(aside.moved);
-      renameSync(aside.file, aside.moved);
+    let aside: { file: string; moved: string } | null = null;
+    if (file !== undefined) {
+      const moved = `${file}${REMOVING}`;
+      if (existsSync(file)) {
+        clearRemoval(moved);
+        renameSync(file, moved);
+        aside = { file, moved };
+      } else if (existsSync(moved)) {
+        // An earlier removal failed and could not put the file back: that copy is the provider's only one.
+        aside = { file, moved };
+      }
     }
     let list: ProviderList;
     try {
-      list = await reload();
+      // Settled before the clients hear the provider left: a removal they were told of is one the next start keeps.
+      list = await reload(aside === null ? undefined : () => commitRemoval(aside.moved, (level, message) => core.log(level, message)));
     } catch (error) {
       // The failed reload put the provider back: its file comes back with it, or the next reload would remove it unasked.
       if (aside !== null) {
@@ -154,8 +162,6 @@ export function registerLocalCommands(core: Core, reload: () => Promise<Provider
       }
       throw error;
     }
-    // Removed and announced: a file the disk will not delete yet is marked, so the next start deletes it too.
-    if (aside !== null) commitRemoval(aside.moved, (level, message) => core.log(level, message));
     return list;
   }));
 }

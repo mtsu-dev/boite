@@ -19,7 +19,10 @@ export function clearRemoval(moved: string): void {
   rmSync(moved.slice(0, -REMOVING.length) + REMOVED, { force: true });
 }
 
-/** The reload left the provider out and told the clients: the file set aside goes, or is marked to go. */
+/**
+ * The reload left the provider out and is about to tell the clients: the file set aside goes, or is marked to go.
+ * Throws when neither can be done, so that reload fails and the provider stays, as the next start would put it back.
+ */
 export function commitRemoval(moved: string, log: Log): void {
   try {
     rmSync(moved, { force: true });
@@ -28,10 +31,10 @@ export function commitRemoval(moved: string, log: Log): void {
     const mark = moved.slice(0, -REMOVING.length) + REMOVED;
     try {
       writeFileSync(mark, '');
-      log('warn', `${moved} stays until the next start: ${messageOf(error)}`);
     } catch (marking) {
-      log('error', `${moved} could not be deleted or marked removed, and comes back at the next start: ${messageOf(marking)}`);
+      throw new Error(`${moved} could not be deleted (${messageOf(error)}) or marked removed (${messageOf(marking)})`);
     }
+    log('warn', `${moved} stays until the next start: ${messageOf(error)}`);
   }
 }
 
