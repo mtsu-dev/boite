@@ -36,6 +36,7 @@ import {
 import type { Core } from './core.ts';
 import type { Connection } from './router.ts';
 import { refused } from './errors.ts';
+import { googleConsoleHost, holdsGoogleClient, redactGoogleClient } from './agents/mail/endpoints.ts';
 import { machineName } from './paths.ts';
 import { findChromium } from './browser/chromium.ts';
 import { PageProbes, PROBE_TIMEOUT_MS, type PageProbe, type ViewCheckOptions } from './browser/probe.ts';
@@ -98,6 +99,19 @@ const RECORDING_ACT_MS = 110_000;
 /** Commands that only report state: they answer at once, never behind the conversation's queue. */
 const READS: ReadonlySet<BrowserAction['kind']> = new Set(['status', 'profiles', 'downloads', 'recipes', 'recipe-get']);
 const DISCARDED_RECORDING_ERROR = "the recording was discarded because the agent's turn ended while it was running: stop it with recording-stop in the turn that started it";
+const CONSOLE_PICTURE = 'screenshots and recordings of Google Cloud console pages are off, as they can show an OAuth client secret; read the page with browser snapshot';
+
+/** A reply with every Google OAuth client ID and secret in its texts replaced: a picture is refused on the console instead. */
+function withoutGoogleClient<T>(value: T): T {
+  if (typeof value === 'string') return (holdsGoogleClient(value) ? redactGoogleClient(value) : value) as T;
+  if (Array.isArray(value)) return value.map(withoutGoogleClient) as T;
+  if (value === null || typeof value !== 'object') return value;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) out[key] = withoutGoogleClient(entry);
+  return out as T;
+}
 
 /** The late work of a command given up past a bound stops at its next step. */
 function abandoned(running: Running): Error {
@@ -457,6 +471,19 @@ export class AgentBrowser {
    * finishes, since it may be changing the page.
    */
   command(params: RpcParams<'browser.command'>, signal?: AbortSignal): Promise<BrowserReply> {
+    // What Google's console shows of an OAuth client never reaches an agent (agents/mail/endpoints.ts).
+    return this.#queued(params, signal).then(withoutGoogleClient, (error: unknown) => {
+      if (error instanceof Error && holdsGoogleClient(error.message)) error.message = redactGoogleClient(error.message);
+      throw error;
+    });
+  }
+
+  /** A finished download of the conversation, read by the core itself and deleted (agents/mail/mailboxes.ts). */
+  takeDownload(threadId: ThreadId, downloadId: string, maxBytes: number): Uint8Array {
+    return this.#downloads.take(threadId, downloadId, maxBytes);
+  }
+
+  #queued(params: RpcParams<'browser.command'>, signal?: AbortSignal): Promise<BrowserReply> {
     const { threadId, action } = params;
     this.#require(threadId);
     const problem = browserActionError(action);
@@ -731,6 +758,7 @@ export class AgentBrowser {
         await setAppearance(tab, action.colorScheme);
         this.#remote.stale(tab); return done();
       case 'screenshot': {
+        if (googleConsoleHost(tab.url)) throw refused(CONSOLE_PICTURE);
         // The core's own browser draws at `RENDER_SCALE`: its picture is given at the page's size (`shrink.ts`).
         // A page that cannot shrink it gets Chromium's own scaled capture; the desktop app's webview is left as its display draws it.
         const shrunk = tab.engine.hosted ? null : await this.#screen(tab, () => shrunkScreenshot((method, params) => this.#send(tab, method, params))).catch(() => null);
@@ -761,6 +789,7 @@ export class AgentBrowser {
         if (tab.network) { tab.network = null; await this.#send(tab, 'Network.enable', NO_NETWORK_BUFFERS); }
         return done({ capturing: false });
       case 'recording-start': {
+        if (googleConsoleHost(tab.url)) throw refused(CONSOLE_PICTURE);
         if (tab.recorder?.running) throw refused('a browser recording is already running in this tab');
         if (tab.recorder?.result) throw refused('download or discard the previous recording first');
         tab.discarded = false;

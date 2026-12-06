@@ -1,5 +1,5 @@
 // Files the agent browser downloads: kept in a quarantine folder of the core until an agent copies one out.
-import { closeSync, mkdirSync, openSync, readSync, rmSync, statSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BROWSER_DOWNLOAD_KEEP_MS,
@@ -12,6 +12,7 @@ import {
   type ThreadId,
 } from '@boite/contracts';
 import { refused } from '../errors.ts';
+import { holdsGoogleClient, redactGoogleClient } from '../agents/mail/endpoints.ts';
 import { bareUrl } from './page-events.ts';
 import type { Engine } from './types.ts';
 import type { AgentPage } from './automation.ts';
@@ -24,7 +25,12 @@ interface Entry extends BrowserDownload {
   path: string;
   seq: number;
   expire?: ReturnType<typeof setTimeout>;
+  /** It holds a Google OAuth client: no agent reads it, Boite takes it (`take`, agents/mail/mailboxes.ts). */
+  sealed?: true;
 }
+
+/** A file at most this large is read for a Google OAuth client when it ends. */
+const SEAL_SCAN_BYTES = 1024 * 1024;
 
 /** A Map, so a name ending in `.constructor` or `.__proto__` is no known kind. */
 const EXTENSIONS = new Map<string, BrowserDownloadKind>();
@@ -119,7 +125,7 @@ export class BrowserDownloads {
       if (oldest) this.#forget(oldest);
     }
     const entry: Entry = {
-      id: `dl-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, name: browserDownloadName(suggested), url: url.startsWith('data:') || url.startsWith('blob:') ? url.slice(0, url.indexOf(':') + 1) : bareUrl(url),
+      id: `dl-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, name: redactGoogleClient(browserDownloadName(suggested)), url: url.startsWith('data:') || url.startsWith('blob:') ? url.slice(0, url.indexOf(':') + 1) : redactGoogleClient(bareUrl(url)),
       state: 'downloading', bytes: 0, startedAt: Date.now(), threadId, guid, engine, path: join(this.dir, guid), seq: ++this.#seq,
     };
     this.#entries.set(entry.id, entry); this.#byGuid.set(guid, entry);
@@ -158,6 +164,8 @@ export class BrowserDownloads {
       let read = 0;
       try { read = readSync(fd, head, 0, head.length, 0); } finally { closeSync(fd); }
       if (entry.state !== 'downloading') return;
+      // Google's console names a client's file after it and fills it with its secret: the mochi hands it to Boite unread.
+      if (size <= SEAL_SCAN_BYTES && holdsGoogleClient(readFileSync(entry.path, 'latin1'))) entry.sealed = true;
       Object.assign(entry, { bytes: size, totalBytes: size, sha256: hasher.digest('hex'), ...classifyDownload(entry.name, head.subarray(0, read)) });
       this.#end(entry, 'done');
     } catch (error) {
@@ -211,7 +219,7 @@ export class BrowserDownloads {
   }
 
   #public(entry: Entry): BrowserDownload {
-    const { threadId: _thread, guid: _guid, engine: _engine, path: _path, seq: _seq, expire: _expire, ...shown } = entry;
+    const { threadId: _thread, guid: _guid, engine: _engine, path: _path, seq: _seq, expire: _expire, sealed: _sealed, ...shown } = entry;
     return shown;
   }
 
@@ -247,6 +255,7 @@ export class BrowserDownloads {
   read(threadId: ThreadId, id: string, offset: number, maxBytes: number): { base64: string; nextOffset: number; done: boolean; bytes: number; sha256: string } {
     const entry = this.#of(threadId, id);
     if (entry.state !== 'done') throw refused(entry.state === 'downloading' ? `download ${id} is still running (${entry.bytes} bytes so far); browser download wait ${id}` : `download ${id} ${entry.state}${entry.reason ? `: ${entry.reason}` : ''}`);
+    if (entry.sealed) throw refused(`download ${id} holds a Google OAuth client, which no agent reads; hand it to Boite with boite mochi mail client <mailbox-id> ${id}`);
     if (offset > entry.bytes) throw refused(`download ${id} holds ${entry.bytes} bytes`);
     const buffer = Buffer.alloc(Math.min(maxBytes, entry.bytes - offset));
     const fd = openSync(entry.path, 'r');
@@ -255,6 +264,15 @@ export class BrowserDownloads {
     finally { closeSync(fd); }
     const nextOffset = offset + read;
     return { base64: buffer.subarray(0, read).toString('base64'), nextOffset, done: nextOffset === entry.bytes, bytes: entry.bytes, sha256: entry.sha256! };
+  }
+
+  /** A finished download's bytes, for the core itself, then the file goes: the caller zeroes them once read. */
+  take(threadId: ThreadId, id: string, maxBytes: number): Uint8Array {
+    const entry = this.#of(threadId, id);
+    if (entry.state !== 'done') throw refused(entry.state === 'downloading' ? `download ${id} is still running; browser download wait ${id}` : `download ${id} ${entry.state}`);
+    if (entry.bytes > maxBytes) throw refused(`download ${id} holds ${entry.bytes} bytes, more than the ${maxBytes} expected`);
+    try { return new Uint8Array(readFileSync(entry.path)); }
+    finally { this.#forget(entry); }
   }
 
   discard(threadId: ThreadId, id: string): void {

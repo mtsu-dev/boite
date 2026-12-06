@@ -384,18 +384,19 @@ async function tokenRequest(endpoint: string, client: OAuthClient, params: Recor
   };
 }
 
-export function exchangeCode(endpoint: string, client: OAuthClient, request: { code: string; redirectUri: string; verifier: string; resource: string }, signal: AbortSignal): Promise<OAuthTokens> {
+/** `resource` (RFC 8707) is left out for a provider that names its APIs by scope alone, as Google does (agents/mail/google.ts). */
+export function exchangeCode(endpoint: string, client: OAuthClient, request: { code: string; redirectUri: string; verifier: string; resource?: string }, signal: AbortSignal): Promise<OAuthTokens> {
   return tokenRequest(endpoint, client, {
     grant_type: 'authorization_code',
     code: request.code,
     redirect_uri: request.redirectUri,
     code_verifier: request.verifier,
-    resource: request.resource,
+    ...(request.resource === undefined ? {} : { resource: request.resource }),
   }, signal);
 }
 
-export function refresh(endpoint: string, client: OAuthClient, refreshToken: string, resource: string, signal: AbortSignal): Promise<OAuthTokens> {
-  return tokenRequest(endpoint, client, { grant_type: 'refresh_token', refresh_token: refreshToken, resource }, signal);
+export function refresh(endpoint: string, client: OAuthClient, refreshToken: string, resource: string | undefined, signal: AbortSignal): Promise<OAuthTokens> {
+  return tokenRequest(endpoint, client, { grant_type: 'refresh_token', refresh_token: refreshToken, ...(resource === undefined ? {} : { resource }) }, signal);
 }
 
 /** RFC 7009, best effort: a server that refuses or does not answer leaves the token to expire. */

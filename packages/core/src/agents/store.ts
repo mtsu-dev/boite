@@ -16,6 +16,7 @@ import { AgentEntrustments } from './entrust.ts';
 import { ResidentAgents } from './resident.ts';
 import { AgentRoutines } from './routines.ts';
 import { AgentTriggers } from './triggers.ts';
+import { AgentMailboxes } from './mail/mailboxes.ts';
 import { AgentProjects } from './projects.ts';
 import { AgentNewSessions } from './new-session.ts';
 import { GroupBots, remoteGrant } from './group-bots.ts';
@@ -88,6 +89,8 @@ export class AgentStore {
   readonly resident: ResidentAgents;
   readonly routines: AgentRoutines;
   readonly triggers: AgentTriggers;
+  /** Its mailboxes, which Mail triggers read (mail/mailboxes.ts). */
+  readonly mail: AgentMailboxes;
   readonly records: AgentsRepository;
   readonly entrusted: AgentEntrustments;
   readonly projects: AgentProjects;
@@ -121,6 +124,7 @@ export class AgentStore {
   constructor(readonly core: Core) {
     this.records = new AgentsRepository(core.journal); this.resident = new ResidentAgents(core, this.records); this.routines = new AgentRoutines(core);
     this.triggers = new AgentTriggers(core);
+    this.mail = new AgentMailboxes(core, this, core.mailOptions);
     this.pictures = new AgentPictures(core.dataDir, () => this.records.list('profile').map(agent => agent.avatar));
     // Stewards became agents with projects; their grants have nothing left to grant.
     core.journal.db.query("DELETE FROM settings WHERE key LIKE 'steward:%'").run();
@@ -163,6 +167,7 @@ export class AgentStore {
   }
   close(): void {
     this.triggers.close();
+    this.mail.close();
     this.#off(); this.projects.close(); this.group.close(); this.groupHost.close(); this.memory.close(); this.apart.close(); this.settingCards.close();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -764,6 +769,7 @@ export class AgentStore {
       sessions: sessions.filter(s => mine(s.agentId)),
       routines: routines.filter(r => mine(r.agentId)),
       triggers: this.records.list('trigger').filter(t => mine(t.agentId)),
+      mailboxes: this.mail.list().filter(m => mine(m.agentId)),
       status: profiles.map(agent => this.status(agent, sessions, routines)),
       watches: profiles.filter(agent => own !== null || desk === undefined || agent.id === desk).flatMap(agent => this.#watchesOf(agent.id)),
       accountGrants: own ? [] : this.resident.grants(),
@@ -805,6 +811,12 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.trigger.save', (p, ctx) => store.triggers.save(p, ctx.connection.encrypted === true));
   core.router.register('agents.trigger.remove', p => store.triggers.remove(p));
   core.router.register('agents.trigger.test', p => store.triggers.test(p));
+  // A mochi's own Mail trigger, on its cards; the sign-in itself is the owner's (access.ts).
+  core.router.register('agents.mail.plan', p => store.mail.plan(p));
+  core.router.register('agents.mail.client', p => store.mail.client(p));
+  core.router.register('agents.mail.access', p => store.mail.access(p));
+  core.router.register('agents.mail.connect', p => store.mail.connect(p));
+  core.router.register('agents.mail.disconnect', p => store.mail.disconnect(p));
   core.router.register('agents.trigger.rotateSecret', (p, ctx) => store.triggers.rotateSecret(p, ctx.connection.encrypted === true));
   core.router.register('agents.watch', p => store.watch(p));
   core.router.register('agents.event', (p, ctx) => store.outsideEvent(p, ctx.connection));
