@@ -194,6 +194,11 @@ the event that should wake it and say what to do when it wakes.
 - **Pull requests** listens to pull requests that Boite already watches in a
   granted project. Choose failed CI, review requests, requests for changes,
   merge conflicts or merges.
+- **Mail** wakes the mochi on each new mail of a connected Gmail or Google
+  Workspace mailbox, read-only. Choose **All** or **All but promotions and
+  newsletters**. Ask the mochi to set it up: its built-in Mail trigger guide
+  does the work and you answer two cards. See [Mail triggers](mail-trigger.md),
+  including how to create your own Google client.
 
 Use **Test** to send a sample event without affecting real events or cooldowns.
 The trigger shows when it received an event and whether the mochi woke, waited
@@ -205,8 +210,11 @@ event for each trigger after its turn (for webhooks, the first request waits
 and additional ones receive a cooldown or busy retry response until it finishes).
 External services such as GitHub do not automatically retry rejected webhook
 deliveries, so use a short cooldown when back-to-back events matter. Paused or archived mochis and
-mochis over their daily budget do not wake. Triggers stay owner-only, belong
-to their machine and are removed when a mochi moves to another one.
+mochis over their daily budget do not wake. A mochi may also add and change
+its own triggers from its conversation, following [What it may do](#what-it-may-do):
+a webhook's secret reaches only you, and a Mail trigger or a mailbox always
+takes your card. Triggers belong to their machine and are removed when a mochi
+moves to another one.
 
 ## The info panel
 
@@ -410,7 +418,9 @@ in there.
 Its memory, notes, routines and the end of its conversation go along; the old
 conversation stays archived where it was. A mochi at work moves once its turn
 and the threads it started are done. Its `skills/` and `notebooks/` folders
-and its choice of connectors stay behind.
+and its choice of connectors stay behind. Its triggers and mailboxes do not
+move: Boite removes them and gives up the mailboxes' access, and the mochi sets
+up again there those it still needs, a mailbox on your card.
 
 ## Teams
 

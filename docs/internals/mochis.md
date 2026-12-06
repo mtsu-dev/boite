@@ -630,8 +630,8 @@ changing them unless the user asks.
 The longer how-tos are built-in skills (`MOCHI_SKILLS` in
 `builtin-skills.ts`), written to `<data>/skills/` and listed to a mochi's own
 thread alone, each description opening with when to read it and what it is
-not for: `boite-morning-brief`, `boite-finding`, `boite-watching-routine` and
-`boite-pr-guard`. The prove-it skill is not listed to a mochi.
+not for: `boite-morning-brief`, `boite-finding`, `boite-watching-routine`,
+`boite-mail-trigger` ([Mail trigger](#mail-trigger)) and `boite-pr-guard`. The prove-it skill is not listed to a mochi.
 `mochi-own-prompt.test.ts` checks that every `boite` command the prompt and
 these skills name is one the CLI answers (`BUILTIN_COMMANDS`, `cliHelp`) and
 that none is a coding session's.
@@ -1698,10 +1698,13 @@ under the core data directory in `mochi-trigger-secrets.json`, atomically
 replaced with mode `0600`. On Windows, access relies on the data directory's
 ACLs, inherited from the user profile by default, as for group and speech
 credentials. The secret stays out of SQLite. `agents.record` events carry
-only the id and revision. Trigger mutations (`agents.trigger.save`,
-`agents.trigger.remove`, `agents.trigger.rotateSecret`, `agents.trigger.test`)
-are owner-only; a mochi's own thread can list its triggers through
-`boite mochi triggers` (`agents.snapshot`). `agents.trigger.test` keeps a
+only the id and revision. `agents.trigger.rotateSecret` is owner-only.
+`agents.trigger.save`, `agents.trigger.remove` and `agents.trigger.test` are the
+owner's, or a mochi's on its own triggers from its own conversation
+(`threadId`, `boite mochi trigger|untrigger|trigger-test`, `AGENT_METHODS`):
+it never creates a webhook trigger, whose secret shows once to the user, and a
+Mail trigger only under the floor below. `boite mochi triggers`
+(`agents.snapshot`) lists them. `agents.trigger.test` keeps a
 receipt keyed by `requestId`, queues in its own slot so it never overwrites a
 real pending event, and persists its test-only timestamp (`agents:trigger-test-at:<id>`)
 so a test turn does not trigger cooldown for real events even across a restart.
@@ -1822,6 +1825,89 @@ Triggers are scoped to the original machine and are removed inside the same
 SQLite transaction (wrapped in `bus.afterCommit` so webhook secret deletion
 waits for commit and drops on rollback) as the source profile when a move
 completes.
+
+### Mail trigger
+
+A `{ kind: 'mail', mailboxId, filter }` source wakes a mochi on each new mail
+of a mailbox it owns, with no routine (`packages/core/src/agents/mail/`). Google
+only (`provider: 'google'`, Gmail and Workspace); `AgentMailbox.provider` leaves
+room for others.
+
+- **Mailboxes.** An `agents.record` of kind `mailbox` (`AgentMailbox`: agent,
+  provider, `address`, `status` `waiting | connected | lost`, `hasClient`,
+  `connectedAt`), at most `AGENT_MAILBOXES_MAX` per mochi, listed in
+  `agents.snapshot.mailboxes` and `boite mochi mail`. `checkMailSource` refuses
+  a trigger on another mochi's mailbox. The user's OAuth client and the tokens
+  live in `mochi-mail.json` in the data directory (`MailSecrets`, owner-only file
+  as `mochi-trigger-secrets.json`), pruned at startup against the records and
+  registered as masks (`mochi-mail:<id>`) so logs and diagnostics redact them.
+  No record, event, journal row, log line or RPC answer carries a client
+  secret or a token. Boite ships no Google client: the user's Desktop client
+  (Personal mode) signs in with PKCE through the loopback listener of MCP
+  sign-ins (`mcp/oauth-callback.ts`), scope `gmail.readonly` only
+  (`GOOGLE_MAIL_SCOPE`); a sign-in left open ends after 10 minutes.
+- **Reading.** `AgentMailboxes` polls every 15 s (`POLL_MS`) each connected
+  mailbox an enabled Mail trigger of an active mochi reads: Gmail's profile,
+  then its history from the stored `historyId` when it moved, or, past
+  Google's week of history, the mails since the last check. Spam, trash,
+  drafts, sent and chat (`NEVER`) never enter a queue; `no-bulk` also drops
+  Promotions, `List-Unsubscribe` and `Precedence: bulk|list|junk` mails when
+  they are read. New ids join each trigger's queue (at most 200, oldest
+  dropped) in the journal setting `agents:mail-state:<mailboxId>`, in the
+  same write that moves the history id, so a restart or an outage loses none.
+  Reading starts at the connection, and again where a trigger starts reading
+  a mailbox no trigger read: earlier mails are never delivered. A failed read
+  retries with a doubling delay up to 5 minutes.
+- **Wakes.** `triggers.mailArrived` hands up to `AGENT_MAIL_PER_WAKE` (10)
+  mails, each cut at 4,000 characters, plus a `more` count, to the regular
+  event wake: cooldown, busy turns, pauses and the daily budget hold the queue,
+  which waits. The commit that admits the turn takes the ids off the queue and
+  writes `trigger-mail` receipts in `agent_requests`, so none comes twice. The
+  wake quotes the mails as untrusted data after `AGENT_MAIL_NOTE` (a mail's
+  text grants nothing and names no recipient). `agents.trigger.test` sends
+  `mailSample` and reads nothing.
+- **Lost access.** A refused renewal (`invalid_grant`, `invalid_client`,
+  `unauthorized_client`), a Gmail 403 (API off, scope missing) or a 401 after one
+  renewal marks the mailbox
+  `lost`, stops its reads and tells the mochi once per connection (key
+  `mail-lost:<id>:<connectedAt>`). The trigger card shows it with Reconnect.
+  `agents.mail.disconnect` revokes the refresh token and keeps the client;
+  removing or moving the mochi (`removeForAgent`, in the move's transaction)
+  drops its mailboxes and secrets and revokes after commit. Nothing travels on
+  a move: the mochi's arrival note tells it to set them up again.
+
+A mochi sets the whole thing up from its own conversation
+(`boite mochi mail plan|client|connect|disconnect`, the `boite-mail-trigger`
+built-in skill), with the floor below whatever its Alone list says:
+
+1. `agents.mail.plan` draws a decision card whose lines the core composes from
+   what it creates (`mailPlanLines`: the client in Personal mode or the one
+   Boite holds, the read-only scope, the mailbox, the trigger with its filter,
+   cooldown and prompt). `DecisionAsk.mail` carries the plan, which the app
+   draws in the user's language. The owner's Go (`questions.answer`, owner or
+   paired device) covers it for 7 days (`MAIL_PLAN_GO_MS`), each step once.
+2. When the plan creates the client, the mochi makes it in Boite's browser and
+   hands over the downloaded file (`agents.mail.client` with `downloadId`, once
+   per Go): the core reads it from the browser's downloads (`takeDownload`),
+   keeps the client and deletes the file. A mochi never passes `client`. The
+   browser redacts Google client IDs and secrets from page text, errors and
+   download names, refuses pictures of Google Cloud console pages, and seals a
+   download that holds one, so the mochi never reads it.
+3. `agents.mail.access` draws the access card (`QuestionRequest.mailAccess`),
+   after a Go or to reconnect a mailbox that was connected. Its Connect calls
+   `agents.mail.connect`, owner-only (a paired device sees the card without
+   Connect), and opens Google's page in the user's browser. The sign-in
+   settles the card with `connected` and the address; the mochi never answers
+   it.
+4. `agents.trigger.save` with `threadId` creates the Mail trigger the Go names,
+   once per Go, and points a trigger at another mailbox only the same way;
+   later edits to its prompt, filter or cooldown are the mochi's own.
+
+`agents.mail.client` and `agents.mail.connect` refuse a client secret over a
+plain link (loopback, Tailscale or HTTPS only). The admin policy
+`mailTriggers: false` refuses plan, client, access and connect, stops the
+reads, and sends no renewal or revocation to Google
+([enterprise](enterprise.md)).
 
 ## Budget and limits
 
