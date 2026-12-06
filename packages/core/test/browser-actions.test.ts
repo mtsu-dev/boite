@@ -89,6 +89,9 @@ real('select picks in a list a page builds, a click out of reach says why, and a
   expect(await thrown(command({ kind: 'select', selector: '#fruit', values: ['Apple', 'Cherry pie'] }))).toThrow('this combobox takes one value; nothing was selected');
   // A combobox the page ties to no list is never matched with a list on screen, which may be another control's.
   expect(await thrown(command({ kind: 'select', selector: '#loose', values: ['Pear'] }))).toThrow('#loose ties no list to itself (no aria-controls or aria-owns)');
+  // A search combobox already open with no options is reported as it stands: a click would close it.
+  expect(await thrown(command({ kind: 'select', selector: '#search', values: ['Pear'] }))).toThrow('#search is open with no options');
+  expect(await evaluate("document.getElementById('search').getAttribute('aria-expanded')")).toBe('true');
   expect(await evaluate('document.title')).toBe('Lists');
   // Every value is checked before the first click: an unknown one leaves the list as it was.
   expect(await thrown(command({ kind: 'select', selector: '[aria-label=Sizes]', values: ['Small', 'Huge'] }))).toThrow('no option "Huge"; options are ["Small","Large"]; nothing was selected');

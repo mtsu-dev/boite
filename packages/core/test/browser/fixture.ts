@@ -182,6 +182,7 @@ const LISTS = `<!doctype html><title>Lists</title>
 <div id=clip style="height:30px;overflow:clip;margin-bottom:80px"><div style="height:60px"></div><button>Clipped</button></div>
 <div id=again><button onclick="document.title='saved'">Save</button></div>
 <button id=redraw onclick="window.first ??= again.firstElementChild; again.innerHTML=again.innerHTML">Redraw</button>
+<input id=search role=combobox aria-expanded=true aria-controls=found onclick="this.setAttribute('aria-expanded', String(this.getAttribute('aria-expanded') !== 'true'))"><ul id=found role=listbox></ul>
 <button id=loose role=combobox onclick="this.after(Object.assign(document.createElement('ul'), { role: 'listbox', innerHTML: '<li role=option>Pear</li>' }))">Loose</button>
 
 <div id=twice><button>Edit</button></div>

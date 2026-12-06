@@ -554,17 +554,21 @@ async function select(page: AgentPage, scope: Scope, selector: string, values: s
   const open = async () => {
     if (list.open && list.count) return;
     if (list.kind === 'listbox') throw new Error(`${selector} lists no option to select; take a snapshot`);
-    const clicked = await click(page, scope, selector, { count: 1 });
-    if (clicked.closed) throw clicked.closed;
-    note ??= clicked.note;
-    // Open once the page says so; a page that never does is read as it stands when the wait ends.
-    for (const end = Date.now() + LIST_OPEN_MS; ; await sleep(50)) {
-      list = await read();
-      if ((list.open && list.count) || Date.now() >= end) break;
+    // An open combobox is never clicked: the click would close it, and it is read as it stands.
+    const wasOpen = list.open;
+    if (!wasOpen) {
+      const clicked = await click(page, scope, selector, { count: 1 });
+      if (clicked.closed) throw clicked.closed;
+      note ??= clicked.note;
+      // Open once the page says so; a page that never does is read as it stands when the wait ends.
+      for (const end = Date.now() + LIST_OPEN_MS; ; await sleep(50)) {
+        list = await read();
+        if ((list.open && list.count) || Date.now() >= end) break;
+      }
     }
     // A list on screen the page does not tie to it may belong to any other control.
     if (!list.linked) throw new Error(`${selector} ties no list to itself (no aria-controls or aria-owns), so its options cannot be told from another list's; click it, then click the option`);
-    if (!list.count) throw new Error(`${selector} showed no options once clicked; a combobox that searches may need text first: fill it, then select`);
+    if (!list.count) throw new Error(`${selector} ${wasOpen ? 'is open with no options' : 'showed no options once clicked'}; a combobox that searches may need text first: fill it, then select`);
   };
   await open();
   if (values.length > 1 && !list.multiple) throw new Error(`this ${list.kind} takes one value; nothing was selected`);
