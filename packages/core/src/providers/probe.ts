@@ -312,17 +312,22 @@ export function registerProbeMethods(core: Core): ProviderProbe {
    * provider turned off starts neither.
    */
   const identityBeforeRead = async (providerId: ProviderId, accountId: AccountId): Promise<string | null> => {
-    // A reload that came while this read waited in its lane must announce first: the read starts under the setup the
-    // clients are told of, and a reload after this point outdates it (`isCurrent`).
-    await core.providers.published();
+    // A reload that came while this read waited in its lane or on a version must announce first: the read starts under
+    // the setup the clients are told of, and a reload after this point outdates it (`isCurrent`).
+    do {
+      await core.providers.published();
+      const profile = profileFor(core.providers.require(providerId));
+      if (profile !== undefined && core.providers.enabled(providerId)) {
+        // A read can pass the profile on to a candidate not read yet, or find its program replaced while it ran:
+        // that read is waited for too, twice per program at most: one rewritten on every read never holds the probe for ever.
+        for (let left = 2 * candidatePrograms(profile), read = pendingCommandVersion(profile); read !== undefined && left > 0; left--, read = pendingCommandVersion(profile)) {
+          await read.catch(() => undefined);
+        }
+      }
+    } while (!core.providers.isPublished());
     const provider = core.providers.require(providerId);
     const profile = profileFor(provider);
     if (profile !== undefined && core.providers.enabled(providerId)) {
-      // A read can pass the profile on to a candidate not read yet, or find its program replaced while it ran:
-      // that read is waited for too, twice per program at most: one rewritten on every read never holds the probe for ever.
-      for (let left = 2 * candidatePrograms(profile), read = pendingCommandVersion(profile); read !== undefined && left > 0; left--, read = pendingCommandVersion(profile)) {
-        await read.catch(() => undefined);
-      }
       const account = core.journal.getAccount(accountId);
       // The probe's own spawn reports what could not be prepared.
       if (account !== null && account.providerId === providerId) try { core.accounts.prepare(account, provider); } catch { /* reported by the spawn */ }

@@ -6,6 +6,7 @@ import { RpcErrorCode, type RpcEvents } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { countProcesses, readScriptedLog } from './scripted-provider.ts';
+import { InstallManager, type InstallSink } from '../src/providers/install.ts';
 
 /** The fake ACP agent, started the way an owner would type it: `bun <fixture>`. */
 const FAKE_AGENT = fileURLToPath(new URL('./fixtures/acp-agent.ts', import.meta.url));
@@ -184,4 +185,39 @@ test('removing a local ACP command that waits behind a reload is refused when a 
   expect(existsSync(join(harness.dataDir, 'providers', 'slow.json'))).toBe(true);
   await client.call('turns.stop', { threadId: thread.id });
   await waitFor(() => !['queued', 'running', 'waiting'].includes(harness.core.threads.get(thread.id).status));
+});
+
+test('an install that ends while a local ACP command is added leaves that add to store its default account itself', async () => {
+  // A core whose install sink the test holds: an install's end is played into it.
+  await harness.stop();
+  const attach = spyOn(InstallManager.prototype, 'attach');
+  harness = await startTestCore();
+  client = await harness.connect();
+  const sink = attach.mock.calls[0]![0] as InstallSink;
+  attach.mockRestore();
+  const gates: (() => void)[] = [];
+  const settle = spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+  const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+  let refused = false;
+  harness.core.accounts.ensureDefaults = () => {
+    if (!refused && harness.core.providers.get('queued') !== undefined) {
+      refused = true;
+      throw new Error('the journal refused the write');
+    }
+    return ensureDefaults();
+  };
+  const added = refusal(client.call('providers.addLocal', { name: 'Queued', command: 'bun', args: [FAKE_AGENT], env: {} }));
+  await waitFor(() => gates.length === 1);
+  // The add loaded its descriptor and waits on its reads: an install of another agent ends now.
+  sink.updated('echo');
+  let settled = false;
+  const outcome = added.finally(() => { settled = true; });
+  for (let opened = 0; !settled;) {
+    if (gates.length > opened) gates[opened++]!();
+    await Bun.sleep(20);
+  }
+  expect(await outcome).toMatchObject({ code: RpcErrorCode.Internal });
+  expect(existsSync(join(harness.dataDir, 'providers', 'queued.json'))).toBe(false);
+  settle.mockRestore();
+  expect((await client.call('providers.list', {})).loaded.some((entry) => entry.id === 'queued')).toBe(false);
 });

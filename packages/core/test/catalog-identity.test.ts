@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import type { ModelInfo, ProviderDescriptor } from '@boite/contracts';
 import { getDriver, probedModelsOf, setDriver } from '../src/drivers/index.ts';
 import { removeDir } from '../src/fs-retry.ts';
@@ -289,6 +289,27 @@ test.skipIf(windows)('a list a sign-in leaves while the first look waits on a ve
   expect(await ask(account.id)).toEqual(first);
   await settle();
   expect(reads.get(account.id)).toBe(1);
+}));
+
+test.skipIf(windows)('a read whose version wait a reload overlaps answers only once that reload announced', () => withAgent(async ({ harness, client, dir, program, ask }) => {
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }];
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Read across a reload' });
+  writeFileSync(program, `#!/bin/sh\ntouch '${join(dir, 'gated.asked')}'\nwhile [ ! -f '${join(dir, 'gated.open')}' ]; do sleep 0.02; done\necho 2.0.0\n`);
+  touchLater(program);
+  const order: string[] = [];
+  const answer = ask(account.id).then(() => { order.push('probed'); });
+  await waitFor(() => existsSync(join(dir, 'gated.asked')));
+  // A reload replaces the registry while the read waits on the version, and holds its announce on its own reads.
+  let open!: () => void;
+  spyOn(harness.core.providers, 'settle').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+  const reloaded = client.call('providers.reload', {}).then(() => { order.push('reloaded'); });
+  await waitFor(() => open !== undefined);
+  writeFileSync(join(dir, 'gated.open'), '');
+  // The read must not start under a setup no client was told of.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  open();
+  await Promise.all([answer, reloaded]);
+  expect(order).toEqual(['reloaded', 'probed']);
 }));
 
 test.skipIf(windows)('a refresh that waits on a version reads the agent, not a list a sign-in left meanwhile', () => withAgent(async ({ harness, client, dir, program, reads, ask, seed }) => {

@@ -615,7 +615,10 @@ reads no commands from Muse's session protocol.
   it waited keeps its agent. A `providers.list` that overlaps a reload does
   not wait for it: it answers the list last announced. A `providers.probe`
   waits until no reload runs or waits, once when asked and again when its read
-  starts, so it reads under the setup the clients were last told of. A program
+  starts, after any version read it waited on, so it reads under the setup the
+  clients were last told of. An install that ends while a reload runs or waits
+  leaves the default accounts to that reload's strict announce and tells the
+  clients once the queue is empty. A program
   that could not be run is passed over for the candidate behind it and asked again a minute later. A
   provider that is turned off is listed from what is already known and its
   program is never asked; turning it on asks it. A launcher script that

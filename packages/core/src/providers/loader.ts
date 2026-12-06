@@ -394,10 +394,15 @@ export class ProviderRegistry {
   }
 
   #published: () => Promise<void> = () => Promise.resolve();
+  #isPublished: () => boolean = () => true;
 
-  /** `wait` settles once no reload is about to announce another setup (`registerProviderMethods`). */
-  attachPublished(wait: () => Promise<void>): void {
+  /**
+   * `wait` settles once no reload is about to announce another setup, `now` says whether none is
+   * (`registerProviderMethods`).
+   */
+  attachPublished(wait: () => Promise<void>, now: () => boolean): void {
     this.#published = wait;
+    this.#isPublished = now;
   }
 
   /**
@@ -406,6 +411,11 @@ export class ProviderRegistry {
    */
   published(): Promise<void> {
     return this.#published();
+  }
+
+  /** True when no reload runs or waits: what is held here is what the clients were told of. */
+  isPublished(): boolean {
+    return this.#isPublished();
   }
 
   /** The core can run programs now: candidates waiting on a version get theirs, and `changed` hears each one. */
@@ -587,21 +597,33 @@ export function registerProviderMethods(core: Core): void {
     updated: (providerId) => {
       // The descriptor stays as it was: only this says the lists the old release read went with it.
       forgetReleaseCatalogs(core, providerId);
-      // A provider that just landed may already be logged in through the user's
-      // own CLI: its default account has to exist before the clients hear of it,
-      // or they start a sign-in nobody needs. A failure here must not reach the
-      // installer, which would take it for a failed install and delete the release.
-      try { core.accounts.ensureDefaults(); }
-      catch (error) { core.log('error', `default accounts after an install: ${error instanceof Error ? error.message : String(error)}`); }
-      // The announce fingerprint follows, so the next version read does not announce this list again.
-      const list = core.providers.list();
-      noteListed(list);
-      core.bus.emit('providers.updated', list);
+      // A reload that runs or waits holds a registry its strict announce has not stored the accounts of yet: storing
+      // them here leniently would take a refusal that must fail that reload. The list goes out once the queue is empty.
+      if (reloading > 0) {
+        void core.providers.published().then(() => { if (!core.stopping && !core.journal.isClosed()) publishInstall(); }).catch((error: unknown) => {
+          core.log('error', `announcing an install: ${error instanceof Error ? error.message : String(error)}`);
+        });
+        return;
+      }
+      publishInstall();
     },
     log: (level, message) => {
       core.log(level, message);
     },
   });
+  /** An install's end, told to the clients with the default accounts it may bring. */
+  function publishInstall(): void {
+    // A provider that just landed may already be logged in through the user's
+    // own CLI: its default account has to exist before the clients hear of it,
+    // or they start a sign-in nobody needs. A failure here must not reach the
+    // installer, which would take it for a failed install and delete the release.
+    try { core.accounts.ensureDefaults(); }
+    catch (error) { core.log('error', `default accounts after an install: ${error instanceof Error ? error.message : String(error)}`); }
+    // The announce fingerprint follows, so the next version read does not announce this list again.
+    const list = core.providers.list();
+    noteListed(list);
+    core.bus.emit('providers.updated', list);
+  }
 
   // A client is answered once every program a candidate asks its version has
   // answered: listing starts those reads, and without the wait the first list
@@ -630,7 +652,7 @@ export function registerProviderMethods(core: Core): void {
     return run;
   };
   // Until the queue is empty: a reload that joins it while a read waits replaces the registry before that read resumes.
-  core.providers.attachPublished(async () => { while (reloading > 0) await reloadsDone; });
+  core.providers.attachPublished(async () => { while (reloading > 0) await reloadsDone; }, () => reloading === 0);
   const settledList = async (): Promise<ProviderLoadResult> => {
     await settledReads();
     // A list overlapping a reload answers what was last announced: the reload's
