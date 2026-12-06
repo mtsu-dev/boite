@@ -590,10 +590,14 @@ read back only under the same one, the read-back waits for the load's settings
 as well as its lists and runs once per load, and a load whose settings name
 another proxy than the one the lists in memory came under drops those lists,
 except the ones answered on that load. A live `settings.updated` that changes
-the proxy sends the write held under the old one, then drops every list in
-memory, an account's the load has not listed yet included. The startup copy
-names the proxy its model list was answered under, and the first settings of a
-load that name another take that list off with the scales it lent. A live change of an
+the proxy sends the write held under the old one, then drops every agent's
+lists and reads, an account's the load has not listed yet and a first read
+still running included; one that comes before the client ever read settings is
+no change, and the load compares the proxy itself. The startup copy names the
+proxy its model list was answered under, and the first settings of a load that
+name another take that list off with the scales it lent. A list is written into
+the copy only under the proxy this load's settings name: one answered after a
+reconnect and before its settings waits for them. A live change of an
 agent or account first sends the write held under the old rows, so a list
 answered under the new ones never joins it. The first load
 compares against the startup copy's rows, so the copy's model list of an agent

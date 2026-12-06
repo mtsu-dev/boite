@@ -387,14 +387,17 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('subscriptionProxy.quotasUpdated', quotas => accounts.acceptProxyQuotas(quotas));
   on('settings.updated', (settings) => {
     ctx.metadataRevision.settings++;
-    const proxyChanged = proxyRevision(s.settings) !== proxyRevision(settings);
+    // Settings this load has not read yet are no change: the load compares the proxy itself (`AgentLists.settingsIn`).
+    const proxyChanged = s.settings != null && proxyRevision(s.settings) !== proxyRevision(settings);
     // A write held under the old proxy goes first; the next is held under the new one.
     if (proxyChanged) models.flushModels();
     s.settings = settings;
     if (proxyChanged) {
       accounts.proxyQuotas = null;
-      // Every list goes, an account's this load has not listed too.
-      models.dropProviderProbes([...new Set(Object.keys(models.probedModels).map(key => key.split('::')[0]!))]);
+      // Every agent's lists and reads go, an account's this load has not listed too, and one whose first read is still
+      // running, which the core now refuses: the next look asks again.
+      const keys = [...Object.keys(models.probedModels), ...models.probeAttempts, ...models.probeRequests.keys()];
+      models.dropProviderProbes([...new Set([...s.providers.map(provider => provider.id), ...keys.map(key => key.split('::')[0]!)])]);
     }
     ctx.connection.agents.settingsIn();
     void accounts.readProxyQuotas(client);

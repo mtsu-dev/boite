@@ -1,4 +1,5 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
+import { proxyRevision } from './proxy-revision';
 import { RpcErrorCode, type Account, type ModelInfo, type Thread, type ThreadSummary } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
 import { Store } from '../store.svelte';
@@ -1476,6 +1477,49 @@ test('a copy written under a subscription proxy names it by an opaque name besid
   // An opaque name: not the gateway's address.
   expect(written!.agents!.proxy).toEqual(expect.any(String));
   expect(JSON.stringify(written)).not.toContain('127.0.0.1:9');
+});
+
+test('a catalog that comes after a reconnect, before that load\'s settings, is written into the copy only under the proxy those settings name', async () => {
+  const proxyA = { enabled: true, kind: 'douane' as const, baseUrl: 'http://127.0.0.1:9', dashboardUrl: 'http://127.0.0.1:9' };
+  const proxyB = { ...proxyA, baseUrl: 'http://127.0.0.1:10', dashboardUrl: 'http://127.0.0.1:10' };
+  const { snapshots, store, scope, backend } = await returning();
+  let current: unknown = proxyA, holdSettings = false;
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    const answer = await call(method as never, params);
+    return method === 'settings.get' ? { ...(answer as object), subscriptionProxy: current } : answer;
+  }) as never);
+  const pushed: Parameters<typeof stubSocket>[3] = {};
+  const answered = stubSocket(backend, method => holdSettings && method === 'settings.get', [], pushed);
+  onTestFinished(() => { holdSettings = false; });
+  await store.boot();
+  await store.open('t-descriptors');
+  await vi.waitFor(() => expect(store.settings?.subscriptionProxy).toEqual(proxyA));
+  const choice = chipChoice(store, store.openThread)!;
+  const key = `${choice.providerId}::${choice.accountId}`;
+  // The gateway changes while the link is down; the new load's settings answer is late.
+  current = proxyB;
+  holdSettings = true;
+  const lists = answered.filter(method => method === 'accounts.list').length;
+  pushed.drop!();
+  await vi.waitFor(() => expect(answered.filter(method => method === 'accounts.list').length).toBeGreaterThan(lists), { timeout: 5000 });
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  // A catalog answered through gateway B reaches the client before the settings that name B.
+  pushed.event!('providers.probed', { providerId: choice.providerId, accountId: choice.accountId, models: [{ id: 'through-b', name: 'Through B' }] });
+  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.id).toBe('through-b'));
+  const read = async () => (await snapshots.readList(scope, backend.core!.coreId!))?.list as { agents?: { proxy?: string; models?: { list: { id: string }[] } | null } } | undefined;
+  store.rememberStartupList();
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  const early = await read();
+  expect(early?.agents?.models?.list[0]?.id === 'through-b' && early.agents.proxy === proxyRevision({ subscriptionProxy: proxyA })).toBe(false);
+  // Once they come, the copy names B beside that list.
+  holdSettings = false;
+  await vi.waitFor(() => expect(store.settings?.subscriptionProxy).toEqual(proxyB), { timeout: 5000 });
+  await vi.waitFor(async () => {
+    const written = await read();
+    expect(written?.agents?.models?.list[0]?.id).toBe('through-b');
+    expect(written?.agents?.proxy).toBe(proxyRevision({ subscriptionProxy: proxyB }));
+  }, { timeout: 4000 });
 });
 
 test('the copy\'s models leave when the account list says the account is gone, even if the agents never list', async () => {

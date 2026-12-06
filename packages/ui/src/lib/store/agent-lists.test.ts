@@ -13,7 +13,8 @@ const later = [{ id: 'later', name: 'Later' }];
 
 /** A store on one core whose lists the machine sends on each load, with the real cache and its provenance. */
 function machine() {
-  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a', features: { catalogDrops: true } }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {}, logins: {}, settings: { subscriptionProxy: null as unknown }, refreshMemory: async () => undefined };
+  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a', features: { catalogDrops: true } }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {}, logins: {}, settings: { subscriptionProxy: null as unknown }, refreshMemory: async () => undefined,
+    accountOf: (id: string) => store.accounts.find(account => account.id === id) };
   const startup = { changed: () => undefined, proxyIn: () => undefined, holdsCopyAgents: () => false, holdsCopyProviders: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false };
   const accountsState = { rejectedProviders: [] as unknown[], loginChanges: new Map(), loginRevision: 0, takeProviders: (loaded: typeof providers) => { store.providers = loaded; }, proxyQuotas: null, readProxyQuotas: async () => undefined };
   const ctx = { client: {}, store, accounts: accountsState, accountReads: { change: () => undefined }, connection: { startup }, metadataRevision: { providers: 0, settings: 0 }, off: [], clientGeneration: 0, currentClient: () => true } as unknown as StoreContext & { connection: { agents: AgentLists } };
@@ -38,7 +39,7 @@ function machine() {
   listen(ctx, { on: (name: string, handler: (payload: unknown) => void) => { handlers[name] = handler; return () => undefined; } } as unknown as Client);
   const event = (name: string, payload: unknown) => handlers[name]!(payload);
   const cached = () => JSON.parse(localStorage.getItem('boite.models.v1:' + JSON.stringify([store.endpointUrl, store.core.dataDir])) ?? 'null') as { accounts: unknown; models: Record<string, unknown> } | null;
-  return { store, models, lists, load, cached, event };
+  return { store, models, lists, load, cached, event, ctx };
 }
 
 beforeEach(() => {
@@ -239,6 +240,47 @@ test('a cache written under another subscription proxy is not read back, though 
   next.store.settings = { subscriptionProxy: proxy };
   next.load();
   expect(next.models.probedModels).toEqual({ 'claude::acc-2': later });
+});
+
+test('a settings event before the first load\'s settings answer is no proxy change: the cache written under that proxy is read back', () => {
+  const last = machine();
+  last.store.settings = { subscriptionProxy: proxy };
+  last.load();
+  last.models.takeProbed('claude::acc-1', first);
+  last.models.takeProbed('claude::acc-2', later);
+  last.models.saveModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  // The first load of the next launch, the startup copy's list on screen: no settings yet when another client's change
+  // (a theme) comes first.
+  const { store, models, lists, event } = machine();
+  store.settings = null as never;
+  models.showKept('claude::acc-1', first);
+  lists.loading();
+  event('settings.updated', { subscriptionProxy: proxy, theme: 'dark' });
+  lists.listIn('providers');
+  lists.listIn('accounts');
+  lists.settingsIn();
+  expect(models.probedModels['claude::acc-2']).toEqual(later);
+});
+
+test('a first model read in flight when the subscription proxy changes is asked again at the next look, once the core refused it', async () => {
+  const { models, load, event, ctx } = machine();
+  load();
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  let refuse!: (error: Error) => void;
+  const asked: string[] = [];
+  Object.assign(ctx, { client: { state: 'ready', call: (method: string) => {
+    asked.push(method);
+    return asked.length === 1 ? new Promise((_, reject) => { refuse = reject; }) : Promise.resolve({ models: later });
+  } } });
+  // The account has no list yet: its first read is still running when the gateway changes.
+  const read = models.probeModels('claude', 'acc-1');
+  event('settings.updated', { subscriptionProxy: proxy });
+  refuse(new Error('the subscription proxy changed during discovery'));
+  await read;
+  await models.probeModels('claude', 'acc-1');
+  expect(asked).toEqual(['providers.probe', 'providers.probe']);
+  expect(models.probedModels['claude::acc-1']).toEqual(later);
 });
 
 test('a catalog held over a link that dropped while the subscription proxy changed goes, and one answered on the new load stays', () => {

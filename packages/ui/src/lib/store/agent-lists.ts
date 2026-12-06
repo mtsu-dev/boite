@@ -92,16 +92,21 @@ export class AgentLists {
    * with the link, goes as the event would have dropped it; one answered on this load stays. */
   settingsIn(): void {
     const now = proxyRevision(this.ctx.store.settings), { models } = this.ctx;
-    if (this.#proxy !== undefined && this.#proxy !== now) {
-      models.dropMissed([...new Set(Object.keys(models.probedModels).map(key => `p:${key.split('::')[0]}`))], this.#probedAtLoad);
-    }
+    const first = !this.#in.has('settings'), moved = this.#proxy !== undefined && this.#proxy !== now;
+    if (moved) models.dropMissed([...new Set(Object.keys(models.probedModels).map(key => `p:${key.split('::')[0]}`))], this.#probedAtLoad);
     this.#proxy = now;
-    // The copy's list of the open conversation names the proxy it was answered under.
-    this.ctx.connection.startup.proxyIn(now);
-    // Later settings change nothing the read-back compares but the proxy, which the event handles itself.
-    if (this.#in.has('settings')) return;
     this.#in.add('settings');
-    this.#readBack();
+    // The copy's list of the open conversation names the proxy it was answered under, and a list answered before these
+    // settings waits for them to be written into the copy (`proxyOfLoad`).
+    if (first || moved) this.ctx.connection.startup.proxyIn(now);
+    // Later settings change nothing the read-back compares but the proxy, which the event handles itself.
+    if (first) this.#readBack();
+  }
+
+  /** The subscription proxy (`proxyRevision`) this load's settings name; undefined until they came, as after a reconnect
+   * whose settings still lag the lists. */
+  proxyOfLoad(): string | null | undefined {
+    return this.#in.has('settings') ? this.#proxy : undefined;
   }
 
   /** Once the machine sent both lists and its settings on this load, the plain models cache, held under them, is read back. */

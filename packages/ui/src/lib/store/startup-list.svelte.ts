@@ -10,7 +10,6 @@ import { summaryOf } from '../thread-rows';
 import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
 import { probeKey } from './models.svelte';
-import { proxyRevision } from './proxy-revision';
 
 /**
  * The copy's agents as the Store holds them: a list the machine replaced is no longer the same object. The providers and
@@ -506,9 +505,11 @@ export class StartupListState {
    * another (changed while the app was closed), goes with the scales it lent, as a changed agent's would. */
   proxyIn(now: string | null): void {
     const agents = this.#preview?.agents;
-    if (!agents || agents.models === null || agents.proxy === now) return;
-    this.ctx.models.dropKept(agents.models);
-    agents.models = null;
+    if (agents && agents.models !== null && agents.proxy !== now) {
+      this.ctx.models.dropKept(agents.models);
+      agents.models = null;
+    }
+    // A list held back for want of these settings is written now (`#keptAgents`).
     this.changed();
   }
 
@@ -532,9 +533,9 @@ export class StartupListState {
     // again even when the model's own read never answers.
     const copied = preview?.scope === scope && preview.agents?.models === key;
     const list = answered && copied ? models.modelsOf(open!.providerId, open!.accountId) : answered;
-    // The proxy that list was answered under: the copy's own while it is still the copy's, else the machine's settings;
-    // before those come there is none to name, and the list waits for a write after them.
-    const proxy = key !== null && copied && models.keeps(key) ? preview!.agents!.proxy : store.settings ? proxyRevision(store.settings) : undefined;
+    // The proxy that list was answered under: the copy's own while it is still the copy's, else the one this load's
+    // settings name; before those come (a reconnect's may lag its lists) there is none, and the list waits for them.
+    const proxy = key !== null && copied && models.keeps(key) ? preview!.agents!.proxy : this.ctx.connection.agents.proxyOfLoad();
     return {
       providers: $state.snapshot(store.providers), accounts: $state.snapshot(store.accounts),
       models: key !== null && list && proxy !== undefined ? { key, list: $state.snapshot(list) } : null,
