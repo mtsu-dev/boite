@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { MODEL_CACHE_WRITE_MS, Models, sameJson } from './models.svelte';
+import { MODEL_CACHE_WRITE_MS, Models } from './models.svelte';
+import { sameJson } from './same-json';
 import type { StoreContext } from './context';
 import type { ModelInfo } from '@boite/contracts';
 import { retainRows } from './snapshot-reads';

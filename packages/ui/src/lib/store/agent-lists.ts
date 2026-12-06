@@ -73,6 +73,13 @@ export class AgentLists {
     return [...rowsOf(before, true)].filter(([id, row]) => now.get(id) !== row).map(([id]) => id);
   }
 
+  /** `providers.updated` came before this load's providers: a list that came since the load began came under a setup
+   * this client never saw, the one this event replaced or not, and goes. One that came before a `providers.list`
+   * answer stays, since a change in between would have come as this event first. */
+  updatedFirst(): void {
+    if (!this.#in.has('providers')) this.ctx.models.dropAnsweredSince(this.#probedAtLoad);
+  }
+
   /** Once the machine sent both lists on this load, the plain models cache, held under both, is read back. */
   listIn(list: List): void {
     if (this.#in.has(list)) return;

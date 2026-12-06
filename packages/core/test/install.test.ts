@@ -304,7 +304,7 @@ describe('managed installs', () => {
     await client.call('accounts.loginInput', { accountId: account.id, text: 'test-code' });
     await connected;
     await client.call('providers.reload', {});
-    expect((await client.call('accounts.list', {})).filter(entry => entry.providerId === 'managed')).toEqual([{ ...account, status: 'ok' }]);
+    expect((await client.call('accounts.list', {})).filter(entry => entry.providerId === 'managed')).toEqual([{ ...account, status: 'ok', loginRevision: expect.any(String) }]);
     expect(existsSync(join(own, '.credentials.json'))).toBe(false);
   });
 

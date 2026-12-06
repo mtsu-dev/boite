@@ -574,7 +574,12 @@ whose setup it changed from the row on screen, as the core's
 `providers.catalogsDropped` that follows does, so a list answered under the old
 setup, even during a reload, is never read back or written under the new one
 when the link drops between the two events; an agent with no row on screen yet
-(the first list, before the copy is drawn) loses nothing. A live change of an
+(the first list, before the copy is drawn) loses nothing. When that event is
+the load's first providers list, a list that came since the load began came
+under a setup the client never saw and goes from memory, while the cache, read
+back against the lists themselves, keeps its own; one that came before a
+`providers.list` answer stays, since a change in between comes as that event
+first. A live change of an
 agent or account first sends the write held under the old rows, so a list
 answered under the new ones never joins it. The first load
 compares against the startup copy's rows, so the copy's model list of an agent
@@ -583,8 +588,12 @@ row does not show (its launch, environment or model sources) shows in
 `descriptorRevision`, a digest keyed with a random value the core keeps in its
 data folder (`descriptor-revision.key`), so paired devices learn nothing of
 the descriptor's content; a provider row that carries it compares by it, its
-switch and its policy alone; a copy or a cache written under a core without
-it misses once after that core is updated. A key the core cannot save is
+switch and its policy alone. An account row likewise carries
+`loginRevision`, the random name the core gives each sign-in that may have
+changed the login, never stored in the row: a sign-in that leaves its status
+and identity as they were still changes the row a reload compares. A copy or
+a cache written under a core without these fields misses once after that core
+is updated. A key the core cannot save is
 logged, since each start then makes another. A core without that field
 leaves such a change to the next look, which answers the new list. So does an update that ran while the
 link was down: it leaves the descriptor as it was. A write the last connection still held for

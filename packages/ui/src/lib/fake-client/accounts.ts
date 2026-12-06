@@ -153,8 +153,12 @@ async function finishFakeLogin(ctx: FakeContext, account: Account): Promise<void
   });
   account.status = 'ok';
   account.identity = 'you@example.com';
+  // As the core: a sign-in may change the login behind the same row.
+  account.loginRevision = `login-${++loginRevisions}`;
   ctx.emit('accounts.updated', structuredClone(account));
 }
+
+let loginRevisions = 0;
 
 export function accountMethods(ctx: FakeContext) {
   return {

@@ -20,7 +20,7 @@ import { browserNoopPath, browserNoopScript, currentOs, homePath } from './paths
 import { shareKeys, shareProfile, unshareProfile, type ShareProblem } from './profile-share.ts';
 import type { SpawnedPipedProcess } from './procs.ts';
 import { logAccountStatus, logLoginState } from './account-log.ts';
-import { dropLoginRevision, noteLogin, noteSignIn } from './account-login-revision.ts';
+import { announceAccount, dropLoginRevision, noteLogin, noteSignIn, shownAccount } from './account-login-revision.ts';
 
 /** The thread a login process is traced under. It is a name, never a real thread. */
 function loginThreadId(accountId: AccountId): string {
@@ -240,7 +240,7 @@ export class AccountStore {
     let status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
     // A session file cannot overrule an authentication refusal from the agent.
     if (status !== 'error' && this.#core.journal.getSetting(`account-auth-rejected:${accountId}`) === true) status = 'unauthenticated';
-    if (!announce && status === account.status) return account;
+    if (!announce && status === account.status) return shownAccount(this.#core, account);
     const next: Account = { ...account, status };
     this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => {
       this.#core.journal.putAccount(next);
@@ -248,8 +248,7 @@ export class AccountStore {
     });
     // Logged once stored, so the log never shows a change the journal refused.
     if (status !== account.status) logAccountStatus(this.#core, account, status);
-    this.#core.bus.emit('accounts.updated', next);
-    return next;
+    return announceAccount(this.#core, next);
   }
 
   rename(accountId: AccountId, label: string): Account {
@@ -258,8 +257,7 @@ export class AccountStore {
     }
     const next = { ...this.require(accountId), label: label.trim() };
     this.#core.journal.append({ type: 'account.renamed', threadId: null, version: 1, payload: next }, () => this.#core.journal.putAccount(next));
-    this.#core.bus.emit('accounts.updated', next);
-    return next;
+    return announceAccount(this.#core, next);
   }
 
   /** `signedIn`: right after a successful sign-in, which a check begun before it cannot answer for. */
@@ -308,12 +306,11 @@ export class AccountStore {
     const current = this.require(accountId);
     if (result.status === 'ok') this.#core.journal.deleteSetting(`account-auth-rejected:${accountId}`);
     const login = signedIn && result.status === 'ok';
-    if (!login && current.status === result.status && current.identity === result.identity) return current;
+    if (!login && current.status === result.status && current.identity === result.identity) return shownAccount(this.#core, current);
     const next = { ...current, ...result };
     this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => { this.#core.journal.putAccount(next); if (login) noteSignIn(this.#core, accountId); else noteLogin(this.#core, current, next); });
     if (current.status !== result.status) logAccountStatus(this.#core, current, result.status);
-    this.#core.bus.emit('accounts.updated', next);
-    return next;
+    return announceAccount(this.#core, next);
   }
 
   /** The native agent rejected this login, including during session preparation. */
@@ -852,7 +849,7 @@ export class AccountStore {
 }
 
 export function registerAccountMethods(core: Core): void {
-  core.router.register('accounts.list', () => core.accounts.list());
+  core.router.register('accounts.list', () => core.accounts.list().map(account => shownAccount(core, account)));
   core.router.register('accounts.threads', (params) => ({ count: core.accounts.threadCount(params.accountId) }));
   core.router.register('accounts.add', (params) => {
     if (typeof params.label !== 'string') throw refused('an account needs a label', { field: 'label' });

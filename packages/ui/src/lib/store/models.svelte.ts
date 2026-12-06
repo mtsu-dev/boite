@@ -8,6 +8,7 @@ import { work, type Profile } from '../work-prefs.svelte';
 import type { Choice } from '../store.svelte';
 import type { StoreContext } from './context';
 import { SvelteMap } from 'svelte/reactivity';
+import { sameJson } from './same-json';
 
 /**
  * Every model a probe listed on any machine of this client, keyed by provider
@@ -43,37 +44,10 @@ const MODEL_CATALOG_MAX_AGE_MS = 5 * 60_000;
 /** A burst of probes writes the model cache once, this long after the first of them. */
 export const MODEL_CACHE_WRITE_MS = 1_000;
 
-/**
- * True when `live` would serialize to the JSON `stored` was parsed from: an
- * undefined field or a function is absent, an undefined array entry is null.
- * The order of keys does not matter. It stops at the first difference and
- * builds no string, where comparing two `JSON.stringify` results serialized
- * every provider and account on each accounts list.
- */
 /** A list under `key` belongs to a dropped provider (`p:<id>`) or account (`a:<id>`) scope. */
 function droppedBy(scope: string, key: string): boolean {
   const id = scope.slice(2);
   return scope.startsWith('p:') ? key.startsWith(`${id}::`) : key.endsWith(`::${id}`);
-}
-
-export function sameJson(live: unknown, stored: unknown): boolean {
-  if (live === stored) return true;
-  if (live === undefined) return stored === null;
-  if (typeof live !== 'object' || live === null || typeof stored !== 'object' || stored === null) return false;
-  if (Array.isArray(live)) {
-    if (!Array.isArray(stored) || live.length !== stored.length) return false;
-    for (let index = 0; index < live.length; index++) if (!sameJson(live[index] ?? null, stored[index])) return false;
-    return true;
-  }
-  if (Array.isArray(stored)) return false;
-  const values = stored as Record<string, unknown>;
-  let count = 0;
-  for (const [key, value] of Object.entries(live)) {
-    if (value === undefined || typeof value === 'function') continue;
-    count++;
-    if (!Object.hasOwn(values, key) || !sameJson(value, values[key])) return false;
-  }
-  return count === Object.keys(values).length;
 }
 
 /**
@@ -872,18 +846,26 @@ export class Models {
     if (scopes.length > 0) this.#dropLists(scopes, key => this.probedModels[key] === before[key]);
   }
 
-  #dropLists(scopes: string[], stale?: (key: string) => boolean): void {
+  /** The lists that came since `before` (a load's start) under a setup this client never saw: they go from memory. The
+   * cache's stay, since its read-back checks them against the lists themselves. */
+  dropAnsweredSince(before: Record<string, ModelInfo[]>): void {
+    const since = (key: string) => this.probedModels[key] !== undefined && this.probedModels[key] !== before[key];
+    const scopes = [...new Set(Object.keys(this.probedModels).filter(since).map(key => `p:${key.split('::')[0]}`))];
+    if (scopes.length > 0) this.#dropLists(scopes, since, false);
+  }
+
+  #dropLists(scopes: string[], stale?: (key: string) => boolean, cache = true): void {
     const dropped = (key: string) => scopes.some(scope => droppedBy(scope, key)) && (stale?.(key) ?? true);
     for (const scope of scopes) {
       if (!stale) this.#dropped.set(scope, (this.#dropped.get(scope) ?? 0) + 1);
-      this.#droppedHere.add(scope);
+      if (cache) this.#droppedHere.add(scope);
     }
-    this.#restored = Object.fromEntries(Object.entries(this.#restored).filter(([key]) => !scopes.some(scope => droppedBy(scope, key))));
+    if (cache) this.#restored = Object.fromEntries(Object.entries(this.#restored).filter(([key]) => !scopes.some(scope => droppedBy(scope, key))));
     const efforts = scopes.some(scope => scope.startsWith('p:'));
     for (const keys of [this.probeAttempts, this.confirmed, ...(efforts ? [this.effortAttempts] : [])]) for (const key of keys) if (dropped(key)) keys.delete(key);
     for (const key of this.probeTimes.keys()) if (dropped(key)) this.probeTimes.delete(key);
     // A scale lent was the old catalog's, even over a list answered since: the next list must not take it back.
-    for (const key of Object.keys(this.#lent)) if (scopes.some(scope => droppedBy(scope, key))) this.#unlend(key);
+    for (const key of Object.keys(this.#lent)) if (cache ? scopes.some(scope => droppedBy(scope, key)) : dropped(key)) this.#unlend(key);
     const kept = Object.entries(this.probedModels).filter(([key]) => !dropped(key));
     if (kept.length !== Object.keys(this.probedModels).length) {
       this.probedModels = Object.fromEntries(kept);

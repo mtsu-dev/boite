@@ -632,6 +632,33 @@ describe('accounts', () => {
     expect(accountLoginRevision(harness.core, account.id)).toBeNull();
   });
 
+  test('a sign-in that leaves the row as it was still shows in the row every client reads, so one that missed its event sees it', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const script = join(harness.dataDir, 'quick-login.ts');
+    writeFileSync(script, 'process.exit(0);');
+    harness.core.providers.require(providerId).login = { command: [process.execPath, script] };
+    const account = await client.call('accounts.add', { providerId, label: 'Signed in' });
+    writeFileSync(join(account.isolationDir!, '.credentials.json'), '{}');
+    const before = await client.call('accounts.check', { accountId: account.id });
+    expect(before).toMatchObject({ status: 'ok' });
+    expect(before.loginRevision).toBeUndefined();
+    const updated = client.next('accounts.updated', event => event.id === account.id, 5000);
+    const finished = client.next('account.login', event => event.accountId === account.id && event.state === 'done', 5000);
+    await client.call('accounts.login', { accountId: account.id });
+    await finished;
+    const event = await updated;
+    const listed = (await client.call('accounts.list', {})).find(row => row.id === account.id)!;
+    // The same status and identity: the revision alone says another login may have signed in.
+    expect({ ...listed, loginRevision: undefined }).toEqual({ ...before, loginRevision: undefined });
+    expect(listed.loginRevision).toEqual(expect.any(String));
+    expect(event.loginRevision).toBe(listed.loginRevision);
+    expect((await client.call('accounts.check', { accountId: account.id })).loginRevision).toBe(listed.loginRevision);
+    expect((await client.call('accounts.rename', { accountId: account.id, label: 'Renamed' })).loginRevision).toBe(listed.loginRevision);
+    // Never in the stored row: the journal keeps the account as it was.
+    expect(harness.core.journal.getAccount(account.id)).not.toHaveProperty('loginRevision');
+  });
+
   test('a running login can be listed and cancelled', async () => {
     const client = await harness.connect();
     const providerId = await addLoginProvider(harness, client);

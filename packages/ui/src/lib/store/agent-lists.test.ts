@@ -13,7 +13,7 @@ const later = [{ id: 'later', name: 'Later' }];
 
 /** A store on one core whose lists the machine sends on each load, with the real cache and its provenance. */
 function machine() {
-  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a', features: { catalogDrops: true } }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {} };
+  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a', features: { catalogDrops: true } }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {}, logins: {} };
   const startup = { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyProviders: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false };
   const accountsState = { rejectedProviders: [] as unknown[], loginChanges: new Map(), loginRevision: 0, takeProviders: (loaded: typeof providers) => { store.providers = loaded; } };
   const ctx = { client: {}, store, accounts: accountsState, accountReads: { change: () => undefined }, connection: { startup }, metadataRevision: { providers: 0 }, off: [], clientGeneration: 0, currentClient: () => true } as unknown as StoreContext & { connection: { agents: AgentLists } };
@@ -217,12 +217,14 @@ test('a cache that matches the core is read back when `providers.updated` is the
 for (const [name, change] of [
   ['a live setup change of another agent', (event: (name: string, payload: unknown) => void, two: typeof providers) =>
     event('providers.updated', { loaded: two.map(provider => provider.id === 'codex' ? { ...provider, descriptorRevision: 'r2' } : { ...provider }), rejected: [] })],
-  ['a live change of the account', (event: (name: string, payload: unknown) => void) => event('accounts.updated', { ...accounts[1]!, label: 'Signed in again' })]
+  ['a live change of the account', (event: (name: string, payload: unknown) => void) => event('accounts.updated', { ...accounts[1]!, label: 'Signed in again' })],
+  ['the removal of another account', (event: (name: string, payload: unknown) => void) => event('accounts.removed', { accountId: 'acc-2' })]
 ] as const) {
   test(`a write armed before ${name} goes under the old lists without the list answered after it`, () => {
     const two = [...providers, { ...providers[0]!, id: 'codex', name: 'Codex' }];
-    const { models, load, event } = machine();
+    const { store, models, load, event } = machine();
     load({ providers: two });
+    const rowsBefore = JSON.stringify([store.providers, store.accounts]);
     const writes: string[] = [];
     const setItem = Storage.prototype.setItem;
     // A storage item, not a method, would take a spy set on the store itself.
@@ -230,11 +232,39 @@ for (const [name, change] of [
     models.takeProbed('claude::acc-1', first);
     models.saveModels();
     change(event, two);
-    event('providers.probed', { providerId: 'codex', accountId: 'acc-2', models: later });
+    event('providers.probed', { providerId: 'codex', accountId: 'acc-1', models: later });
     vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
-    const disk = writes.map(write => JSON.parse(write) as { providers: { id: string; descriptorRevision: string }[]; accounts: { id: string; label: string }[]; models: Record<string, unknown> });
-    const old = disk.filter(write => write.providers.find(provider => provider.id === 'codex')?.descriptorRevision === 'r1' && write.accounts.find(account => account.id === 'acc-2')?.label === 'Other');
+    const disk = writes.map(write => JSON.parse(write) as { providers: unknown; accounts: unknown; models: Record<string, unknown> });
+    const old = disk.filter(write => JSON.stringify([write.providers, write.accounts]) === rowsBefore);
     expect(old.length).toBeGreaterThan(0);
-    for (const write of old) expect(write.models['codex::acc-2']).toBeUndefined();
+    for (const write of old) expect(write.models['codex::acc-1']).toBeUndefined();
   });
 }
+
+test('a catalog that came before the first providers list, which then came as `providers.updated`, is never written under that list', () => {
+  const { store, models, lists, cached, event } = machine();
+  // A first start without a copy: another client's read answers under the setup the core had, then the core updates.
+  store.providers = [];
+  store.accounts = [];
+  lists.loading();
+  event('providers.probed', { providerId: 'claude', accountId: 'acc-1', models: first });
+  event('providers.updated', { loaded: providers.map(provider => ({ ...provider, descriptorRevision: 'r2' })), rejected: [] });
+  store.accounts = accounts.map(account => ({ ...account }));
+  lists.listIn('accounts');
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()?.models['claude::acc-1']).toBeUndefined();
+});
+
+test('a catalog that came before the first providers list, which then came as its answer, stays', () => {
+  const { store, models, lists, event } = machine();
+  store.providers = [];
+  store.accounts = [];
+  lists.loading();
+  event('providers.probed', { providerId: 'claude', accountId: 'acc-1', models: first });
+  store.providers = providers.map(provider => ({ ...provider }));
+  lists.listIn('providers');
+  store.accounts = accounts.map(account => ({ ...account }));
+  lists.listIn('accounts');
+  expect(models.probedModels['claude::acc-1']).toEqual(first);
+});
