@@ -122,7 +122,8 @@ export function registerLocalCommands(core: Core, reload: () => Promise<Provider
     });
   });
 
-  core.router.register('providers.removeLocal', async (params) => {
+  core.router.register('providers.removeLocal', (params) => exclusive(async () => {
+    // Checked in the queue's turn: a turn started while the removal waited behind a reload keeps its agent.
     const id = params.providerId;
     const summary = typeof id === 'string' ? core.providers.summary(id) : undefined;
     if (summary === undefined) throw notFound(`unknown provider ${String(id)}`, { providerId: id });
@@ -134,10 +135,8 @@ export function registerLocalCommands(core: Core, reload: () => Promise<Provider
       throw refused(`a turn of ${summary.name} is still running: stop it first`, { providerId: id });
     }
     for (const thread of threads) core.threads.releaseAgent(thread.id);
-    return exclusive(async () => {
-      const file = core.providers.userFile(id);
-      if (file !== undefined && existsSync(file)) unlinkSync(file);
-      return reload();
-    });
-  });
+    const file = core.providers.userFile(id);
+    if (file !== undefined && existsSync(file)) unlinkSync(file);
+    return reload();
+  }));
 }

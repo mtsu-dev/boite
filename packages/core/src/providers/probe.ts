@@ -312,6 +312,9 @@ export function registerProbeMethods(core: Core): ProviderProbe {
    * provider turned off starts neither.
    */
   const identityBeforeRead = async (providerId: ProviderId, accountId: AccountId): Promise<string | null> => {
+    // A reload that came while this read waited in its lane must announce first: the read starts under the setup the
+    // clients are told of, and a reload after this point outdates it (`isCurrent`).
+    await core.providers.published();
     const provider = core.providers.require(providerId);
     const profile = profileFor(provider);
     if (profile !== undefined && core.providers.enabled(providerId)) {

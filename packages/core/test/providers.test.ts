@@ -466,6 +466,28 @@ describe('providers', () => {
     expect(order).toEqual(['updated', 'reloaded', 'probed']);
   });
 
+  test('a model read that waited on one reload while another joined the queue answers after the later one too', async () => {
+    const client = await harness.connect();
+    const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo')!;
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    const order: string[] = [];
+    writeUserDescriptor('mine.json', validDescriptor());
+    const first = client.call('providers.reload', {}).then(() => { order.push('first reloaded'); });
+    await waitFor(() => gates.length === 1);
+    const probed = client.call('providers.probe', { providerId: 'echo', accountId: account.id }).then(() => { order.push('probed'); });
+    await Bun.sleep(50);
+    const second = client.call('providers.reload', {}).then(() => { order.push('second reloaded'); });
+    await Bun.sleep(50);
+    gates[0]!();
+    await waitFor(() => gates.length === 2);
+    // The second reload replaced the registry and waits on its reads: a read answered now would show a setup not announced.
+    await Bun.sleep(300);
+    gates[1]!();
+    await Promise.all([first, probed, second]);
+    expect(order).toEqual(['first reloaded', 'second reloaded', 'probed']);
+  });
+
   test('a revision is keyed to its installation: it holds over a restart, and the same descriptor elsewhere gives another', () => {
     writeUserDescriptor('mine.json', validDescriptor());
     harness.core.providers.load();

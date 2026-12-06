@@ -610,11 +610,13 @@ reads no commands from Muse's session protocol.
   the default accounts of what it loaded are stored; a reload that cannot
   store them fails and announces nothing. Adding or removing a local command
   writes or deletes its descriptor in the same turn of that queue, so no other
-  reload reads the file before its own, and a failed add undoes it there. A
-  `providers.list` that overlaps a reload does not wait for it: it answers the
-  list last announced; a `providers.probe` asked meanwhile waits for the
-  reload's announce, so it answers under the setup the clients are told of. A program that could not be run is
-  passed over for the candidate behind it and asked again a minute later. A
+  reload reads the file before its own, and a failed add undoes it there; a
+  removal checks for running turns in that turn too, so a turn started while
+  it waited keeps its agent. A `providers.list` that overlaps a reload does
+  not wait for it: it answers the list last announced. A `providers.probe`
+  waits until no reload runs or waits, once when asked and again when its read
+  starts, so it reads under the setup the clients were last told of. A program
+  that could not be run is passed over for the candidate behind it and asked again a minute later. A
   provider that is turned off is listed from what is already known and its
   program is never asked; turning it on asks it. A launcher script that
   stays the same while the program behind it changes is covered by one check

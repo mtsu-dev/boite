@@ -629,7 +629,8 @@ export function registerProviderMethods(core: Core): void {
     reloadsDone = run.then(done, done);
     return run;
   };
-  core.providers.attachPublished(() => reloading > 0 ? reloadsDone.then(() => undefined) : Promise.resolve());
+  // Until the queue is empty: a reload that joins it while a read waits replaces the registry before that read resumes.
+  core.providers.attachPublished(async () => { while (reloading > 0) await reloadsDone; });
   const settledList = async (): Promise<ProviderLoadResult> => {
     await settledReads();
     // A list overlapping a reload answers what was last announced: the reload's

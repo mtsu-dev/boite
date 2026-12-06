@@ -163,3 +163,25 @@ test('a local ACP command added while reloads run or wait is written only at its
   settle.mockRestore();
   expect((await client.call('providers.list', {})).loaded.some((entry) => entry.id === 'queued')).toBe(false);
 });
+
+test('removing a local ACP command that waits behind a reload is refused when a turn of it started meanwhile', async () => {
+  await client.call('providers.addLocal', { name: 'Slow', command: 'bun', args: [FAKE_AGENT], env: { ACP_FAKE_LOG: logFile } });
+  const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'slow')!;
+  const project = await client.call('projects.add', { path: harness.dataDir, name: 'local' });
+  const thread = await client.call('threads.create', { projectId: project.id, providerId: 'slow', accountId: account.id, title: 'slow' });
+  // A reload holds the queue on its version reads; the removal waits behind it, idle when asked.
+  let open!: () => void;
+  spyOn(harness.core.providers, 'settle').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+  const reloaded = client.call('providers.reload', {});
+  await waitFor(() => open !== undefined);
+  const removed = refusal(client.call('providers.removeLocal', { providerId: 'slow' }));
+  await Bun.sleep(50);
+  await client.call('turns.start', { threadId: thread.id, prompt: '[slow]' });
+  await waitFor(() => readScriptedLog(logFile).includes('waiting for cancel'), 20_000);
+  open();
+  await reloaded;
+  expect(await removed).toMatchObject({ code: RpcErrorCode.Refused, data: { providerId: 'slow' } });
+  expect(existsSync(join(harness.dataDir, 'providers', 'slow.json'))).toBe(true);
+  await client.call('turns.stop', { threadId: thread.id });
+  await waitFor(() => !['queued', 'running', 'waiting'].includes(harness.core.threads.get(thread.id).status));
+});
