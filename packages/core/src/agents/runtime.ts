@@ -16,6 +16,11 @@ export interface AgentWake {
   prompt: string;
   /** Makes a retried start return the turn it started (`turns.start`'s `clientRequestId`). */
   requestId?: string;
+  /**
+   * Runs in the commit that admits the turn, as `startTurn`'s `persistAdmission`:
+   * a Mail trigger's mails leave its durable queue there (mail/mailboxes.ts).
+   */
+  admitted?: () => (() => void);
 }
 
 /**
@@ -573,7 +578,7 @@ export class AgentRuntime {
     if (prior) return this.#core.journal.getTurn(prior.turn_id)!;
     const agent = this.#store.agentOfThread(thread.id);
     const pending = agent && wake.kind === 'routine' && this.#store.resident.config(agent.id).eventWakes !== true ? this.#held(agent.id) : null;
-    if (!pending?.facts.length) return this.#core.threads.startTurn(thread.id, { prompt: wake.prompt, display: wake.label }, { kind: wake.kind, requestId: wake.requestId });
+    if (!pending?.facts.length) return this.#core.threads.startTurn(thread.id, { prompt: wake.prompt, display: wake.label }, { kind: wake.kind, requestId: wake.requestId }, wake.admitted ? { persistAdmission: wake.admitted } : undefined);
     const heard = pending.facts.filter(f => this.factThreads(f).every(id => this.#store.projects.mayHear(agent!, id)));
     const { facts, others } = this.#routineFacts(heard);
     const prompt = facts.length ? `${wake.prompt}\n\n${routinePrompt(facts, others)}` : wake.prompt;

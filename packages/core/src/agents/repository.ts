@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AgentDraft, AgentProfile, AgentRoutine, AgentSession, AgentTrigger } from '@boite/contracts';
+import type { AgentDraft, AgentMailbox, AgentProfile, AgentRoutine, AgentSession, AgentTrigger } from '@boite/contracts';
 import { invalidParams, notFound, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Journal } from '../journal.ts';
@@ -16,10 +16,12 @@ export interface AgentEntities {
   trigger: AgentTrigger;
   profile: AgentProfile;
   session: AgentSession;
+  /** A mochi's mailbox (mail/mailboxes.ts); its client and tokens stay out of the journal. */
+  mailbox: AgentMailbox;
 }
 export type AgentEntityKind = keyof AgentEntities;
 
-const KINDS: ReadonlySet<string> = new Set<AgentEntityKind>(['routine', 'trigger', 'profile', 'session']);
+const KINDS: ReadonlySet<string> = new Set<AgentEntityKind>(['routine', 'trigger', 'profile', 'session', 'mailbox']);
 function checkKind(kind: string): void {
   if (!KINDS.has(kind)) throw new Error(`unknown agent record kind ${kind}`);
 }
