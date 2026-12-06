@@ -4,7 +4,7 @@ import type { ExecutableCandidate, Os, OsProfile, ProviderDescriptor } from '@bo
 import { currentOs } from '../paths.ts';
 import { codexBehindLauncher } from './codex-launcher.ts';
 import { substituteHome } from './expand.ts';
-import { nodeManagerOf } from './node-managers.ts';
+import { agentLookupPath, nodeManagerOf } from './node-managers.ts';
 import { globalRoots, resolveNpm } from './npm.ts';
 import { BOITEOS_AGENT_SHIM } from './opencode.ts';
 import { prefixPackageOf } from './termux.ts';
@@ -85,7 +85,7 @@ function isLauncherScript(path: string): boolean {
  */
 function whichProgram(name: string, scripts = false): string | null {
   // Named outright: Bun.which alone would keep the PATH the process started with.
-  const PATH = process.env['PATH'] ?? '';
+  const PATH = agentLookupPath();
   const found = which(name, PATH);
   if (found !== null && missingBoiteOsAgent(found)) return null;
   if (found === null || scripts || !isLauncherScript(found)) return found;
@@ -114,7 +114,7 @@ function missingBoiteOsAgent(executable: string): boolean {
   const name = basename(executable);
   let foundShimDir = false;
   let before = false;
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+  for (const dir of agentLookupPath().split(delimiter)) {
     const path = realpathOr(dir || '.');
     if (path === here) {
       foundShimDir = true;
@@ -169,14 +169,18 @@ export function programBehindWrappers(found: string): string {
  */
 export function wrapperChain(found: string, every = false): string[] {
   if (process.platform === 'win32') return [];
-  // A Node manager's shim (asdf, mise) is a script that picks its own install, never the next copy on PATH.
-  const wraps = (path: string): boolean => startsWithShebang(path) && !realpathOr(path).includes(`${sep}node_modules${sep}`) && prefixPackageOf(path) === null && nodeManagerOf(path) === null;
+  // A Node manager's shim (asdf, mise), or a link to one, is a script that picks its own install, never the next copy on PATH.
+  const wraps = (path: string): boolean => {
+    if (!startsWithShebang(path) || prefixPackageOf(path) !== null) return false;
+    const real = realpathOr(path);
+    return !real.includes(`${sep}node_modules${sep}`) && nodeManagerOf(path) === null && nodeManagerOf(real) === null;
+  };
   if (!wraps(found)) return [];
   const name = basename(found);
   const chain: string[] = [];
   let copy = found;
   let first = true;
-  for (const dir of (process.env['PATH'] ?? '').split(delimiter)) {
+  for (const dir of agentLookupPath().split(delimiter)) {
     if (dir.length === 0) continue;
     const hit = which(name, dir);
     if (hit === null) continue;

@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { refreshNodeManagers } from './node-managers.ts';
+import { nodeManagerState, refreshNodeManagers, restoreNodeManagerState } from './node-managers.ts';
 import { forgetWhich } from './which.ts';
 import {
   acpSteeringKind,
@@ -335,17 +335,16 @@ export class ProviderRegistry {
     return stale;
   }
 
-  /** What `restore` puts back: the providers loaded, the rejections and the PATH they were found on (a load reads the Node managers again). */
-  snapshot(): { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; path: string | undefined } {
-    return { entries: this.entries, rejected: this.rejected, path: process.env['PATH'] };
+  /** What `restore` puts back: the providers loaded, the rejections and the PATHs they were found on (a load reads the Node managers again). */
+  snapshot(): { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; paths: ReturnType<typeof nodeManagerState> } {
+    return { entries: this.entries, rejected: this.rejected, paths: nodeManagerState() };
   }
 
-  restore(snapshot: { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; path?: string | undefined }): void {
+  restore(snapshot: { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; paths?: ReturnType<typeof nodeManagerState> }): void {
     this.entries = snapshot.entries;
     this.rejected = snapshot.rejected;
-    if ('path' in snapshot && process.env['PATH'] !== snapshot.path) {
-      if (snapshot.path === undefined) delete process.env['PATH'];
-      else process.env['PATH'] = snapshot.path;
+    if (snapshot.paths !== undefined && (process.env['PATH'] !== snapshot.paths.path || nodeManagerState().lookup !== snapshot.paths.lookup)) {
+      restoreNodeManagerState(snapshot.paths);
       forgetWhich();
     }
   }
@@ -773,8 +772,8 @@ export function registerProviderMethods(core: Core): void {
   const reloadNow = async (commit?: () => void): Promise<ProviderLoadResult> => {
     const announced = core.providers.snapshot();
     core.providers.holdAnnounced(announced.entries);
-    core.providers.load();
     try {
+      core.providers.load();
       await settledReads();
       core.providers.holdAnnounced(null);
       announce('a reload', true, commit);
