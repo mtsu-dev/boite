@@ -608,7 +608,8 @@ reads no commands from Muse's session protocol.
   a change no client has heard of yet sends `providers.updated` first.
   Reloads run one after the other, and each announces its change only once
   the default accounts of what it loaded are stored; a reload that cannot
-  store them fails and announces nothing. Adding or removing a local command
+  store them fails, announces nothing and puts back the providers last
+  announced. Turning a provider on or off takes its turn in the same queue. Adding or removing a local command
   writes or deletes its descriptor in the same turn of that queue, so no other
   reload reads the file before its own, and a failed add undoes it there; a
   removal checks for running turns in that turn too, so a turn started while
@@ -616,9 +617,11 @@ reads no commands from Muse's session protocol.
   not wait for it: it answers the list last announced. A `providers.probe`
   waits until no reload runs or waits, once when asked and again when its read
   starts, after any version read it waited on, so it reads under the setup the
-  clients were last told of. An install that ends while a reload runs or waits
-  leaves the default accounts to that reload's strict announce and tells the
-  clients once the queue is empty. A program
+  clients were last told of; a read that a reload's new descriptor overtakes
+  before it answers is neither published nor saved. An install that ends while
+  a reload runs or waits leaves the default accounts to that reload's strict
+  announce, tells the clients once the queue is empty, and only then reports
+  the release installed. A program
   that could not be run is passed over for the candidate behind it and asked again a minute later. A
   provider that is turned off is listed from what is already known and its
   program is never asked; turning it on asks it. A launcher script that

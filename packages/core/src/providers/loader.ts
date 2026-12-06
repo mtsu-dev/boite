@@ -333,6 +333,16 @@ export class ProviderRegistry {
     return stale;
   }
 
+  /** What `restore` puts back: the providers loaded and the rejections. */
+  snapshot(): { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[] } {
+    return { entries: this.entries, rejected: this.rejected };
+  }
+
+  restore(snapshot: { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[] }): void {
+    this.entries = snapshot.entries;
+    this.rejected = snapshot.rejected;
+  }
+
   load(): ProviderLoadResult {
     // A reload is also how a program installed or moved outside Boite is found at once.
     forgetWhich();
@@ -599,13 +609,14 @@ export function registerProviderMethods(core: Core): void {
       forgetReleaseCatalogs(core, providerId);
       // A reload that runs or waits holds a registry its strict announce has not stored the accounts of yet: storing
       // them here leniently would take a refusal that must fail that reload. The list goes out once the queue is empty.
+      // The installer waits for it before it reports the release installed.
       if (reloading > 0) {
-        void core.providers.published().then(() => { if (!core.stopping && !core.journal.isClosed()) publishInstall(); }).catch((error: unknown) => {
+        return core.providers.published().then(() => { if (!core.stopping && !core.journal.isClosed()) publishInstall(); }).catch((error: unknown) => {
           core.log('error', `announcing an install: ${error instanceof Error ? error.message : String(error)}`);
         });
-        return;
       }
       publishInstall();
+      return undefined;
     },
     log: (level, message) => {
       core.log(level, message);
@@ -727,10 +738,17 @@ export function registerProviderMethods(core: Core): void {
     } catch { /* the next list is logged */ }
   }, () => { settledOnce = true; });
   // The reload announces what the load changed, once, before any client is answered with it.
+  // A reload that fails puts back the registry last announced: nothing may read a setup no client was told of.
   const reloadNow = async (): Promise<ProviderLoadResult> => {
+    const announced = core.providers.snapshot();
     core.providers.load();
-    await settledReads();
-    announce('a reload', true);
+    try {
+      await settledReads();
+      announce('a reload', true);
+    } catch (error) {
+      core.providers.restore(announced);
+      throw error;
+    }
     return core.providers.list();
   };
   core.router.register('providers.reload', () => exclusive(reloadNow));
@@ -753,7 +771,8 @@ export function registerProviderMethods(core: Core): void {
     const provider = core.providers.require(params.providerId);
     return core.providers.installs.uninstall(provider.id, core.providers.installBlock(provider.id));
   });
-  core.router.register('providers.setEnabled', async (params) => {
+  // A switch takes its turn in the reload queue: it announces the registry it finds, which must be one a reload stored.
+  core.router.register('providers.setEnabled', (params) => exclusive(async () => {
     const provider = core.providers.require(params.providerId);
     if (typeof params.enabled !== 'boolean') {
       throw invalidParams('enabled must be true or false', { field: 'enabled', expected: 'a boolean' });
@@ -777,5 +796,5 @@ export function registerProviderMethods(core: Core): void {
     noteListed(result);
     core.bus.emit('providers.updated', result);
     return result;
-  });
+  }));
 }

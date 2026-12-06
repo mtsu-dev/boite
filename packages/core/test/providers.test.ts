@@ -417,6 +417,35 @@ describe('providers', () => {
     expect(heard).toEqual(['listed without', 'reload failed']);
   });
 
+  test('a reload that fails keeps the setup last announced, and a switch asked during it waits for it and shows that setup', async () => {
+    const client = await harness.connect();
+    const heard: string[] = [];
+    client.on('providers.updated', (result) => { heard.push(result.loaded.some((item) => item.id === 'mine') ? 'updated mine' : 'updated without'); });
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    writeUserDescriptor('mine.json', validDescriptor());
+    const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+    let failed = false;
+    harness.core.accounts.ensureDefaults = () => {
+      if (failed || harness.core.providers.get('mine') === undefined) return ensureDefaults();
+      failed = true;
+      throw new Error('the journal refused the write');
+    };
+    const reloaded = client.call('providers.reload', {}).then(() => { heard.push('reloaded'); }, () => { heard.push('reload failed'); });
+    await waitFor(() => gates.length === 1);
+    const switched = client.call('providers.setEnabled', { providerId: 'echo', enabled: false }).then((result) => {
+      heard.push(result.loaded.some((item) => item.id === 'mine') ? 'switched mine' : 'switched without');
+    });
+    await Bun.sleep(50);
+    gates[0]!();
+    await Promise.all([reloaded, switched]);
+    // The switch announces after the failed reload: its list, and its answer, hold the setup last announced.
+    expect(heard.filter((entry) => entry.includes('mine'))).toEqual([]);
+    expect(heard).toEqual(expect.arrayContaining(['reload failed', 'updated without', 'switched without']));
+    // A model read finds the setup the clients were told of, not the one the failed reload loaded.
+    expect(harness.core.providers.get('mine')).toBeUndefined();
+  });
+
   test('two reloads in a row each store the default accounts of what they loaded, and a list during them answers at once', async () => {
     const client = await harness.connect();
     const gates: (() => void)[] = [];

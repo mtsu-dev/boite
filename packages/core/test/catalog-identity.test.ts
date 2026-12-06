@@ -312,6 +312,49 @@ test.skipIf(windows)('a read whose version wait a reload overlaps answers only o
   expect(order).toEqual(['reloaded', 'probed']);
 }));
 
+test('a read already running when a reload loads another setup is not published under it before that reload announced', () => withAgent(async ({ harness, client, program, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Read across a reload' });
+  // The reload finds the same program and model sources, launched with other arguments: the identity stays, the setup moves.
+  const load = harness.core.providers.load.bind(harness.core.providers);
+  const settle = harness.core.providers.settle.bind(harness.core.providers);
+  // The reload holds its announce on its own reads, and only those.
+  let armed = false;
+  let open: (() => void) | undefined;
+  spyOn(harness.core.providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((resolve) => { open = resolve; });
+  });
+  spyOn(harness.core.providers, 'load').mockImplementation(() => {
+    armed = true;
+    load();
+    const provider = harness.core.providers.require('echo') as ProviderDescriptor;
+    const profile = profileFor(provider)!;
+    profile.executable = [{ kind: 'file', value: program }];
+    profile.isolation = { ...profile.isolation, ECHO_HOME: '{isolationDir}' };
+    profile.launch = { args: ['--edited'] };
+    provider.modelSources = [{ variable: 'ECHO_HOME', path: 'models.toml' }];
+    return harness.core.providers.list();
+  });
+  const published: string[] = [];
+  client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models[0]!.id); });
+  const release = hold();
+  const answer = ask(account.id).then(models => models[0]?.id, (error: Error) => error.message);
+  await waitFor(() => reads.get(account.id) === 1);
+  const reloaded = client.call('providers.reload', {});
+  await waitFor(() => open !== undefined);
+  // The read answers under the old launch while the reload has loaded the new one and not announced it yet.
+  release();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  open!();
+  await reloaded;
+  // Refused, or read again once the reload announced: never the old launch's list, published or kept under the new one.
+  expect(await answer).not.toBe('first');
+  expect(published).not.toContain('first');
+  expect(readSavedCatalog(harness.core, 'echo', account.id)?.models[0]?.id).not.toBe('first');
+  expect(await ask(account.id)).toEqual(second);
+}));
+
 test.skipIf(windows)('a refresh that waits on a version reads the agent, not a list a sign-in left meanwhile', () => withAgent(async ({ harness, client, dir, program, reads, ask, seed }) => {
   writeFileSync(program, '#!/bin/sh\necho 2.0.0\n');
   profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }];

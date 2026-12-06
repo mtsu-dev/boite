@@ -430,7 +430,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       let dropsAt = catalogDropsOf(core, providerId);
       const sameSetup = () => sameDescriptor(descriptor, descriptorAt(providerId)) && core.providers.enabled(providerId)
         && proxyRevision === proxyAt && accountRevision(params.accountId) === startedAtAccount;
-      const isCurrent = () => catalogDropsOf(core, providerId) === dropsAt
+      // A descriptor a reload loaded and has not announced yet outdates the read too: its list would be kept under that setup.
+      const isCurrent = () => catalogDropsOf(core, providerId) === dropsAt && sameDescriptor(descriptor, descriptorAt(providerId))
         && ((revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount) || sameSetup());
       const outdated = () => !isCurrent();
       outdatedReads.set(request, outdated);
