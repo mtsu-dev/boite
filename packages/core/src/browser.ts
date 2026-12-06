@@ -36,7 +36,6 @@ import {
 import type { Core } from './core.ts';
 import type { Connection } from './router.ts';
 import { refused } from './errors.ts';
-import { googleConsoleHost, holdsGoogleClient, redactGoogleClient } from './agents/mail/endpoints.ts';
 import { machineName } from './paths.ts';
 import { findChromium } from './browser/chromium.ts';
 import { PageProbes, PROBE_TIMEOUT_MS, type PageProbe, type ViewCheckOptions } from './browser/probe.ts';
@@ -61,6 +60,8 @@ import { BrowserDownloads } from './browser/downloads.ts';
 import { BrowserRecipes } from './browser/recipes.ts';
 import { historyChallenge, settleChallenge } from './browser/challenge.ts';
 import { networkCapture, networkCalls, networkDetail, NETWORK_BUFFERS, NO_NETWORK_BUFFERS, watchNetwork } from './browser/network.ts';
+import { refuseConsolePicture, throwWithoutGoogleClient, withoutGoogleClient } from './browser/google-guard.ts';
+import { BROWSER_STEP_MS, RECORDING_ACT_MS } from './browser/steps.ts';
 
 /** The process scope of the agent browser's own processes, in the trace and the registry. */
 export const BROWSER_SCOPE = 'system:browser';
@@ -78,40 +79,9 @@ const DOWNLOAD_BEGIN_MS = 2000;
 const SCREEN_TURN_MS = 5000;
 const HISTORY_MAX = 100;
 const TAB_ID = /^browser:[a-zA-Z0-9:-]{1,100}$/;
-/**
- * What each step of a queued command may take before the command fails and
- * the conversation's next command runs; the work itself goes on unwatched.
- * `start`: a browser gets 60 s to answer its start (`START_TIMEOUT_MS` in
- * `browser/engines.ts`), then up to 30 s to restore its cookies.
- * `attach`: a few DevTools calls, each failing after 30 s (`browser/cdp.ts`).
- * `wake`: three sleep steps of 5 s, after a freeze of three more (`browser/sleep.ts`).
- * `act`: twice a DevTools call's 30 s, which covers a navigation (30 s, then 10 s
- * for the DOM), an evaluate (30 s and 5 s) and the longest wait an agent asks (15 s).
- */
-const BROWSER_STEP_MS: Readonly<Record<BrowserCommandStep, number>> = { start: 90_000, attach: 60_000, wake: 30_000, act: 60_000 };
-/**
- * A recording runs between its commands, under no bound; its own commands
- * evaluate in the recorder's page with 60 s each (`browser/recorder.ts`), and a
- * stop waits for the encoder. They get what the agent's CLI still waits (120 s),
- * less a margin, so the agent hears which step failed.
- */
-const RECORDING_ACT_MS = 110_000;
 /** Commands that only report state: they answer at once, never behind the conversation's queue. */
 const READS: ReadonlySet<BrowserAction['kind']> = new Set(['status', 'profiles', 'downloads', 'recipes', 'recipe-get']);
 const DISCARDED_RECORDING_ERROR = "the recording was discarded because the agent's turn ended while it was running: stop it with recording-stop in the turn that started it";
-const CONSOLE_PICTURE = 'screenshots and recordings of Google Cloud console pages are off, as they can show an OAuth client secret; read the page with browser snapshot';
-
-/** A reply with every Google OAuth client ID and secret in its texts replaced: a picture is refused on the console instead. */
-function withoutGoogleClient<T>(value: T): T {
-  if (typeof value === 'string') return (holdsGoogleClient(value) ? redactGoogleClient(value) : value) as T;
-  if (Array.isArray(value)) return value.map(withoutGoogleClient) as T;
-  if (value === null || typeof value !== 'object') return value;
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return value;
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) out[key] = withoutGoogleClient(entry);
-  return out as T;
-}
 
 /** The late work of a command given up past a bound stops at its next step. */
 function abandoned(running: Running): Error {
@@ -471,11 +441,8 @@ export class AgentBrowser {
    * finishes, since it may be changing the page.
    */
   command(params: RpcParams<'browser.command'>, signal?: AbortSignal): Promise<BrowserReply> {
-    // What Google's console shows of an OAuth client never reaches an agent (agents/mail/endpoints.ts).
-    return this.#queued(params, signal).then(withoutGoogleClient, (error: unknown) => {
-      if (error instanceof Error && holdsGoogleClient(error.message)) error.message = redactGoogleClient(error.message);
-      throw error;
-    });
+    // What Google's console shows of an OAuth client never reaches an agent (browser/google-guard.ts).
+    return this.#queued(params, signal).then(withoutGoogleClient, throwWithoutGoogleClient);
   }
 
   /** A finished download of the conversation, read by the core itself and deleted (agents/mail/mailboxes.ts). */
@@ -758,7 +725,7 @@ export class AgentBrowser {
         await setAppearance(tab, action.colorScheme);
         this.#remote.stale(tab); return done();
       case 'screenshot': {
-        if (googleConsoleHost(tab.url)) throw refused(CONSOLE_PICTURE);
+        refuseConsolePicture(tab.url);
         // The core's own browser draws at `RENDER_SCALE`: its picture is given at the page's size (`shrink.ts`).
         // A page that cannot shrink it gets Chromium's own scaled capture; the desktop app's webview is left as its display draws it.
         const shrunk = tab.engine.hosted ? null : await this.#screen(tab, () => shrunkScreenshot((method, params) => this.#send(tab, method, params))).catch(() => null);
@@ -789,7 +756,7 @@ export class AgentBrowser {
         if (tab.network) { tab.network = null; await this.#send(tab, 'Network.enable', NO_NETWORK_BUFFERS); }
         return done({ capturing: false });
       case 'recording-start': {
-        if (googleConsoleHost(tab.url)) throw refused(CONSOLE_PICTURE);
+        refuseConsolePicture(tab.url);
         if (tab.recorder?.running) throw refused('a browser recording is already running in this tab');
         if (tab.recorder?.result) throw refused('download or discard the previous recording first');
         tab.discarded = false;

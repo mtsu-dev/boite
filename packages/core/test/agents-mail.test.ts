@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentMailbox, AgentMailItem, AgentTrigger } from '@boite/contracts';
+import { RpcErrorCode, type AgentMailbox, type AgentMailItem, type AgentTrigger } from '@boite/contracts';
 import { connect, type CoreClient } from '../src/client.ts';
 import { runCli } from '../src/cli.ts';
 import { MailSecrets } from '../src/agents/mail/secrets.ts';
 import { costing, makeAgent, scripted, settled } from './agent-fixture.ts';
 import { startFakeGoogle, TEST_ADDRESS, TEST_CLIENT, type FakeGoogle } from './fake-google.ts';
 import { echoThread, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
-import { thrown } from './settle.ts';
+import { rejection, thrown } from './settle.ts';
 
 const PROMPT = 'Tell me if a mail matters.';
 let google: FakeGoogle;
@@ -393,4 +393,44 @@ test('disconnecting revokes the access and keeps the client; removing the mochi 
   await waitFor(() => google.liveRefreshTokens() === 0);
   expect(h.core.workforce.mail.list(agent.id)).toEqual([]);
   expect(new MailSecrets(h.dataDir).get(box.id)).toBeUndefined();
+});
+
+test('mailTriggers: false refuses the plan and the sign-in and sends nothing to Google; lifted, the mail that waited comes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-mail-policy-'));
+  const policyFile = join(dir, 'policy.json');
+  const write = (policy: object | null) => {
+    if (policy === null) { rmSync(policyFile, { force: true }); return; }
+    writeFileSync(`${policyFile}.tmp`, JSON.stringify(policy));
+    renameSync(`${policyFile}.tmp`, policyFile);
+  };
+  try {
+    await h.stop();
+    h = await startTestCore({ mail: { google: google.endpoints, pollMs: 50 }, policyFile });
+    owner = await h.connect();
+    const { threadId, box } = await mailMochi();
+    write({ mailTriggers: false });
+    expect((await owner.call('policy.get', {})).locked).toEqual(['mailTriggers']);
+    const policyRefusal = { rpc: { code: RpcErrorCode.Refused, data: { policy: 'mailTriggers' } } };
+    expect((await rejection(owner.call('agents.mail.connect', { mailboxId: box.id }))).reason).toMatchObject(policyRefusal);
+    expect((await rejection(owner.call('agents.mail.plan', { threadId, name: 'Inbox', prompt: PROMPT, filter: 'all' }))).reason).toMatchObject(policyRefusal);
+    // A check already under way ends; from then on no read, renewal or revocation goes out.
+    await h.core.workforce.mail.pollNow();
+    const before = JSON.stringify([...google.calls]);
+    google.deliver({ from: 'Ana <ana@example.invalid>', to: TEST_ADDRESS, subject: 'Held by the policy', text: 'Hello.' });
+    google.expireAccess();
+    for (let pass = 0; pass < 3; pass++) await h.core.workforce.mail.pollNow();
+    expect(JSON.stringify([...google.calls])).toBe(before);
+    expect(wakes(threadId)).toEqual([]);
+    // Lifted: the mail that waited in the mailbox wakes the mochi.
+    write(null);
+    expect((await owner.call('policy.get', {})).present).toBe(false);
+    await waitFor(() => subjects(threadId).flat().includes('Held by the policy') && settled(h, threadId), 10_000);
+    // Off again, Disconnect forgets the access here without telling Google.
+    write({ mailTriggers: false });
+    await owner.call('policy.get', {});
+    await owner.call('agents.mail.disconnect', { mailboxId: box.id });
+    expect(mailbox(box.id).status).toBe('waiting');
+    expect(google.calls.get('POST /revoke') ?? 0).toBe(0);
+    expect(google.liveRefreshTokens()).toBe(1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

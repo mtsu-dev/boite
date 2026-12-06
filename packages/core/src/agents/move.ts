@@ -501,7 +501,7 @@ export class BotMoves {
     const notice: MoveNotice = {
       from: { projectId: payload.from.coreId, name: peer.name, cwd: `${peer.name}:${thread.cwd}` },
       to: { projectId: self, name: here, cwd: thread.cwd },
-      note: `You moved from ${peer.name} to ${here} on ${new Date(now).toISOString()}. Your memory, notes, routines and the end of your conversation came with you; the projects of ${peer.name} are reached as ${machineArg(this.#core, peer)}/<project> through the group. Your triggers and mailboxes stayed behind: set up again here those you still need, a mailbox on the user's card.\n\n`,
+      note: `You moved from ${peer.name} to ${here} on ${new Date(now).toISOString()}. Your memory, notes, routines and the end of your conversation came with you; the projects of ${peer.name} are reached as ${machineArg(this.#core, peer)}/<project> through the group. Your triggers and mailboxes did not come: they were removed there and the mailboxes' access revoked. Set up again here those you still need, a mailbox on the user's card.\n\n`,
       at: now,
     };
     this.#core.journal.setSetting(`${MOVE_NOTE_PREFIX}${thread.id}`, notice);

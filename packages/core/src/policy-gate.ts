@@ -30,6 +30,7 @@ const contactsOff = when('network.contacts', core => core.policy.networkOff('con
 const browserOff = when('agentBrowser', core => core.policy.agentBrowserOff());
 const desktopOff = when('agentDesktop', core => core.policy.agentDesktopOff());
 const pullRequestsOff = when('pullRequests', core => core.policy.pullRequestsOff());
+const mailOff = when('mailTriggers', core => core.policy.mailTriggersOff());
 const dictationOff = when('dictation', core => core.policy.dictation() === 'off');
 const pushOff = when('network.push', core => core.policy.networkOff('push'));
 const pluginsOff = when('plugins.install', core => core.policy.pluginInstallsOff());
@@ -120,6 +121,11 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
 
   'threads.linkPullRequest': pullRequestsOff,
   'threads.watchPullRequest': pullRequestsOff,
+
+  'agents.mail.plan': mailOff,
+  'agents.mail.client': mailOff,
+  'agents.mail.access': mailOff,
+  'agents.mail.connect': mailOff,
 };
 
 /** The methods the gate holds a rule for, which the policy test walks. */

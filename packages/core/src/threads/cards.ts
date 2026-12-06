@@ -2,6 +2,7 @@ import { permissionAutoDecision } from '@boite/contracts';
 import {
   answerAttachmentError,
   decisionAnswerText,
+  mailAccessAnswerText,
   type Attachment,
   type Message,
   type MessageId,
@@ -36,7 +37,6 @@ import type { PermissionTicket, QuestionAsk, QuestionTicket } from '../drivers/t
 import { PeerRefusal } from '../coordination-wire.ts';
 import { invalidParams, messageOf, notFound, refused, RpcFailure, unavailable } from '../errors.ts';
 import { memberNamed } from './group-spawn.ts';
-import { mailAccessAnswerText } from '../agents/mail/mailboxes.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
 import { nativeCommandPrompt } from './operations.ts';

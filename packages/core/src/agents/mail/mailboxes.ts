@@ -18,9 +18,9 @@
  */
 import { createHash } from 'node:crypto';
 import {
-  AGENT_MAILBOXES_MAX, AGENT_MAIL_FILTERS, AGENT_MAIL_PER_WAKE, GOOGLE_MAIL_SCOPE,
+  AGENT_MAILBOXES_MAX, AGENT_MAIL_ACCESS_OPTIONS, AGENT_MAIL_ACCESS_TEXT, AGENT_MAIL_FILTERS, AGENT_MAIL_PER_WAKE, AGENT_MAIL_PLAN_TEXT, GOOGLE_MAIL_SCOPE, mailPlanLines, mailSample,
   type AgentMailbox, type AgentMailItem, type AgentMailPlan, type AgentProfile, type AgentTrigger, type AgentTriggerConfig,
-  type QuestionAnswer, type RpcParams, type RpcResult, type ThreadSummary,
+  type RpcParams, type RpcResult, type ThreadSummary,
 } from '@boite/contracts';
 import type { Core } from '../../core.ts';
 import { invalidParams, messageOf, refused } from '../../errors.ts';
@@ -62,35 +62,6 @@ interface MailState { historyId: string | null; checkedAt: number | null; idleSi
 interface SignIn { listener: CallbackListener; sign: GoogleSignIn; timer: ReturnType<typeof setTimeout>; abort: AbortController }
 
 class MailboxLost extends Error {}
-
-const FILTER_TEXT: Record<(typeof AGENT_MAIL_FILTERS)[number], string> = {
-  all: 'every mail but spam, trash, drafts and what the mailbox sends',
-  'no-bulk': 'every mail but promotions, newsletters, spam, trash, drafts and what the mailbox sends',
-};
-
-function duration(seconds: number): string {
-  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
-  if (seconds % 60 === 0) return `${seconds / 60} min`;
-  return `${seconds} s`;
-}
-
-/** Up to `max` characters, cut at a word when it must be cut. */
-function excerpt(value: string, max: number): string {
-  const line = value.replace(/\s+/g, ' ').trim();
-  if (line.length <= max) return line;
-  const cut = line.slice(0, max - 1);
-  const space = cut.lastIndexOf(' ');
-  return (space > max / 2 ? cut.slice(0, space) : cut) + '…';
-}
-
-/** What the mochi reads once its access card settled. */
-export function mailAccessAnswerText(answer: QuestionAnswer): string {
-  if (answer.optionIds[0] === 'connected') {
-    const address = typeof answer.value === 'string' ? answer.value : 'the mailbox';
-    return `Connected: ${address}. Boite reads it read-only from now on; mails that arrived before are not delivered.`;
-  }
-  return 'Not now: the mailbox stays unconnected. Ask again only when the user says so.';
-}
 
 export class AgentMailboxes {
   readonly #core: Core;
@@ -168,21 +139,10 @@ export class AgentMailboxes {
     const mine = this.list(agent.id);
     const mailbox = mine.find(entry => entry.status === 'connected') ?? mine.find(entry => entry.status !== 'connected') ?? this.#create(agent);
     const client: AgentMailPlan['client'] = mailbox.hasClient || this.#clientToAdopt(mailbox.id) !== null ? 'existing' : 'create';
-    const plan: AgentMailPlan = { provider: 'google', client, mailboxId: mailbox.id, scope: GOOGLE_MAIL_SCOPE, trigger };
-    const lines = [
-      client === 'create'
-        ? 'In your Google account: a Google Cloud project with the Gmail API on and a Desktop OAuth client in Personal mode, made in Boite\'s browser, accepting Google\'s terms for it'
-        : 'The Google OAuth client Boite already holds: nothing new in your Google account',
-      'Read-only Gmail access (gmail.readonly), kept by Boite on this machine: no mail is ever sent, deleted, archived or marked',
-      mailbox.status === 'connected' && mailbox.address !== null
-        ? `Mailbox: ${excerpt(mailbox.address, 180)}, already connected`
-        : 'Mailbox: the Google account you pick on Google\'s page, from the card that follows',
-      excerpt(`Mail trigger "${excerpt(trigger.name, 60)}": ${FILTER_TEXT[trigger.filter]}, at most one wake every ${duration(trigger.cooldownSeconds)}`, 200),
-      `Its prompt (${trigger.prompt.length} characters): "${excerpt(trigger.prompt, 140)}"`,
-    ];
+    const plan: AgentMailPlan = { provider: 'google', client, mailboxId: mailbox.id, scope: GOOGLE_MAIL_SCOPE, trigger, ...(mailbox.status === 'connected' && mailbox.address !== null ? { address: mailbox.address } : {}) };
     const asked = this.#store.decisions.ask(thread, {
-      text: 'Set up a Mail trigger',
-      decision: { lines, notDone: 'Nothing else in your Google account; no mail sent, deleted or changed' },
+      text: AGENT_MAIL_PLAN_TEXT,
+      decision: mailPlanLines(plan),
     }, plan);
     return { questionId: asked.questionId, mailbox: this.#records.get('mailbox', mailbox.id), client };
   }
@@ -256,8 +216,8 @@ export class AgentMailboxes {
     const open = this.#core.threads.listQuestions(thread.id).find(question => question.mailAccess?.mailboxId === mailbox.id);
     if (open !== undefined) throw refused(`the access card for this mailbox is still open (${open.id}); wait for the user`, { field: 'mailboxId', questionId: open.id });
     const asked = this.#core.threads.cards.drawAsync(thread, {
-      text: 'Connect your mailbox',
-      options: [{ id: 'later', label: 'Not now' }],
+      text: AGENT_MAIL_ACCESS_TEXT,
+      options: AGENT_MAIL_ACCESS_OPTIONS.map(option => ({ ...option })),
       allowText: false,
       multiple: false,
       async: true,
@@ -312,6 +272,8 @@ export class AgentMailboxes {
     const pending = this.#signIns.get(id);
     if (pending === undefined) return 'stray';
     try {
+      // A sign-in opened before the policy turned Mail triggers off exchanges no code.
+      if (this.#core.policy.mailTriggersOff()) throw new MailboxLost('the machine policy turns Mail triggers off (key mailTriggers)');
       const google = await this.#google();
       const secret = this.#secrets.get(id);
       if (secret === undefined) throw new Error('the mailbox lost its client');
@@ -374,7 +336,7 @@ export class AgentMailboxes {
     });
     this.#forgetCache(mailbox.id);
     this.#core.workforce.changed();
-    if (secret?.refreshToken !== undefined) {
+    if (secret?.refreshToken !== undefined && !this.#core.policy.mailTriggersOff()) {
       const google = await this.#google();
       await google.googleRevoke(this.#endpoints, secret, secret.refreshToken);
     }
@@ -393,7 +355,7 @@ export class AgentMailboxes {
         try { this.#secrets.set(mailbox.id, undefined); }
         catch (error) { this.#core.log('warn', messageOf(error)); }
         this.#core.secrets.masks.removeScope(MASK_SCOPE + mailbox.id);
-        if (secret?.refreshToken !== undefined) {
+        if (secret?.refreshToken !== undefined && !this.#core.policy.mailTriggersOff()) {
           const token = secret.refreshToken;
           void this.#google().then(google => google.googleRevoke(this.#endpoints, secret, token)).catch(() => undefined);
         }
@@ -457,18 +419,7 @@ export class AgentMailboxes {
   }
 
   /** What Tester sends: a sample, nothing read from the mailbox. */
-  sample(): AgentMailItem {
-    return {
-      id: 'sample',
-      from: 'Boite <sample@example.invalid>',
-      to: ['you@example.invalid'],
-      subject: 'Sample mail to test this trigger',
-      date: new Date().toISOString(),
-      text: 'Boite sent this sample to test the trigger. Nothing was read from the mailbox.',
-      attachments: [],
-      link: 'https://mail.google.com/',
-    };
-  }
+  sample(): AgentMailItem { return mailSample(new Date().toISOString()); }
 
   /**
    * The turn that quotes these mails was admitted: they leave the trigger's
@@ -530,6 +481,8 @@ export class AgentMailboxes {
   }
 
   async #poll(): Promise<void> {
+    // The admin policy's `mailTriggers: false`: nothing goes to the provider; the mails wait in the mailbox for the policy to lift.
+    if (this.#core.policy.mailTriggersOff()) return;
     for (const mailbox of this.#records.list('mailbox')) {
       if (this.#shutdown.signal.aborted || this.#core.stopping) return;
       if (mailbox.status !== 'connected') continue;

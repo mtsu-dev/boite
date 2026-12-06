@@ -812,10 +812,17 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.trigger.remove', p => store.triggers.remove(p));
   core.router.register('agents.trigger.test', p => store.triggers.test(p));
   // A mochi's own Mail trigger, on its cards; the sign-in itself is the owner's (access.ts).
+  // A pasted client secret, as an MCP server's: never over a plain link.
+  const plain = (method: string, params: { client?: { clientSecret?: unknown } } | undefined, connection: { encrypted?: boolean }) => {
+    const secret = params?.client?.clientSecret;
+    if (connection.encrypted !== true && typeof secret === 'string' && secret.length > 0) {
+      throw refused(`${method}: a client secret travels only over an encrypted link`, { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+    }
+  };
   core.router.register('agents.mail.plan', p => store.mail.plan(p));
-  core.router.register('agents.mail.client', p => store.mail.client(p));
+  core.router.register('agents.mail.client', (p, { connection }) => { plain('agents.mail.client', p, connection); return store.mail.client(p); });
   core.router.register('agents.mail.access', p => store.mail.access(p));
-  core.router.register('agents.mail.connect', p => store.mail.connect(p));
+  core.router.register('agents.mail.connect', (p, { connection }) => { plain('agents.mail.connect', p, connection); return store.mail.connect(p); });
   core.router.register('agents.mail.disconnect', p => store.mail.disconnect(p));
   core.router.register('agents.trigger.rotateSecret', (p, ctx) => store.triggers.rotateSecret(p, ctx.connection.encrypted === true));
   core.router.register('agents.watch', p => store.watch(p));
