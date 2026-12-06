@@ -508,6 +508,38 @@ that would go through the DOM refuses them and nothing is clicked; `back` and
 `Map`, so a name an object inherits (`constructor`, `__proto__`) is refused as
 unknown.
 
+`K.point` in the page kit refuses a target input cannot reach, says why, and
+nothing is clicked, typed or hovered. Disabled: the `disabled` attribute or a
+disabled `<fieldset>` around it, an `inert` ancestor, an open modal `<dialog>`
+that does not hold it, or `aria-disabled="true"` on it or an ancestor; that
+last is the page's word, not the browser's, so `--force` still clicks it and
+typing ignores it. Not visible: the `hidden` attribute, a closed `<details>`
+(its summary aside), `display: none` or `content-visibility: hidden` on it, an
+ancestor or a shadow host, named, `visibility: hidden` and the ancestor that
+set it, or no size. Outside the viewport: a box scrolling does not bring into
+view, as a skip link at `left: -9999px`. A covered target names what the click
+would reach, or, when that is the element's own container, the ancestor whose
+overflow or `clip-path` cuts it away at that point.
+
+`select` on a `<select>` sets its options in the page (`K.select`). On a list
+a page builds itself, `K.customList` reads a combobox (`role=combobox`, or
+`aria-haspopup=listbox`) or a listbox: the options of the listboxes it names
+with `aria-controls` or `aria-owns`, on it or on a combobox or input inside it,
+else of a listbox inside it. A combobox tied to its list in none of these ways
+is refused once opened: a list on screen may be another control's. The core clicks
+a closed combobox open with native input, as a person would, waits up to 2 s
+for it to say `aria-expanded="true"` and list options, then the kit matches
+each value against every option: its `data-value` or `value`, its name, then
+its name in any case with spaces evened out. All values are checked before the
+first click: one no option matches is refused with the first 25 names, an
+option marked `aria-disabled` or `data-disabled` is refused, and so are several
+values for a list without `aria-multiselectable`. Each option is then clicked
+with native input through a ref it gets; a list that closed after a pick is
+opened again, and a failure after a pick names what was selected before it. An option a
+multiple list has already selected is not clicked again, since a click would
+drop it. A combobox that lists nothing once open may search: the error says to
+fill it first.
+
 ## Frames from other origins
 
 The page kit reads a frame of its own origin through the iframe, and measures
@@ -542,6 +574,22 @@ box, scaled with it. A point outside a parent's view, or where something is
 drawn over an iframe, is refused like any covered element, and `--force`
 clicks it through the DOM. After a navigation of the top document the iframe refs of a route
 name nothing, so an old frame ref is refused by name.
+
+A new top document numbers its refs from `e1` again, so the core keeps the
+token and address of the top document its last snapshot read
+(`SnapshotState.top`), and `K.check` refuses a top ref once the page holds
+another document: `ref @e3 belongs to an earlier page, <url>; take a new
+snapshot of this one`, even when the new page has given out refs of its own.
+A page that draws an element again (a framework rendering a list anew) leaves
+its ref on a detached node. The kit remembers, for the last 5000 refs it
+listed, the role and name it printed; a stale ref whose role and name exactly
+one visible element of the same document now has moves to that element (a
+search past 20,000 elements proves nothing and refuses), and
+the command's result carries `the page replaced @e8; the command went to the
+button "Save" that took its place`. The element it named, put back later,
+gets a new ref. With none or several such elements the
+command is refused with the role and name, the count, and the advice to take a
+new snapshot.
 
 A control whose name is empty, or the same as another control's of the same
 role in the snapshot of its document, carries a hint after its ref and flags,
@@ -1054,6 +1102,13 @@ snapshot prints no change, that an added row prints its line alone and that a
 name no longer shared drops its hint. It counts a name in a frame of the same
 origin apart from its page's, and lists all ten buttons of a frame of another
 site below 550 hinted icon buttons, within the size and with a quiet repeat.
+On a page of lists it selects in a combobox drawn as a portal after a delay,
+refuses its disabled option, an unknown value, two values and a combobox tied
+to no list, selects two
+options of a multiple listbox, refuses a click on a target hidden each way,
+disabled by a fieldset or `aria-disabled` (then clicks the latter forced), off
+screen or clipped, follows a ref to a button drawn again, refuses one with two
+twins, and refuses a ref of that page once the tab shows another.
 It right-clicks, middle-clicks with Control and Shift held, double-clicks with
 Shift held, right-clicks and double-clicks through a cover with `--force`,
 checking the pointer type of each event, refuses back and forward there,
