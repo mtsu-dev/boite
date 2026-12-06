@@ -204,7 +204,7 @@ export class AccountStore {
           if (grants.some(g => g.accountId === accountId)) this.#core.journal.setSetting('agents:account-grants', grants.filter(g => g.accountId !== accountId));
         },
       );
-      this.#core.bus.emit('accounts.removed', { accountId });
+      this.#refusals.delete(accountId); this.#core.bus.emit('accounts.removed', { accountId });
     } finally { this.#removing.delete(accountId); }
   }
 
