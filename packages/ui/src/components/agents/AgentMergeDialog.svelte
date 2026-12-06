@@ -2,7 +2,8 @@
   import { onMount, tick } from 'svelte';
   import { X } from '@lucide/svelte';
   import type { AgentMergeCandidate, AgentMergePreview, AgentMergeResult } from '@boite/contracts';
-  import { mergeRequestId, memorySize, planLines, problemText, undoReason } from '../../lib/agent-merge.svelte';
+  import { mergeRequestId, undoReason } from '../../lib/agent-merge.svelte';
+  import { memorySize, planLines, problemText } from '../../lib/agent-merge-plan';
   import { AgentsView, statusOf } from '../../lib/agents.svelte';
   import { avatarLit } from '../../lib/avatar-lit';
   import { Closing } from '../../lib/closing.svelte';
