@@ -412,6 +412,35 @@ conversation stays archived where it was. A mochi at work moves once its turn
 and the threads it started are done. Its `skills/` and `notebooks/` folders
 and its choice of connectors stay behind.
 
+## Merge mochis into one
+
+Right click a mochi in the sidebar and pick Merge into one…, or press and hold
+it on a phone's Mochis screen. Check the mochis that go together, give the
+merged mochi a name and press Merge. The screen shows before the click what the
+merged mochi gets, and how many mochis you will have after.
+
+- The merged mochi is new, with a fresh conversation. It takes the face, model,
+  account and When it writes to you of the mochi whose menu you opened.
+- Its memory stays light: a short map, and a notebook per old mochi with its
+  role, instructions and memory, read only when that subject comes up. Their
+  notebooks and skills come along; two with the same name get the old mochi's
+  name in front.
+- It keeps every project, routine, event trigger (same address and secret),
+  thread on their desks and team place. Its rights and permission mode are the
+  strictest of theirs; its daily budget is the sum of theirs, or none if one of
+  them had no cap.
+- The old mochis are archived, not deleted. Their conversations stay readable in
+  Archived threads, in Settings, General.
+
+A built-in mochi, one at work, one waiting on your answer, one moving to
+another machine or in a team another machine holds is greyed, with the reason
+beside it.
+
+Undo, right after the merge or later from the merged mochi's menu with Undo the
+merge, brings the old mochis back as they were and archives the merged one.
+The entry is greyed with the reason when it cannot, for instance once you
+restored one of the old mochis yourself.
+
 ## Teams
 
 In Nightly and Dev, turn on Teams in Settings, Experiments. In a Release,
