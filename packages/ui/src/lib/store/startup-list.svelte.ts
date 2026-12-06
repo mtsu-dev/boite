@@ -50,6 +50,9 @@ const layoutNow = (): LayoutState => {
 const moved = (was: LayoutState, now: LayoutState, keys: ReadonlySet<string>): boolean => was.folds !== now.folds ||
   now.groups.some((group, i) => JSON.stringify(group.filter(key => keys.has(key))) !== JSON.stringify(was.groups[i]!.filter(key => keys.has(key))));
 
+/** Set each time a startup list is kept: `bench/startup-restore.ts` waits on it. */
+const LIST_MARK = 'boite:startup-list';
+
 function visibleRows(rows: readonly ThreadSummary[], open: string | null, budget: number): ThreadSummary[] {
   const byId = new Map(rows.filter(row => !row.incognito && !row.incognitoParent).map(row => [row.id, row]));
   const kept = new Map<string, ThreadSummary>();
@@ -642,7 +645,12 @@ export class StartupListState {
           historyBudget -= bytes;
           history.push(summary);
         }
-        void snapshots.writeList(machine, scope, mark, held, current);
+        void snapshots.writeList(machine, scope, mark, held, current).then(kept => {
+          // The startup bench starts its launch once a kept copy names the conversation it opened; one mark, the last.
+          if (!kept || typeof performance === 'undefined') return;
+          performance.clearMarks?.(LIST_MARK);
+          performance.mark?.(LIST_MARK, { detail: { open: held.open, agents: held.agents !== undefined } });
+        });
       }, { timeout: 1000, fallback: 20 });
     }, 350);
     this.#cancel = () => clearTimeout(timer);

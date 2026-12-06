@@ -281,8 +281,9 @@ async function once(target: string, firstUrl: () => Promise<string>, longId: str
       await page.waitFor(holds(longId), 30_000);
       // The scale the agent names for this model alone, read before the copy is kept.
       if (AGENT === 'acp') await page.waitFor('!!document.querySelector(\'[data-testid="composer-effort"]\')?.checkVisibility()', 30_000);
-      // The startup list is written when the page is idle: let the open land in it.
-      await sleep(2_500);
+      // The startup list is written when the page is idle: the launch waits for a kept copy that opens this conversation
+      // (with the agents its composer reads), or it could start from one written before the open.
+      await page.waitFor(`performance.getEntriesByName('boite:startup-list').some(entry => entry.detail?.open === '${longId}'${AGENT === 'acp' ? ' && entry.detail?.agents' : ''})`, 30_000);
     } finally {
       await page.close();
     }

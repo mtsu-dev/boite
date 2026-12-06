@@ -181,10 +181,11 @@ export class SettingsStore {
     // Only an account the gateway answered for before or answers for now: a
     // refusal kept on any other one came from its own sign-in, and a proxy
     // that never served it has nothing to say about it. Cleared now: a refusal
-    // recorded after this change is the agent's own, and stays.
+    // recorded after this change is the agent's own, and stays. Judged on the
+    // setup the clients were told of: a reload that may yet fail does not decide.
     const rechecked = new Set<string>();
     for (const account of this.#core.accounts.list()) {
-      const provider = this.#core.providers.get(account.providerId);
+      const provider = this.#core.providers.announcedDescriptor(account.providerId);
       if (subscriptionProxyOf(previous, provider) === null && subscriptionProxyOf(next, provider) === null) continue;
       rechecked.add(account.id);
       this.#core.journal.deleteSetting(`account-auth-rejected:${account.id}`);

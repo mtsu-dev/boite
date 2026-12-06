@@ -410,7 +410,8 @@ IndexedDB read, the decryption and the timeline's own drawing.
 app opens again on the conversation left open, on a device that keeps its
 encrypted copy. The real core holds the 200-message conversation of
 `tests/e2e/lib/long-thread.ts`. Each run is a fresh browser profile that opens
-it once, waits until the copy and the startup list are written, then starts
+it once, waits until the copy is written and a startup list kept after the open
+names that conversation (the store's `boite:startup-list` mark), then starts
 again, measured from navigation start:
 
 - desktop: a browser at 1280x900 with the owner's token. It is not the desktop

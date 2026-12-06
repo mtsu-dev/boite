@@ -30,6 +30,7 @@ import { ProcRegistry } from './procs.ts';
 import { attachResourceLog } from './resource-log.ts';
 import { ProjectStore } from './projects.ts';
 import { PROVIDER_SWITCHES, ProviderRegistry } from './providers/loader.ts';
+import { settleRemovals } from './providers/removals.ts';
 import { Router } from './router.ts';
 import { Scheduler } from './scheduler.ts';
 import { SessionStore } from './sessions.ts';
@@ -436,6 +437,8 @@ export class Core {
       (moved) => this.bus.emit('client.desktopExperiments', moved),
       this.version,
     );
+    // A removal the last core stopped in the middle of settles before the first load reads the folder.
+    settleRemovals(join(this.dataDir, 'providers'), (level, message) => this.log(level, message));
     this.providers = new ProviderRegistry(this.dataDir, message => this.logs.warn(message, { source: 'providers', event: 'provider.revision-key-failed' }));
     this.providers.loadSwitches(this.journal.getSetting(PROVIDER_SWITCHES));
     this.providers.policyBlock = (id) => {

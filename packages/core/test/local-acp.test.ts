@@ -330,24 +330,69 @@ test('a removal whose reload passed answers once the provider left, even when it
   locked.mockRestore();
   expect(list.loaded.some((entry) => entry.id === 'first')).toBe(false);
   expect(existsSync(file)).toBe(false);
+  // Marked removed, so the next start deletes it rather than putting it back.
+  expect(existsSync(`${file}.removed`)).toBe(true);
   expect((await client.call('providers.reload', {})).loaded.some((entry) => entry.id === 'first')).toBe(false);
   rmSync(aside, { recursive: true, force: true });
 });
 
-test('a file a removal set aside before its core stopped is deleted at the next start', async () => {
+test('at the next start, a file set aside by a removal that passed is deleted and one whose removal never finished comes back', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const descriptor = JSON.parse(readFileSync(join(harness.dataDir, 'providers', 'first.json'), 'utf8')) as Record<string, unknown>;
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-local-removing-'));
-  mkdirSync(join(dataDir, 'providers'), { recursive: true });
-  writeFileSync(join(dataDir, 'providers', 'gone.json.removing'), '{"env":{"TOKEN":"secret"}}', { mode: 0o600 });
-  // One it cannot delete (held, here a folder) leaves the start alone, and a name that is no descriptor's is not its to delete.
-  mkdirSync(join(dataDir, 'providers', 'held.json.removing', 'inside'), { recursive: true });
-  writeFileSync(join(dataDir, 'providers', 'notes.removing'), 'mine');
+  const dir = join(dataDir, 'providers');
+  mkdirSync(dir, { recursive: true });
+  // Removed and announced, the file locked at the time: marked removed.
+  writeFileSync(join(dir, 'gone.json.removing'), '{"env":{"TOKEN":"secret"}}', { mode: 0o600 });
+  writeFileSync(join(dir, 'gone.json.removed'), '');
+  // Its reload failed and the rename back too: the only copy of a provider the clients still list.
+  writeFileSync(join(dir, 'back.json.removing'), JSON.stringify({ ...descriptor, id: 'back', name: 'back', shortName: 'back' }), { mode: 0o600 });
+  // One it cannot delete (held, here a folder) leaves the start alone, and a name that is no descriptor's is not its to touch.
+  mkdirSync(join(dir, 'held.json.removing', 'inside'), { recursive: true });
+  writeFileSync(join(dir, 'held.json.removed'), '');
+  writeFileSync(join(dir, 'notes.removing'), 'mine');
   const again = await startTestCore({ dataDir });
   try {
-    expect(readdirSync(join(dataDir, 'providers')).filter((name) => name.endsWith('.removing')).sort()).toEqual(['held.json.removing', 'notes.removing']);
+    expect(readdirSync(dir).sort()).toEqual(['back.json', 'held.json.removed', 'held.json.removing', 'notes.removing']);
+    expect(again.core.providers.get('back')).toBeDefined();
   } finally {
     await again.stop();
     rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+test('a gateway turned on during a reload that fails keeps the refusals of an agent only that reload made it serve', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const providers = harness.core.providers;
+  const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'first')!;
+  const mark = `account-auth-rejected:${account.id}`;
+  harness.core.journal.setSetting(mark, true);
+  const load = providers.load.bind(providers);
+  const settle = providers.settle.bind(providers);
+  let armed = false;
+  let fail: ((error: Error) => void) | undefined;
+  spyOn(providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((_, reject) => { fail = reject; });
+  });
+  // The reload reads a descriptor of the agent the gateway would serve, then fails and puts the last one back.
+  spyOn(providers, 'load').mockImplementation(() => {
+    armed = true;
+    const result = load();
+    const entries = (providers as unknown as { entries: Map<string, { descriptor: Record<string, unknown> }> }).entries;
+    const entry = entries.get('first')!;
+    entries.set('first', { ...entry, descriptor: { ...entry.descriptor, protocol: 'claude-sdk' } });
+    return result;
+  });
+  const reloaded = refusal(client.call('providers.reload', {}));
+  await waitFor(() => fail !== undefined);
+  harness.core.settings.set({ subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/' } });
+  fail!(new Error('the version read failed'));
+  await reloaded;
+  await Bun.sleep(50);
+  expect(providers.get('first')?.protocol).toBe('acp');
+  expect(harness.core.journal.getSetting(mark)).toBe(true);
 });
 
 test('a gateway change clears the sign-in refusals it answers for at once, and a refusal recorded during a reload stays', async () => {
@@ -359,6 +404,11 @@ test('a gateway change clears the sign-in refusals it answers for at once, and a
   const get = providers.get.bind(providers);
   spyOn(providers, 'get').mockImplementation((id) => {
     const provider = get(id);
+    return id === 'echo' && provider !== undefined ? { ...provider, protocol: 'claude-sdk' } : provider;
+  });
+  const announced = providers.announcedDescriptor.bind(providers);
+  spyOn(providers, 'announcedDescriptor').mockImplementation((id) => {
+    const provider = announced(id);
     return id === 'echo' && provider !== undefined ? { ...provider, protocol: 'claude-sdk' } : provider;
   });
   const load = providers.load.bind(providers);

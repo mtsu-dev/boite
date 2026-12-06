@@ -343,6 +343,18 @@ export class ProviderRegistry {
     this.rejected = snapshot.rejected;
   }
 
+  /** What the clients were told of while a reload holds a setup it has not announced (`reloadNow`), else null. */
+  #announced: Map<ProviderId, LoadedProvider> | null = null;
+
+  holdAnnounced(entries: Map<ProviderId, LoadedProvider> | null): void {
+    this.#announced = entries;
+  }
+
+  /** The descriptor the clients were last told of: one a running reload read and may yet undo does not count. */
+  announcedDescriptor(id: ProviderId): ProviderDescriptor | undefined {
+    return (this.#announced ?? this.entries).get(id)?.descriptor;
+  }
+
   load(): ProviderLoadResult {
     // A reload is also how a program installed or moved outside Boite is found at once.
     forgetWhich();
@@ -747,13 +759,17 @@ export function registerProviderMethods(core: Core): void {
   // A reload that fails puts back the registry last announced: nothing may read a setup no client was told of.
   const reloadNow = async (): Promise<ProviderLoadResult> => {
     const announced = core.providers.snapshot();
+    core.providers.holdAnnounced(announced.entries);
     core.providers.load();
     try {
       await settledReads();
+      core.providers.holdAnnounced(null);
       announce('a reload', true);
     } catch (error) {
       core.providers.restore(announced);
       throw error;
+    } finally {
+      core.providers.holdAnnounced(null);
     }
     return core.providers.list();
   };
