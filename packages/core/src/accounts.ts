@@ -419,7 +419,9 @@ export class AccountStore {
         for (const providerId of missing) {
           const { account, provider } = this.#store({ providerId, label: 'Default', useDefaultLocation: true });
           stored.push({ account, next: account });
-          this.prepare(account, provider);
+          // A file it could not write (a full disk) fails no reload: the agent's start reports what is missing.
+          try { this.prepare(account, provider); }
+          catch (error) { this.#core.log('warn', `accounts: preparing ${account.label} (${provider.id}): ${messageOf(error)}`); }
           stored[stored.length - 1]!.next = this.#storeStatus(account, this.#statusOf(account));
         }
       })();

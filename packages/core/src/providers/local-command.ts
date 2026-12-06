@@ -4,7 +4,7 @@
  * `<dataDir>/providers/`, so the loader and the ACP driver
  * treat it like a file written by hand.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   checkLocalAcpCommand,
@@ -136,16 +136,18 @@ export function registerLocalCommands(core: Core, reload: () => Promise<Provider
     }
     for (const thread of threads) core.threads.releaseAgent(thread.id);
     const file = core.providers.userFile(id);
-    const kept = file !== undefined && existsSync(file) ? { file, data: readFileSync(file) } : null;
-    if (kept !== null) unlinkSync(kept.file);
+    // Moved aside, not deleted: the loader reads only `*.json`, and a rename back needs no room on the disk.
+    const aside = file !== undefined && existsSync(file) ? { file, moved: `${file}.removing` } : null;
+    if (aside !== null) renameSync(aside.file, aside.moved);
     try {
-      return await reload();
+      const list = await reload();
+      if (aside !== null) rmSync(aside.moved, { force: true });
+      return list;
     } catch (error) {
       // The failed reload put the provider back: its file comes back with it, or the next reload would remove it unasked.
-      if (kept !== null) {
-        const partial = `${kept.file}.${process.pid}.part`;
-        writeFileSync(partial, kept.data, { mode: 0o600 });
-        renameSync(partial, kept.file);
+      if (aside !== null) {
+        try { renameSync(aside.moved, aside.file); }
+        catch (back) { core.log('error', `${aside.file} could not be put back after a failed removal: ${back instanceof Error ? back.message : String(back)}`); }
       }
       throw error;
     }

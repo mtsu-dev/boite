@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
@@ -252,10 +252,14 @@ test('a reload whose new default account the journal refuses to mark checked sto
   const dir = join(harness.dataDir, 'providers');
   const first = JSON.parse(readFileSync(join(dir, 'first.json'), 'utf8')) as Record<string, unknown>;
   for (const id of ['second', 'third']) writeFileSync(join(dir, `${id}.json`), JSON.stringify({ ...first, id, name: id, shortName: id }));
-  // A finished message's late text waits in the 16 ms buffer, which the accounts' writes flush first.
+  // A finished message's late text waits in the 16 ms buffer as the default accounts are written.
   const journal = harness.core.journal;
   journal.putMessage({ id: 'msg-late', threadId: 'thr-late', turnId: 'turn-late', role: 'assistant', state: 'complete', createdAt: Date.now(), parts: [{ type: 'text', text: 'kept' }] });
-  journal.appendDelta('thr-late', 'msg-late', 0, ' and late');
+  const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+  const late = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementation(() => {
+    if (!journal.getMessage('msg-late')?.parts.some((part) => part.type === 'text' && part.text.endsWith('late'))) journal.appendDelta('thr-late', 'msg-late', 0, ' and late');
+    ensureDefaults();
+  });
   const heard: string[] = [];
   client.on('accounts.updated', (account) => { heard.push(account.providerId); });
   const append = journal.append.bind(journal);
@@ -265,6 +269,7 @@ test('a reload whose new default account the journal refuses to mark checked sto
   }) as typeof journal.append);
   expect((await refusal(client.call('providers.reload', {}))).code).toBe(RpcErrorCode.Internal);
   refuse.mockRestore();
+  late.mockRestore();
   const added = async () => (await client.call('accounts.list', {})).map((account) => account.providerId).filter((id) => id === 'second' || id === 'third').sort();
   expect(await added()).toEqual([]);
   expect(harness.core.providers.get('second')).toBeUndefined();
@@ -276,16 +281,39 @@ test('a reload whose new default account the journal refuses to mark checked sto
   expect(await added()).toEqual(['second', 'third']);
 });
 
+test('a default account whose files cannot be prepared is still stored, so the reload passes', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const dir = join(harness.dataDir, 'providers');
+  const first = JSON.parse(readFileSync(join(dir, 'first.json'), 'utf8')) as Record<string, unknown>;
+  writeFileSync(join(dir, 'second.json'), JSON.stringify({ ...first, id: 'second', name: 'second', shortName: 'second' }));
+  const prepare = harness.core.accounts.prepare.bind(harness.core.accounts);
+  const full = spyOn(harness.core.accounts, 'prepare').mockImplementation((account, provider) => {
+    if (account.providerId === 'second') throw new Error('no space left on device');
+    return prepare(account, provider);
+  });
+  const list = await client.call('providers.reload', {});
+  full.mockRestore();
+  expect(list.loaded.some((entry) => entry.id === 'second')).toBe(true);
+  expect((await client.call('accounts.list', {})).some((account) => account.providerId === 'second')).toBe(true);
+});
+
 test('a removal whose reload fails keeps the descriptor, so the provider it puts back survives the next reload', async () => {
   await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
   const file = join(harness.dataDir, 'providers', 'first.json');
   const before = readFileSync(file, 'utf8');
-  const refuse = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce(() => { throw new Error('the journal refused the write'); });
+  // The disk takes no new file meanwhile: a directory sits where a rewrite would stage its copy.
+  const staged = `${file}.${process.pid}.part`;
+  const refuse = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce(() => {
+    mkdirSync(staged);
+    throw new Error('the journal refused the write');
+  });
   expect((await refusal(client.call('providers.removeLocal', { providerId: 'first' }))).code).toBe(RpcErrorCode.Internal);
   refuse.mockRestore();
+  rmSync(staged, { recursive: true, force: true });
   expect(harness.core.providers.get('first')).toBeDefined();
   expect(existsSync(file) ? readFileSync(file, 'utf8') : null).toBe(before);
-  expect((statSync(file).mode & 0o777).toString(8)).toBe('600');
+  if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(readdirSync(join(harness.dataDir, 'providers')).filter((name) => name.startsWith('first.'))).toEqual(['first.json']);
   const list = await client.call('providers.reload', {});
   expect(list.loaded.some((entry) => entry.id === 'first')).toBe(true);
 });
