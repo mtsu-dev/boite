@@ -53,11 +53,12 @@ export function npmUpdate(program: string, pkg: string | undefined, latest: stri
   return { args: ['install', '-g', `--allow-scripts=${pkg}`, spec], command: { executable: npm.executable, prefix: [npm.script], shown: program, updateEnv: {} }, label: `npm install -g ${spec}`, install, version: latest };
 }
 
-/** The npm a Node install ships beside the package, run by that install's `node`; null when the prefix holds no Node of its own. */
+/** The npm a Node install ships beside the package, run by that install's `node`; null when the prefix holds no Node of its own, and on Windows. */
 function ownNpm(install: NpmInstall): NpmCommand | null {
-  const windows = process.platform === 'win32';
-  const executable = windows ? join(install.prefix, 'node.exe') : join(install.prefix, 'bin', 'node');
-  const script = join(install.prefix, ...(windows ? [] : ['lib']), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  // Windows keeps the npm found on PATH: its managers put their Node there themselves.
+  if (process.platform === 'win32') return null;
+  const executable = join(install.prefix, 'bin', 'node');
+  const script = join(install.prefix, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
   return existsSync(executable) && existsSync(script) ? { executable, script } : null;
 }
 

@@ -1,18 +1,27 @@
+import { isAbsolute } from 'node:path';
 import { launchOf as gitLaunchOf } from './git/command.ts';
-import { nodeManagerLaunchPath } from './providers/node-managers.ts';
+import { nodeManagerLaunchPath, nodeManagersApplied } from './providers/node-managers.ts';
+import { programBehindWrappers } from './providers/resolve.ts';
 
 type Env = Record<string, string | undefined>;
 
 /**
- * The executable and environment a process starts with, for `procs.ts`. Git
- * gets its Windows launch (`git/command.ts`). A program that lives in a Node a
- * version manager holds starts with that Node first on its PATH, so its
- * `node`, and the `npm` or `node` it calls, are its own
- * (`providers/node-managers.ts`). Anything else keeps its environment, and an
+ * `env` with the PATH `program` starts with when it lives in a Node a version
+ * manager holds, or is a launcher (the BoiteOS one, a tracer) whose next copy
+ * on PATH does: that Node first, so the `#!/usr/bin/env node` of the agent and
+ * the `npm` or `node` its commands call are its own
+ * (`providers/node-managers.ts`). Anything else keeps `env` as it is, and an
  * absent one stays absent (inherited).
  */
+export function withOwnNode<E extends Env | undefined>(program: string, env: E): E {
+  if (!nodeManagersApplied() || !isAbsolute(program)) return env;
+  const PATH = (env ?? process.env)['PATH'];
+  const own = nodeManagerLaunchPath(program, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(program), PATH);
+  return (own === null ? env : { ...(env ?? process.env), PATH: own }) as E;
+}
+
+/** The executable and environment a process starts with, for `procs.ts`: git's Windows launch (`git/command.ts`), then `withOwnNode`. */
 export function launchOf<E extends Env | undefined>(cmd: string, env: E): [string, E] {
   const [command, launchEnv] = gitLaunchOf(cmd, env);
-  const PATH = nodeManagerLaunchPath(command, (launchEnv ?? process.env)['PATH']);
-  return [command, (PATH === null ? launchEnv : { ...(launchEnv ?? process.env), PATH }) as E];
+  return [command, withOwnNode(command, launchEnv)];
 }

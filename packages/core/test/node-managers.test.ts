@@ -9,6 +9,7 @@ import { Bus } from '../src/bus.ts';
 import { Journal } from '../src/journal.ts';
 import { createPosixPlatform } from '../src/platform/posix.ts';
 import { ProcRegistry } from '../src/procs.ts';
+import { withOwnNode } from '../src/spawn-launch.ts';
 import { ProviderRegistry } from '../src/providers/loader.ts';
 import { programBehindWrappers, resolveCommand } from '../src/providers/resolve.ts';
 import { forgetWhich, which } from '../src/providers/which.ts';
@@ -112,30 +113,42 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs({ XDG_CONFIG_HOME: join(home, 'config') })).toEqual([bin]);
   });
 
-  test('nvm: an alias that is no small regular file is not read', () => {
-    prefix(join(home, '.nvm/versions/node/v22.11.0'));
+  test('nvm: an alias that is no small regular file, or that sits behind a folder leading out of alias, is not read', () => {
+    const bin = prefix(join(home, '.nvm/versions/node/v22.11.0'));
     link('/dev/zero', join(home, '.nvm/alias/default'));
     expect(dirs()).toEqual([]);
+    rmSync(join(home, '.nvm/alias/default'));
+    file(join(home, '.nvm/alias/default'), 'lts/iron\n');
+    file(join(home, 'outside/iron'), 'v22.11.0\n');
+    link(join(home, 'outside'), join(home, '.nvm/alias/lts'));
+    expect(dirs()).toEqual([]);
+    rmSync(join(home, '.nvm/alias/lts'));
+    file(join(home, '.nvm/alias/lts/iron'), 'v22.11.0\n');
+    expect(dirs()).toEqual([bin]);
   });
 
-  test('fnm: the default alias link, under the XDG data dir on Linux and Application Support on macOS', () => {
-    prefix(join(home, '.local/share/fnm/node-versions/v22.11.0/installation'));
+  test('fnm: the install its default alias links to, under the XDG data dir on Linux and Application Support on macOS', () => {
+    const xdg = prefix(join(home, '.local/share/fnm/node-versions/v22.11.0/installation'));
     link('../node-versions/v22.11.0/installation', join(home, '.local/share/fnm/aliases/default'));
-    expect(dirs()).toEqual([join(home, '.local/share/fnm/aliases/default/bin')]);
-
+    expect(dirs()).toEqual([xdg]);
     rmSync(join(home, '.local'), { recursive: true });
     const support = join(home, 'Library/Application Support/fnm');
-    prefix(join(support, 'node-versions/v20.0.0/installation'));
+    const mac = prefix(join(support, 'node-versions/v20.0.0/installation'));
     link('../node-versions/v20.0.0/installation', join(support, 'aliases/default'));
-    expect(dirs({}, 'macos')).toEqual([join(support, 'aliases/default/bin')]);
+    expect(dirs({}, 'macos')).toEqual([mac]);
     // fnm uses one folder: the XDG one when it exists, before the legacy ~/.fnm.
-    prefix(join(home, '.fnm/node-versions/v18.0.0/installation'));
+    const legacy = prefix(join(home, '.fnm/node-versions/v18.0.0/installation'));
     link('../node-versions/v18.0.0/installation', join(home, '.fnm/aliases/default'));
-    expect(dirs({}, 'macos')).toEqual([join(home, '.fnm/aliases/default/bin')]);
+    expect(dirs({}, 'macos')).toEqual([legacy]);
     prefix(join(home, '.local/share/fnm/node-versions/v22.11.0/installation'));
     link('../node-versions/v22.11.0/installation', join(home, '.local/share/fnm/aliases/default'));
-    expect(dirs({}, 'macos')).toEqual([join(home, '.local/share/fnm/aliases/default/bin')]);
-    expect(dirs({ FNM_DIR: join(home, '.fnm') }, 'macos')).toEqual([join(home, '.fnm/aliases/default/bin')]);
+    expect(dirs({}, 'macos')).toEqual([xdg]);
+    expect(dirs({ FNM_DIR: join(home, '.fnm') }, 'macos')).toEqual([legacy]);
+    // A default that links out of fnm's folder is none.
+    const outside = prefix(join(home, 'elsewhere/node'));
+    rmSync(join(home, '.fnm/aliases/default'));
+    link(dirname(outside), join(home, '.fnm/aliases/default'));
+    expect(dirs({ FNM_DIR: join(home, '.fnm') })).toEqual([]);
   });
 
   test('volta: its shim directory', () => {
@@ -189,6 +202,10 @@ describe.skipIf(!posix)('Node version managers', () => {
     file(join(home, '.tool-versions'), 'python 3.12.0\nnodejs 22.11.0 20.1.0\n');
     expect(dirs()).toEqual([bin]);
     expect(dirs({ ASDF_NODEJS_VERSION: '20.1.0' })).toEqual([older]);
+    // asdf 0.16 names the file ASDF_TOOL_VERSIONS_FILENAME; the shell versions, ASDF_DEFAULT_TOOL_VERSIONS_FILENAME.
+    file(join(home, 'pins'), 'nodejs 20.1.0\n');
+    expect(dirs({ ASDF_TOOL_VERSIONS_FILENAME: 'pins' })).toEqual([older]);
+    expect(dirs({ ASDF_DEFAULT_TOOL_VERSIONS_FILENAME: 'pins' })).toEqual([older]);
     const shims = join(home, '.asdf/shims');
     file(join(shims, 'codex'), '#!/bin/sh\n', 0o755);
     expect(dirs()).toEqual([bin, shims]);
@@ -245,7 +262,7 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(nodeManagerLaunchPath(join(nvm, 'codex'), DESKTOP_PATH)).toBeNull();
   });
 
-  test('with two managers, each copy runs with its own Node: fnm\'s Codex never gets nvm\'s node', async () => {
+  test('each copy runs with its own Node: two managers, a version that is not the default, a launcher in front, a login', async () => {
     const system = join(home, 'usr/bin');
     const marker = (dir: string, name: string): void => file(join(dir, 'node'), `#!/bin/sh\necho ${name}\n`, 0o755);
     marker(system, 'system');
@@ -258,7 +275,13 @@ describe.skipIf(!posix)('Node version managers', () => {
     marker(fnm, 'fnm');
     rmSync(join(fnm, 'claude'));
     link('../node-versions/v24.1.0/installation', join(home, '.local/share/fnm/aliases/default'));
-    process.env['PATH'] = `${system}:/usr/bin:/bin`;
+    // An older nvm version, not the default, holding Pi.
+    const old = prefix(join(home, '.nvm/versions/node/v20.1.0'));
+    marker(old, 'nvm20');
+    // A launcher ahead of everything, as the BoiteOS one: it runs the next `codex` on PATH, fnm's.
+    const launchers = join(home, 'launchers');
+    file(join(launchers, 'codex'), `#!/bin/sh\nIFS=:\nfor d in $PATH; do [ "$d" = "${launchers}" ] && continue; [ -x "$d/codex" ] && exec "$d/codex" "$@"; done\nexit 127\n`, 0o755);
+    process.env['PATH'] = `${launchers}:${system}:/usr/bin:/bin`;
     const stop = useNodeManagers(process.env, home, 'linux');
     forgetWhich();
     const dataDir = mkdtempSync(join(tmpdir(), 'boite-node-managers-procs-'));
@@ -279,14 +302,18 @@ describe.skipIf(!posix)('Node version managers', () => {
     };
     try {
       expect(which('claude')).toBe(join(nvm, 'claude'));
-      // fnm's shell line names the default through its alias link.
+      expect(which('codex')).toBe(join(launchers, 'codex'));
       const viaAlias = join(home, '.local/share/fnm/aliases/default/bin/codex');
-      expect(which('codex')).toBe(viaAlias);
       for (const how of ['spawn', 'spawnPiped', 'spawnChild'] as const) {
         expect(await nodeOf(join(nvm, 'claude'), how)).toBe('nvm');
-        expect(await nodeOf(viaAlias, how)).toBe('fnm');
         expect(await nodeOf(join(fnm, 'codex'), how)).toBe('fnm');
+        expect(await nodeOf(viaAlias, how)).toBe('fnm');
+        expect(await nodeOf(join(old, 'pi'), how)).toBe('nvm20');
+        expect(await nodeOf(join(launchers, 'codex'), how)).toBe('fnm');
       }
+      // The login terminal runs an npm candidate as `<install>/bin/node <script>`: that install first too.
+      expect(withOwnNode(join(old, 'node'), { PATH: system, HOME: home })).toEqual({ PATH: `${old}:${system}`, HOME: home });
+      expect(withOwnNode(join(system, 'node'), { PATH: system })).toEqual({ PATH: system });
     } finally {
       stop();
       await procs.close();
@@ -397,7 +424,8 @@ describe.skipIf(!posix)('Node version managers', () => {
       file(join(home, '.nvm/alias/default'), '24\n');
       refreshNodeManagers();
       expect(env['PATH']).toBe(`/a:${v24}`);
-      expect(nodeManagerLaunchPath(join(v22, 'claude'), env['PATH'])).toBeNull();
+      // The old default is still a Node of nvm's: a copy left there runs with it.
+      expect(nodeManagerLaunchPath(join(v22, 'claude'), env['PATH'])).toBe(`${v22}:/a:${v24}`);
       expect(nodeManagerLaunchPath(join(v24, 'claude'), env['PATH'])).toBe(`${v24}:/a`);
     } finally {
       stop();
