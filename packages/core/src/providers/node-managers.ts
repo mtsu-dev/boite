@@ -98,12 +98,13 @@ function binOf(install: string | null): string | null {
  * other name (`lts-iron`, `path:`, `ref:`) is one only the manager resolves:
  * none, and its shims answer instead.
  */
-function installFor(dir: string, wanted: string): string | null {
+function installFor(dir: string, wanted: string, exact = false): string | null {
   if (wanted.length === 0 || wanted === 'system' || /[\\/]/.test(wanted) || wanted === '.' || wanted === '..') return null;
-  const exact = join(dir, wanted);
+  const named = join(dir, wanted);
   // A link (mise's `22`, `lts`) is resolved: a changed link is a new path, and a failed reload puts the old one back.
-  if (isDir(exact)) return realpathOr(exact);
-  return /^v?\d+(\.\d+){0,2}$/.test(wanted) ? newestInstall(dir, wanted) : null;
+  if (isDir(named)) return realpathOr(named);
+  // asdf takes exact versions only (asdf-nodejs): a `22` with no `22` install is no version of it.
+  return !exact && /^v?\d+(\.\d+){0,2}$/.test(wanted) ? newestInstall(dir, wanted) : null;
 }
 
 /** The absolute value of a variable, or null: a relative or empty one is not where a manager looks. */
@@ -278,7 +279,7 @@ function asdf({ home, env }: NodeManagerHome): Manager {
     const set = plugin === 'nodejs' ? env['ASDF_NODEJS_VERSION']?.trim() || null : null;
     const wanted = set !== null ? set.split(/\s+/) : toolVersions(text, [plugin]);
     for (const version of wanted) {
-      const bin = binOf(installFor(join(data, 'installs', plugin), version));
+      const bin = binOf(installFor(join(data, 'installs', plugin), version, true));
       if (bin !== null && !found.some((place) => place.dir === bin)) found.push(installPlace(bin));
     }
     if (found.length > 0) break;

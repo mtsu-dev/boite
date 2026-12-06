@@ -810,10 +810,10 @@ manager's own files at core startup, without starting a shell, and:
   native install in `~/.local/bin`, the BoiteOS launcher, an OpenCode 1) stays
   the one it starts; a copy only a manager holds is found after them.
 - starts a program that lives in any Node a manager installed (the default
-  or another version), or a launcher whose next copy on PATH does (the
-  BoiteOS launcher, a tracer), with that Node's `bin` added first on its own
-  PATH, its other entries left in place so a launcher still finds the copy
-  after its own folder (`withOwnNode` in `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`,
+  or another version), or a launcher whose next copy on PATH, the one it
+  runs, does (the BoiteOS launcher, a tracer), with that Node's `bin` added
+  first on its own PATH. The `bin` then appears twice: its other entries stay
+  in place so a launcher still finds the copy after its own folder (`withOwnNode` in `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`,
   `spawnChild` and the login terminal). A script agent's `#!/usr/bin/env node`
   and the `node` or `npm` its commands call are then its own Node's, not an
   older system Node or another manager's: with nvm and fnm both set up, fnm's
@@ -840,8 +840,8 @@ nvm alias is never read through a link, nor through a folder that leads out of
 nvm's folder or of `alias`. For
 mise and asdf an install named outright counts (mise keeps `22`, `latest`
 and `lts` links beside its versions; the version a link points at goes on
-PATH, so a moved link is a new directory), else the newest install a numeric version
-is a prefix of. A name only the manager resolves (`lts-iron`, `ref:`, `path:`)
+PATH, so a moved link is a new directory), else, for mise, the newest install a numeric version
+is a prefix of; asdf takes exact versions only. A name only the manager resolves (`lts-iron`, `ref:`, `path:`)
 adds no install: the shims answer for it. A root set only in a shell file
 (`NVM_DIR` in `.bashrc` pointing elsewhere) is not seen; mise's `conf.d` and
 project files are not read. A copy under a manager's folders, as this home
@@ -865,6 +865,13 @@ An npm update writes into the prefix of the copy that runs, with the `npm` and
 `node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)). Windows
 is left alone: nvm-windows, Volta and the installers put their directory on
 the system PATH a desktop launch inherits.
+
+On BoiteOS the host core finds and probes such a copy as above, but a
+thread's turn runs it in osd's sandbox (`os agent exec`, from the BoiteOS
+launcher), which mounts only the agent prefix `osd.json` names
+(`agents.prefix`, `~/.local/bin` and `~/.local/lib` by default) and sets its
+own PATH. A copy under a manager runs there once that prefix names the
+manager's folder: a BoiteOS setting, outside the core.
 
 ## Managed installs
 

@@ -214,6 +214,8 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs({ ASDF_DEFAULT_TOOL_VERSIONS_FILENAME: 'pins' })).toEqual([older]);
     // Every version the line names, in order, as an asdf shim tries them: a command only in the second is found.
     expect(dirs({ ASDF_TOOL_VERSIONS_FILENAME: '.tool-versions' })).toEqual([bin, older]);
+    // asdf-nodejs takes exact versions only: a `22` names no install here, the shims answer for it.
+    expect(dirs({ ASDF_NODEJS_VERSION: '22' })).toEqual([]);
     const shims = join(home, '.asdf/shims');
     file(join(shims, 'codex'), '#!/bin/sh\n', 0o755);
     expect(dirs()).toEqual([bin, older, shims]);
@@ -334,12 +336,13 @@ describe.skipIf(!posix)('Node version managers', () => {
         expect(await nodeOf(join(old, 'pi'), how)).toBe('nvm20');
         expect(await nodeOf(join(launchers, 'codex'), how)).toBe('fnm');
       }
-      // A second copy between the launcher and fnm is the one the launcher runs, with the PATH it was given.
+      // A second copy between the launcher and fnm, a script no manager holds, is the one the launcher
+      // runs, with the PATH it was given: its `node` is the system one, not fnm's further down.
       const native = join(home, 'native');
-      file(join(native, 'codex'), '#!/bin/sh\necho native\n', 0o755);
+      file(join(native, 'codex'), '#!/bin/sh\nexec node\n', 0o755);
       process.env['PATH'] = `${launchers}:${native}:${system}:/usr/bin:/bin:${fnm}`;
       forgetWhich();
-      for (const how of ['spawn', 'spawnPiped', 'spawnChild'] as const) expect(await nodeOf(join(launchers, 'codex'), how)).toBe('native');
+      for (const how of ['spawn', 'spawnPiped', 'spawnChild'] as const) expect(await nodeOf(join(launchers, 'codex'), how)).toBe('system');
       // The login terminal runs an npm candidate as `<install>/bin/node <script>`: that install first too.
       expect(withOwnNode(join(old, 'node'), { PATH: system, HOME: home })).toEqual({ PATH: `${old}:${system}`, HOME: home });
       expect(withOwnNode(join(system, 'node'), { PATH: system })).toEqual({ PATH: system });
