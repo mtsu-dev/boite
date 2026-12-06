@@ -29,6 +29,8 @@ type PostInput = { id: unknown; author: TeamParty; text: unknown; audience: Team
 
 /** A bot a team can take, on any machine of the group. */
 export interface TeamBot { coreId: string; botId: string; name: string }
+/** A team held here as a merge found it: the members it replaced and where the first stood (`TeamStore.mergeMembers`). */
+export interface TeamMerge { teamId: string; at: number; members: TeamMember[] }
 
 export class TeamStore extends StoredTeams {
   readonly #off: () => void;
@@ -307,6 +309,62 @@ export class TeamStore extends StoredTeams {
         });
       } catch (error) { this.core.log('warn', `team ${team.id} after ${member.name} moved: ${messageOf(error)}`); }
     }
+  }
+
+  /** The teams another machine holds that a bot of this machine belongs to: a merge cannot change them in its own write. */
+  heldElsewhere(botId: string): Team[] {
+    return this.all().filter(team => team.host !== this.self && this.memberHere(team, botId) !== undefined);
+  }
+
+  /**
+   * Bots of this machine merged into `into` (`agents/merge.ts`), inside the
+   * merge's write: in each team held here, `into` takes the place of the first
+   * of them and the others leave, archived teams too. It joins from the
+   * earliest of their joins, and the posts still waiting for one of them wait
+   * for it as well; theirs stay, for an undo. Returns what `unmergeMembers`
+   * puts back.
+   */
+  mergeMembers(botIds: readonly string[], into: TeamBot): TeamMerge[] {
+    const merges: TeamMerge[] = [];
+    for (const team of this.all()) {
+      if (team.host !== this.self) continue;
+      const olds = team.members.filter(member => member.coreId === this.self && botIds.includes(member.botId));
+      if (!olds.length) continue;
+      const at = team.members.indexOf(olds[0]!);
+      const joining = this.#joining(into, Math.min(...olds.map(member => member.joinedSeq)));
+      const members = team.members.filter(member => !olds.includes(member));
+      members.splice(at, 0, joining);
+      this.core.journal.append({ type: 'teams.member.merged', threadId: team.threadId, version: 1, payload: { teamId: team.id, members: olds.map(member => member.key), into: joining.key } }, db => {
+        const keys = olds.map(() => '?').join(', ');
+        db.query(`INSERT OR IGNORE INTO team_deliveries (post_id, member, state, reason, letter_id, at) SELECT post_id, ?, 'waiting', NULL, NULL, ? FROM team_deliveries
+          WHERE member IN (${keys}) AND state IN ('waiting', 'unreachable') AND post_id IN (SELECT id FROM team_posts WHERE team_id = ?)`).run(joining.key, Date.now(), ...olds.map(member => member.key), team.id);
+      });
+      this.save(team, { members });
+      merges.push({ teamId: team.id, at, members: olds.map(member => ({ ...member })) });
+    }
+    if (merges.length) this.core.bus.whenCommitted(() => this.repair());
+    return merges;
+  }
+
+  /**
+   * An undone merge: where `botId` still stands in a team of `merges`, the
+   * bots it replaced are back in its place with their own keys and joins; a
+   * team gone or left meanwhile is skipped. `check` only says which team
+   * would pass `TEAM_MEMBERS_MAX`.
+   */
+  unmergeMembers(merges: readonly TeamMerge[], botId: string, check = false): Team | null {
+    for (const merge of merges) {
+      const team = this.get(merge.teamId);
+      const merged = team?.host === this.self ? this.memberHere(team, botId) : undefined;
+      if (!team || !merged) continue;
+      const back = merge.members.filter(member => !team.members.some(entry => entry.key === member.key));
+      const members = team.members.filter(member => member !== merged);
+      if (check) { if (members.length + back.length > TEAM_MEMBERS_MAX) return team; continue; }
+      members.splice(Math.min(team.members.indexOf(merged), members.length), 0, ...back);
+      this.save(team, { members });
+    }
+    if (!check) this.core.bus.whenCommitted(() => this.repair());
+    return null;
   }
 
   /** A bot of this machine got a new name: a team held here keeps it and tells its machines; the holder of any other hears it. */

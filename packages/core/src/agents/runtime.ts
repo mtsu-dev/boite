@@ -522,6 +522,25 @@ export class AgentRuntime {
   /** The facts still waiting for an agent, oldest first. */
   facts(agentId: string): readonly { key: string; text: string; at: number; written?: number; threadIds?: string[] }[] { return this.pending.get(agentId)?.facts ?? []; }
 
+  /**
+   * What waits for `from` waits for `agentId` too (`agents/merge.ts`): one of
+   * each key, the latest written. Saved with the write around it, held in
+   * memory once that commits; theirs stay as they are until they are archived.
+   */
+  gather(agentId: string, from: readonly string[]): void {
+    const facts = new Map<string, HeldFact>();
+    const events = new Map<string, HeldEvent>();
+    for (const id of [agentId, ...from]) {
+      const held = this.pending.get(id);
+      for (const fact of held?.facts ?? []) if ((facts.get(fact.key)?.written ?? -1) <= (fact.written ?? fact.at)) facts.set(fact.key, fact);
+      for (const event of held?.events ?? []) if ((events.get(event.key)?.at ?? -1) <= event.at) events.set(event.key, event);
+    }
+    if (!facts.size && !events.size) return;
+    const pending: Pending = { facts: [...facts.values()].sort((a, b) => a.at - b.at), events: [...events.values()].sort((a, b) => a.at - b.at) };
+    this.#core.journal.setSetting(`${PENDING}${agentId}`, pending);
+    this.#core.bus.whenCommitted(() => { this.pending.set(agentId, pending); this.#store.changed(); });
+  }
+
   /** The threads a fact tells of; one saved by an older core names them only in its text. */
   factThreads(fact: { text: string; threadIds?: string[] }): string[] {
     return fact.threadIds ?? [...fact.text.matchAll(/\b(thr_[0-9a-z]+)\b/g)].map(([, id]) => id!);

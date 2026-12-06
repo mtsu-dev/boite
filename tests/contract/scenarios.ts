@@ -22,6 +22,7 @@ import { NOTEBOOK_SCENARIOS } from './notebooks.ts';
 import { TRANSCRIPT_SCENARIOS } from './transcripts.ts';
 import { DECISION_SCENARIOS } from './decisions.ts';
 import { MOCHI_MEMORY_SCENARIOS } from './mochi-memory.ts';
+import { MERGE_SCENARIOS } from './merge.ts';
 import {
   GROUP_INVITE_PREFIX,
   PROJECT_NAME_MAX,
@@ -91,7 +92,7 @@ async function refusedWith(call: Promise<unknown>, code: number, keys: string[] 
   throw new Error(`expected code ${code}, the call answered ${JSON.stringify(answer)?.slice(0, 200)}`);
 }
 
-async function until(what: string, test: () => Promise<boolean> | boolean, timeoutMs = 5000): Promise<void> {
+export async function until(what: string, test: () => Promise<boolean> | boolean, timeoutMs = 5000): Promise<void> {
   const started = Date.now();
   while (!(await test())) {
     if (Date.now() - started > timeoutMs) throw new Error(`timed out waiting for ${what}`);
@@ -305,6 +306,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...TRANSCRIPT_SCENARIOS,
   ...DECISION_SCENARIOS,
   ...MOCHI_MEMORY_SCENARIOS,
+  ...MERGE_SCENARIOS,
   'worktree recovery paths are visible to the owner only': async env => {
     same(await env.call('worktrees.recoveries', {}), [], 'the empty recovery inventory');
     const { id } = await thread(env, await echo(env), 'Worktree recovery access');

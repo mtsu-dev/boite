@@ -145,12 +145,27 @@ export class ResidentAgents {
     return custom?{path:custom,custom:true}:{path:join(this.#core.dataDir,'agent-workspaces'),custom:false};
   }
   /** A folder name under `root` for the agent: its name, numbered past `used` names and folders that already hold files. */
-  #folderFor(agentId:string, root:string, used:Set<string>):string {
-    const base=slugOf(this.#records.get('profile',agentId).name).replace(/^thread$/,'agent');
+  #folderFor(agentId:string, root:string, used:Set<string>, name=this.#records.get('profile',agentId).name):string {
+    const base=slugOf(name).replace(/^thread$/,'agent');
     let folder=base;
     for(let n=2;used.has(folder)||existsSync(join(root,folder))&&readdirSync(join(root,folder)).length>0;n++)folder=`${base}-${n}`;
     return folder;
   }
+  /**
+   * The brain folder of an agent that has no record yet, named `name`
+   * (`agents/merge.ts` fills it before the agent is written): an empty or
+   * missing folder, which `brainPath` gives once the record exists.
+   */
+  reserveBrain(agentId:string, name:string):string {
+    const root=this.brainRoot();
+    if(!root.custom)return join(root.path,agentId,'brain');
+    const used=new Set(this.#records.list('profile').flatMap(p=>{const d=this.#core.journal.getSetting(`${BRAIN_DIR}${p.id}`) as string|undefined;return d?[d]:[];}));
+    const folder=this.#folderFor(agentId,root.path,used,name);
+    this.#core.journal.setSetting(`${BRAIN_DIR}${agentId}`,folder);
+    return join(root.path,folder);
+  }
+  /** Forgets the folder `reserveBrain` named for an agent that was never written. */
+  releaseBrain(agentId:string):void { this.#core.journal.deleteSetting(`${BRAIN_DIR}${agentId}`); }
   /**
    * An agent's brain folder. The default keeps the historical
    * `agent-workspaces/<id>/brain`; a chosen root holds one folder per agent,

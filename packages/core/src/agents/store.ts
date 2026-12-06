@@ -32,6 +32,7 @@ import { agentSpend, rootThread } from './spend.ts';
 import { migrateAgents } from './migration.ts';
 import { BuiltinBots } from './builtin.ts';
 import { BotMoves } from './move.ts';
+import { BotMerges } from './merge.ts';
 import { AgentPictures } from './pictures.ts';
 import { boolean, ids, integer, object, oneOf, quoted, text, writingFields } from './validation.ts';
 
@@ -107,6 +108,8 @@ export class AgentStore {
   readonly builtins: BuiltinBots;
   /** A bot sent to another machine of the group, or taken from one (move.ts). */
   readonly moves: BotMoves;
+  /** Several bots of this machine merged into one, and the merge undone (merge.ts). */
+  readonly merges: BotMerges;
   /** The pictures the owner imported for bots (pictures.ts). */
   readonly pictures: AgentPictures;
   /**
@@ -139,6 +142,12 @@ export class AgentStore {
     this.entrusted = new AgentEntrustments(core, this);
     this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.apart = new ApartRuns(core, this); this.settingCards = new AgentSettingCards(core, this); this.decisions = new AgentDecisions(core, this);
     this.newSessions = new AgentNewSessions(core);
+    this.merges = new BotMerges(core, this, {
+      createThread: (agent, lost) => this.#createThread(agent, lost),
+      forgetThread: threadId => { this.#threads.delete(threadId); this.#todays.delete(threadId); },
+      wakeSoon: (agent, key, label, prompt) => this.#wakeSoon(agent, key, label, prompt),
+      born: agentId => { this.core.journal.setSetting(`${MORNING_OFFER}${agentId}`, { turnId: null }); this.core.journal.setSetting(`${OWN_PROMPT}${agentId}`, { turnId: null }); },
+    });
     // The status of an agent follows its thread: a step, a card, a title, an answer.
     this.#off = core.bus.onAny((name, payload) => {
       if (core.journal.isClosed()) return;
@@ -360,6 +369,21 @@ export class AgentStore {
       this.#createThread(saved, null);
       this.#wakeSoon(saved, 'intro', 'Just created', INTRO_PROMPT);
     } else this.#edited(previous, saved, resumeOnSwitch);
+    this.changed();
+    return saved;
+  }
+
+  /**
+   * Only its status changes, with what an edit of it does (merge.ts): archived
+   * with everything it holds, or back as it was. No check of its route: one
+   * whose account went keeps it, as an archive by hand would.
+   */
+  setStatus(agent: AgentProfile, status: AgentProfile['status']): AgentProfile {
+    const previous = this.records.get('profile', agent.id);
+    const { id: _id, revision, createdAt: _created, updatedAt: _updated, ...value } = previous;
+    const saved = this.records.update('profile', previous.id, revision, { ...value, status });
+    this.group.profileChanged(previous, saved);
+    this.#edited(previous, saved, false);
     this.changed();
     return saved;
   }
@@ -702,10 +726,11 @@ export class AgentStore {
       if (thread.unread) unread = Math.max(1, (this.core.journal.getSetting(`${UNREAD}${thread.id}`) as number | undefined) ?? 0);
     }
     const passes = this.apart.passes(agent.id);
+    const merged = this.merges.info(agent.id);
     return {
       agentId: agent.id, threadId, state, activity: thread && state !== 'archived' ? this.#activity(thread) : null, problem,
       nextWake: next ? { at: next.nextAt!, routineId: next.id, label: next.name } : null, unread, last, today,
-      memory: this.memory.lastPass(agent.id), leaving: this.moves.leaving(agent.id), ...(passes.length ? { passes } : {}),
+      memory: this.memory.lastPass(agent.id), leaving: this.moves.leaving(agent.id), ...(passes.length ? { passes } : {}), ...(merged ? { merged } : {}),
     };
   }
 
@@ -789,6 +814,9 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.move', p => store.moves.move(p));
   core.router.register('agents.move.queue', p => store.moves.queue(p));
   core.router.register('agents.move.cancel', p => store.moves.cancel(p));
+  core.router.register('agents.merge.preview', p => store.merges.preview(p));
+  core.router.register('agents.merge', p => store.merges.merge(p));
+  core.router.register('agents.merge.undo', p => store.merges.undo(p));
   core.router.register('agents.open', p => store.open(p.agentId));
   core.router.register('agents.runtime.get', p => store.resident.config(p.agentId));
   core.router.register('agents.runtime.configure', p => store.resident.configure(p, true));
