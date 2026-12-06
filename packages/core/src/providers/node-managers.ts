@@ -1,21 +1,28 @@
-import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 /**
  * Agent CLIs published on npm (Claude Code, Codex, OpenCode, Pi) are often
  * installed into a Node that a version manager owns: nvm, fnm, Volta, mise or
- * asdf. Each puts its directory first on PATH from the shell's startup files,
- * which a desktop launch (Finder, the Dock, a `.desktop` entry, a systemd unit)
- * never reads, so the core would list those agents as missing. This reads each
- * manager's files for its default Node, as a new terminal would pick it, and
- * puts that Node's `bin` before the inherited PATH, where the manager's own
- * shell line puts it: the agent, the `node` its `#!/usr/bin/env node` runs and
- * the `npm` that updates it are the terminal's. A manager the inherited PATH
- * already names was set up by a shell (Boite started from a terminal, or a
- * `~/.profile` the session read): it is left as that shell chose. No shell is
- * started. Windows managers put their directory on the system PATH, which a
- * desktop launch inherits.
+ * asdf. Each puts its directory on PATH from the shell's startup files, which a
+ * desktop launch (Finder, the Dock, a `.desktop` entry, a systemd unit) never
+ * reads, so the core would list those agents as missing. This reads each
+ * manager's files for its default Node, as a new terminal would pick it, without
+ * starting a shell, and:
+ *
+ * - appends that Node's `bin` to the core's PATH, after the inherited entries,
+ *   so a copy found before (a native install, the BoiteOS launcher) stays the
+ *   one Boite starts, and one only a manager holds is found after them;
+ * - starts a program that lives in one of those Nodes with that Node's
+ *   directories first on its own PATH (`nodeManagerLaunchPath`, applied in
+ *   `procs`): its `#!/usr/bin/env node`, the `npm` it runs and the `node` its
+ *   commands call are its own Node's, never an older system Node or another
+ *   manager's.
+ *
+ * A manager the inherited PATH already names was set up by a shell (Boite
+ * started from a terminal): it is left as that shell chose. Windows managers
+ * put their directory on the system PATH, which a desktop launch inherits.
  */
 export interface NodeManagerHome {
   home: string;
@@ -67,10 +74,10 @@ function isDir(path: string): boolean {
   }
 }
 
-/** The text of a small regular file (an alias, a config): a link to a device, a fifo or a large file is not one. */
-function readText(path: string): string | null {
+/** The text of a small regular file (an alias, a config): a device, a fifo or a large file is not one; with `own`, nor a link. */
+function readText(path: string, own = false): string | null {
   try {
-    const stat = statSync(path);
+    const stat = own ? lstatSync(path) : statSync(path);
     return stat.isFile() && stat.size <= 64 * 1024 ? readFileSync(path, 'utf8') : null;
   } catch {
     return null;
@@ -103,11 +110,41 @@ function absolute(env: NodeManagerHome['env'], name: string): string | null {
   return value !== undefined && value.length > 0 && isAbsolute(value) ? value : null;
 }
 
+/**
+ * A directory a manager puts on PATH: `scopes` hold the programs it starts (a
+ * Node install, a shim folder), and `run` is what a program from there gets
+ * first on its PATH so its `node` is that Node.
+ */
+interface Place {
+  dir: string;
+  scopes: string[];
+  run: string[];
+}
+
 /** One manager in this home: the folders that hold what it installs, and the directories its shell line would put on PATH. */
 interface Manager {
   name: string;
   roots: string[];
-  dirs: string[];
+  places: Place[];
+}
+
+function realpathOr(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** A Node install's `bin`: its programs live in the install, links resolved or not. */
+function installPlace(bin: string, run: string[] = [bin]): Place {
+  const install = dirname(bin);
+  return { dir: bin, scopes: [...new Set([install, realpathOr(install)])], run };
+}
+
+/** A folder of shims: each picks its Node itself. */
+function shimPlace(dir: string, scope = dir): Place {
+  return { dir, scopes: [scope], run: [dir] };
 }
 
 function existing(paths: readonly (string | null)[]): string[] {
@@ -121,23 +158,24 @@ function nvm({ home, env }: NodeManagerHome): Manager {
   const xdg = absolute(env, 'XDG_CONFIG_HOME');
   // `NVM_DIR` as its installer sets it: `$XDG_CONFIG_HOME/nvm` when that is set, else `~/.nvm`.
   const roots = existing([absolute(env, 'NVM_DIR'), xdg === null ? null : join(xdg, 'nvm'), join(home, '.nvm')]).slice(0, 1);
-  const found: string[] = [];
+  const found: Place[] = [];
   for (const root of roots) {
     const versions = join(root, 'versions', 'node');
-    let value = readText(join(root, 'alias', 'default'))?.trim() ?? null;
+    // `nvm alias` writes plain files: a link may point anywhere.
+    let value = readText(join(root, 'alias', 'default'), true)?.trim() ?? null;
     for (let hops = 0; value !== null && hops < 8; hops += 1) {
       const newest = value === 'node' || value === 'stable';
       if (newest || /^v?\d+(\.\d+){0,2}$/.test(value)) {
         const bin = binOf(newest ? newestInstall(versions, null) : installFor(versions, value.startsWith('v') ? value : `v${value}`));
-        if (bin !== null) found.push(bin);
+        if (bin !== null) found.push(installPlace(bin));
         break;
       }
       // `system`, `iojs` and names nvm does not keep in a file end here.
       if (value.includes('..')) break;
-      value = readText(join(root, 'alias', ...value.split('/')))?.trim() ?? null;
+      value = readText(join(root, 'alias', ...value.split('/')), true)?.trim() ?? null;
     }
   }
-  return { name: 'nvm', roots, dirs: found };
+  return { name: 'nvm', roots, places: found };
 }
 
 /** fnm: its `aliases/default` link names the install new shells use, in the one folder fnm picks (`default_base_dir`). */
@@ -145,19 +183,20 @@ function fnm({ home, env, os }: NodeManagerHome): Manager {
   const xdg = absolute(env, 'XDG_DATA_HOME') ?? join(home, '.local', 'share');
   const set = absolute(env, 'FNM_DIR');
   const roots = set !== null ? existing([set]) : existing([join(xdg, 'fnm'), join(home, '.fnm'), os === 'macos' ? join(home, 'Library', 'Application Support', 'fnm') : null]).slice(0, 1);
-  const found: string[] = [];
+  const found: Place[] = [];
   for (const root of roots) {
     const bin = binOf(join(root, 'aliases', 'default'));
-    if (bin !== null) found.push(bin);
+    if (bin !== null) found.push(installPlace(bin));
   }
-  return { name: 'fnm', roots, dirs: found };
+  return { name: 'fnm', roots, places: found };
 }
 
 /** Volta: its shims pick the default Node and run the packages installed through it. */
 function volta({ home, env }: NodeManagerHome): Manager {
   const root = absolute(env, 'VOLTA_HOME') ?? join(home, '.volta');
   const bin = join(root, 'bin');
-  return { name: 'Volta', roots: existing([root]), dirs: isDir(bin) ? [bin] : [] };
+  // A package's files sit under `tools/image`, outside the shim folder: the whole root is its scope.
+  return { name: 'Volta', roots: existing([root]), places: isDir(bin) ? [shimPlace(bin, root)] : [] };
 }
 
 /** The first version a TOML `[tools]` table gives `node`: `"22"`, `'22'`, `["22", "20"]` or `{ version = "22" }`. */
@@ -194,32 +233,39 @@ function mise({ home, env }: NodeManagerHome): Manager {
   // `MISE_GLOBAL_CONFIG_FILE` replaces the global `config.toml`; `conf.d` and project files are not read.
   let wanted = miseNode(readText(absolute(env, 'MISE_GLOBAL_CONFIG_FILE') ?? join(config, 'config.toml')) ?? '');
   wanted ??= toolVersion(readText(join(home, '.tool-versions')), ['node', 'nodejs']);
-  const found: string[] = [];
+  const found: Place[] = [];
   const bin = wanted === null ? null : binOf(installFor(join(data, 'installs', 'node'), wanted));
-  if (bin !== null) found.push(bin);
+  if (bin !== null) found.push(installPlace(bin));
   const shims = join(data, 'shims');
-  if (isDir(shims)) found.push(shims);
-  return { name: 'mise', roots: existing([data]), dirs: found };
+  if (isDir(shims)) found.push(shimPlace(shims));
+  return { name: 'mise', roots: existing([data]), places: found };
 }
 
 /**
- * asdf: its shell line puts only its shims on PATH, which pick the version of
- * the folder they run in. Without shims, the install that `ASDF_NODEJS_VERSION`
- * or the `nodejs` (or `node`) line of the home's tool-versions file names.
+ * asdf: the install `ASDF_NODEJS_VERSION` or the `nodejs` (or `node`) line of
+ * the home's tool-versions file names, then its shims. An agent is looked up in
+ * the install first, so it starts in a project pinned to another Node; it runs
+ * with the shims first, which its shell line puts on PATH, so its `node` and its
+ * commands follow the version of the folder they run in.
  */
 function asdf({ home, env }: NodeManagerHome): Manager {
   const data = absolute(env, 'ASDF_DATA_DIR') ?? join(home, '.asdf');
-  if (!isDir(data)) return { name: 'asdf', roots: [], dirs: [] };
+  if (!isDir(data)) return { name: 'asdf', roots: [], places: [] };
   const shims = join(data, 'shims');
-  if (isDir(shims)) return { name: 'asdf', roots: [data], dirs: [shims] };
+  const hasShims = isDir(shims);
   const name = env['ASDF_DEFAULT_TOOL_VERSIONS_FILENAME'] || '.tool-versions';
   const text = readText(isAbsolute(name) ? name : join(home, name));
+  const found: Place[] = [];
   for (const plugin of ['nodejs', 'node']) {
     const wanted = (plugin === 'nodejs' ? env['ASDF_NODEJS_VERSION'] || null : null) ?? toolVersion(text, [plugin]);
     const bin = wanted === null ? null : binOf(installFor(join(data, 'installs', plugin), wanted));
-    if (bin !== null) return { name: 'asdf', roots: [data], dirs: [bin] };
+    if (bin !== null) {
+      found.push(installPlace(bin, hasShims ? [shims, bin] : [bin]));
+      break;
+    }
   }
-  return { name: 'asdf', roots: [data], dirs: [] };
+  if (hasShims) found.push(shimPlace(shims));
+  return { name: 'asdf', roots: [data], places: found };
 }
 
 function managers(at: NodeManagerHome): Manager[] {
@@ -240,51 +286,25 @@ function namedBy(manager: Manager, entries: readonly string[]): boolean {
 export function nodeManagerDirs(at: NodeManagerHome): string[] {
   const dirs: string[] = [];
   for (const manager of managers(at)) {
-    for (const dir of manager.dirs) if (!dirs.includes(dir)) dirs.push(dir);
+    for (const place of manager.places) if (!dirs.includes(place.dir)) dirs.push(place.dir);
   }
   return dirs;
 }
 
-/** True when `dir` holds a runnable `node`. */
-function holdsNode(dir: string): boolean {
-  try {
-    accessSync(join(dir, 'node'), constants.X_OK);
-    return statSync(join(dir, 'node')).isFile();
-  } catch {
-    return false;
+/** The inherited PATH with the places of every manager it does not name appended, and those places. */
+function compose(PATH: string, at: NodeManagerHome): { path: string; places: Place[] } {
+  const entries = PATH.split(delimiter).filter((entry) => entry.length > 0);
+  const places: Place[] = [];
+  for (const manager of managers(at)) {
+    if (namedBy(manager, entries)) continue;
+    for (const place of manager.places) if (!entries.includes(place.dir) && !places.some((kept) => kept.dir === place.dir)) places.push(place);
   }
+  return { path: [...entries, ...places.map((place) => place.dir)].join(delimiter), places };
 }
 
-/**
- * The two PATHs a core started without a shell needs.
- *
- * `lookup` finds the agents: the inherited PATH first, then the directories of
- * every manager it does not name, so a copy Boite found before (a native
- * install in `~/.local/bin`, the BoiteOS launcher, an OpenCode 1) stays the one
- * it starts, and a copy only a manager holds is found after them.
- *
- * `env` is what the core and its children run with: a script agent's
- * `#!/usr/bin/env node`, the `npm` that updates it and the `node` an agent's
- * commands call must be the manager's, as in a terminal, not an older system
- * Node. When the inherited PATH names no manager, their directories go just
- * before its first directory that holds a `node`, nothing else moves. When it
- * names one, a shell set that Node up: both PATHs only append the others.
- */
-export function nodeManagerPaths(PATH: string, at: NodeManagerHome): { lookup: string; env: string } {
-  const entries = PATH.split(delimiter).filter((entry) => entry.length > 0);
-  const added: string[] = [];
-  let shellNode = false;
-  for (const manager of managers(at)) {
-    if (namedBy(manager, entries)) {
-      shellNode = true;
-      continue;
-    }
-    for (const dir of manager.dirs) if (!added.includes(dir) && !entries.includes(dir)) added.push(dir);
-  }
-  const lookup = [...entries, ...added].join(delimiter);
-  const before = shellNode ? -1 : entries.findIndex(holdsNode);
-  const env = before === -1 ? lookup : [...entries.slice(0, before), ...added, ...entries.slice(before)].join(delimiter);
-  return { lookup, env };
+/** The inherited `PATH` with the directories of every manager it does not name appended, its own order untouched. */
+export function pathWithNodeManagers(PATH: string, at: NodeManagerHome): string {
+  return compose(PATH, at).path;
 }
 
 /** The manager whose folders hold `path` in this home (`nvm`, `fnm`, `Volta`, `mise`, `asdf`), or null. */
@@ -299,18 +319,18 @@ function currentHome(): NodeManagerHome {
   return { home: homedir(), env: process.env, os: process.platform === 'darwin' ? 'macos' : 'linux' };
 }
 
-/** What `useNodeManagers` was given, so a provider reload can read the managers again, and the lookup PATH that goes with the current one. */
-let applied: { env: Record<string, string | undefined>; inherited: string; home: string; os: NodeManagerHome['os']; path: string; lookup: string } | null = null;
+/** What `useNodeManagers` was given, so a provider reload can read the managers again, and the places it added. */
+let applied: { env: Record<string, string | undefined>; inherited: string; home: string; os: NodeManagerHome['os']; places: Place[] } | null = null;
 
 /**
- * Sets the managers' directories in `env.PATH`, once at core startup. A later
+ * Adds the managers' directories to `env.PATH`, once at core startup. A later
  * `refreshNodeManagers` reads the managers again from the PATH the core
  * inherited, so a changed default replaces the old one instead of stacking.
  */
 export function useNodeManagers(env: Record<string, string | undefined> = process.env, home: string = homedir(), platform: NodeJS.Platform = process.platform): () => void {
   if (platform === 'win32' || !existsSync(home)) return () => {};
   const inherited = env['PATH'] ?? '';
-  const mine = { env, inherited, home, os: platform === 'darwin' ? 'macos' as const : 'linux' as const, path: inherited, lookup: inherited };
+  const mine = { env, inherited, home, os: platform === 'darwin' ? 'macos' as const : 'linux' as const, places: [] };
   applied = mine;
   refreshNodeManagers();
   // Puts the inherited PATH back and stops the reloads from reading the managers.
@@ -325,28 +345,32 @@ export function useNodeManagers(env: Record<string, string | undefined> = proces
 export function refreshNodeManagers(): void {
   if (applied === null) return;
   const { env, inherited, home, os } = applied;
-  const paths = nodeManagerPaths(inherited, { home, env, os });
-  applied.path = paths.env;
-  applied.lookup = paths.lookup;
-  env['PATH'] = paths.env;
+  const composed = compose(inherited, { home, env, os });
+  applied.places = composed.places;
+  env['PATH'] = composed.path;
 }
 
-/** The PATH an agent's program is looked up on: the inherited one before the managers' (`nodeManagerPaths`). */
-export function agentLookupPath(): string {
-  const current = process.env['PATH'] ?? '';
-  return applied !== null && applied.env === process.env && current === applied.path ? applied.lookup : current;
+/**
+ * The PATH `program` starts with: `PATH` with the directories of the Node it
+ * lives in first, when that is a Node a manager holds and `useNodeManagers`
+ * added; null for any other program, which keeps the PATH it is given.
+ */
+export function nodeManagerLaunchPath(program: string, PATH: string | undefined): string | null {
+  if (applied === null || applied.places.length === 0 || !isAbsolute(program)) return null;
+  const real = realpathOr(program);
+  const place = applied.places.find((candidate) => candidate.scopes.some((scope) => inside(scope, program) || inside(scope, real)));
+  if (place === undefined) return null;
+  const rest = (PATH ?? '').split(delimiter).filter((entry) => entry.length > 0 && !place.run.includes(entry));
+  return [...place.run, ...rest].join(delimiter);
 }
 
 /** What a failed reload puts back with the provider list. */
-export function nodeManagerState(): { path: string | undefined; lookup: string | null } {
-  return { path: process.env['PATH'], lookup: applied?.lookup ?? null };
+export function nodeManagerState(): { path: string | undefined; places: Place[] | null } {
+  return { path: process.env['PATH'], places: applied?.places ?? null };
 }
 
-export function restoreNodeManagerState(state: { path: string | undefined; lookup: string | null }): void {
+export function restoreNodeManagerState(state: { path: string | undefined; places: Place[] | null }): void {
   if (state.path === undefined) delete process.env['PATH'];
   else process.env['PATH'] = state.path;
-  if (applied !== null && applied.env === process.env && state.lookup !== null && state.path !== undefined) {
-    applied.path = state.path;
-    applied.lookup = state.lookup;
-  }
+  if (applied !== null && state.places !== null) applied.places = state.places;
 }

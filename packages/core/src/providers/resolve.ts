@@ -4,7 +4,7 @@ import type { ExecutableCandidate, Os, OsProfile, ProviderDescriptor } from '@bo
 import { currentOs } from '../paths.ts';
 import { codexBehindLauncher } from './codex-launcher.ts';
 import { substituteHome } from './expand.ts';
-import { agentLookupPath, nodeManagerOf } from './node-managers.ts';
+import { nodeManagerOf } from './node-managers.ts';
 import { globalRoots, resolveNpm } from './npm.ts';
 import { BOITEOS_AGENT_SHIM } from './opencode.ts';
 import { prefixPackageOf } from './termux.ts';
@@ -85,7 +85,7 @@ function isLauncherScript(path: string): boolean {
  */
 function whichProgram(name: string, scripts = false): string | null {
   // Named outright: Bun.which alone would keep the PATH the process started with.
-  const PATH = agentLookupPath();
+  const PATH = process.env['PATH'] ?? '';
   const found = which(name, PATH);
   if (found !== null && missingBoiteOsAgent(found)) return null;
   if (found === null || scripts || !isLauncherScript(found)) return found;
@@ -114,7 +114,7 @@ function missingBoiteOsAgent(executable: string): boolean {
   const name = basename(executable);
   let foundShimDir = false;
   let before = false;
-  for (const dir of agentLookupPath().split(delimiter)) {
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     const path = realpathOr(dir || '.');
     if (path === here) {
       foundShimDir = true;
@@ -180,7 +180,7 @@ export function wrapperChain(found: string, every = false): string[] {
   const chain: string[] = [];
   let copy = found;
   let first = true;
-  for (const dir of agentLookupPath().split(delimiter)) {
+  for (const dir of (process.env['PATH'] ?? '').split(delimiter)) {
     if (dir.length === 0) continue;
     const hit = which(name, dir);
     if (hit === null) continue;

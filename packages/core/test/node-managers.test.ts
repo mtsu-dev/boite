@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { OsProfile } from '@boite/contracts';
-import { agentLookupPath, nodeManagerDirs, nodeManagerOf, nodeManagerPaths, refreshNodeManagers, useNodeManagers } from '../src/providers/node-managers.ts';
+import { nodeManagerDirs, nodeManagerLaunchPath, nodeManagerOf, pathWithNodeManagers, refreshNodeManagers, useNodeManagers } from '../src/providers/node-managers.ts';
+import { npmUpdate } from '../src/providers/update-npm.ts';
+import { Bus } from '../src/bus.ts';
+import { Journal } from '../src/journal.ts';
+import { createPosixPlatform } from '../src/platform/posix.ts';
+import { ProcRegistry } from '../src/procs.ts';
 import { ProviderRegistry } from '../src/providers/loader.ts';
 import { programBehindWrappers, resolveCommand } from '../src/providers/resolve.ts';
 import { forgetWhich, which } from '../src/providers/which.ts';
@@ -178,38 +183,37 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs()).toEqual([]);
   });
 
-  test('asdf: its shims, as its shell line; without them the install ASDF_NODEJS_VERSION or ~/.tool-versions names', () => {
+  test('asdf: the install ASDF_NODEJS_VERSION or ~/.tool-versions names, then its shims', () => {
     const bin = prefix(join(home, '.asdf/installs/nodejs/22.11.0'));
     const older = prefix(join(home, '.asdf/installs/nodejs/20.1.0'));
     file(join(home, '.tool-versions'), 'python 3.12.0\nnodejs 22.11.0 20.1.0\n');
     expect(dirs()).toEqual([bin]);
     expect(dirs({ ASDF_NODEJS_VERSION: '20.1.0' })).toEqual([older]);
-    file(join(home, '.asdf/shims/codex'), '#!/bin/sh\n', 0o755);
-    expect(dirs()).toEqual([join(home, '.asdf/shims')]);
+    const shims = join(home, '.asdf/shims');
+    file(join(shims, 'codex'), '#!/bin/sh\n', 0o755);
+    expect(dirs()).toEqual([bin, shims]);
+    rmSync(join(home, '.tool-versions'));
+    expect(dirs()).toEqual([shims]);
     expect(dirs({ ASDF_DATA_DIR: join(home, 'nowhere') })).toEqual([]);
   });
 
-  test('agents are looked up on the inherited PATH first; node and npm come from the manager before any other Node', () => {
+  test('the managers go after the inherited PATH, which keeps its order; a manager a shell set up is left alone', () => {
     const nvm = prefix(join(home, '.nvm/versions/node/v22.11.0'));
     file(join(home, '.nvm/alias/default'), '22\n');
     const volta = join(home, '.volta/bin');
     file(join(volta, 'volta-shim'), '#!/bin/sh\n', 0o755);
-    const system = join(home, 'usr/bin');
-    file(join(system, 'node'), '#!/bin/sh\n', 0o755);
     const at = { home, env: {}, os: 'linux' as const };
-    // No Node on the inherited PATH: both append.
-    expect(nodeManagerPaths('/a:/b', at)).toEqual({ lookup: `/a:/b:${nvm}:${volta}`, env: `/a:/b:${nvm}:${volta}` });
-    expect(nodeManagerPaths('', at)).toEqual({ lookup: `${nvm}:${volta}`, env: `${nvm}:${volta}` });
-    // A system Node: the managers go just before it in env, nothing else moves.
-    expect(nodeManagerPaths(`/a:${system}:/b`, at)).toEqual({ lookup: `/a:${system}:/b:${nvm}:${volta}`, env: `/a:${nvm}:${volta}:${system}:/b` });
-    // Started from a terminal that set nvm up: its Node stays first, Volta only appended.
+    expect(pathWithNodeManagers('/a:/b', at)).toBe(`/a:/b:${nvm}:${volta}`);
+    expect(pathWithNodeManagers('', at)).toBe(`${nvm}:${volta}`);
+    // Started from a terminal that set nvm up: its Node stays, Volta only appended.
     const shell = join(home, '.nvm/versions/node/v20.1.0/bin');
-    expect(nodeManagerPaths(`/a:${shell}:${system}`, at)).toEqual({ lookup: `/a:${shell}:${system}:${volta}`, env: `/a:${shell}:${system}:${volta}` });
-    const multishell = '/run/user/1000/fnm_multishells/42_1/bin';
-    expect(nodeManagerPaths(`${multishell}:${system}`, at).env).toBe(`${multishell}:${system}:${nvm}:${volta}`);
+    expect(pathWithNodeManagers(`/a:${shell}`, at)).toBe(`/a:${shell}:${volta}`);
+    expect(pathWithNodeManagers(`/run/user/1000/fnm_multishells/42_1/bin:/a`, at)).toBe(`/run/user/1000/fnm_multishells/42_1/bin:/a:${nvm}:${volta}`);
+    // Already on PATH: not twice.
+    expect(pathWithNodeManagers(`/a:${volta}`, at)).toBe(`/a:${volta}:${nvm}`);
   });
 
-  test('a desktop launch keeps the copy it found before, and runs it with the manager\'s node and npm', () => {
+  test('a desktop launch keeps the copy it found before; a copy in a manager\'s Node runs with that Node first', () => {
     const system = join(home, 'usr/bin');
     file(join(system, 'node'), '#!/bin/sh\n', 0o755);
     file(join(system, 'npm'), '#!/bin/sh\n', 0o755);
@@ -219,21 +223,89 @@ describe.skipIf(!posix)('Node version managers', () => {
     file(join(local, 'opencode'), '\x7fELF', 0o755);
     // An old copy of each left in nvm's default Node.
     const nvm = prefix(join(home, '.nvm/versions/node/v22.11.0'));
-    file(join(nvm, 'npm'), '#!/bin/sh\n', 0o755);
     file(join(home, '.nvm/alias/default'), '22\n');
     process.env['PATH'] = `${system}:${local}`;
     const stop = useNodeManagers(process.env, home, 'linux');
     forgetWhich();
     try {
+      expect(process.env['PATH']).toBe(`${system}:${local}:${nvm}`);
       expect(resolveCommand(shippedLinux('claude'))?.shown).toBe(join(local, 'claude'));
-      expect(which('opencode', agentLookupPath())).toBe(join(local, 'opencode'));
-      // Codex is only in nvm: found after the inherited PATH.
+      expect(which('opencode')).toBe(join(local, 'opencode'));
+      // Codex is only in nvm: found after the inherited PATH, and started with nvm's Node first.
       expect(resolveCommand(shippedLinux('codex'))?.shown).toBe(join(nvm, 'codex'));
-      expect(which('node')).toBe(join(nvm, 'node'));
-      expect(which('npm')).toBe(join(nvm, 'npm'));
+      expect(nodeManagerLaunchPath(join(nvm, 'codex'), process.env['PATH'])).toBe(`${nvm}:${system}:${local}`);
+      // Through the link's target, the package's own script, too.
+      expect(nodeManagerLaunchPath(join(nvm, '../lib/node_modules/@openai/codex/cli.js'), `${system}:${nvm}`)).toBe(`${nvm}:${system}`);
+      // Anything else keeps the PATH it is given.
+      expect(nodeManagerLaunchPath(join(local, 'claude'), process.env['PATH'])).toBeNull();
+      expect(nodeManagerLaunchPath('codex', process.env['PATH'])).toBeNull();
     } finally {
       stop();
     }
+    expect(nodeManagerLaunchPath(join(nvm, 'codex'), DESKTOP_PATH)).toBeNull();
+  });
+
+  test('with two managers, each copy runs with its own Node: fnm\'s Codex never gets nvm\'s node', async () => {
+    const system = join(home, 'usr/bin');
+    const marker = (dir: string, name: string): void => file(join(dir, 'node'), `#!/bin/sh\necho ${name}\n`, 0o755);
+    marker(system, 'system');
+    const nvm = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    marker(nvm, 'nvm');
+    file(join(home, '.nvm/alias/default'), '22\n');
+    // Claude only under nvm, Codex only under fnm.
+    rmSync(join(nvm, 'codex'));
+    const fnm = prefix(join(home, '.local/share/fnm/node-versions/v24.1.0/installation'));
+    marker(fnm, 'fnm');
+    rmSync(join(fnm, 'claude'));
+    link('../node-versions/v24.1.0/installation', join(home, '.local/share/fnm/aliases/default'));
+    process.env['PATH'] = `${system}:/usr/bin:/bin`;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    const dataDir = mkdtempSync(join(tmpdir(), 'boite-node-managers-procs-'));
+    const journal = new Journal(join(dataDir, 'journal.db'));
+    const procs = new ProcRegistry(journal, new Bus(), createPosixPlatform('linux', null));
+    const nodeOf = async (program: string, how: 'spawn' | 'spawnPiped' | 'spawnChild'): Promise<string> => {
+      if (how === 'spawnChild') {
+        const child = procs.spawnChild('node-managers', program, [], { agentRoot: false });
+        let out = '';
+        child.stdout?.on('data', (chunk: Buffer) => { out += chunk.toString(); });
+        await new Promise((done) => child.once('close', done));
+        return out.trim();
+      }
+      const spawned = procs[how]('node-managers', program, [], { agentRoot: false });
+      const out = await new Response(spawned.proc.stdout as ReadableStream).text();
+      await spawned.exited;
+      return out.trim();
+    };
+    try {
+      expect(which('claude')).toBe(join(nvm, 'claude'));
+      // fnm's shell line names the default through its alias link.
+      const viaAlias = join(home, '.local/share/fnm/aliases/default/bin/codex');
+      expect(which('codex')).toBe(viaAlias);
+      for (const how of ['spawn', 'spawnPiped', 'spawnChild'] as const) {
+        expect(await nodeOf(join(nvm, 'claude'), how)).toBe('nvm');
+        expect(await nodeOf(viaAlias, how)).toBe('fnm');
+        expect(await nodeOf(join(fnm, 'codex'), how)).toBe('fnm');
+      }
+    } finally {
+      stop();
+      await procs.close();
+      journal.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('an npm update of a copy in a Node install runs that install\'s npm with its node', () => {
+    const nvm = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    const script = join(nvm, '../lib/node_modules/npm/bin/npm-cli.js');
+    file(script, '', 0o644);
+    const other = { executable: '/usr/bin/node', script: '/usr/lib/node_modules/npm/bin/npm-cli.js' };
+    const update = npmUpdate(join(nvm, 'codex'), '@openai/codex', '2.0.0', other);
+    expect(update?.command.executable).toBe(join(nvm, 'node'));
+    expect(update?.command.prefix).toEqual([script]);
+    // A prefix without a Node of its own keeps the npm found on PATH.
+    rmSync(join(nvm, 'node'));
+    expect(npmUpdate(join(nvm, 'codex'), '@openai/codex', '2.0.0', other)?.command.executable).toBe('/usr/bin/node');
   });
 
   test('a mise or asdf shim runs the copy its manager picks: the update targets the shim, not the next copy on PATH', () => {
@@ -305,7 +377,7 @@ describe.skipIf(!posix)('Node version managers', () => {
         inside(resolveCommand(shippedLinux('claude'))?.shown) ? 'claude' : '',
         inside(resolveCommand(shippedLinux('codex'))?.shown) ? 'codex' : '',
         // OpenCode's candidates name a major, read from the program once found on PATH.
-        inside(which('opencode', agentLookupPath())) ? 'opencode' : '',
+        inside(which('opencode')) ? 'opencode' : '',
         inside(resolveCommand(shippedLinux('pi'))?.shown) ? 'pi' : '',
       ].filter(Boolean);
       stop();
@@ -318,19 +390,19 @@ describe.skipIf(!posix)('Node version managers', () => {
     const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));
     const v24 = prefix(join(home, '.nvm/versions/node/v24.1.0'));
     file(join(home, '.nvm/alias/default'), '22\n');
-    const system = join(home, 'usr/bin');
-    file(join(system, 'node'), '#!/bin/sh\n', 0o755);
-    const env: Record<string, string | undefined> = { PATH: `/a:${system}` };
+    const env: Record<string, string | undefined> = { PATH: '/a' };
     const stop = useNodeManagers(env, home, 'linux');
     try {
-      expect(env['PATH']).toBe(`/a:${v22}:${system}`);
+      expect(env['PATH']).toBe(`/a:${v22}`);
       file(join(home, '.nvm/alias/default'), '24\n');
       refreshNodeManagers();
-      expect(env['PATH']).toBe(`/a:${v24}:${system}`);
+      expect(env['PATH']).toBe(`/a:${v24}`);
+      expect(nodeManagerLaunchPath(join(v22, 'claude'), env['PATH'])).toBeNull();
+      expect(nodeManagerLaunchPath(join(v24, 'claude'), env['PATH'])).toBe(`${v24}:/a`);
     } finally {
       stop();
     }
-    expect(env['PATH']).toBe(`/a:${system}`);
+    expect(env['PATH']).toBe('/a');
   });
 
   test('a provider reload (Check again) finds the agent in the new default Node', () => {
@@ -347,15 +419,16 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(claude()).toBe(join(v22, 'claude'));
       const v24 = prefix(join(home, '.nvm/versions/node/v24.1.0'));
       file(join(home, '.nvm/alias/default'), '24\n');
-      // A reload whose announcement fails puts back the PATHs the old list was found on.
+      // A reload whose announcement fails puts back the PATH the old list was found on.
       const before = registry.snapshot();
       const path = process.env['PATH'];
       registry.load();
       expect(claude()).toBe(join(v24, 'claude'));
-      expect(agentLookupPath()).toBe(`${DESKTOP_PATH}:${v24}`);
+      expect(process.env['PATH']).toBe(`${DESKTOP_PATH}:${v24}`);
       registry.restore(before);
       expect(process.env['PATH']).toBe(path);
-      expect(agentLookupPath()).toBe(`${DESKTOP_PATH}:${v22}`);
+      expect(path).toBe(`${DESKTOP_PATH}:${v22}`);
+      expect(nodeManagerLaunchPath(join(v22, 'claude'), path)).toBe(`${v22}:${DESKTOP_PATH}`);
       expect(claude()).toBe(join(v22, 'claude'));
     } finally {
       stop();

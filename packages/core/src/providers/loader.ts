@@ -335,7 +335,7 @@ export class ProviderRegistry {
     return stale;
   }
 
-  /** What `restore` puts back: the providers loaded, the rejections and the PATHs they were found on (a load reads the Node managers again). */
+  /** What `restore` puts back: the providers loaded, the rejections and the PATH they were found on (a load reads the Node managers again). */
   snapshot(): { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; paths: ReturnType<typeof nodeManagerState> } {
     return { entries: this.entries, rejected: this.rejected, paths: nodeManagerState() };
   }
@@ -343,7 +343,7 @@ export class ProviderRegistry {
   restore(snapshot: { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; paths?: ReturnType<typeof nodeManagerState> }): void {
     this.entries = snapshot.entries;
     this.rejected = snapshot.rejected;
-    if (snapshot.paths !== undefined && (process.env['PATH'] !== snapshot.paths.path || nodeManagerState().lookup !== snapshot.paths.lookup)) {
+    if (snapshot.paths !== undefined && (process.env['PATH'] !== snapshot.paths.path || nodeManagerState().places !== snapshot.paths.places)) {
       restoreNodeManagerState(snapshot.paths);
       forgetWhich();
     }

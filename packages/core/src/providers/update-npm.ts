@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import type { OsProfile } from '@boite/contracts';
 import { binNames, npmInstallOf, npmParked, npmReplacedPaths, restoreNpmParked, type NpmCommand, type NpmInstall } from './npm.ts';
@@ -42,12 +42,23 @@ export async function npmLatest(name: string, timeoutMs: number): Promise<string
 export function npmUpdate(program: string, pkg: string | undefined, latest: string | null, cli: NpmCommand | null): NpmUpdate | null {
   if (pkg === undefined || latest === null) return null;
   const install = npmInstallOf(program);
-  if (install === null || install.name !== pkg || cli === null) return null;
+  if (install === null || install.name !== pkg) return null;
+  // The npm of the Node the copy lives in (an nvm or fnm version) installs it as its own does, with that Node.
+  const npm = ownNpm(install) ?? cli;
+  if (npm === null) return null;
   const spec = `${pkg}@${latest}`;
   // The agent's program names the install, so the updater environment points npm at its prefix.
   // npm 12 skips install scripts unless allowed, and Claude's copies its native binary over a stub;
   // an older npm warns about the flag and goes on.
-  return { args: ['install', '-g', `--allow-scripts=${pkg}`, spec], command: { executable: cli.executable, prefix: [cli.script], shown: program, updateEnv: {} }, label: `npm install -g ${spec}`, install, version: latest };
+  return { args: ['install', '-g', `--allow-scripts=${pkg}`, spec], command: { executable: npm.executable, prefix: [npm.script], shown: program, updateEnv: {} }, label: `npm install -g ${spec}`, install, version: latest };
+}
+
+/** The npm a Node install ships beside the package, run by that install's `node`; null when the prefix holds no Node of its own. */
+function ownNpm(install: NpmInstall): NpmCommand | null {
+  const windows = process.platform === 'win32';
+  const executable = windows ? join(install.prefix, 'node.exe') : join(install.prefix, 'bin', 'node');
+  const script = join(install.prefix, ...(windows ? [] : ['lib']), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  return existsSync(executable) && existsSync(script) ? { executable, script } : null;
 }
 
 /**

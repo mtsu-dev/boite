@@ -803,22 +803,25 @@ Claude Code, Codex, OpenCode and Pi are often installed with `npm install -g`
 into a Node that a version manager owns. The manager puts that Node on PATH
 from the shell's startup files, which a desktop launch, the Dock or a systemd
 unit never reads. On Linux and macOS, `providers/node-managers.ts` reads each
-manager's own files at core startup, without starting a shell, and builds two
-PATHs (`nodeManagerPaths`):
+manager's own files at core startup, without starting a shell, and:
 
-- Agents are looked up on the inherited PATH first, then on the managers'
-  directories (`agentLookupPath`). A copy Boite found before (Claude's native
-  install in `~/.local/bin`, the BoiteOS launcher, an OpenCode 1) stays the one
-  it starts; a copy only a manager holds is found after them.
-- The core and its children run with the managers' directories just before
-  the first inherited directory that holds a `node`, nothing else moved. A
-  script agent's `#!/usr/bin/env node`, the `npm` that updates it and the
-  `node` an agent's commands call are then the manager's, as in a terminal,
-  not an older system Node.
+- appends the managers' directories to the core's PATH, after every
+  inherited entry (`useNodeManagers`). A copy Boite found before (Claude's
+  native install in `~/.local/bin`, the BoiteOS launcher, an OpenCode 1) stays
+  the one it starts; a copy only a manager holds is found after them.
+- starts a program that lives in one of those Nodes with that Node's
+  directories first on its own PATH (`nodeManagerLaunchPath`, applied by
+  `procs.spawn`, `spawnPiped` and `spawnChild`). A script agent's
+  `#!/usr/bin/env node` and the `node` or `npm` its commands call are then its
+  own Node's, not an older system Node or another manager's: with nvm and fnm
+  both set up, fnm's Codex runs fnm's Node and nvm's Claude nvm's. A program
+  under a Volta root runs with Volta's shims first, one under an asdf install
+  with asdf's shims first, as their shell lines put them. Everything else,
+  Boite's own commands included, keeps the PATH it is given.
 
 When the inherited PATH already names a manager (one of its folders, or fnm's
 `fnm_multishells`), a shell set that Node up, Boite started from a terminal for
-one: both PATHs keep it and only append the other managers.
+one: it is left as that shell chose and only the other managers are appended.
 
 | Manager | Root | Default Node |
 | --- | --- | --- |
@@ -826,9 +829,10 @@ one: both PATHs keep it and only append the other managers.
 | fnm | `$FNM_DIR`, else the first of `$XDG_DATA_HOME/fnm` (`~/.local/share/fnm`), `~/.fnm`, `~/Library/Application Support/fnm` on macOS, as fnm picks it | the `aliases/default` link |
 | Volta | `$VOLTA_HOME`, `~/.volta` | its `bin` shims |
 | mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml`, else `~/.tool-versions`, matched in `installs/node`; then `shims` |
-| asdf | `$ASDF_DATA_DIR`, `~/.asdf` | its `shims`, which its shell line puts on PATH and which pick the version of the folder they run in; without them, the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` names in `installs/nodejs` |
+| asdf | `$ASDF_DATA_DIR`, `~/.asdf` | the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` names in `installs/nodejs`, then its `shims`, which pick the version of the folder they run in |
 
-Alias and config files are read only when they are small regular files. For
+Alias and config files are read only when they are small regular files; an
+nvm alias is never followed through a link. For
 mise and asdf an install named outright counts (mise keeps `22`, `latest`
 and `lts` links beside its versions), else the newest install a numeric version
 is a prefix of. A name only the manager resolves (`lts-iron`, `ref:`, `path:`)
@@ -842,13 +846,14 @@ mise or asdf shim, or a link to one, is a script that picks its install
 itself, so an update targets the shim, never the next copy of the name further
 down PATH (`wrapperChain` in `providers/resolve.ts`). mise's global install
 `bin` comes before its shims, as `mise activate` puts it: a project's own mise
-version is not followed for the `node` the agents run.
+version is not followed for the `node` the agents run. An asdf agent is looked
+up in its install first, so a project pinned to another Node still starts it.
 
 `providers.reload` (Check again on the Accounts page) reads them again from
 the inherited PATH, so a changed default replaces the old directory; a reload
-that fails puts both previous PATHs back with the previous list.
-An npm update still writes into the prefix of the copy that runs
-([agent updates](agent-updates.md)). Windows
+that fails puts the previous PATH back with the previous list.
+An npm update writes into the prefix of the copy that runs, with the `npm` and
+`node` of that prefix when it holds them ([agent updates](agent-updates.md)). Windows
 is left alone: nvm-windows, Volta and the installers put their directory on
 the system PATH a desktop launch inherits.
 

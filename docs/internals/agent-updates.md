@@ -63,7 +63,9 @@ read again, the pin may be older than what is on disk, and it is not offered.
 The self route invokes the installed program with its descriptor's updater
 arguments; the program owns the download. The exception is a global npm
 install of the very package `latestNpm` names: Boite already read the version
-from the registry, so it runs npm's own CLI with Node,
+from the registry, so it runs npm's own CLI with Node (the `npm` and `node` of
+the copy's prefix when it holds them, as in an nvm or fnm version, else the
+`npm` found on PATH),
 `npm install -g --allow-scripts=<package> <package>@<version>`, and never asks
 the agent to look the version up again. npm 12 skips install scripts unless
 they are allowed, and Claude's script puts its native binary in place. `claude update` gives its own `npm view` five seconds; a cold
