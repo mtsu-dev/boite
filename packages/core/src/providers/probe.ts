@@ -388,6 +388,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const before = lanes.get(lane) ?? Promise.resolve();
     const cleanups: Promise<void>[] = [];
     const request = before.then(async () => {
+      // A reload may have loaded a setup while this waited in the lane: nothing below reads one no client was told of.
+      while (!core.providers.isPublished()) await core.providers.published();
       // A read ahead in the lane (a request for one model after a change) may have been that refresh.
       if (behind && !asked.has(lane) && !due()) {
         const cached = cachedCatalog(providerId, accountId, lane);

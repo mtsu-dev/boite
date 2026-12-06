@@ -178,6 +178,13 @@ export class SettingsStore {
   }
 
   #recheckProxied(previous: Settings, next: Settings): void {
+    // Between reloads: a default account made for a provider a running reload loaded and has not announced would outlive its failure.
+    void this.#core.providers.betweenReloads(() => {
+      if (!this.#core.stopping && !this.#core.journal.isClosed()) this.#recheckProxiedNow(previous, next);
+    }).catch((error: unknown) => this.#core.log('error', `accounts after a gateway change: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
+  #recheckProxiedNow(previous: Settings, next: Settings): void {
     for (const account of this.#core.accounts.list()) {
       const provider = this.#core.providers.get(account.providerId);
       // Only an account the gateway answered for before or answers for now: a

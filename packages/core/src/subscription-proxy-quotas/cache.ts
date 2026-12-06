@@ -84,10 +84,14 @@ export class GatewayQuotas {
 
   /** A newly discovered Meta pool changes Muse's login state without touching its native sign-in. */
   private checkMuseAccounts(): void {
-    if (subscriptionProxyOf(this.core.settings.get(), { id: 'muse', protocol: 'muse' }, this.state())) this.core.accounts.ensureDefaults();
-    for (const account of this.core.accounts.list()) {
-      if (account.providerId === 'muse') this.core.accounts.check(account.id);
-    }
+    // Between reloads, as every default account outside one: never for a provider a running reload has not announced.
+    void this.core.providers.betweenReloads(() => {
+      if (this.core.stopping || this.core.journal.isClosed()) return;
+      if (subscriptionProxyOf(this.core.settings.get(), { id: 'muse', protocol: 'muse' }, this.state())) this.core.accounts.ensureDefaults();
+      for (const account of this.core.accounts.list()) {
+        if (account.providerId === 'muse') this.core.accounts.check(account.id);
+      }
+    }).catch((error: unknown) => this.core.log('error', `Muse accounts after a gateway read: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   /** What is known without asking the gateway. */

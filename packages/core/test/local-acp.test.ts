@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
@@ -279,6 +280,71 @@ test('a reload whose new default account the journal refuses to mark checked sto
   expect(journal.getMessage('msg-late')?.parts).toEqual([{ type: 'text', text: 'kept and late' }]);
   await client.call('providers.reload', {});
   expect(await added()).toEqual(['second', 'third']);
+});
+
+test('a gateway turned on while a reload holds creates no account for a provider that reload has not announced', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const dir = join(harness.dataDir, 'providers');
+  const first = JSON.parse(readFileSync(join(dir, 'first.json'), 'utf8')) as Record<string, unknown>;
+  writeFileSync(join(dir, 'second.json'), JSON.stringify({ ...first, id: 'second', name: 'second', shortName: 'second' }));
+  const providers = harness.core.providers;
+  const load = providers.load.bind(providers);
+  const settle = providers.settle.bind(providers);
+  let armed = false;
+  let open: (() => void) | undefined;
+  spyOn(providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((resolve) => { open = resolve; });
+  });
+  spyOn(providers, 'load').mockImplementation(() => { armed = true; return load(); });
+  const heard: string[] = [];
+  client.on('accounts.updated', (account) => { heard.push(account.providerId); });
+  const reloaded = client.call('providers.reload', {});
+  await waitFor(() => open !== undefined);
+  // A provider the gateway serves, so that turning it on adopts the default accounts.
+  const available = providers.available.bind(providers);
+  spyOn(providers, 'available').mockImplementationOnce(() => [...available(), { ...available()[0]!, id: 'grok', protocol: 'acp' }]);
+  harness.core.settings.set({ subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/' } });
+  await Bun.sleep(50);
+  expect(harness.core.accounts.list().some((account) => account.providerId === 'second')).toBe(false);
+  expect(heard).not.toContain('second');
+  open!();
+  await reloaded;
+  await waitFor(() => heard.includes('second'));
+  expect(harness.core.accounts.list().filter((account) => account.providerId === 'second')).toHaveLength(1);
+});
+
+test('a removal whose reload passed answers once the provider left, even when its file set aside cannot be deleted', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const file = join(harness.dataDir, 'providers', 'first.json');
+  const aside = `${file}.removing`;
+  // Something holds what was set aside (an antivirus on Windows): deleting it fails.
+  const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+  const locked = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce(() => {
+    rmSync(aside, { force: true });
+    mkdirSync(join(aside, 'held'), { recursive: true });
+    ensureDefaults();
+  });
+  const list = await client.call('providers.removeLocal', { providerId: 'first' });
+  locked.mockRestore();
+  expect(list.loaded.some((entry) => entry.id === 'first')).toBe(false);
+  expect(existsSync(file)).toBe(false);
+  expect((await client.call('providers.reload', {})).loaded.some((entry) => entry.id === 'first')).toBe(false);
+  rmSync(aside, { recursive: true, force: true });
+});
+
+test('a file a removal set aside before its core stopped is deleted at the next start', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'boite-local-removing-'));
+  mkdirSync(join(dataDir, 'providers'), { recursive: true });
+  writeFileSync(join(dataDir, 'providers', 'gone.json.removing'), '{"env":{"TOKEN":"secret"}}', { mode: 0o600 });
+  const again = await startTestCore({ dataDir });
+  try {
+    expect(readdirSync(join(dataDir, 'providers')).filter((name) => name.startsWith('gone.'))).toEqual([]);
+  } finally {
+    await again.stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });
 
 test('a default account whose files cannot be prepared is still stored, so the reload passes', async () => {

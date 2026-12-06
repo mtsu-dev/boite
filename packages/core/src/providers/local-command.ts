@@ -4,7 +4,7 @@
  * `<dataDir>/providers/`, so the loader and the ACP driver
  * treat it like a file written by hand.
  */
-import { existsSync, mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   checkLocalAcpCommand,
@@ -16,7 +16,7 @@ import {
   type ProviderSummary,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { invalidParams, notFound, refused } from '../errors.ts';
+import { invalidParams, messageOf, notFound, refused } from '../errors.ts';
 import { currentOs } from '../paths.ts';
 import { launcherScriptOnly, profileFor, resolveCommand } from './resolve.ts';
 import { Rejection, validateDescriptor } from './validate.ts';
@@ -63,8 +63,15 @@ function refusal(message: string, field: string, expected: string, extra: Record
  * `exclusive`, the queue every reload shares, so the descriptor written or removed here, the reload that loads it and
  * the undo of a failed one are one turn of that queue: no other reload reads the file before its own does.
  */
+/** The suffix of a removed descriptor kept aside until its reload passed: the loader reads only `*.json`. */
+const REMOVING = '.removing';
+
 export function registerLocalCommands(core: Core, reload: () => Promise<ProviderList>, exclusive: <T>(work: () => Promise<T>) => Promise<T>): void {
   const dir = join(core.dataDir, 'providers');
+  // A removal the last core stopped in the middle of: the provider left with it, and its file (environment values in plain text) goes now.
+  if (existsSync(dir)) {
+    for (const name of readdirSync(dir)) if (name.endsWith(REMOVING)) rmSync(join(dir, name), { force: true });
+  }
 
   core.router.register('providers.addLocal', async (params) => {
     const os = currentOs();
@@ -137,19 +144,24 @@ export function registerLocalCommands(core: Core, reload: () => Promise<Provider
     for (const thread of threads) core.threads.releaseAgent(thread.id);
     const file = core.providers.userFile(id);
     // Moved aside, not deleted: the loader reads only `*.json`, and a rename back needs no room on the disk.
-    const aside = file !== undefined && existsSync(file) ? { file, moved: `${file}.removing` } : null;
+    const aside = file !== undefined && existsSync(file) ? { file, moved: `${file}${REMOVING}` } : null;
     if (aside !== null) renameSync(aside.file, aside.moved);
+    let list: ProviderList;
     try {
-      const list = await reload();
-      if (aside !== null) rmSync(aside.moved, { force: true });
-      return list;
+      list = await reload();
     } catch (error) {
       // The failed reload put the provider back: its file comes back with it, or the next reload would remove it unasked.
       if (aside !== null) {
         try { renameSync(aside.moved, aside.file); }
-        catch (back) { core.log('error', `${aside.file} could not be put back after a failed removal: ${back instanceof Error ? back.message : String(back)}`); }
+        catch (back) { core.log('error', `${aside.file} could not be put back after a failed removal: ${messageOf(back)}`); }
       }
       throw error;
     }
+    // Removed and announced: a file left aside (locked on Windows) is never loaded and goes at the next start.
+    if (aside !== null) {
+      try { rmSync(aside.moved, { force: true }); }
+      catch (error) { core.log('warn', `${aside.moved} stays until the next start: ${messageOf(error)}`); }
+    }
+    return list;
   }));
 }

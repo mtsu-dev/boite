@@ -355,6 +355,44 @@ test('a read already running when a reload loads another setup is not published 
   expect(await ask(account.id)).toEqual(second);
 }));
 
+test('a read queued in its account behind another waits for the registry to be announced, so a reload that hid its provider and failed does not refuse it', () => withAgent(async ({ harness, client, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Queued across a failed reload' });
+  const load = harness.core.providers.load.bind(harness.core.providers);
+  const settle = harness.core.providers.settle.bind(harness.core.providers);
+  let armed = false;
+  let fail: ((error: Error) => void) | undefined;
+  spyOn(harness.core.providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((_resolve, reject) => { fail = reject; });
+  });
+  // The reload loads a setup without echo, which it never announces: it fails and puts the last one back.
+  spyOn(harness.core.providers, 'load').mockImplementation(() => {
+    armed = true;
+    load();
+    const loaded = harness.core.providers.snapshot();
+    const entries = new Map(loaded.entries);
+    entries.delete('echo');
+    harness.core.providers.restore({ entries, rejected: loaded.rejected });
+    return harness.core.providers.list();
+  });
+  const release = hold();
+  const ahead = ask(account.id).catch(() => undefined);
+  await waitFor(() => reads.get(account.id) === 1);
+  const queued = client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true })
+    .then(answer => answer.models.length > 0, (error: Error) => error.message);
+  const reloaded = client.call('providers.reload', {}).then(() => 'reloaded', (error: Error) => error.message);
+  await waitFor(() => fail !== undefined);
+  // The lane opens while the registry holds the unannounced setup.
+  release();
+  await ahead;
+  await new Promise(resolve => setTimeout(resolve, 100));
+  fail!(new Error('the reload could not read the agents'));
+  expect(await reloaded).not.toBe('reloaded');
+  expect(harness.core.providers.get('echo')).toBeDefined();
+  expect(await queued).toBe(true);
+}));
+
 test.skipIf(windows)('a refresh that waits on a version reads the agent, not a list a sign-in left meanwhile', () => withAgent(async ({ harness, client, dir, program, reads, ask, seed }) => {
   writeFileSync(program, '#!/bin/sh\necho 2.0.0\n');
   profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }];

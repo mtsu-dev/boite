@@ -618,7 +618,12 @@ reads no commands from Muse's session protocol.
   reload reads the file before its own; a failed add deletes the file again,
   and a removal moves the file aside (`<id>.json.removing`, which the loader
   skips) and renames it back when its reload fails, so the provider and its
-  file return together. A default account whose files cannot be prepared (a
+  file return together. Once the reload passed, the file set aside is
+  deleted; one that cannot be, or that a stopped core left, goes at the next
+  start. Default accounts made outside a reload (a gateway turned on, a Muse
+  pool found) and the account checks that go with them wait until no reload
+  runs or waits, and a model read waiting behind another in its account does
+  too before it looks at the provider. A default account whose files cannot be prepared (a
   full disk) is stored all the same, with a warning in the log. A
   removal checks for running turns in that turn too, so a turn started while
   it waited keeps its agent. A `providers.list` that overlaps a reload does
