@@ -57,13 +57,19 @@ export function startupFrame(
   const readable = $derived(store.offlineCopy && (store.threads.length > 0 || store.startupHistory.length > 0));
   const recovery = $derived(!inShell && (store.pairingRequired || (!store.core && store.connection !== 'ready'
     && (!store.startupListPainted || (machineAway(store) && !readable)))) && !workspace.machines.some(machine => machine.store.connection === 'ready'));
-  // A fresh phone draws its pairing controls before it fetches mobile navigation.
-  const earlyPairing = $derived(narrow() && recovery && store.pairingRequired && store.page === 'chat' && !navigation.current);
+  // A fresh phone draws its pairing controls before it fetches mobile navigation. Once on screen they stay until the
+  // pairing ends: the navigation a `?core=` link fetched alongside would otherwise land mid-scan and draw its own
+  // pairing controls in their place, the camera view opened from the first ones gone with them.
+  const pairing = $derived(narrow() && recovery && store.pairingRequired && store.page === 'chat');
+  let pairingDrawn = $state(false);
+  const earlyPairing = $derived(pairing && (pairingDrawn || !navigation.current));
   const wideRecovery = $derived(!narrow() && recovery && store.pairingRequired && store.page !== 'settings');
   // The machine the window opened on may still give way to one that answers.
   const booted = $derived(store.booted && desktopViewsSettled() && !(workspace.waiting && store === workspace.primary)
     && (!waitForMobileNavigation() || !narrow() || earlyPairing || navigationReady));
   const ready = $derived(booted || (store.startupListPainted && desktopViewsSettled() && (!narrow() || inShell || navigationReady)));
+  // Held only once a frame drew them: a navigation loaded while the window still waited draws the first one itself.
+  $effect.pre(() => { pairingDrawn = ready && earlyPairing; });
   return {
     skipList,
     get recovery() { return recovery; },
