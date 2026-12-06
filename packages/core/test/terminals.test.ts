@@ -157,6 +157,37 @@ describe('terminals', () => {
     }
   }, 15_000);
 
+  test.skipIf(process.platform !== 'linux')('a login named bare runs the copy Boite found, not a manager shim it passed over', async () => {
+    const id = 'login:stale-shim';
+    const home = join(harness.dataDir, 'shim-home');
+    const result = join(harness.dataDir, 'shim.owner');
+    const put = (path: string, text: string): void => {
+      mkdirSync(join(path, '..'), { recursive: true });
+      writeFileSync(path, text, { mode: 0o755 });
+    };
+    // mise selects Node 22, which lacks `agent-login`; the shim another version left stays, ahead of a native copy.
+    mkdirSync(join(home, '.local/share/mise/installs/node/22.11.0/bin'), { recursive: true });
+    put(join(home, '.config/mise/config.toml'), '[tools]\nnode = "22.11.0"\n');
+    const shims = join(home, '.local/share/mise/shims');
+    put(join(shims, 'agent-login'), `#!/bin/sh\nprintf shim > ${commandLine('posix', [result])}\n`);
+    const native = join(home, 'native');
+    put(join(native, 'agent-login'), `#!/bin/sh\nprintf native > ${commandLine('posix', [result])}\n`);
+    const PATH = process.env['PATH'];
+    process.env['PATH'] = '/usr/bin:/bin';
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      harness.core.terminals.open(id, { cwd: harness.dataDir, env: { ...process.env, HOME: home, PATH: `${shims}:${native}:/usr/bin:/bin` }, cols: 80, rows: 24, type: ['agent-login'] });
+      await waitFor(() => existsSync(result), 5000);
+      expect(readFileSync(result, 'utf8')).toBe('native');
+    } finally {
+      stop();
+      process.env['PATH'] = PATH;
+      forgetWhich();
+      await harness.core.terminals.close(id);
+    }
+  }, 15_000);
+
   test.skipIf(process.platform !== 'linux')('a prepared login runs before a shell profile can read its command as an answer', async () => {
     const id = 'login:profile-read';
     const result = join(harness.dataDir, 'login.answer');

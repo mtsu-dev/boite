@@ -243,6 +243,12 @@ function miseNode(toml: string, os: NodeManagerHome['os']): string[] {
   if (value === null) return [];
   value = value.trim();
   const here = os === 'macos' ? ['macos', 'darwin'] : [os];
+  // `os` is a name or a list of them, each a system (`linux`) or a system and architecture (`linux-x64`).
+  const arch = process.arch === 'x64' ? ['x64', 'x86_64', 'amd64'] : process.arch === 'arm64' ? ['arm64', 'aarch64'] : [process.arch];
+  const fits = (entry: string): boolean => {
+    const [system = '', cpu] = entry.split('-', 2);
+    return here.includes(system) && (cpu === undefined || arch.includes(cpu));
+  };
   const versions: string[] = [];
   const items = value.startsWith('[') ? value.slice(1) : value;
   for (const item of items.matchAll(/\{[^}]*\}|"([^"]*)"|'([^']*)'/g)) {
@@ -250,8 +256,8 @@ function miseNode(toml: string, os: NodeManagerHome['os']): string[] {
     if (!text.startsWith('{')) {
       versions.push(item[1] ?? item[2] ?? '');
     } else {
-      const only = /\bos\s*=\s*\[([^\]]*)\]/.exec(text);
-      if (only !== null && !quotedIn(only[1] ?? '').some((name) => here.includes(name))) continue;
+      const only = /\bos\s*=\s*(\[[^\]]*\]|"[^"]*"|'[^']*')/.exec(text);
+      if (only !== null && !quotedIn(only[1] ?? '').some(fits)) continue;
       versions.push(quotedIn(/\bversion\s*=\s*("[^"]*"|'[^']*')/.exec(text)?.[1] ?? '')[0] ?? '');
     }
     if (!value.startsWith('[')) break;
@@ -283,8 +289,9 @@ function toolVersions(text: string | null, tools: readonly string[]): string[] {
 }
 
 /**
- * The names in each `<tool>/<version>` of an install folder and one level
- * below (`bin/claude`, a binary at the root), for the tools `pick` keeps.
+ * The names in each `<tool>/<version>` of an install folder, one level below
+ * (`bin/claude`, a binary at the root) and in `node_modules/.bin`, where mise's
+ * `npm:` backend also looks, for the tools `pick` keeps.
  */
 function installedNames(installs: string, pick: (tool: string) => boolean): Set<string> {
   const names = new Set<string>();
@@ -295,6 +302,7 @@ function installedNames(installs: string, pick: (tool: string) => boolean): Set<
         names.add(entry);
         for (const name of readdirOr(join(installs, tool, version, entry))) names.add(name);
       }
+      for (const name of readdirOr(join(installs, tool, version, 'node_modules', '.bin'))) names.add(name);
     }
   }
   return names;

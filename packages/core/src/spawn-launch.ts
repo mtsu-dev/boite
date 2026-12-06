@@ -2,6 +2,7 @@ import { delimiter, isAbsolute, resolve } from 'node:path';
 import { launchOf as gitLaunchOf } from './git/command.ts';
 import { nodeManagerLaunchPath, nodeManagersApplied } from './providers/node-managers.ts';
 import { programBehindWrappers } from './providers/resolve.ts';
+import { whichAny } from './providers/which.ts';
 import { resolveSpawnCommand } from './spawn-command.ts';
 
 type Env = Record<string, string | undefined>;
@@ -25,7 +26,9 @@ export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E
   const found = isAbsolute(program) ? program : resolveSpawnCommand(program, { PATH: seen });
   if (!isAbsolute(found)) return [program, env];
   const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, seen, cwd), PATH);
-  return own === null ? [program, env] : [found, { ...(env ?? process.env), PATH: own } as E];
+  // A bare name a lookup of its own would answer otherwise (a manager's shim Boite passes over) goes by its path too.
+  if (own === null) return [isAbsolute(program) || whichAny(program, seen) === found ? program : found, env];
+  return [found, { ...(env ?? process.env), PATH: own } as E];
 }
 
 /** The env of {@link ownNodeLaunch} for a program named by its path. */

@@ -186,6 +186,11 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs(undefined, 'macos')).toEqual([join(installs, '20.1.0', 'bin')]);
     file(join(home, '.config/mise/config.toml'), '[tools]\nnode = { version = "20", os = ["macos"] }\n');
     expect(dirs()).toEqual([]);
+    // `os` may be one name, and name an architecture.
+    file(join(home, '.config/mise/config.toml'), '[tools]\nnode = { version = "20", os = "macos" }\n');
+    expect(dirs()).toEqual([]);
+    file(join(home, '.config/mise/config.toml'), `[tools]\nnode = [{ version = "22", os = ["linux-riscv9"] }, { version = "20", os = ["linux-${process.arch}"] }]\n`);
+    expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
     file(join(home, '.config/mise/config.toml'), "[tools]\nnode = '20'\n");
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
     // A name only mise resolves is left to its shims, never guessed from the newest install.
@@ -610,6 +615,13 @@ describe.skipIf(!posix)('Node version managers', () => {
     forgetWhich();
     expect(resolveCommand(shippedLinux('claude'))?.shown).toBe(join(layouts.mise.shims, 'claude'));
     expect(resolveCommand(shippedLinux('codex'))?.shown ?? null).toBeNull();
+    stop();
+    // The `npm:` backend's `node_modules/.bin`, where mise also looks, counts too.
+    file(join(installs, '../npm-openai-codex/1.0.0/node_modules/.bin/codex'), '#!/bin/sh\n', 0o755);
+    process.env['PATH'] = DESKTOP_PATH;
+    stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    expect(resolveCommand(shippedLinux('codex'))?.shown).toBe(join(layouts.mise.shims, 'codex'));
     stop();
     // A name only mise resolves (`lts`) leaves every shim to it.
     layouts.mise.pick('lts');
