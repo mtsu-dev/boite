@@ -67,6 +67,7 @@ export function recordDecision(ctx: FakeContext, agentId: string, questionId: st
 /** As the core's `#ownerAnswers`: a decision card is the owner's to answer, from the app or a paired phone. */
 export function ownerAnswers(request: QuestionRequest, principal: Principal): void {
   if (request.decision !== undefined && principal !== 'owner' && principal !== 'session') throw refused(`only the owner answers a decision card; the ${principal} cannot`, { questionId: request.id });
+  if (request.mailAccess !== undefined && principal !== 'owner' && principal !== 'session') throw refused(`only the owner answers a mailbox access card; the ${principal} cannot`, { questionId: request.id });
 }
 
 /** A card settled: a decision's answer is written down (null: dismissed), an Alone line refused is remembered. */
@@ -98,4 +99,10 @@ export function checkAloneProposal(ctx: FakeContext, thread: Thread, agent: Agen
 export function spendGo(ctx: FakeContext, agentId: string): void {
   const go = bookOf(ctx, agentId).decisions.filter(entry => entry.answer === 'go' && entry.proposed !== true).at(-1);
   if (go !== undefined) go.proposed = true;
+}
+
+/** When the user answered Go on that decision card, or null: the Mail trigger floor reads it (`fake-agent-mail.ts`). */
+export function decisionGoAt(ctx: FakeContext, agentId: string, questionId: string): number | null {
+  const kept = bookOf(ctx, agentId).decisions.find(entry => entry.id === questionId);
+  return kept?.answer === 'go' ? kept.answeredAt : null;
 }

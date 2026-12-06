@@ -22,6 +22,7 @@ import { NOTEBOOK_SCENARIOS } from './notebooks.ts';
 import { TRANSCRIPT_SCENARIOS } from './transcripts.ts';
 import { DECISION_SCENARIOS } from './decisions.ts';
 import { MOCHI_MEMORY_SCENARIOS } from './mochi-memory.ts';
+import { MOCHI_MAIL_SCENARIOS } from './mochi-mail.ts';
 import {
   GROUP_INVITE_PREFIX,
   PROJECT_NAME_MAX,
@@ -305,6 +306,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...TRANSCRIPT_SCENARIOS,
   ...DECISION_SCENARIOS,
   ...MOCHI_MEMORY_SCENARIOS,
+  ...MOCHI_MAIL_SCENARIOS,
   'worktree recovery paths are visible to the owner only': async env => {
     same(await env.call('worktrees.recoveries', {}), [], 'the empty recovery inventory');
     const { id } = await thread(env, await echo(env), 'Worktree recovery access');

@@ -56,6 +56,7 @@ import { seedBoardDemo } from './fake-client/board-demo';
 import { seedSubagentsDemo } from './fake-client/subagents-demo';
 import { seedAgentsDemo } from './fake-client/agents-demo';
 import { agentSettingMethods } from './fake-client/agent-settings';
+import { agentMailMethods } from './fake-client/agent-mail';
 import type { AgentSettingMethod } from './fake-agents';
 import { groupMethods } from './fake-client/group';
 import { contactMethods, contactState } from './fake-client/contacts';
@@ -131,6 +132,7 @@ export class FakeClient implements ObservableClient {
   readonly #methods: FakeMethods;
   readonly #missing: ReadonlySet<string>;
   readonly #agentSettings: ReturnType<typeof agentSettingMethods>;
+  readonly #agentMail: ReturnType<typeof agentMailMethods>;
   #mergedPrSweep: Promise<number> | null = null;
   #doneSweep: Promise<void> | null = null;
   #transportGeneration = 0;
@@ -144,6 +146,7 @@ export class FakeClient implements ObservableClient {
     this.#missing = new Set(options.missing ?? []);
     ctx.core.features = { ...ctx.core.features, composerPersistence: !this.#missing.has('composer.list'), composerPages: !this.#missing.has('composer.listPage') && !this.#missing.has('composer.get'), listChanges: !this.#missing.has('threads.listChanges'), messageSearch: !this.#missing.has('threads.search'), streamChannels: true, browserStream: !this.#missing.has('browser.remoteStream') };
     this.#agentSettings = agentSettingMethods(ctx);
+    this.#agentMail = agentMailMethods(ctx);
     registerCore(ctx);
     seed(ctx);
     if (options.delegationDemo) seedDelegationDemo(ctx);
@@ -649,7 +652,7 @@ export class FakeClient implements ObservableClient {
 
   /** Whether `#dispatch` has a handler for `method`. */
   #handles(method: RpcMethodName): boolean {
-    return Object.hasOwn(this.#agentSettings, method) || method.startsWith('agents.') || this.#ctx.plugins.handles(method) || this.#ctx.workflows.handles(method) || Object.hasOwn(this.#methods, method);
+    return Object.hasOwn(this.#agentSettings, method) || Object.hasOwn(this.#agentMail, method) || method.startsWith('agents.') || this.#ctx.plugins.handles(method) || this.#ctx.workflows.handles(method) || Object.hasOwn(this.#methods, method);
   }
 
   #dispatch(method: RpcMethodName, rawParams: unknown): Promise<unknown> {
@@ -658,7 +661,11 @@ export class FakeClient implements ObservableClient {
       const handler = this.#agentSettings[method as AgentSettingMethod] as (params: unknown) => unknown;
       return Promise.resolve().then(() => handler(rawParams));
     }
-    if (method.startsWith('agents.')) return Promise.resolve(ctx.agents.call(method as Extract<RpcMethodName, `agents.${string}`>, rawParams));
+    if (Object.hasOwn(this.#agentMail, method)) {
+      const handler = this.#agentMail[method as keyof ReturnType<typeof agentMailMethods>] as (params: unknown) => unknown;
+      return Promise.resolve().then(() => handler(rawParams));
+    }
+    if (method.startsWith('agents.')) return Promise.resolve(ctx.agents.call(method as Exclude<Extract<RpcMethodName, `agents.${string}`>, `agents.mail.${string}`>, rawParams));
     if (ctx.plugins.handles(method)) return ctx.plugins.call(method, rawParams);
     if (ctx.workflows.handles(method)) return ctx.workflows.call(method, rawParams);
     if (!Object.hasOwn(this.#methods, method)) {

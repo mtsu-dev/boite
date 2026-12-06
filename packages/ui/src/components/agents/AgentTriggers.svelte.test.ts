@@ -226,3 +226,88 @@ test('converting an existing webhook trigger to file asks for confirmation befor
     view.close();
   }
 });
+
+test('the owner connects a mailbox from the Mail form, pasting a client when Boite holds none, and its card offers Connect again once it is down', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0, agentsDemo: true });
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
+  const click = (id: string) => flushSync(() => element(id).click());
+  const type = (id: string, value: string) => {
+    const input = element<HTMLInputElement>(id);
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  try {
+    click('trigger-add');
+    click('trigger-kind-mail');
+    expect(element('trigger-project')).toBeNull();
+    expect(element('trigger-mailbox').textContent).toBe('Not connected yet');
+    expect(element('trigger-form').textContent).toContain('You sign in on Google\'s page; the mochi never sees your password.');
+    expect(element('trigger-mail-filter').textContent).toContain('All but promotions and newsletters');
+    expect(element<HTMLButtonElement>('trigger-save').disabled).toBe(true);
+
+    // No client yet: the owner pastes the one made in Google's console, then Google's page opens.
+    click('trigger-mail-connect');
+    await vi.waitFor(() => expect(element('trigger-mail-client-hint')).not.toBeNull());
+    expect(element<HTMLButtonElement>('trigger-mail-connect').disabled).toBe(true);
+    type('trigger-mail-client-id', '123456789012-uitestclient0001.apps.googleusercontent.com');
+    type('trigger-mail-client-secret', 'GOCSPX-ui-test-only-0001');
+    expect(element<HTMLInputElement>('trigger-mail-client-secret').type).toBe('password');
+    click('trigger-mail-connect');
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+    expect(String(opened.mock.calls[0]![0])).toMatch(/^https:\/\/accounts\.example\.test\//);
+    expect(element('trigger-mail-client-hint')).toBeNull();
+    await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-mailbox').textContent).toBe('contact@example.com (Google)'); }, { timeout: 4000 });
+    expect(element('trigger-mail-disconnect')).not.toBeNull();
+
+    type('trigger-name', 'Mail that matters');
+    const prompt = element<HTMLTextAreaElement>('trigger-prompt');
+    prompt.value = 'Tell me when a mail matters.';
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    click('trigger-save');
+    await vi.waitFor(() => expect(element('trigger-form')).toBeNull());
+    const saved = view.snapshot!.triggers!.find(row => row.name === 'Mail that matters')!;
+    const mailboxId = view.snapshot!.mailboxes!.find(box => box.agentId === nova.id)!.id;
+    expect(saved.source).toEqual({ kind: 'mail', mailboxId, filter: 'no-bulk' });
+    const card = element(`trigger-${saved.id}`);
+    expect(card.textContent).toContain('Mail · contact@example.com');
+    expect(card.querySelector('[data-testid="trigger-mail-connect"]')).toBeNull();
+
+    // Disconnected, the card says no mail wakes the mochi and Connect opens Google's page again.
+    await view.call('agents.mail.disconnect', { mailboxId });
+    flushSync();
+    expect(element('trigger-mailbox-state').textContent).toBe('Mailbox not connected: no mail wakes the mochi.');
+    click('trigger-mail-connect');
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(2));
+    await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-mailbox-state')).toBeNull(); }, { timeout: 4000 });
+  } finally {
+    opened.mockRestore();
+    await unmount(component);
+    view.close();
+  }
+});
+
+test('a Mail trigger whose mailbox lost its connection says so and offers Reconnect', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const { mailbox } = await client.call('agents.mail.connect', { agentId: nova.id, client: { clientId: '123456789012-uitestclient0002.apps.googleusercontent.com', clientSecret: 'GOCSPX-ui-test-only-0002' } });
+  await client.call('agents.mail.disconnect', { mailboxId: mailbox.id });
+  await view.refresh();
+  // The fake connects no mailbox here: a lost one is what the core reports once Google refused its saved access.
+  view.snapshot!.mailboxes!.find(box => box.id === mailbox.id)!.status = 'lost';
+  view.snapshot!.triggers = [{
+    id: 'mail-trigger', revision: 1, createdAt: 1, updatedAt: 1, agentId: nova.id, name: 'Inbox', prompt: 'Read it.', enabled: true, cooldownSeconds: 60,
+    source: { kind: 'mail', mailboxId: mailbox.id, filter: 'all' }, webhookPath: null, hasSecret: false, lastFiredAt: null, lastOutcome: null,
+  }];
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
+  try {
+    expect(element('trigger-mailbox-state').textContent).toBe('The mailbox lost its connection: connect it again.');
+    expect(element('trigger-mail-connect').textContent).toContain('Reconnect');
+    expect(element('trigger-mail-connect').getAttribute('aria-label')).toBe('Connect the mailbox for Inbox');
+  } finally { await unmount(component); view.close(); }
+});

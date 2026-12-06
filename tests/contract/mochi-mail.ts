@@ -1,0 +1,100 @@
+import { RpcErrorCode, type AgentSelection, type QuestionRequest } from '../../packages/contracts/src/index.ts';
+import type { ContractEnv, Scenario } from './scenarios.ts';
+
+/*
+ * A mochi's Mail trigger set up from its own conversation, the same on the
+ * real core and the in-memory client (docs/internals/mochis.md, Mail
+ * trigger): the plan card, the client the owner pastes, the access card and
+ * the sign-in page Connect opens. No provider is reached: the real core only
+ * builds the page's address, and nobody signs in on it.
+ */
+
+function check(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+async function refused(call: Promise<unknown>, code: number, field?: string): Promise<void> {
+  let error: unknown = null;
+  try { await call; } catch (caught) { error = caught; }
+  check(error !== null, `expected code ${code}, the call succeeded`);
+  const raw = error as { code?: number; data?: { field?: unknown }; rpc?: { code?: number; data?: { field?: unknown } } };
+  const got = raw.rpc ?? raw;
+  check(got.code === code, `expected code ${code}, got ${String(got.code)} (${error instanceof Error ? error.message : String(error)})`);
+  if (field !== undefined) check(got.data?.field === field, `expected field ${field}, got ${String(got.data?.field)}`);
+}
+
+/** A paused mochi on the echo provider with a turn to ask in, and a plain thread beside it. */
+async function mochi(env: ContractEnv, name: string): Promise<{ agentId: string; threadId: string; plainId: string }> {
+  const { loaded } = await env.call('providers.list', {});
+  const provider = loaded.find(entry => entry.protocol === 'echo');
+  check(provider !== undefined, 'no echo provider');
+  const account = (await env.call('accounts.list', {})).find(entry => entry.providerId === provider.id);
+  check(account !== undefined, 'no echo account');
+  const model = provider.models.find(entry => entry.default === true) ?? provider.models[0];
+  check(model !== undefined, 'the echo provider lists no model');
+  const selection: AgentSelection = { providerId: provider.id, accountId: account.id, model: model.id, effort: null, permissionMode: 'default' };
+  const agent = await env.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'paused' } });
+  const { threadId } = await env.call('agents.open', { agentId: agent.id });
+  await env.call('turns.start', { threadId, prompt: 'hello' });
+  const project = await env.call('projects.add', { path: await env.newFolder(), name: `${name} plain` });
+  const thread = await env.call('threads.create', { projectId: project.id, providerId: selection.providerId, accountId: selection.accountId, title: 'plain' });
+  await env.call('turns.start', { threadId: thread.id, prompt: 'hello' });
+  return { agentId: agent.id, threadId, plainId: thread.id };
+}
+
+async function pending(env: ContractEnv, threadId: string, questionId: string): Promise<QuestionRequest | undefined> {
+  return (await env.call('questions.list', { threadId })).find(question => question.id === questionId);
+}
+
+/** A Desktop client as Google's console shows one: made up, it opens nothing. */
+const CLIENT = { clientId: '123456789012-contracttest0001.apps.googleusercontent.com', clientSecret: 'GOCSPX-contract-only-0001' };
+const TRIGGER = { name: 'Mail that matters', prompt: 'Tell me when a mail is important or a good opportunity.', filter: 'no-bulk' as const };
+
+export const MOCHI_MAIL_SCENARIOS: Record<string, Scenario> = {
+  'a Mail trigger plan is a mochi\'s own decision card, composed from the plan, and nothing is asked of the mailbox before its Go': async (env) => {
+    const { threadId, plainId } = await mochi(env, 'Mail planner');
+    await refused(env.call('agents.mail.plan', { threadId: plainId, ...TRIGGER }), RpcErrorCode.Refused, 'threadId');
+    await refused(env.call('agents.mail.plan', { threadId, ...TRIGGER, filter: 'everything' as never }), RpcErrorCode.InvalidParams);
+
+    const planned = await env.call('agents.mail.plan', { threadId, ...TRIGGER, cooldownSeconds: 120 });
+    check(planned.client === 'create' && planned.mailbox.status === 'waiting' && planned.mailbox.hasClient === false && planned.mailbox.address === null, 'a first plan creates the client and makes a waiting mailbox');
+    const card = await pending(env, threadId, planned.questionId);
+    check(card?.decision?.mail?.mailboxId === planned.mailbox.id && card.decision.mail.trigger.name === TRIGGER.name && card.decision.mail.trigger.cooldownSeconds === 120, 'the card carries the plan it was composed from');
+    check(card.decision.lines.length === 5 && card.decision.lines.some(line => line.includes('gmail.readonly')), 'the core writes its lines, the read-only scope among them');
+    check(card.options.map(option => option.id).join(',') === 'go,later' && card.async === true, 'the plan card offers Go and Not yet, without stopping');
+    // Before the Go, no access card.
+    await refused(env.call('agents.mail.access', { threadId, mailboxId: planned.mailbox.id }), RpcErrorCode.Refused, 'mailboxId');
+    const listed = await env.call('agents.snapshot', {});
+    check(listed.mailboxes?.some(box => box.id === planned.mailbox.id) === true, 'the snapshot lists the mailbox');
+  },
+  'after a Go, the owner\'s client lets the mochi ask for access; only the owner answers that card or opens the sign-in page': async (env) => {
+    const { threadId } = await mochi(env, 'Mail reader');
+    const planned = await env.call('agents.mail.plan', { threadId, ...TRIGGER });
+    await env.call('questions.answer', { threadId, questionId: planned.questionId, optionIds: ['go'] });
+    const mailboxId = planned.mailbox.id;
+    // The plan creates the client: no access card until Boite holds one.
+    await refused(env.call('agents.mail.access', { threadId, mailboxId }), RpcErrorCode.Refused, 'mailboxId');
+    await refused(env.call('agents.mail.client', { mailboxId, client: { clientId: 'not-a-client', clientSecret: CLIENT.clientSecret } }), RpcErrorCode.InvalidParams);
+    const kept = await env.call('agents.mail.client', { mailboxId, client: CLIENT });
+    check(kept.mailbox.hasClient === true && !JSON.stringify(kept).includes(CLIENT.clientSecret), 'the client is kept, and no answer quotes its secret');
+
+    const { questionId } = await env.call('agents.mail.access', { threadId, mailboxId });
+    const card = await pending(env, threadId, questionId);
+    check(card?.mailAccess?.mailboxId === mailboxId && card.allowText === false && card.options.map(option => option.id).join(',') === 'later', 'the access card names its mailbox and offers Not now');
+    await refused(env.call('agents.mail.access', { threadId, mailboxId }), RpcErrorCode.Refused, 'mailboxId');
+
+    const agent = await env.peer({ agentThreadId: threadId });
+    try {
+      await refused(agent.call('questions.answer', { threadId, questionId, optionIds: ['later'] }), RpcErrorCode.Refused);
+      await refused(agent.call('agents.mail.connect', { mailboxId }), RpcErrorCode.Refused);
+    } finally { agent.disconnect(); }
+    check((await pending(env, threadId, questionId)) !== undefined, 'a refused answer dropped the card');
+    await env.call('questions.answer', { threadId, questionId, optionIds: ['later'] });
+    check((await pending(env, threadId, questionId)) === undefined, 'Not now closes the card');
+
+    const started = await env.call('agents.mail.connect', { mailboxId });
+    check(started.mailbox.id === mailboxId && started.url.startsWith('https://') && !started.url.includes(CLIENT.clientSecret), 'Connect answers the provider\'s page, which carries no secret');
+    const stopped = await env.call('agents.mail.disconnect', { mailboxId });
+    check(stopped.mailbox.status === 'waiting' && stopped.mailbox.hasClient === true, 'Disconnect leaves the mailbox waiting, its client kept');
+  },
+};

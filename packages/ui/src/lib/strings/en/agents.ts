@@ -7,7 +7,7 @@ export const strings = {
       name: 'Name',
       task: 'What should the mochi do?',
       source: 'Event source',
-      kinds: { webhook: 'Webhook', file: 'Project files', pr: 'Pull requests' },
+      kinds: { webhook: 'Webhook', file: 'Project files', pr: 'Pull requests', mail: 'Mail' },
       project: 'Project',
       noProjects: 'Grant this mochi a project on this machine to use this trigger.',
       patterns: 'Paths or globs, separated by commas',
@@ -46,6 +46,26 @@ export const strings = {
       rotateLabel: 'Rotate secret for {name}',
       removeLabel: 'Remove {name}',
       conflict: 'This trigger changed elsewhere. Reopen it to see the latest settings.',
+      /** A Mail trigger: the mailbox it reads and which of its mails wake the mochi. */
+      mailbox: 'Mailbox',
+      mailboxAddress: '{address} (Google)',
+      mailboxNone: 'Not connected yet',
+      mailboxWaiting: 'Mailbox not connected: no mail wakes the mochi.',
+      mailboxLost: 'The mailbox lost its connection: connect it again.',
+      pickMailbox: 'Pick a mailbox',
+      connect: 'Connect',
+      reconnect: 'Reconnect',
+      disconnect: 'Disconnect',
+      connectLabel: 'Connect the mailbox for {name}',
+      signInHint: 'You sign in on Google\'s page; the mochi never sees your password.',
+      signInOpened: 'Finish on Google\'s page, in your browser.',
+      clientHint: 'Boite ships no Google client of its own. Paste the OAuth client you created in Google\'s console, or ask the mochi to set it all up.',
+      clientId: 'Client ID',
+      clientSecret: 'Client secret',
+      disconnectTitle: 'Disconnect {address}?',
+      disconnectBody: 'Boite gives up its access to this mailbox. Its Mail triggers wake the mochi again once you connect it.',
+      filter: 'Which mails',
+      filters: { all: 'All', 'no-bulk': 'All but promotions and newsletters' },
     },
     /** A mochi Boite ships: its badge, its locked fields and its Reset. */
     builtin: {
@@ -110,6 +130,8 @@ export const strings = {
       projectsReachOff: 'From {machine}, {name} cannot reach the projects of {source} until {source} turns on "{setting}" in {page}.',
       /** Projects it had on the target, which the target no longer has. */
       projectsLost: 'No longer on {machine}: {projects}. {name} leaves them.',
+      /** It holds triggers or mailboxes: none moves with it. */
+      triggers: 'Its triggers and mailboxes do not move: Boite removes them here and revokes mailbox access. On {machine}, {name} sets up again those it still needs, a mailbox with your OK.',
       cancelLate: '{name} is already on its way: the move can no longer be cancelled.'
     },
     brain: "Brain",

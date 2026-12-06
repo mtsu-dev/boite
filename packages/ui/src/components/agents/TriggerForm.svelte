@@ -1,12 +1,17 @@
 <script lang="ts">
-  import { AGENT_TRIGGER_PR_EVENTS, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource } from '@boite/contracts';
-  import { Files, GitPullRequest, Webhook } from '@lucide/svelte';
+  import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailbox, type AgentMailFilter, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource } from '@boite/contracts';
+  import { Files, GitPullRequest, Mail, Webhook } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import { triggerPatterns } from '../../lib/agent-trigger';
   import type { AgentsView } from '../../lib/agents.svelte';
   import { confirm } from '../../lib/confirm.svelte';
-  import { strings } from '../../lib/strings';
+  import { errorText } from '../../lib/errors';
+  import { openExternal } from '../../lib/links';
+  import { lockedBy } from '../../lib/policy';
+  import { RpcFailure } from '../../lib/rpc-error';
+  import { fill, strings } from '../../lib/strings';
   import Menu from '../Menu.svelte';
+  import PolicyLock from '../PolicyLock.svelte';
 
   let { view, agentId, trigger, ondone, oncancel }: {
     view: AgentsView;
@@ -15,31 +20,78 @@
     ondone: (trigger: AgentTrigger, secret?: string) => void;
     oncancel: () => void;
   } = $props();
-  const kinds = [{ id: 'webhook', icon: Webhook }, { id: 'file', icon: Files }, { id: 'pr', icon: GitPullRequest }] as const;
+  const kinds = [{ id: 'webhook', icon: Webhook }, { id: 'file', icon: Files }, { id: 'pr', icon: GitPullRequest }, { id: 'mail', icon: Mail }] as const;
   const initial = untrack(() => trigger);
   const openedRevision = initial?.revision;
   const source = initial?.source;
   const t = $derived(strings.agents.triggers);
   const granted = $derived(view.snapshot?.profiles.find(agent => agent.id === agentId)?.projectIds ?? []);
   const projects = $derived(view.store.projects.filter(project => granted.includes(project.id) && !project.archived));
+  const mailboxes = $derived((view.snapshot?.mailboxes ?? []).filter(box => box.agentId === agentId));
+  /** The machine's policy (`mailTriggers: false`) refuses the sign-in: Connect stays off, the lock says why. */
+  const mailLocked = $derived(lockedBy(view.store.policy, 'mailTriggers') !== null);
 
   let kind = $state<AgentTriggerSource['kind']>(source?.kind ?? 'webhook');
   let name = $state(initial?.name ?? '');
   let prompt = $state(initial?.prompt ?? '');
   let cooldownSeconds = $state<number | undefined>(initial?.cooldownSeconds ?? 60);
-  let projectId = $state(source && source.kind !== 'webhook' ? source.projectId : '');
+  let projectId = $state(source?.kind === 'file' || source?.kind === 'pr' ? source.projectId : '');
   let patterns = $state(source?.kind === 'file' ? source.patterns.join(', ') : '');
   let debounceMs = $state<number | undefined>(source?.kind === 'file' ? source.debounceMs : 500);
   let events = $state<AgentTriggerPrEvent[]>(source?.kind === 'pr' ? [...source.events] : [...AGENT_TRIGGER_PR_EVENTS]);
+  let mailboxId = $state(source?.kind === 'mail' ? source.mailboxId : '');
+  let filter = $state<AgentMailFilter>(source?.kind === 'mail' ? source.filter : 'no-bulk');
   const project = $derived(projects.find(candidate => candidate.id === projectId) ?? (!projectId ? projects[0] : undefined));
   const keepsRevokedProject = $derived(
-    initial !== undefined && !initial.enabled && initial.source.kind !== 'webhook' && initial.source.kind === kind
+    initial !== undefined && !initial.enabled && initial.source.kind === kind && (initial.source.kind === 'file' || initial.source.kind === 'pr')
       && projectId === initial.source.projectId && !project,
   );
   const selectedProjectId = $derived(project?.id ?? (keepsRevokedProject ? projectId : null));
+  const mailbox = $derived(mailboxes.find(box => box.id === mailboxId) ?? (!mailboxId ? mailboxes.find(box => box.status === 'connected') ?? mailboxes[0] : undefined));
+  const watchesProject = $derived(kind === 'file' || kind === 'pr');
+  /** Boite holds no client for the mailbox: the owner pastes the one they made in Google's console. */
+  let askClient = $state(false);
+  let clientId = $state('');
+  let clientSecret = $state('');
+  let connecting = $state(false);
+  let signingIn = $state(false);
 
   function toggle(event: AgentTriggerPrEvent) {
     events = events.includes(event) ? events.filter(value => value !== event) : [...events, event];
+  }
+
+  const mailboxLabel = (box: AgentMailbox) => box.address ? fill(t.mailboxAddress, { address: box.address }) : t.mailboxNone;
+
+  /** Opens Google's page in the user's browser; the mailbox shows connected once the sign-in comes back to the core. */
+  async function connect() {
+    const client = view.store.client;
+    if (!client || connecting) return;
+    connecting = true;
+    view.error = '';
+    const pasted = askClient ? { client: { clientId: clientId.trim(), clientSecret: clientSecret.trim() } } : {};
+    try {
+      const result = await client.call('agents.mail.connect', mailbox ? { mailboxId: mailbox.id, ...pasted } : { agentId, ...pasted });
+      mailboxId = result.mailbox.id;
+      askClient = false;
+      clientId = '';
+      clientSecret = '';
+      await openExternal(result.url);
+      signingIn = true;
+      await view.refresh();
+    } catch (error) {
+      if (error instanceof RpcFailure && (error.data as { field?: unknown } | undefined)?.field === 'client' && !askClient) askClient = true;
+      else view.error = errorText(error);
+    } finally {
+      connecting = false;
+    }
+  }
+
+  async function disconnect() {
+    if (!mailbox) return;
+    const yes = await confirm.ask({ title: fill(t.disconnectTitle, { address: mailbox.address ?? t.mailboxNone }), body: t.disconnectBody, confirmLabel: t.disconnect, cancelLabel: strings.common.cancel, danger: true });
+    if (!yes) return;
+    signingIn = false;
+    await view.call('agents.mail.disconnect', { mailboxId: mailbox.id });
   }
 
   async function save() {
@@ -49,6 +101,8 @@
       source = { kind, projectId: selectedProjectId, patterns: triggerPatterns(patterns), debounceMs };
     } else if (kind === 'pr' && selectedProjectId && events.length) {
       source = { kind, projectId: selectedProjectId, events };
+    } else if (kind === 'mail' && mailbox) {
+      source = { kind, mailboxId: mailbox.id, filter };
     } else if (kind !== 'webhook') return;
     if (initial?.hasSecret && kind !== 'webhook') {
       const yes = await confirm.ask({ title: t.dropSecretTitle, body: t.dropSecretBody, confirmLabel: strings.common.save, cancelLabel: strings.common.cancel, danger: true });
@@ -74,7 +128,7 @@
   <label class="agent-field">{t.name}
     <input type="text" bind:value={name} required maxlength={80} data-testid="trigger-name" />
   </label>
-  {#if kind !== 'webhook'}
+  {#if watchesProject}
     <div class="agent-field"><span>{t.project}</span>
       {#if projects.length}
         <Menu placement="bottom" label={t.project} testid="trigger-project"
@@ -98,6 +152,45 @@
         <label><input type="checkbox" checked={events.includes(event)} onchange={() => toggle(event)} />{t.events[event]}</label>
       {/each}
     </div>
+  {:else if kind === 'mail'}
+    <div class="agent-field mailbox-field"><span>{t.mailbox}</span>
+      <div class="mailbox-line">
+        {#if mailboxes.length > 1}
+          <Menu placement="bottom" label={t.pickMailbox} testid="trigger-mailbox"
+            items={mailboxes.map(box => ({ id: box.id, label: mailboxLabel(box), checked: mailbox?.id === box.id, radio: true }))}
+            onpick={id => { mailboxId = id; signingIn = false; }}>
+            {mailbox ? mailboxLabel(mailbox) : t.pickMailbox}
+          </Menu>
+        {:else}
+          <span class="mailbox-name" data-testid="trigger-mailbox" data-status={mailbox?.status ?? 'none'}>{mailbox ? mailboxLabel(mailbox) : t.mailboxNone}</span>
+        {/if}
+        {#if mailbox?.status === 'connected'}
+          <button type="button" class="small ghost" disabled={view.pending} onclick={() => void disconnect()} data-testid="trigger-mail-disconnect">{t.disconnect}</button>
+        {:else}
+          <button type="button" class="small" disabled={connecting || mailLocked || (askClient && (!clientId.trim() || !clientSecret.trim()))}
+            onclick={() => void connect()} data-testid="trigger-mail-connect">{mailbox?.status === 'lost' ? t.reconnect : t.connect}</button>
+          <PolicyLock store={view.store} keys={['mailTriggers']} />
+        {/if}
+      </div>
+      {#if mailbox?.status === 'lost'}<p class="hint failed">{t.mailboxLost}</p>{/if}
+      {#if askClient && mailbox?.status !== 'connected'}
+        <p class="hint" data-testid="trigger-mail-client-hint">{t.clientHint}</p>
+        <label class="agent-field">{t.clientId}
+          <input type="text" bind:value={clientId} autocomplete="off" spellcheck="false" data-testid="trigger-mail-client-id" />
+        </label>
+        <label class="agent-field">{t.clientSecret}
+          <input type="password" bind:value={clientSecret} autocomplete="off" data-testid="trigger-mail-client-secret" />
+        </label>
+      {/if}
+      <p class="hint">{signingIn && mailbox?.status !== 'connected' ? t.signInOpened : t.signInHint}</p>
+    </div>
+    <div class="agent-field"><span>{t.filter}</span>
+      <Menu placement="bottom" label={t.filter} testid="trigger-mail-filter"
+        items={AGENT_MAIL_FILTERS.map(id => ({ id, label: t.filters[id], checked: filter === id, radio: true }))}
+        onpick={id => { filter = id as AgentMailFilter; }}>
+        {t.filters[filter]}
+      </Menu>
+    </div>
   {/if}
   <label class="agent-field">{t.task}
     <textarea rows="2" bind:value={prompt} required maxlength={4000} data-testid="trigger-prompt"></textarea>
@@ -106,7 +199,7 @@
     <input type="number" bind:value={cooldownSeconds} min={1} max={86400} required />
   </label>
   <div class="agent-actions">
-    <button type="submit" class="primary small" disabled={view.pending || (kind !== 'webhook' && (!selectedProjectId || kind === 'pr' && !events.length))} data-testid="trigger-save">{strings.common.save}</button>
+    <button type="submit" class="primary small" disabled={view.pending || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && !mailbox)} data-testid="trigger-save">{strings.common.save}</button>
     <button type="button" class="ghost small" onclick={oncancel}>{strings.common.cancel}</button>
   </div>
 </form>
@@ -122,10 +215,15 @@
   .agent-field textarea { min-height: 64px; }
   .event-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; }
   .event-filters label { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+  .mailbox-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+  .mailbox-name { min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .mailbox-field .hint { margin: 0; }
+  .hint.failed { color: var(--color-danger); }
   @media (max-width: 480px) {
     .agent-schedule .segmented { display: flex; width: 100%; flex-wrap: nowrap; }
     .agent-schedule .segmented button { flex: 1 1 auto; min-width: 0; justify-content: center; padding: 0 6px; gap: 4px; font-size: var(--text-xs); }
     .agent-schedule .segmented button :global(svg) { display: none; }
     .seg-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mailbox-line button { min-height: var(--control-touch); }
   }
 </style>

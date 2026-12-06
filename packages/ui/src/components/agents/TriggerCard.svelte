@@ -1,13 +1,18 @@
 <script lang="ts">
-  import { Check, Copy, Files, FlaskConical, GitPullRequest, Pencil, RotateCw, Trash2, Webhook, X } from '@lucide/svelte';
+  import { Check, Copy, Files, FlaskConical, GitPullRequest, Mail, Pencil, PlugZap, RotateCw, Trash2, Webhook, X } from '@lucide/svelte';
   import type { AgentTrigger } from '@boite/contracts';
   import { triggerWebhookUrl } from '../../lib/agent-trigger';
   import type { AgentsView } from '../../lib/agents.svelte';
   import { confirm } from '../../lib/confirm.svelte';
   import { copyText } from '../../lib/clipboard';
+  import { errorText } from '../../lib/errors';
+  import { openExternal } from '../../lib/links';
+  import { lockedBy } from '../../lib/policy';
+  import { RpcFailure } from '../../lib/rpc-error';
   import { dateTime } from '../../lib/schedule';
   import { secureId } from '../../lib/secure-id';
   import { fill, strings } from '../../lib/strings';
+  import PolicyLock from '../PolicyLock.svelte';
   import SettingSwitch from '../SettingSwitch.svelte';
 
   let { view, trigger, compact, canEdit, secret, onedit, onsecret, ondismiss }: {
@@ -21,7 +26,7 @@
     ondismiss: () => void;
   } = $props();
   const t = $derived(strings.agents.triggers);
-  const icons = { webhook: Webhook, file: Files, pr: GitPullRequest };
+  const icons = { webhook: Webhook, file: Files, pr: GitPullRequest, mail: Mail };
   const Icon = $derived(icons[trigger.source.kind]);
   const outcomeAt = $derived(trigger.lastOutcomeAt ?? trigger.lastFiredAt);
   const last = $derived(trigger.lastOutcome !== null
@@ -29,7 +34,7 @@
       ? fill(t.last, { state: t.outcomes[trigger.lastOutcome], when: dateTime(outcomeAt) })
       : t.outcomes[trigger.lastOutcome]
     : null);
-  const projectId = $derived(trigger.source.kind === 'webhook' ? null : trigger.source.projectId);
+  const projectId = $derived(trigger.source.kind === 'file' || trigger.source.kind === 'pr' ? trigger.source.projectId : null);
   const project = $derived(view.store.projects.find(candidate => candidate.id === projectId));
   const agent = $derived(view.snapshot?.profiles.find(candidate => candidate.id === trigger.agentId));
   const projectUnavailable = $derived(projectId !== null && trigger.enabled && (!project || project.archived || !agent?.projectIds?.includes(projectId)));
@@ -45,6 +50,29 @@
 
   async function copy(field: 'endpoint' | 'secret', value: string, input?: HTMLInputElement) {
     copied = await copyText(value, input) ? field : null;
+  }
+
+  const mailboxId = $derived(trigger.source.kind === 'mail' ? trigger.source.mailboxId : null);
+  const mailbox = $derived(mailboxId === null ? undefined : view.snapshot?.mailboxes?.find(box => box.id === mailboxId));
+  /** A Mail trigger whose mailbox Boite does not read: no mail wakes the mochi until it is connected. */
+  const mailboxDown = $derived(mailboxId !== null && trigger.enabled && mailbox?.status !== 'connected');
+  let connecting = $state(false);
+
+  async function connect() {
+    const client = view.store.client;
+    if (!client || !mailbox || connecting) return;
+    connecting = true;
+    view.error = '';
+    try {
+      const { url } = await client.call('agents.mail.connect', { mailboxId: mailbox.id });
+      await openExternal(url);
+    } catch (error) {
+      // No client to sign in with: the form takes the one the owner pastes.
+      if (error instanceof RpcFailure && (error.data as { field?: unknown } | undefined)?.field === 'client') onedit();
+      else view.error = errorText(error);
+    } finally {
+      connecting = false;
+    }
   }
 
   async function toggle() {
@@ -70,9 +98,10 @@
     <span class="routine-icon" title={t.kinds[trigger.source.kind]}><Icon size={compact ? 14 : 16} strokeWidth={1.75} /></span>
     <div class="routine-text">
       <strong title={trigger.name}>{trigger.name}</strong>
-      <span class="routine-when">{t.kinds[trigger.source.kind]}{#if project}{' · '}{project.name}{/if}</span>
+      <span class="routine-when">{t.kinds[trigger.source.kind]}{#if project}{' · '}{project.name}{/if}{#if mailbox?.address}{' · '}{mailbox.address}{/if}</span>
       {#if trigger.watchUnavailable}<span class="trigger-last failed">{trigger.watchUnavailableReason === 'limit' ? t.watchLimit : t.watchUnavailable}</span>{/if}
       {#if projectUnavailable}<span class="trigger-last failed">{t.projectUnavailable}</span>{/if}
+      {#if mailboxDown}<span class="trigger-last failed" data-testid="trigger-mailbox-state">{mailbox?.status === 'lost' ? t.mailboxLost : t.mailboxWaiting}</span>{/if}
       {#if last}<span class="trigger-last" class:failed={trigger.lastOutcome === 'error'}>{last}</span>{/if}
     </div>
     {#if canEdit}
@@ -108,6 +137,12 @@
   {/if}
   {#if canEdit}
     <div class="agent-actions">
+      {#if mailboxDown && mailbox}
+        <button type="button" class="small primary" disabled={view.pending || connecting || lockedBy(view.store.policy, 'mailTriggers') !== null} title={mailbox.status === 'lost' ? t.reconnect : t.connect} aria-label={fill(t.connectLabel, { name: trigger.name })} onclick={() => void connect()} data-testid="trigger-mail-connect">
+          <PlugZap size={13} strokeWidth={1.75} />{#if !compact}{mailbox.status === 'lost' ? t.reconnect : t.connect}{/if}
+        </button>
+        <PolicyLock store={view.store} keys={['mailTriggers']} />
+      {/if}
       <button type="button" class="small" class:ghost={compact} disabled={view.pending || !trigger.enabled} title={t.test} aria-label={fill(t.testLabel, { name: trigger.name })}
         onclick={() => void view.call('agents.trigger.test', { triggerId: trigger.id, requestId: secureId() })} data-testid="trigger-test">
         <FlaskConical size={13} strokeWidth={1.75} />{#if !compact}{t.test}{/if}

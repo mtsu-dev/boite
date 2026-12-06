@@ -97,6 +97,12 @@ function atWork(view: AgentsView, agentId: string): boolean {
   return state === 'working' || state === 'queued' || state === 'waiting';
 }
 
+/** Its triggers and mailboxes do not move: the source removes them (`BotMoves` in the core): the dialog says so when it has any. */
+function holdsTriggers(view: AgentsView, agentId: string): boolean {
+  const snapshot = view.snapshot;
+  return (snapshot?.triggers ?? []).some(trigger => trigger.agentId === agentId) || (snapshot?.mailboxes ?? []).some(box => box.agentId === agentId);
+}
+
 function reasonOf(error: unknown): unknown {
   return error instanceof RpcFailure ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
 }
@@ -156,7 +162,7 @@ export async function moveBot(view: AgentsView, agent: Pick<AgentProfile, 'id' |
   const later = queues(store) && atWork(view, agent.id);
   const ok = await confirm.ask({
     title: fill(labels.title, names),
-    body: [...(later ? [fill(labels.later, names)] : []), fill(labels.body, names), ...projectsReport(store, target, coreId, agent.projectIds ?? [], names)].join('\n\n'),
+    body: [...(later ? [fill(labels.later, names)] : []), fill(labels.body, names), ...projectsReport(store, target, coreId, agent.projectIds ?? [], names), ...(holdsTriggers(view, agent.id) ? [fill(labels.triggers, names)] : [])].join('\n\n'),
     confirmLabel: later ? labels.confirmLater : labels.confirm,
     cancelLabel: strings.common.cancel,
   });
