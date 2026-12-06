@@ -824,6 +824,7 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.mail.access', p => store.mail.access(p));
   core.router.register('agents.mail.connect', (p, { connection }) => { plain('agents.mail.connect', p, connection); return store.mail.connect(p); });
   core.router.register('agents.mail.disconnect', p => store.mail.disconnect(p));
+  core.router.register('agents.mail.models', p => store.mail.models(p));
   core.router.register('agents.trigger.rotateSecret', (p, ctx) => store.triggers.rotateSecret(p, ctx.connection.encrypted === true));
   core.router.register('agents.watch', p => store.watch(p));
   core.router.register('agents.event', (p, ctx) => store.outsideEvent(p, ctx.connection));

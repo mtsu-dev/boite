@@ -196,9 +196,11 @@ the event that should wake it and say what to do when it wakes.
   merge conflicts or merges.
 - **Mail** wakes the mochi on each new mail of a connected Gmail or Google
   Workspace mailbox, read-only. Choose **All** or **All but promotions and
-  newsletters**. Ask the mochi to set it up: its built-in Mail trigger guide
-  does the work and you answer two cards. See [Mail triggers](mail-trigger.md),
-  including how to create your own Google client.
+  newsletters**, and whether **A small model sorts first** so only the mails
+  that may need the mochi wake it. Ask the mochi to set it up: its built-in
+  Mail trigger guide does the work and you answer two cards. See
+  [Mail triggers](mail-trigger.md), including how to create your own Google
+  client.
 
 Use **Test** to send a sample event without affecting real events or cooldowns.
 The trigger shows when it received an event and whether the mochi woke, waited

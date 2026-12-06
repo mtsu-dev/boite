@@ -18,18 +18,21 @@
  */
 import { createHash } from 'node:crypto';
 import {
-  AGENT_MAILBOXES_MAX, AGENT_MAIL_ACCESS_OPTIONS, AGENT_MAIL_ACCESS_TEXT, AGENT_MAIL_FILTERS, AGENT_MAIL_PER_WAKE, AGENT_MAIL_PLAN_TEXT, GOOGLE_MAIL_SCOPE, mailPlanLines, mailSample,
-  type AgentMailbox, type AgentMailItem, type AgentMailPlan, type AgentProfile, type AgentTrigger, type AgentTriggerConfig,
+  AGENT_MAILBOXES_MAX, AGENT_MAIL_ACCESS_OPTIONS, AGENT_MAIL_ACCESS_TEXT, AGENT_MAIL_FILTERS, AGENT_MAIL_PER_WAKE, AGENT_MAIL_PLAN_TEXT, AGENT_MAIL_SET_ASIDE_KEPT, GOOGLE_MAIL_SCOPE, mailPlanLines, mailSample,
+  type AgentMailbox, type AgentMailItem, type AgentMailPlan, type AgentMailSetAside, type AgentMailTriage, type AgentProfile, type AgentTrigger, type AgentTriggerConfig, type AgentTriggerSource,
   type RpcParams, type RpcResult, type ThreadSummary,
 } from '@boite/contracts';
 import type { Core } from '../../core.ts';
 import { invalidParams, messageOf, refused } from '../../errors.ts';
 import type { CallbackListener, CallbackOutcome } from '../../mcp/oauth-callback.ts';
+import { archivePass } from '../pass-child.ts';
 import type { AgentStore } from '../store.ts';
+import { mailTriage } from '../trigger-validation.ts';
 import { integer, oneOf, text } from '../validation.ts';
 import { GOOGLE_ENDPOINTS, type GoogleEndpoints } from './endpoints.ts';
 import type { GmailMail, GoogleClient, GoogleSignIn } from './google.ts';
 import { MailSecrets, type MailSecret } from './secrets.ts';
+import { MailSorter, type MailVerdict, type SortRun } from './triage.ts';
 
 type Google = typeof import('./google.ts');
 
@@ -44,6 +47,10 @@ const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const RENEW_BEFORE_MS = 60_000;
 /** Mail ids a trigger's queue keeps; past it, the oldest go. */
 const QUEUE_MAX = 200;
+/** Sorts of one trigger that run at once; the mails past them wait for the next check. */
+const SORTS_AT_ONCE = 3;
+/** A mail's sort mark once it may wake the mochi; a running sort's mark is its child thread's id. */
+const WAKE = 'wake';
 /** How long a Go on a plan card covers its steps. */
 export const MAIL_PLAN_GO_MS = 7 * 86_400_000;
 const CACHE_MAX = 500;
@@ -55,9 +62,10 @@ const encoder = new TextEncoder();
 /**
  * A mailbox's reading, in the journal settings: where Gmail's history stands,
  * each trigger's mails not delivered yet, and since when no enabled trigger
- * reads it.
+ * reads it. sorted: per trigger with a sort, the mark of each queued mail
+ * sorted or being sorted; a mail without one is sorted on the next check.
  */
-interface MailState { historyId: string | null; checkedAt: number | null; idleSince: number | null; queues: Record<string, string[]> }
+interface MailState { historyId: string | null; checkedAt: number | null; idleSince: number | null; queues: Record<string, string[]>; sorted: Record<string, Record<string, string>> }
 
 interface SignIn { listener: CallbackListener; sign: GoogleSignIn; timer: ReturnType<typeof setTimeout>; abort: AbortController }
 
@@ -73,6 +81,8 @@ export class AgentMailboxes {
   readonly #cache = new Map<string, GmailMail | null>();
   readonly #retry = new Map<string, { at: number; delayMs: number }>();
   readonly #shutdown = new AbortController();
+  /** The sorts of the Mail triggers that have one (triage.ts). */
+  readonly sorter: MailSorter;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #polling: Promise<void> | null = null;
   #started = false;
@@ -83,6 +93,7 @@ export class AgentMailboxes {
     this.#secrets = new MailSecrets(core.dataDir);
     this.#endpoints = { ...GOOGLE_ENDPOINTS, ...options.google };
     this.#pollMs = options.pollMs ?? POLL_MS;
+    this.sorter = new MailSorter(core, store, (run, verdict) => this.#sorted(run, verdict));
   }
 
   get #records() { return this.#store.records; }
@@ -115,7 +126,7 @@ export class AgentMailboxes {
     return this.#records.create('mailbox', { agentId: agent.id, provider: 'google', address: null, status: 'waiting', hasClient: false, connectedAt: null });
   }
 
-  #update(mailbox: AgentMailbox, change: Partial<Pick<AgentMailbox, 'address' | 'status' | 'hasClient' | 'connectedAt'>>): AgentMailbox {
+  #update(mailbox: AgentMailbox, change: Partial<Pick<AgentMailbox, 'address' | 'status' | 'hasClient' | 'connectedAt' | 'setAside'>>): AgentMailbox {
     const current = this.#records.get('mailbox', mailbox.id);
     const { id: _id, revision, createdAt: _created, updatedAt: _updated, ...draft } = current;
     return this.#records.update('mailbox', current.id, revision, { ...draft, ...change });
@@ -136,10 +147,12 @@ export class AgentMailboxes {
       filter: oneOf(params.filter, 'filter', AGENT_MAIL_FILTERS),
       cooldownSeconds: params.cooldownSeconds === undefined ? 60 : integer(params.cooldownSeconds, 'cooldownSeconds', 1, 86_400),
     };
+    const sorter = params.triage === undefined ? null : this.sorter.check(agent, mailTriage(params.triage, 'triage'), 'triage');
+    const triage = sorter === null ? undefined : { providerId: sorter.providerId, accountId: sorter.accountId, model: sorter.model };
     const mine = this.list(agent.id);
     const mailbox = mine.find(entry => entry.status === 'connected') ?? mine.find(entry => entry.status !== 'connected') ?? this.#create(agent);
     const client: AgentMailPlan['client'] = mailbox.hasClient || this.#clientToAdopt(mailbox.id) !== null ? 'existing' : 'create';
-    const plan: AgentMailPlan = { provider: 'google', client, mailboxId: mailbox.id, scope: GOOGLE_MAIL_SCOPE, trigger, ...(mailbox.status === 'connected' && mailbox.address !== null ? { address: mailbox.address } : {}) };
+    const plan: AgentMailPlan = { provider: 'google', client, mailboxId: mailbox.id, scope: GOOGLE_MAIL_SCOPE, trigger: triage === undefined ? trigger : { ...trigger, triage }, ...(sorter === null ? {} : { triageName: sorter.name }), ...(mailbox.status === 'connected' && mailbox.address !== null ? { address: mailbox.address } : {}) };
     const asked = this.#store.decisions.ask(thread, {
       text: AGENT_MAIL_PLAN_TEXT,
       decision: mailPlanLines(plan),
@@ -378,15 +391,23 @@ export class AgentMailboxes {
     if (go === null || planned === undefined || go.mailSpent?.includes('trigger')) {
       throw refused('source.kind: a mochi creates a Mail trigger only after the user answered Go on its plan card (boite mochi mail plan), once per Go, whatever its Alone list says', { field: 'source', floor: 'mail-trigger' });
     }
-    if (planned.name !== value.name || planned.prompt !== value.prompt || planned.filter !== filter || planned.cooldownSeconds !== value.cooldownSeconds) {
-      throw refused(`trigger: the Go on ${go.id} covers the trigger "${planned.name}" with exactly the prompt, filter and cooldown its card showed; create that one, or ask with a new plan card`, { field: 'value', floor: 'mail-trigger', questionId: go.id });
+    if (planned.name !== value.name || planned.prompt !== value.prompt || planned.filter !== filter || planned.cooldownSeconds !== value.cooldownSeconds || !sameTriage(planned.triage, value.source.triage)) {
+      throw refused(`trigger: the Go on ${go.id} covers the trigger "${planned.name}" with exactly the prompt, filter, sort and cooldown its card showed; create that one, or ask with a new plan card`, { field: 'value', floor: 'mail-trigger', questionId: go.id });
     }
     return () => this.#store.decisions.spendMail(agent.id, go.id, 'trigger');
   }
 
-  checkMailSource(agent: AgentProfile, mailboxId: string): void {
-    const mailbox = this.#records.find('mailbox', mailboxId);
+  /** The trigger's mailbox is the mochi's, and its sort a model the mochi may run a pass on. */
+  checkMailSource(agent: AgentProfile, source: Extract<AgentTriggerSource, { kind: 'mail' }>): void {
+    const mailbox = this.#records.find('mailbox', source.mailboxId);
     if (mailbox === null || mailbox.agentId !== agent.id) throw refused(`source.mailboxId: expected a mailbox of ${agent.name}; connect one first`, { field: 'source.mailboxId' });
+    if (source.triage !== undefined) this.sorter.check(agent, source.triage);
+  }
+
+  /** `agents.mail.models`: what the mochi may sort its mail with, small models first. */
+  models(params: RpcParams<'agents.mail.models'>): RpcResult<'agents.mail.models'> {
+    const agent = params.threadId !== undefined ? this.#ownMochi(params.threadId, 'agents.mail.models').agent : this.#records.get('profile', text(params.agentId, 'agentId', 160));
+    return { models: this.sorter.models(agent) };
   }
 
   /**
@@ -401,6 +422,11 @@ export class AgentMailboxes {
       const others = this.#triggersOf(mailbox.id).some(other => other.id !== triggerId);
       let changed = false;
       if (now !== mailbox.id && state.queues[triggerId] !== undefined) { delete state.queues[triggerId]; changed = true; }
+      // Marks of a sort the trigger no longer runs here go; a sort still running ends unheard (`#sorted`).
+      const sorts = now === mailbox.id && trigger?.source.kind === 'mail' && trigger.source.triage !== undefined;
+      if (!sorts && state.sorted[triggerId] !== undefined) { delete state.sorted[triggerId]; changed = true; }
+      const aside = mailbox.setAside ?? [];
+      if (now !== mailbox.id && aside.some(entry => entry.triggerId === triggerId)) this.#update(mailbox, { setAside: aside.filter(entry => entry.triggerId !== triggerId) });
       if (before === mailbox.id && now !== mailbox.id && !others) { state.idleSince = Date.now(); changed = true; }
       // Mails that came while no trigger read the mailbox are not delivered: reading starts again here.
       if (now === mailbox.id && before !== mailbox.id && !others && state.idleSince !== null) {
@@ -413,9 +439,14 @@ export class AgentMailboxes {
     if (now !== null) this.#core.bus.whenCommitted(() => this.#schedule(0));
   }
 
-  /** The mails a trigger's queue holds now. */
+  /** The mails of a trigger's queue a wake may quote now: with a sort, those it let through. */
   queued(triggerId: string, mailboxId: string): ReadonlySet<string> {
-    return new Set(this.#state(mailboxId).queues[triggerId] ?? []);
+    const state = this.#state(mailboxId);
+    const queue = state.queues[triggerId] ?? [];
+    const trigger = this.#records.find('trigger', triggerId);
+    if (trigger?.source.kind !== 'mail' || trigger.source.triage === undefined) return new Set(queue);
+    const marks = state.sorted[triggerId] ?? {};
+    return new Set(queue.filter(id => marks[id] === WAKE));
   }
 
   /** What Tester sends: a sample, nothing read from the mailbox. */
@@ -428,9 +459,11 @@ export class AgentMailboxes {
   delivered(triggerId: string, mailboxId: string, ids: readonly string[]): () => void {
     const state = this.#state(mailboxId);
     const queue = state.queues[triggerId];
-    if (queue !== undefined) {
-      state.queues[triggerId] = queue.filter(id => !ids.includes(id));
-      if (state.queues[triggerId]!.length === 0) delete state.queues[triggerId];
+    const marks = state.sorted[triggerId];
+    if (queue !== undefined || marks !== undefined) {
+      if (queue !== undefined) state.queues[triggerId] = queue.filter(id => !ids.includes(id));
+      if (state.queues[triggerId]?.length === 0) delete state.queues[triggerId];
+      if (marks !== undefined) for (const id of ids) delete marks[id];
       this.#saveState(mailboxId, state);
     }
     const now = Date.now();
@@ -452,11 +485,26 @@ export class AgentMailboxes {
       this.#secrets.prune(ids);
       for (const id of this.#secrets.entries().keys()) this.#mask(id);
     } catch (error) { this.#core.log('warn', messageOf(error)); }
+    // A sort the core was running when it stopped cannot finish: its child is archived and, in doubt, the mail wakes the mochi.
+    for (const mailbox of this.#records.list('mailbox')) {
+      const state = this.#state(mailbox.id);
+      let changed = false;
+      for (const marks of Object.values(state.sorted)) {
+        for (const [id, mark] of Object.entries(marks)) {
+          if (mark === WAKE) continue;
+          archivePass(this.#core, mark);
+          marks[id] = WAKE;
+          changed = true;
+        }
+      }
+      if (changed) this.#saveState(mailbox.id, state);
+    }
     this.#schedule(0);
   }
 
   close(): void {
     this.#shutdown.abort();
+    this.sorter.close();
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     for (const id of [...this.#signIns.keys()]) this.#endSignIn(id);
@@ -482,6 +530,7 @@ export class AgentMailboxes {
 
   async #poll(): Promise<void> {
     // The admin policy's `mailTriggers: false`: nothing goes to the provider; the mails wait in the mailbox for the policy to lift.
+    this.sorter.sweep();
     if (this.#core.policy.mailTriggersOff()) return;
     for (const mailbox of this.#records.list('mailbox')) {
       if (this.#shutdown.signal.aborted || this.#core.stopping) return;
@@ -546,12 +595,21 @@ export class AgentMailboxes {
     await this.#offer(mailbox, triggers, google, call);
   }
 
-  /** Each trigger's queue, read and filtered, handed to the trigger: it fires, groups or waits as any trigger does. */
+  /**
+   * Each trigger's queue, read and filtered, handed to the trigger: it fires,
+   * groups or waits as any trigger does. With a sort, a mail goes only once
+   * its sort let it through; what holds the mochi's wakes (a pause, its
+   * budget, a move) holds its sorts, and its mails wait unsorted.
+   */
   async #offer(mailbox: AgentMailbox, triggers: AgentTrigger[], google: Google, call: <T>(run: (token: string) => Promise<T>) => Promise<T>): Promise<void> {
     const address = this.#records.find('mailbox', mailbox.id)?.address ?? mailbox.address ?? '';
     for (const trigger of triggers) {
       if (trigger.source.kind !== 'mail') continue;
-      const filter = trigger.source.filter;
+      const { filter, triage } = trigger.source;
+      const agent = this.#records.find('profile', trigger.agentId);
+      if (agent === null) continue;
+      const held = triage === undefined ? null : this.#core.agentRuntime.passHeld(agent, `the mail sort of "${trigger.name}"`);
+      let room = SORTS_AT_ONCE - this.sorter.running(trigger.id);
       const queue = this.#state(mailbox.id).queues[trigger.id] ?? [];
       const items: AgentMailItem[] = [];
       const dropped: string[] = [];
@@ -560,14 +618,22 @@ export class AgentMailboxes {
         if (items.length >= AGENT_MAIL_PER_WAKE) break;
         read += 1;
         const mail = await this.#mail(mailbox.id, id, address, google, call);
-        if (mail === null || google.neverDelivered(mail.labelIds) || (filter === 'no-bulk' && mail.bulk)) dropped.push(id);
-        else items.push(mail.item);
+        if (mail === null || google.neverDelivered(mail.labelIds) || (filter === 'no-bulk' && mail.bulk)) { dropped.push(id); continue; }
+        if (triage === undefined) { items.push(mail.item); continue; }
+        const mark = this.#state(mailbox.id).sorted[trigger.id]?.[id];
+        if (mark === WAKE) items.push(mail.item);
+        else if (mark === undefined && held === null && room > 0) {
+          room -= 1;
+          if (this.#sort(agent, trigger, mailbox.id, mail.item, triage) === WAKE) items.push(mail.item);
+        }
       }
       if (dropped.length > 0) {
         const state = this.#state(mailbox.id);
         const kept = (state.queues[trigger.id] ?? []).filter(id => !dropped.includes(id));
         if (kept.length) state.queues[trigger.id] = kept;
         else delete state.queues[trigger.id];
+        const marks = state.sorted[trigger.id];
+        if (marks !== undefined) for (const id of dropped) delete marks[id];
         this.#saveState(mailbox.id, state);
       }
       if (items.length === 0) continue;
@@ -576,6 +642,66 @@ export class AgentMailboxes {
         this.#store.triggers.mailArrived(current, items, queue.length - read);
       }
     }
+  }
+
+  /** Starts a mail's sort and marks it; one that cannot start marks the mail to wake the mochi, as in doubt. */
+  #sort(agent: AgentProfile, trigger: AgentTrigger, mailboxId: string, mail: AgentMailItem, triage: AgentMailTriage): string {
+    const mark = (value: string) => {
+      const state = this.#state(mailboxId);
+      (state.sorted[trigger.id] ??= {})[mail.id] = value;
+      this.#saveState(mailboxId, state);
+    };
+    try {
+      return this.sorter.start(agent, trigger, mailboxId, mail, triage, mark);
+    } catch (error) {
+      this.#core.log('warn', `mail sort for trigger ${trigger.id} could not start, the mail wakes the mochi: ${messageOf(error)}`);
+      mark(WAKE);
+      return WAKE;
+    }
+  }
+
+  /**
+   * A sort ended. A mail it lets through, or that it could not judge, waits
+   * for the trigger's next wake; one it sets aside leaves the queue with a
+   * receipt, shows on the trigger, and the mochi hears of it at its next wake
+   * without being woken for it.
+   */
+  #sorted(run: SortRun, verdict: MailVerdict): void {
+    const state = this.#state(run.mailboxId);
+    const marks = state.sorted[run.triggerId];
+    const trigger = this.#records.find('trigger', run.triggerId);
+    // Delivered, gone from the queue, or the trigger no longer sorts: nothing to decide.
+    if (marks?.[run.mailId] === undefined || marks[run.mailId] === WAKE || trigger?.source.kind !== 'mail' || trigger.source.triage === undefined) return;
+    if (verdict.wake) {
+      marks[run.mailId] = WAKE;
+      this.#saveState(run.mailboxId, state);
+      this.#schedule(0);
+      return;
+    }
+    const entry: AgentMailSetAside = { triggerId: run.triggerId, id: run.mailId, ...run.mail, reason: verdict.reason, at: Date.now() };
+    this.#records.transaction(() => {
+      delete marks[run.mailId];
+      const queue = (state.queues[run.triggerId] ?? []).filter(id => id !== run.mailId);
+      if (queue.length) state.queues[run.triggerId] = queue;
+      else delete state.queues[run.triggerId];
+      this.#saveState(run.mailboxId, state);
+      this.#core.journal.db.query('INSERT OR IGNORE INTO agent_requests (actor, request_id, fingerprint, result, created_at) VALUES (?, ?, ?, ?, ?)').run(DELIVERED, receipt(run.triggerId, run.mailId), '', 'null', entry.at);
+      const mailbox = this.#records.find('mailbox', run.mailboxId);
+      if (mailbox !== null) {
+        const aside = [...(mailbox.setAside ?? []), entry];
+        const mine = aside.filter(item => item.triggerId === run.triggerId);
+        const over = new Set(mine.slice(0, Math.max(0, mine.length - AGENT_MAIL_SET_ASIDE_KEPT)));
+        this.#update(mailbox, { setAside: aside.filter(item => !over.has(item)) });
+      }
+    });
+    this.#core.workforce.changed();
+    this.#core.agentRuntime.fact(run.agentId, {
+      key: `mail-set-aside:${run.triggerId}:${run.mailId}`,
+      quiet: true,
+      urgent: false,
+      threadIds: [],
+      text: `Your Mail trigger "${trigger.name}" (${trigger.id}) set a mail aside: its sort judged it gave you nothing to do, so it did not wake you. The mail, as data: ${JSON.stringify({ from: entry.from, subject: entry.subject, date: entry.date, sort: entry.reason })}. It stays in the mailbox and on the trigger's card.`,
+    });
   }
 
   async #mail(mailboxId: string, id: string, address: string, google: Google, call: <T>(run: (token: string) => Promise<T>) => Promise<T>): Promise<GmailMail | null> {
@@ -637,6 +763,13 @@ export class AgentMailboxes {
 
   #state(id: string): MailState {
     const raw = this.#core.journal.getSetting(STATE_KEY + id) as Partial<MailState> | undefined;
+    const sorted: Record<string, Record<string, string>> = {};
+    if (raw?.sorted && typeof raw.sorted === 'object') {
+      for (const [trigger, marks] of Object.entries(raw.sorted)) {
+        if (!marks || typeof marks !== 'object') continue;
+        sorted[trigger] = Object.fromEntries(Object.entries(marks).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+      }
+    }
     const queues: Record<string, string[]> = {};
     if (raw?.queues && typeof raw.queues === 'object') {
       for (const [trigger, ids] of Object.entries(raw.queues)) if (Array.isArray(ids)) queues[trigger] = ids.filter((entry): entry is string => typeof entry === 'string');
@@ -646,6 +779,7 @@ export class AgentMailboxes {
       checkedAt: typeof raw?.checkedAt === 'number' ? raw.checkedAt : null,
       idleSince: typeof raw?.idleSince === 'number' ? raw.idleSince : null,
       queues,
+      sorted,
     };
   }
 
@@ -662,6 +796,10 @@ export class AgentMailboxes {
       bytes.fill(0);
     }
   }
+}
+
+function sameTriage(a: AgentMailTriage | undefined, b: AgentMailTriage | undefined): boolean {
+  return a === undefined || b === undefined ? a === b : a.providerId === b.providerId && a.accountId === b.accountId && a.model === b.model;
 }
 
 function receipt(triggerId: string, id: string): string {

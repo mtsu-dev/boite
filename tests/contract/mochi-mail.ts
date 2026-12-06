@@ -60,7 +60,8 @@ export const MOCHI_MAIL_SCENARIOS: Record<string, Scenario> = {
     check(planned.client === 'create' && planned.mailbox.status === 'waiting' && planned.mailbox.hasClient === false && planned.mailbox.address === null, 'a first plan creates the client and makes a waiting mailbox');
     const card = await pending(env, threadId, planned.questionId);
     check(card?.decision?.mail?.mailboxId === planned.mailbox.id && card.decision.mail.trigger.name === TRIGGER.name && card.decision.mail.trigger.cooldownSeconds === 120, 'the card carries the plan it was composed from');
-    check(card.decision.lines.length === 5 && card.decision.lines.some(line => line.includes('gmail.readonly')), 'the core writes its lines, the read-only scope among them');
+    check(card.decision.lines.length === 6 && card.decision.lines.some(line => line.includes('gmail.readonly')), 'the core writes its lines, the read-only scope among them');
+    check(card.decision.lines[5] === 'No sorting: each mail wakes the mochi', 'without a sort, the card says each mail wakes the mochi');
     check(card.options.map(option => option.id).join(',') === 'go,later' && card.async === true, 'the plan card offers Go and Not yet, without stopping');
     // Before the Go, no access card.
     await refused(env.call('agents.mail.access', { threadId, mailboxId: planned.mailbox.id }), RpcErrorCode.Refused, 'mailboxId');
@@ -96,5 +97,21 @@ export const MOCHI_MAIL_SCENARIOS: Record<string, Scenario> = {
     check(started.mailbox.id === mailboxId && started.url.startsWith('https://') && !started.url.includes(CLIENT.clientSecret), 'Connect answers the provider\'s page, which carries no secret');
     const stopped = await env.call('agents.mail.disconnect', { mailboxId });
     check(stopped.mailbox.status === 'waiting' && stopped.mailbox.hasClient === true, 'Disconnect leaves the mailbox waiting, its client kept');
+  },
+  'a mochi lists the models it may sort its mail with, small families first, and its plan card names the sort': async (env) => {
+    const { agentId, threadId } = await mochi(env, 'Mail sorter');
+    const owned = await env.call('agents.mail.models', { agentId });
+    check(owned.models.length > 0 && owned.models.every(entry => entry.name.length > 0 && typeof entry.small === 'boolean'), 'the owner reads the models, each with its name');
+    const listed = await env.call('agents.mail.models', { threadId });
+    check(JSON.stringify(listed.models) === JSON.stringify(owned.models), 'the mochi reads the same list from its own conversation');
+    const firstBig = listed.models.findIndex(entry => !entry.small);
+    check(firstBig < 0 || listed.models.slice(firstBig).every(entry => !entry.small), 'small families come first');
+    const pick = listed.models[0]!;
+    const triage = { providerId: pick.providerId, accountId: pick.accountId, model: pick.model };
+    await refused(env.call('agents.mail.plan', { threadId, ...TRIGGER, triage: { ...triage, model: 'no-such-model' } }), RpcErrorCode.Refused, 'triage');
+    const planned = await env.call('agents.mail.plan', { threadId, ...TRIGGER, triage });
+    const card = await pending(env, threadId, planned.questionId);
+    check(card?.decision?.mail?.trigger.triage?.model === pick.model && card.decision.mail.triageName === pick.name, 'the plan carries the sort and its model\'s name');
+    check(card.decision.lines.length === 6 && card.decision.lines[5]!.startsWith('Sorting by '), 'the card\'s last line names the sort');
   },
 };

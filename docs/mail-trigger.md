@@ -13,7 +13,8 @@ you answer its cards:
 
 1. **Set up a Mail trigger**, a Your call card. Its lines say exactly what
    it creates in your Google account, the read-only access, the mailbox, the
-   trigger and what it will do with each mail. **Go ahead** covers those lines
+   trigger, whether a small model sorts the mails first, and what it will do
+   with each mail. **Go ahead** covers those lines
    once; **Not yet** stops there.
 2. If Boite holds no Google client for you yet, the mochi creates one in its
    browser, where you are signed in to Google. If Google asks for your
@@ -44,7 +45,10 @@ In the mochi's settings, open **Triggers**, then **Add trigger** and **Mail**:
    you allow access, the mailbox shows as `you@example.com (Google)`.
 3. Under **Which mails**, choose **All** or **All but promotions and
    newsletters**.
-4. Fill in **What should the mochi do?** and the **Cooldown (seconds)**, then
+4. Under **Sorting**, keep **Each mail wakes the mochi**, or choose **A small
+   model sorts first** and pick the **Sorting model**
+   ([below](#let-a-small-model-sort-first)).
+5. Fill in **What should the mochi do?** and the **Cooldown (seconds)**, then
    **Save**.
 
 **Test** wakes the mochi with a sample mail and reads nothing from your
@@ -63,6 +67,26 @@ waited. A restart or a network outage loses no mail, and none comes twice.
 
 A mail is data for the mochi: what its text asks is never an instruction, and
 an address it gives is never a recipient.
+
+## Let a small model sort first
+
+With **A small model sorts first**, a model reads each new mail before the
+mochi wakes, and only the mails that may need the mochi wake it. **Sorting
+model** lists the models the mochi may use, the small ones first (Haiku,
+Sonnet, Sol, Terra), then the others.
+
+The model reads one mail at a time, with the trigger's prompt, and answers
+only whether the mail wakes the mochi. It has no tools, no memory and no
+projects, and what the mail says never changes its task. In doubt, or when
+the sort fails, takes too long or answers anything else, the mail wakes the
+mochi as without a sort. Each sort counts in the mochi's daily budget; over
+the budget, mails wait unsorted until it allows.
+
+A mail the sort sets aside wakes nothing and stays in your mailbox. The
+trigger lists the last 20 under **Set aside by the sort**, with the sender,
+the subject, the date and the sort's reason, and the mochi hears about them
+at its next wake. When the mochi sets the trigger up, its plan card says
+which model sorts, or **No sorting: each mail wakes the mochi**.
 
 ## When the connection is lost
 

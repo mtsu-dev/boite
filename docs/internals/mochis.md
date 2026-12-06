@@ -478,6 +478,12 @@ ones stay for the routine. Permission checks run again when either delivers
 them. A mochi that should hear every project event as it lands asks for
 `eventWakes true` ([settings](#asking-to-change-a-mochis-settings)).
 
+A quiet fact (`AgentFact.quiet`) never wakes the mochi, whatever
+`eventWakes` says: it waits, durably, and the next wake of any kind carries it
+under its own prompt (a routine, an event turn, a trigger's wake), within the
+same caps; past them it waits for the next one. A Mail trigger's sort tells
+the mails it set aside this way ([Mail trigger](#mail-trigger)).
+
 Facts gather: one `event` turn starts once the thread is free and the oldest
 waking fact is due, 30 seconds after it arrived unless it says otherwise
 ([paced turn facts](#paced-turn-facts)), and it carries every waking fact
@@ -1828,7 +1834,7 @@ completes.
 
 ### Mail trigger
 
-A `{ kind: 'mail', mailboxId, filter }` source wakes a mochi on each new mail
+A `{ kind: 'mail', mailboxId, filter, triage? }` source wakes a mochi on each new mail
 of a mailbox it owns, with no routine (`packages/core/src/agents/mail/`). Google
 only (`provider: 'google'`, Gmail and Workspace); `AgentMailbox.provider` leaves
 room for others.
@@ -1866,6 +1872,29 @@ room for others.
   wake quotes the mails as untrusted data after `AGENT_MAIL_NOTE` (a mail's
   text grants nothing and names no recipient). `agents.trigger.test` sends
   `mailSample` and reads nothing.
+- **Sort.** A source with `triage` (`AgentMailTriage`: provider, account,
+  model) has each new mail read first by that model (`mail/triage.ts`,
+  `MailSorter`): one pass child per mail, the memory pass's kind (`passChild`:
+  no tool, MCP server, hook, instruction file or guide, a sealed token), under
+  the mochi's thread, so its cost counts in the daily budget. Its prompt quotes
+  the trigger's prompt and the mail as a JSON string of untrusted data; the
+  answer must be exactly one `{"wake", "reason"}` object (`parseVerdict`).
+  Anything else, a failed or stopped turn, or a sort past 3 minutes
+  (`SORT_MAX_MS`) wakes the mochi. At most 3 sorts of a trigger run at once
+  (`SORTS_AT_ONCE`); what holds a wake (`passHeld`: pause, budget, off) holds
+  the sorts, and the mails wait unsorted. Verdicts live in the mailbox's state
+  (`sorted`), so only a mail marked to wake is offered to the wake; a sort
+  running at a restart is dropped and its mail wakes the mochi. A mail set
+  aside leaves the queue with a `trigger-mail` receipt in the same
+  transaction, joins `AgentMailbox.setAside` (sender, subject, date, the
+  sort's line; the last `AGENT_MAIL_SET_ASIDE_KEPT` per trigger, listed on the
+  trigger's card) and reaches the mochi as a quiet fact
+  (`mail-set-aside:<trigger>:<id>`, [events](#events)). `agents.mail.models`
+  (`boite mochi mail models`) lists the models the mochi may sort with, those
+  it may run a pass on: its subagent profiles, else every model of the
+  accounts granted to it unless free model choice is off. Small families come
+  first (`AGENT_MAIL_SMALL_FAMILIES`: Haiku, Sonnet, Sol, Terra; the catalog
+  marks no model small). A trigger or a plan naming another model is refused.
 - **Lost access.** A refused renewal (`invalid_grant`, `invalid_client`,
   `unauthorized_client`), a Gmail 403 (API off, scope missing) or a 401 after one
   renewal marks the mailbox
@@ -1877,13 +1906,13 @@ room for others.
   a move: the mochi's arrival note tells it to set them up again.
 
 A mochi sets the whole thing up from its own conversation
-(`boite mochi mail plan|client|connect|disconnect`, the `boite-mail-trigger`
+(`boite mochi mail models|plan|client|connect|disconnect`, the `boite-mail-trigger`
 built-in skill), with the floor below whatever its Alone list says:
 
 1. `agents.mail.plan` draws a decision card whose lines the core composes from
    what it creates (`mailPlanLines`: the client in Personal mode or the one
    Boite holds, the read-only scope, the mailbox, the trigger with its filter,
-   cooldown and prompt). `DecisionAsk.mail` carries the plan, which the app
+   cooldown, prompt and sort). `DecisionAsk.mail` carries the plan, which the app
    draws in the user's language. The owner's Go (`questions.answer`, owner or
    paired device) covers it for 7 days (`MAIL_PLAN_GO_MS`), each step once.
 2. When the plan creates the client, the mochi makes it in Boite's browser and
@@ -1900,8 +1929,9 @@ built-in skill), with the floor below whatever its Alone list says:
    settles the card with `connected` and the address; the mochi never answers
    it.
 4. `agents.trigger.save` with `threadId` creates the Mail trigger the Go names,
-   once per Go, and points a trigger at another mailbox only the same way;
-   later edits to its prompt, filter or cooldown are the mochi's own.
+   once per Go, with exactly its prompt, filter, sort and cooldown, and points
+   a trigger at another mailbox only the same way; later edits to its prompt,
+   filter, sort or cooldown are the mochi's own.
 
 `agents.mail.client` and `agents.mail.connect` refuse a client secret over a
 plain link (loopback, Tailscale or HTTPS only). The admin policy

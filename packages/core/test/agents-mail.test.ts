@@ -293,6 +293,7 @@ test('a mochi sets up its Mail trigger on two cards: the plan card names it, Go 
     'Mailbox: the Google account you pick on Google\'s page, from the card that follows',
     'Mail trigger "Important mail": every mail but promotions, newsletters, spam, trash, drafts and what the mailbox sends, at most one wake every 2 min',
     `Its prompt (${PROMPT.length} characters): "${PROMPT}"`,
+    'No sorting: each mail wakes the mochi',
   ]);
   const mailboxId = card.decision!.mail!.mailboxId;
   const source = { kind: 'mail', mailboxId, filter: 'no-bulk' };
@@ -308,7 +309,7 @@ test('a mochi sets up its Mail trigger on two cards: the plan card names it, Go 
   await owner.call('questions.answer', { threadId, questionId: card.id, optionIds: ['go'] });
   await waitFor(() => (driver.prompts.get(threadId) ?? []).some(prompt => prompt.includes(`Go (${card.id})`)) && settled(h, threadId));
   // The Go covers this trigger exactly, once.
-  expect((await cli(['mochi', 'trigger', JSON.stringify({ name: 'Important mail', prompt: `${PROMPT} And more.`, source, cooldownSeconds: 120 })], threadId)).err).toContain('covers the trigger "Important mail" with exactly the prompt, filter and cooldown its card showed');
+  expect((await cli(['mochi', 'trigger', JSON.stringify({ name: 'Important mail', prompt: `${PROMPT} And more.`, source, cooldownSeconds: 120 })], threadId)).err).toContain('covers the trigger "Important mail" with exactly the prompt, filter, sort and cooldown its card showed');
   const made = await cli(['mochi', 'trigger', trigger, '--json'], threadId);
   expect(made.code).toBe(0);
   expect((await cli(['mochi', 'trigger', JSON.stringify({ name: 'Important mail', prompt: PROMPT, source, cooldownSeconds: 120 })], threadId)).err).toContain('only after the user answered Go on its plan card');

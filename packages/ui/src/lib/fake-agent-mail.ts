@@ -1,6 +1,6 @@
 import {
-  AGENT_MAILBOXES_MAX, AGENT_MAIL_FILTERS, RpcErrorCode,
-  type AgentMailbox, type AgentMailFilter, type AgentMailPlan, type AgentProfile, type AgentTrigger, type AgentTriggerConfig,
+  AGENT_MAILBOXES_MAX, AGENT_MAIL_FILTERS, AGENT_MAIL_SET_ASIDE_KEPT, RpcErrorCode,
+  type AgentMailbox, type AgentMailFilter, type AgentMailPlan, type AgentMailSetAside, type AgentMailTriage, type AgentMailTriageModel, type AgentProfile, type AgentTrigger, type AgentTriggerConfig,
 } from '@boite/contracts';
 import { RpcFailure } from './client';
 
@@ -14,6 +14,9 @@ interface Plan { questionId: string; agentId: string; plan: AgentMailPlan; spent
 const refuse = (message: string, data?: Record<string, unknown>): never => {
   throw new RpcFailure({ code: RpcErrorCode.Refused, message, ...(data ? { data } : {}) });
 };
+
+const sameTriage = (a: AgentMailTriage | undefined, b: AgentMailTriage | undefined) =>
+  a === undefined || b === undefined ? a === b : a.providerId === b.providerId && a.accountId === b.accountId && a.model === b.model;
 
 /**
  * A mochi's mailboxes on the in-memory core, as `packages/core/src/agents/mail/mailboxes.ts`
@@ -29,6 +32,8 @@ export class FakeAgentMailboxes {
   goAt: (agentId: string, questionId: string) => number | null = () => null;
   /** The clock the decision book writes its answers with, set with `goAt`. */
   now: () => number = () => Date.now();
+  /** The models a mochi may sort its mail with, small families first, set with `goAt`. */
+  models: (agent: AgentProfile) => AgentMailTriageModel[] = () => [];
 
   constructor(private readonly changed: () => void) {}
 
@@ -53,7 +58,7 @@ export class FakeAgentMailboxes {
     return structuredClone(box);
   }
 
-  update(id: string, change: Partial<Pick<AgentMailbox, 'address' | 'status' | 'hasClient' | 'connectedAt'>>): AgentMailbox {
+  update(id: string, change: Partial<Pick<AgentMailbox, 'address' | 'status' | 'hasClient' | 'connectedAt' | 'setAside'>>): AgentMailbox {
     const box = this.get(id);
     const next = { ...box, ...change, revision: box.revision + 1, updatedAt: Date.now() };
     this.#boxes.set(id, next);
@@ -89,18 +94,35 @@ export class FakeAgentMailboxes {
       refuse('source.kind: a mochi creates a Mail trigger only after the user answered Go on its plan card (boite mochi mail plan), once per Go, whatever its Alone list says', { field: 'source', floor: 'mail-trigger' });
     }
     const planned = go!.plan.trigger;
-    if (value.name.trim() !== planned.name || value.prompt.trim() !== planned.prompt || value.source.filter !== planned.filter || value.cooldownSeconds !== planned.cooldownSeconds) {
-      refuse(`trigger: the Go on ${go!.questionId} covers the trigger "${planned.name}" with exactly the prompt, filter and cooldown its card showed; create that one, or ask with a new plan card`, { field: 'value', floor: 'mail-trigger', questionId: go!.questionId });
+    if (value.name.trim() !== planned.name || value.prompt.trim() !== planned.prompt || value.source.filter !== planned.filter || !sameTriage(value.source.triage, planned.triage) || value.cooldownSeconds !== planned.cooldownSeconds) {
+      refuse(`trigger: the Go on ${go!.questionId} covers the trigger "${planned.name}" with exactly the prompt, filter, sort and cooldown its card showed; create that one, or ask with a new plan card`, { field: 'value', floor: 'mail-trigger', questionId: go!.questionId });
     }
     return () => { go!.spent.add('trigger'); };
   }
 
-  /** As the core's `checkMailSource`: a Mail trigger reads one of its own mochi's mailboxes. */
-  checkSource(agent: AgentProfile, mailboxId: unknown, filter: unknown): { mailboxId: string; filter: AgentMailFilter } {
+  /** As the core's `checkMailSource`: a Mail trigger reads one of its own mochi's mailboxes, and sorts with a model it may run. */
+  checkSource(agent: AgentProfile, mailboxId: unknown, filter: unknown, triage?: unknown): { mailboxId: string; filter: AgentMailFilter; triage?: AgentMailTriage } {
     const box = typeof mailboxId === 'string' ? this.#boxes.get(mailboxId) : undefined;
     if (!box || box.agentId !== agent.id) refuse(`source.mailboxId: expected a mailbox of ${agent.name}; connect one first`, { field: 'source.mailboxId' });
     if (!AGENT_MAIL_FILTERS.includes(filter as AgentMailFilter)) refuse(`source.filter: expected one of ${AGENT_MAIL_FILTERS.join(', ')}`, { field: 'source.filter' });
-    return { mailboxId: box!.id, filter: filter as AgentMailFilter };
+    const sort = triage === undefined || triage === null ? undefined : this.checkTriage(agent, triage, 'source.triage');
+    return { mailboxId: box!.id, filter: filter as AgentMailFilter, ...(sort ? { triage: { providerId: sort.providerId, accountId: sort.accountId, model: sort.model } } : {}) };
+  }
+
+  /** As the core's `MailSorter.check`: one of the models `agents.mail.models` lists for the mochi. */
+  checkTriage(agent: AgentProfile, value: unknown, field: string): AgentMailTriageModel {
+    const triage = value as Partial<AgentMailTriage> | null;
+    const found = this.models(agent).find(entry => entry.providerId === triage?.providerId && entry.accountId === triage?.accountId && entry.model === triage?.model);
+    if (found === undefined) refuse(`${field}: ${String(triage?.model)} is not a model ${agent.name} may sort with; boite mochi mail models lists them`, { field });
+    return found!;
+  }
+
+  /** The demo sort set a mail aside: listed on its trigger, the oldest past the limit dropped. */
+  setAside(mailboxId: string, entry: AgentMailSetAside): void {
+    const list = [...(this.get(mailboxId).setAside ?? []), entry];
+    const mine = list.filter(item => item.triggerId === entry.triggerId);
+    const dropped = new Set(mine.slice(0, Math.max(0, mine.length - AGENT_MAIL_SET_ASIDE_KEPT)));
+    this.update(mailboxId, { setAside: list.filter(item => !dropped.has(item)) });
   }
 
   spendClient(plan: Plan): void { plan.spent.add('client'); }

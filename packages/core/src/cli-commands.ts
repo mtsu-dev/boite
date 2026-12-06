@@ -119,9 +119,11 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
   mochi trigger-test <trigger-id>
                                  wake once with a sample event; a Mail trigger's
                                  sample reads nothing from the mailbox
-  mochi mail [list]              its mailboxes: id, address, status
+  mochi mail [list]              its mailboxes: id, address, status, mails set aside
+  mochi mail models              the models it may sort its mail with, small first
   mochi mail plan <json>         the plan card for a Mail trigger: name, prompt,
-                                 filter (all or no-bulk), cooldownSeconds
+                                 filter (all or no-bulk), cooldownSeconds, triage
+                                 ({providerId,accountId,model} from mail models)
   mochi mail client <mailbox-id> <download-id>
                                  hand Boite the OAuth client file the browser
                                  downloaded, after a Go: Boite reads and deletes it

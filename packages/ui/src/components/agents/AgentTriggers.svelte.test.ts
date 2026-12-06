@@ -311,3 +311,53 @@ test('a Mail trigger whose mailbox lost its connection says so and offers Reconn
     expect(element('trigger-mail-connect').getAttribute('aria-label')).toBe('Connect the mailbox for Inbox');
   } finally { await unmount(component); view.close(); }
 });
+test('a Mail trigger may sort first with a model of the mochi, small ones listed first, and its card lists the mails the sort set aside', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const { mailbox } = await client.call('agents.mail.connect', { agentId: nova.id, client: { clientId: '123456789012-uitestclient0003.apps.googleusercontent.com', clientSecret: 'GOCSPX-ui-test-only-0003' } });
+  await vi.waitFor(async () => { await view.refresh(); expect(view.snapshot!.mailboxes!.find(box => box.id === mailbox.id)!.status).toBe('connected'); }, { timeout: 4000 });
+  const { models } = await client.call('agents.mail.models', { agentId: nova.id });
+  expect(models.length).toBeGreaterThan(1);
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
+  const click = (id: string) => flushSync(() => element(id).click());
+  const rows = (menu: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${menu}-menu"] [role=menuitemradio]`)];
+  try {
+    click('trigger-add');
+    click('trigger-kind-mail');
+    expect(element('trigger-mail-sort').textContent).toContain('Each mail wakes the mochi');
+    expect(element('trigger-mail-sort-model')).toBeNull();
+    click('trigger-mail-sort');
+    flushSync(() => rows('trigger-mail-sort').find(row => row.textContent?.includes('A small model sorts first'))!.click());
+    // The mochi's models, small families first, the first one picked.
+    await vi.waitFor(() => expect(element('trigger-mail-sort-model').textContent).toContain(models[0]!.name));
+    expect(element('trigger-form').textContent).toContain('In doubt or on failure, the mail wakes it.');
+    click('trigger-mail-sort-model');
+    expect(rows('trigger-mail-sort-model').map(row => row.textContent?.trim())).toEqual(models.map(entry => expect.stringContaining(entry.name)));
+    const small = models.map(entry => entry.small);
+    expect(small).toEqual([...small].sort((a, b) => Number(b) - Number(a)));
+    flushSync(() => rows('trigger-mail-sort-model')[1]!.click());
+    const name = element<HTMLInputElement>('trigger-name');
+    name.value = 'Sorted mail';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    const prompt = element<HTMLTextAreaElement>('trigger-prompt');
+    prompt.value = 'Tell me when a mail matters.';
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    click('trigger-save');
+    await vi.waitFor(() => expect(element('trigger-form')).toBeNull());
+    const saved = view.snapshot!.triggers!.find(row => row.name === 'Sorted mail')!;
+    const { providerId, accountId, model } = models[1]!;
+    expect(saved.source).toEqual({ kind: 'mail', mailboxId: mailbox.id, filter: 'no-bulk', triage: { providerId, accountId, model } });
+    expect(element(`trigger-${saved.id}`).textContent).toContain(`sorted by ${model}`);
+    // The demo sort sets a promotion aside: the card lists it with its reason.
+    await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-set-aside')).not.toBeNull(); }, { timeout: 4000 });
+    const list = element('trigger-set-aside');
+    expect(list.querySelector('summary')!.textContent).toBe('Set aside by the sort (1)');
+    expect(list.textContent).toContain('Spring sale: 30% off everything');
+    expect(list.textContent).toContain('An advertisement: nothing the prompt asks about.');
+  } finally {
+    await unmount(component);
+    view.close();
+  }
+});

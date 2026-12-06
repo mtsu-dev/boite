@@ -56,6 +56,9 @@
   const mailbox = $derived(mailboxId === null ? undefined : view.snapshot?.mailboxes?.find(box => box.id === mailboxId));
   /** A Mail trigger whose mailbox Boite does not read: no mail wakes the mochi until it is connected. */
   const mailboxDown = $derived(mailboxId !== null && trigger.enabled && mailbox?.status !== 'connected');
+  /** Its sort's model, and the mails the sort set aside, the newest first. */
+  const sortedBy = $derived(trigger.source.kind === 'mail' ? trigger.source.triage?.model ?? null : null);
+  const setAside = $derived((mailbox?.setAside ?? []).filter(entry => entry.triggerId === trigger.id).reverse());
   let connecting = $state(false);
 
   async function connect() {
@@ -98,7 +101,7 @@
     <span class="routine-icon" title={t.kinds[trigger.source.kind]}><Icon size={compact ? 14 : 16} strokeWidth={1.75} /></span>
     <div class="routine-text">
       <strong title={trigger.name}>{trigger.name}</strong>
-      <span class="routine-when">{t.kinds[trigger.source.kind]}{#if project}{' · '}{project.name}{/if}{#if mailbox?.address}{' · '}{mailbox.address}{/if}</span>
+      <span class="routine-when">{t.kinds[trigger.source.kind]}{#if project}{' · '}{project.name}{/if}{#if mailbox?.address}{' · '}{mailbox.address}{/if}{#if sortedBy}{' · '}{fill(t.sortedBy, { model: sortedBy })}{/if}</span>
       {#if trigger.watchUnavailable}<span class="trigger-last failed">{trigger.watchUnavailableReason === 'limit' ? t.watchLimit : t.watchUnavailable}</span>{/if}
       {#if projectUnavailable}<span class="trigger-last failed">{t.projectUnavailable}</span>{/if}
       {#if mailboxDown}<span class="trigger-last failed" data-testid="trigger-mailbox-state">{mailbox?.status === 'lost' ? t.mailboxLost : t.mailboxWaiting}</span>{/if}
@@ -134,6 +137,20 @@
         </div>
       {/if}
     </div>
+  {/if}
+  {#if setAside.length}
+    <details class="set-aside" data-testid="trigger-set-aside">
+      <summary>{fill(t.setAside, { count: String(setAside.length) })}</summary>
+      <ul>
+        {#each setAside as mail (mail.id)}
+          <li>
+            <strong>{mail.subject || t.noSubject}</strong>
+            <span class="trigger-last">{mail.from} · {dateTime(Date.parse(mail.date))}</span>
+            <span class="trigger-last">{mail.reason}</span>
+          </li>
+        {/each}
+      </ul>
+    </details>
   {/if}
   {#if canEdit}
     <div class="agent-actions">
@@ -176,7 +193,14 @@
   .hint { margin: 0; }
   .secret-display { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--color-edge); border-radius: var(--radius-md); background: var(--color-surface-2); }
   .secret-head { display: flex; align-items: center; justify-content: space-between; }
+  .set-aside { margin-left: 44px; font-size: var(--text-sm); }
+  .compact .set-aside { margin-left: 0; }
+  .set-aside summary { cursor: pointer; color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .set-aside ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+  .set-aside li { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
   @media (max-width: 720px) {
+    .set-aside { margin-left: 0; }
+    .set-aside summary { min-height: var(--control-touch); display: flex; align-items: center; }
     .webhook-fields { margin-left: 0; }
     .trigger-card.routine-card .agent-actions { padding-left: 0; }
     .compact .agent-actions button,

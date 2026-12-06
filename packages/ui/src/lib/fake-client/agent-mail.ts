@@ -7,8 +7,8 @@
  * reached and no client or token exists.
  */
 import {
-  AGENT_MAIL_ACCESS_OPTIONS, AGENT_MAIL_ACCESS_TEXT, AGENT_MAIL_FILTERS, AGENT_MAIL_PLAN_TEXT, GOOGLE_MAIL_SCOPE, mailPlanLines, RpcErrorCode,
-  type AgentMailbox, type AgentMailFilter, type AgentMailPlan, type AgentMailRpcMethods, type AgentProfile, type RpcParams, type RpcResult, type Thread,
+  AGENT_MAIL_ACCESS_OPTIONS, AGENT_MAIL_ACCESS_TEXT, AGENT_MAIL_FILTERS, AGENT_MAIL_PLAN_TEXT, GOOGLE_MAIL_SCOPE, mailPlanLines, mailSmallRank, mailTriageOrder, RpcErrorCode,
+  type AgentMailbox, type AgentMailFilter, type AgentMailPlan, type AgentMailTriageModel, type AgentMailRpcMethods, type AgentProfile, type RpcParams, type RpcResult, type Thread,
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { FAKE_MAIL_ADDRESS } from '../fake-agent-mail';
@@ -35,6 +35,7 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
   const mail = ctx.agents.mail;
   mail.goAt = (agentId, questionId) => decisionGoAt(ctx, agentId, questionId);
   mail.now = () => ctx.now();
+  mail.models = agent => sortModels(ctx, agent);
   const signIns = new Map<string, ReturnType<typeof setTimeout>>();
 
   /** No plugin reaches these, and an agent only from its own conversation. */
@@ -91,10 +92,11 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
       if (!AGENT_MAIL_FILTERS.includes(params.filter)) throw invalid(`filter: expected one of ${AGENT_MAIL_FILTERS.join(', ')}`);
       const cooldownSeconds = params.cooldownSeconds ?? 60;
       if (!Number.isSafeInteger(cooldownSeconds) || cooldownSeconds < 1 || cooldownSeconds > 86_400) throw invalid('cooldownSeconds: expected an integer from 1 to 86400');
+      const sort = params.triage === undefined || params.triage === null ? undefined : mail.checkTriage(agent, params.triage, 'triage');
       const mine = mail.list(agent.id);
       const box = mine.find(entry => entry.status === 'connected') ?? mine.find(entry => entry.status !== 'connected') ?? mail.create(agent);
       const client: AgentMailPlan['client'] = box.hasClient || anyClient(box.id) ? 'existing' : 'create';
-      const plan: AgentMailPlan = { provider: 'google', client, mailboxId: box.id, scope: GOOGLE_MAIL_SCOPE, trigger: { name, prompt, filter: params.filter as AgentMailFilter, cooldownSeconds }, ...(box.status === 'connected' && box.address !== null ? { address: box.address } : {}) };
+      const plan: AgentMailPlan = { provider: 'google', client, mailboxId: box.id, scope: GOOGLE_MAIL_SCOPE, trigger: { name, prompt, filter: params.filter as AgentMailFilter, cooldownSeconds, ...(sort ? { triage: { providerId: sort.providerId, accountId: sort.accountId, model: sort.model } } : {}) }, ...(sort ? { triageName: sort.name } : {}), ...(box.status === 'connected' && box.address !== null ? { address: box.address } : {}) };
       const decision = { ...mailPlanLines(plan), mail: plan };
       const questionId = drawAsync(ctx, thread, turnOf(thread), null, { text: AGENT_MAIL_PLAN_TEXT, options: [{ id: 'go', label: 'Go' }, { id: 'later', label: 'Not yet' }], allowText: false, multiple: false, decision });
       recordDecision(ctx, agent.id, questionId, decision);
@@ -165,6 +167,14 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
       const state = crypto.randomUUID();
       return { mailbox: box, url: `https://accounts.example.test/o/oauth2/v2/auth?response_type=code&scope=${encodeURIComponent(GOOGLE_MAIL_SCOPE)}&state=${state}` };
     },
+    'agents.mail.models': params => {
+      reach('agents.mail.models', params.threadId);
+      if (params.threadId !== undefined) return { models: sortModels(ctx, ownMochi(params.threadId, 'agents.mail.models').agent) };
+      ownerOnly('agents.mail.models');
+      const agent = ctx.agents.profileOf(String(params.agentId));
+      if (agent === null) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `agentId: unknown agent ${String(params.agentId)}` });
+      return { models: sortModels(ctx, agent) };
+    },
     'agents.mail.disconnect': params => {
       reach('agents.mail.disconnect', params.threadId);
       let box = mail.get(params.mailboxId);
@@ -175,4 +185,23 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
       return { mailbox: mail.update(box.id, { status: 'waiting' }) };
     },
   };
+}
+
+/**
+ * As the core's `MailSorter.models`: every model of the signed-in accounts of
+ * available providers, the mochi's own when the catalog lacks it, small
+ * families first. The fake grants every account to every mochi.
+ */
+function sortModels(ctx: FakeContext, agent: AgentProfile): AgentMailTriageModel[] {
+  const found: Omit<AgentMailTriageModel, 'small'>[] = [];
+  const add = (providerId: string, accountId: string, model: string, name: string) => {
+    if (!found.some(entry => entry.providerId === providerId && entry.accountId === accountId && entry.model === model)) found.push({ providerId, accountId, model, name });
+  };
+  for (const account of ctx.accounts) {
+    const provider = ctx.providers.find(entry => entry.id === account.providerId && entry.available && entry.enabled !== false);
+    if (account.status === 'ok' && provider) for (const model of provider.models) add(provider.id, account.id, model.id, model.name);
+  }
+  const { providerId, accountId, model } = agent.selection;
+  if (model) add(providerId, accountId, model, model);
+  return mailTriageOrder(found).map(entry => ({ ...entry, small: mailSmallRank(entry.model) >= 0 }));
 }

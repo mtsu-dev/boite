@@ -4,7 +4,7 @@ import type { AgentRights } from './agent-rights.ts';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
 import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
-import type { AgentMailbox, AgentMailFilter, AgentMailItem } from './agent-mail';
+import type { AgentMailbox, AgentMailFilter, AgentMailItem, AgentMailTriage } from './agent-mail';
 
 /**
  * A persistent agent is a thread with an identity. Its conversation is its own
@@ -194,8 +194,8 @@ export type AgentTriggerSource =
   | { kind: 'webhook' }
   | { kind: 'file'; projectId: string; patterns: string[]; debounceMs: number }
   | { kind: 'pr'; projectId: string; events: AgentTriggerPrEvent[] }
-  /** New mail in one of the mochi's mailboxes (agent-mail.ts). */
-  | { kind: 'mail'; mailboxId: string; filter: AgentMailFilter };
+  /** New mail in one of the mochi's mailboxes (agent-mail.ts); `triage`: a model of its own reads each mail first. */
+  | { kind: 'mail'; mailboxId: string; filter: AgentMailFilter; triage?: AgentMailTriage };
 export type AgentTriggerEvent =
   | { kind: 'webhook'; summary: string; eventName?: string }
   | { kind: 'file'; paths: string[]; more?: number }

@@ -120,7 +120,13 @@ export class FakeAgents {
         id: 'demo-mail-1', from: 'Ana Ruiz <ana@example.com>', to: [box.address ?? 'you@example.com'], subject: 'Quote for a new website',
         date: new Date().toISOString(), text: 'Hello, could you send me a quote for a five-page website by Friday? Thanks, Ana', attachments: ['brief.pdf'], link: 'https://mail.google.com/',
       };
-      for (const trigger of this.mail.readers(this.triggers.list(), mailboxId)) this.triggers.mailArrived(trigger.id, [mail]);
+      for (const trigger of this.mail.readers(this.triggers.list(), mailboxId)) {
+        // A trigger that sorts: the demo sort sets a promotion aside and keeps the quote.
+        if (trigger.source.kind === 'mail' && trigger.source.triage) {
+          this.mail.setAside(mailboxId, { triggerId: trigger.id, id: 'demo-mail-0', from: 'Shop <news@example.com>', subject: 'Spring sale: 30% off everything', date: new Date(Date.now() - 60_000).toISOString(), reason: 'An advertisement: nothing the prompt asks about.', at: Date.now() });
+        }
+        this.triggers.mailArrived(trigger.id, [mail]);
+      }
     }, 1200);
   }
 

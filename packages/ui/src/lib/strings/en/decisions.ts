@@ -22,6 +22,8 @@ export const strings = {
       trigger: 'Mail trigger "{name}": {filter}, at most one wake every {cooldown}',
       filters: { all: 'every mail but spam, trash, drafts and what the mailbox sends', 'no-bulk': 'every mail but promotions, newsletters, spam, trash, drafts and what the mailbox sends' },
       prompt: 'Its prompt ({count} characters): "{text}"',
+      sorted: 'Sorting by {model}: each mail is read alone first; in doubt or on failure, it wakes the mochi. Mails set aside are listed and told at its next wake; sorts count in its budget',
+      unsorted: 'No sorting: each mail wakes the mochi',
       notDone: 'Nothing else in your Google account; no mail sent, deleted or changed',
     },
   }

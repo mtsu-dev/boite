@@ -385,6 +385,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agents.mail.client', 'the OAuth client file its own browser downloaded, after a Go on its plan, handed to the core, which keeps it and answers no value of it'],
   ['agents.mail.access', 'a card whose button lets the owner sign in on the provider\'s page in the user\'s browser; the mochi sees neither the page nor a token'],
   ['agents.mail.disconnect', 'revoking the access of one of its own mailboxes'],
+  ['agents.mail.models', 'the models it may already run a pass on, to pick the one that sorts its mail; names and ids only'],
   ['agents.watch', 'putting a thread of its projects on its own desk, or taking one off; it reads nothing it could not already read through resident.thread'],
   ['delegation.result', 'bounded assistant-text pages from an exact terminal turn of its direct delegated child'],
   ['delegation.wait', 'event-driven completion of its direct children; timeout/disconnect never stops their work'],

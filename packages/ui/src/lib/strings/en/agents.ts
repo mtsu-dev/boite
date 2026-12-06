@@ -66,6 +66,16 @@ export const strings = {
       disconnectBody: 'Boite gives up its access to this mailbox. Its Mail triggers wake the mochi again once you connect it.',
       filter: 'Which mails',
       filters: { all: 'All', 'no-bulk': 'All but promotions and newsletters' },
+      /** Whether a small model reads each mail first and wakes the mochi only for those that may need it. */
+      sort: 'Sorting',
+      sorts: { wake: 'Each mail wakes the mochi', sort: 'A small model sorts first' },
+      sortModel: 'Sorting model',
+      pickModel: 'Pick a model',
+      noModels: 'This mochi may run no model for a sort.',
+      sortHint: 'One call per mail, with no tools, memory or projects: it only says whether the mail wakes the mochi. In doubt or on failure, the mail wakes it. Each sort counts in its daily budget.',
+      sortedBy: 'sorted by {model}',
+      setAside: 'Set aside by the sort ({count})',
+      noSubject: '(no subject)',
     },
     /** A mochi Boite ships: its badge, its locked fields and its Reset. */
     builtin: {

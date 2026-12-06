@@ -140,7 +140,7 @@ export class AgentTriggers {
     // A mochi's new Mail trigger, or one pointed at another mailbox, is the one its plan card named, once (mailboxes.ts).
     let spend: (() => void) | null = null;
     if (value.source.kind === 'mail') {
-      this.#core.workforce.mail.checkMailSource(agent, value.source.mailboxId);
+      this.#core.workforce.mail.checkMailSource(agent, value.source);
       if (mochi !== null && (previous?.source.kind !== 'mail' || previous.source.mailboxId !== value.source.mailboxId)) spend = this.#core.workforce.mail.checkMochiTrigger(agent, value);
     }
     if (!previous && this.#records.list('trigger').filter(t => t.agentId === agent.id).length >= AGENT_TRIGGERS_MAX) {

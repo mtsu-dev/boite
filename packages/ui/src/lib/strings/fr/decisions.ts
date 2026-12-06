@@ -22,6 +22,8 @@ export const fr: Translation = {
       trigger: 'Déclencheur Mail « {name} » : {filter}, au plus un réveil toutes les {cooldown}',
       filters: { all: 'tous les mails sauf spam, corbeille, brouillons et ce que la boîte envoie', 'no-bulk': 'tous les mails sauf promotions, newsletters, spam, corbeille, brouillons et ce que la boîte envoie' },
       prompt: 'Sa consigne ({count} caractères) : « {text} »',
+      sorted: 'Tri par {model} : chaque mail est lu seul d\'abord ; dans le doute ou en cas d\'échec, il réveille le mochi. Les mails écartés sont listés et lui sont dits au réveil suivant ; le tri compte dans son budget',
+      unsorted: 'Sans tri : chaque mail réveille le mochi',
       notDone: 'Rien d\'autre dans votre compte Google ; aucun mail envoyé, supprimé ni modifié',
     },
   }

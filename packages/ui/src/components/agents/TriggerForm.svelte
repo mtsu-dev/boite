@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailbox, type AgentMailFilter, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource } from '@boite/contracts';
+  import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailbox, type AgentMailFilter, type AgentMailTriage, type AgentMailTriageModel, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource } from '@boite/contracts';
   import { Files, GitPullRequest, Mail, Webhook } from '@lucide/svelte';
   import { untrack } from 'svelte';
+  import { accountName } from '../../lib/account-name';
   import { triggerPatterns } from '../../lib/agent-trigger';
   import type { AgentsView } from '../../lib/agents.svelte';
   import { confirm } from '../../lib/confirm.svelte';
@@ -55,6 +56,32 @@
   let clientSecret = $state('');
   let connecting = $state(false);
   let signingIn = $state(false);
+  /** The sort: a model the mochi may run reads each mail first (`agents.mail.models`, small families first). */
+  let sorting = $state(source?.kind === 'mail' && source.triage !== undefined);
+  let triage = $state<AgentMailTriage | null>(source?.kind === 'mail' ? source.triage ?? null : null);
+  let models = $state<AgentMailTriageModel[] | null>(null);
+  const modelKey = (entry: AgentMailTriage) => `${entry.providerId}\n${entry.accountId}\n${entry.model}`;
+  const sortModel = $derived(triage ? models?.find(entry => modelKey(entry) === modelKey(triage!)) : undefined);
+  /** Several accounts in the list: each row names its account. */
+  const manyAccounts = $derived(new Set((models ?? []).map(entry => entry.accountId)).size > 1);
+  const accountOf = (accountId: string) => { const account = view.store.accounts.find(entry => entry.id === accountId); return account ? accountName(account) : undefined; };
+
+  $effect(() => {
+    if (kind === 'mail' && sorting && models === null) untrack(() => void loadModels());
+  });
+
+  async function loadModels() {
+    const client = view.store.client;
+    if (!client) return;
+    models = [];
+    try {
+      models = (await client.call('agents.mail.models', { agentId })).models;
+      if (!triage && models[0]) triage = { providerId: models[0].providerId, accountId: models[0].accountId, model: models[0].model };
+    } catch (error) {
+      models = null;
+      view.error = errorText(error);
+    }
+  }
 
   function toggle(event: AgentTriggerPrEvent) {
     events = events.includes(event) ? events.filter(value => value !== event) : [...events, event];
@@ -102,7 +129,8 @@
     } else if (kind === 'pr' && selectedProjectId && events.length) {
       source = { kind, projectId: selectedProjectId, events };
     } else if (kind === 'mail' && mailbox) {
-      source = { kind, mailboxId: mailbox.id, filter };
+      if (sorting && !triage) return;
+      source = { kind, mailboxId: mailbox.id, filter, ...(sorting && triage ? { triage } : {}) };
     } else if (kind !== 'webhook') return;
     if (initial?.hasSecret && kind !== 'webhook') {
       const yes = await confirm.ask({ title: t.dropSecretTitle, body: t.dropSecretBody, confirmLabel: strings.common.save, cancelLabel: strings.common.cancel, danger: true });
@@ -191,6 +219,27 @@
         {t.filters[filter]}
       </Menu>
     </div>
+    <div class="agent-field"><span>{t.sort}</span>
+      <Menu placement="bottom" label={t.sort} testid="trigger-mail-sort"
+        items={(['wake', 'sort'] as const).map(id => ({ id, label: t.sorts[id], checked: (id === 'sort') === sorting, radio: true }))}
+        onpick={id => { sorting = id === 'sort'; }}>
+        {t.sorts[sorting ? 'sort' : 'wake']}
+      </Menu>
+    </div>
+    {#if sorting}
+      <div class="agent-field"><span>{t.sortModel}</span>
+        {#if models !== null && models.length === 0}
+          <p class="hint failed" data-testid="trigger-mail-no-models">{t.noModels}</p>
+        {:else}
+          <Menu placement="bottom" label={t.sortModel} testid="trigger-mail-sort-model"
+            items={(models ?? []).map(entry => ({ id: modelKey(entry), label: entry.name, ...(manyAccounts ? { hint: accountOf(entry.accountId) } : {}), checked: triage !== null && modelKey(entry) === modelKey(triage), radio: true }))}
+            onpick={id => { const entry = models?.find(candidate => modelKey(candidate) === id); if (entry) triage = { providerId: entry.providerId, accountId: entry.accountId, model: entry.model }; }}>
+            {sortModel?.name ?? triage?.model ?? t.pickModel}
+          </Menu>
+        {/if}
+        <p class="hint">{t.sortHint}</p>
+      </div>
+    {/if}
   {/if}
   <label class="agent-field">{t.task}
     <textarea rows="2" bind:value={prompt} required maxlength={4000} data-testid="trigger-prompt"></textarea>
@@ -199,7 +248,7 @@
     <input type="number" bind:value={cooldownSeconds} min={1} max={86400} required />
   </label>
   <div class="agent-actions">
-    <button type="submit" class="primary small" disabled={view.pending || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && !mailbox)} data-testid="trigger-save">{strings.common.save}</button>
+    <button type="submit" class="primary small" disabled={view.pending || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
     <button type="button" class="ghost small" onclick={oncancel}>{strings.common.cancel}</button>
   </div>
 </form>

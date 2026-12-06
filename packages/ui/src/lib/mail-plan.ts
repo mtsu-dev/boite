@@ -16,6 +16,7 @@ export function mailPlanText(plan: AgentMailPlan): { title: string; lines: strin
       plan.address !== undefined ? fill(words.mailboxConnected, { address: mailExcerpt(plan.address, 180) }) : words.mailboxNew,
       fill(words.trigger, { name: mailExcerpt(trigger.name, 60), filter: words.filters[trigger.filter], cooldown: mailCooldownText(trigger.cooldownSeconds) }),
       fill(words.prompt, { count: String(trigger.prompt.length), text: mailExcerpt(trigger.prompt, 140) }),
+      trigger.triage !== undefined ? fill(words.sorted, { model: mailExcerpt(plan.triageName ?? trigger.triage.model, 30) }) : words.unsorted,
     ],
     notDone: words.notDone,
   };

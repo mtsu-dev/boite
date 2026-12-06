@@ -1,4 +1,4 @@
-import { AGENT_MAIL_FILTERS, type AgentMailFilter, type AgentTrigger, type AgentTriggerSource, type AgentsSnapshot, type RpcParams } from '@boite/contracts';
+import { AGENT_MAIL_FILTERS, type AgentMailFilter, type AgentMailTriage, type AgentTrigger, type AgentTriggerSource, type AgentsSnapshot, type RpcParams } from '@boite/contracts';
 import type { CoreClient } from '../client.ts';
 
 /**
@@ -66,14 +66,16 @@ async function mailCommand(client: CoreClient, threadId: string, snapshot: Agent
     case undefined:
     case 'list': return snapshot.mailboxes ?? [];
     case 'plan': {
-      let value: { name?: string; prompt?: string; filter?: AgentMailFilter; cooldownSeconds?: number };
+      let value: { name?: string; prompt?: string; filter?: AgentMailFilter; cooldownSeconds?: number; triage?: AgentMailTriage };
       try { value = JSON.parse(rest.join(' ')) as typeof value; }
-      catch { throw new Error(`mochi mail plan needs a JSON object: name, prompt, filter (${AGENT_MAIL_FILTERS.join(' or ')}), optional cooldownSeconds`); }
+      catch { throw new Error(`mochi mail plan needs a JSON object: name, prompt, filter (${AGENT_MAIL_FILTERS.join(' or ')}), optional cooldownSeconds and triage (one of boite mochi mail models)`); }
       return client.call('agents.mail.plan', {
         threadId, name: value.name as string, prompt: value.prompt as string, filter: value.filter as AgentMailFilter,
         ...(value.cooldownSeconds === undefined ? {} : { cooldownSeconds: value.cooldownSeconds }),
+        ...(value.triage === undefined ? {} : { triage: value.triage }),
       });
     }
+    case 'models': return (await client.call('agents.mail.models', { threadId })).models;
     case 'client': {
       const downloadId = rest[1];
       if (!downloadId) throw new Error('mochi mail client needs a mailbox id and the id of the file the browser downloaded (browser downloads lists them)');
@@ -81,6 +83,6 @@ async function mailCommand(client: CoreClient, threadId: string, snapshot: Agent
     }
     case 'connect': return client.call('agents.mail.access', { threadId, mailboxId: mailbox(rest[0]) });
     case 'disconnect': return client.call('agents.mail.disconnect', { threadId, mailboxId: mailbox(rest[0]) });
-    default: throw new Error('mochi mail expects list, plan, client, connect or disconnect; boite mochi help lists them');
+    default: throw new Error('mochi mail expects list, models, plan, client, connect or disconnect; boite mochi help lists them');
   }
 }

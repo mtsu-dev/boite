@@ -75,7 +75,7 @@ export class FakeAgentTriggers {
     let normalizedSource = structuredClone(value.source);
     let spend = (): void => undefined;
     if (normalizedSource.kind === 'mail') {
-      normalizedSource = { kind: 'mail', ...this.host.mail.checkSource(agent, normalizedSource.mailboxId, normalizedSource.filter) };
+      normalizedSource = { kind: 'mail', ...this.host.mail.checkSource(agent, normalizedSource.mailboxId, normalizedSource.filter, normalizedSource.triage) };
       // The floor: a mochi's new Mail trigger, or one moved to another mailbox, needs the user's Go on its plan card.
       if (mochi !== null && (previous?.source.kind !== 'mail' || previous.source.mailboxId !== normalizedSource.mailboxId)) spend = this.host.mail.checkTrigger(agent, { ...value, source: normalizedSource });
     }

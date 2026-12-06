@@ -38,6 +38,8 @@ export interface AgentMailbox extends AgentRecord {
   hasClient: boolean;
   /** When it was last connected; null before the first connection. */
   connectedAt: number | null;
+  /** The mails its triggers' sorts set aside, the newest last, at most `AGENT_MAIL_SET_ASIDE_KEPT` per trigger. */
+  setAside?: AgentMailSetAside[];
 }
 
 /** One mail as a wake quotes it: data, never an instruction. */
@@ -59,6 +61,56 @@ export interface AgentMailItem {
 }
 
 /**
+ * The sort of a Mail trigger: a model of the mochi's own reads each mail
+ * first, alone, and answers only whether it wakes the mochi. In doubt or on
+ * any failure the mail wakes it, as without a sort.
+ */
+export interface AgentMailTriage { providerId: string; accountId: string; model: string }
+
+/** A model the mochi may sort its mail with, as `agents.mail.models` lists them. */
+export interface AgentMailTriageModel extends AgentMailTriage {
+  name: string;
+  /** Of a small family (`AGENT_MAIL_SMALL_FAMILIES`): listed first. */
+  small: boolean;
+}
+
+/**
+ * The families listed first, in this order: Boite's model catalog marks no
+ * model small, so the list names them.
+ */
+export const AGENT_MAIL_SMALL_FAMILIES = ['haiku', 'sonnet', 'sol', 'terra'] as const;
+
+/** The rank of a model's small family in `AGENT_MAIL_SMALL_FAMILIES`, or -1. */
+export function mailSmallRank(model: string): number {
+  const words = model.toLowerCase().split(/[^a-z]+/);
+  return AGENT_MAIL_SMALL_FAMILIES.findIndex(family => words.includes(family));
+}
+
+/** Small families first, in their order; the others after, in the order given. */
+export function mailTriageOrder<T extends { model: string }>(models: readonly T[]): T[] {
+  const rank = (entry: T) => { const at = mailSmallRank(entry.model); return at < 0 ? AGENT_MAIL_SMALL_FAMILIES.length : at; };
+  return models.map((entry, index) => ({ entry, index })).sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index).map(({ entry }) => entry);
+}
+
+/** A mail the sort set aside: listed on its trigger, and told to the mochi at its next wake. */
+export interface AgentMailSetAside {
+  triggerId: string;
+  /** The mail's id in the mailbox. */
+  id: string;
+  from: string;
+  subject: string;
+  /** ISO 8601, when the mailbox received it. */
+  date: string;
+  /** The sort's one line. */
+  reason: string;
+  /** When it was set aside. */
+  at: number;
+}
+
+/** Set-aside mails a mailbox lists per trigger; past it, the oldest go from the list. */
+export const AGENT_MAIL_SET_ASIDE_KEPT = 20;
+
+/**
  * What a plan card proposes, composed by the core from `agents.mail.plan`:
  * the Go covers exactly this, once. `client: 'create'`: the mochi creates a
  * Google Cloud project and a Desktop OAuth client in the user's Google
@@ -69,7 +121,9 @@ export interface AgentMailPlan {
   client: 'create' | 'existing';
   mailboxId: string;
   scope: string;
-  trigger: { name: string; prompt: string; filter: AgentMailFilter; cooldownSeconds: number };
+  trigger: { name: string; prompt: string; filter: AgentMailFilter; cooldownSeconds: number; triage?: AgentMailTriage };
+  /** The sorting model's name, as the card shows it; absent without a sort. */
+  triageName?: string;
   /** The address of the mailbox the plan reuses, already connected; absent when the card that follows connects one. */
   address?: string;
 }
@@ -122,6 +176,9 @@ export function mailPlanLines(plan: AgentMailPlan): { lines: string[]; notDone: 
       plan.address !== undefined ? `Mailbox: ${mailExcerpt(plan.address, 180)}, already connected` : 'Mailbox: the Google account you pick on Google\'s page, from the card that follows',
       mailExcerpt(`Mail trigger "${mailExcerpt(trigger.name, 60)}": ${FILTER_TEXT[trigger.filter]}, at most one wake every ${mailCooldownText(trigger.cooldownSeconds)}`, 200),
       `Its prompt (${trigger.prompt.length} characters): "${mailExcerpt(trigger.prompt, 140)}"`,
+      trigger.triage !== undefined
+        ? `Sorting by ${mailExcerpt(plan.triageName ?? trigger.triage.model, 30)}: each mail is read alone first; in doubt or on failure, it wakes the mochi. Mails set aside are listed and told at its next wake; sorts count in its budget`
+        : 'No sorting: each mail wakes the mochi',
     ],
     notDone: 'Nothing else in your Google account; no mail sent, deleted or changed',
   };
@@ -160,7 +217,7 @@ export interface AgentMailRpcMethods {
    * and the one trigger it names, once.
    */
   'agents.mail.plan': {
-    params: { threadId: string; name: string; prompt: string; filter: AgentMailFilter; cooldownSeconds?: number };
+    params: { threadId: string; name: string; prompt: string; filter: AgentMailFilter; cooldownSeconds?: number; triage?: AgentMailTriage };
     result: { questionId: string; mailbox: AgentMailbox; client: AgentMailPlan['client'] };
   };
   /**
@@ -185,6 +242,12 @@ export interface AgentMailRpcMethods {
     params: { mailboxId?: string; agentId?: string; client?: { clientId: string; clientSecret: string } };
     result: { mailbox: AgentMailbox; url: string };
   };
+  /**
+   * The models a mochi may sort its mail with: those it may run a pass on,
+   * small families first (`mailTriageOrder`). From its own conversation, or
+   * the owner's with `agentId`.
+   */
+  'agents.mail.models': { params: { threadId?: string; agentId?: string }; result: { models: AgentMailTriageModel[] } };
   /** Revokes the access and forgets the tokens; the mailbox stays, waiting, with its client. */
   'agents.mail.disconnect': { params: { mailboxId: string; threadId?: string }; result: { mailbox: AgentMailbox } };
 }
