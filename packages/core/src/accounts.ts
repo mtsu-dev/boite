@@ -272,7 +272,7 @@ export class AccountStore {
     const profile = profileFor(provider);
     const launch = resolveLaunch(profile);
     if (!launch) throw refused(`${provider.name} is not installed`, { accountId, field: 'executable' });
-    let result: Pick<Account, 'status' | 'identity'>, failed: { error: unknown } | null = null;
+    let result: Pick<Account, 'status' | 'identity'>, failed: { error: unknown } | null = null, answered = refusals;
     const operation = this.operations.open(accountId, provider.id, `check:${accountId}`, message => this.#core.log('warn', `checking ${accountId}: ${message}`));
     try {
       const read = provider.protocol === 'codex-appserver'
@@ -285,11 +285,11 @@ export class AccountStore {
           return operation.spawnChild(cmd, args, opts);
         }, onLine: () => {},
       });
-    } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { await operation.close(); }
-    // Judged and stored in one step with no reload running or waiting; asked again when the setup, the gateway or the switch changed meanwhile. A sign-in refusal recorded since the check began is newer than its answer and stays, unless the check ends a sign-in.
+    } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { answered = this.refusalsRecorded(accountId); await operation.close(); }
+    // Judged and stored in one step with no reload running or waiting; asked again when the setup, the gateway or the switch changed meanwhile. A sign-in refusal recorded since the check began is newer than its answer and stays; for the check that ends a sign-in, one recorded since the agent answered.
     return this.#core.providers.betweenReloads(() => {
       if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider) || activeSubscriptionProxy(this.#core, provider) || !this.#core.providers.enabled(provider.id)) return this.#verifyConnection(accountId, signedIn, refusals);
-      const kept = !signedIn && this.refusalsRecorded(accountId) !== refusals;
+      const kept = this.refusalsRecorded(accountId) !== (signedIn ? answered : refusals);
       if (failed === null) return kept ? shownAccount(this.#core, this.require(accountId)) : this.#saveCheck(accountId, result, signedIn);
       if (!kept) this.#saveCheck(accountId, result);
       throw refused(`connection check failed: ${messageOf(failed.error)}`, { accountId });
@@ -703,7 +703,8 @@ export class AccountStore {
     // Removing an unpacked agent takes seconds; the sign-in result does not wait for it, an account removal does.
     this.operations.settle(accountId, scratch?.());
     if (!this.#core.journal.isClosed()) {
-      try {
+      // Chosen once no reload runs or waits: a removal still waiting on its reload may yet fail.
+      try { await this.#core.providers.betweenReloads(async () => {
         const provider = this.#core.providers.require(this.require(accountId).providerId);
         if (!run.cancelled && provider.protocol === 'codex-appserver') {
           const checked = await this.verify(accountId, failure === null);
@@ -712,7 +713,7 @@ export class AccountStore {
           const checked = this.check(accountId, true, !run.cancelled && failure === null);
           if (!run.cancelled && failure === null && checked.status === 'ok' && catalog !== null) void publishLoginCatalog(this.#core, checked, provider, catalog, loginThreadId(accountId));
         }
-      } catch (error) { failure ??= messageOf(error); }
+      }); } catch (error) { failure ??= messageOf(error); }
     }
     this.#logins.delete(accountId);
     if (run.cancelled) failure = 'Sign-in cancelled';
@@ -833,20 +834,19 @@ export class AccountStore {
   async #readLogin(accountId: AccountId, run: LoginRun): Promise<void> {
     const spawned = run.spawned;
     if (spawned === null) return;
-    const onLine = (line: string): void => {
-      this.#onLoginLine(accountId, line);
-    };
+    const onLine = (line: string): void => this.#onLoginLine(accountId, line);
     await Promise.all([pumpLines(spawned.proc.stdout, onLine), pumpLines(spawned.proc.stderr, onLine)]);
     const exitCode = await spawned.exited;
     if (this.#core.journal.isClosed()) { this.#logins.delete(accountId); return; }
     let failure = exitCode === 0 ? null : run.lastLine;
-    try {
+    // Chosen once no reload runs or waits: a removal still waiting on its reload may yet fail.
+    try { await this.#core.providers.betweenReloads(async () => {
       const provider = this.#core.providers.require(this.require(accountId).providerId);
       if (!run.cancelled && exitCode === 0 && provider.protocol === 'claude-sdk') {
         const checked = await this.verify(accountId, failure === null);
         if (failure === null && checked.status !== 'ok') failure = 'The sign-in finished but the account is not connected. Retry the connection.';
       } else this.check(accountId, true, !run.cancelled && exitCode === 0);
-    } catch (error) { failure ??= messageOf(error); }
+    }); } catch (error) { failure ??= messageOf(error); }
     this.#logins.delete(accountId);
     if (run.cancelled) failure = 'Sign-in cancelled';
     this.#emitLogin(accountId, failure === null ? 'done' : 'failed', failure ?? run.lastLine, run, failure === null ? 0 : exitCode || 1);

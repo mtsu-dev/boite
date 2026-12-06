@@ -432,7 +432,7 @@ The typed phase counts only a kept key: a lost one reads "never" in that row,
 and its raw input time stays in the run's line and the JSON (`typedAny`).
 
 On 2026-12-06, Linux container, `chrome-headless-shell`, production build of
-the revision this page ships with, 5 runs each, load about 3 on 14 threads,
+`d2bfc2a4d`, 5 runs each, load about 3 on 14 threads,
 medians in ms (worst run in brackets):
 
 | phase | desktop, loopback | phone, loopback | desktop, +150 ms RTT | phone, +150 ms RTT |
@@ -552,7 +552,7 @@ for the after build only. The counts are what changed. Those runs started
 the measured launch a fixed 2.5 s after the open; the bench now waits for the
 store's `boite:startup-list` mark naming the conversation and its model's
 effort scale. On 2026-12-06 that bench, `--agent acp --only phone --runs 5`
-on the revision this page ships with, at load about 3, kept 0 px, 5/5 chips,
+on `d2bfc2a4d`, at load about 3, kept 0 px, 5/5 chips,
 5/5 first taps and 5/5 keys. The key was typed at 1206 (1218) ms on loopback
 and 1711 (1831) ms on the slow link; Send was live at 1216 (1229) ms and
 1746 (1865) ms, within 2% of the same bench on `5a02d3ac6` that day (1185
