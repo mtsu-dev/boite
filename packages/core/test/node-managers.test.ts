@@ -447,6 +447,20 @@ describe.skipIf(!posix)('Node version managers', () => {
       const spawned = procs.spawn('node-managers', join(launchers, 'codex'), [], { agentRoot: false, cwd: home });
       expect((await new Response(spawned.proc.stdout as ReadableStream).text()).trim()).toBe('system');
       await spawned.exited;
+      // A launcher named through a linked folder that a relative PATH entry reaches by its real path is the one PATH
+      // resolves: the copy behind it, fnm's, gets fnm's Node. This launcher knows its folder by identity.
+      const aliasLaunchers = join(home, 'alias-launchers');
+      launcher(aliasLaunchers);
+      const script = join(aliasLaunchers, 'codex');
+      writeFileSync(script, readFileSync(script, 'utf8').replace('[ "$d" = "$here" ]', '[ "$d" -ef "$here" ]'));
+      symlinkSync(aliasLaunchers, join(home, 'linked'));
+      process.env['PATH'] = `linked:${system}:/usr/bin:/bin:${fnm}`;
+      forgetWhich();
+      const aliased = procs.spawn('node-managers', join(home, 'linked', 'codex'), [], { agentRoot: false, cwd: home });
+      expect((await new Response(aliased.proc.stdout as ReadableStream).text()).trim()).toBe('fnm');
+      await aliased.exited;
+      process.env['PATH'] = `${launchers}:rel:${system}:/usr/bin:/bin:${fnm}`;
+      forgetWhich();
       // The updater and the version reads start in the core's data folder: the copy they read behind the
       // launcher is the one found from there, as their own spawn finds it.
       try {

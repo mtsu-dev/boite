@@ -29,13 +29,16 @@ afterEach(async () => {
   harness = null;
 });
 
+/** A candidate of the fixture's profile. */
+type Candidate = { kind: 'path' | 'file' | 'npm'; value: string; major?: number };
+
 /** A user descriptor whose updater is the fixture, reading its newest version the way `source` says. */
 function writeDescriptor(
   dataDir: string,
   source: 'command' | 'npm' | 'none',
   updater: string,
   updateEnv?: Record<string, string>,
-  program: { kind: 'path' | 'file'; value: string } = { kind: 'path', value: 'bun' },
+  program: Candidate | Candidate[] = { kind: 'path', value: 'bun' },
 ): string {
   const dir = join(dataDir, 'providers');
   mkdirSync(dir, { recursive: true });
@@ -43,7 +46,7 @@ function writeDescriptor(
   writeFileSync(state, '1.0.0');
   const profile = {
     detect: {},
-    executable: [{ ...program, ...(updateEnv === undefined ? {} : { updateEnv }) }],
+    executable: Array.isArray(program) ? program : [{ ...program, ...(updateEnv === undefined ? {} : { updateEnv }) }],
     update: {
       versionArgs: [FAKE, state, '--version'],
       ...(source === 'command' ? { latestArgs: [FAKE, state, 'check'] } : source === 'npm' ? { latestNpm: '@boite-test/fake-agent' } : {}),
@@ -59,7 +62,8 @@ function writeDescriptor(
       name: 'Fake updating agent',
       shortName: 'UpFake',
       // Turns run on the deterministic echo driver; the updater is the fixture's own.
-      protocol: 'echo',
+      // An npm candidate is Pi's and ACP's alone: the update path never starts a turn.
+      protocol: Array.isArray(program) && program.some((candidate) => candidate.kind === 'npm') ? 'pi' : 'echo',
       roots: ['{isolationDir}'],
       profiles: { windows: profile, linux: profile, macos: profile },
       auth: { kind: 'none' },
@@ -131,7 +135,7 @@ async function start(
   source: 'command' | 'npm' | 'none',
   updater = 'update',
   updateEnv?: Record<string, string>,
-  program?: (dataDir: string) => { kind: 'path' | 'file'; value: string },
+  program?: (dataDir: string) => Candidate | Candidate[],
   coreOptions?: Parameters<typeof startTestCore>[0],
 ): Promise<{ client: CoreClient; state: string }> {
   harness = await startTestCore(coreOptions);
@@ -868,7 +872,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -880,7 +884,9 @@ describe('harness updates', () => {
         early = join(dataDir, 'early');
         mkdirSync(early, { recursive: true });
         process.env['PATH'] = [early, dirname(layout.link), saved].join(delimiter);
-        return { kind: 'path', value: 'fake-agent', ...(release.major === undefined ? {} : { major: release.major }) } as { kind: 'path'; value: string };
+        const own: Candidate = { kind: 'path', value: 'fake-agent', ...(release.major === undefined ? {} : { major: release.major }) };
+        // Pi's profile also runs the script the package declares, with no link needed.
+        return release.npmCandidate === true ? [own, { kind: 'npm', value: '@boite-test/fake-agent#fake-agent' }] : own;
       });
       const program = join(layout.scope, 'fake-agent', 'bin', 'agent');
       const moved = join(layout.scope, 'fake-agent', 'dist', 'agent');
@@ -904,6 +910,12 @@ describe('harness updates', () => {
           `const helper = ${JSON.stringify(join(layout.scope, 'fake-agent', 'bin', 'helper'))};`,
           `if (version === '1.1.0') { writeFileSync(helper, ${JSON.stringify(script)}); chmodSync(helper, 0o755); drop(${JSON.stringify(program)}); drop(${JSON.stringify(layout.link)}); link(helper, ${JSON.stringify(join(dirname(layout.link), 'fake-helper'))}); writeFileSync(${JSON.stringify(join(layout.scope, 'fake-agent', 'package.json'))}, JSON.stringify({ name: '@boite-test/fake-agent', bin: { 'fake-helper': 'bin/helper' } })); }`,
           `if (version === '1.0.0' && !existsSync(${JSON.stringify(layout.link)})) link(${JSON.stringify(program)}, ${JSON.stringify(layout.link)});`,
+        ] : []),
+        // A release installed with `--no-bin-links`: no link, the manifest still declares the command, a JavaScript file
+        // the prefix's Node (here Bun) runs.
+        ...(release.noBinLinks === true ? [
+          "const { rmSync: nolink, symlinkSync: nodeLink } = require('node:fs');",
+          `if (version === '1.1.0') { nolink(${JSON.stringify(layout.link)}); writeFileSync(${JSON.stringify(program)}, ${JSON.stringify("const run = require('node:child_process').spawnSync(process.execPath, process.argv.slice(2), { stdio: 'inherit' }); process.exit(run.status ?? 1);\n")}); writeFileSync(${JSON.stringify(join(layout.scope, 'fake-agent', 'package.json'))}, JSON.stringify({ name: '@boite-test/fake-agent', bin: { 'fake-agent': 'bin/agent' } })); if (!existsSync(${JSON.stringify(join(dirname(layout.link), 'node'))})) nodeLink(process.execPath, ${JSON.stringify(join(dirname(layout.link), 'node'))}); }`,
         ] : []),
         // A release that drops the command's link and leaves its old file in the package.
         ...(release.unlinks === true ? [
@@ -984,10 +996,19 @@ describe('harness updates', () => {
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('a release that drops the command but leaves its old file in the package is put back', async () => {
-    const dropped = await npmChangedDuring(() => {}, false, { unlinks: true });
+    const dropped = await npmChangedDuring(() => {}, false, { unlinks: true, npmCandidate: true });
     expect(dropped.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0; Boite skips/);
     expect(dropped.update.skipped).toBe('1.1.0');
     expect(dropped.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release installed without bin links that the profile still runs by its package script is left alone when a reload moved the agent', async () => {
+    const moved = await npmChangedDuring(({ first, other, early, saved }) => {
+      process.env['PATH'] = [early, other, first, saved].join(delimiter);
+    }, false, { noBinLinks: true, npmCandidate: true });
+    expect(moved.update.message).toContain('where it starts, but Fake updating agent now runs from another copy: check again');
+    expect(moved.update.skipped ?? null).toBeNull();
+    expect(moved.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('an answer from another copy, given while a reload brings back the broken one, is not credited to it', async () => {

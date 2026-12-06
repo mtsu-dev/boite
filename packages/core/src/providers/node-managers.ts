@@ -134,7 +134,8 @@ interface Manager {
 
 function realpathOr(path: string): string {
   try {
-    return realpathSync(path);
+    // The system's reading, a link before a `..` followed first (Bun's `realpathSync` drops `link/..` by its text).
+    return realpathSync.native(path);
   } catch {
     return path;
   }

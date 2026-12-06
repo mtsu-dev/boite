@@ -899,11 +899,14 @@ another copy the one that runs, or left none: it fails asking to check again.
 The check after npm starts only the copy it resolved in the installed
 package, so a reload during that check cannot credit it with another copy's
 answer. When another copy answers after npm (a reload during it followed a new
-default), or none does, the command npm wrote is started by its own path:
-`<prefix>/bin/<name>` for each command the profile runs that leads into the
-installed package (and that its manifest declares). A file of the package no
-such command reaches is not the agent. If one starts with a major its
-candidate accepts, the update fails the same
+default), or none does, what npm wrote is started as each of the profile's
+candidates reaches it in that prefix, with the candidate's arguments and
+environment: a `path` candidate by `<prefix>/bin/<name>` (one the manifest
+declares), an `npm` one by the script the package declares, run by the
+prefix's Node (an install made with `--no-bin-links` has no link), a
+`{npmRoot}` file under that prefix; each must lead into the installed package.
+A file of the package no candidate reaches is not the agent. If one starts with
+a major its candidate accepts, the update fails the same
 way and the release is neither put back nor skipped; if not, the release is put
 back and skipped as broken, and the release put back counts as starting when
 that command starts. Windows

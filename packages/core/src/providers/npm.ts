@@ -132,6 +132,14 @@ const resolved = new Remembered<NpmCommand | null>();
  * lookup and dropped with them by `forgetWhich` (a reload, an install, an
  * update). A kept answer whose script or runtime is gone is resolved again.
  */
+/** The command an `npm` candidate (`<package>#<bin>`) names in one `node_modules` root, run by that root's Node. */
+export function npmCommandIn(root: string, spec: string): NpmCommand | null {
+  const { name, bin } = splitSpec(spec);
+  const script = scriptIn(root, name, bin);
+  const executable = script === null ? null : scriptRuntime(root);
+  return script === null || executable === null ? null : { executable, script };
+}
+
 export function resolveNpm(spec: string): NpmCommand | null {
   const env = process.env;
   const key = [spec, env['PATH'], env['npm_config_prefix'], env['NPM_CONFIG_PREFIX'], env['APPDATA'], env['LOCALAPPDATA'], env['PNPM_HOME'], env['BUN_INSTALL'], homePath()].join('\0');

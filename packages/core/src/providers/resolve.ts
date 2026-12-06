@@ -220,7 +220,8 @@ export function wrapperChain(found: string, every = false, PATH = process.env['P
     if (hit === null) continue;
     // Only the program PATH resolves runs a wrapper's contract; a file named outright is what it says.
     if (first) {
-      if (resolve(hit) !== resolve(found)) return [];
+      // The same file by its folder: a lookup reads a relative entry by its real path, while `found` may name a link to it.
+      if (resolve(hit) !== resolve(found) && (basename(hit) !== basename(found) || systemPath(dirname(hit)) !== systemPath(dirname(found)))) return [];
       first = false;
       continue;
     }
