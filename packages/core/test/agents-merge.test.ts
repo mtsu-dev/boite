@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { AGENT_MORNING_NAME, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_MAX, parseOpenItems, type AgentProfile, type AgentRights, type AgentTrigger, type PermissionMode } from '@boite/contracts';
@@ -422,9 +422,10 @@ test('only the owner merges: a paired phone and a mochi are refused', async () =
 
 test('a step after the write committed that throws leaves the merge whole: its thread, brain and state stay, the old ones stay archived, and the undo works', async () => {
   const { h, owner } = await start();
-  const root = mkdtempSync(join(tmpdir(), 'boite-merge-brains-'));
+  // The core keeps a chosen folder's real path: macOS's temporary folder under /var is a link to /private/var.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'boite-merge-brains-')));
   dirs.push(root);
-  await owner.call('agents.brain.root', { path: root });
+  expect(await owner.call('agents.brain.root', { path: root })).toEqual({ path: root, custom: true });
   const ada = await mochi(h, owner, 'Ada');
   const bob = await mochi(h, owner, 'Bob');
   const ws = h.core.workforce;
@@ -439,7 +440,7 @@ test('a step after the write committed that throws leaves the merge whole: its t
     const done = ws.merges.merge({ agentIds: [ada.id, bob.id], into: ada.id, name: 'Atelier' });
     expect(armed).toBe(false);
     expect(ws.agentOfThread(done.threadId)?.id).toBe(done.agentId);
-    expect(brainOf(h, done.agentId).startsWith(root)).toBe(true);
+    expect(dirname(brainOf(h, done.agentId))).toBe(root);
     expect(readFileSync(join(brainOf(h, done.agentId), 'MEMORY.md'), 'utf8')).toContain('# Atelier: map');
     expect(ws.records.get('profile', done.agentId).status).toBe('active');
     for (const id of [ada.id, bob.id]) expect(ws.records.get('profile', id).status).toBe('archived');
