@@ -292,6 +292,35 @@ describe('accounts', () => {
     expect(harness.core.accounts.list().find((entry) => entry.id === account.id)?.identity).toBe('old@example.com');
   });
 
+  test('a fresh check is judged and stored in the step that waited for no reload, so none can start in between', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const providers = harness.core.providers;
+    const descriptor = providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const script = join(harness.dataDir, 'claude-auth-status.ts');
+    writeFileSync(script, `console.log(JSON.stringify({ loggedIn: true, email: 'work@example.com' }));`);
+    for (const profile of Object.values(descriptor.profiles)) {
+      if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    }
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    // Whether a write runs inside a step `betweenReloads` gave: past its synchronous part, a reload may already have begun.
+    let inside = false;
+    const between = providers.betweenReloads.bind(providers);
+    spyOn(providers, 'betweenReloads').mockImplementation(<T,>(write: () => T) => between(() => {
+      inside = true;
+      try { return write(); } finally { inside = false; }
+    }));
+    const stored: boolean[] = [];
+    const put = harness.core.journal.putAccount.bind(harness.core.journal);
+    spyOn(harness.core.journal, 'putAccount').mockImplementation((next) => {
+      if (next.id === account.id) stored.push(inside);
+      return put(next);
+    });
+    expect(await client.call('accounts.check', { accountId: account.id, refresh: true })).toMatchObject({ status: 'ok', identity: 'work@example.com' });
+    expect(stored).toEqual([true]);
+  });
+
   test('a fresh Claude check reads the CLI login and email instead of trusting a session file', async () => {
     const client = await harness.connect();
     const providerId = await addLoginProvider(harness, client);

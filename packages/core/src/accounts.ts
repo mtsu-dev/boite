@@ -285,15 +285,14 @@ export class AccountStore {
           return operation.spawnChild(cmd, args, opts);
         }, onLine: () => {},
       });
-    } catch (error) {
-      failed = { error };
-      result = { status: 'error', identity: null };
-    } finally { await operation.close(); }
-    // Judged once no reload runs, on the setup it left: one that changed the provider meanwhile, or put back the one before, asks again.
-    if (await this.#core.providers.betweenReloads(() => JSON.stringify(this.#core.providers.get(provider.id))) !== JSON.stringify(provider)) return this.#verifyConnection(accountId, signedIn);
-    if (failed === null) return this.#saveCheck(accountId, result, signedIn);
-    this.#saveCheck(accountId, result);
-    throw refused(`connection check failed: ${messageOf(failed.error)}`, { accountId });
+    } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { await operation.close(); }
+    // Judged and stored, or asked again, in one step with no reload running or waiting: on the setup that stayed.
+    return this.#core.providers.betweenReloads(() => {
+      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider)) return this.#verifyConnection(accountId, signedIn);
+      if (failed === null) return this.#saveCheck(accountId, result, signedIn);
+      this.#saveCheck(accountId, result);
+      throw refused(`connection check failed: ${messageOf(failed.error)}`, { accountId });
+    });
   }
 
   /** A sign-in that left the account usable is a login, whatever login it names: its credentials may be new. */
