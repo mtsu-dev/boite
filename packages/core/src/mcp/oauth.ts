@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { McpAuthStatus, McpServer } from '@boite/contracts';
-import { loopbackCallback } from '../accounts.ts';
+import { loopbackCallback } from '../login-callback.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, unavailable } from '../errors.ts';
 import type { CallbackListener, CallbackOutcome } from './oauth-callback.ts';

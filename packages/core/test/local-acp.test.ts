@@ -246,3 +246,46 @@ test('a reload whose second new default account the journal refuses stores none 
   await client.call('providers.reload', {});
   expect(await added()).toEqual(['second', 'third']);
 });
+
+test('a reload whose new default account the journal refuses to mark checked stores none of them, and keeps the text a stream had buffered', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const dir = join(harness.dataDir, 'providers');
+  const first = JSON.parse(readFileSync(join(dir, 'first.json'), 'utf8')) as Record<string, unknown>;
+  for (const id of ['second', 'third']) writeFileSync(join(dir, `${id}.json`), JSON.stringify({ ...first, id, name: id, shortName: id }));
+  // A finished message's late text waits in the 16 ms buffer, which the accounts' writes flush first.
+  const journal = harness.core.journal;
+  journal.putMessage({ id: 'msg-late', threadId: 'thr-late', turnId: 'turn-late', role: 'assistant', state: 'complete', createdAt: Date.now(), parts: [{ type: 'text', text: 'kept' }] });
+  journal.appendDelta('thr-late', 'msg-late', 0, ' and late');
+  const heard: string[] = [];
+  client.on('accounts.updated', (account) => { heard.push(account.providerId); });
+  const append = journal.append.bind(journal);
+  const refuse = spyOn(journal, 'append').mockImplementation(((event, apply) => {
+    if (event.type === 'account.checked' && (event.payload as { providerId?: string }).providerId === 'third') throw new Error('the journal refused the write');
+    return append(event, apply);
+  }) as typeof journal.append);
+  expect((await refusal(client.call('providers.reload', {}))).code).toBe(RpcErrorCode.Internal);
+  refuse.mockRestore();
+  const added = async () => (await client.call('accounts.list', {})).map((account) => account.providerId).filter((id) => id === 'second' || id === 'third').sort();
+  expect(await added()).toEqual([]);
+  expect(harness.core.providers.get('second')).toBeUndefined();
+  await Bun.sleep(50);
+  expect(heard.filter((id) => id === 'second' || id === 'third')).toEqual([]);
+  journal.flushDeltas();
+  expect(journal.getMessage('msg-late')?.parts).toEqual([{ type: 'text', text: 'kept and late' }]);
+  await client.call('providers.reload', {});
+  expect(await added()).toEqual(['second', 'third']);
+});
+
+test('a removal whose reload fails keeps the descriptor, so the provider it puts back survives the next reload', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const file = join(harness.dataDir, 'providers', 'first.json');
+  const before = readFileSync(file, 'utf8');
+  const refuse = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce(() => { throw new Error('the journal refused the write'); });
+  expect((await refusal(client.call('providers.removeLocal', { providerId: 'first' }))).code).toBe(RpcErrorCode.Internal);
+  refuse.mockRestore();
+  expect(harness.core.providers.get('first')).toBeDefined();
+  expect(existsSync(file) ? readFileSync(file, 'utf8') : null).toBe(before);
+  expect((statSync(file).mode & 0o777).toString(8)).toBe('600');
+  const list = await client.call('providers.reload', {});
+  expect(list.loaded.some((entry) => entry.id === 'first')).toBe(true);
+});

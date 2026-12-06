@@ -609,10 +609,14 @@ reads no commands from Muse's session protocol.
   Reloads run one after the other, and each announces its change only once
   the default accounts of what it loaded are stored; a reload that cannot
   store them fails, announces nothing and puts back the providers last
-  announced. The default accounts of one reload are stored in one journal
-  transaction, all or none, and announced only once all are stored. Turning a provider on or off takes its turn in the same queue. Adding or removing a local command
+  announced. The default accounts of one reload are stored with their first
+  status in one journal transaction, all or none, and announced only once all
+  are stored; text still waiting to be streamed into the journal is written
+  before that transaction, so its rollback cannot drop it. Turning a provider
+  on or off takes its turn in the same queue. Adding or removing a local command
   writes or deletes its descriptor in the same turn of that queue, so no other
-  reload reads the file before its own, and a failed add undoes it there; a
+  reload reads the file before its own; a failed add deletes the file again,
+  and a removal whose reload fails writes it back with the provider. A
   removal checks for running turns in that turn too, so a turn started while
   it waited keeps its agent. A `providers.list` that overlaps a reload does
   not wait for it: it answers the list last announced. A `providers.probe`
@@ -1161,7 +1165,8 @@ and the refusal is returned.
 
 The provider's details offer Remove provider. `providers.removeLocal` refuses a
 shipped provider and a provider with a turn running, releases its warm
-processes and deletes the file. Accounts and threads stay, and come back when
+processes and deletes the file; when the reload after it fails, the file
+comes back and the provider stays. Accounts and threads stay, and come back when
 the same name is added again. Both methods are the owner's; there is no edit,
 only remove and add.
 

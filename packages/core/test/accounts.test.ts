@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -241,6 +241,16 @@ describe('accounts', () => {
     expect((await client.call('accounts.check', { accountId: account.id })).status).toBe('ok');
     expect(harness.core.procs.liveCount(`check:${account.id}`)).toBe(0);
     expect(harness.core.providers.installs.leaseCount(providerId)).toBe(0);
+  });
+
+  test('an account the journal refuses leaves no directory behind', async () => {
+    const client = await harness.connect();
+    const accounts = join(harness.dataDir, 'accounts');
+    const before = existsSync(accounts) ? readdirSync(accounts).sort() : [];
+    const refuse = spyOn(harness.core.journal, 'putAccount').mockImplementation(() => { throw new Error('the journal refused the write'); });
+    await expect(client.call('accounts.add', { providerId: 'echo', label: 'Refused' })).rejects.toBeDefined();
+    refuse.mockRestore();
+    expect(existsSync(accounts) ? readdirSync(accounts).sort() : []).toEqual(before);
   });
 
   test('renaming preserves the account and broadcasts the trimmed label', async () => {

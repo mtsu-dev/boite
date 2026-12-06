@@ -21,6 +21,7 @@ import { shareKeys, shareProfile, unshareProfile, type ShareProblem } from './pr
 import type { SpawnedPipedProcess } from './procs.ts';
 import { logAccountStatus, logLoginState } from './account-log.ts';
 import { announceAccount, dropLoginRevision, noteLogin, noteSignIn, shownAccount } from './account-login-revision.ts';
+import { announcedCallback, loopbackCallback } from './login-callback.ts';
 
 /** The thread a login process is traced under. It is a name, never a real thread. */
 function loginThreadId(accountId: AccountId): string {
@@ -59,39 +60,6 @@ interface LoginRun {
   url: string | null;
   /** The last line printed, what the exit event carries. */
   lastLine: string;
-}
-
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-
-/** A loopback callback a phone or a remote client pasted back into Boite. Also an MCP server's sign-in (mcp/oauth.ts). */
-export function loopbackCallback(text: string): URL | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(text.trim());
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== 'http:') return null;
-  if (!LOOPBACK_HOSTS.has(parsed.hostname)) return null;
-  return parsed;
-}
-
-/**
- * The loopback address the agent asked the sign-in page to come back to, read
- * out of the `redirect_uri` of the link the agent itself printed. Boite fetches
- * that address on the machine the core runs on, so it is the agent that decides
- * what gets fetched, never the pasted text.
- */
-function announcedCallback(loginUrl: string | null): URL | null {
-  if (loginUrl === null) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(loginUrl);
-  } catch {
-    return null;
-  }
-  const redirect = parsed.searchParams.get('redirect_uri') ?? parsed.searchParams.get('redirect_url');
-  return redirect === null ? null : loopbackCallback(redirect);
 }
 
 /**
@@ -171,10 +139,15 @@ export class AccountStore {
       identity: null,
       createdAt: Date.now(),
     };
-    this.#core.journal.append({ type: 'account.added', threadId: null, version: 1, payload: account }, () => {
-      this.#core.journal.putAccount(account);
-      if (useDefault) this.#core.journal.deleteSetting(`account-default-removed:${provider.id}`);
-    });
+    try {
+      this.#core.journal.append({ type: 'account.added', threadId: null, version: 1, payload: account }, () => {
+        this.#core.journal.putAccount(account);
+        if (useDefault) this.#core.journal.deleteSetting(`account-default-removed:${provider.id}`);
+      });
+    } catch (error) {
+      if (isolationDir !== null) rmSync(isolationDir, { recursive: true, force: true });
+      throw error;
+    }
     return { account, provider };
   }
 
@@ -242,19 +215,28 @@ export class AccountStore {
    */
   check(accountId: AccountId, announce = false, signedIn = false): Account {
     const account = this.require(accountId);
-    const provider = this.#core.providers.get(account.providerId);
-    let status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
-    // A session file cannot overrule an authentication refusal from the agent.
-    if (status !== 'error' && this.#core.journal.getSetting(`account-auth-rejected:${accountId}`) === true) status = 'unauthenticated';
+    const status = this.#statusOf(account);
     if (!announce && status === account.status) return shownAccount(this.#core, account);
-    const next: Account = { ...account, status };
-    this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => {
-      this.#core.journal.putAccount(next);
-      if (signedIn && status === 'ok') noteSignIn(this.#core, accountId); // A status names no login.
-    });
+    const next = this.#storeStatus(account, status, signedIn);
     // Logged once stored, so the log never shows a change the journal refused.
     if (status !== account.status) logAccountStatus(this.#core, account, status);
     return announceAccount(this.#core, next);
+  }
+
+  #statusOf(account: Account): Account['status'] {
+    const provider = this.#core.providers.get(account.providerId);
+    const status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
+    // A session file cannot overrule an authentication refusal from the agent.
+    return status !== 'error' && this.#core.journal.getSetting(`account-auth-rejected:${account.id}`) === true ? 'unauthenticated' : status;
+  }
+
+  #storeStatus(account: Account, status: Account['status'], signedIn = false): Account {
+    const next: Account = { ...account, status };
+    this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => {
+      this.#core.journal.putAccount(next);
+      if (signedIn && status === 'ok') noteSignIn(this.#core, account.id); // A status names no login.
+    });
+    return next;
   }
 
   rename(accountId: AccountId, label: string): Account {
@@ -427,19 +409,25 @@ export class AccountStore {
     }
     if (missing.length === 0) return;
     // All or none: a reload whose write fails puts its providers back (`registerProviderMethods`), and an account
-    // stored before the failure would stay without one. Nobody hears of an account before every one is stored.
-    const stored: { account: Account; provider: ProviderDescriptor }[] = [];
+    // stored before the failure would stay without one. Each account and its first status go in one transaction,
+    // and nobody hears of one before all are committed.
+    const stored: { account: Account; next: Account }[] = [];
     try {
-      this.#core.journal.db.transaction(() => {
-        for (const providerId of missing) stored.push(this.#store({ providerId, label: 'Default', useDefaultLocation: true }));
-      })();
+      this.#core.journal.atomically(() => {
+        for (const providerId of missing) {
+          const { account, provider } = this.#store({ providerId, label: 'Default', useDefaultLocation: true });
+          stored.push({ account, next: account });
+          this.prepare(account, provider);
+          stored[stored.length - 1]!.next = this.#storeStatus(account, this.#statusOf(account));
+        }
+      });
     } catch (error) {
       for (const { account } of stored) if (account.isolationDir !== null) rmSync(account.isolationDir, { recursive: true, force: true });
       throw error;
     }
-    for (const { account, provider } of stored) {
-      this.prepare(account, provider);
-      this.check(account.id, true);
+    for (const { account, next } of stored) {
+      if (next.status !== account.status) logAccountStatus(this.#core, account, next.status);
+      announceAccount(this.#core, next);
     }
   }
 

@@ -4,7 +4,7 @@
  * `<dataDir>/providers/`, so the loader and the ACP driver
  * treat it like a file written by hand.
  */
-import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   checkLocalAcpCommand,
@@ -136,7 +136,18 @@ export function registerLocalCommands(core: Core, reload: () => Promise<Provider
     }
     for (const thread of threads) core.threads.releaseAgent(thread.id);
     const file = core.providers.userFile(id);
-    if (file !== undefined && existsSync(file)) unlinkSync(file);
-    return reload();
+    const kept = file !== undefined && existsSync(file) ? { file, data: readFileSync(file) } : null;
+    if (kept !== null) unlinkSync(kept.file);
+    try {
+      return await reload();
+    } catch (error) {
+      // The failed reload put the provider back: its file comes back with it, or the next reload would remove it unasked.
+      if (kept !== null) {
+        const partial = `${kept.file}.${process.pid}.part`;
+        writeFileSync(partial, kept.data, { mode: 0o600 });
+        renameSync(partial, kept.file);
+      }
+      throw error;
+    }
   }));
 }

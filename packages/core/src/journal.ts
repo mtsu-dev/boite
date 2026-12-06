@@ -127,6 +127,15 @@ export class Journal {
     return run();
   }
 
+  /**
+   * Several writes committed together. The buffered text goes first, on its own: written inside this transaction,
+   * a rollback would drop text the buffer already let go.
+   */
+  atomically<T>(write: () => T): T {
+    this.flushDeltas();
+    return this.db.transaction(write)();
+  }
+
   appendDelta(threadId: string, messageId: string, partIndex: number, text: string): void {
     this.stream.appendDelta(threadId, messageId, partIndex, text);
   }
