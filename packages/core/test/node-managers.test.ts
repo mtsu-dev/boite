@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,7 +10,7 @@ import { Bus } from '../src/bus.ts';
 import { Journal } from '../src/journal.ts';
 import { createPosixPlatform } from '../src/platform/posix.ts';
 import { ProcRegistry } from '../src/procs.ts';
-import { withOwnNode } from '../src/spawn-launch.ts';
+import { ownNodeLaunch, withOwnNode } from '../src/spawn-launch.ts';
 import { ProviderRegistry } from '../src/providers/loader.ts';
 import { programBehindWrappers, resolveCommand } from '../src/providers/resolve.ts';
 import { forgetWhich, which } from '../src/providers/which.ts';
@@ -189,6 +190,8 @@ describe.skipIf(!posix)('Node version managers', () => {
     // MISE_GLOBAL_CONFIG_FILE replaces config.toml.
     file(join(home, 'mise-global.toml'), '[tools]\nnode = "20.1.0"\n');
     expect(dirs({ MISE_GLOBAL_CONFIG_FILE: join(home, 'mise-global.toml') })).toEqual([join(installs, '20.1.0', 'bin'), join(home, '.local/share/mise/shims')]);
+    // MISE_NODE_VERSION wins over every config, as in mise.
+    expect(dirs({ MISE_NODE_VERSION: '20' })).toEqual([join(installs, '20.1.0', 'bin'), join(home, '.local/share/mise/shims')]);
   });
 
   test('nvm: an alias that climbs out of its folder or loops gives nothing', () => {
@@ -231,7 +234,8 @@ describe.skipIf(!posix)('Node version managers', () => {
     file(join(volta, 'volta-shim'), '#!/bin/sh\n', 0o755);
     const at = { home, env: {}, os: 'linux' as const };
     expect(pathWithNodeManagers('/a:/b', at)).toBe(`/a:/b:${nvm}:${volta}`);
-    expect(pathWithNodeManagers('', at)).toBe(`${nvm}:${volta}`);
+    // An empty PATH is one empty entry, the current directory: kept, first.
+    expect(pathWithNodeManagers('', at)).toBe(`:${nvm}:${volta}`);
     // Kept as written: an empty entry is the current directory on POSIX, and stays first.
     expect(pathWithNodeManagers(':/a', at)).toBe(`:/a:${nvm}:${volta}`);
     expect(pathWithNodeManagers(':/a', { home: join(home, 'empty'), env: {}, os: 'linux' })).toBe(':/a');
@@ -363,11 +367,17 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(withOwnNode(join(fnm, 'codex'), { HOME: home })).toEqual({ HOME: home });
       // A login command named bare (`pi`, an ACP login tool): its copy in a Node's own bin gets that Node first,
       // as the shell finds it again; one a launcher answers for keeps its PATH, the shell would skip the launcher.
-      expect(withOwnNode('pi', { PATH: `${system}:${old}` })).toEqual({ PATH: `${old}:${system}:${old}` });
+      expect(ownNodeLaunch('pi', { PATH: `${system}:${old}` })).toEqual([join(old, 'pi'), { PATH: `${old}:${system}:${old}` }]);
       // A PATH with an empty entry (the current directory) keeps it, and a bare name there is not looked up from the core.
       expect(withOwnNode(join(old, 'pi'), { PATH: `:${system}` })).toEqual({ PATH: `${old}::${system}` });
-      expect(withOwnNode('pi', { PATH: `:${system}:${old}` })).toEqual({ PATH: `:${system}:${old}` });
-      expect(withOwnNode('codex', { PATH: login })).toEqual({ PATH: login });
+      expect(withOwnNode(join(old, 'pi'), { PATH: '' })).toEqual({ PATH: `${old}:` });
+      expect(ownNodeLaunch('pi', { PATH: `:${system}:${old}` })).toEqual(['pi', { PATH: `:${system}:${old}` }]);
+      // A named pipe on PATH is no script to read: the launch never blocks on it.
+      const pipes = join(home, 'pipes');
+      mkdirSync(pipes, { recursive: true });
+      execFileSync('mkfifo', [join(pipes, 'codex')]);
+      expect(withOwnNode(join(pipes, 'codex'), { PATH: `${pipes}:${fnm}` })).toEqual({ PATH: `${pipes}:${fnm}` });
+      expect(ownNodeLaunch('codex', { PATH: login })).toEqual([join(launchers, 'codex'), { PATH: `${fnm}:${login}` }]);
       // The login terminal runs an npm candidate as `<install>/bin/node <script>`: that install first too.
       expect(withOwnNode(join(old, 'node'), { PATH: system, HOME: home })).toEqual({ PATH: `${old}:${system}`, HOME: home });
       expect(withOwnNode(join(system, 'node'), { PATH: system })).toEqual({ PATH: system });

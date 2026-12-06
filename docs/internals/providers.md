@@ -807,7 +807,7 @@ manager's own files at core startup, without starting a shell, and:
 
 - appends the managers' directories to the core's PATH, after every
   inherited entry, which stays as written, an empty one (the current
-  directory) included (`useNodeManagers`). A copy Boite found before (Claude's
+  directory, or all of an empty PATH) included (`useNodeManagers`). A copy Boite found before (Claude's
   native install in `~/.local/bin`, the BoiteOS launcher, an OpenCode 1) stays
   the one it starts; a copy only a manager holds is found after them.
 - starts a program that lives in any Node a manager installed (the default
@@ -818,9 +818,10 @@ manager's own files at core startup, without starting a shell, and:
   behind a launcher is looked up on the PATH that program gets and is the one
   the updater and the version probe read (`programBehindWrappers`): a script
   ahead of an install counts as a launcher of the next copy. A program named
-  bare is the copy that PATH resolves: Boite starts it by its path, and a login
-  terminal, whose shell looks the name up again, only gets the Node first when
-  that copy sits in the Node's own `bin`. A child given no PATH keeps none
+  bare is the copy that PATH resolves, and Boite then starts it by that path,
+  a login terminal's command included, so the launcher that answered for the
+  name still runs. A script is only read when it is a regular file. A child
+  given no PATH keeps none
   (`withOwnNode` in `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`,
   `spawnChild` and the login terminal). A script agent's `#!/usr/bin/env node`
   and the `node` or `npm` its commands call are then its own Node's, not an
@@ -840,7 +841,7 @@ one: its directories are not appended again, only the other managers'.
 | nvm | the first of `$NVM_DIR`, `$XDG_CONFIG_HOME/nvm`, `~/.nvm` | `alias/default`, followed through alias files (`lts/*`, `lts/iron`); a partial version or `node` picks the newest matching `versions/node/v*` |
 | fnm | `$FNM_DIR`, else the first of `$XDG_DATA_HOME/fnm` (`~/.local/share/fnm`), `~/.fnm`, `~/Library/Application Support/fnm` on macOS, as fnm picks it | the install the `aliases/default` link points at, inside that folder |
 | Volta | `$VOLTA_HOME`, `~/.volta` | its `bin` shims |
-| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml`, else `~/.tool-versions`, matched in `installs/node`; then `shims` |
+| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | `$MISE_NODE_VERSION`, else `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml`, else `~/.tool-versions`, matched in `installs/node`; then `shims` |
 | asdf | `$ASDF_DATA_DIR`, `~/.asdf` | the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` (`$ASDF_TOOL_VERSIONS_FILENAME`, `$ASDF_DEFAULT_TOOL_VERSIONS_FILENAME`) names in `installs/nodejs`, each version of that line in order as its shims try them, then its `shims` |
 
 Alias and config files are read only when they are small regular files; an

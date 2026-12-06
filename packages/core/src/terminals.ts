@@ -20,7 +20,7 @@ import { KeeperClient, KeeperUnavailable, keeperEnabled, type KeptTerminal } fro
 import { adoptKeptTerminal, spawnKeptTerminal } from './keeper/kept-terminal.ts';
 import type { KeptProcess, KeptTag } from './keeper/protocol.ts';
 import type { SpawnedKeptTerminal } from './process-spawn-types.ts';
-import { withOwnNode } from './spawn-launch.ts';
+import { ownNodeLaunch } from './spawn-launch.ts';
 
 /** What a late client is sent to redraw the screen. A full-screen app redraws itself anyway. */
 export const HISTORY_CHARS = 256 * 1024;
@@ -479,15 +479,16 @@ export class TerminalStore {
     // POSIX logins run as startup argv before opening the user's shell. A
     // quiet profile may still be reading stdin, so PTY keystrokes cannot start them safely.
     const prepared = process.platform !== 'win32' && options.type !== undefined;
+    // A login run from a manager's Node (Pi, OpenCode, an ACP login tool) gets that Node first, and a bare name its resolved path, as when Boite starts it (`spawn-launch.ts`).
+    const [program, env] = prepared ? ownNodeLaunch(options.type?.[0] ?? '', options.env) : ['', options.env];
     const launchShell = prepared ? {
       exe: '/bin/sh',
-      args: ['-c', `"$@"\nexec ${commandLine('posix', [shell.exe, ...shell.args])}`, 'boite-login', ...(options.type ?? [])],
+      args: ['-c', `"$@"\nexec ${commandLine('posix', [shell.exe, ...shell.args])}`, 'boite-login', program, ...(options.type ?? []).slice(1)],
     } : shell;
     const output: Output = {
       id, shell, launchShell, prepared, announce, history, sequence: 0, held: '', gate: null,
       described: described ?? describeShell(shell, integrated),
-      // A login run from a manager's Node (Pi, OpenCode) gets that Node first, as when Boite starts it (`spawn-launch.ts`).
-      env: { ...withOwnNode(prepared ? options.type?.[0] ?? '' : '', options.env), TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+      env: { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
       emit: (data) => {
         // A value split across two chunks passes; one whole in a chunk is masked (docs/internals/secrets.md).
         if (options.threadId !== undefined) data = this.#core.secrets.mask(options.threadId, data);

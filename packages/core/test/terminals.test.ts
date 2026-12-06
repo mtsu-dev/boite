@@ -11,6 +11,8 @@ import { HistoryAnnounce, defaultHistoryFile, integrate, parseHistory } from '..
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
+import { useNodeManagers } from '../src/providers/node-managers.ts';
+import { forgetWhich } from '../src/providers/which.ts';
 
 const ECHO_LOGIN_SCRIPT = fileURLToPath(new URL('../src/providers/shipped/echo-login.ts', import.meta.url));
 /** A shell with the user's profile can take a few seconds to draw its first prompt. */
@@ -99,6 +101,43 @@ describe('terminals', () => {
           if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
         }
       }
+      await harness.core.terminals.close(id);
+      if (chosen === undefined) delete process.env['BOITE_TERMINAL_SHELL'];
+      else process.env['BOITE_TERMINAL_SHELL'] = chosen;
+    }
+  }, 15_000);
+
+  test.skipIf(process.platform !== 'linux')('a login named bare behind a launcher runs the copy in a Node manager with that Node', async () => {
+    const id = 'login:own-node';
+    const home = join(harness.dataDir, 'node-home');
+    const result = join(harness.dataDir, 'node.owner');
+    const put = (path: string, text: string): void => {
+      mkdirSync(join(path, '..'), { recursive: true });
+      writeFileSync(path, text, { mode: 0o755 });
+    };
+    const fnm = join(home, '.local/share/fnm/node-versions/v24.1.0/installation/bin');
+    put(join(fnm, 'node'), `#!/bin/sh\nprintf fnm > ${commandLine('posix', [result])}\n`);
+    put(join(fnm, 'agent-login'), '#!/bin/sh\nexec node\n');
+    const system = join(home, 'usr/bin');
+    put(join(system, 'node'), `#!/bin/sh\nprintf system > ${commandLine('posix', [result])}\n`);
+    // A launcher first on PATH that runs the next `agent-login`, as the BoiteOS one does.
+    const launchers = join(home, 'launchers');
+    put(join(launchers, 'agent-login'), `#!/bin/sh\nPATH=\${PATH#${launchers}:}\nexec agent-login "$@"\n`);
+    const chosen = process.env['BOITE_TERMINAL_SHELL'];
+    process.env['BOITE_TERMINAL_SHELL'] = '/bin/sh';
+    const PATH = process.env['PATH'];
+    // fnm's version is on PATH after the system one, as a shell that ran `fnm use` left it.
+    process.env['PATH'] = `${launchers}:${system}:/usr/bin:/bin:${fnm}`;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      harness.core.terminals.open(id, { cwd: harness.dataDir, env: { ...process.env, HOME: home }, cols: 80, rows: 24, type: ['agent-login'] });
+      await waitFor(() => existsSync(result), 5000);
+      expect(readFileSync(result, 'utf8')).toBe('fnm');
+    } finally {
+      stop();
+      process.env['PATH'] = PATH;
+      forgetWhich();
       await harness.core.terminals.close(id);
       if (chosen === undefined) delete process.env['BOITE_TERMINAL_SHELL'];
       else process.env['BOITE_TERMINAL_SHELL'] = chosen;

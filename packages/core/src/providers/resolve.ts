@@ -133,7 +133,9 @@ function missingBoiteOsAgent(executable: string): boolean {
 function startsWithShebang(path: string): boolean {
   let fd: number | null = null;
   try {
-    fd = openSync(path, 'r');
+    // A regular file only, opened without blocking: a named pipe or a device on PATH must not hang the core.
+    if (!statSync(path).isFile()) return false;
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
     const head = Buffer.alloc(2);
     return readSync(fd, head, 0, 2, 0) === 2 && head.toString('latin1') === '#!';
   } catch {

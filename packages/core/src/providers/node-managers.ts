@@ -249,7 +249,8 @@ function mise({ home, env }: NodeManagerHome): Manager {
   const data = absolute(env, 'MISE_DATA_DIR') ?? join(absolute(env, 'XDG_DATA_HOME') ?? join(home, '.local', 'share'), 'mise');
   const config = absolute(env, 'MISE_CONFIG_DIR') ?? join(absolute(env, 'XDG_CONFIG_HOME') ?? join(home, '.config'), 'mise');
   // `MISE_GLOBAL_CONFIG_FILE` replaces the global `config.toml`; `conf.d` and project files are not read.
-  let wanted = miseNode(readText(absolute(env, 'MISE_GLOBAL_CONFIG_FILE') ?? join(config, 'config.toml')) ?? '');
+  // `MISE_NODE_VERSION` overrides every config, as mise reads it.
+  let wanted = (env['MISE_NODE_VERSION']?.trim() || null) ?? miseNode(readText(absolute(env, 'MISE_GLOBAL_CONFIG_FILE') ?? join(config, 'config.toml')) ?? '');
   wanted ??= toolVersion(readText(join(home, '.tool-versions')), ['node', 'nodejs']);
   const found: Place[] = [];
   const bin = wanted === null ? null : binOf(installFor(join(data, 'installs', 'node'), wanted));
@@ -312,8 +313,8 @@ export function nodeManagerDirs(at: NodeManagerHome): string[] {
 }
 
 /** The inherited PATH with the places of every manager it does not name appended, and those places. */
-function compose(PATH: string, at: NodeManagerHome): { path: string; places: Place[] } {
-  const entries = PATH.split(delimiter).filter((entry) => entry.length > 0);
+function compose(PATH: string | undefined, at: NodeManagerHome): { path: string | undefined; places: Place[] } {
+  const entries = (PATH ?? '').split(delimiter).filter((entry) => entry.length > 0);
   const places: Place[] = [];
   // Appended to the PATH as written: an empty entry is the current directory on POSIX, and stays where it was.
   for (const manager of managers(at)) {
@@ -321,12 +322,14 @@ function compose(PATH: string, at: NodeManagerHome): { path: string; places: Pla
     for (const place of manager.places) if (!entries.includes(place.dir) && !places.some((kept) => kept.dir === place.dir)) places.push(place);
   }
   const added = places.map((place) => place.dir).join(delimiter);
-  return { path: added.length === 0 ? PATH : PATH.length === 0 ? added : `${PATH}${delimiter}${added}`, places };
+  // An absent PATH stays absent when nothing is added; an empty one is kept as the empty entry it is.
+  const path = added.length === 0 ? PATH : PATH === undefined ? added : `${PATH}${delimiter}${added}`;
+  return { path, places };
 }
 
 /** The inherited `PATH` with the directories of every manager it does not name appended, its own order untouched. */
 export function pathWithNodeManagers(PATH: string, at: NodeManagerHome): string {
-  return compose(PATH, at).path;
+  return compose(PATH, at).path ?? PATH;
 }
 
 /** The manager whose folders hold `path` in this home (`nvm`, `fnm`, `Volta`, `mise`, `asdf`), or null. */
@@ -344,7 +347,7 @@ function currentHome(): NodeManagerHome {
 }
 
 /** What `useNodeManagers` was given, so a provider reload can read the managers again, and the places it added. */
-let applied: { env: Record<string, string | undefined>; inherited: string; home: string; os: NodeManagerHome['os']; places: Place[]; roots: string[]; managers: Manager[] } | null = null;
+let applied: { env: Record<string, string | undefined>; inherited: string | undefined; home: string; os: NodeManagerHome['os']; places: Place[]; roots: string[]; managers: Manager[] } | null = null;
 
 /**
  * Adds the managers' directories to `env.PATH`, once at core startup. A later
@@ -353,7 +356,7 @@ let applied: { env: Record<string, string | undefined>; inherited: string; home:
  */
 export function useNodeManagers(env: Record<string, string | undefined> = process.env, home: string = homedir(), platform: NodeJS.Platform = process.platform): () => void {
   if (platform === 'win32' || !existsSync(home)) return () => {};
-  const inherited = env['PATH'] ?? '';
+  const inherited = env['PATH'];
   const mine = { env, inherited, home, os: platform === 'darwin' ? 'macos' as const : 'linux' as const, places: [], roots: [], managers: [] };
   applied = mine;
   refreshNodeManagers();
@@ -361,7 +364,8 @@ export function useNodeManagers(env: Record<string, string | undefined> = proces
   return () => {
     if (applied !== mine) return;
     applied = null;
-    env['PATH'] = inherited;
+    if (inherited === undefined) delete env['PATH'];
+    else env['PATH'] = inherited;
   };
 }
 
@@ -374,7 +378,8 @@ export function refreshNodeManagers(): void {
   applied.places = composed.places;
   applied.managers = managers(at);
   applied.roots = applied.managers.flatMap((manager) => manager.roots.map(realpathOr));
-  env['PATH'] = composed.path;
+  if (composed.path === undefined) delete env['PATH'];
+  else env['PATH'] = composed.path;
 }
 
 /**
@@ -416,8 +421,8 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
     ?? null;
   if (first === null) return null;
   // Added in front, never moved: a launcher (the BoiteOS one) runs the first copy after its own folder, which must stay there.
-  // The rest is kept as written, an empty entry (the current directory on POSIX) included.
-  return PATH === undefined || PATH.length === 0 ? first : `${first}${delimiter}${PATH}`;
+  // The rest is kept as written, an empty entry (the current directory on POSIX, all of an empty PATH) included.
+  return PATH === undefined ? first : `${first}${delimiter}${PATH}`;
 }
 
 /** True once `useNodeManagers` applied to this core (Linux and macOS servers). */
