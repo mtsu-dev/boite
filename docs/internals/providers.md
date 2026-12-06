@@ -844,7 +844,7 @@ one: its directories are not appended again, only the other managers'.
 | nvm | the first of `$NVM_DIR`, `$XDG_CONFIG_HOME/nvm`, `~/.nvm` | `alias/default`, followed through alias files (`lts/*`, `lts/iron`); a partial version or `node` picks the newest matching `versions/node/v*` |
 | fnm | `$FNM_DIR`, else the first of `$XDG_DATA_HOME/fnm` (`~/.local/share/fnm`), `~/.fnm`, `~/Library/Application Support/fnm` on macOS, as fnm picks it | the install the `aliases/default` link points at, inside that folder |
 | Volta | `$VOLTA_HOME`, `~/.volta` | its `bin` shims |
-| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | each version, in order, of `$MISE_NODE_VERSION`, else of `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml` (`[tools.node]` too; an entry whose `os`, a name or a list of `linux`, `unix` or `linux/x64`, leaves this system out skipped), else of `~/.tool-versions`, matched in `installs/node`; then `shims` |
+| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | each version, in order, of `$MISE_NODE_VERSION`, else of `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml` (`[tools.node]` too; `prefix:20` the newest 20; a version only mise resolves, such as `lts`, leaves the versions after it to the shims; an entry whose `os`, a name or a list of `linux`, `unix` or `linux/x64`, leaves this system out skipped), else of `~/.tool-versions`, matched in `installs/node`; then `shims` |
 | asdf | `$ASDF_DATA_DIR`, `~/.asdf` | the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` (`$ASDF_TOOL_VERSIONS_FILENAME`, `$ASDF_DEFAULT_TOOL_VERSIONS_FILENAME`) names in `installs/nodejs`, each version of that line in order as its shims try them, then its `shims` |
 
 Alias and config files are read only when they are small regular files; an
@@ -891,7 +891,10 @@ puts the previous PATH back with the previous list.
 An npm update writes into the prefix of the copy that runs, with the `npm` and
 `node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)).
 An update that waited on a turn does not run when a reload meanwhile made
-another copy the one that runs: it fails asking to check again. Windows
+another copy the one that runs, or left none: it fails asking to check again.
+A reload during npm that moves the agent to another copy fails the same way:
+the release is neither put back nor skipped, since what answers is not what
+npm installed. Windows
 is left alone: nvm-windows, Volta and the installers put their directory on
 the system PATH a desktop launch inherits.
 

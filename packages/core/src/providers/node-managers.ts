@@ -327,8 +327,13 @@ function mise({ home, env, os }: NodeManagerHome): Manager {
   // Known: each version names an install, is numeric and matches none (not installed), or is `system`.
   let known = wanted.length > 0;
   for (const version of wanted) {
-    const bin = binOf(installFor(join(data, 'installs', 'node'), version));
-    if (bin === null && !/^\d/.test(version) && version !== 'system') known = false;
+    // `prefix:20` is the newest install whose version starts with 20.
+    const bin = binOf(installFor(join(data, 'installs', 'node'), version.startsWith('prefix:') ? version.slice('prefix:'.length) : version));
+    // A version only mise resolves (`lts`, `ref:`): its shims answer for it, ahead of the versions after it.
+    if (bin === null && !/^\d/.test(version) && version !== 'system') {
+      known = false;
+      break;
+    }
     if (bin !== null && !found.some((place) => place.dir === bin)) found.push(installPlace(bin));
   }
   // A mise shim links to mise itself: a name no other tool's install holds (`npm:` and `aqua:` backends) is Node's.

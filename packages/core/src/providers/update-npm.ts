@@ -109,6 +109,8 @@ export interface PutBack {
   settled: () => Promise<void>;
   /** The agent's profile, resolved again after the install to find the program it now runs. */
   profile: OsProfile;
+  /** True when something other than the install changed where the agent resolves (a reload), so what answers says nothing of it. */
+  moved?: () => boolean;
 }
 
 /** Reads of the version after an install before the release counts as broken: the first start of a fresh program can be slow. */
@@ -151,6 +153,8 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   };
   const reason = await fails();
   if (reason === null) return said;
+  // Another copy answers because a reload moved the agent, not because the release broke it: nothing to put back or skip.
+  if (io.moved?.() === true) throw new Error(`\`${npm.label}\` installed into ${npm.install.prefix}, but ${name} now runs from another copy: check again`);
   const broken = `\`${npm.label}\` left ${name} unable to start (${reason})`;
   let skipped = `Boite skips ${npm.version} until a newer release`;
   try {

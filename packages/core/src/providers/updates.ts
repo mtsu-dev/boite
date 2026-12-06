@@ -568,8 +568,14 @@ export class HarnessUpdates {
     try {
       // What was asked for may have moved while the update waited (a reload followed a Node manager's new default):
       // installing into the old place would leave the copy that runs untouched and read as broken.
-      const now = this.#targetOf(id);
-      if (now !== null && (now.route !== target.route || now.program !== target.program)) {
+      // A program that names a major waits for its version read before it resolves.
+      let now = this.#targetOf(id);
+      if (now === null) {
+        await this.#core.providers.settle(this.versionTimeoutMs);
+        now = this.#targetOf(id);
+      }
+      if (now === null) throw new Error(`${target.descriptor.name} is no longer found where the update was asked for (${target.program}): check again`);
+      if (now.route !== target.route || now.program !== target.program) {
         throw new Error(`${target.descriptor.name} now runs from ${now.program}, not the ${target.program} the update was asked for: check again`);
       }
       const pkg = target.route === 'self' ? prefixPackageOf(target.program) : null;
@@ -627,10 +633,13 @@ export class HarnessUpdates {
   /** npm's install, the release that ran before put back when the new one no longer starts ({@link installKeepingStart}). */
   async #runNpm(target: Target, before: Entry, npm: NpmUpdate): Promise<string> {
     const id = target.descriptor.id;
+    // A reload during npm (a Node manager's new default) changes PATH: the copy that answers after it is no longer the one installed.
+    const PATH = process.env['PATH'];
     const install = (via: NpmUpdate): Promise<string> => runNpmUpdate(via, () => this.#run(target, via.args, this.updateTimeoutMs, via), () => this.#core.procs.waitForExit(updateThreadId(id), undefined, { native: true, stops: true }));
     return installKeepingStart(npm, before.current, target.descriptor.name, {
       starts: () => this.#current(target),
       profile: target.profile,
+      moved: () => process.env['PATH'] !== PATH,
       install,
       broken: () => this.#skipBroken(id, npm.version),
       settled: () => this.#settleUndone(id),

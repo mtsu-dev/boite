@@ -824,15 +824,15 @@ describe('harness updates', () => {
     await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
   }, 30000);
 
-  test('an update that waited on a turn does not run when the agent now runs from another copy', async () => {
-    const saved = process.env['PATH'];
-    let first: ReturnType<typeof npmLayout> | null = null;
-    let second: ReturnType<typeof npmLayout> | null = null;
+  /** Asks an update while a turn holds the agent, then moves PATH as a reload would: the update must not run. */
+  async function movedWhileWaiting(after: (first: string, second: string, saved: string) => string, said: string): Promise<void> {
+    const saved = process.env['PATH'] ?? '';
+    let first = '', second = '';
     try {
       const { client, state } = await start('command', 'update-gated', undefined, (dataDir) => {
-        first = npmLayout(dataDir);
-        second = npmLayout(join(dataDir, 'other'));
-        process.env['PATH'] = [dirname(first.link), saved].join(delimiter);
+        first = dirname(npmLayout(dataDir).link);
+        second = dirname(npmLayout(join(dataDir, 'other')).link);
+        process.env['PATH'] = [first, saved].join(delimiter);
         return { kind: 'path', value: 'fake-agent' };
       });
       await client.call('providers.updates', { refresh: true });
@@ -843,17 +843,66 @@ describe('harness updates', () => {
       await client.call('turns.start', { threadId: thread.id, prompt: '[tool:1500]done' });
       await running;
       expect((await client.call('providers.update', { providerId: 'update-fake' })).waitingFor).toBe(1);
-      // Meanwhile a reload made another install the one that runs, as a Node manager's new default does.
-      process.env['PATH'] = [dirname(second!.link), dirname(first!.link), saved].join(delimiter);
+      process.env['PATH'] = after(first, second, saved);
       forgetWhich();
       const failed = only(await client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 20000));
-      expect(failed.message).toContain('the update was asked for: check again');
+      expect(failed.message).toContain(said);
       expect(existsSync(`${state}.running`)).toBe(false);
       expect(readFileSync(state, 'utf8')).toBe('1.0.0');
     } finally {
       process.env['PATH'] = saved;
     }
+  }
+
+  test('an update that waited on a turn does not run when the agent now runs from another copy', async () => {
+    // A reload made another install the one that runs, as a Node manager's new default does.
+    await movedWhileWaiting((first, second, saved) => [second, first, saved].join(delimiter), 'the update was asked for: check again');
   }, 30000);
+
+  test('an update that waited on a turn does not run when the agent is no longer found', async () => {
+    // The new default Node holds no copy of the agent.
+    await movedWhileWaiting((_first, _second, saved) => saved, 'is no longer found where the update was asked for');
+  }, 30000);
+
+  test.skipIf(process.platform === 'win32')('a reload during npm that moves the agent to another copy neither puts back nor skips the release', async () => {
+    const saved = process.env['PATH'] ?? '';
+    let layout!: ReturnType<typeof npmLayout>;
+    let other = '';
+    try {
+      const { client, state } = await start('npm', 'update', undefined, (dataDir) => {
+        layout = npmLayout(dataDir);
+        other = dirname(npmLayout(join(dataDir, 'other')).link);
+        process.env['PATH'] = [dirname(layout.link), saved].join(delimiter);
+        return { kind: 'path', value: 'fake-agent' };
+      });
+      const calls = join(harness!.dataDir, 'npm-calls.txt');
+      const gate = join(harness!.dataDir, 'npm-go');
+      const cli = join(harness!.dataDir, 'npm-cli.js');
+      // npm installs into the first prefix and holds until the test has reloaded.
+      writeFileSync(cli, [
+        "const { appendFileSync, existsSync, writeFileSync } = require('node:fs');",
+        `appendFileSync(${JSON.stringify(calls)}, process.argv.at(-1) + '\\n');`,
+        `while (!existsSync(${JSON.stringify(gate)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`,
+        `writeFileSync(${JSON.stringify(state)}, process.argv.at(-1).split('@').at(-1));`,
+      ].join('\n'));
+      harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
+      expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0', pending: true });
+      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 30000);
+      await client.call('providers.update', { providerId: 'update-fake' });
+      await waitFor(() => existsSync(calls));
+      // The reload: another prefix now answers for the agent.
+      process.env['PATH'] = [other, dirname(layout.link), saved].join(delimiter);
+      forgetWhich();
+      writeFileSync(gate, '');
+      const update = only(await failed);
+      expect(update.message).toContain('now runs from another copy: check again');
+      expect(update.skipped ?? null).toBeNull();
+      expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual(['@boite-test/fake-agent@1.1.0']);
+      await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
+    } finally {
+      process.env['PATH'] = saved;
+    }
+  }, 60000);
 
   test('turns that cannot pause in time let the paused ones go on, and the update waits for them to end', async () => {
     const { client } = await start('command');

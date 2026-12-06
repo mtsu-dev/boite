@@ -196,6 +196,11 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
     file(join(home, '.config/mise/config.toml'), '[tools.node]\nversion = "22"\nos = ["linux"]\n');
     expect(dirs()).toEqual([bin]);
+    // `prefix:20` is the newest 20; a version only mise resolves leaves the ones after it to its shims.
+    file(join(home, '.config/mise/config.toml'), '[tools]\nnode = ["prefix:20", "22.11.0"]\n');
+    expect(dirs()).toEqual([join(installs, '20.1.0', 'bin'), bin]);
+    file(join(home, '.config/mise/config.toml'), '[tools]\nnode = ["prefix:19", "22.11.0"]\n');
+    expect(dirs()).toEqual([]);
     // A file mise could not read either gives nothing.
     file(join(home, '.config/mise/config.toml'), '[tools]\nnode = [\n');
     expect(dirs()).toEqual([]);
