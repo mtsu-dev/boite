@@ -412,15 +412,17 @@ export class AccountStore {
     // stored before the failure would stay without one. Each account and its first status go in one transaction,
     // and nobody hears of one before all are committed.
     const stored: { account: Account; next: Account }[] = [];
+    // Buffered stream text goes first, on its own: written inside the transaction below, a rollback would drop it.
+    this.#core.journal.flushDeltas();
     try {
-      this.#core.journal.atomically(() => {
+      this.#core.journal.db.transaction(() => {
         for (const providerId of missing) {
           const { account, provider } = this.#store({ providerId, label: 'Default', useDefaultLocation: true });
           stored.push({ account, next: account });
           this.prepare(account, provider);
           stored[stored.length - 1]!.next = this.#storeStatus(account, this.#statusOf(account));
         }
-      });
+      })();
     } catch (error) {
       for (const { account } of stored) if (account.isolationDir !== null) rmSync(account.isolationDir, { recursive: true, force: true });
       throw error;

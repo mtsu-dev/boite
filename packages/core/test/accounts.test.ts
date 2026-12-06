@@ -248,7 +248,7 @@ describe('accounts', () => {
     const accounts = join(harness.dataDir, 'accounts');
     const before = existsSync(accounts) ? readdirSync(accounts).sort() : [];
     const refuse = spyOn(harness.core.journal, 'putAccount').mockImplementation(() => { throw new Error('the journal refused the write'); });
-    await expect(client.call('accounts.add', { providerId: 'echo', label: 'Refused' })).rejects.toBeDefined();
+    expect(await thrown(client.call('accounts.add', { providerId: 'echo', label: 'Refused' }))).toThrow('Something went wrong');
     refuse.mockRestore();
     expect(existsSync(accounts) ? readdirSync(accounts).sort() : []).toEqual(before);
   });
