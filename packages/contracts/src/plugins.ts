@@ -160,6 +160,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
  */
 export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'agents.trigger.', reason: 'only the owner configures a mochi\'s triggers and receives webhook credentials' },
+  { name: 'agents.mail.', reason: 'a mochi\'s mailboxes connect only on the owner\'s card, and their OAuth clients and tokens stay in the core' },
   { name: 'agents.checkpoints', reason: 'a mochi\'s checkpoints are for the owner and their paired devices; no plugin permission opens them yet' },
   { name: 'agents.notebooks.list', reason: 'a mochi\'s notebooks, the detail of its memory, are for the owner and their paired devices; no plugin permission opens them for now' },
   { name: 'agents.notebook.get', reason: 'a mochi\'s notebooks, the detail of its memory, are for the owner and their paired devices; no plugin permission opens them for now' },

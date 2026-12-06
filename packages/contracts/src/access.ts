@@ -376,6 +376,15 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agents.session.new', 'a fresh provider session for its own thread, applied when its turn ends; memory, routines, desk and history stay, a mochi at most once in 30 minutes'],
   ['agents.routine.save', 'its own routines, the clock its wakes run on; the owner pauses it or caps its daily spend'],
   ['agents.routine.remove', 'removing one of its own routines'],
+  // Its own triggers (agents/triggers.ts refuses another mochi's, a subagent's and a plain thread's).
+  ['agents.trigger.save', 'its own triggers; never one that hands it a webhook secret, and a Mail trigger only as the Go on its plan card names it'],
+  ['agents.trigger.remove', 'removing one of its own triggers'],
+  ['agents.trigger.test', 'a sample event to one of its own triggers; reads no mailbox, folder or webhook'],
+  // A Mail trigger it sets up itself (agents/mail/): every step that connects anything waits for the owner's card.
+  ['agents.mail.plan', 'a card proposing the Google client, the mailbox and the Mail trigger it would set up; nothing is created or connected until the owner answers Go'],
+  ['agents.mail.client', 'the OAuth client file its own browser downloaded, after a Go on its plan, handed to the core, which keeps it and answers no value of it'],
+  ['agents.mail.access', 'a card whose button lets the owner sign in on the provider\'s page in the user\'s browser; the mochi sees neither the page nor a token'],
+  ['agents.mail.disconnect', 'revoking the access of one of its own mailboxes'],
   ['agents.watch', 'putting a thread of its projects on its own desk, or taking one off; it reads nothing it could not already read through resident.thread'],
   ['delegation.result', 'bounded assistant-text pages from an exact terminal turn of its direct delegated child'],
   ['delegation.wait', 'event-driven completion of its direct children; timeout/disconnect never stops their work'],

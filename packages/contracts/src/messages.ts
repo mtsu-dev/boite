@@ -1,4 +1,5 @@
 import type { ThreadLink } from './agent-door';
+import type { AgentMailAccessAsk } from './agent-mail';
 import type { AgentSettingAsk } from './agent-setting-requests.ts';
 import type { CoreInfo } from './core';
 import type { DecisionAsk } from './decisions.ts';
@@ -250,6 +251,8 @@ export type MessagePart =
       open?: { url: string };
       /** A mochi's decision card: see `QuestionRequest.decision`. */
       decision?: DecisionAsk;
+      /** A mochi's mailbox access card: see `QuestionRequest.mailAccess`. */
+      mailAccess?: AgentMailAccessAsk;
     }
   /**
    * A secret card (`boite secret ask`): the name, the reason and how it ended,

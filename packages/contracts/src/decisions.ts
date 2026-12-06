@@ -1,3 +1,4 @@
+import type { AgentMailPlan } from './agent-mail';
 import type { QuestionAnswer, QuestionOption } from './questions';
 
 /*
@@ -23,6 +24,12 @@ export interface DecisionAsk {
   notDone: string;
   /** What Review opens: a file at a line, the changes, or a page. */
   review?: DecisionReview;
+  /**
+   * A Mail trigger's plan card (`agents.mail.plan`): the core composed the
+   * lines from it, and the app draws it in the user's language. Never taken
+   * from `boite ask --decide`.
+   */
+  mail?: AgentMailPlan;
 }
 
 export const DECISION_LINES_MAX = 6;
