@@ -737,10 +737,12 @@ function stubSocket(backend: FakeClient, held: (method: string, params: Record<s
     onmessage: ((event: { data: string }) => void) | null = null;
     onclose: ((event: { code: number }) => void) | null = null;
     onerror: (() => void) | null = null;
+    /** A closed or dropped socket stops retrying the frames it held, as a real one stops answering. */
+    #closed = false;
     constructor() {
       queueMicrotask(() => this.onopen?.());
       pushed.event = (method, params) => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method, params }) });
-      pushed.drop = () => this.onclose?.({ code: 1006 });
+      pushed.drop = () => { this.#closed = true; this.onclose?.({ code: 1006 }); };
     }
     send(raw: string) {
       const frame = JSON.parse(raw) as { id: number; method: string; params: Record<string, unknown> };
@@ -752,10 +754,10 @@ function stubSocket(backend: FakeClient, held: (method: string, params: Record<s
       }, (error: { code?: number; message?: string }) => {
         this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: error.code ?? RpcErrorCode.Internal, message: String(error.message) } }) });
       });
-      const go = () => held(frame.method, frame.params ?? {}) ? setTimeout(go, 5) : reply();
+      const go = () => this.#closed ? undefined : held(frame.method, frame.params ?? {}) ? setTimeout(go, 5) : reply();
       go();
     }
-    close() { this.onclose?.({ code: 1000 }); }
+    close() { this.#closed = true; this.onclose?.({ code: 1000 }); }
   }
   vi.stubGlobal('WebSocket', BootSocket);
   return answered;
@@ -1333,8 +1335,9 @@ test('a launch from the copy draws the open conversation\'s chips before the mac
 
 test('the copy\'s agents go with the rest of it when the machine answers as someone else', async () => {
   const { store, backend, row } = await keptAgents();
-  let hello = false;
-  stubSocket(backend, method => (method === 'hello' && !hello) || (hello && method !== 'hello'), [], {}, 'session');
+  let hello = false, held = true;
+  onTestFinished(() => { held = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || (held && hello && method !== 'hello'), [], {}, 'session');
   const boot = store.boot();
   await vi.waitFor(() => expect(store.providerOf(row.providerId)?.name).toBe('Kept agent'));
   hello = true;
@@ -1342,7 +1345,8 @@ test('the copy\'s agents go with the rest of it when the machine answers as some
   expect(store.providers).toEqual([]);
   expect(store.accounts).toEqual([]);
   expect(store.modelsOf(row.providerId, row.accountId)).toEqual([]);
-  void boot.catch(() => undefined);
+  held = false;
+  await boot.catch(() => undefined);
 });
 
 test('the copy\'s models leave with a purge that comes after the machine listed its agents but not that account\'s models', async () => {
@@ -1980,10 +1984,11 @@ test('a core that sent one list and a catalog, then the client reaches another c
 
 test('a core that replaced the copy\'s providers but not its accounts leaves no provider behind on the next core', async () => {
   const { store, backend } = await keptAgents();
-  let hello = false, holdProviders = false;
+  let hello = false, holdAccounts = true, holdProviders = false;
+  onTestFinished(() => { holdAccounts = holdProviders = false; });
   const pushed: Parameters<typeof stubSocket>[3] = {};
-  stubSocket(backend, method => method === 'hello' ? !hello : method === 'accounts.list' || (holdProviders && method === 'providers.list'), [], pushed);
-  void store.boot().catch(() => undefined);
+  stubSocket(backend, method => method === 'hello' ? !hello : (holdAccounts && method === 'accounts.list') || (holdProviders && method === 'providers.list'), [], pushed);
+  const boot = store.boot().catch(() => undefined);
   await vi.waitFor(() => expect(store.providers.some(provider => provider.name === 'Kept agent')).toBe(true));
   hello = true;
   // The first core listed its providers; the accounts on screen are still the copy's.
@@ -1998,6 +2003,8 @@ test('a core that replaced the copy\'s providers but not its accounts leaves no 
   await vi.waitFor(() => expect(store.core?.coreId).toBe('core-other'), { timeout: 5000 });
   expect(store.providers).toEqual([]);
   expect(store.installStates).toEqual({});
+  holdAccounts = holdProviders = false;
+  await boot;
 });
 
 test('an account renamed while the link was down loses its model list, on screen and in the cache the next launch reads', async () => {
