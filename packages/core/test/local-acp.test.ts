@@ -8,6 +8,7 @@ import type { CoreClient } from '../src/client.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { countProcesses, readScriptedLog } from './scripted-provider.ts';
 import { InstallManager, type InstallSink } from '../src/providers/install.ts';
+import { settleRemovals } from '../src/providers/removals.ts';
 
 /** The fake ACP agent, started the way an owner would type it: `bun <fixture>`. */
 const FAKE_AGENT = fileURLToPath(new URL('./fixtures/acp-agent.ts', import.meta.url));
@@ -645,7 +646,8 @@ test('an account checked while a removal of its provider waits on its reload kee
   expect(harness.core.accounts.list().find((entry) => entry.id === account.id)?.status).toBe(account.status);
 });
 
-test('a folder of descriptors the core cannot read leaves a provider it already loaded to be turned off', async () => {
+// Windows keeps no POSIX folder modes: a mode there neither hides a folder's names nor bars crossing it.
+test.skipIf(process.platform === 'win32')('a folder of descriptors the core cannot read leaves a provider it already loaded to be turned off', async () => {
   await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
   const dir = join(harness.dataDir, 'providers');
   // A removal that passed and whose file the disk kept: its record must outlive a sweep that cannot see the file.
@@ -666,6 +668,26 @@ test('a folder of descriptors the core cannot read leaves a provider it already 
   await client.call('providers.reload', {});
   expect(existsSync(join(dir, 'gone.json'))).toBe(false);
   expect(existsSync(join(dir, 'gone.json.removing'))).toBe(false);
+});
+
+test.skipIf(process.platform === 'win32')('a sweep whose folder sits in one it cannot cross keeps the removal records, as for a folder it cannot read', () => {
+  const outer = mkdtempSync(join(harness.dataDir, 'outer-'));
+  const dir = join(outer, 'providers');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'gone.json.removing'), '{}');
+  harness.core.journal.setSetting('provider-removed:gone.json', true);
+  const logged: string[] = [];
+  chmodSync(outer, 0o000);
+  try {
+    settleRemovals(dir, harness.core.journal, (_level, message) => logged.push(message));
+  } finally {
+    chmodSync(outer, 0o755);
+  }
+  expect(harness.core.journal.getSetting('provider-removed:gone.json')).toBe(true);
+  expect(logged.some((message) => message.includes('could not be read'))).toBe(true);
+  // A folder that is not there holds no file: its records go.
+  settleRemovals(join(outer, 'missing'), harness.core.journal, () => {});
+  expect(harness.core.journal.getSetting('provider-removed:gone.json')).toBeUndefined();
 });
 
 test('a provider whose file a failed removal could not put back stays listed through the next reload', async () => {

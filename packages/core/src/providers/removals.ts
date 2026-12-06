@@ -54,12 +54,16 @@ export function finishRemoval(journal: Journal, moved: string, log: Log): void {
 export function settleRemovals(dir: string, journal: Journal, log: Log): void {
   let names: string[];
   try {
-    names = existsSync(dir) ? readdirSync(dir) : [];
+    names = readdirSync(dir);
     warned.delete(dir);
   } catch (error) {
-    // Unseen files are not judged: a record whose file only cannot be seen must stay, or that file comes back later.
-    warnOnce(log, dir, `${dir} could not be read for removals left behind: ${messageOf(error)}`);
-    return;
+    // Only a folder that is not there is empty. Unseen files are not judged: a record whose file only cannot be seen
+    // (a folder, or one above it, that cannot be read or crossed) must stay, or that file comes back later.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') names = [];
+    else {
+      warnOnce(log, dir, `${dir} could not be read for removals left behind: ${messageOf(error)}`);
+      return;
+    }
   }
   for (const name of names) {
     if (!name.endsWith(`.json${REMOVING}`)) continue;

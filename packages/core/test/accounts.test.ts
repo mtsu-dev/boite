@@ -447,9 +447,8 @@ describe('accounts', () => {
     const answered = join(harness.dataDir, 'codex-answered');
     const gate = join(harness.dataDir, 'codex-may-close');
     const server = join(harness.dataDir, 'slow-close-codex.ts');
-    // Answers `account/read`, then takes its time to close: it notes the stop it was asked for and waits on a gate.
-    writeFileSync(server, `import { existsSync, writeFileSync } from 'node:fs';
-process.on('SIGTERM', () => writeFileSync(${JSON.stringify(answered)}, ''));
+    // Answers `account/read`; once its input closes it still waits on a gate before it exits.
+    writeFileSync(server, `import { existsSync } from 'node:fs';
 const out = (payload: unknown) => process.stdout.write(JSON.stringify(payload) + '\\n');
 const decoder = new TextDecoder();
 let buffer = '';
@@ -466,6 +465,13 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
 `);
     for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [server] }; }
     const account = await client.call('accounts.add', { providerId, label: 'Codex check' });
+    // The stop the reader asks once it has its answer is noted, not sent: no signal reaches a child alike on every system.
+    const spawnChild = harness.core.procs.spawnChild.bind(harness.core.procs);
+    spyOn(harness.core.procs, 'spawnChild').mockImplementation((owner, command, args, options) => {
+      const child = spawnChild(owner, command, args, options);
+      if (owner === `check:${account.id}`) child.kill = (() => { writeFileSync(answered, ''); return true; }) as typeof child.kill;
+      return child;
+    });
     const signedIn = harness.core.accounts.verify(account.id, true);
     // Codex answered and was told to stop; it has not closed yet.
     await waitFor(() => existsSync(answered));

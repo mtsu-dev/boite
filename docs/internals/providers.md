@@ -648,8 +648,9 @@ reads no commands from Muse's session protocol.
   over it. The end of a sign-in looks its provider up, and chooses that check,
   once no reload runs or waits: a removal waiting on a reload that fails does
   not fail the sign-in. A start or a queue turn judges removal records only
-  on the names it read: a folder it cannot read, or a file it cannot reach,
-  keeps its record.
+  on the names it read: a folder it cannot read or reach (a folder above it
+  that cannot be crossed included), or a file it cannot reach, keeps its
+  record; only a folder that is not there counts as empty.
   Adding
   an account waits until no reload runs or waits, so a provider a failing
   reload takes back does not keep an account added meanwhile. Default accounts made outside a reload (a
