@@ -1,4 +1,5 @@
 import { TRACE_LIMIT, lastAgentText, requestExcerpt, requestKind, type ProviderInstallState, type RpcEventName, type ThreadId, type TurnId } from '@boite/contracts';
+import { proxyRevision } from './proxy-revision';
 import type { Client, EventHandler } from '../client';
 import { noteThisComputer } from '../device';
 import { noteQuestionAsked } from '../question-reply.svelte';
@@ -386,11 +387,15 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('subscriptionProxy.quotasUpdated', quotas => accounts.acceptProxyQuotas(quotas));
   on('settings.updated', (settings) => {
     ctx.metadataRevision.settings++;
-    if (JSON.stringify(s.settings?.subscriptionProxy) !== JSON.stringify(settings.subscriptionProxy)) {
-      accounts.proxyQuotas = null;
-      for (const account of s.accounts) models.dropProbes(account.id);
-    }
+    const proxyChanged = proxyRevision(s.settings) !== proxyRevision(settings);
+    // A write held under the old proxy goes first; the next is held under the new one.
+    if (proxyChanged) models.flushModels();
     s.settings = settings;
+    if (proxyChanged) {
+      accounts.proxyQuotas = null;
+      // Every list goes, an account's this load has not listed too.
+      models.dropProviderProbes([...new Set(Object.keys(models.probedModels).map(key => key.split('::')[0]!))]);
+    }
     ctx.connection.agents.settingsIn();
     void accounts.readProxyQuotas(client);
     void s.refreshMemory();

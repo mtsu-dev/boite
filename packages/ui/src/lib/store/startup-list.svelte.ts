@@ -10,6 +10,7 @@ import { summaryOf } from '../thread-rows';
 import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
 import { probeKey } from './models.svelte';
+import { proxyRevision } from './proxy-revision';
 
 /**
  * The copy's agents as the Store holds them: a list the machine replaced is no longer the same object. The providers and
@@ -21,7 +22,7 @@ import { probeKey } from './models.svelte';
  * machine's replaces; the accounts row by row, since the machine also sends one alone (`accounts.updated`) and the
  * others stay the copy's until its account list; the probe key of the models it kept.
  */
-interface ShownAgents { providers: unknown; accounts: Set<unknown> | null; models: string | null }
+interface ShownAgents { providers: unknown; accounts: Set<unknown> | null; models: string | null; proxy: string | null }
 
 const encoder = new TextEncoder();
 /** How long a copy shows with no hello before its notice says so: a machine that answers says hello well within it. */
@@ -466,7 +467,7 @@ export class StartupListState {
     const kept = agents.models && !store.probedModels[agents.models.key] ? agents.models : null;
     if (kept) this.ctx.models.showKept(kept.key, kept.list);
     // Read back through the Store: the rows as it holds them, which every partial update of the list keeps.
-    return { providers: store.providers, accounts: new Set(store.accounts), models: kept?.key ?? null };
+    return { providers: store.providers, accounts: new Set(store.accounts), models: kept?.key ?? null, proxy: agents.proxy ?? null };
   }
 
   /** What the copy showed of the agents and the machine did not replace goes with the rest of the copy. */
@@ -501,6 +502,16 @@ export class StartupListState {
     this.changed();
   }
 
+  /** The machine's settings name the subscription proxy it answers lists under: the copy's model list, answered under
+   * another (changed while the app was closed), goes with the scales it lent, as a changed agent's would. */
+  proxyIn(now: string | null): void {
+    const agents = this.#preview?.agents;
+    if (!agents || agents.models === null || agents.proxy === now) return;
+    this.ctx.models.dropKept(agents.models);
+    agents.models = null;
+    this.changed();
+  }
+
   /**
    * The agents a copy keeps: the composer of the conversation it opens on reads them before hello. A list still the
    * shown copy's is written back only into that copy's own scope.
@@ -519,10 +530,15 @@ export class StartupListState {
     // A scale the machine or the plain cache named and the last answer did not stays with the list (`Models.answeredOf`);
     // one the copy lent it (`Models.lends`) is written back only into the copy's own scope, so the next launch draws it
     // again even when the model's own read never answers.
-    const list = answered && preview?.scope === scope && preview.agents?.models === key ? models.modelsOf(open!.providerId, open!.accountId) : answered;
+    const copied = preview?.scope === scope && preview.agents?.models === key;
+    const list = answered && copied ? models.modelsOf(open!.providerId, open!.accountId) : answered;
+    // The proxy that list was answered under: the copy's own while it is still the copy's, else the machine's settings;
+    // before those come there is none to name, and the list waits for a write after them.
+    const proxy = key !== null && copied && models.keeps(key) ? preview!.agents!.proxy : store.settings ? proxyRevision(store.settings) : undefined;
     return {
       providers: $state.snapshot(store.providers), accounts: $state.snapshot(store.accounts),
-      models: key !== null && list ? { key, list: $state.snapshot(list) } : null
+      models: key !== null && list && proxy !== undefined ? { key, list: $state.snapshot(list) } : null,
+      ...(proxy ? { proxy } : {})
     };
   }
 

@@ -9,6 +9,7 @@ import type { Choice } from '../store.svelte';
 import type { StoreContext } from './context';
 import { SvelteMap } from 'svelte/reactivity';
 import { sameJson } from './same-json';
+import { proxyRevision } from './proxy-revision';
 
 /**
  * Every model a probe listed on any machine of this client, keyed by provider
@@ -374,9 +375,8 @@ export class Models {
   #flush = () => this.flushModels();
 
   #saveUnder(providers: unknown, accounts: unknown): void {
-    // The subscription proxy too: the core answers lists under it, and no provider or account row shows it.
-    const proxy = this.ctx.store.settings?.subscriptionProxy ?? null;
-    this.#saveLists = { providers, accounts, json: `"as":${JSON.stringify(this.#as())},"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)},"proxy":${JSON.stringify(proxy)}` };
+    // The subscription proxy's name too: the core answers lists under it, and no provider or account row shows it.
+    this.#saveLists = { providers, accounts, json: `"as":${JSON.stringify(this.#as())},"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)},"proxy":${JSON.stringify(proxyRevision(this.ctx.store.settings))}` };
   }
 
   /** The core and the principal the lists came from: another core behind the same address and data folder has its own. */
@@ -416,7 +416,7 @@ export class Models {
     catch { /* A malformed cache is read again from the agent. */ }
     const same = (field: 'as' | 'providers' | 'accounts' | 'proxy', now: unknown) => sameJson(now, cached?.[field] ?? null);
     if (cached && typeof cached === 'object' && same('as', this.#as()) && same('providers', s.providers) && same('accounts', s.accounts)
-      && same('proxy', s.settings?.subscriptionProxy ?? null)) {
+      && same('proxy', proxyRevision(s.settings))) {
       // A catalog the machine dropped on this connection stays out: the cache still holds the old one.
       const dropped = [...this.#droppedHere];
       const valid = Object.entries(cached.models ?? {}).filter((entry): entry is [string, ModelInfo[]] =>

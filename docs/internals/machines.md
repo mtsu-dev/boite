@@ -584,11 +584,16 @@ cache, read back against the lists themselves, keeps its own; one that came befo
 first: the core announces a changed setup before any `providers.list` answer
 shows it, even one that answers while a reload still waits on version reads.
 The subscription proxy, which no row shows, counts like a row: the core drops
-every list when it changes, so the cache keeps it beside the rows and is read
-back only under the same one, the read-back waits for the load's settings as
-well as its lists, and a load whose settings name another proxy than the one
-the lists in memory came under drops those lists, except the ones answered on
-that load. A live change of an
+every list when it changes, so the cache keeps an opaque name of it (a 64-bit
+digest of its settings, never the gateway's address) beside the rows and is
+read back only under the same one, the read-back waits for the load's settings
+as well as its lists and runs once per load, and a load whose settings name
+another proxy than the one the lists in memory came under drops those lists,
+except the ones answered on that load. A live `settings.updated` that changes
+the proxy sends the write held under the old one, then drops every list in
+memory, an account's the load has not listed yet included. The startup copy
+names the proxy its model list was answered under, and the first settings of a
+load that name another take that list off with the scales it lent. A live change of an
 agent or account first sends the write held under the old rows, so a list
 answered under the new ones never joins it. The first load
 compares against the startup copy's rows, so the copy's model list of an agent

@@ -1429,6 +1429,55 @@ test('an agent whose descriptor changed while the app was closed loses the copy\
   expect(store.probedModels[key]).toBeUndefined();
 });
 
+test('a subscription proxy changed while the app was closed takes the copy\'s model list off at the first load, its model read still pending', async () => {
+  const { store, backend, key, model } = await keptAgents();
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    const answer = await call(method as never, params);
+    // Every agent and account row stays as the copy holds it: the settings alone say the core now answers through a gateway.
+    return method === 'settings.get' ? { ...(answer as object), subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'http://127.0.0.1:9', dashboardUrl: 'http://127.0.0.1:9' } } : answer;
+  }) as never);
+  let hello = false, probes = true;
+  onTestFinished(() => { probes = false; });
+  stubSocket(backend, method => (method === 'hello' && !hello) || (method === 'providers.probe' && probes));
+  const boot = store.boot();
+  try {
+    await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.name).toBe(model.name));
+  } finally {
+    hello = true;
+    await boot;
+  }
+  expect(store.connection).toBe('ready');
+  await vi.waitFor(() => expect(store.settings?.subscriptionProxy).toBeTruthy());
+  expect(store.probedModels[key]).toBeUndefined();
+});
+
+test('a copy written under a subscription proxy names it by an opaque name beside the open conversation\'s model list', async () => {
+  const proxy = { enabled: true, kind: 'douane' as const, baseUrl: 'http://127.0.0.1:9', dashboardUrl: 'http://127.0.0.1:9' };
+  const { snapshots, store, scope, backend } = await returning();
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    const answer = await call(method as never, params);
+    return method === 'settings.get' ? { ...(answer as object), subscriptionProxy: proxy } : answer;
+  }) as never);
+  stubSocket(backend, () => false);
+  await store.boot();
+  await store.open('t-descriptors');
+  await vi.waitFor(() => expect(store.settings?.subscriptionProxy).toEqual(proxy));
+  const choice = chipChoice(store, store.openThread)!;
+  const key = `${choice.providerId}::${choice.accountId}`;
+  store.probedModels = { ...store.probedModels, [key]: [{ id: 'listed', name: 'Listed' }] };
+  store.rememberStartupList();
+  let written: { agents?: { proxy?: unknown; models?: unknown } } | undefined;
+  await vi.waitFor(async () => {
+    written = (await snapshots.readList(scope, backend.core!.coreId!))?.list as typeof written;
+    expect(written?.agents?.models).toEqual({ key, list: [{ id: 'listed', name: 'Listed' }] });
+  }, { timeout: 4000 });
+  // An opaque name: not the gateway's address.
+  expect(written!.agents!.proxy).toEqual(expect.any(String));
+  expect(JSON.stringify(written)).not.toContain('127.0.0.1:9');
+});
+
 test('the copy\'s models leave when the account list says the account is gone, even if the agents never list', async () => {
   const { store, backend, row, key, model } = await keptAgents();
   const call = backend.call.bind(backend);

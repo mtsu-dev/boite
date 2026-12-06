@@ -1,6 +1,7 @@
 import type { ModelInfo } from '@boite/contracts';
 import type { Client } from '../client';
 import type { StoreContext } from './context';
+import { proxyRevision } from './proxy-revision';
 
 /** Each row's JSON by id, frozen: a reload writes the new rows into the same objects (`retainRows`). */
 type Rows = Map<string, string>;
@@ -33,8 +34,8 @@ export class AgentLists {
   #rows: Partial<Record<List, Rows>> = {};
   /** The model lists on screen when this load began: the ones answered since were answered under its rows. */
   #probedAtLoad: Record<string, ModelInfo[]> = {};
-  /** The subscription proxy (its JSON) the lists in memory were answered under, once this core's settings came. */
-  #proxy: string | undefined;
+  /** The subscription proxy (`proxyRevision`) the lists in memory were answered under, once this core's settings came. */
+  #proxy: string | null | undefined;
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -90,11 +91,15 @@ export class AgentLists {
    * the subscription proxy changes, and no provider or account row shows it: one held from before, its change missed
    * with the link, goes as the event would have dropped it; one answered on this load stays. */
   settingsIn(): void {
-    const now = JSON.stringify(this.ctx.store.settings?.subscriptionProxy ?? null), { models } = this.ctx;
+    const now = proxyRevision(this.ctx.store.settings), { models } = this.ctx;
     if (this.#proxy !== undefined && this.#proxy !== now) {
       models.dropMissed([...new Set(Object.keys(models.probedModels).map(key => `p:${key.split('::')[0]}`))], this.#probedAtLoad);
     }
     this.#proxy = now;
+    // The copy's list of the open conversation names the proxy it was answered under.
+    this.ctx.connection.startup.proxyIn(now);
+    // Later settings change nothing the read-back compares but the proxy, which the event handles itself.
+    if (this.#in.has('settings')) return;
     this.#in.add('settings');
     this.#readBack();
   }

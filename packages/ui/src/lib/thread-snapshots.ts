@@ -129,6 +129,8 @@ export interface KeptAgents {
   accounts: Account[];
   /** Under its probe key (`probeKey`); null when the open conversation's account was not probed. */
   models: { key: string; list: ModelInfo[] } | null;
+  /** The subscription proxy that list was answered under (`proxyRevision`); missing or null, none. */
+  proxy?: string | null;
 }
 
 /** Each item an object with a string field of each name: what the composer's chips read before hello. */
@@ -149,7 +151,8 @@ function keptAgents(value: unknown): boolean {
   return typeof agents === 'object' && agents !== null && rowsWith(agents.providers, 'id', 'name', 'shortName', 'protocol') && rowsWith(agents.accounts, 'id', 'providerId', 'label') &&
     agents.accounts!.every(account => account.identity === null || typeof account.identity === 'string') &&
     agents.providers!.every(provider => typeof provider.capabilities === 'object' && provider.capabilities !== null && drawableModels(provider.models)) &&
-    (agents.models === null || (typeof agents.models?.key === 'string' && drawableModels(agents.models.list)));
+    (agents.models === null || (typeof agents.models?.key === 'string' && drawableModels(agents.models.list))) &&
+    (agents.proxy === undefined || agents.proxy === null || typeof agents.proxy === 'string');
 }
 
 export function transcriptKey(threadId: string, scope?: string): string {

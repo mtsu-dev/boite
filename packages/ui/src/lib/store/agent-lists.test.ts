@@ -14,7 +14,7 @@ const later = [{ id: 'later', name: 'Later' }];
 /** A store on one core whose lists the machine sends on each load, with the real cache and its provenance. */
 function machine() {
   const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a', features: { catalogDrops: true } }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {}, logins: {}, settings: { subscriptionProxy: null as unknown }, refreshMemory: async () => undefined };
-  const startup = { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyProviders: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false };
+  const startup = { changed: () => undefined, proxyIn: () => undefined, holdsCopyAgents: () => false, holdsCopyProviders: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false };
   const accountsState = { rejectedProviders: [] as unknown[], loginChanges: new Map(), loginRevision: 0, takeProviders: (loaded: typeof providers) => { store.providers = loaded; }, proxyQuotas: null, readProxyQuotas: async () => undefined };
   const ctx = { client: {}, store, accounts: accountsState, accountReads: { change: () => undefined }, connection: { startup }, metadataRevision: { providers: 0, settings: 0 }, off: [], clientGeneration: 0, currentClient: () => true } as unknown as StoreContext & { connection: { agents: AgentLists } };
   const models = new Models(ctx);
@@ -253,6 +253,31 @@ test('a catalog held over a link that dropped while the subscription proxy chang
   store.settings = { subscriptionProxy: proxy };
   lists.settingsIn();
   expect(models.probedModels).toEqual({ 'claude::acc-2': later });
+});
+
+test('a live subscription proxy change before the accounts list takes off a catalog of an account not listed yet, on screen and on disk', () => {
+  const { store, models, lists, cached, event } = machine();
+  store.accounts = [];
+  lists.loading();
+  lists.listIn('providers');
+  lists.settingsIn();
+  // Another client's read answers under the old gateway for an account this load has not listed, then the gateway changes.
+  event('providers.probed', { providerId: 'claude', accountId: 'acc-1', models: first });
+  event('settings.updated', { subscriptionProxy: proxy });
+  store.accounts = accounts.map(account => ({ ...account }));
+  lists.listIn('accounts');
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()).not.toBeNull();
+  expect(cached()?.models['claude::acc-1']).toBeUndefined();
+});
+
+test('a settings change after the load does not read the models cache back again', () => {
+  const { models, load, event } = machine();
+  load();
+  const restore = vi.spyOn(models, 'restoreModels');
+  event('settings.updated', { subscriptionProxy: null, theme: 'dark' });
+  expect(restore).not.toHaveBeenCalled();
 });
 
 test('a catalog answered after a live subscription proxy change is not dropped by the next load', () => {
