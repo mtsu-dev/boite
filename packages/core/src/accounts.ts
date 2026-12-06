@@ -262,7 +262,7 @@ export class AccountStore {
     return promise;
   }
 
-  async #verifyConnection(accountId: AccountId, signedIn: boolean): Promise<Account> {
+  async #verifyConnection(accountId: AccountId, signedIn: boolean, refusals = this.refusalsRecorded(accountId)): Promise<Account> {
     const account = this.require(accountId);
     const provider = this.#core.providers.require(account.providerId);
     if (activeSubscriptionProxy(this.#core, provider)) return this.check(accountId, signedIn, signedIn);
@@ -286,11 +286,12 @@ export class AccountStore {
         }, onLine: () => {},
       });
     } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { await operation.close(); }
-    // Judged and stored, or asked again, in one step with no reload running or waiting: on the setup that stayed.
+    // Judged and stored, or asked again, in one step with no reload running or waiting, on the setup that stayed; a sign-in refusal recorded since the check began is newer than its answer and stays.
     return this.#core.providers.betweenReloads(() => {
-      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider)) return this.#verifyConnection(accountId, signedIn);
-      if (failed === null) return this.#saveCheck(accountId, result, signedIn);
-      this.#saveCheck(accountId, result);
+      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider)) return this.#verifyConnection(accountId, signedIn, refusals);
+      const kept = this.refusalsRecorded(accountId) !== refusals;
+      if (failed === null) return kept ? shownAccount(this.#core, this.require(accountId)) : this.#saveCheck(accountId, result, signedIn);
+      if (!kept) this.#saveCheck(accountId, result);
       throw refused(`connection check failed: ${messageOf(failed.error)}`, { accountId });
     });
   }

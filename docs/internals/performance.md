@@ -431,34 +431,33 @@ take the key before the transcript is drawn (desktop, slow link). The first tap 
 The typed phase counts only a kept key: a lost one reads "never" in that row,
 and its raw input time stays in the run's line and the JSON (`typedAny`).
 
-On 2026-12-05, Linux container, `chrome-headless-shell`, production build,
-5 runs each, load about 3 on 14 threads, medians in ms (worst run in
-brackets):
+On 2026-12-06, Linux container, `chrome-headless-shell`, production build of
+the revision this page ships with, 5 runs each, load about 3 on 14 threads,
+medians in ms (worst run in brackets):
 
 | phase | desktop, loopback | phone, loopback | desktop, +150 ms RTT | phone, +150 ms RTT |
 | --- | ---: | ---: | ---: | ---: |
-| first contentful paint | 44 (48) | 64 (72) | 192 (200) | 224 (364) |
-| socket open | 114 (130) | 356 (368) | 407 (409) | 888 (893) |
-| first frame from the machine | 118 (134) | 431 (440) | 559 (561) | 1064 (1073) |
-| phone on its list: row tapped | never | never | never | 900 (904) |
-| transcript drawn | 260 (285) | 890 (911) | 403 (459) | 1288 (1327) |
-| composer drawn | 260 (285) | 890 (911) | 335 (338) | 1105 (1115) |
-| composer focused (phone: tapped) | 244 (268) | 1087 (1124) | 325 (327) | 1481 (1502) |
-| typed key in the composer | 265 (292) | 1133 (1156) | 340 (343) | 1499 (1519) |
-| store ready (`boite:ready`) | 126 (143) | 465 (475) | 748 (753) | 1411 (1447) |
-| Send live with the key typed | 273 (298) | 1161 (1185) | 757 (762) | 1533 (1553) |
+| first contentful paint | 40 (48) | 68 (68) | 192 (204) | 236 (380) |
+| socket open | 116 (122) | 389 (393) | 413 (415) | 965 (974) |
+| first frame from the machine | 120 (127) | 469 (474) | 565 (566) | 1138 (1165) |
+| phone on its list: row tapped | never | never | never | 979 (987) |
+| transcript drawn | 270 (274) | 987 (992) | 412 (413) | 1438 (1454) |
+| composer drawn | 270 (274) | 987 (992) | 346 (349) | 1198 (1220) |
+| composer focused (phone: tapped) | 254 (257) | 1133 (1164) | 335 (337) | 1665 (1720) |
+| typed key in the composer | 276 (289) | 1159 (1185) | 350 (353) | 1687 (1807) |
+| store ready (`boite:ready`) | 129 (135) | 511 (515) | 757 (761) | 1574 (1589) |
+| Send live with the key typed | 283 (296) | 1169 (1195) | 767 (773) | 1723 (1842) |
 | field moved after it was drawn, px | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
 | first tap on the field took it | - | 5/5 | - | 5/5 |
+| effort chip drawn with the field | 5/5 | 5/5 | 5/5 | 5/5 |
 | typed key kept | 5/5 | 5/5 | 5/5 | 5/5 |
 
-Two reruns of the change's last revisions the same day kept every cell at
-0 px moved, 5/5 keys kept and 5/5 first taps. At load about 6 the phases
-stayed within 15% of these, the typed key 5 to 7% later (283, 1202, 356 and
-1602 ms); at load about 12 they ran 10 to 50% later, as the load does. A
-rerun of the final revision at load about 7, with a key counted by the
-conversation its field belongs to, kept every cell at 0 px, 5/5 keys and 5/5
-first taps; on desktop over the slow link the key went in at 394 ms, before
-the transcript at 476 ms.
+On the desktop over the slow link the key goes in at 350 ms, before the
+transcript at 412 ms. Runs of earlier revisions of this change, on
+2026-12-05 at loads about 3 to 7, kept every cell at 0 px moved, 5/5 keys
+kept and 5/5 first taps, with the phone's typed key on the slow link between
+1499 and 1602 ms; at load about 12 the phases ran 10 to 50% later, as the
+load does.
 
 What the numbers show:
 
@@ -552,10 +551,12 @@ from other work: the times are not comparable between the two and are given
 for the after build only. The counts are what changed. Those runs started
 the measured launch a fixed 2.5 s after the open; the bench now waits for the
 store's `boite:startup-list` mark naming the conversation and its model's
-effort scale. On 2026-12-06 that bench, `--agent acp --only phone --runs 5`,
-kept 0 px, 5/5 chips, 5/5 first taps and 5/5 keys. The key was typed at
-1185 (1237) ms on loopback and 1684 (1863) ms on the slow link; Send was live
-at 1196 (1248) ms and 1724 (1898) ms.
+effort scale. On 2026-12-06 that bench, `--agent acp --only phone --runs 5`
+on the revision this page ships with, at load about 3, kept 0 px, 5/5 chips,
+5/5 first taps and 5/5 keys. The key was typed at 1206 (1218) ms on loopback
+and 1711 (1831) ms on the slow link; Send was live at 1216 (1229) ms and
+1746 (1865) ms, within 2% of the same bench on `5a02d3ac6` that day (1185
+and 1684 ms typed).
 
 Two causes put the phone's field 48 px off, both on the way the models
 reach the composer:

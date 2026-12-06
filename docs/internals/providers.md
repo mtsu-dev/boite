@@ -639,7 +639,9 @@ reads no commands from Muse's session protocol.
   account's next check reads the new one. A fresh check (`refresh`) waits,
   once the agent answered, until no reload runs or waits, and asks again under
   the setup then loaded when a reload changed or put back its provider; it
-  stores nothing before. A start or a queue turn judges removal records only
+  stores nothing before, and in that same step, with no reload able to begin
+  in between. A sign-in refusal a turn recorded since the check began is
+  newer than its answer: the check leaves it in place. A start or a queue turn judges removal records only
   on the names it read: a folder it cannot read, or a file it cannot reach,
   keeps its record.
   Adding

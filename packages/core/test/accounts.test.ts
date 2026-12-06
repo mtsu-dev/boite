@@ -321,6 +321,43 @@ describe('accounts', () => {
     expect(stored).toEqual([true]);
   });
 
+  test('a fresh check whose answer waits on a reload keeps a sign-in refusal the agent recorded meanwhile', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const providers = harness.core.providers;
+    const gate = join(harness.dataDir, 'check-may-answer');
+    const script = join(harness.dataDir, 'gated-auth-status.ts');
+    writeFileSync(script, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: true, email: 'work@example.com' }));`);
+    const asClaude = (descriptor: ReturnType<typeof providers.require>): void => {
+      descriptor.protocol = 'claude-sdk';
+      for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    };
+    asClaude(providers.require(providerId));
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const checked = client.call('accounts.check', { accountId: account.id, refresh: true });
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    // A reload that reads the same setup holds, so the agent's answer waits for it.
+    const load = providers.load.bind(providers);
+    const settle = providers.settle.bind(providers);
+    let armed = false;
+    let pass: (() => void) | undefined;
+    spyOn(providers, 'settle').mockImplementation(() => {
+      if (!armed) return settle();
+      armed = false;
+      return new Promise<void>((resolve) => { pass = resolve; });
+    });
+    spyOn(providers, 'load').mockImplementation(() => { armed = true; const loaded = load(); asClaude(providers.require(providerId)); return loaded; });
+    const reloaded = client.call('providers.reload', {});
+    await waitFor(() => pass !== undefined);
+    writeFileSync(gate, '');
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) === 0);
+    harness.core.accounts.authenticationFailed(account.id);
+    pass!();
+    await reloaded;
+    expect((await checked).status).toBe('unauthenticated');
+    expect(harness.core.journal.getSetting(`account-auth-rejected:${account.id}`)).toBe(true);
+  });
+
   test('a fresh Claude check reads the CLI login and email instead of trusting a session file', async () => {
     const client = await harness.connect();
     const providerId = await addLoginProvider(harness, client);
