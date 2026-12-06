@@ -600,6 +600,10 @@ export function registerProviderMethods(core: Core): void {
         .catch((error: unknown) => core.log('warn', `reading the newest releases: ${error instanceof Error ? error.message : String(error)}`));
     }
     await core.providers.settle();
+    // A change no client has heard of yet (a reload whose reads still run) is
+    // announced before this answer shows it: a client that read the new setup
+    // first would keep model lists answered under the old one.
+    announce('a list');
     return core.providers.list();
   };
   core.router.register('providers.list', settledList);
@@ -658,13 +662,11 @@ export function registerProviderMethods(core: Core): void {
       logDetection(first.loaded, first.rejected.length);
     } catch { /* the next list is logged */ }
   }, () => { settledOnce = true; });
+  // The list announces what the load changed, once, before any client is answered with it.
   const reload = async (): Promise<ProviderLoadResult> => {
-    const before = fingerprint(core.providers.list());
     core.providers.load();
     const result = await settledList();
     core.accounts.ensureDefaults();
-    noteListed(result);
-    if (fingerprint(result) !== before) core.bus.emit('providers.updated', result);
     return result;
   };
   core.router.register('providers.reload', reload);

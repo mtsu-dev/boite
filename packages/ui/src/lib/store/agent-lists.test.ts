@@ -13,10 +13,10 @@ const later = [{ id: 'later', name: 'Later' }];
 
 /** A store on one core whose lists the machine sends on each load, with the real cache and its provenance. */
 function machine() {
-  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a', features: { catalogDrops: true } }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {}, logins: {} };
+  const store = { endpointUrl: 'ws://127.0.0.1:1', core: { dataDir: 'D:/data', coreId: 'core-a', features: { catalogDrops: true } }, principal: 'owner', providers: providers.map(row => ({ ...row })), accounts: accounts.map(row => ({ ...row })), installStates: {}, logins: {}, settings: { subscriptionProxy: null as unknown }, refreshMemory: async () => undefined };
   const startup = { changed: () => undefined, holdsCopyAgents: () => false, holdsCopyProviders: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false };
-  const accountsState = { rejectedProviders: [] as unknown[], loginChanges: new Map(), loginRevision: 0, takeProviders: (loaded: typeof providers) => { store.providers = loaded; } };
-  const ctx = { client: {}, store, accounts: accountsState, accountReads: { change: () => undefined }, connection: { startup }, metadataRevision: { providers: 0 }, off: [], clientGeneration: 0, currentClient: () => true } as unknown as StoreContext & { connection: { agents: AgentLists } };
+  const accountsState = { rejectedProviders: [] as unknown[], loginChanges: new Map(), loginRevision: 0, takeProviders: (loaded: typeof providers) => { store.providers = loaded; }, proxyQuotas: null, readProxyQuotas: async () => undefined };
+  const ctx = { client: {}, store, accounts: accountsState, accountReads: { change: () => undefined }, connection: { startup }, metadataRevision: { providers: 0, settings: 0 }, off: [], clientGeneration: 0, currentClient: () => true } as unknown as StoreContext & { connection: { agents: AgentLists } };
   const models = new Models(ctx);
   Object.assign(ctx, { models });
   const lists = new AgentLists(ctx);
@@ -31,6 +31,7 @@ function machine() {
     if (now.accounts === 'cut') return;
     if (now.accounts) store.accounts = retainRows(store.accounts, now.accounts);
     lists.listIn('accounts');
+    lists.settingsIn();
   };
   /** The machine's live events, through the client's own handlers. */
   const handlers: Record<string, (payload: unknown) => void> = {};
@@ -52,6 +53,7 @@ test('a write the last load armed goes under its lists, and a catalog of the nex
   lists.loading();
   lists.listIn('providers');
   lists.listIn('accounts');
+  lists.settingsIn();
   models.takeProbed('claude::acc-1', first);
   models.saveModels();
   // The link comes back: the providers are in, the accounts not yet, and a catalog answers meanwhile.
@@ -211,6 +213,55 @@ test('a cache that matches the core is read back when `providers.updated` is the
   event('providers.updated', { loaded: providers.map(provider => ({ ...provider })), rejected: [] });
   store.accounts = accounts.map(account => ({ ...account }));
   lists.listIn('accounts');
+  lists.settingsIn();
+  expect(models.probedModels['claude::acc-1']).toEqual(first);
+});
+
+const proxy = { enabled: true, kind: 'douane', baseUrl: 'http://127.0.0.1:9', dashboardUrl: 'http://127.0.0.1:9' };
+
+test('a cache written under another subscription proxy is not read back, though every row is the same', () => {
+  const last = machine();
+  last.load();
+  last.models.takeProbed('claude::acc-1', first);
+  last.models.saveModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  // While the app was closed the proxy changed: the core dropped every list, no provider or account row shows it.
+  const { store, models, load, cached } = machine();
+  store.settings = { subscriptionProxy: proxy };
+  load();
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
+  models.takeProbed('claude::acc-2', later);
+  models.saveModels();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()?.models).toEqual({ 'claude::acc-2': later });
+  // The launch after reads that write back under the proxy it was answered under.
+  const next = machine();
+  next.store.settings = { subscriptionProxy: proxy };
+  next.load();
+  expect(next.models.probedModels).toEqual({ 'claude::acc-2': later });
+});
+
+test('a catalog held over a link that dropped while the subscription proxy changed goes, and one answered on the new load stays', () => {
+  const { store, models, lists, load } = machine();
+  load();
+  models.takeProbed('claude::acc-1', first);
+  // The proxy changes while the link is down; on the new load a catalog answers before the settings do.
+  lists.loading();
+  lists.listIn('providers');
+  lists.listIn('accounts');
+  models.takeProbed('claude::acc-2', later);
+  store.settings = { subscriptionProxy: proxy };
+  lists.settingsIn();
+  expect(models.probedModels).toEqual({ 'claude::acc-2': later });
+});
+
+test('a catalog answered after a live subscription proxy change is not dropped by the next load', () => {
+  const { store, models, load, event } = machine();
+  load();
+  event('settings.updated', { subscriptionProxy: proxy });
+  models.takeProbed('claude::acc-1', first);
+  expect(store.settings).toEqual({ subscriptionProxy: proxy });
+  load();
   expect(models.probedModels['claude::acc-1']).toEqual(first);
 });
 
@@ -218,13 +269,15 @@ for (const [name, change] of [
   ['a live setup change of another agent', (event: (name: string, payload: unknown) => void, two: typeof providers) =>
     event('providers.updated', { loaded: two.map(provider => provider.id === 'codex' ? { ...provider, descriptorRevision: 'r2' } : { ...provider }), rejected: [] })],
   ['a live change of the account', (event: (name: string, payload: unknown) => void) => event('accounts.updated', { ...accounts[1]!, label: 'Signed in again' })],
-  ['the removal of another account', (event: (name: string, payload: unknown) => void) => event('accounts.removed', { accountId: 'acc-2' })]
+  ['the removal of another account', (event: (name: string, payload: unknown) => void) => event('accounts.removed', { accountId: 'acc-2' })],
+  ['a live subscription proxy change', (event: (name: string, payload: unknown) => void) =>
+    event('settings.updated', { subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'http://127.0.0.1:9', dashboardUrl: 'http://127.0.0.1:9' } })]
 ] as const) {
   test(`a write armed before ${name} goes under the old lists without the list answered after it`, () => {
     const two = [...providers, { ...providers[0]!, id: 'codex', name: 'Codex' }];
     const { store, models, load, event } = machine();
     load({ providers: two });
-    const rowsBefore = JSON.stringify([store.providers, store.accounts]);
+    const rowsBefore = JSON.stringify([store.providers, store.accounts, store.settings.subscriptionProxy]);
     const writes: string[] = [];
     const setItem = Storage.prototype.setItem;
     // A storage item, not a method, would take a spy set on the store itself.
@@ -234,8 +287,8 @@ for (const [name, change] of [
     change(event, two);
     event('providers.probed', { providerId: 'codex', accountId: 'acc-1', models: later });
     vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
-    const disk = writes.map(write => JSON.parse(write) as { providers: unknown; accounts: unknown; models: Record<string, unknown> });
-    const old = disk.filter(write => JSON.stringify([write.providers, write.accounts]) === rowsBefore);
+    const disk = writes.map(write => JSON.parse(write) as { providers: unknown; accounts: unknown; proxy: unknown; models: Record<string, unknown> });
+    const old = disk.filter(write => JSON.stringify([write.providers, write.accounts, write.proxy]) === rowsBefore);
     expect(old.length).toBeGreaterThan(0);
     for (const write of old) expect(write.models['codex::acc-1']).toBeUndefined();
   });
@@ -251,9 +304,23 @@ test('a catalog that came before the first providers list, which then came as `p
   event('providers.updated', { loaded: providers.map(provider => ({ ...provider, descriptorRevision: 'r2' })), rejected: [] });
   store.accounts = accounts.map(account => ({ ...account }));
   lists.listIn('accounts');
+  lists.settingsIn();
   expect(models.probedModels['claude::acc-1']).toBeUndefined();
   vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()).not.toBeNull();
   expect(cached()?.models['claude::acc-1']).toBeUndefined();
+});
+
+test('a catalog answered on a load whose first providers list is a version read\'s `providers.updated`, the setup unchanged, stays', () => {
+  const { models, lists, load, event } = machine();
+  load();
+  models.takeProbed('claude::acc-1', first);
+  // The core restarted: the open conversation's list answers, then a version read finds the agent again before
+  // providers.list answers. Where the agent sits is no part of its setup.
+  lists.loading();
+  models.takeProbed('claude::acc-1', later);
+  event('providers.updated', { loaded: providers.map(provider => ({ ...provider, available: false, executable: '/usr/bin/claude' })), rejected: [] });
+  expect(models.probedModels['claude::acc-1']).toEqual(later);
 });
 
 test('a catalog that came before the first providers list, which then came as its answer, stays', () => {

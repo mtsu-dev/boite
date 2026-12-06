@@ -576,10 +576,19 @@ setup, even during a reload, is never read back or written under the new one
 when the link drops between the two events; an agent with no row on screen yet
 (the first list, before the copy is drawn) loses nothing. When that event is
 the load's first providers list, a list that came since the load began came
-under a setup the client never saw and goes from memory, while the cache, read
-back against the lists themselves, keeps its own; one that came before a
+under the setup the core had then: it goes from memory unless the event shows
+its agent's setup as the rows held say (a version read after a restart finds
+the agent again), and every such list goes when no row is held, while the
+cache, read back against the lists themselves, keeps its own; one that came before a
 `providers.list` answer stays, since a change in between comes as that event
-first. A live change of an
+first: the core announces a changed setup before any `providers.list` answer
+shows it, even one that answers while a reload still waits on version reads.
+The subscription proxy, which no row shows, counts like a row: the core drops
+every list when it changes, so the cache keeps it beside the rows and is read
+back only under the same one, the read-back waits for the load's settings as
+well as its lists, and a load whose settings name another proxy than the one
+the lists in memory came under drops those lists, except the ones answered on
+that load. A live change of an
 agent or account first sends the write held under the old rows, so a list
 answered under the new ones never joins it. The first load
 compares against the startup copy's rows, so the copy's model list of an agent
@@ -591,7 +600,8 @@ the descriptor's content; a provider row that carries it compares by it, its
 switch and its policy alone. An account row likewise carries
 `loginRevision`, the random name the core gives each sign-in that may have
 changed the login, never stored in the row: a sign-in that leaves its status
-and identity as they were still changes the row a reload compares. A copy or
+and identity as they were still changes the row a reload compares, and one
+that fails keeps the name, since the login stays as it was. A copy or
 a cache written under a core without these fields misses once after that core
 is updated. A key the core cannot save is
 logged, since each start then makes another. A core without that field

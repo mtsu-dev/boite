@@ -391,6 +391,7 @@ export function listen(ctx: StoreContext, client: Client): void {
       for (const account of s.accounts) models.dropProbes(account.id);
     }
     s.settings = settings;
+    ctx.connection.agents.settingsIn();
     void accounts.readProxyQuotas(client);
     void s.refreshMemory();
   });
@@ -423,7 +424,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     const before = s.providers;
     // A write held under the old rows goes now, before a list answered under the new ones can join it.
     models.flushModels();
-    ctx.connection.agents.updatedFirst();
+    ctx.connection.agents.updatedFirst(loaded);
     // As `providers.list` would have: its answer, outdated by this event, is then dropped (`Connection.#load`).
     ctx.accounts.takeProviders(loaded, rejected);
     // A core that names no drop dropped every list on any change. One that does drops the lists of the agents whose

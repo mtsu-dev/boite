@@ -841,6 +841,8 @@ export class Connection {
       }, () => accountRead.cancel()),
       slice(client.call('settings.get', {}), value => {
         if (revisions.settings === this.ctx.metadataRevision.settings) { s.settings = value; void accounts.readProxyQuotas(client); }
+        // An answer outdated by `settings.updated` still ends the wait: that event brought the settings in.
+        this.agents.settingsIn();
       }),
       slice(permissionRead.promise, rows => permissionRead.apply(rows), permissionRead.cancel),
       slice(questionRead.promise, rows => questionRead.apply(rows), questionRead.cancel),

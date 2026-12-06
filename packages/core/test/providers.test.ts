@@ -359,6 +359,33 @@ describe('providers', () => {
     expect(after.descriptorRevision).not.toBe(before.descriptorRevision);
   });
 
+  test('a list that waits on version reads while a reload changes a descriptor reaches each client after the change is announced', async () => {
+    writeUserDescriptor('mine.json', validDescriptor());
+    const reloader = await harness.connect();
+    await reloader.call('providers.reload', {});
+    const lister = await harness.connect();
+    const heard: string[] = [];
+    lister.on('providers.updated', (result) => { heard.push(`updated ${result.loaded.find((item) => item.id === 'mine')?.descriptorRevision}`); });
+    // The first list waits on a read until its gate opens; the reload waits on the reads the new descriptor starts, which end later.
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    const listed = lister.call('providers.list', {}).then((result) => { heard.push(`listed ${result.loaded.find((item) => item.id === 'mine')?.descriptorRevision}`); });
+    await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 1);
+    const body = validDescriptor();
+    (body.profiles as Record<string, Record<string, unknown>>)[currentOs()]!.launch = { args: ['--other'] };
+    writeUserDescriptor('mine.json', body);
+    const reloaded = reloader.call('providers.reload', {});
+    await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 2);
+    const revision = harness.core.providers.summary('mine')!.descriptorRevision;
+    gates[0]!();
+    await listed;
+    gates[1]!();
+    await reloaded;
+    // A client that read the new setup before hearing of it would keep model lists the change dropped.
+    expect(heard.indexOf(`updated ${revision}`)).toBeGreaterThanOrEqual(0);
+    expect(heard.indexOf(`updated ${revision}`)).toBeLessThan(heard.indexOf(`listed ${revision}`));
+  });
+
   test('a revision is keyed to its installation: it holds over a restart, and the same descriptor elsewhere gives another', () => {
     writeUserDescriptor('mine.json', validDescriptor());
     harness.core.providers.load();

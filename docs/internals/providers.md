@@ -604,7 +604,9 @@ reads no commands from Muse's session protocol.
   `providers.updated` follows. Whoever must know what is installed right now
   waits for it, five seconds at most: `providers.list`, `providers.reload`,
   the turns a restart hands over, and the version read after an update, whose
-  updater has just rewritten the program. A program that could not be run is
+  updater has just rewritten the program. A `providers.list` answer that shows
+  a change no client has heard of yet, a reload's while its own reads still
+  run, sends `providers.updated` first. A program that could not be run is
   passed over for the candidate behind it and asked again a minute later. A
   provider that is turned off is listed from what is already known and its
   program is never asked; turning it on asks it. A launcher script that

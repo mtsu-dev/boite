@@ -22,7 +22,7 @@ const rowsOf = (rows: readonly { id: string }[], provider: boolean): Rows => new
  */
 export class AgentLists {
   /** The machine's own lists of this load that are in: its providers (answer or `providers.updated` event) and accounts. */
-  #in = new Set<List>();
+  #in = new Set<List | 'settings'>();
   /** The client that sent both lists; kept over a reload on the same client. */
   #by: Client | null = null;
   /** Who the last hello named; anything the machine sent before (lists, catalogs) is that core's and principal's. */
@@ -33,6 +33,8 @@ export class AgentLists {
   #rows: Partial<Record<List, Rows>> = {};
   /** The model lists on screen when this load began: the ones answered since were answered under its rows. */
   #probedAtLoad: Record<string, ModelInfo[]> = {};
+  /** The subscription proxy (its JSON) the lists in memory were answered under, once this core's settings came. */
+  #proxy: string | undefined;
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -73,19 +75,40 @@ export class AgentLists {
     return [...rowsOf(before, true)].filter(([id, row]) => now.get(id) !== row).map(([id]) => id);
   }
 
-  /** `providers.updated` came before this load's providers: a list that came since the load began came under a setup
-   * this client never saw, the one this event replaced or not, and goes. One that came before a `providers.list`
-   * answer stays, since a change in between would have come as this event first. */
-  updatedFirst(): void {
-    if (!this.#in.has('providers')) this.ctx.models.dropAnsweredSince(this.#probedAtLoad);
+  /** `providers.updated` came before this load's providers: a list that came since the load began came under the setup
+   * the core had then, which this event may have replaced. An agent whose setup the event shows as the rows held say
+   * (a version read after a restart finds the agent again) keeps it; the others' go, every agent's when no row is held
+   * (a first launch without a copy). One that came before a `providers.list` answer stays, since a change in between
+   * comes as this event first. */
+  updatedFirst(loaded: readonly { id: string }[]): void {
+    if (this.#in.has('providers')) return;
+    const held = this.#rows.providers, now = rowsOf(loaded, true);
+    this.ctx.models.dropAnsweredSince(this.#probedAtLoad, id => held === undefined || held.get(id) !== now.get(id));
   }
 
-  /** Once the machine sent both lists on this load, the plain models cache, held under both, is read back. */
+  /** The settings of this load are in (`settings.get`, or `settings.updated` before it). The core drops every list when
+   * the subscription proxy changes, and no provider or account row shows it: one held from before, its change missed
+   * with the link, goes as the event would have dropped it; one answered on this load stays. */
+  settingsIn(): void {
+    const now = JSON.stringify(this.ctx.store.settings?.subscriptionProxy ?? null), { models } = this.ctx;
+    if (this.#proxy !== undefined && this.#proxy !== now) {
+      models.dropMissed([...new Set(Object.keys(models.probedModels).map(key => `p:${key.split('::')[0]}`))], this.#probedAtLoad);
+    }
+    this.#proxy = now;
+    this.#in.add('settings');
+    this.#readBack();
+  }
+
+  /** Once the machine sent both lists and its settings on this load, the plain models cache, held under them, is read back. */
   listIn(list: List): void {
     if (this.#in.has(list)) return;
     this.#in.add(list);
     this.#dropChanged(list);
-    if (this.#in.size !== 2) return;
+    this.#readBack();
+  }
+
+  #readBack(): void {
+    if (this.#in.size !== 3) return;
     // Its lists are compared: the old ones need not stay in memory.
     this.#probedAtLoad = {};
     this.#by = this.ctx.client;
@@ -107,7 +130,7 @@ export class AgentLists {
   listed(): boolean { return this.#by !== null && this.#by === this.ctx.client; }
 
   /** Whether this load brought both lists in: the plain cache writes under nothing older, an account renamed meanwhile. */
-  loaded(): boolean { return this.listed() && this.#in.size === 2; }
+  loaded(): boolean { return this.listed() && this.#in.size === 3; }
 
   /**
    * At each hello, once the store took its core and principal (asked twice for one, the second does nothing): what
@@ -124,6 +147,7 @@ export class AgentLists {
     const startup = this.ctx.connection.startup, s = this.ctx.store;
     this.#by = null;
     this.#rows = {};
+    this.#proxy = undefined;
     this.#probedAtLoad = {};
     if (!startup.holdsCopyProviders()) { s.providers = []; s.installStates = {}; }
     s.accounts = s.accounts.filter(account => startup.isCopyAccount(account.id));
@@ -135,6 +159,7 @@ export class AgentLists {
   forget(): void {
     this.#by = null;
     this.#rows = {};
+    this.#proxy = undefined;
     this.#probedAtLoad = {};
     const s = this.ctx.store;
     s.providers = []; s.accounts = []; s.installStates = {}; this.ctx.accounts.rejectedProviders = [];

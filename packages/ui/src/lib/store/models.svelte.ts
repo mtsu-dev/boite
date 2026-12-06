@@ -374,7 +374,9 @@ export class Models {
   #flush = () => this.flushModels();
 
   #saveUnder(providers: unknown, accounts: unknown): void {
-    this.#saveLists = { providers, accounts, json: `"as":${JSON.stringify(this.#as())},"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)}` };
+    // The subscription proxy too: the core answers lists under it, and no provider or account row shows it.
+    const proxy = this.ctx.store.settings?.subscriptionProxy ?? null;
+    this.#saveLists = { providers, accounts, json: `"as":${JSON.stringify(this.#as())},"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)},"proxy":${JSON.stringify(proxy)}` };
   }
 
   /** The core and the principal the lists came from: another core behind the same address and data folder has its own. */
@@ -409,11 +411,12 @@ export class Models {
     this.#readBack = true;
     const s = this.ctx.store;
     const key = this.#modelCacheKey();
-    let cached: { as?: unknown; providers?: unknown; accounts?: unknown; models?: Record<string, unknown> } | null = null;
+    let cached: { as?: unknown; providers?: unknown; accounts?: unknown; proxy?: unknown; models?: Record<string, unknown> } | null = null;
     try { cached = JSON.parse(localStorage.getItem(key) ?? 'null'); }
     catch { /* A malformed cache is read again from the agent. */ }
-    const same = (field: 'as' | 'providers' | 'accounts', now: unknown) => sameJson(now, cached?.[field] ?? null);
-    if (cached && typeof cached === 'object' && same('as', this.#as()) && same('providers', s.providers) && same('accounts', s.accounts)) {
+    const same = (field: 'as' | 'providers' | 'accounts' | 'proxy', now: unknown) => sameJson(now, cached?.[field] ?? null);
+    if (cached && typeof cached === 'object' && same('as', this.#as()) && same('providers', s.providers) && same('accounts', s.accounts)
+      && same('proxy', s.settings?.subscriptionProxy ?? null)) {
       // A catalog the machine dropped on this connection stays out: the cache still holds the old one.
       const dropped = [...this.#droppedHere];
       const valid = Object.entries(cached.models ?? {}).filter((entry): entry is [string, ModelInfo[]] =>
@@ -846,11 +849,11 @@ export class Models {
     if (scopes.length > 0) this.#dropLists(scopes, key => this.probedModels[key] === before[key]);
   }
 
-  /** The lists that came since `before` (a load's start) under a setup this client never saw: they go from memory. The
-   * cache's stay, since its read-back checks them against the lists themselves. */
-  dropAnsweredSince(before: Record<string, ModelInfo[]>): void {
+  /** The lists of the `changed` agents that came since `before` (a load's start), under a setup this client never saw:
+   * they go from memory. The cache's stay, since its read-back checks them against the lists themselves. */
+  dropAnsweredSince(before: Record<string, ModelInfo[]>, changed: (providerId: string) => boolean): void {
     const since = (key: string) => this.probedModels[key] !== undefined && this.probedModels[key] !== before[key];
-    const scopes = [...new Set(Object.keys(this.probedModels).filter(since).map(key => `p:${key.split('::')[0]}`))];
+    const scopes = [...new Set(Object.keys(this.probedModels).filter(since).map(key => key.split('::')[0]!).filter(changed).map(id => `p:${id}`))];
     if (scopes.length > 0) this.#dropLists(scopes, since, false);
   }
 

@@ -474,7 +474,12 @@ What the numbers show:
   three runs at a time, each a production UI build copied into
   `packages/ui/dist` before
   `BOITE_E2E_PREBUILT_UI=1 bun run bench/startup-restore.ts --runs 3 --only phone --link slow`,
-  four rounds each:
+  four rounds each. The after build is commit `3599087ba`; the before build
+  is the same tree with `connection.svelte.ts`, `startup-list.svelte.ts` and
+  `thread-snapshots.ts` taken from `dd5f743bd`; the bench is the one of
+  `ff3433151`. The bench now keeps a key only in the conversation its field
+  names (`data-composer-thread`), which neither build has: rerunning this
+  comparison takes `git show ff3433151:bench/startup-restore.ts`.
 
   | phone, +150 ms RTT | before | after |
   | --- | ---: | ---: |
