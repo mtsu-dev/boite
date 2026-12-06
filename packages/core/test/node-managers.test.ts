@@ -232,6 +232,9 @@ describe.skipIf(!posix)('Node version managers', () => {
     const at = { home, env: {}, os: 'linux' as const };
     expect(pathWithNodeManagers('/a:/b', at)).toBe(`/a:/b:${nvm}:${volta}`);
     expect(pathWithNodeManagers('', at)).toBe(`${nvm}:${volta}`);
+    // Kept as written: an empty entry is the current directory on POSIX, and stays first.
+    expect(pathWithNodeManagers(':/a', at)).toBe(`:/a:${nvm}:${volta}`);
+    expect(pathWithNodeManagers(':/a', { home: join(home, 'empty'), env: {}, os: 'linux' })).toBe(':/a');
     // Started from a terminal that set nvm up: its Node stays, Volta only appended.
     const shell = join(home, '.nvm/versions/node/v20.1.0/bin');
     expect(pathWithNodeManagers(`/a:${shell}`, at)).toBe(`/a:${shell}:${volta}`);
@@ -336,6 +339,9 @@ describe.skipIf(!posix)('Node version managers', () => {
         expect(await nodeOf(viaAlias, how)).toBe('fnm');
         expect(await nodeOf(join(old, 'pi'), how)).toBe('nvm20');
         expect(await nodeOf(join(launchers, 'codex'), how)).toBe('fnm');
+        // A bare name is the copy the child's PATH resolves: nvm's Claude, the launcher for Codex.
+        expect(await nodeOf('claude', how)).toBe('nvm');
+        expect(await nodeOf('codex', how)).toBe('fnm');
       }
       // Two launchers stacked (a tracer before the BoiteOS one): each runs the next copy, so fnm's runs,
       // with fnm's Node, the copy the updater reads too (`programBehindWrappers`).
@@ -353,6 +359,15 @@ describe.skipIf(!posix)('Node version managers', () => {
       const login = `${launchers}:${system}:${fnm}`;
       expect(withOwnNode(join(launchers, 'codex'), { PATH: login })).toEqual({ PATH: `${fnm}:${login}` });
       expect(withOwnNode(join(launchers, 'codex'), undefined)).toBeUndefined();
+      // An environment that drops PATH keeps none.
+      expect(withOwnNode(join(fnm, 'codex'), { HOME: home })).toEqual({ HOME: home });
+      // A login command named bare (`pi`, an ACP login tool): its copy in a Node's own bin gets that Node first,
+      // as the shell finds it again; one a launcher answers for keeps its PATH, the shell would skip the launcher.
+      expect(withOwnNode('pi', { PATH: `${system}:${old}` })).toEqual({ PATH: `${old}:${system}:${old}` });
+      // A PATH with an empty entry (the current directory) keeps it, and a bare name there is not looked up from the core.
+      expect(withOwnNode(join(old, 'pi'), { PATH: `:${system}` })).toEqual({ PATH: `${old}::${system}` });
+      expect(withOwnNode('pi', { PATH: `:${system}:${old}` })).toEqual({ PATH: `:${system}:${old}` });
+      expect(withOwnNode('codex', { PATH: login })).toEqual({ PATH: login });
       // The login terminal runs an npm candidate as `<install>/bin/node <script>`: that install first too.
       expect(withOwnNode(join(old, 'node'), { PATH: system, HOME: home })).toEqual({ PATH: `${old}:${system}`, HOME: home });
       expect(withOwnNode(join(system, 'node'), { PATH: system })).toEqual({ PATH: system });

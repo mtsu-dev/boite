@@ -315,11 +315,13 @@ export function nodeManagerDirs(at: NodeManagerHome): string[] {
 function compose(PATH: string, at: NodeManagerHome): { path: string; places: Place[] } {
   const entries = PATH.split(delimiter).filter((entry) => entry.length > 0);
   const places: Place[] = [];
+  // Appended to the PATH as written: an empty entry is the current directory on POSIX, and stays where it was.
   for (const manager of managers(at)) {
     if (namedBy(manager, entries)) continue;
     for (const place of manager.places) if (!entries.includes(place.dir) && !places.some((kept) => kept.dir === place.dir)) places.push(place);
   }
-  return { path: [...entries, ...places.map((place) => place.dir)].join(delimiter), places };
+  const added = places.map((place) => place.dir).join(delimiter);
+  return { path: added.length === 0 ? PATH : PATH.length === 0 ? added : `${PATH}${delimiter}${added}`, places };
 }
 
 /** The inherited `PATH` with the directories of every manager it does not name appended, its own order untouched. */
@@ -414,7 +416,8 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
     ?? null;
   if (first === null) return null;
   // Added in front, never moved: a launcher (the BoiteOS one) runs the first copy after its own folder, which must stay there.
-  return [first, ...(PATH ?? '').split(delimiter).filter((entry) => entry.length > 0)].join(delimiter);
+  // The rest is kept as written, an empty entry (the current directory on POSIX) included.
+  return PATH === undefined || PATH.length === 0 ? first : `${first}${delimiter}${PATH}`;
 }
 
 /** True once `useNodeManagers` applied to this core (Linux and macOS servers). */

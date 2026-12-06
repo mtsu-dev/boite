@@ -806,7 +806,8 @@ unit never reads. On Linux and macOS, `providers/node-managers.ts` reads each
 manager's own files at core startup, without starting a shell, and:
 
 - appends the managers' directories to the core's PATH, after every
-  inherited entry (`useNodeManagers`). A copy Boite found before (Claude's
+  inherited entry, which stays as written, an empty one (the current
+  directory) included (`useNodeManagers`). A copy Boite found before (Claude's
   native install in `~/.local/bin`, the BoiteOS launcher, an OpenCode 1) stays
   the one it starts; a copy only a manager holds is found after them.
 - starts a program that lives in any Node a manager installed (the default
@@ -816,9 +817,12 @@ manager's own files at core startup, without starting a shell, and:
   in place so a launcher still finds the copy after its own folder. The copy
   behind a launcher is looked up on the PATH that program gets and is the one
   the updater and the version probe read (`programBehindWrappers`): a script
-  ahead of an install counts as a launcher of the next copy (`withOwnNode` in
-  `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`, `spawnChild` and
-  the login terminal). A script agent's `#!/usr/bin/env node`
+  ahead of an install counts as a launcher of the next copy. A program named
+  bare is the copy that PATH resolves: Boite starts it by its path, and a login
+  terminal, whose shell looks the name up again, only gets the Node first when
+  that copy sits in the Node's own `bin`. A child given no PATH keeps none
+  (`withOwnNode` in `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`,
+  `spawnChild` and the login terminal). A script agent's `#!/usr/bin/env node`
   and the `node` or `npm` its commands call are then its own Node's, not an
   older system Node or another manager's: with nvm and fnm both set up, fnm's
   Codex runs fnm's Node and nvm's Claude nvm's. A program under a Volta root
