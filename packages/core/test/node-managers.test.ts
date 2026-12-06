@@ -125,6 +125,11 @@ describe.skipIf(!posix)('Node version managers', () => {
     rmSync(join(home, '.nvm/alias/lts'));
     file(join(home, '.nvm/alias/lts/iron'), 'v22.11.0\n');
     expect(dirs()).toEqual([bin]);
+    // Nor when `alias` itself leads out of nvm's folder.
+    rmSync(join(home, '.nvm/alias'), { recursive: true });
+    file(join(home, 'outside/default'), 'v22.11.0\n');
+    link(join(home, 'outside'), join(home, '.nvm/alias'));
+    expect(dirs()).toEqual([]);
   });
 
   test('fnm: the install its default alias links to, under the XDG data dir on Linux and Application Support on macOS', () => {
@@ -167,8 +172,9 @@ describe.skipIf(!posix)('Node version managers', () => {
     file(join(home, '.config/mise/config.toml'), '[env]\nnode = "ignored"\n\n[tools]\nnode = "22"\npython = "3.12"\n');
     // Without the `22` link mise usually keeps, the newest 22.x still answers.
     expect(dirs()).toEqual([bin]);
+    // The `22` link is resolved: moved to another version, it is a new path.
     link('./22.11.0', join(installs, '22'));
-    expect(dirs()).toEqual([join(installs, '22', 'bin')]);
+    expect(dirs()).toEqual([bin]);
     file(join(home, '.config/mise/config.toml'), '[tools]\nnode = ["20", "22"]\n');
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
     file(join(home, '.config/mise/config.toml'), "[tools]\nnode = '20'\n");
@@ -179,7 +185,7 @@ describe.skipIf(!posix)('Node version managers', () => {
     file(join(home, '.local/share/mise/shims/claude'), '#!/bin/sh\n', 0o755);
     expect(dirs()).toEqual([join(home, '.local/share/mise/shims')]);
     link('./22.11.0', join(installs, 'lts'));
-    expect(dirs()).toEqual([join(installs, 'lts', 'bin'), join(home, '.local/share/mise/shims')]);
+    expect(dirs()).toEqual([bin, join(home, '.local/share/mise/shims')]);
     // MISE_GLOBAL_CONFIG_FILE replaces config.toml.
     file(join(home, 'mise-global.toml'), '[tools]\nnode = "20.1.0"\n');
     expect(dirs({ MISE_GLOBAL_CONFIG_FILE: join(home, 'mise-global.toml') })).toEqual([join(installs, '20.1.0', 'bin'), join(home, '.local/share/mise/shims')]);
@@ -200,15 +206,17 @@ describe.skipIf(!posix)('Node version managers', () => {
     const bin = prefix(join(home, '.asdf/installs/nodejs/22.11.0'));
     const older = prefix(join(home, '.asdf/installs/nodejs/20.1.0'));
     file(join(home, '.tool-versions'), 'python 3.12.0\nnodejs 22.11.0 20.1.0\n');
-    expect(dirs()).toEqual([bin]);
+    expect(dirs()).toEqual([bin, older]);
     expect(dirs({ ASDF_NODEJS_VERSION: '20.1.0' })).toEqual([older]);
     // asdf 0.16 names the file ASDF_TOOL_VERSIONS_FILENAME; the shell versions, ASDF_DEFAULT_TOOL_VERSIONS_FILENAME.
     file(join(home, 'pins'), 'nodejs 20.1.0\n');
     expect(dirs({ ASDF_TOOL_VERSIONS_FILENAME: 'pins' })).toEqual([older]);
     expect(dirs({ ASDF_DEFAULT_TOOL_VERSIONS_FILENAME: 'pins' })).toEqual([older]);
+    // Every version the line names, in order, as an asdf shim tries them: a command only in the second is found.
+    expect(dirs({ ASDF_TOOL_VERSIONS_FILENAME: '.tool-versions' })).toEqual([bin, older]);
     const shims = join(home, '.asdf/shims');
     file(join(shims, 'codex'), '#!/bin/sh\n', 0o755);
-    expect(dirs()).toEqual([bin, shims]);
+    expect(dirs()).toEqual([bin, older, shims]);
     rmSync(join(home, '.tool-versions'));
     expect(dirs()).toEqual([shims]);
     expect(dirs({ ASDF_DATA_DIR: join(home, 'nowhere') })).toEqual([]);
@@ -250,9 +258,10 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(which('opencode')).toBe(join(local, 'opencode'));
       // Codex is only in nvm: found after the inherited PATH, and started with nvm's Node first.
       expect(resolveCommand(shippedLinux('codex'))?.shown).toBe(join(nvm, 'codex'));
-      expect(nodeManagerLaunchPath(join(nvm, 'codex'), process.env['PATH'])).toBe(`${nvm}:${system}:${local}`);
+      // Added in front, its own entry kept where it was.
+      expect(nodeManagerLaunchPath(join(nvm, 'codex'), process.env['PATH'])).toBe(`${nvm}:${system}:${local}:${nvm}`);
       // Through the link's target, the package's own script, too.
-      expect(nodeManagerLaunchPath(join(nvm, '../lib/node_modules/@openai/codex/cli.js'), `${system}:${nvm}`)).toBe(`${nvm}:${system}`);
+      expect(nodeManagerLaunchPath(join(nvm, '../lib/node_modules/@openai/codex/cli.js'), `${system}:${nvm}`)).toBe(`${nvm}:${system}:${nvm}`);
       // Anything else keeps the PATH it is given.
       expect(nodeManagerLaunchPath(join(local, 'claude'), process.env['PATH'])).toBeNull();
       expect(nodeManagerLaunchPath('codex', process.env['PATH'])).toBeNull();
@@ -278,9 +287,23 @@ describe.skipIf(!posix)('Node version managers', () => {
     // An older nvm version, not the default, holding Pi.
     const old = prefix(join(home, '.nvm/versions/node/v20.1.0'));
     marker(old, 'nvm20');
-    // A launcher ahead of everything, as the BoiteOS one: it runs the next `codex` on PATH, fnm's.
+    // A launcher ahead of everything, under the BoiteOS shim's rule: the first copy after its own
+    // folder; one before it counts only when that folder is not on PATH. Here that is fnm's.
     const launchers = join(home, 'launchers');
-    file(join(launchers, 'codex'), `#!/bin/sh\nIFS=:\nfor d in $PATH; do [ "$d" = "${launchers}" ] && continue; [ -x "$d/codex" ] && exec "$d/codex" "$@"; done\nexit 127\n`, 0o755);
+    file(join(launchers, 'codex'), [
+      '#!/bin/sh',
+      `here=${launchers}; seen=; real=; after=; IFS=:`,
+      'for d in $PATH; do',
+      '  if [ "$d" = "$here" ]; then seen=1; continue; fi',
+      '  [ -x "$d/codex" ] || continue',
+      '  if [ -n "$seen" ]; then real=$d/codex; break; fi',
+      '  [ -n "$after" ] || after=$d/codex',
+      'done',
+      '[ -n "$real" ] || [ -n "$seen" ] || real=$after',
+      '[ -n "$real" ] || { echo "no codex after $here" >&2; exit 127; }',
+      'exec "$real" "$@"',
+      '',
+    ].join('\n'), 0o755);
     process.env['PATH'] = `${launchers}:${system}:/usr/bin:/bin`;
     const stop = useNodeManagers(process.env, home, 'linux');
     forgetWhich();
@@ -311,6 +334,12 @@ describe.skipIf(!posix)('Node version managers', () => {
         expect(await nodeOf(join(old, 'pi'), how)).toBe('nvm20');
         expect(await nodeOf(join(launchers, 'codex'), how)).toBe('fnm');
       }
+      // A second copy between the launcher and fnm is the one the launcher runs, with the PATH it was given.
+      const native = join(home, 'native');
+      file(join(native, 'codex'), '#!/bin/sh\necho native\n', 0o755);
+      process.env['PATH'] = `${launchers}:${native}:${system}:/usr/bin:/bin:${fnm}`;
+      forgetWhich();
+      for (const how of ['spawn', 'spawnPiped', 'spawnChild'] as const) expect(await nodeOf(join(launchers, 'codex'), how)).toBe('native');
       // The login terminal runs an npm candidate as `<install>/bin/node <script>`: that install first too.
       expect(withOwnNode(join(old, 'node'), { PATH: system, HOME: home })).toEqual({ PATH: `${old}:${system}`, HOME: home });
       expect(withOwnNode(join(system, 'node'), { PATH: system })).toEqual({ PATH: system });
@@ -426,7 +455,7 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(env['PATH']).toBe(`/a:${v24}`);
       // The old default is still a Node of nvm's: a copy left there runs with it.
       expect(nodeManagerLaunchPath(join(v22, 'claude'), env['PATH'])).toBe(`${v22}:/a:${v24}`);
-      expect(nodeManagerLaunchPath(join(v24, 'claude'), env['PATH'])).toBe(`${v24}:/a`);
+      expect(nodeManagerLaunchPath(join(v24, 'claude'), env['PATH'])).toBe(`${v24}:/a:${v24}`);
     } finally {
       stop();
     }
@@ -456,7 +485,7 @@ describe.skipIf(!posix)('Node version managers', () => {
       registry.restore(before);
       expect(process.env['PATH']).toBe(path);
       expect(path).toBe(`${DESKTOP_PATH}:${v22}`);
-      expect(nodeManagerLaunchPath(join(v22, 'claude'), path)).toBe(`${v22}:${DESKTOP_PATH}`);
+      expect(nodeManagerLaunchPath(join(v22, 'claude'), path)).toBe(`${v22}:${DESKTOP_PATH}:${v22}`);
       expect(claude()).toBe(join(v22, 'claude'));
     } finally {
       stop();

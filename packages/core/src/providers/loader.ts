@@ -343,7 +343,7 @@ export class ProviderRegistry {
   restore(snapshot: { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; paths?: ReturnType<typeof nodeManagerState> }): void {
     this.entries = snapshot.entries;
     this.rejected = snapshot.rejected;
-    if (snapshot.paths !== undefined && (process.env['PATH'] !== snapshot.paths.path || nodeManagerState().places !== snapshot.paths.places)) {
+    if (snapshot.paths !== undefined && (process.env['PATH'] !== snapshot.paths.path || nodeManagerState().read?.places !== snapshot.paths.read?.places)) {
       restoreNodeManagerState(snapshot.paths);
       forgetWhich();
     }

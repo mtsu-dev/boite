@@ -811,8 +811,9 @@ manager's own files at core startup, without starting a shell, and:
   the one it starts; a copy only a manager holds is found after them.
 - starts a program that lives in any Node a manager installed (the default
   or another version), or a launcher whose next copy on PATH does (the
-  BoiteOS launcher, a tracer), with that Node's `bin` first on its own PATH
-  (`withOwnNode` in `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`,
+  BoiteOS launcher, a tracer), with that Node's `bin` added first on its own
+  PATH, its other entries left in place so a launcher still finds the copy
+  after its own folder (`withOwnNode` in `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`,
   `spawnChild` and the login terminal). A script agent's `#!/usr/bin/env node`
   and the `node` or `npm` its commands call are then its own Node's, not an
   older system Node or another manager's: with nvm and fnm both set up, fnm's
@@ -832,13 +833,14 @@ one: its directories are not appended again, only the other managers'.
 | fnm | `$FNM_DIR`, else the first of `$XDG_DATA_HOME/fnm` (`~/.local/share/fnm`), `~/.fnm`, `~/Library/Application Support/fnm` on macOS, as fnm picks it | the install the `aliases/default` link points at, inside that folder |
 | Volta | `$VOLTA_HOME`, `~/.volta` | its `bin` shims |
 | mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml`, else `~/.tool-versions`, matched in `installs/node`; then `shims` |
-| asdf | `$ASDF_DATA_DIR`, `~/.asdf` | the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` (`$ASDF_TOOL_VERSIONS_FILENAME`, `$ASDF_DEFAULT_TOOL_VERSIONS_FILENAME`) names in `installs/nodejs`, then its `shims` |
+| asdf | `$ASDF_DATA_DIR`, `~/.asdf` | the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` (`$ASDF_TOOL_VERSIONS_FILENAME`, `$ASDF_DEFAULT_TOOL_VERSIONS_FILENAME`) names in `installs/nodejs`, each version of that line in order as its shims try them, then its `shims` |
 
 Alias and config files are read only when they are small regular files; an
 nvm alias is never read through a link, nor through a folder that leads out of
-`alias`. For
+nvm's folder or of `alias`. For
 mise and asdf an install named outright counts (mise keeps `22`, `latest`
-and `lts` links beside its versions), else the newest install a numeric version
+and `lts` links beside its versions; the version a link points at goes on
+PATH, so a moved link is a new directory), else the newest install a numeric version
 is a prefix of. A name only the manager resolves (`lts-iron`, `ref:`, `path:`)
 adds no install: the shims answer for it. A root set only in a shell file
 (`NVM_DIR` in `.bashrc` pointing elsewhere) is not seen; mise's `conf.d` and

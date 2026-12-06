@@ -84,8 +84,9 @@ try {
   if (process.platform !== 'win32' && !providers.loaded.find(value => value.id === 'claude')?.available) {
     throw new Error('Desktop launch did not discover a CLI installed in ~/.local/bin');
   }
-  if (process.platform !== 'win32' && !providers.loaded.find(value => value.id === 'codex')?.available) {
-    throw new Error("Desktop launch did not discover a CLI installed in nvm's default Node");
+  const codex = providers.loaded.find(value => value.id === 'codex');
+  if (process.platform !== 'win32' && (!codex?.available || !codex.executable?.endsWith(join('.nvm', 'versions', 'node', 'v22.11.0', 'bin', 'codex')))) {
+    throw new Error(`Desktop launch did not discover the CLI installed in nvm's default Node: ${codex?.executable ?? 'none'}`);
   }
   const project = await client.call('projects.add', { path: projectDirectory });
   const account = (await client.call('accounts.list', {})).find(value => value.providerId === 'echo');
