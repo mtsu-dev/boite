@@ -553,12 +553,14 @@ export function registerProviderMethods(core: Core): void {
   // a reload that changes none of it leaves every client and cached model list alone.
   const fingerprint = (result: ProviderLoadResult): string =>
     JSON.stringify([result, result.loaded.map((summary) => core.providers.get(summary.id))]);
-  let listed = fingerprint(core.providers.list());
+  let shown = core.providers.list();
+  let listed = fingerprint(shown);
   /** True when the list differs from the last one announced. */
   const noteListed = (result: ProviderLoadResult): boolean => {
     const now = fingerprint(result);
     if (now === listed) return false;
     listed = now;
+    shown = result;
     return true;
   };
   core.providers.installs.attach({
@@ -601,12 +603,15 @@ export function registerProviderMethods(core: Core): void {
     }
     await core.providers.settle();
   };
-  // Reloads still running: each announces its own change once its default accounts are stored.
-  const reloads = new Set<Promise<unknown>>();
+  // Reloads run one after the other, each storing the default accounts of the registry it loaded; this counts the ones
+  // running or waiting, which announce their change themselves.
+  let reloadsDone: Promise<unknown> = Promise.resolve();
+  let reloading = 0;
   const settledList = async (): Promise<ProviderLoadResult> => {
     await settledReads();
-    // A list overlapping a reload waits for it: the new setup shows only once the reload stored its accounts, or failed.
-    while (reloads.size > 0) await Promise.allSettled([...reloads]);
+    // A list overlapping a reload answers what was last announced: the reload's
+    // setup shows only once it stored its accounts, through its own announce.
+    if (reloading > 0) return shown;
     // A change no client has heard of yet is announced before this answer
     // shows it: a client that read the new setup first would keep model lists
     // answered under the old one.
@@ -634,7 +639,7 @@ export function registerProviderMethods(core: Core): void {
   const announce = (after: string, strict = false): void => {
     if (core.stopping || core.journal.isClosed()) return;
     // A running reload announces at its end what changed until then.
-    if (!strict && reloads.size > 0) return;
+    if (!strict && reloading > 0) return;
     if (strict) core.accounts.ensureDefaults();
     if (!noteListed(core.providers.list())) return;
     if (!strict) {
@@ -677,15 +682,15 @@ export function registerProviderMethods(core: Core): void {
   }, () => { settledOnce = true; });
   // The reload announces what the load changed, once, before any client is answered with it.
   const reload = (): Promise<ProviderLoadResult> => {
-    const run = (async () => {
+    reloading++;
+    const run = reloadsDone.then(async () => {
       core.providers.load();
       await settledReads();
       announce('a reload', true);
       return core.providers.list();
-    })();
-    reloads.add(run);
-    const done = (): void => { reloads.delete(run); };
-    run.then(done, done);
+    });
+    const done = (): void => { reloading--; };
+    reloadsDone = run.then(done, done);
     return run;
   };
   core.router.register('providers.reload', reload);

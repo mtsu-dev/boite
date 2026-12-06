@@ -605,10 +605,11 @@ reads no commands from Muse's session protocol.
   waits for it, five seconds at most: `providers.list`, `providers.reload`,
   the turns a restart hands over, and the version read after an update, whose
   updater has just rewritten the program. A `providers.list` answer that shows
-  a change no client has heard of yet sends `providers.updated` first. A
-  `providers.list` that overlaps a reload waits for that reload, which
-  announces its change only once the default accounts of what it loaded are
-  stored; a reload that cannot store them fails and announces nothing. A program that could not be run is
+  a change no client has heard of yet sends `providers.updated` first.
+  Reloads run one after the other, and each announces its change only once
+  the default accounts of what it loaded are stored; a reload that cannot
+  store them fails and announces nothing. A `providers.list` that overlaps a
+  reload does not wait for it: it answers the list last announced. A program that could not be run is
   passed over for the candidate behind it and asked again a minute later. A
   provider that is turned off is listed from what is already known and its
   program is never asked; turning it on asks it. A launcher script that

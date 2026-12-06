@@ -371,6 +371,7 @@ describe('providers', () => {
     spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
     const listed = lister.call('providers.list', {}).then((result) => { heard.push(`listed ${result.loaded.find((item) => item.id === 'mine')?.descriptorRevision}`); });
     await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 1);
+    const old = harness.core.providers.summary('mine')!.descriptorRevision;
     const body = validDescriptor();
     (body.profiles as Record<string, Record<string, unknown>>)[currentOs()]!.launch = { args: ['--other'] };
     writeUserDescriptor('mine.json', body);
@@ -381,12 +382,13 @@ describe('providers', () => {
     await Bun.sleep(50);
     gates[1]!();
     await Promise.all([listed, reloaded]);
-    // A client that read the new setup before hearing of it would keep model lists the change dropped.
-    expect(heard.indexOf(`updated ${revision}`)).toBeGreaterThanOrEqual(0);
-    expect(heard.indexOf(`updated ${revision}`)).toBeLessThan(heard.indexOf(`listed ${revision}`));
+    await waitFor(() => heard.includes(`updated ${revision}`));
+    // A client that read the new setup before hearing of it would keep model lists the change dropped: the list answers
+    // the setup last announced, and the reload announces its own.
+    expect(heard).toEqual([`listed ${old}`, `updated ${revision}`]);
   });
 
-  test('a reload whose default accounts cannot be stored fails, and a list overlapping it announces the new provider only after', async () => {
+  test('a reload whose default accounts cannot be stored fails and announces nothing, and a list overlapping it answers without its provider', async () => {
     const client = await harness.connect();
     const heard: string[] = [];
     client.on('providers.updated', (result) => { if (result.loaded.some((item) => item.id === 'mine')) heard.push('updated mine'); });
@@ -411,8 +413,40 @@ describe('providers', () => {
     gates[1]!();
     await Promise.all([listed, reloaded]);
     expect(failed).toBe(true);
-    expect(heard[0]).toBe('reload failed');
-    expect(heard.slice(1)).toEqual(['updated mine', 'listed mine']);
+    await Bun.sleep(50);
+    expect(heard).toEqual(['listed without', 'reload failed']);
+  });
+
+  test('two reloads in a row each store the default accounts of what they loaded, and a list during them answers at once', async () => {
+    const client = await harness.connect();
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    // The journal refuses the default account of the second provider, once.
+    const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+    let refused = false;
+    harness.core.accounts.ensureDefaults = () => {
+      if (!refused && harness.core.providers.list().loaded.some((item) => item.id === 'other')) {
+        refused = true;
+        throw new Error('the journal refused the write');
+      }
+      return ensureDefaults();
+    };
+    writeUserDescriptor('mine.json', validDescriptor());
+    const order: string[] = [];
+    const first = client.call('providers.reload', {}).then(() => { order.push('first ok'); }, () => { order.push('first failed'); });
+    await waitFor(() => gates.length === 1);
+    writeUserDescriptor('other.json', { ...validDescriptor(), id: 'other', name: 'Other' });
+    const second = client.call('providers.reload', {}).then(() => { order.push('second ok'); }, () => { order.push('second failed'); });
+    // A list while they run answers with what was last announced, after its own reads only.
+    const listed = client.call('providers.list', {}).then(() => { order.push('listed'); });
+    await Bun.sleep(50);
+    for (let opened = 0; opened < 3; opened++) {
+      await waitFor(() => gates.length > opened);
+      gates[opened]!();
+      await Bun.sleep(20);
+    }
+    await Promise.all([first, second, listed]);
+    expect(order).toEqual(['first ok', 'listed', 'second failed']);
   });
 
   test('a revision is keyed to its installation: it holds over a restart, and the same descriptor elsewhere gives another', () => {
