@@ -1,5 +1,5 @@
 import { accessSync, closeSync, constants, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { basename, delimiter, dirname, normalize, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, normalize, resolve, sep } from 'node:path';
 import type { ExecutableCandidate, Os, OsProfile, ProviderDescriptor } from '@boite/contracts';
 import { currentOs } from '../paths.ts';
 import { codexBehindLauncher } from './codex-launcher.ts';
@@ -158,8 +158,16 @@ function startsWithShebang(path: string): boolean {
  * `isLauncherScript` covers, is returned as is. The updater reads that copy's
  * install and still runs `found`, so the wrapper's own caps apply to it.
  */
-export function programBehindWrappers(found: string, PATH = process.env['PATH']): string {
-  return wrapperChain(found, false, PATH).at(-1) ?? found;
+export function programBehindWrappers(found: string, PATH = process.env['PATH'], cwd?: string): string {
+  return wrapperChain(found, false, PATH, cwd).at(-1) ?? found;
+}
+
+/** Where Boite's own probes and updates of an agent start (`core.dataDir`), set by the provider registry. */
+let probeDirectory: string | null = null;
+
+/** Sets {@link probeDirectory}: a relative or empty PATH entry of a wrapper chain read for them is read from there. */
+export function setProbeDirectory(dir: string | null): void {
+  probeDirectory = dir;
 }
 
 /**
@@ -169,7 +177,7 @@ export function programBehindWrappers(found: string, PATH = process.env['PATH'])
  * With `every`, the copies after the first program that is no wrapper count too:
  * the wrapper may pick any install of its name further down PATH.
  */
-export function wrapperChain(found: string, every = false, PATH = process.env['PATH']): string[] {
+export function wrapperChain(found: string, every = false, PATH = process.env['PATH'], cwd = probeDirectory ?? process.cwd()): string[] {
   if (process.platform === 'win32') return [];
   // A Node manager's shim (asdf, mise), or a link to one, is a script that picks its own install, never the next copy on PATH.
   const wraps = (path: string): boolean => {
@@ -182,8 +190,9 @@ export function wrapperChain(found: string, every = false, PATH = process.env['P
   const chain: string[] = [];
   let copy = found;
   let first = true;
-  for (const dir of (PATH ?? '').split(delimiter)) {
-    if (dir.length === 0) continue;
+  // A relative or empty entry (the current directory) is read from the directory the program starts in.
+  for (const entry of (PATH ?? '').split(delimiter)) {
+    const dir = isAbsolute(entry) ? entry : resolve(cwd, entry);
     const hit = which(name, dir);
     if (hit === null) continue;
     // Only the program PATH resolves runs a wrapper's contract; a file named outright is what it says.

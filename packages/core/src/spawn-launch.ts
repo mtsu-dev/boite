@@ -24,7 +24,7 @@ export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E
   const seen = PATH.split(delimiter).map((entry) => (isAbsolute(entry) ? entry : resolve(cwd, entry))).join(delimiter);
   const found = isAbsolute(program) ? program : resolveSpawnCommand(program, { PATH: seen });
   if (!isAbsolute(found)) return [program, env];
-  const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, seen), PATH);
+  const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, seen, cwd), PATH);
   return own === null ? [program, env] : [found, { ...(env ?? process.env), PATH: own } as E];
 }
 

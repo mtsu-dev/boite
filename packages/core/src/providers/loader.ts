@@ -19,7 +19,7 @@ import type { Core } from '../core.ts';
 import { writesTitles } from '../drivers/index.ts';
 import { InstallManager } from './install.ts';
 import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, LATEST_MAX_AGE_MS, resolveLatestInstall } from './install-latest.ts';
-import { detectResolves, HOST_CANDIDATES, hostAgentsEnabled, launcherScriptOnly, pendingCommandVersion, profileFor, resolveCommand } from './resolve.ts';
+import { detectResolves, HOST_CANDIDATES, hostAgentsEnabled, launcherScriptOnly, pendingCommandVersion, profileFor, resolveCommand, setProbeDirectory } from './resolve.ts';
 import { Rejection, validateDescriptor } from './validate.ts';
 import { attachVersions, loadVersions, readVersion, versionsSettled } from './versions.ts';
 import { programName } from '../threads/provider-process-log.ts';
@@ -224,6 +224,8 @@ export class ProviderRegistry {
   constructor(dataDir: string, warn: (message: string) => void = () => {}) {
     this.#dataDir = dataDir;
     this.#warn = warn;
+    // Version reads and updates start there (`core.dataDir`): the copy behind a launcher is read from the same place.
+    setProbeDirectory(dataDir);
     this.installs = new InstallManager(dataDir);
     // Before the first resolution: a candidate that names a major resolves at once from what the last run read.
     loadVersions(join(dataDir, VERSIONS_FILE));

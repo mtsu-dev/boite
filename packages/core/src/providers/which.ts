@@ -1,4 +1,6 @@
 import { existsSync } from 'node:fs';
+import { delimiter, dirname } from 'node:path';
+import { staleNodeShim } from './node-managers.ts';
 
 /**
  * How long a PATH lookup is trusted. A program installed outside Boite (an
@@ -23,7 +25,14 @@ export function which(name: string, PATH = process.env['PATH'] ?? ''): string | 
   const now = Date.now();
   const kept = remembered.get(key);
   if (kept !== undefined && now - kept.at < WHICH_TTL_MS && (kept.hit === null || existsSync(kept.hit))) return kept.hit;
-  const hit = Bun.which(name, { PATH });
+  let hit = Bun.which(name, { PATH });
+  // A mise or asdf shim only an unselected Node version answers for is no program: the lookup goes on past its folder.
+  for (let rest = PATH; hit !== null && staleNodeShim(hit);) {
+    const skipped = dirname(hit);
+    const next = rest.split(delimiter).filter((entry) => entry !== skipped).join(delimiter);
+    hit = next === rest ? null : Bun.which(name, { PATH: next });
+    rest = next;
+  }
   if (remembered.size >= WHICH_MAX_ENTRIES) remembered = new Map();
   remembered.set(key, { at: now, hit });
   return hit;

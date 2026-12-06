@@ -12,7 +12,7 @@ import { createPosixPlatform } from '../src/platform/posix.ts';
 import { ProcRegistry } from '../src/procs.ts';
 import { ownNodeLaunch, withOwnNode } from '../src/spawn-launch.ts';
 import { ProviderRegistry } from '../src/providers/loader.ts';
-import { programBehindWrappers, resolveCommand } from '../src/providers/resolve.ts';
+import { programBehindWrappers, resolveCommand, setProbeDirectory } from '../src/providers/resolve.ts';
 import { forgetWhich, which } from '../src/providers/which.ts';
 
 const posix = process.platform !== 'win32';
@@ -166,7 +166,7 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs({ VOLTA_HOME: moved })).toEqual([join(moved, 'bin')]);
   });
 
-  test('mise: the global node of config.toml, through its prefix link or the newest match, else its shims', () => {
+  test('mise: the global node of config.toml, each version in order, then its shims', () => {
     const installs = join(home, '.local/share/mise/installs/node');
     const bin = prefix(join(installs, '22.11.0'));
     prefix(join(installs, '20.1.0'));
@@ -177,6 +177,8 @@ describe.skipIf(!posix)('Node version managers', () => {
     link('./22.11.0', join(installs, '22'));
     expect(dirs()).toEqual([bin]);
     file(join(home, '.config/mise/config.toml'), '[tools]\nnode = ["20", "22"]\n');
+    expect(dirs()).toEqual([join(installs, '20.1.0', 'bin'), bin]);
+    file(join(home, '.config/mise/config.toml'), '[tools]\nnode = { version = "20", os = ["linux"] }\n');
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
     file(join(home, '.config/mise/config.toml'), "[tools]\nnode = '20'\n");
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
@@ -185,16 +187,20 @@ describe.skipIf(!posix)('Node version managers', () => {
     file(join(home, '.config/mise/config.toml'), '[tools]\nnode = { version = "lts" }\n');
     file(join(home, '.local/share/mise/shims/claude'), '#!/bin/sh\n', 0o755);
     expect(dirs()).toEqual([join(home, '.local/share/mise/shims')]);
-    // Beside a known install the shims are left out: a `claude` shim left by another version is not this one's.
     link('./22.11.0', join(installs, 'lts'));
-    expect(dirs()).toEqual([bin]);
+    expect(dirs()).toEqual([bin, join(home, '.local/share/mise/shims')]);
     // MISE_GLOBAL_CONFIG_FILE replaces config.toml.
     file(join(home, 'mise-global.toml'), '[tools]\nnode = "20.1.0"\n');
-    expect(dirs({ MISE_GLOBAL_CONFIG_FILE: join(home, 'mise-global.toml') })).toEqual([join(installs, '20.1.0', 'bin')]);
+    const shims = join(home, '.local/share/mise/shims');
+    expect(dirs({ MISE_GLOBAL_CONFIG_FILE: join(home, 'mise-global.toml') })).toEqual([join(installs, '20.1.0', 'bin'), shims]);
     // MISE_NODE_VERSION wins over every config, as in mise, each version it names in order.
-    expect(dirs({ MISE_NODE_VERSION: '20' })).toEqual([join(installs, '20.1.0', 'bin')]);
-    expect(dirs({ MISE_NODE_VERSION: '23 20' })).toEqual([join(installs, '23.0.0', 'bin'), join(installs, '20.1.0', 'bin')]);
-    expect(dirs({ MISE_NODE_VERSION: '21 20' })).toEqual([join(installs, '20.1.0', 'bin')]);
+    expect(dirs({ MISE_NODE_VERSION: '20' })).toEqual([join(installs, '20.1.0', 'bin'), shims]);
+    expect(dirs({ MISE_NODE_VERSION: '23 20' })).toEqual([join(installs, '23.0.0', 'bin'), join(installs, '20.1.0', 'bin'), shims]);
+    expect(dirs({ MISE_NODE_VERSION: '21 20' })).toEqual([join(installs, '20.1.0', 'bin'), shims]);
+    // ~/.tool-versions too, every version of its line.
+    rmSync(join(home, '.config/mise/config.toml'));
+    file(join(home, '.tool-versions'), 'node 21 20.1.0 22\n');
+    expect(dirs()).toEqual([join(installs, '20.1.0', 'bin'), bin, shims]);
   });
 
   test('nvm: an alias that climbs out of its folder or loops gives nothing', () => {
@@ -224,8 +230,7 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs({ ASDF_NODEJS_VERSION: '22' })).toEqual([]);
     const shims = join(home, '.asdf/shims');
     file(join(shims, 'codex'), '#!/bin/sh\n', 0o755);
-    // A `codex` shim another version left, beside known installs that lack it, is not added: asdf would refuse it.
-    expect(dirs()).toEqual([bin, older]);
+    expect(dirs()).toEqual([bin, older, shims]);
     expect(dirs({ ASDF_NODEJS_VERSION: '22' })).toEqual([shims]);
     rmSync(join(home, '.tool-versions'));
     expect(dirs()).toEqual([shims]);
@@ -397,6 +402,16 @@ describe.skipIf(!posix)('Node version managers', () => {
       const spawned = procs.spawn('node-managers', join(launchers, 'codex'), [], { agentRoot: false, cwd: home });
       expect((await new Response(spawned.proc.stdout as ReadableStream).text()).trim()).toBe('system');
       await spawned.exited;
+      // The updater and the version reads start in the core's data folder: the copy they read behind the
+      // launcher is the one found from there, as their own spawn finds it.
+      try {
+        setProbeDirectory(home);
+        expect(programBehindWrappers(join(launchers, 'codex'))).toBe(join(home, 'rel/codex'));
+        setProbeDirectory(project);
+        expect(programBehindWrappers(join(launchers, 'codex'))).toBe(join(fnm, 'codex'));
+      } finally {
+        setProbeDirectory(null);
+      }
       process.env['PATH'] = `${launchers}:${own}:${system}:/usr/bin:/bin:${fnm}`;
       forgetWhich();
       // A named pipe on PATH is no script to read: the launch never blocks on it.
@@ -534,7 +549,33 @@ describe.skipIf(!posix)('Node version managers', () => {
       forgetWhich();
       expect([name, resolveCommand(shippedLinux('codex'))?.shown]).toEqual([name, join(v20, 'codex')]);
       stop();
+      // A selected version that is not installed at all: no shim answers for Codex either.
+      rmSync(v22, { recursive: true });
+      at.pick('22.11.0');
+      process.env['PATH'] = DESKTOP_PATH;
+      stop = useNodeManagers(process.env, home, 'linux');
+      forgetWhich();
+      expect([name, resolveCommand(shippedLinux('codex'))?.shown ?? null]).toEqual([name, null]);
+      stop();
     }
+    // A command another mise backend installs (`npm:`, `aqua:`) is reached through its shim only: it stays,
+    // even when an unselected Node version holds a copy too.
+    const installs = layouts.mise.installs;
+    file(join(installs, '../npm-anthropic-ai-claude-code/1.0.0/bin/claude'), '#!/bin/sh\n', 0o755);
+    layouts.mise.pick('22.11.0');
+    process.env['PATH'] = DESKTOP_PATH;
+    let stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    expect(resolveCommand(shippedLinux('claude'))?.shown).toBe(join(layouts.mise.shims, 'claude'));
+    expect(resolveCommand(shippedLinux('codex'))?.shown ?? null).toBeNull();
+    stop();
+    // A name only mise resolves (`lts`) leaves every shim to it.
+    layouts.mise.pick('lts');
+    process.env['PATH'] = DESKTOP_PATH;
+    stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    expect(resolveCommand(shippedLinux('codex'))?.shown).toBe(join(layouts.mise.shims, 'codex'));
+    stop();
   });
 
   test('a reload follows a changed default without stacking the old one', () => {
