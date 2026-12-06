@@ -420,6 +420,40 @@ test('only the owner merges: a paired phone and a mochi are refused', async () =
   expect(h.core.workforce.records.list('profile').map(agent => agent.status)).toEqual(['active', 'active']);
 });
 
+test('a step after the write committed that throws leaves the merge whole: its thread, brain and state stay, the old ones stay archived, and the undo works', async () => {
+  const { h, owner } = await start();
+  const root = mkdtempSync(join(tmpdir(), 'boite-merge-brains-'));
+  dirs.push(root);
+  await owner.call('agents.brain.root', { path: root });
+  const ada = await mochi(h, owner, 'Ada');
+  const bob = await mochi(h, owner, 'Bob');
+  const ws = h.core.workforce;
+  const sync = ws.triggers.syncWatches.bind(ws.triggers);
+  let armed = true;
+  // Only the call the merge and its undo make once their write committed: it names no mochi.
+  const spy = spyOn(ws.triggers, 'syncWatches').mockImplementation((agentId?: string, projectId?: string) => {
+    if (armed && agentId === undefined && projectId === undefined) { armed = false; throw new Error('watch store down'); }
+    sync(agentId, projectId);
+  });
+  try {
+    const done = ws.merges.merge({ agentIds: [ada.id, bob.id], into: ada.id, name: 'Atelier' });
+    expect(armed).toBe(false);
+    expect(ws.agentOfThread(done.threadId)?.id).toBe(done.agentId);
+    expect(brainOf(h, done.agentId).startsWith(root)).toBe(true);
+    expect(readFileSync(join(brainOf(h, done.agentId), 'MEMORY.md'), 'utf8')).toContain('# Atelier: map');
+    expect(ws.records.get('profile', done.agentId).status).toBe('active');
+    for (const id of [ada.id, bob.id]) expect(ws.records.get('profile', id).status).toBe('archived');
+    expect(merging(h)).toEqual([]);
+    expect(ws.merges.info(done.agentId)!.undo).toBeNull();
+
+    armed = true;
+    expect(ws.merges.undo({ agentId: done.agentId }).agentIds).toEqual([ada.id, bob.id]);
+    expect(armed).toBe(false);
+    for (const id of [ada.id, bob.id]) expect(ws.records.get('profile', id).status).toBe('active');
+    expect(ws.records.get('profile', done.agentId).status).toBe('archived');
+  } finally { spy.mockRestore(); }
+});
+
 test('the merged mochi wakes once to introduce itself and list its routines', async () => {
   const { h, owner } = await start();
   const ada = await mochi(h, owner, 'Ada');

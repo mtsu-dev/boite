@@ -2098,7 +2098,10 @@ Archived threads), records `agents:merged-into:<old>` and the
 `MergeRecord` in `agents:merge:<agentId>`, and appends `agents.merged`. A
 failure before the commit removes the folder; a core stopped in between finds
 the setting at its next start and removes it. The same `requestId` returns the
-first answer. Once committed the mochi wakes once (`MERGE_PROMPT`): it reads
+first answer. Once committed the merge stands: a step after it that fails
+(event watches, the first turn, the clients' refresh) is logged and the caller
+still gets the result; the undo does the same. Once committed the mochi wakes
+once (`MERGE_PROMPT`): it reads
 its map, introduces itself in two sentences and proposes, without changing
 any, which routines could be combined. The old mochis keep everything they
 held: nothing of theirs is rewritten. Recall (`agents.memory.recall`) reads

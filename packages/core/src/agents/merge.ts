@@ -588,30 +588,39 @@ export class BotMerges {
     const workspace = join(this.#core.dataDir, 'agent-workspaces', agentId);
     const path = this.#store.resident.reserveBrain(agentId, name);
     this.#core.journal.setSetting(`${MERGING}${agentId}`, { path, workspace, at } satisfies Staged);
-    const write: { ran: boolean; session: AgentSession | null } = { ran: false, session: null };
+    const write: { ran: boolean; committed: boolean; session: AgentSession | null } = { ran: false, committed: false, session: null };
+    let result: AgentMergeResult;
     try {
       this.#write(root, path, layout);
-      const result = this.#core.bus.afterCommit(() => {
+      result = this.#core.bus.afterCommit(() => {
         const run = (): AgentMergeResult => {
           write.ran = true;
           const done = this.#commit(agentId, name, sources, layout, plan, at, created => { write.session = created; });
           this.failBeforeCommit?.();
           return done;
         };
-        return requestId === undefined ? this.#store.records.transaction(run) : this.#store.records.command('agents-merge', requestId, payload, run);
+        const done = requestId === undefined ? this.#store.records.transaction(run) : this.#store.records.command('agents-merge', requestId, payload, run);
+        write.committed = true;
+        return done;
       });
-      // The same request answered meanwhile: its merge is that one, this folder is not needed.
-      if (!write.ran) { this.#discard(agentId); return result; }
-      const merged = this.#store.records.get('profile', agentId);
-      this.#store.triggers.syncWatches();
-      this.#hooks.wakeSoon(merged, 'merged', 'Just merged', MERGE_PROMPT);
-      this.#store.changed();
-      return result;
     } catch (error) {
+      // Only a merge that never committed is taken back: one that did stands whole, its thread and brain kept.
+      if (write.ran && write.committed) throw error;
       if (write.session !== null) this.#hooks.forgetThread(write.session.threadId);
       try { this.#discard(agentId); } catch (cleanup) { this.#core.log('warn', `merge ${agentId}: its folder stays after a failed merge: ${messageOf(cleanup)}`); }
       throw error;
     }
+    // The same request answered meanwhile: its merge is that one, this folder is not needed.
+    if (!write.ran) { this.#discard(agentId); return result; }
+    this.#follow(`merge ${agentId}: watching its events`, () => this.#store.triggers.syncWatches());
+    this.#follow(`merge ${agentId}: its first turn`, () => this.#hooks.wakeSoon(this.#store.records.get('profile', agentId), 'merged', 'Just merged', MERGE_PROMPT));
+    this.#follow(`merge ${agentId}: telling the clients`, () => this.#store.changed());
+    return result;
+  }
+
+  /** A step after a merge or its undo committed: one that fails is logged, and the caller still gets the result of the write, which stands. */
+  #follow(what: string, step: () => void): void {
+    try { step(); } catch (error) { this.#core.log('warn', `${what} failed after the write committed: ${messageOf(error)}`); }
   }
 
   /** The merge's write: the new mochi and what it takes over, the old ones archived. */
@@ -774,8 +783,8 @@ export class BotMerges {
       return { agentIds: record.from.map(old => old.agentId) };
     };
     const result = this.#core.bus.afterCommit(() => requestId === undefined ? this.#store.records.transaction(run) : this.#store.records.command('agents-merge-undo', requestId, { agentId }, run));
-    this.#store.triggers.syncWatches();
-    this.#store.changed();
+    this.#follow(`undo of merge ${agentId}: watching events`, () => this.#store.triggers.syncWatches());
+    this.#follow(`undo of merge ${agentId}: telling the clients`, () => this.#store.changed());
     return result;
   }
 }
