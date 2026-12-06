@@ -100,8 +100,8 @@ export async function runNpmUpdate(npm: NpmUpdate, run: () => Promise<string>, e
 
 /** What {@link installKeepingStart} asks of the updater. */
 export interface PutBack {
-  /** Resolves once the agent prints its version, and throws when it does not start. */
-  starts: () => Promise<string>;
+  /** Resolves once the agent prints its version (`command` when given, else what PATH resolves), and throws when it does not start. */
+  starts: (command?: ResolvedCommand) => Promise<string>;
   install: (npm: NpmUpdate) => Promise<string>;
   /** The new release is known broken: skip it, so neither automatic updates nor Update all install it again. */
   broken: () => unknown;
@@ -140,26 +140,34 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
       // The install may have moved or removed what PATH and the version cache knew.
       forgetWhich();
       recheckVersions();
-      try {
-        answered = await io.starts();
-      } catch (error) {
-        reason = messageOf(error);
+      let now = resolveCommand(io.profile, false, true);
+      // A candidate that names a major resolves once a program has answered.
+      const error = now === null ? await io.starts().then(() => null, messageOf) : null;
+      now ??= resolveCommand(io.profile, false, true);
+      // What answers must be the copy npm installed, wherever the release moved it in its package, not another one on
+      // PATH; that copy is the one started, so a reload meanwhile cannot credit it with another's answer.
+      if (now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)))) {
+        reason = error ?? `the program that answers is not in ${npm.install.packageDir}`;
         continue;
       }
-      // What answered must be the copy npm installed, wherever the release moved it in its package, not another one on PATH.
-      const now = resolveCommand(io.profile, false, true);
-      if (now !== null && installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)))) return null;
-      reason = `the program that answers is not in ${npm.install.packageDir}`;
+      try {
+        answered = await io.starts(now);
+        return null;
+      } catch (failure) {
+        reason = messageOf(failure);
+      }
     }
     return reason;
   };
   // The copy npm wrote, started by its own path whatever PATH answers now, and only when its version fits the profile.
   const installedRuns = async (): Promise<boolean> => {
-    const entry = io.startsInstalled === undefined ? null : installedEntry(npm.install, io.profile, io.program);
-    const version = entry === null ? null : await io.startsInstalled!(entry).catch(() => null);
-    if (version === null || !fitsProfile(io.profile, version)) return false;
-    answered = version;
-    return true;
+    for (const entry of io.startsInstalled === undefined ? [] : installedEntries(npm.install, io.profile, io.program)) {
+      const version = await io.startsInstalled!(entry.path).catch(() => null);
+      if (version === null || !entry.fits(version)) continue;
+      answered = version;
+      return true;
+    }
+    return false;
   };
   const reason = await fails();
   if (reason === null) return said;
@@ -196,24 +204,22 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
 }
 
 /**
- * What npm wrote for the agent: the `<prefix>/bin` link of a command its
- * package declares that leads into it, a name the profile runs first; else
- * `program`, the copy that ran before, when it is still in the package.
+ * What npm wrote for the agent, each with the versions it may print: the
+ * `<prefix>/bin` link of each command the profile runs that the installed
+ * package declares and that leads into it, under that candidate's major; else
+ * `program`, the copy that ran before, when it is still in the package, under
+ * any candidate's.
  */
-function installedEntry(install: NpmInstall, profile: OsProfile, program: string | undefined): string | null {
+function installedEntries(install: NpmInstall, profile: OsProfile, program: string | undefined): { path: string; fits: (version: string) => boolean }[] {
   const names = binNames(install.packageDir);
-  const own = profile.executable.map((candidate) => basename(candidate.value));
-  for (const name of [...names.filter((name) => own.includes(name)), ...names]) {
-    const link = join(install.prefix, 'bin', name);
-    if (existsSync(link) && installedBy(install, realpathOr(link))) return link;
-  }
-  return program !== undefined && existsSync(program) && installedBy(install, realpathOr(program)) ? program : null;
-}
-
-/** True when `version` is a major one of the profile's candidates asks for, or none asks for one. */
-function fitsProfile(profile: OsProfile, version: string): boolean {
-  const majors = profile.executable.flatMap((candidate) => (candidate.major === undefined ? [] : [candidate.major]));
-  return majors.length === 0 || majors.includes(Number.parseInt(version, 10));
+  const major = (version: string): number => Number.parseInt(version, 10);
+  const entries = profile.executable.flatMap((candidate) => {
+    const link = join(install.prefix, 'bin', candidate.value);
+    if (candidate.kind !== 'path' || !names.includes(candidate.value) || !existsSync(link) || !installedBy(install, realpathOr(link))) return [];
+    return [{ path: link, fits: (version: string) => candidate.major === undefined || candidate.major === major(version) }];
+  });
+  if (entries.length > 0 || program === undefined || !existsSync(program) || !installedBy(install, realpathOr(program))) return entries;
+  return [{ path: program, fits: (version: string) => profile.executable.some((candidate) => candidate.major === undefined || candidate.major === major(version)) }];
 }
 
 /** An npm update that did not hold: `current` is the version put back, null when none starts. */

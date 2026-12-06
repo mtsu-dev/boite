@@ -179,6 +179,14 @@ describe('terminals', () => {
         await waitFor(() => existsSync(result), 5000);
         expect(readFileSync(result, 'utf8')).toBe('fnm');
         await harness.core.terminals.close(`${id}:dotdot`);
+        // A link as the last part starts by its own name, which a program can act on (a mise shim, a multi-call binary).
+        rmSync(result, { force: true });
+        put(join(fnm, 'multi'), `#!/bin/sh\ncase "$(basename "$0")" in agent-alias) exec node ;; *) printf "$(basename "$0")" > ${commandLine('posix', [result])} ;; esac\n`);
+        symlinkSync(join(fnm, 'multi'), join(fnm, 'agent-alias'));
+        harness.core.terminals.open(`${id}:alias`, { cwd: home, env: { ...process.env, HOME: home }, cols: 80, rows: 24, type: [`./${relative(home, join(fnm, 'agent-alias'))}`] });
+        await waitFor(() => existsSync(result), 5000);
+        expect(readFileSync(result, 'utf8')).toBe('fnm');
+        await harness.core.terminals.close(`${id}:alias`);
       } finally {
         stop();
         await harness.core.terminals.close(`${id}:relative`);

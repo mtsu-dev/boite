@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { delimiter, isAbsolute, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { launchOf as gitLaunchOf } from './git/command.ts';
 import { nodeManagerLaunchPath, nodeManagersApplied } from './providers/node-managers.ts';
 import { programBehindWrappers } from './providers/resolve.ts';
@@ -25,12 +25,14 @@ export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E
   if (!nodeManagersApplied() || PATH === undefined || program.length === 0) return [program, env];
   const seen = PATH.split(delimiter).map((entry) => (isAbsolute(entry) ? entry : resolve(cwd, entry))).join(delimiter);
   // A path named outright (`./.nvm/.../bin/agent`) is read from the child's directory; a bare name is looked up.
-  // The system follows a link before a `..` after it: the path is resolved as it does, not by its text.
-  const found = isAbsolute(program) ? program : program.includes('/') ? realpathOr(`${cwd}/${program}`) : resolveSpawnCommand(program, { PATH: seen });
+  // Its folder is resolved as the system does (a link before a `..` is followed first); its last part stays, since a
+  // program can act on the name it was started by (a mise shim, a link to a multi-call binary).
+  const named = !isAbsolute(program) && program.includes('/') ? `${cwd}/${program}` : null;
+  const found = named !== null ? join(realpathOr(dirname(named)), basename(named)) : isAbsolute(program) ? program : resolveSpawnCommand(program, { PATH: seen });
   if (!isAbsolute(found)) return [program, env];
   const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, seen, cwd), PATH);
   // A bare name a lookup of its own would answer otherwise (a manager's shim Boite passes over) goes by its path too.
-  if (own === null) return [isAbsolute(program) || whichAny(program, seen) === found ? program : found, env];
+  if (own === null) return [program.includes('/') || whichAny(program, seen) === found ? program : found, env];
   return [found, { ...(env ?? process.env), PATH: own } as E];
 }
 

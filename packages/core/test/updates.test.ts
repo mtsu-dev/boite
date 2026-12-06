@@ -868,7 +868,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void, broken: boolean, release: { prints?: string; major?: number; moves?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -898,6 +898,13 @@ describe('harness updates', () => {
         `writeFileSync(${JSON.stringify(program)}, version === '1.1.0' && ${broken} ? '#!/bin/sh\\nexit 3\\n' : ${JSON.stringify(script)});`,
         `chmodSync(${JSON.stringify(program)}, 0o755);`,
         // A release that moves its command within the package: the old file goes, the link follows the manifest.
+        // A release that drops the profile's command and keeps only a helper that answers `--version` too.
+        ...(release.helperOnly === true ? [
+          "const { rmSync: drop, symlinkSync: link } = require('node:fs');",
+          `const helper = ${JSON.stringify(join(layout.scope, 'fake-agent', 'bin', 'helper'))};`,
+          `if (version === '1.1.0') { writeFileSync(helper, ${JSON.stringify(script)}); chmodSync(helper, 0o755); drop(${JSON.stringify(program)}); drop(${JSON.stringify(layout.link)}); link(helper, ${JSON.stringify(join(dirname(layout.link), 'fake-helper'))}); writeFileSync(${JSON.stringify(join(layout.scope, 'fake-agent', 'package.json'))}, JSON.stringify({ name: '@boite-test/fake-agent', bin: { 'fake-helper': 'bin/helper' } })); }`,
+          `if (version === '1.0.0' && !existsSync(${JSON.stringify(layout.link)})) link(${JSON.stringify(program)}, ${JSON.stringify(layout.link)});`,
+        ] : []),
         ...(release.moves === true ? [
           "const { mkdirSync, renameSync, rmSync, symlinkSync } = require('node:fs');",
           `if (version === '1.1.0') { mkdirSync(${JSON.stringify(dirname(moved))}, { recursive: true }); renameSync(${JSON.stringify(program)}, ${JSON.stringify(moved)}); rmSync(${JSON.stringify(layout.link)}); symlinkSync(${JSON.stringify(moved)}, ${JSON.stringify(layout.link)}); writeFileSync(${JSON.stringify(join(layout.scope, 'fake-agent', 'package.json'))}, JSON.stringify({ name: '@boite-test/fake-agent', bin: { 'fake-agent': 'dist/agent' } })); }`,
@@ -908,9 +915,10 @@ describe('harness updates', () => {
       const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 30000);
       await client.call('providers.update', { providerId: 'update-fake' });
       await waitFor(() => existsSync(calls));
-      during({ first: dirname(layout.link), other, early, saved });
+      const later = during({ first: dirname(layout.link), other, early, saved });
       forgetWhich();
       writeFileSync(gate, '');
+      await later?.();
       const update = only(await failed);
       await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
       return { update, calls: readFileSync(calls, 'utf8').trim().split('\n') };
@@ -960,6 +968,37 @@ describe('harness updates', () => {
     expect(both.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0; Boite skips/);
     expect(both.update.skipped).toBe('1.1.0');
     expect(both.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release that drops the command the profile runs is put back, though another command of its package answers', async () => {
+    const dropped = await npmChangedDuring(() => {}, false, { helperOnly: true });
+    expect(dropped.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0; Boite skips/);
+    expect(dropped.update.skipped).toBe('1.1.0');
+    expect(dropped.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('an answer from another copy, given while a reload brings back the broken one, is not credited to it', async () => {
+    let answered = false;
+    const raced = await npmChangedDuring(({ first, other, early, saved }) => {
+      const answering = join(harness!.dataDir, 'other-answering');
+      const go = join(harness!.dataDir, 'other-go');
+      process.env['PATH'] = [early, other, first, saved].join(delimiter);
+      // The other copy answers only once the reload has brought back the one npm installed.
+      const agent = realpathSync(join(other, 'fake-agent'));
+      writeFileSync(agent, `#!/bin/sh\ntouch '${answering}'\nwhile [ ! -e '${go}' ]; do sleep 0.02; done\nexec '${process.execPath}' "$@"\n`);
+      // Boite starts only the copy it found in the package, so the other copy may never be asked at all.
+      return async () => {
+        await waitFor(() => existsSync(answering), 5000).catch(() => {});
+        answered = existsSync(answering);
+        process.env['PATH'] = [early, first, saved].join(delimiter);
+        forgetWhich();
+        writeFileSync(go, '');
+      };
+    }, true);
+    expect(raced.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0/);
+    expect(raced.update.skipped).toBe('1.1.0');
+    // Boite never asked the copy outside the package.
+    expect(answered).toBe(false);
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('a release that does not start is put back and skipped even when a reload changed PATH meanwhile', async () => {

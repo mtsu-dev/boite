@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { OsProfile } from '@boite/contracts';
 import { nodeManagerDirs, nodeManagerLaunchPath, nodeManagerOf, pathWithNodeManagers, refreshNodeManagers, useNodeManagers } from '../src/providers/node-managers.ts';
@@ -414,6 +414,13 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(ownNodeLaunch('pi', { PATH: `:${system}:${old}` }, project)).toEqual(['pi', { PATH: `:${system}:${old}` }]);
       expect(ownNodeLaunch('pi', { PATH: `.:${system}:${old}` }, project)).toEqual(['pi', { PATH: `.:${system}:${old}` }]);
       expect(ownNodeLaunch('pi', { PATH: `.:${system}:${old}` }, home)).toEqual([join(old, 'pi'), { PATH: `${old}:.:${system}:${old}` }]);
+      // A path named outright that is a link keeps its last part, the name the program sees: with no manager's Node to
+      // give, it starts as written; in a manager's bin, by its folder's real path and its own name.
+      file(join(home, 'real/multi'), 'ELF', 0o755);
+      symlinkSync(join(home, 'real/multi'), join(home, 'alias'));
+      expect(ownNodeLaunch('./alias', { PATH: system }, home)).toEqual(['./alias', { PATH: system }]);
+      symlinkSync(join(old, 'pi'), join(old, 'pi-alias'));
+      expect(ownNodeLaunch(`./${relative(home, join(old, 'pi-alias'))}`, { PATH: system }, home)).toEqual([join(realpathSync(old), 'pi-alias'), { PATH: `${old}:${system}` }]);
       file(join(project, 'codex'), 'ELF', 0o755);
       forgetWhich();
       expect(withOwnNode(join(launchers, 'codex'), { PATH: `${launchers}::${fnm}` }, project)).toEqual({ PATH: `${launchers}::${fnm}` });

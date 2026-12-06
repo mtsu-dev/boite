@@ -8,7 +8,7 @@ import { providerAgentDir } from '../paths.ts';
 import type { InstallOutcome } from './install.ts';
 import { npmCli, type NpmCommand } from './npm.ts';
 import { UpdateUndone, installKeepingStart, npmLatest, npmUpdate, runNpmUpdate, type NpmUpdate } from './update-npm.ts';
-import { profileFor, programBehindWrappers, resolveCommand } from './resolve.ts';
+import { profileFor, programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
 import { BACKGROUND_LIMIT_MS, backgroundHolders, resumeCut, withCut } from './update-background.ts';
 import { readReadings, readSkips, writeReadings, writeSkips, type Entry } from './update-readings.ts';
 import { resumeAfterUpdate, resumePostponed, resumeUnwaited, type Resume } from './update-resume.ts';
@@ -462,10 +462,10 @@ export class HarnessUpdates {
     return this.#snapshot();
   }
 
-  /** The version the agent's own program prints: it throws when that program no longer starts. */
-  /** The version the agent prints: the program PATH resolves, or `program` run by its path. */
-  async #current(target: Target, program?: string): Promise<string> {
-    const via = program === undefined ? undefined : { command: { executable: program, prefix: [], shown: program, updateEnv: {} }, label: 'version' };
+  /** The version the agent prints, throwing when it does not start: the program PATH resolves, `program` run by its path, or that command. */
+  async #current(target: Target, program?: string | ResolvedCommand): Promise<string> {
+    const command = typeof program === 'string' ? { executable: program, prefix: [], shown: program, updateEnv: {} } : program;
+    const via = command === undefined ? undefined : { command, label: 'version' };
     const current = readVersion(await this.#run(target, (target.profile.update as ProviderSelfUpdate).versionArgs ?? ['--version'], this.versionTimeoutMs, via));
     if (current === null) throw new Error(`${target.descriptor.name} printed no version`);
     return current;
@@ -636,7 +636,7 @@ export class HarnessUpdates {
     const id = target.descriptor.id;
     const install = (via: NpmUpdate): Promise<string> => runNpmUpdate(via, () => this.#run(target, via.args, this.updateTimeoutMs, via), () => this.#core.procs.waitForExit(updateThreadId(id), undefined, { native: true, stops: true }));
     return installKeepingStart(npm, before.current, target.descriptor.name, {
-      starts: () => this.#current(target),
+      starts: (command) => this.#current(target, command),
       profile: target.profile,
       startsInstalled: (program) => this.#current(target, program),
       program: target.program,

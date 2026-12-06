@@ -868,8 +868,9 @@ mise, the names no other tool's install holds (`npm:` or `aqua:` backends, in
 `installs/<tool>/<version>`, one folder below or its `node_modules/.bin`). A launcher whose next copy is
 such a shim counts as missing too, since it would run it, and the updater reads
 that shim behind it. A login started by a bare name, or by a path relative to
-its folder (links followed before `..`, as the system does), runs the copy
-Boite found by its path, so a shell lookup cannot fall back on a shim Boite passed over,
+its folder (its folder read as the system does, a link before `..` followed
+first, and its last part kept, the name a mise shim or a multi-call program
+acts on), runs the copy Boite found by its path, so a shell lookup cannot fall back on a shim Boite passed over,
 and a launcher behind such a shim still gets its Node manager's Node. A root set only in a shell file
 (`NVM_DIR` in `.bashrc` pointing elsewhere) is not seen; mise's `conf.d` and
 project files are not read. A copy under a manager's folders, as this home
@@ -893,10 +894,14 @@ An npm update writes into the prefix of the copy that runs, with the `npm` and
 `node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)).
 An update that waited on a turn does not run when a reload meanwhile made
 another copy the one that runs, or left none: it fails asking to check again.
-When another copy answers after npm (a reload during it followed a new
-default), or none does, the command npm wrote (`<prefix>/bin/<name>` leading
-into the package, else the program that ran before) is started by its own
-path: if it starts with a major the profile accepts, the update fails the same
+The check after npm starts only the copy it resolved in the installed
+package, so a reload during that check cannot credit it with another copy's
+answer. When another copy answers after npm (a reload during it followed a new
+default), or none does, the command npm wrote is started by its own path:
+`<prefix>/bin/<name>` for each command the profile runs that the installed
+package declares and that leads into it, else the program that ran before when
+still in the package. If one starts with a major its candidate accepts (any
+candidate's, for the program that ran before), the update fails the same
 way and the release is neither put back nor skipped; if not, the release is put
 back and skipped as broken, and the release put back counts as starting when
 that command starts. Windows
