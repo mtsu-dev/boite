@@ -62,6 +62,8 @@ export async function recall(core: Core, agent: AgentProfile, params: RpcParams<
   const own = store.sessionOf(agent.id)?.threadId ?? null;
   const watches = store.projects.watchesOf(agent.id);
   const titles = new Map<string, string>(watches.map(w => [w.threadId, w.thread.title]));
+  // A merged mochi recalls the answers of the mochis it was made of, in their archived conversations.
+  for (const old of store.merges.formerThreads(agent.id)) if (!titles.has(old.threadId)) titles.set(old.threadId, old.title);
   const startedAt = own === null ? null : (core.journal.getSetting(`${HISTORY_START_PREFIX}${own}`) as HistoryStart | undefined)?.at ?? null;
   const rows = await searchJournalRecall(core.journal.db, { query, own: own === null ? null : { threadId: own, startedAt }, desk: [...titles.keys()] }, signal);
   for (const row of rows) {

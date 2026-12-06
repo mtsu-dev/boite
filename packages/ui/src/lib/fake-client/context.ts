@@ -456,6 +456,8 @@ export class FakeContext {
   readonly quotaLimit: 'out' | 'low' | null;
   readonly plainLink: boolean;
   brainLinkPermission: boolean;
+  /** The connectors as a merge reads and writes them (`fake-client/mcp.ts`), once its methods are made. */
+  mcpMerge: { linked: (agentIds: readonly string[]) => string[]; gather: (agentId: string, from: readonly string[]) => void } | null = null;
   /**
    * Two agents behind their newest release, one by each route, so the notices
    * have a subject (`provider-installs.ts`).
@@ -507,6 +509,15 @@ export class FakeContext {
         thread.archivedAt = this.now();
         this.touch(thread);
       },
+      restore: threadId => {
+        const thread = this.threads.get(threadId);
+        if (!thread?.archived) return;
+        thread.archived = false;
+        thread.archivedAt = null;
+        this.touch(thread);
+      },
+      connectors: agentIds => this.mcpMerge?.linked(agentIds) ?? [],
+      gatherConnectors: (agentId, from) => this.mcpMerge?.gather(agentId, from),
       // As the Bots page fills a new bot: the first available account and its default model.
       defaultRoute: () => {
         const account = this.accounts.find(a => a.status === 'ok' && this.providers.some(p => p.id === a.providerId && p.available));
@@ -644,7 +655,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMerge: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,

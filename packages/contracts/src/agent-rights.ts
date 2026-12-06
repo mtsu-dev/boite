@@ -75,3 +75,26 @@ export function savedRights(sent: unknown, previous: { rights?: AgentRights | nu
   if (sent !== undefined) return checkAgentRights(sent);
   return { ok: true, value: previous !== null ? previous.rights ?? null : builtin ? null : { alone: [...AGENT_RIGHTS_PROPOSED.alone], ask: [...AGENT_RIGHTS_PROPOSED.ask], never: [...AGENT_RIGHTS_PROPOSED.never] } };
 }
+
+/**
+ * The rights of a mochi made of several (`agents.merge`): a line keeps the
+ * strictest list any of them gave it, and stays Alone only where every one
+ * with rights has it there. One without rights adds no line; when none has
+ * any, neither does the merged one.
+ */
+export function mergedAgentRights(all: readonly (AgentRights | null | undefined)[]): AgentRights | null {
+  const holders = all.flatMap(rights => rights ? [rights] : []);
+  if (!holders.length) return null;
+  const merged: AgentRights = { alone: [], ask: [], never: [] };
+  const has = (list: readonly string[], line: string) => list.some(kept => sameRight(kept, line));
+  const add = (list: string[], line: string) => { if (!has(list, line)) list.push(line); };
+  for (const rights of holders) for (const line of rights.never) add(merged.never, line);
+  for (const rights of holders) for (const line of rights.ask) if (!has(merged.never, line)) add(merged.ask, line);
+  for (const rights of holders) {
+    for (const line of rights.alone) {
+      if (has(merged.never, line) || has(merged.ask, line)) continue;
+      add(holders.every(other => has(other.alone, line)) ? merged.alone : merged.ask, line);
+    }
+  }
+  return merged;
+}

@@ -6,6 +6,8 @@ import type {
   AgentAccountGrant, AgentBuiltin, AgentSchedule, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
 } from '@boite/contracts';
 import { RpcFailure } from './client';
+import { FakeAgentMerges } from './fake-agent-merge';
+import type { AgentRunner, BotParcel } from './fake-agent-runner';
 import { FakeAgentTriggers } from './fake-agent-triggers';
 
 export const nextOccurrence = nextAgentOccurrence;
@@ -28,60 +30,6 @@ export type AgentSettingMethod = Extract<keyof AgentsRpcMethods, `agents.setting
 type AgentHandlers = {
   [M in Exclude<keyof AgentsRpcMethods, AgentSettingMethod>]: (params: RpcParams<M>) => RpcResult<M>;
 };
-
-/** What the fake core around the agents does for them: their threads and the turns started there. */
-export interface AgentRunner {
-  /** Whether this core may start or reset a Contacts mochi. */
-  assertContacts?: () => void;
-  /** Makes the agent's own thread, projectless, and returns its id. */
-  create: (agent: AgentProfile, sessionId: string) => string;
-  /** Starts a wake on the agent's thread: a turn the core opens by itself, labelled in the conversation. */
-  wake: (threadId: string, prompt: string, operation: 'routine' | 'event', label: string) => Turn;
-  thread?: (threadId: string) => Thread | undefined;
-  /** A quiet wake leaves nothing unread in its thread. */
-  settle?: (threadId: string) => void;
-  /** A question or a permission waits on the user in that thread. */
-  waiting?: (threadId: string) => boolean;
-  /** The oldest question waiting in that thread, as a desk card answers it. */
-  question?: (threadId: string) => AgentWatch['question'];
-  /** Starts the thread's goal, or removes it with `null`. */
-  goal?: (threadId: string, objective: string | null) => void;
-  /** Whether a folder on this core already holds files: a brain never moves into one, it takes the next name. */
-  occupied?: (path: string) => boolean;
-  /** Validate new choices against the host catalog while retaining previously approved choices. */
-  checkRoute?: (value: AgentSelection, previous?: Pick<AgentSelection, 'providerId' | 'accountId' | 'model' | 'effort'>) => void;
-  /** Moves the agent's thread to its new route, as the core does after a save that changes it; settles once the thread is there. */
-  move?: (threadId: string, selection: AgentSelection) => Promise<void>;
-  /** Archives a thread, as a built-in bot's reset does to its old one. */
-  archive?: (threadId: string) => void;
-  /** The route a new thread takes on this core: a built-in bot created with none named runs there. */
-  defaultRoute?: () => AgentSelection | null;
-  /** Another member of this core's group named by core id, a prefix of it or its name, as `agents.move` finds it. */
-  member?: (machine: string) => FakeMember | { refused: string };
-  /** This core's name in its group, as a moved bot's note says where it came from. */
-  selfName?: () => string;
-  /** Why this live built-in bot may not be archived, or null: a copy the group does not use goes (the core's `ContactBotHome.retire`). */
-  spare?: (agent: AgentProfile) => string | null;
-  /** Why the agent's route cannot run on this core (its provider is turned off), as the core's status says it; null when it can. */
-  problem?: (agent: AgentProfile, thread: Thread | undefined) => string | null;
-  project?: (projectId: string) => boolean;
-}
-
-/** A member of the group as a move sees it: its name, whether it takes bots, and its agents. */
-interface FakeMember { coreId: string; name: string; botMove: boolean; agents: FakeAgents | undefined }
-
-/** What a move carries from one fake core to another. */
-interface BotParcel {
-  profile: AgentProfile;
-  brain: AgentBrain | undefined;
-  routines: AgentRoutine[];
-  config: AgentRuntimeConfig | undefined;
-  from: string;
-  /** The move's `requestId`: the target answers it again with the thread it made the first time. */
-  requestId: string;
-  /** The imported picture the profile wears, as a `data:` URL, as the core's `bot.move` carries it. */
-  picture?: string;
-}
 
 /**
  * The agents of the in-memory core, for interface journeys: an agent is a
@@ -141,6 +89,7 @@ export class FakeAgents {
   /** Each agent's folder under a chosen root, named after it the first time it was placed there. */
   private placed = new Map<string, string>();
   private receipts = new Map<string, { fingerprint: string; result: unknown }>();
+  private merges: FakeAgentMerges = this.mergeHost();
   private revision = 0;
   private sequence = 0;
   constructor(private readonly changed: (revision: number) => void, private readonly runner?: AgentRunner) {}
@@ -331,6 +280,7 @@ export class FakeAgents {
     const lastMessage = answers.findLast(m => m.parts.some(p => p.type === 'text' && p.text.trim()));
     const lastText = lastMessage?.parts.filter(p => p.type === 'text').map(p => (p as { text: string }).text).join('\n').trim() ?? '';
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    const merged = this.merges.info(agent.id);
     const today = turns.filter(t => (t.startedAt ?? t.queuedAt) >= midnight.getTime());
     const wakes = today.filter(t => t.execution?.operation === 'routine' || t.execution?.operation === 'event');
     return {
@@ -341,6 +291,7 @@ export class FakeAgents {
       today: { turns: today.length, wakes: wakes.length, quiet: wakes.filter(t => this.quiet.has(t.id)).length, costUsd: this.spend.get(agent.id) ?? 0 },
       memory: this.passes.get(agent.id) ?? null,
       leaving: this.queued.has(agent.id) ? { ...this.queued.get(agent.id)! } : null,
+      ...(merged ? { merged } : {}),
     };
   }
   private watchOf(watch: AgentWatch): AgentWatch {
@@ -428,6 +379,9 @@ export class FakeAgents {
       if (cancelled) this.bump();
       return { cancelled };
     },
+    'agents.merge.preview': p => this.merges.preview(p),
+    'agents.merge': p => p.requestId === undefined ? this.merges.merge(p) : this.once(p.requestId, { agentIds: p.agentIds, into: p.into, name: p.name }, () => this.merges.merge(p)),
+    'agents.merge.undo': p => p.requestId === undefined ? this.merges.undo(p.agentId) : this.once(p.requestId, { agentId: p.agentId }, () => this.merges.undo(p.agentId)),
   };
 
   /** The core's `agents.move.queue`: the same checks now, the move once the bot's threads are all idle, at once for an idle one. */
@@ -877,6 +831,43 @@ export class FakeAgents {
     this.bump();
     return { ...entry };
   }
+  /** What the merge reads and writes here (`fake-agent-merge.ts`), read when it runs. */
+  private mergeHost(): FakeAgentMerges {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the host's getters read this core's fields when the merge runs
+    const agents = this;
+    return new FakeAgentMerges({
+      get profiles() { return agents.profiles; },
+      get brains() { return agents.brains; },
+      get notebooks() { return agents.notebooks; },
+      get routines() { return agents.routines; },
+      get triggers() { return agents.triggers; },
+      get configs() { return agents.configs; },
+      get watches() { return agents.watches; },
+      set watches(value) { agents.watches = value; },
+      get entrusted() { return agents.entrusted; },
+      set entrusted(value) { agents.entrusted = value; },
+      get grants() { return agents.grants; },
+      set grants(value) { agents.grants = value; },
+      liveProfiles: () => this.liveProfiles(),
+      profile: id => this.profile(id),
+      stamp: (value, previous, prefix) => this.stamp(value, previous, prefix),
+      place: agent => this.place(agent),
+      runtime: id => this.runtime(id),
+      makeThread: agent => this.makeThread(agent),
+      threadOf: agentId => this.threadOf(agentId),
+      busy: agentId => !!this.busyThread(agentId),
+      moving: agentId => this.queued.has(agentId),
+      waiting: threadId => this.runner?.thread?.(threadId)?.status === 'waiting' || !!this.runner?.waiting?.(threadId),
+      archiveThread: threadId => this.runner?.archive?.(threadId),
+      restoreThread: threadId => this.runner?.restore?.(threadId),
+      connectors: agentIds => this.runner?.connectors?.(agentIds) ?? [],
+      gatherConnectors: (agentId, from) => this.runner?.gatherConnectors?.(agentId, from),
+      wake: (agentId, prompt, operation, label) => { this.wake(agentId, prompt, operation, label); },
+      refuse: message => this.refuse(message),
+      bump: () => this.bump(),
+    });
+  }
+
   /**
    * An entrustment ended: the grant goes. A watch the bot had before stays as it
    * was; the one the entrustment made stays only where its project is the bot's.

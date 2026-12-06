@@ -222,7 +222,7 @@
     if (entry.kind === 'team') { teamMenu(event, entry.team); return; }
     const { machine, row } = entry.bot;
     const agent = row.profile;
-    const items = agentMenuItems(machine.store, agent, { open: machine.store === store && openBot === agent.id, leaving: !!row.status?.leaving });
+    const items = agentMenuItems(machine.store, agent, { open: machine.store === store && openBot === agent.id, leaving: !!row.status?.leaving, merged: row.status?.merged ?? null });
     contextMenu.open(event, items, action => void pickBot(machine, agent, action));
   }
   /**
