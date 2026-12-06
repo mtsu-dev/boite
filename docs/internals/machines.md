@@ -593,7 +593,9 @@ except the ones answered on that load. A live `settings.updated` that changes
 the proxy sends the write held under the old one, then drops every agent's
 lists and reads, an account's the load has not listed yet and a first read
 still running included; one that comes before the client ever read settings is
-no change, and the load compares the proxy itself. The startup copy names the
+no known change: the lists that load answered go from memory, under a proxy
+the client cannot know, the cache keeps its own, and the load compares the
+proxy itself. The startup copy names the
 proxy its model list was answered under, and the first settings of a load that
 name another take that list off with the scales it lent. A list is written into
 the copy only under the proxy this load's settings name: one answered after a

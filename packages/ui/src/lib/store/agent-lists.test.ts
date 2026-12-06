@@ -263,6 +263,21 @@ test('a settings event before the first load\'s settings answer is no proxy chan
   expect(models.probedModels['claude::acc-2']).toEqual(later);
 });
 
+test('a first settings event naming another proxy before the client ever read settings takes off the lists this load answered, on screen and on disk', () => {
+  const { store, models, lists, event, cached } = machine();
+  store.settings = null as never;
+  lists.loading();
+  // A list answered under the gateway the core used when the load began; then the first settings the client sees name another.
+  event('providers.probed', { providerId: 'claude', accountId: 'acc-1', models: first });
+  event('settings.updated', { subscriptionProxy: proxy });
+  lists.listIn('providers');
+  lists.listIn('accounts');
+  lists.settingsIn();
+  expect(models.probedModels['claude::acc-1']).toBeUndefined();
+  vi.advanceTimersByTime(MODEL_CACHE_WRITE_MS);
+  expect(cached()?.models['claude::acc-1']).toBeUndefined();
+});
+
 test('a first model read in flight when the subscription proxy changes is asked again at the next look, once the core refused it', async () => {
   const { models, load, event, ctx } = machine();
   load();

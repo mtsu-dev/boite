@@ -103,6 +103,12 @@ export class AgentLists {
     if (first) this.#readBack();
   }
 
+  /** Settings came by an event before this client ever read any: a list answered since the load began came under a
+   * proxy it cannot know, and goes from memory; the disk cache keeps its own, read back against the proxy it names. */
+  settingsUnread(): void {
+    this.ctx.models.dropAnsweredSince(this.#probedAtLoad, () => true);
+  }
+
   /** The subscription proxy (`proxyRevision`) this load's settings name; undefined until they came, as after a reconnect
    * whose settings still lag the lists. */
   proxyOfLoad(): string | null | undefined {
