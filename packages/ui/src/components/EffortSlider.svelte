@@ -34,6 +34,7 @@
     onspeed = () => {},
     ondefault,
     readonly = false,
+    disabled = false,
     hint = ''
   }: {
     levels: EffortLevel[];
@@ -54,6 +55,8 @@
     ondefault?: () => void;
     /** The level is set where this device cannot change it (a bot's settings on a paired device): the chip names it, and a click says why (`hint`). */
     readonly?: boolean;
+    /** Shown but not open to a pick yet: the machine, which applies one, has not answered. */
+    disabled?: boolean;
     /** The chip's title in place of its own: whose setting it shows, or why it cannot change here. */
     hint?: string;
   } = $props();
@@ -263,6 +266,7 @@
     aria-expanded={popover.open}
     title={hint || strings.composer.effortTitle}
     data-testid="composer-effort"
+    {disabled}
     bind:this={trigger}
     onclick={toggle}
     {onkeydown}

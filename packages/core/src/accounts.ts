@@ -20,7 +20,8 @@ import { browserNoopPath, browserNoopScript, currentOs, homePath } from './paths
 import { shareKeys, shareProfile, unshareProfile, type ShareProblem } from './profile-share.ts';
 import type { SpawnedPipedProcess } from './procs.ts';
 import { logAccountStatus, logLoginState } from './account-log.ts';
-import { dropLoginRevision, noteLogin, noteSignIn } from './account-login-revision.ts';
+import { announceAccount, dropLoginRevision, noteLogin, noteSignIn, shownAccount } from './account-login-revision.ts';
+import { announcedCallback, loopbackCallback } from './login-callback.ts';
 
 /** The thread a login process is traced under. It is a name, never a real thread. */
 function loginThreadId(accountId: AccountId): string {
@@ -61,39 +62,6 @@ interface LoginRun {
   lastLine: string;
 }
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-
-/** A loopback callback a phone or a remote client pasted back into Boite. Also an MCP server's sign-in (mcp/oauth.ts). */
-export function loopbackCallback(text: string): URL | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(text.trim());
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== 'http:') return null;
-  if (!LOOPBACK_HOSTS.has(parsed.hostname)) return null;
-  return parsed;
-}
-
-/**
- * The loopback address the agent asked the sign-in page to come back to, read
- * out of the `redirect_uri` of the link the agent itself printed. Boite fetches
- * that address on the machine the core runs on, so it is the agent that decides
- * what gets fetched, never the pasted text.
- */
-function announcedCallback(loginUrl: string | null): URL | null {
-  if (loginUrl === null) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(loginUrl);
-  } catch {
-    return null;
-  }
-  const redirect = parsed.searchParams.get('redirect_uri') ?? parsed.searchParams.get('redirect_url');
-  return redirect === null ? null : loopbackCallback(redirect);
-}
-
 /**
  * An account of its own needs something that points the agent at its
  * directory: an isolation variable, or a login Boite runs there. A provider
@@ -116,6 +84,8 @@ export class AccountStore {
   readonly #checks = new Map<AccountId, Promise<Account>>();
   readonly #logins = new Map<AccountId, LoginRun>();
   readonly #removing = new Set<AccountId>();
+  /** Sign-in refusals recorded by this core, per account (`refusalsRecorded`). */
+  readonly #refusals = new Map<AccountId, number>();
   /** The share problems last logged per account, so a spawn repeats a warning only when it changed. */
   readonly #shareLog = new Map<AccountId, string>();
 
@@ -144,6 +114,13 @@ export class AccountStore {
   }
 
   add(params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean }): Account {
+    const { account, provider } = this.#store(params);
+    this.prepare(account, provider);
+    return this.check(account.id, true);
+  }
+
+  /** Writes the account, and nothing else: no client hears of it, and its directory is the only file it leaves. */
+  #store(params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean }): { account: Account; provider: ProviderDescriptor } {
     const provider = this.#core.providers.require(params.providerId);
     const id = newId('acc_');
     // A provider that is always isolated has no default location to fall back
@@ -164,12 +141,16 @@ export class AccountStore {
       identity: null,
       createdAt: Date.now(),
     };
-    this.#core.journal.append({ type: 'account.added', threadId: null, version: 1, payload: account }, () => {
-      this.#core.journal.putAccount(account);
-      if (useDefault) this.#core.journal.deleteSetting(`account-default-removed:${provider.id}`);
-    });
-    this.prepare(account, provider);
-    return this.check(account.id, true);
+    try {
+      this.#core.journal.append({ type: 'account.added', threadId: null, version: 1, payload: account }, () => {
+        this.#core.journal.putAccount(account);
+        if (useDefault) this.#core.journal.deleteSetting(`account-default-removed:${provider.id}`);
+      });
+    } catch (error) {
+      if (isolationDir !== null) rmSync(isolationDir, { recursive: true, force: true });
+      throw error;
+    }
+    return { account, provider };
   }
 
   async remove(accountId: AccountId): Promise<void> {
@@ -236,19 +217,28 @@ export class AccountStore {
    */
   check(accountId: AccountId, announce = false, signedIn = false): Account {
     const account = this.require(accountId);
-    const provider = this.#core.providers.get(account.providerId);
-    let status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
+    const status = this.#statusOf(account);
+    if (!announce && status === account.status) return shownAccount(this.#core, account);
+    const next = this.#storeStatus(account, status, signedIn);
+    // Logged once stored, so the log never shows a change the journal refused.
+    if (status !== account.status) logAccountStatus(this.#core, account, status);
+    return announceAccount(this.#core, next);
+  }
+
+  #statusOf(account: Account): Account['status'] {
+    // Judged on what the clients were told of: a reload still running (a removal) may yet put the provider back.
+    const provider = this.#core.providers.announcedDescriptor(account.providerId);
+    const status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
     // A session file cannot overrule an authentication refusal from the agent.
-    if (status !== 'error' && this.#core.journal.getSetting(`account-auth-rejected:${accountId}`) === true) status = 'unauthenticated';
-    if (!announce && status === account.status) return account;
+    return status !== 'error' && this.#core.journal.getSetting(`account-auth-rejected:${account.id}`) === true ? 'unauthenticated' : status;
+  }
+
+  #storeStatus(account: Account, status: Account['status'], signedIn = false): Account {
     const next: Account = { ...account, status };
     this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => {
       this.#core.journal.putAccount(next);
-      if (signedIn && status === 'ok') noteSignIn(this.#core, accountId); // A status names no login.
+      if (signedIn && status === 'ok') noteSignIn(this.#core, account.id); // A status names no login.
     });
-    // Logged once stored, so the log never shows a change the journal refused.
-    if (status !== account.status) logAccountStatus(this.#core, account, status);
-    this.#core.bus.emit('accounts.updated', next);
     return next;
   }
 
@@ -258,8 +248,7 @@ export class AccountStore {
     }
     const next = { ...this.require(accountId), label: label.trim() };
     this.#core.journal.append({ type: 'account.renamed', threadId: null, version: 1, payload: next }, () => this.#core.journal.putAccount(next));
-    this.#core.bus.emit('accounts.updated', next);
-    return next;
+    return announceAccount(this.#core, next);
   }
 
   /** `signedIn`: right after a successful sign-in, which a check begun before it cannot answer for. */
@@ -273,7 +262,7 @@ export class AccountStore {
     return promise;
   }
 
-  async #verifyConnection(accountId: AccountId, signedIn: boolean): Promise<Account> {
+  async #verifyConnection(accountId: AccountId, signedIn: boolean, refusals = this.refusalsRecorded(accountId)): Promise<Account> {
     const account = this.require(accountId);
     const provider = this.#core.providers.require(account.providerId);
     if (activeSubscriptionProxy(this.#core, provider)) return this.check(accountId, signedIn, signedIn);
@@ -283,7 +272,7 @@ export class AccountStore {
     const profile = profileFor(provider);
     const launch = resolveLaunch(profile);
     if (!launch) throw refused(`${provider.name} is not installed`, { accountId, field: 'executable' });
-    let result: Pick<Account, 'status' | 'identity'>;
+    let result: Pick<Account, 'status' | 'identity'>, failed: { error: unknown } | null = null, answered: number | null = null;
     const operation = this.operations.open(accountId, provider.id, `check:${accountId}`, message => this.#core.log('warn', `checking ${accountId}: ${message}`));
     try {
       const read = provider.protocol === 'codex-appserver'
@@ -294,13 +283,17 @@ export class AccountStore {
         spawnChild: (cmd, args, opts) => {
           if (this.#logins.get(accountId)?.cancelled) throw refused('Sign-in cancelled', { accountId });
           return operation.spawnChild(cmd, args, opts);
-        }, onLine: () => {},
+        }, onLine: () => {}, onAnswer: () => { answered ??= this.refusalsRecorded(accountId); },
       });
-    } catch (error) {
-      this.#saveCheck(accountId, { status: 'error', identity: null });
-      throw refused(`connection check failed: ${messageOf(error)}`, { accountId });
-    } finally { await operation.close(); }
-    return this.#saveCheck(accountId, result, signedIn);
+    } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { answered ??= this.refusalsRecorded(accountId); await operation.close(); }
+    // Judged and stored in one step with no reload running or waiting; asked again when the setup, the gateway or the switch changed meanwhile. A sign-in refusal recorded since the check began is newer than its answer and stays; for the check that ends a sign-in, one recorded since the agent answered.
+    return this.#core.providers.betweenReloads(() => {
+      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider) || activeSubscriptionProxy(this.#core, provider) || !this.#core.providers.enabled(provider.id)) return this.#verifyConnection(accountId, signedIn, refusals);
+      const kept = this.refusalsRecorded(accountId) !== (signedIn ? answered : refusals);
+      if (failed === null) return kept ? shownAccount(this.#core, this.require(accountId)) : this.#saveCheck(accountId, result, signedIn);
+      if (!kept) this.#saveCheck(accountId, result);
+      throw refused(`connection check failed: ${messageOf(failed.error)}`, { accountId });
+    });
   }
 
   /** A sign-in that left the account usable is a login, whatever login it names: its credentials may be new. */
@@ -308,12 +301,16 @@ export class AccountStore {
     const current = this.require(accountId);
     if (result.status === 'ok') this.#core.journal.deleteSetting(`account-auth-rejected:${accountId}`);
     const login = signedIn && result.status === 'ok';
-    if (!login && current.status === result.status && current.identity === result.identity) return current;
+    if (!login && current.status === result.status && current.identity === result.identity) return shownAccount(this.#core, current);
     const next = { ...current, ...result };
     this.#core.journal.append({ type: 'account.checked', threadId: null, version: 1, payload: next }, () => { this.#core.journal.putAccount(next); if (login) noteSignIn(this.#core, accountId); else noteLogin(this.#core, current, next); });
     if (current.status !== result.status) logAccountStatus(this.#core, current, result.status);
-    this.#core.bus.emit('accounts.updated', next);
-    return next;
+    return announceAccount(this.#core, next);
+  }
+
+  /** How many sign-in refusals this core recorded for the account: a gateway change tells a later one by it. */
+  refusalsRecorded(accountId: AccountId): number {
+    return this.#refusals.get(accountId) ?? 0;
   }
 
   /** The native agent rejected this login, including during session preparation. */
@@ -323,6 +320,7 @@ export class AccountStore {
     // Once per sign-out: later rejected turns of an account already marked signed out add nothing.
     const already = this.#core.journal.getSetting(`account-auth-rejected:${accountId}`) === true && current.status === 'unauthenticated';
     this.#core.journal.setSetting(`account-auth-rejected:${accountId}`, true);
+    this.#refusals.set(accountId, (this.#refusals.get(accountId) ?? 0) + 1);
     if (!already) this.#core.logs.warn(`The agent rejected the login of account ${accountId}; it is marked signed out`, { source: 'accounts', event: 'account.auth-rejected', data: { accountId, providerId: current.providerId } });
     this.#saveCheck(accountId, { status: 'unauthenticated', identity: current.identity });
   }
@@ -412,14 +410,43 @@ export class AccountStore {
   }
 
   /** Adopt existing CLI logins; guided sign-in creates its own isolated account. */
-  ensureDefaults(): void {
+  ensureDefaults(commit?: () => void): void {
     const known = new Set(this.list().map((account) => account.providerId));
+    const missing: ProviderId[] = [];
     for (const summary of this.#core.providers.available()) {
       if (known.has(summary.id) || this.#core.journal.getSetting(`account-default-removed:${summary.id}`) === true) continue;
       const provider = this.#core.providers.require(summary.id);
       if (provider.isolation?.alwaysIsolated !== true && provider.login !== undefined
         && provider.login.terminal !== true && this.#sessionStatus({ isolationDir: null }, provider) === 'unauthenticated') continue;
-      this.add({ providerId: provider.id, label: 'Default', useDefaultLocation: true });
+      missing.push(provider.id);
+    }
+    if (missing.length === 0) { commit?.(); return; }
+    // All or none: a reload whose write fails puts its providers back (`registerProviderMethods`), and an account
+    // stored before the failure would stay without one. Each account and its first status go in one transaction,
+    // and nobody hears of one before all are committed.
+    const stored: { account: Account; next: Account }[] = [];
+    // Buffered stream text goes first, on its own: written inside the transaction below, a rollback would drop it.
+    this.#core.journal.flushDeltas();
+    try {
+      this.#core.journal.db.transaction(() => {
+        for (const providerId of missing) {
+          const { account, provider } = this.#store({ providerId, label: 'Default', useDefaultLocation: true });
+          stored.push({ account, next: account });
+          // A file it could not write (a full disk) fails no reload: the agent's start reports what is missing.
+          try { this.prepare(account, provider); }
+          catch (error) { this.#core.log('warn', `accounts: preparing ${account.label} (${provider.id}): ${messageOf(error)}`); }
+          stored[stored.length - 1]!.next = this.#storeStatus(account, this.#statusOf(account));
+        }
+        // A reload's last write (a removal's record) commits or rolls back with these accounts, before anyone hears of them.
+        commit?.();
+      })();
+    } catch (error) {
+      for (const { account } of stored) if (account.isolationDir !== null) rmSync(account.isolationDir, { recursive: true, force: true });
+      throw error;
+    }
+    for (const { account, next } of stored) {
+      if (next.status !== account.status) logAccountStatus(this.#core, account, next.status);
+      announceAccount(this.#core, next);
     }
   }
 
@@ -676,7 +703,8 @@ export class AccountStore {
     // Removing an unpacked agent takes seconds; the sign-in result does not wait for it, an account removal does.
     this.operations.settle(accountId, scratch?.());
     if (!this.#core.journal.isClosed()) {
-      try {
+      // Chosen once no reload runs or waits: a removal still waiting on its reload may yet fail.
+      try { await this.#core.providers.betweenReloads(async () => {
         const provider = this.#core.providers.require(this.require(accountId).providerId);
         if (!run.cancelled && provider.protocol === 'codex-appserver') {
           const checked = await this.verify(accountId, failure === null);
@@ -685,7 +713,7 @@ export class AccountStore {
           const checked = this.check(accountId, true, !run.cancelled && failure === null);
           if (!run.cancelled && failure === null && checked.status === 'ok' && catalog !== null) void publishLoginCatalog(this.#core, checked, provider, catalog, loginThreadId(accountId));
         }
-      } catch (error) { failure ??= messageOf(error); }
+      }); } catch (error) { failure ??= messageOf(error); }
     }
     this.#logins.delete(accountId);
     if (run.cancelled) failure = 'Sign-in cancelled';
@@ -806,20 +834,19 @@ export class AccountStore {
   async #readLogin(accountId: AccountId, run: LoginRun): Promise<void> {
     const spawned = run.spawned;
     if (spawned === null) return;
-    const onLine = (line: string): void => {
-      this.#onLoginLine(accountId, line);
-    };
+    const onLine = (line: string): void => this.#onLoginLine(accountId, line);
     await Promise.all([pumpLines(spawned.proc.stdout, onLine), pumpLines(spawned.proc.stderr, onLine)]);
     const exitCode = await spawned.exited;
     if (this.#core.journal.isClosed()) { this.#logins.delete(accountId); return; }
     let failure = exitCode === 0 ? null : run.lastLine;
-    try {
+    // Chosen once no reload runs or waits: a removal still waiting on its reload may yet fail.
+    try { await this.#core.providers.betweenReloads(async () => {
       const provider = this.#core.providers.require(this.require(accountId).providerId);
       if (!run.cancelled && exitCode === 0 && provider.protocol === 'claude-sdk') {
         const checked = await this.verify(accountId, failure === null);
         if (failure === null && checked.status !== 'ok') failure = 'The sign-in finished but the account is not connected. Retry the connection.';
       } else this.check(accountId, true, !run.cancelled && exitCode === 0);
-    } catch (error) { failure ??= messageOf(error); }
+    }); } catch (error) { failure ??= messageOf(error); }
     this.#logins.delete(accountId);
     if (run.cancelled) failure = 'Sign-in cancelled';
     this.#emitLogin(accountId, failure === null ? 'done' : 'failed', failure ?? run.lastLine, run, failure === null ? 0 : exitCode || 1);
@@ -849,33 +876,6 @@ export class AccountStore {
   defaultLocation(provider: ProviderDescriptor): string | null {
     return providerLoginHome(provider).path;
   }
-}
-
-export function registerAccountMethods(core: Core): void {
-  core.router.register('accounts.list', () => core.accounts.list());
-  core.router.register('accounts.threads', (params) => ({ count: core.accounts.threadCount(params.accountId) }));
-  core.router.register('accounts.add', (params) => {
-    if (typeof params.label !== 'string') throw refused('an account needs a label', { field: 'label' });
-    return core.accounts.add(params);
-  });
-  core.router.register('accounts.remove', async (params) => {
-    await core.accounts.remove(params.accountId);
-    return { ok: true } as const;
-  });
-  core.router.register('accounts.rename', params => core.accounts.rename(params.accountId, params.label));
-  core.router.register('accounts.check', (params) => params.refresh === true ? core.accounts.verify(params.accountId) : core.accounts.check(params.accountId));
-  core.router.register('accounts.login', (params) => core.accounts.login(params.accountId));
-  core.router.register('accounts.logins', () => core.accounts.loginStates());
-  core.router.register('accounts.loginTerminal', (params, ctx) => {
-    const state = core.accounts.loginTerminal(params.accountId, params.cols, params.rows);
-    core.terminals.watch(state.id, ctx.connection.id);
-    return state;
-  });
-  core.router.register('accounts.loginCancel', (params) => core.accounts.loginCancel(params.accountId));
-  core.router.register('accounts.loginInput', (params) => {
-    if (typeof params.text !== 'string') throw invalidParams('a login input needs text', { field: 'text' });
-    return core.accounts.loginInput(params.accountId, params.text);
-  });
 }
 
 /** A stream read line by line, CRLF and LF alike, the tail counted as one more line. */

@@ -1,4 +1,5 @@
 import { TRACE_LIMIT, lastAgentText, requestExcerpt, requestKind, type ProviderInstallState, type RpcEventName, type ThreadId, type TurnId } from '@boite/contracts';
+import { proxyRevision } from './proxy-revision';
 import type { Client, EventHandler } from '../client';
 import { noteThisComputer } from '../device';
 import { noteQuestionAsked } from '../question-reply.svelte';
@@ -74,6 +75,7 @@ export function listen(ctx: StoreContext, client: Client): void {
           // reading it here is what keeps the owner-only calls out of the very
           // first load, and what refreshes it after a reconnect.
           s.principal = client.principal;
+          ctx.connection.agents.heard();
           ctx.connection.startup.verify(client);
           // A client that failed its first hello can reach ready without Store.connect.
           ctx.projects.restoreFolds();
@@ -358,6 +360,8 @@ export function listen(ctx: StoreContext, client: Client): void {
     };
   });
   on('accounts.updated', (account) => {
+    // A write held under the old row goes now, before a list answered under the new one can join it.
+    models.flushModels();
     ctx.accountReads.change(account.id, account);
     s.accounts = s.accounts.some((a) => a.id === account.id)
       ? s.accounts.map((a) => (a.id === account.id ? account : a))
@@ -365,26 +369,40 @@ export function listen(ctx: StoreContext, client: Client): void {
     // The core forgets its probe for a changed account; so does the UI, or
     // the picker offers a model the core no longer accepts.
     models.dropProbes(account.id);
+    ctx.connection.agents.droppedLive('accounts', [account.id]);
   });
   // The five below also reach the client that made the call, so every handler
   // has to survive being applied twice.
   on('accounts.removed', ({ accountId }) => {
+    models.flushModels();
     ctx.accountReads.change(accountId, null);
     s.accounts = s.accounts.filter((a) => a.id !== accountId);
     accounts.loginChanges.set(accountId, ++accounts.loginRevision);
     const { [accountId]: _gone, ...rest } = s.logins;
     s.logins = rest;
     models.dropProbes(accountId);
+    ctx.connection.agents.droppedLive('accounts', [accountId]);
   });
   on('brain.configured', () => { void s.loadBrainCommands(); });
   on('subscriptionProxy.quotasUpdated', quotas => accounts.acceptProxyQuotas(quotas));
   on('settings.updated', (settings) => {
     ctx.metadataRevision.settings++;
-    if (JSON.stringify(s.settings?.subscriptionProxy) !== JSON.stringify(settings.subscriptionProxy)) {
-      accounts.proxyQuotas = null;
-      for (const account of s.accounts) models.dropProbes(account.id);
-    }
+    // Settings this load never read are no known change: the lists it answered go, under a proxy it cannot know
+    // (`AgentLists.settingsUnread`), and the load compares the rest itself (`AgentLists.settingsIn`). The settings of an
+    // earlier connection say nothing either: the core may have left that proxy and come back to it while the link was down.
+    if (s.settings == null || ctx.connection.agents.proxyOfLoad() === undefined) ctx.connection.agents.settingsUnread();
+    const proxyChanged = s.settings != null && proxyRevision(s.settings) !== proxyRevision(settings);
+    // A write held under the old proxy goes first; the next is held under the new one.
+    if (proxyChanged) models.flushModels();
     s.settings = settings;
+    if (proxyChanged) {
+      accounts.proxyQuotas = null;
+      // Every agent's lists and reads go, an account's this load has not listed too, and one whose first read is still
+      // running, which the core now refuses: the next look asks again.
+      const keys = [...Object.keys(models.probedModels), ...models.probeAttempts, ...models.probeRequests.keys()];
+      models.dropProviderProbes([...new Set([...s.providers.map(provider => provider.id), ...keys.map(key => key.split('::')[0]!)])]);
+    }
+    ctx.connection.agents.settingsIn();
     void accounts.readProxyQuotas(client);
     void s.refreshMemory();
   });
@@ -412,14 +430,25 @@ export function listen(ctx: StoreContext, client: Client): void {
   });
   on('providers.updated', ({ loaded, rejected }) => {
     ctx.metadataRevision.providers++;
-    s.providers = loaded;
-    s.rejectedProviders = rejected;
     // A summary that just landed is newer than any progress this client kept.
     s.installStates = installStatesOf(loaded);
-    // A core that names no drop dropped every list on any change.
-    if (s.core?.features?.catalogDrops !== true) {
-      models.dropProviderProbes([...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])]);
-    }
+    const before = s.providers;
+    // A write held under the old rows goes now, before a list answered under the new ones can join it.
+    models.flushModels();
+    ctx.connection.agents.updatedFirst(loaded);
+    // As `providers.list` would have: its answer, outdated by this event, is then dropped (`Connection.#load`).
+    ctx.accounts.takeProviders(loaded, rejected);
+    // A core that names no drop dropped every list on any change. One that does drops the lists of the agents whose
+    // setup changed (`providers.catalogsDropped`): the client drops them now, so a list answered under the old setup
+    // is never read back or written under the new one, even when the link drops before that event.
+    const dropped = s.core?.features?.catalogDrops === true
+      ? ctx.connection.agents.changedProviders(before)
+      : [...new Set([...loaded.map((provider) => provider.id), ...Object.keys(s.probedModels).map((key) => key.split('::')[0]!)])];
+    if (dropped.length > 0) models.dropProviderProbes(dropped);
+    // Every row it brings is held, a new one too: a change while the link is down then shows at the next load.
+    ctx.connection.agents.droppedLive('providers', [...new Set([...before, ...loaded].map((provider) => provider.id))]);
+    // The machine's providers are in: with its accounts, the plain models cache is read back before a held write goes.
+    ctx.connection.agents.listIn('providers');
   });
   // The core dropped these agents' lists; holding them would offer a model it
   // now refuses. The other agents' lists stand, as they do in the core.

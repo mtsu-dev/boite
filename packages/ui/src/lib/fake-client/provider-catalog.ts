@@ -191,7 +191,7 @@ export function providerCatalogMethods(ctx: FakeContext) {
           : `${DATA_DIR}\\demo\\${checked.executable.value}${checked.executable.value.toLowerCase().endsWith('.exe') ? '' : '.exe'}`,
         models: [{ id: 'default', name: 'Agent default', default: true }],
         capabilities: { approvals: true, hooks: false, checkpoint: false, images: true, planMode: false, resume: true },
-        login: false, alwaysIsolated: false, install: null, titles: false, enabled: true,
+        login: false, alwaysIsolated: false, install: null, titles: false, enabled: true, descriptorRevision: `${id}-1`,
       });
       markBlockedProviders(ctx, ctx.providers);
       ensureDefaults(ctx);

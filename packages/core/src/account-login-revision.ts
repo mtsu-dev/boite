@@ -16,6 +16,19 @@ export function accountLoginRevision(core: Core, accountId: string): string | nu
   return typeof revision === 'string' && revision ? revision : null;
 }
 
+/** The row as clients read it (`Account.loginRevision`): the journal keeps the account without it. */
+export function shownAccount(core: Core, account: Account): Account {
+  const revision = accountLoginRevision(core, account.id);
+  return revision === null ? account : { ...account, loginRevision: revision };
+}
+
+/** Tells every client the account changed, in the row they read, and answers that row. */
+export function announceAccount(core: Core, next: Account): Account {
+  const shown = shownAccount(core, next);
+  core.bus.emit('accounts.updated', shown);
+  return shown;
+}
+
 /**
  * In the write that saves the account's new check: a login the agent names
  * that is not the one the account had. An unchanged login, a lost session, a

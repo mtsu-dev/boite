@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { zipSync } from 'fflate';
 import { tarball } from './fixtures/tarball.ts';
 import type { HarnessUpdate, ProviderInstall, ProviderInstallState } from '@boite/contracts';
@@ -304,7 +304,7 @@ describe('managed installs', () => {
     await client.call('accounts.loginInput', { accountId: account.id, text: 'test-code' });
     await connected;
     await client.call('providers.reload', {});
-    expect((await client.call('accounts.list', {})).filter(entry => entry.providerId === 'managed')).toEqual([{ ...account, status: 'ok' }]);
+    expect((await client.call('accounts.list', {})).filter(entry => entry.providerId === 'managed')).toEqual([{ ...account, status: 'ok', loginRevision: expect.any(String) }]);
     expect(existsSync(join(own, '.credentials.json'))).toBe(false);
   });
 
@@ -372,6 +372,28 @@ describe('managed installs', () => {
     expect(existsSync(agentDir('current', EXE_PATH))).toBe(false);
     await dropped;
     expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
+  });
+
+  test('an install that ends while a reload runs is told as available before it reads installed', async () => {
+    await loadDescriptor({ ...goodInstall(), format: 'binary', url: url('/agent.exe'),
+      sha256: sha256(EXE), archiveBytes: EXE.byteLength, files: [{ path: EXE_PATH, bytes: EXE.byteLength }] });
+    const client = await harness.connect();
+    const order: string[] = [];
+    client.on('providers.installProgress', state => { if (state.state === 'installed') order.push('installed'); });
+    client.on('providers.updated', ({ loaded }) => { if (loaded.some(provider => provider.id === 'managed' && provider.available)) order.push('available'); });
+    let open!: () => void;
+    spyOn(harness.core.providers, 'settle').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+    const reloaded = client.call('providers.reload', {});
+    await waitFor(() => open !== undefined);
+    await client.call('providers.install', { providerId: 'managed' });
+    // A client that saw installed while the provider still read missing would offer a repair.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    // Until it reported installed, the install still runs: an uninstall then would leave it reporting files that are gone.
+    expect(await thrown(client.call('providers.uninstall', { providerId: 'managed' }))).toThrow('an install of managed is running');
+    open();
+    await reloaded;
+    await waitFor(() => order.includes('installed'));
+    expect(order[0]).toBe('available');
   });
 
   test('a gzipped tar installs its listed members, a pax long name included, and nothing else', async () => {

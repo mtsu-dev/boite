@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createHmac, randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { forgetWhich } from './which.ts';
 import {
@@ -35,6 +36,7 @@ import vibeShipped from './shipped/vibe.json';
 import echoShipped from './shipped/echo.json';
 import { detectionLogger, installLogger } from './install-log.ts';
 import { registerLocalCommands } from './local-command.ts';
+import { settleRemovals } from './removals.ts';
 import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { homePath } from '../paths.ts';
 import { ISOLATION_DEFAULTS, variableHome } from '../profile-share.ts';
@@ -96,6 +98,7 @@ export function summarize(
   enabled = true,
   install: ProviderInstall | undefined = profileFor(entry.descriptor)?.install,
   policy?: PolicyRefusalData,
+  descriptorRevision?: string,
 ): ProviderSummary {
   const profile = profileFor(entry.descriptor);
   // A provider that is turned off is listed from what is already known: asking its program its version would start it.
@@ -132,8 +135,12 @@ export function summarize(
     ...(policy !== undefined ? { policy } : {}),
     ...(entry.descriptor.experimental === true ? { experimental: true } : {}),
     ...(entry.descriptor.deprecated === undefined ? {} : { deprecated: entry.descriptor.deprecated }),
+    ...(descriptorRevision === undefined ? {} : { descriptorRevision }),
   };
 }
+
+/** The key `descriptorRevision` is computed with, kept across restarts so a client's cached lists outlive one. */
+const REVISION_KEY_FILE = 'descriptor-revision.key';
 
 /** The versions read from the programs a candidate names with a `major`, kept across restarts. */
 const VERSIONS_FILE = 'executable-versions.json';
@@ -206,9 +213,16 @@ export class ProviderRegistry {
   versionTimeoutMs = VERSION_TIMEOUT_MS;
 
   readonly #dataDir: string;
+  #revisionKey: Buffer | null = null;
+  /** Each descriptor read, keyed-hashed once: the same content as the probe cache compares (`sameSetupAs`). */
+  readonly #revisions = new WeakMap<ProviderDescriptor, string>();
 
-  constructor(dataDir: string) {
+  /** Told when the revision key cannot be saved: every start then makes another, and clients drop their lists each time. */
+  readonly #warn: (message: string) => void;
+
+  constructor(dataDir: string, warn: (message: string) => void = () => {}) {
     this.#dataDir = dataDir;
+    this.#warn = warn;
     this.installs = new InstallManager(dataDir);
     // Before the first resolution: a candidate that names a major resolves at once from what the last run read.
     loadVersions(join(dataDir, VERSIONS_FILE));
@@ -221,6 +235,38 @@ export class ProviderRegistry {
       const install = this.installBlock(id);
       if (install !== undefined) this.installs.prune(id, install.latest === undefined ? install.version : undefined);
     }
+  }
+
+  /**
+   * A descriptor's revision for clients. Keyed with a random value of this installation: a descriptor may hold values
+   * only the owner reads (its environment), and a plain digest of it, sent to every paired device, would let one test
+   * guesses of them.
+   */
+  #revision(descriptor: ProviderDescriptor): string {
+    let revision = this.#revisions.get(descriptor);
+    if (revision === undefined) {
+      revision = createHmac('sha256', this.#key()).update(JSON.stringify(descriptor)).digest('base64url').slice(0, 16);
+      this.#revisions.set(descriptor, revision);
+    }
+    return revision;
+  }
+
+  #key(): Buffer {
+    if (this.#revisionKey !== null) return this.#revisionKey;
+    const file = join(this.#dataDir, REVISION_KEY_FILE);
+    let text = '';
+    try { text = readFileSync(file, 'utf8').trim(); } catch { /* the first start, or a key to replace */ }
+    if (/^[0-9a-f]{64}$/.test(text)) return this.#revisionKey = Buffer.from(text, 'hex');
+    const key = randomBytes(32);
+    // A key that cannot be saved still serves this run; the next one makes another, and clients drop their lists again.
+    try {
+      mkdirSync(this.#dataDir, { recursive: true });
+      writeFileSync(file, `${key.toString('hex')}\n`, { mode: 0o600 });
+      if (process.platform !== 'win32') chmodSync(file, 0o600);
+    } catch (error) {
+      this.#warn(`the descriptor revision key could not be saved, so clients drop their model lists at every start: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return this.#revisionKey = key;
   }
 
   /**
@@ -288,6 +334,28 @@ export class ProviderRegistry {
     return stale;
   }
 
+  /** What `restore` puts back: the providers loaded and the rejections. */
+  snapshot(): { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[] } {
+    return { entries: this.entries, rejected: this.rejected };
+  }
+
+  restore(snapshot: { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[] }): void {
+    this.entries = snapshot.entries;
+    this.rejected = snapshot.rejected;
+  }
+
+  /** What the clients were told of while a reload holds a setup it has not announced (`reloadNow`), else null. */
+  #announced: Map<ProviderId, LoadedProvider> | null = null;
+
+  holdAnnounced(entries: Map<ProviderId, LoadedProvider> | null): void {
+    this.#announced = entries;
+  }
+
+  /** The descriptor the clients were last told of: one a running reload read and may yet undo does not count. */
+  announcedDescriptor(id: ProviderId): ProviderDescriptor | undefined {
+    return (this.#announced ?? this.entries).get(id)?.descriptor;
+  }
+
   load(): ProviderLoadResult {
     // A reload is also how a program installed or moved outside Boite is found at once.
     forgetWhich();
@@ -343,9 +411,40 @@ export class ProviderRegistry {
   list(): ProviderLoadResult {
     return {
       loaded: [...this.entries.values()].map((entry) =>
-        summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(entry.descriptor.id), this.#policyOf(entry.descriptor.id))),
+        summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(entry.descriptor.id), this.#policyOf(entry.descriptor.id), this.#revision(entry.descriptor))),
       rejected: [...this.rejected],
     };
+  }
+
+  #published: () => Promise<void> = () => Promise.resolve();
+  #isPublished: () => boolean = () => true;
+
+  /**
+   * `wait` settles once no reload is about to announce another setup, `now` says whether none is
+   * (`registerProviderMethods`).
+   */
+  attachPublished(wait: () => Promise<void>, now: () => boolean): void {
+    this.#published = wait;
+    this.#isPublished = now;
+  }
+
+  /**
+   * Settles once the setup held here is one the clients were told of: a reload replaces it before it announces it, and
+   * a model read asked meanwhile would answer under a setup no list shows yet.
+   */
+  published(): Promise<void> {
+    return this.#published();
+  }
+
+  /** True when no reload runs or waits: what is held here is what the clients were told of. */
+  isPublished(): boolean {
+    return this.#isPublished();
+  }
+
+  /** Runs `write` with no reload running or waiting, at once when none is: it never reads a setup no client was told of. */
+  async betweenReloads<T>(write: () => T): Promise<Awaited<T>> {
+    while (!this.isPublished()) await this.published();
+    return await write();
   }
 
   /** The core can run programs now: candidates waiting on a version get theirs, and `changed` hears each one. */
@@ -465,7 +564,7 @@ export class ProviderRegistry {
 
   summary(id: ProviderId): ProviderSummary | undefined {
     const entry = this.entries.get(id);
-    return entry === undefined ? undefined : summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(id), this.#policyOf(id));
+    return entry === undefined ? undefined : summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(id), this.#policyOf(id), this.#revision(entry.descriptor));
   }
 
   /** The file a user descriptor was read from; undefined for a shipped or unknown provider. */
@@ -508,12 +607,14 @@ export function registerProviderMethods(core: Core): void {
   // a reload that changes none of it leaves every client and cached model list alone.
   const fingerprint = (result: ProviderLoadResult): string =>
     JSON.stringify([result, result.loaded.map((summary) => core.providers.get(summary.id))]);
-  let listed = fingerprint(core.providers.list());
+  let shown = core.providers.list();
+  let listed = fingerprint(shown);
   /** True when the list differs from the last one announced. */
   const noteListed = (result: ProviderLoadResult): boolean => {
     const now = fingerprint(result);
     if (now === listed) return false;
     listed = now;
+    shown = result;
     return true;
   };
   core.providers.installs.attach({
@@ -525,26 +626,39 @@ export function registerProviderMethods(core: Core): void {
     updated: (providerId) => {
       // The descriptor stays as it was: only this says the lists the old release read went with it.
       forgetReleaseCatalogs(core, providerId);
-      // A provider that just landed may already be logged in through the user's
-      // own CLI: its default account has to exist before the clients hear of it,
-      // or they start a sign-in nobody needs. A failure here must not reach the
-      // installer, which would take it for a failed install and delete the release.
-      try { core.accounts.ensureDefaults(); }
-      catch (error) { core.log('error', `default accounts after an install: ${error instanceof Error ? error.message : String(error)}`); }
-      // The announce fingerprint follows, so the next version read does not announce this list again.
-      const list = core.providers.list();
-      noteListed(list);
-      core.bus.emit('providers.updated', list);
+      // A reload that runs or waits holds a registry its strict announce has not stored the accounts of yet: storing
+      // them here leniently would take a refusal that must fail that reload. The list goes out once the queue is empty.
+      // The installer waits for it before it reports the release installed.
+      if (reloading > 0) {
+        return core.providers.published().then(() => { if (!core.stopping && !core.journal.isClosed()) publishInstall(); }).catch((error: unknown) => {
+          core.log('error', `announcing an install: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }
+      publishInstall();
+      return undefined;
     },
     log: (level, message) => {
       core.log(level, message);
     },
   });
+  /** An install's end, told to the clients with the default accounts it may bring. */
+  function publishInstall(): void {
+    // A provider that just landed may already be logged in through the user's
+    // own CLI: its default account has to exist before the clients hear of it,
+    // or they start a sign-in nobody needs. A failure here must not reach the
+    // installer, which would take it for a failed install and delete the release.
+    try { core.accounts.ensureDefaults(); }
+    catch (error) { core.log('error', `default accounts after an install: ${error instanceof Error ? error.message : String(error)}`); }
+    // The announce fingerprint follows, so the next version read does not announce this list again.
+    const list = core.providers.list();
+    noteListed(list);
+    core.bus.emit('providers.updated', list);
+  }
 
   // A client is answered once every program a candidate asks its version has
   // answered: listing starts those reads, and without the wait the first list
   // after an install would miss a provider for the second its program takes.
-  const settledList = async (): Promise<ProviderLoadResult> => {
+  const settledReads = async (): Promise<void> => {
     // The install card has to name the release Install would fetch: the
     // publisher is read behind the answer when a client lists, never at startup.
     // The shipped agents are hidden from a test core (BOITE_HOST_AGENTS=0), which reaches no publisher either.
@@ -555,6 +669,33 @@ export function registerProviderMethods(core: Core): void {
         .catch((error: unknown) => core.log('warn', `reading the newest releases: ${error instanceof Error ? error.message : String(error)}`));
     }
     await core.providers.settle();
+  };
+  // Reloads run one after the other, each storing the default accounts of the registry it loaded, with the descriptor
+  // writes that lead to them (`exclusive`); this counts the ones running or waiting, which announce their change themselves.
+  let reloadsDone: Promise<unknown> = Promise.resolve();
+  let reloading = 0;
+  const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
+    reloading++;
+    // No removal runs between two turns: a file one set aside and could not put back returns before the next load.
+    const run = reloadsDone.then(() => {
+      settleRemovals(join(core.dataDir, 'providers'), core.journal, (level, message) => core.log(level, message));
+      return work();
+    });
+    const done = (): void => { reloading--; };
+    reloadsDone = run.then(done, done);
+    return run;
+  };
+  // Until the queue is empty: a reload that joins it while a read waits replaces the registry before that read resumes.
+  core.providers.attachPublished(async () => { while (reloading > 0) await reloadsDone; }, () => reloading === 0);
+  const settledList = async (): Promise<ProviderLoadResult> => {
+    await settledReads();
+    // A list overlapping a reload answers what was last announced: the reload's
+    // setup shows only once it stored its accounts, through its own announce.
+    if (reloading > 0) return shown;
+    // A change no client has heard of yet is announced before this answer
+    // shows it: a client that read the new setup first would keep model lists
+    // answered under the old one.
+    announce('a list');
     return core.providers.list();
   };
   core.router.register('providers.list', settledList);
@@ -574,11 +715,18 @@ export function registerProviderMethods(core: Core): void {
     try { logDetection(result.loaded, result.rejected.length); } catch { /* Logging must not break installs or announces. */ }
   });
   // One fingerprint for every change found behind a list, so the next one is not announced twice.
-  const announce = (after: string): void => {
-    if (core.stopping || core.journal.isClosed()) return;
+  // A reload's own announce is strict: default accounts it cannot store fail it, and nothing is announced.
+  // `commit` is a reload's last step that may fail: in the default accounts' transaction, before any client hears of them.
+  const announce = (after: string, strict = false, commit?: () => void): void => {
+    if (core.stopping || core.journal.isClosed()) { commit?.(); return; }
+    // A running reload announces at its end what changed until then.
+    if (!strict && reloading > 0) return;
+    if (strict) core.accounts.ensureDefaults(commit);
     if (!noteListed(core.providers.list())) return;
-    try { core.accounts.ensureDefaults(); }
-    catch (error) { core.log('error', `default accounts after ${after}: ${error instanceof Error ? error.message : String(error)}`); }
+    if (!strict) {
+      try { core.accounts.ensureDefaults(); }
+      catch (error) { core.log('error', `default accounts after ${after}: ${error instanceof Error ? error.message : String(error)}`); }
+    }
     core.bus.emit('providers.updated', core.providers.list());
   };
   core.providers.attachVersions(
@@ -613,17 +761,26 @@ export function registerProviderMethods(core: Core): void {
       logDetection(first.loaded, first.rejected.length);
     } catch { /* the next list is logged */ }
   }, () => { settledOnce = true; });
-  const reload = async (): Promise<ProviderLoadResult> => {
-    const before = fingerprint(core.providers.list());
+  // The reload announces what the load changed, once, before any client is answered with it.
+  // A reload that fails puts back the registry last announced: nothing may read a setup no client was told of.
+  const reloadNow = async (commit?: () => void): Promise<ProviderLoadResult> => {
+    const announced = core.providers.snapshot();
+    core.providers.holdAnnounced(announced.entries);
     core.providers.load();
-    const result = await settledList();
-    core.accounts.ensureDefaults();
-    noteListed(result);
-    if (fingerprint(result) !== before) core.bus.emit('providers.updated', result);
-    return result;
+    try {
+      await settledReads();
+      core.providers.holdAnnounced(null);
+      announce('a reload', true, commit);
+    } catch (error) {
+      core.providers.restore(announced);
+      throw error;
+    } finally {
+      core.providers.holdAnnounced(null);
+    }
+    return core.providers.list();
   };
-  core.router.register('providers.reload', reload);
-  registerLocalCommands(core, reload);
+  core.router.register('providers.reload', () => exclusive(reloadNow));
+  registerLocalCommands(core, reloadNow, exclusive);
   core.router.register('providers.install', async (params) => {
     const id = core.providers.require(params.providerId).id;
     // An install fetches the newest release, read again unless it was read in the last minute.
@@ -642,7 +799,8 @@ export function registerProviderMethods(core: Core): void {
     const provider = core.providers.require(params.providerId);
     return core.providers.installs.uninstall(provider.id, core.providers.installBlock(provider.id));
   });
-  core.router.register('providers.setEnabled', async (params) => {
+  // A switch takes its turn in the reload queue: it announces the registry it finds, which must be one a reload stored.
+  core.router.register('providers.setEnabled', (params) => exclusive(async () => {
     const provider = core.providers.require(params.providerId);
     if (typeof params.enabled !== 'boolean') {
       throw invalidParams('enabled must be true or false', { field: 'enabled', expected: 'a boolean' });
@@ -666,5 +824,5 @@ export function registerProviderMethods(core: Core): void {
     noteListed(result);
     core.bus.emit('providers.updated', result);
     return result;
-  });
+  }));
 }

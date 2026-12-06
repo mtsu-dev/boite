@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import type { ModelInfo, ProviderDescriptor } from '@boite/contracts';
 import { getDriver, probedModelsOf, setDriver } from '../src/drivers/index.ts';
 import { removeDir } from '../src/fs-retry.ts';
@@ -289,6 +289,108 @@ test.skipIf(windows)('a list a sign-in leaves while the first look waits on a ve
   expect(await ask(account.id)).toEqual(first);
   await settle();
   expect(reads.get(account.id)).toBe(1);
+}));
+
+test.skipIf(windows)('a read whose version wait a reload overlaps answers only once that reload announced', () => withAgent(async ({ harness, client, dir, program, ask }) => {
+  profileFor(harness.core.providers.require('echo'))!.executable = [{ kind: 'file', value: program, major: 2 }];
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Read across a reload' });
+  writeFileSync(program, `#!/bin/sh\ntouch '${join(dir, 'gated.asked')}'\nwhile [ ! -f '${join(dir, 'gated.open')}' ]; do sleep 0.02; done\necho 2.0.0\n`);
+  touchLater(program);
+  const order: string[] = [];
+  const answer = ask(account.id).then(() => { order.push('probed'); });
+  await waitFor(() => existsSync(join(dir, 'gated.asked')));
+  // A reload replaces the registry while the read waits on the version, and holds its announce on its own reads.
+  let open!: () => void;
+  spyOn(harness.core.providers, 'settle').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+  const reloaded = client.call('providers.reload', {}).then(() => { order.push('reloaded'); });
+  await waitFor(() => open !== undefined);
+  writeFileSync(join(dir, 'gated.open'), '');
+  // The read must not start under a setup no client was told of.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  open();
+  await Promise.all([answer, reloaded]);
+  expect(order).toEqual(['reloaded', 'probed']);
+}));
+
+test('a read already running when a reload loads another setup is not published under it before that reload announced', () => withAgent(async ({ harness, client, program, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Read across a reload' });
+  // The reload finds the same program and model sources, launched with other arguments: the identity stays, the setup moves.
+  const load = harness.core.providers.load.bind(harness.core.providers);
+  const settle = harness.core.providers.settle.bind(harness.core.providers);
+  // The reload holds its announce on its own reads, and only those.
+  let armed = false;
+  let open: (() => void) | undefined;
+  spyOn(harness.core.providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((resolve) => { open = resolve; });
+  });
+  spyOn(harness.core.providers, 'load').mockImplementation(() => {
+    armed = true;
+    load();
+    const provider = harness.core.providers.require('echo') as ProviderDescriptor;
+    const profile = profileFor(provider)!;
+    profile.executable = [{ kind: 'file', value: program }];
+    profile.isolation = { ...profile.isolation, ECHO_HOME: '{isolationDir}' };
+    profile.launch = { args: ['--edited'] };
+    provider.modelSources = [{ variable: 'ECHO_HOME', path: 'models.toml' }];
+    return harness.core.providers.list();
+  });
+  const published: string[] = [];
+  client.on('providers.probed', event => { if (event.accountId === account.id) published.push(event.models[0]!.id); });
+  const release = hold();
+  const answer = ask(account.id).then(models => models[0]?.id, (error: Error) => error.message);
+  await waitFor(() => reads.get(account.id) === 1);
+  const reloaded = client.call('providers.reload', {});
+  await waitFor(() => open !== undefined);
+  // The read answers under the old launch while the reload has loaded the new one and not announced it yet.
+  release();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  open!();
+  await reloaded;
+  // Refused, or read again once the reload announced: never the old launch's list, published or kept under the new one.
+  expect(await answer).not.toBe('first');
+  expect(published).not.toContain('first');
+  expect(readSavedCatalog(harness.core, 'echo', account.id)?.models[0]?.id).not.toBe('first');
+  expect(await ask(account.id)).toEqual(second);
+}));
+
+test('a read queued in its account behind another waits for the registry to be announced, so a reload that hid its provider and failed does not refuse it', () => withAgent(async ({ harness, client, reads, ask, hold }) => {
+  const account = await client.call('accounts.add', { providerId: 'echo', label: 'Queued across a failed reload' });
+  const load = harness.core.providers.load.bind(harness.core.providers);
+  const settle = harness.core.providers.settle.bind(harness.core.providers);
+  let armed = false;
+  let fail: ((error: Error) => void) | undefined;
+  spyOn(harness.core.providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((_resolve, reject) => { fail = reject; });
+  });
+  // The reload loads a setup without echo, which it never announces: it fails and puts the last one back.
+  spyOn(harness.core.providers, 'load').mockImplementation(() => {
+    armed = true;
+    load();
+    const loaded = harness.core.providers.snapshot();
+    const entries = new Map(loaded.entries);
+    entries.delete('echo');
+    harness.core.providers.restore({ entries, rejected: loaded.rejected });
+    return harness.core.providers.list();
+  });
+  const release = hold();
+  const ahead = ask(account.id).catch(() => undefined);
+  await waitFor(() => reads.get(account.id) === 1);
+  const queued = client.call('providers.probe', { providerId: 'echo', accountId: account.id, refresh: true })
+    .then(answer => answer.models.length > 0, (error: Error) => error.message);
+  const reloaded = client.call('providers.reload', {}).then(() => 'reloaded', (error: Error) => error.message);
+  await waitFor(() => fail !== undefined);
+  // The lane opens while the registry holds the unannounced setup.
+  release();
+  await ahead;
+  await new Promise(resolve => setTimeout(resolve, 100));
+  fail!(new Error('the reload could not read the agents'));
+  expect(await reloaded).not.toBe('reloaded');
+  expect(harness.core.providers.get('echo')).toBeDefined();
+  expect(await queued).toBe(true);
 }));
 
 test.skipIf(windows)('a refresh that waits on a version reads the agent, not a list a sign-in left meanwhile', () => withAgent(async ({ harness, client, dir, program, reads, ask, seed }) => {

@@ -1,4 +1,4 @@
-import { agentDefaultsToWrite, browserUserAgentIsWhole, contactsDefaultToWrite, checkSettingsPatch, defaultSettings, experimentalSettingRefusal, followedPatch, holdExperimentalSettings, keepLaterFavorites, keepStoredExperimentalSettings, readSettings, MACHINE_SETTINGS, subscriptionProxyOf, type AdminPolicy, type Settings, type SubscriptionProxy } from '@boite/contracts';
+import { agentDefaultsToWrite, browserUserAgentIsWhole, contactsDefaultToWrite, checkSettingsPatch, defaultSettings, experimentalSettingRefusal, followedPatch, holdExperimentalSettings, keepLaterFavorites, keepStoredExperimentalSettings, readSettings, MACHINE_SETTINGS, subscriptionProxyOf, type AdminPolicy, type ProviderDescriptor, type Settings, type SubscriptionProxy } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { writesTitles } from './drivers/index.ts';
 import { invalidParams, refused } from './errors.ts';
@@ -178,20 +178,44 @@ export class SettingsStore {
   }
 
   #recheckProxied(previous: Settings, next: Settings): void {
+    // Only an account the gateway answered for before or answers for now: a
+    // refusal kept on any other one came from its own sign-in, and a proxy
+    // that never served it has nothing to say about it. Cleared now: a refusal
+    // recorded after this change is the agent's own, and stays. Judged on the
+    // setup the clients were told of: a reload that may yet fail does not decide.
+    const served = (provider: ProviderDescriptor | undefined) => subscriptionProxyOf(previous, provider) !== null || subscriptionProxyOf(next, provider) !== null;
+    const rechecked = new Set<string>();
+    // Refusals of the other accounts, with how many this core had recorded: a reload that passes may yet serve them.
+    const held = new Map<string, number>();
     for (const account of this.#core.accounts.list()) {
-      const provider = this.#core.providers.get(account.providerId);
-      // Only an account the gateway answered for before or answers for now: a
-      // refusal kept on any other one came from its own sign-in, and a proxy
-      // that never served it has nothing to say about it.
-      if (subscriptionProxyOf(previous, provider) !== null || subscriptionProxyOf(next, provider) !== null) {
-        this.#core.journal.deleteSetting(`account-auth-rejected:${account.id}`);
-        this.#core.accounts.check(account.id, true);
+      const mark = `account-auth-rejected:${account.id}`;
+      if (!served(this.#core.providers.announcedDescriptor(account.providerId))) {
+        if (this.#core.journal.getSetting(mark) === true) held.set(account.id, this.#core.accounts.refusalsRecorded(account.id));
+        continue;
       }
+      rechecked.add(account.id);
+      this.#core.journal.deleteSetting(mark);
     }
-    // A provider the gateway starts serving needs an account to name, as it gets at startup: its last one may be gone.
-    if (this.#core.providers.available().some(provider => subscriptionProxyOf(previous, provider) === null && subscriptionProxyOf(next, provider) !== null)) {
-      this.#core.accounts.ensureDefaults();
-    }
+    // The checks and default accounts wait between reloads: an account made for a provider a running reload loaded
+    // and has not announced would outlive its failure.
+    void this.#core.providers.betweenReloads(() => {
+      if (this.#core.stopping || this.#core.journal.isClosed()) return;
+      // A reload announced meanwhile made the gateway, as it stands now, serve an agent it did not at the change: a
+      // refusal from before the change goes as the others did, one recorded since stays. A gateway turned off again
+      // meanwhile serves none of them.
+      const now = this.#core.settings.get();
+      for (const account of this.#core.accounts.list()) {
+        const count = held.get(account.id);
+        if (count === undefined || subscriptionProxyOf(now, this.#core.providers.get(account.providerId)) === null || this.#core.accounts.refusalsRecorded(account.id) !== count) continue;
+        rechecked.add(account.id);
+        this.#core.journal.deleteSetting(`account-auth-rejected:${account.id}`);
+      }
+      for (const account of this.#core.accounts.list()) if (rechecked.has(account.id)) this.#core.accounts.check(account.id, true);
+      // A provider the gateway starts serving needs an account to name, as it gets at startup: its last one may be gone.
+      if (this.#core.providers.available().some(provider => subscriptionProxyOf(previous, provider) === null && subscriptionProxyOf(next, provider) !== null)) {
+        this.#core.accounts.ensureDefaults();
+      }
+    }).catch((error: unknown) => this.#core.log('error', `accounts after a gateway change: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   /** A value the policy holds anyway is not the user's choice: the saved one stays for when the policy lifts. */

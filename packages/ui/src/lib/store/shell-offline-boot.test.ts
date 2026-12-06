@@ -2,9 +2,10 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { Endpoint } from '../endpoint';
 import type { SocketLike } from '../client';
 import { FakeClient } from '../fake-client';
-import type { RpcMethodName, RpcParams } from '@boite/contracts';
+import type { RpcMethodName, RpcParams, Thread } from '@boite/contracts';
 import { Store } from '../store.svelte';
-import { MemorySnapshotDb, ThreadSnapshots, setThreadSnapshots, threadSnapshots, transcriptKey } from '../thread-snapshots';
+import { MemorySnapshotDb, ThreadSnapshots, setThreadSnapshots, threadSnapshots, transcriptKey, type StartupList } from '../thread-snapshots';
+import { chipChoice } from '../composer-choice';
 import { summaryOf } from '../thread-rows';
 
 // The desktop shell whose own core does not start: it still knows the address that core last had.
@@ -33,7 +34,7 @@ async function tokenScope(url: string, token: string): Promise<string> {
 }
 
 /** This device's copy of the shell core's machine: its list, and the page of each conversation in `ids`. */
-async function seedCopy(ids: string[]) {
+async function seedCopy(ids: string[], kept?: (source: FakeClient, threads: Thread[]) => Promise<Partial<StartupList>>) {
   const snapshots = new ThreadSnapshots({ db: new MemorySnapshotDb(), subtle: crypto.subtle });
   setThreadSnapshots(snapshots);
   const machine = 'core-local', endpoint: Endpoint = { url: 'http://127.0.0.1:4100', token: 'local-key', local: true };
@@ -43,8 +44,9 @@ async function seedCopy(ids: string[]) {
   await source.connect();
   const projects = await source.call('projects.list', {});
   const threads = await Promise.all(ids.map(threadId => source.call('threads.get', { threadId })));
+  const extra = kept ? await kept(source, threads) : {};
   source.close();
-  const list = { principal: 'owner' as const, projects, threads: threads.map(summaryOf), collapsed: [], open: null };
+  const list = { principal: 'owner' as const, projects, threads: threads.map(summaryOf), collapsed: [], open: null, ...extra };
   expect(await snapshots.writeList(machine, scope, snapshots.markList(machine, scope, 'local'), list, () => true)).toBe(true);
   for (const thread of threads) {
     const key = transcriptKey(thread.id, scope);
@@ -82,6 +84,25 @@ test('the desktop app whose own core does not start keeps the saved copy read-on
   expect(shell.asked).toBe(asked + 1);
   expect(sockets).toEqual([]);
   expect(store.offlineCopy).toBe(true);
+});
+
+test('the copy the desktop app draws before its core answers keeps the open conversation\'s models when the client attaches', async () => {
+  // A scale only the copy's model list gives: the agent's own descriptor names no model.
+  const model = { id: 'kept-model', name: 'Kept model', effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' } };
+  const { threads } = await seedCopy(['t-trace'], async (source, [thread]) => {
+    const providers = (await source.call('providers.list', {})).loaded.map(provider => provider.id === thread!.providerId ? { ...provider, models: [] } : provider);
+    const accounts = await source.call('accounts.list', {});
+    return { open: thread!.id, agents: { providers, accounts, models: { key: `${thread!.providerId}::${thread!.accountId}`, list: [model] } } };
+  });
+  const thread = threads[0]!;
+  const store = new Store();
+  stores.push(store);
+  store.visible = true;
+  await store.boot();
+  expect(store.offlineCopy).toBe(true);
+  await vi.waitFor(() => expect(store.openThread?.id).toBe(thread.id));
+  const choice = chipChoice(store, store.openThread)!;
+  expect(store.modelOf({ ...choice, model: model.id })?.effort?.levels.map(level => level.id)).toEqual(['low', 'high']);
 });
 
 /** The shell starts the core again, on port 4200 unless `url` says, and a socket reaches it; its hello waits for `opened`, a conversation's page (`slowId`'s alone if named) for `pages`. */

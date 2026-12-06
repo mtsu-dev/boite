@@ -312,14 +312,22 @@ export function registerProbeMethods(core: Core): ProviderProbe {
    * provider turned off starts neither.
    */
   const identityBeforeRead = async (providerId: ProviderId, accountId: AccountId): Promise<string | null> => {
+    // A reload that came while this read waited in its lane or on a version must announce first: the read starts under
+    // the setup the clients are told of, and a reload after this point outdates it (`isCurrent`).
+    do {
+      await core.providers.published();
+      const profile = profileFor(core.providers.require(providerId));
+      if (profile !== undefined && core.providers.enabled(providerId)) {
+        // A read can pass the profile on to a candidate not read yet, or find its program replaced while it ran:
+        // that read is waited for too, twice per program at most: one rewritten on every read never holds the probe for ever.
+        for (let left = 2 * candidatePrograms(profile), read = pendingCommandVersion(profile); read !== undefined && left > 0; left--, read = pendingCommandVersion(profile)) {
+          await read.catch(() => undefined);
+        }
+      }
+    } while (!core.providers.isPublished());
     const provider = core.providers.require(providerId);
     const profile = profileFor(provider);
     if (profile !== undefined && core.providers.enabled(providerId)) {
-      // A read can pass the profile on to a candidate not read yet, or find its program replaced while it ran:
-      // that read is waited for too, twice per program at most: one rewritten on every read never holds the probe for ever.
-      for (let left = 2 * candidatePrograms(profile), read = pendingCommandVersion(profile); read !== undefined && left > 0; left--, read = pendingCommandVersion(profile)) {
-        await read.catch(() => undefined);
-      }
       const account = core.journal.getAccount(accountId);
       // The probe's own spawn reports what could not be prepared.
       if (account !== null && account.providerId === providerId) try { core.accounts.prepare(account, provider); } catch { /* reported by the spawn */ }
@@ -332,7 +340,11 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     else readUnder.set(lane, identity);
   };
 
-  const probe: ProviderProbe = (params) => read(params, false);
+  // A read asked while a reload runs waits for its announce: it answers under the setup the clients are told of.
+  const probe: ProviderProbe = async (params) => {
+    await core.providers.published();
+    return read(params, false);
+  };
   /** Lanes whose look-started refresh a refresh request joined: it reads whatever it finds. */
   const asked = new Set<string>();
 
@@ -376,6 +388,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const before = lanes.get(lane) ?? Promise.resolve();
     const cleanups: Promise<void>[] = [];
     const request = before.then(async () => {
+      // A reload may have loaded a setup while this waited in the lane: nothing below reads one no client was told of.
+      while (!core.providers.isPublished()) await core.providers.published();
       // A read ahead in the lane (a request for one model after a change) may have been that refresh.
       if (behind && !asked.has(lane) && !due()) {
         const cached = cachedCatalog(providerId, accountId, lane);
@@ -418,7 +432,8 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       let dropsAt = catalogDropsOf(core, providerId);
       const sameSetup = () => sameDescriptor(descriptor, descriptorAt(providerId)) && core.providers.enabled(providerId)
         && proxyRevision === proxyAt && accountRevision(params.accountId) === startedAtAccount;
-      const isCurrent = () => catalogDropsOf(core, providerId) === dropsAt
+      // A descriptor a reload loaded and has not announced yet outdates the read too: its list would be kept under that setup.
+      const isCurrent = () => catalogDropsOf(core, providerId) === dropsAt && sameDescriptor(descriptor, descriptorAt(providerId))
         && ((revision === startedAtRevision && accountRevision(params.accountId) === startedAtAccount) || sameSetup());
       const outdated = () => !isCurrent();
       outdatedReads.set(request, outdated);

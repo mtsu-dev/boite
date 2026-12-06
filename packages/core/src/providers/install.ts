@@ -27,8 +27,9 @@ export interface InstallSink {
   /**
    * Once the files land or are removed, so every client re-lists the summaries.
    * The release in use changed: what the agent listed under the last one goes too.
+   * A promise settles once the list went out, when it had to wait for a reload.
    */
-  updated(providerId: ProviderId): void;
+  updated(providerId: ProviderId): void | Promise<void>;
   log(level: 'info' | 'warn' | 'error', message: string): void;
 }
 
@@ -425,7 +426,7 @@ export class InstallManager {
       archiveBytes: install.archiveBytes,
     };
     this.#emit(providerId, state);
-    this.#sink?.updated(providerId);
+    void this.#sink?.updated(providerId);
     return state;
   }
 
@@ -476,12 +477,14 @@ export class InstallManager {
         installedAt: record?.installedAt ?? Date.now(),
         available: install.version,
       };
+      // The provider list goes out first: a client that saw `installed` while it
+      // still held the provider as missing would offer a repair for one frame.
+      // Until then the install still runs: an uninstall or another install waits for its report.
+      const listed = this.#sink?.updated(providerId);
+      if (listed !== undefined) await listed;
       this.#running.delete(providerId);
       // The release this one replaced goes now, or when its last process ends.
       this.prune(providerId, null);
-      // The provider list goes out first: a client that saw `installed` while it
-      // still held the provider as missing would offer a repair for one frame.
-      this.#sink?.updated(providerId);
       this.#emit(providerId, state);
       this.#settle({ providerId, outcome: 'installed', state });
     } catch (error) {
