@@ -378,12 +378,41 @@ describe('providers', () => {
     await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 2);
     const revision = harness.core.providers.summary('mine')!.descriptorRevision;
     gates[0]!();
-    await listed;
+    await Bun.sleep(50);
     gates[1]!();
-    await reloaded;
+    await Promise.all([listed, reloaded]);
     // A client that read the new setup before hearing of it would keep model lists the change dropped.
     expect(heard.indexOf(`updated ${revision}`)).toBeGreaterThanOrEqual(0);
     expect(heard.indexOf(`updated ${revision}`)).toBeLessThan(heard.indexOf(`listed ${revision}`));
+  });
+
+  test('a reload whose default accounts cannot be stored fails, and a list overlapping it announces the new provider only after', async () => {
+    const client = await harness.connect();
+    const heard: string[] = [];
+    client.on('providers.updated', (result) => { if (result.loaded.some((item) => item.id === 'mine')) heard.push('updated mine'); });
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    const listed = client.call('providers.list', {}).then((result) => { heard.push(`listed ${result.loaded.some((item) => item.id === 'mine') ? 'mine' : 'without'}`); });
+    await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 1);
+    writeUserDescriptor('mine.json', validDescriptor());
+    // The journal refuses the default account's write once.
+    const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+    let failed = false;
+    harness.core.accounts.ensureDefaults = () => {
+      if (failed) return ensureDefaults();
+      failed = true;
+      throw new Error('the journal refused the write');
+    };
+    const reloaded = client.call('providers.reload', {}).then(() => { heard.push('reloaded'); }, () => { heard.push('reload failed'); });
+    await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 2);
+    // The list's reads end first: it must not publish the new provider while the reload has not stored its account.
+    gates[0]!();
+    await Bun.sleep(50);
+    gates[1]!();
+    await Promise.all([listed, reloaded]);
+    expect(failed).toBe(true);
+    expect(heard[0]).toBe('reload failed');
+    expect(heard.slice(1)).toEqual(['updated mine', 'listed mine']);
   });
 
   test('a revision is keyed to its installation: it holds over a restart, and the same descriptor elsewhere gives another', () => {

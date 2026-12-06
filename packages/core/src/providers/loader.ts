@@ -589,7 +589,7 @@ export function registerProviderMethods(core: Core): void {
   // A client is answered once every program a candidate asks its version has
   // answered: listing starts those reads, and without the wait the first list
   // after an install would miss a provider for the second its program takes.
-  const settledList = async (): Promise<ProviderLoadResult> => {
+  const settledReads = async (): Promise<void> => {
     // The install card has to name the release Install would fetch: the
     // publisher is read behind the answer when a client lists, never at startup.
     // The shipped agents are hidden from a test core (BOITE_HOST_AGENTS=0), which reaches no publisher either.
@@ -600,9 +600,16 @@ export function registerProviderMethods(core: Core): void {
         .catch((error: unknown) => core.log('warn', `reading the newest releases: ${error instanceof Error ? error.message : String(error)}`));
     }
     await core.providers.settle();
-    // A change no client has heard of yet (a reload whose reads still run) is
-    // announced before this answer shows it: a client that read the new setup
-    // first would keep model lists answered under the old one.
+  };
+  // Reloads still running: each announces its own change once its default accounts are stored.
+  const reloads = new Set<Promise<unknown>>();
+  const settledList = async (): Promise<ProviderLoadResult> => {
+    await settledReads();
+    // A list overlapping a reload waits for it: the new setup shows only once the reload stored its accounts, or failed.
+    while (reloads.size > 0) await Promise.allSettled([...reloads]);
+    // A change no client has heard of yet is announced before this answer
+    // shows it: a client that read the new setup first would keep model lists
+    // answered under the old one.
     announce('a list');
     return core.providers.list();
   };
@@ -623,11 +630,17 @@ export function registerProviderMethods(core: Core): void {
     try { logDetection(result.loaded, result.rejected.length); } catch { /* Logging must not break installs or announces. */ }
   });
   // One fingerprint for every change found behind a list, so the next one is not announced twice.
-  const announce = (after: string): void => {
+  // A reload's own announce is strict: default accounts it cannot store fail it, and nothing is announced.
+  const announce = (after: string, strict = false): void => {
     if (core.stopping || core.journal.isClosed()) return;
+    // A running reload announces at its end what changed until then.
+    if (!strict && reloads.size > 0) return;
+    if (strict) core.accounts.ensureDefaults();
     if (!noteListed(core.providers.list())) return;
-    try { core.accounts.ensureDefaults(); }
-    catch (error) { core.log('error', `default accounts after ${after}: ${error instanceof Error ? error.message : String(error)}`); }
+    if (!strict) {
+      try { core.accounts.ensureDefaults(); }
+      catch (error) { core.log('error', `default accounts after ${after}: ${error instanceof Error ? error.message : String(error)}`); }
+    }
     core.bus.emit('providers.updated', core.providers.list());
   };
   core.providers.attachVersions(
@@ -662,12 +675,18 @@ export function registerProviderMethods(core: Core): void {
       logDetection(first.loaded, first.rejected.length);
     } catch { /* the next list is logged */ }
   }, () => { settledOnce = true; });
-  // The list announces what the load changed, once, before any client is answered with it.
-  const reload = async (): Promise<ProviderLoadResult> => {
-    core.providers.load();
-    const result = await settledList();
-    core.accounts.ensureDefaults();
-    return result;
+  // The reload announces what the load changed, once, before any client is answered with it.
+  const reload = (): Promise<ProviderLoadResult> => {
+    const run = (async () => {
+      core.providers.load();
+      await settledReads();
+      announce('a reload', true);
+      return core.providers.list();
+    })();
+    reloads.add(run);
+    const done = (): void => { reloads.delete(run); };
+    run.then(done, done);
+    return run;
   };
   core.router.register('providers.reload', reload);
   registerLocalCommands(core, reload);
