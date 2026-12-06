@@ -5,6 +5,8 @@ import { CodexRpc } from './rpc.ts';
 import { CLIENT_NAME } from './protocol.ts';
 
 type AuthInput = Omit<AcpLoginInput, 'methodId'>;
+/** `onAnswer`: Codex answered `account/read`; closing the process may take longer. */
+type ReadInput = AuthInput & { onAnswer?: () => void };
 interface AccountResponse {
   account: { type: string; email?: string | null } | null;
   requiresOpenaiAuth: boolean;
@@ -73,7 +75,7 @@ export function runCodexLogin(input: AuthInput): AcpLoginRun {
   return { done, exited: peer.exited, kill: peer.kill };
 }
 
-export async function readCodexAccount(input: AuthInput): Promise<Pick<Account, 'status' | 'identity'>> {
+export async function readCodexAccount(input: ReadInput): Promise<Pick<Account, 'status' | 'identity'>> {
   const peer = connection(input);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -83,6 +85,7 @@ export async function readCodexAccount(input: AuthInput): Promise<Pick<Account, 
     const read = async () => {
       await peer.initialize();
       const response = await peer.rpc.request<AccountResponse>('account/read', { refreshToken: true });
+      input.onAnswer?.();
       return { status: response.account !== null || response.requiresOpenaiAuth === false ? 'ok' : 'unauthenticated', identity: response.account?.email ?? null } as const;
     };
     return await Promise.race([read(), peer.died, timeout]);

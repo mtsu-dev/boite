@@ -283,9 +283,12 @@ describe('accounts', () => {
     });
     const reloaded = client.call('providers.reload', {}).then(() => 'passed', () => 'failed');
     await waitFor(() => fail !== undefined);
+    // The check fails the reload only once it waits on it, or once it answered without waiting.
+    const between = spyOn(providers, 'betweenReloads');
+    let settled = false;
+    void checked.finally(() => { settled = true; });
     writeFileSync(gate, '');
-    // Room for a check that would ask again under the held setup to finish before the reload fails.
-    await Bun.sleep(300);
+    await waitFor(() => between.mock.calls.length > 0 || settled);
     fail!(new Error('the version read failed'));
     expect(await reloaded).toBe('failed');
     expect(await checked).toMatchObject({ status: 'ok', identity: 'old@example.com' });
@@ -424,13 +427,51 @@ describe('accounts', () => {
     spyOn(providers, 'load').mockImplementation(() => { armed = true; const loaded = load(); asClaude(providers.require(providerId)); return loaded; });
     const reloaded = client.call('providers.reload', {});
     await waitFor(() => pass !== undefined);
+    const between = spyOn(providers, 'betweenReloads');
     writeFileSync(gate, '');
-    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) === 0);
-    await Bun.sleep(50);
-    // A turn on the new login is refused once the agent has answered: that is the newer word.
+    // Once the check waits on the reload, the agent has answered.
+    await waitFor(() => between.mock.calls.length > 0);
+    // A turn on the new login is refused after that answer: that is the newer word.
     harness.core.accounts.authenticationFailed(account.id);
     pass!();
     await reloaded;
+    expect((await signedIn).status).toBe('unauthenticated');
+    expect(harness.core.journal.getSetting(`account-auth-rejected:${account.id}`)).toBe(true);
+  });
+
+  test('a Codex check that ends a sign-in keeps a refusal recorded once Codex answered, while its process still closes', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'codex-appserver';
+    const answered = join(harness.dataDir, 'codex-answered');
+    const gate = join(harness.dataDir, 'codex-may-close');
+    const server = join(harness.dataDir, 'slow-close-codex.ts');
+    // Answers `account/read`, then takes its time to close: it notes the stop it was asked for and waits on a gate.
+    writeFileSync(server, `import { existsSync, writeFileSync } from 'node:fs';
+process.on('SIGTERM', () => writeFileSync(${JSON.stringify(answered)}, ''));
+const out = (payload: unknown) => process.stdout.write(JSON.stringify(payload) + '\\n');
+const decoder = new TextDecoder();
+let buffer = '';
+for await (const chunk of Bun.stdin.stream()) {
+  buffer += decoder.decode(chunk, { stream: true });
+  for (let at = buffer.indexOf('\\n'); at >= 0; at = buffer.indexOf('\\n')) {
+    const message = JSON.parse(buffer.slice(0, at));
+    buffer = buffer.slice(at + 1);
+    if (message.method === 'initialize') out({ id: message.id, result: {} });
+    if (message.method === 'account/read') out({ id: message.id, result: { account: { type: 'chatgpt', email: 'work@example.com' }, requiresOpenaiAuth: true } });
+  }
+}
+while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
+`);
+    for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [server] }; }
+    const account = await client.call('accounts.add', { providerId, label: 'Codex check' });
+    const signedIn = harness.core.accounts.verify(account.id, true);
+    // Codex answered and was told to stop; it has not closed yet.
+    await waitFor(() => existsSync(answered));
+    expect(harness.core.procs.liveCount(`check:${account.id}`)).toBeGreaterThan(0);
+    harness.core.accounts.authenticationFailed(account.id);
+    writeFileSync(gate, '');
     expect((await signedIn).status).toBe('unauthenticated');
     expect(harness.core.journal.getSetting(`account-auth-rejected:${account.id}`)).toBe(true);
   });
@@ -471,9 +512,12 @@ describe('accounts', () => {
     const reloaded = client.call('providers.reload', {}).then(() => 'passed', () => 'failed');
     await waitFor(() => fail !== undefined);
     expect(providers.get(providerId)).toBeUndefined();
+    // The reload fails only once the sign-in's end waits on it, or once it ended without waiting.
+    const between = spyOn(providers, 'betweenReloads');
+    let settled = false;
+    void finished.finally(() => { settled = true; });
     writeFileSync(gate, '');
-    // Room for a sign-in that would look its provider up in the held registry to end before the reload fails.
-    await Bun.sleep(300);
+    await waitFor(() => between.mock.calls.length > 0 || settled);
     fail!(new Error('the version read failed'));
     expect(await reloaded).toBe('failed');
     expect(await finished).toMatchObject({ state: 'done' });

@@ -272,7 +272,7 @@ export class AccountStore {
     const profile = profileFor(provider);
     const launch = resolveLaunch(profile);
     if (!launch) throw refused(`${provider.name} is not installed`, { accountId, field: 'executable' });
-    let result: Pick<Account, 'status' | 'identity'>, failed: { error: unknown } | null = null, answered = refusals;
+    let result: Pick<Account, 'status' | 'identity'>, failed: { error: unknown } | null = null, answered: number | null = null;
     const operation = this.operations.open(accountId, provider.id, `check:${accountId}`, message => this.#core.log('warn', `checking ${accountId}: ${message}`));
     try {
       const read = provider.protocol === 'codex-appserver'
@@ -283,9 +283,9 @@ export class AccountStore {
         spawnChild: (cmd, args, opts) => {
           if (this.#logins.get(accountId)?.cancelled) throw refused('Sign-in cancelled', { accountId });
           return operation.spawnChild(cmd, args, opts);
-        }, onLine: () => {},
+        }, onLine: () => {}, onAnswer: () => { answered ??= this.refusalsRecorded(accountId); },
       });
-    } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { answered = this.refusalsRecorded(accountId); await operation.close(); }
+    } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { answered ??= this.refusalsRecorded(accountId); await operation.close(); }
     // Judged and stored in one step with no reload running or waiting; asked again when the setup, the gateway or the switch changed meanwhile. A sign-in refusal recorded since the check began is newer than its answer and stays; for the check that ends a sign-in, one recorded since the agent answered.
     return this.#core.providers.betweenReloads(() => {
       if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider) || activeSubscriptionProxy(this.#core, provider) || !this.#core.providers.enabled(provider.id)) return this.#verifyConnection(accountId, signedIn, refusals);
