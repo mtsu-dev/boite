@@ -144,6 +144,13 @@ export class AccountStore {
   }
 
   add(params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean }): Account {
+    const { account, provider } = this.#store(params);
+    this.prepare(account, provider);
+    return this.check(account.id, true);
+  }
+
+  /** Writes the account, and nothing else: no client hears of it, and its directory is the only file it leaves. */
+  #store(params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean }): { account: Account; provider: ProviderDescriptor } {
     const provider = this.#core.providers.require(params.providerId);
     const id = newId('acc_');
     // A provider that is always isolated has no default location to fall back
@@ -168,8 +175,7 @@ export class AccountStore {
       this.#core.journal.putAccount(account);
       if (useDefault) this.#core.journal.deleteSetting(`account-default-removed:${provider.id}`);
     });
-    this.prepare(account, provider);
-    return this.check(account.id, true);
+    return { account, provider };
   }
 
   async remove(accountId: AccountId): Promise<void> {
@@ -411,12 +417,29 @@ export class AccountStore {
   /** Adopt existing CLI logins; guided sign-in creates its own isolated account. */
   ensureDefaults(): void {
     const known = new Set(this.list().map((account) => account.providerId));
+    const missing: ProviderId[] = [];
     for (const summary of this.#core.providers.available()) {
       if (known.has(summary.id) || this.#core.journal.getSetting(`account-default-removed:${summary.id}`) === true) continue;
       const provider = this.#core.providers.require(summary.id);
       if (provider.isolation?.alwaysIsolated !== true && provider.login !== undefined
         && provider.login.terminal !== true && this.#sessionStatus({ isolationDir: null }, provider) === 'unauthenticated') continue;
-      this.add({ providerId: provider.id, label: 'Default', useDefaultLocation: true });
+      missing.push(provider.id);
+    }
+    if (missing.length === 0) return;
+    // All or none: a reload whose write fails puts its providers back (`registerProviderMethods`), and an account
+    // stored before the failure would stay without one. Nobody hears of an account before every one is stored.
+    const stored: { account: Account; provider: ProviderDescriptor }[] = [];
+    try {
+      this.#core.journal.db.transaction(() => {
+        for (const providerId of missing) stored.push(this.#store({ providerId, label: 'Default', useDefaultLocation: true }));
+      })();
+    } catch (error) {
+      for (const { account } of stored) if (account.isolationDir !== null) rmSync(account.isolationDir, { recursive: true, force: true });
+      throw error;
+    }
+    for (const { account, provider } of stored) {
+      this.prepare(account, provider);
+      this.check(account.id, true);
     }
   }
 
@@ -846,33 +869,6 @@ export class AccountStore {
   defaultLocation(provider: ProviderDescriptor): string | null {
     return providerLoginHome(provider).path;
   }
-}
-
-export function registerAccountMethods(core: Core): void {
-  core.router.register('accounts.list', () => core.accounts.list().map(account => shownAccount(core, account)));
-  core.router.register('accounts.threads', (params) => ({ count: core.accounts.threadCount(params.accountId) }));
-  core.router.register('accounts.add', (params) => {
-    if (typeof params.label !== 'string') throw refused('an account needs a label', { field: 'label' });
-    return core.accounts.add(params);
-  });
-  core.router.register('accounts.remove', async (params) => {
-    await core.accounts.remove(params.accountId);
-    return { ok: true } as const;
-  });
-  core.router.register('accounts.rename', params => core.accounts.rename(params.accountId, params.label));
-  core.router.register('accounts.check', (params) => params.refresh === true ? core.accounts.verify(params.accountId) : core.accounts.check(params.accountId));
-  core.router.register('accounts.login', (params) => core.accounts.login(params.accountId));
-  core.router.register('accounts.logins', () => core.accounts.loginStates());
-  core.router.register('accounts.loginTerminal', (params, ctx) => {
-    const state = core.accounts.loginTerminal(params.accountId, params.cols, params.rows);
-    core.terminals.watch(state.id, ctx.connection.id);
-    return state;
-  });
-  core.router.register('accounts.loginCancel', (params) => core.accounts.loginCancel(params.accountId));
-  core.router.register('accounts.loginInput', (params) => {
-    if (typeof params.text !== 'string') throw invalidParams('a login input needs text', { field: 'text' });
-    return core.accounts.loginInput(params.accountId, params.text);
-  });
 }
 
 /** A stream read line by line, CRLF and LF alike, the tail counted as one more line. */

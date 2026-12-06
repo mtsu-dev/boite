@@ -388,6 +388,8 @@ describe('managed installs', () => {
     await client.call('providers.install', { providerId: 'managed' });
     // A client that saw installed while the provider still read missing would offer a repair.
     await new Promise(resolve => setTimeout(resolve, 500));
+    // Until it reported installed, the install still runs: an uninstall then would leave it reporting files that are gone.
+    expect(await thrown(client.call('providers.uninstall', { providerId: 'managed' }))).toThrow('an install of managed is running');
     open();
     await reloaded;
     await waitFor(() => order.includes('installed'));

@@ -609,7 +609,8 @@ reads no commands from Muse's session protocol.
   Reloads run one after the other, and each announces its change only once
   the default accounts of what it loaded are stored; a reload that cannot
   store them fails, announces nothing and puts back the providers last
-  announced. Turning a provider on or off takes its turn in the same queue. Adding or removing a local command
+  announced. The default accounts of one reload are stored in one journal
+  transaction, all or none, and announced only once all are stored. Turning a provider on or off takes its turn in the same queue. Adding or removing a local command
   writes or deletes its descriptor in the same turn of that queue, so no other
   reload reads the file before its own, and a failed add undoes it there; a
   removal checks for running turns in that turn too, so a turn started while
@@ -621,7 +622,8 @@ reads no commands from Muse's session protocol.
   before it answers is neither published nor saved. An install that ends while
   a reload runs or waits leaves the default accounts to that reload's strict
   announce, tells the clients once the queue is empty, and only then reports
-  the release installed. A program
+  the release installed; until that report the install counts as running, so an
+  uninstall is refused. A program
   that could not be run is passed over for the candidate behind it and asked again a minute later. A
   provider that is turned off is listed from what is already known and its
   program is never asked; turning it on asks it. A launcher script that

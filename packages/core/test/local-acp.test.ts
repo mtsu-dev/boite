@@ -221,3 +221,28 @@ test('an install that ends while a local ACP command is added leaves that add to
   settle.mockRestore();
   expect((await client.call('providers.list', {})).loaded.some((entry) => entry.id === 'queued')).toBe(false);
 });
+
+test('a reload whose second new default account the journal refuses stores none of them', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const dir = join(harness.dataDir, 'providers');
+  const first = JSON.parse(readFileSync(join(dir, 'first.json'), 'utf8')) as Record<string, unknown>;
+  for (const id of ['second', 'third']) writeFileSync(join(dir, `${id}.json`), JSON.stringify({ ...first, id, name: id, shortName: id }));
+  const heard: string[] = [];
+  client.on('accounts.updated', (account) => { heard.push(account.providerId); });
+  const putAccount = harness.core.journal.putAccount.bind(harness.core.journal);
+  let writes = 0;
+  const refuse = spyOn(harness.core.journal, 'putAccount').mockImplementation((account) => {
+    if (++writes === 2) throw new Error('the journal refused the write');
+    putAccount(account);
+  });
+  expect((await refusal(client.call('providers.reload', {}))).code).toBe(RpcErrorCode.Internal);
+  refuse.mockRestore();
+  const added = async () => (await client.call('accounts.list', {})).map((account) => account.providerId).filter((id) => id === 'second' || id === 'third').sort();
+  expect(await added()).toEqual([]);
+  expect(harness.core.providers.get('second')).toBeUndefined();
+  await Bun.sleep(50);
+  expect(heard.filter((id) => id === 'second' || id === 'third')).toEqual([]);
+  // Once the journal takes them, the next reload stores both.
+  await client.call('providers.reload', {});
+  expect(await added()).toEqual(['second', 'third']);
+});
