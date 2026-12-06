@@ -109,8 +109,8 @@ export interface PutBack {
   settled: () => Promise<void>;
   /** The agent's profile, resolved again after the install to find the program it now runs. */
   profile: OsProfile;
-  /** True when something other than the install changed where the agent resolves (a reload), so what answers says nothing of it. */
-  moved?: () => boolean;
+  /** Starts the copy npm installed by its own path and returns the version it prints, throwing when it does not start. */
+  startsInstalled?: () => Promise<string>;
 }
 
 /** Reads of the version after an install before the release counts as broken: the first start of a fresh program can be slow. */
@@ -153,8 +153,13 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   };
   const reason = await fails();
   if (reason === null) return said;
-  // Another copy answers because a reload moved the agent, not because the release broke it: nothing to put back or skip.
-  if (io.moved?.() === true) throw new Error(`\`${npm.label}\` installed into ${npm.install.prefix}, but ${name} now runs from another copy: check again`);
+  // Another copy answers while the one npm installed starts by its own path: something else (a reload following a
+  // Node manager's new default) moved the agent, and the release is fine: nothing to put back or skip.
+  const now = resolveCommand(io.profile, false, true);
+  const elsewhere = now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)));
+  if (elsewhere && io.startsInstalled !== undefined && (await io.startsInstalled().then(() => true, () => false))) {
+    throw new Error(`\`${npm.label}\` installed into ${npm.install.prefix}, where it starts, but ${name} now runs from another copy: check again`);
+  }
   const broken = `\`${npm.label}\` left ${name} unable to start (${reason})`;
   let skipped = `Boite skips ${npm.version} until a newer release`;
   try {

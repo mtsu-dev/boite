@@ -864,44 +864,81 @@ describe('harness updates', () => {
     await movedWhileWaiting((_first, _second, saved) => saved, 'is no longer found where the update was asked for');
   }, 30000);
 
-  test.skipIf(process.platform === 'win32')('a reload during npm that moves the agent to another copy neither puts back nor skips the release', async () => {
+  /**
+   * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
+   * release installed under the first prefix not start. Returns the failed row and the npm calls.
+   */
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void, broken: boolean): Promise<{ update: HarnessUpdate; calls: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
-    let other = '';
+    let other = '', early = '';
     try {
       const { client, state } = await start('npm', 'update', undefined, (dataDir) => {
         layout = npmLayout(dataDir);
         other = dirname(npmLayout(join(dataDir, 'other')).link);
-        process.env['PATH'] = [dirname(layout.link), saved].join(delimiter);
+        // A folder already on PATH that holds no copy yet, as a manager's shim folder can.
+        early = join(dataDir, 'early');
+        mkdirSync(early, { recursive: true });
+        process.env['PATH'] = [early, dirname(layout.link), saved].join(delimiter);
         return { kind: 'path', value: 'fake-agent' };
       });
+      const program = join(layout.scope, 'fake-agent', 'bin', 'agent');
+      const script = readFileSync(program, 'utf8');
       const calls = join(harness!.dataDir, 'npm-calls.txt');
       const gate = join(harness!.dataDir, 'npm-go');
       const cli = join(harness!.dataDir, 'npm-cli.js');
-      // npm installs into the first prefix and holds until the test has reloaded.
+      // npm installs into the first prefix and holds until the test has moved things; 1.0.0 is the release put back.
       writeFileSync(cli, [
-        "const { appendFileSync, existsSync, writeFileSync } = require('node:fs');",
+        "const { appendFileSync, chmodSync, existsSync, writeFileSync } = require('node:fs');",
         `appendFileSync(${JSON.stringify(calls)}, process.argv.at(-1) + '\\n');`,
-        `while (!existsSync(${JSON.stringify(gate)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`,
-        `writeFileSync(${JSON.stringify(state)}, process.argv.at(-1).split('@').at(-1));`,
+        "const version = process.argv.at(-1).split('@').at(-1);",
+        `if (version === '1.1.0') while (!existsSync(${JSON.stringify(gate)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`,
+        `writeFileSync(${JSON.stringify(state)}, version);`,
+        `writeFileSync(${JSON.stringify(program)}, version === '1.1.0' && ${broken} ? '#!/bin/sh\\nexit 3\\n' : ${JSON.stringify(script)});`,
+        `chmodSync(${JSON.stringify(program)}, 0o755);`,
       ].join('\n'));
       harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
       expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0', pending: true });
       const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 30000);
       await client.call('providers.update', { providerId: 'update-fake' });
       await waitFor(() => existsSync(calls));
-      // The reload: another prefix now answers for the agent.
-      process.env['PATH'] = [other, dirname(layout.link), saved].join(delimiter);
+      during({ first: dirname(layout.link), other, early, saved });
       forgetWhich();
       writeFileSync(gate, '');
       const update = only(await failed);
-      expect(update.message).toContain('now runs from another copy: check again');
-      expect(update.skipped ?? null).toBeNull();
-      expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual(['@boite-test/fake-agent@1.1.0']);
       await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
+      return { update, calls: readFileSync(calls, 'utf8').trim().split('\n') };
     } finally {
       process.env['PATH'] = saved;
     }
+  }
+
+  test.skipIf(process.platform === 'win32')('a reload during npm that moves the agent to another copy neither puts back nor skips the release', async () => {
+    // The reload puts another prefix first: PATH changed.
+    const moved = await npmChangedDuring(({ first, other, early, saved }) => {
+      process.env['PATH'] = [early, other, first, saved].join(delimiter);
+    }, false);
+    expect(moved.update.message).toContain('where it starts, but Fake updating agent now runs from another copy: check again');
+    expect(moved.update.skipped ?? null).toBeNull();
+    expect(moved.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('another copy that starts answering during npm with PATH unchanged leaves the release alone', async () => {
+    // A folder already on PATH gains a copy (a manager re-admits its shim): the text of PATH is the same.
+    const moved = await npmChangedDuring(({ other, early }) => symlinkSync(join(other, 'fake-agent'), join(early, 'fake-agent')), false);
+    expect(moved.update.message).toContain('now runs from another copy: check again');
+    expect(moved.update.skipped ?? null).toBeNull();
+    expect(moved.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release that does not start is put back and skipped even when a reload changed PATH meanwhile', async () => {
+    // The reload adds a folder that holds no copy: the same copy answers, and it is broken.
+    const broken = await npmChangedDuring(({ first, early, saved }) => {
+      process.env['PATH'] = [early, first, join(saved.split(delimiter)[0] ?? '/usr/bin', 'nothing-here'), saved].join(delimiter);
+    }, true);
+    expect(broken.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0/);
+    expect(broken.update.skipped).toBe('1.1.0');
+    expect(broken.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
   }, 60000);
 
   test('turns that cannot pause in time let the paused ones go on, and the update waits for them to end', async () => {

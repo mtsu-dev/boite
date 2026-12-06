@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { MAX_THREAD_TERMINALS, type RpcEvents } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
@@ -161,6 +161,19 @@ describe('terminals', () => {
           stop();
           await harness.core.terminals.close(`${id}:${n}`);
         }
+      }
+      // A path named outright, relative to the login's folder, runs with its manager's Node too.
+      rmSync(result, { force: true });
+      process.env['PATH'] = `${launchers}:${system}:/usr/bin:/bin:${fnm}`;
+      const stop = useNodeManagers(process.env, home, 'linux');
+      forgetWhich();
+      try {
+        harness.core.terminals.open(`${id}:relative`, { cwd: home, env: { ...process.env, HOME: home }, cols: 80, rows: 24, type: [`./${relative(home, join(fnm, 'agent-login'))}`] });
+        await waitFor(() => existsSync(result), 5000);
+        expect(readFileSync(result, 'utf8')).toBe('fnm');
+      } finally {
+        stop();
+        await harness.core.terminals.close(`${id}:relative`);
       }
     } finally {
       process.env['PATH'] = PATH;

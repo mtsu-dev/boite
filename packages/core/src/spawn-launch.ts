@@ -23,7 +23,8 @@ export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E
   const PATH = (env ?? process.env)['PATH'];
   if (!nodeManagersApplied() || PATH === undefined || program.length === 0) return [program, env];
   const seen = PATH.split(delimiter).map((entry) => (isAbsolute(entry) ? entry : resolve(cwd, entry))).join(delimiter);
-  const found = isAbsolute(program) ? program : resolveSpawnCommand(program, { PATH: seen });
+  // A path named outright (`./.nvm/.../bin/agent`) is read from the child's directory; a bare name is looked up.
+  const found = isAbsolute(program) ? program : program.includes('/') ? resolve(cwd, program) : resolveSpawnCommand(program, { PATH: seen });
   if (!isAbsolute(found)) return [program, env];
   const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, seen, cwd), PATH);
   // A bare name a lookup of its own would answer otherwise (a manager's shim Boite passes over) goes by its path too.
