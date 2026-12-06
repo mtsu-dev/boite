@@ -636,10 +636,12 @@ reads no commands from Muse's session protocol.
   and `accounts.check` waits until no reload runs or waits, so a check during
   a removal that then fails neither stores nor answers an error; a check made
   inside a reload (a sign-in ending then) reads the setup before it, and the
-  account's next check reads the new one. A fresh check (`refresh`) whose
-  provider a reload changed or put back while the agent answered asks again
-  under the setup now loaded before it stores anything. A start or a queue
-  turn that cannot read the descriptors folder judges no removal record.
+  account's next check reads the new one. A fresh check (`refresh`) waits,
+  once the agent answered, until no reload runs or waits, and asks again under
+  the setup then loaded when a reload changed or put back its provider; it
+  stores nothing before. A start or a queue turn judges removal records only
+  on the names it read: a folder it cannot read, or a file it cannot reach,
+  keeps its record.
   Adding
   an account waits until no reload runs or waits, so a provider a failing
   reload takes back does not keep an account added meanwhile. Default accounts made outside a reload (a

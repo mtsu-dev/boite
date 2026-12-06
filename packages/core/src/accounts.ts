@@ -289,8 +289,8 @@ export class AccountStore {
       failed = { error };
       result = { status: 'error', identity: null };
     } finally { await operation.close(); }
-    // A reload that changed the provider meanwhile (or put back the one before it) leaves an answer for another setup: ask again.
-    if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider)) return this.#verifyConnection(accountId, signedIn);
+    // Judged once no reload runs, on the setup it left: one that changed the provider meanwhile, or put back the one before, asks again.
+    if (await this.#core.providers.betweenReloads(() => JSON.stringify(this.#core.providers.get(provider.id))) !== JSON.stringify(provider)) return this.#verifyConnection(accountId, signedIn);
     if (failed === null) return this.#saveCheck(accountId, result, signedIn);
     this.#saveCheck(accountId, result);
     throw refused(`connection check failed: ${messageOf(failed.error)}`, { accountId });

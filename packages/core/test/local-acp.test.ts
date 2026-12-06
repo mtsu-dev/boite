@@ -656,6 +656,10 @@ test('a folder of descriptors the core cannot read leaves a provider it already 
     const list = await client.call('providers.setEnabled', { providerId: 'first', enabled: false });
     expect(list.loaded.find((entry) => entry.id === 'first')?.enabled).toBe(false);
     expect(harness.core.journal.getSetting('provider-removed:gone.json')).toBe(true);
+    // Listed but not reachable: the names are read, the files cannot be looked at.
+    chmodSync(dir, 0o400);
+    await client.call('providers.setEnabled', { providerId: 'first', enabled: true });
+    expect(harness.core.journal.getSetting('provider-removed:gone.json')).toBe(true);
   } finally {
     chmodSync(dir, 0o755);
   }

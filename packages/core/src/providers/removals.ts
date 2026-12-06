@@ -81,7 +81,8 @@ export function settleRemovals(dir: string, journal: Journal, log: Log): void {
   try {
     const records = journal.db.query(`SELECT key FROM settings WHERE key LIKE '${PREFIX}%'`).all() as { key: string }[];
     for (const { key } of records) {
-      if (!existsSync(join(dir, key.slice(PREFIX.length) + REMOVING))) journal.deleteSetting(key);
+      // Judged on the names read: a file listed but out of reach (a folder that cannot be crossed) keeps its record.
+      if (!names.includes(key.slice(PREFIX.length) + REMOVING)) journal.deleteSetting(key);
     }
   } catch (error) {
     log('warn', `removal records stay: ${messageOf(error)}`);
