@@ -220,6 +220,32 @@ describe('accounts', () => {
     expect(harness.core.providers.installs.leaseCount(providerId)).toBe(0);
   });
 
+  test('a fresh check that a reload overtakes with a new setup answers for that setup, not the one it started under', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const gate = join(harness.dataDir, 'old-setup-may-answer');
+    const old = join(harness.dataDir, 'old-auth-status.ts');
+    const next = join(harness.dataDir, 'new-auth-status.ts');
+    writeFileSync(old, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: true, email: 'old@example.com' }));`);
+    writeFileSync(next, `console.log(JSON.stringify({ loggedIn: true, email: 'new@example.com' }));`);
+    for (const profile of Object.values(descriptor.profiles)) {
+      if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [old] }; }
+    }
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const checked = client.call('accounts.check', { accountId: account.id, refresh: true });
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    // What a reload that passed leaves: the registry holds a new descriptor whose program answers for another login.
+    const changed = structuredClone(descriptor);
+    for (const profile of Object.values(changed.profiles)) if (profile) profile.launch = { args: [next] };
+    const entries = (harness.core.providers as unknown as { entries: Map<string, { descriptor: typeof descriptor }> }).entries;
+    entries.set(providerId, { ...entries.get(providerId)!, descriptor: changed });
+    writeFileSync(gate, '');
+    expect(await checked).toMatchObject({ status: 'ok', identity: 'new@example.com' });
+    expect(harness.core.accounts.list().find((entry) => entry.id === account.id)?.identity).toBe('new@example.com');
+  });
+
   test('a fresh Claude check reads the CLI login and email instead of trusting a session file', async () => {
     const client = await harness.connect();
     const providerId = await addLoginProvider(harness, client);

@@ -632,9 +632,11 @@ test('an account checked while a removal of its provider waits on its reload kee
   await waitFor(() => fail !== undefined);
   expect(providers.get('first')).toBeUndefined();
   const statusOf = (call: Promise<{ status: string }>) => call.then((answer) => answer.status, (error: Error) => error.message);
+  const entered = spyOn(providers, 'betweenReloads');
   const checked = statusOf(client.call('accounts.check', { accountId: account.id }));
   const verified = statusOf(client.call('accounts.check', { accountId: account.id, refresh: true }));
-  await Bun.sleep(50);
+  // Both reached the core while the removal holds its reload.
+  await waitFor(() => entered.mock.calls.length >= 2);
   fail!(new Error('the version read failed'));
   expect((await removed).code).not.toBe(0);
   expect(providers.get('first')).toBeDefined();
@@ -646,13 +648,20 @@ test('an account checked while a removal of its provider waits on its reload kee
 test('a folder of descriptors the core cannot read leaves a provider it already loaded to be turned off', async () => {
   await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
   const dir = join(harness.dataDir, 'providers');
+  // A removal that passed and whose file the disk kept: its record must outlive a sweep that cannot see the file.
+  writeFileSync(join(dir, 'gone.json.removing'), '{}');
+  harness.core.journal.setSetting('provider-removed:gone.json', true);
   chmodSync(dir, 0o000);
   try {
     const list = await client.call('providers.setEnabled', { providerId: 'first', enabled: false });
     expect(list.loaded.find((entry) => entry.id === 'first')?.enabled).toBe(false);
+    expect(harness.core.journal.getSetting('provider-removed:gone.json')).toBe(true);
   } finally {
     chmodSync(dir, 0o755);
   }
+  await client.call('providers.reload', {});
+  expect(existsSync(join(dir, 'gone.json'))).toBe(false);
+  expect(existsSync(join(dir, 'gone.json.removing'))).toBe(false);
 });
 
 test('a provider whose file a failed removal could not put back stays listed through the next reload', async () => {

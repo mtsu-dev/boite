@@ -272,7 +272,7 @@ export class AccountStore {
     const profile = profileFor(provider);
     const launch = resolveLaunch(profile);
     if (!launch) throw refused(`${provider.name} is not installed`, { accountId, field: 'executable' });
-    let result: Pick<Account, 'status' | 'identity'>;
+    let result: Pick<Account, 'status' | 'identity'>, failed: { error: unknown } | null = null;
     const operation = this.operations.open(accountId, provider.id, `check:${accountId}`, message => this.#core.log('warn', `checking ${accountId}: ${message}`));
     try {
       const read = provider.protocol === 'codex-appserver'
@@ -286,10 +286,14 @@ export class AccountStore {
         }, onLine: () => {},
       });
     } catch (error) {
-      this.#saveCheck(accountId, { status: 'error', identity: null });
-      throw refused(`connection check failed: ${messageOf(error)}`, { accountId });
+      failed = { error };
+      result = { status: 'error', identity: null };
     } finally { await operation.close(); }
-    return this.#saveCheck(accountId, result, signedIn);
+    // A reload that changed the provider meanwhile (or put back the one before it) leaves an answer for another setup: ask again.
+    if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider)) return this.#verifyConnection(accountId, signedIn);
+    if (failed === null) return this.#saveCheck(accountId, result, signedIn);
+    this.#saveCheck(accountId, result);
+    throw refused(`connection check failed: ${messageOf(failed.error)}`, { accountId });
   }
 
   /** A sign-in that left the account usable is a login, whatever login it names: its credentials may be new. */
