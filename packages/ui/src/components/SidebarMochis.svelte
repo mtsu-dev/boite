@@ -327,8 +327,7 @@
 </div>
 
 <style>
-  /* The list snaps to its rows (RailFrame.svelte, Sidebar.svelte): the head is one too, or a list brought back to its top snaps down to the first project and hides it. */
-  .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0; scroll-snap-align: start; }
+  .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0; }
   /* Above the project cards, set apart from them as the working projects are (ProjectCardsSection.svelte). */
   .category { margin-bottom: 10px; border-bottom: 1px solid var(--color-border); }
   .category-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }

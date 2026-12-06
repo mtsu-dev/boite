@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
+import { mobileAction } from './lib/mobile';
 import { startUi } from './lib/ui';
 
 /**
@@ -59,6 +60,141 @@ test('the mochis scroll with the threads under them, and the scroll leaves the l
     expect(await page.evaluate(`({ line: getComputedStyle(${header}).borderBottomColor, sideways: ${threads}.scrollWidth > ${threads}.clientWidth })`)).toEqual({
       line: 'rgba(0, 0, 0, 0)', sideways: false,
     });
+  } finally {
+    await page?.close();
+    await server.close();
+  }
+}, 60_000);
+
+const state = 'globalThis.__boiteTest.workspace.active';
+const id = (name: string) => `[data-testid="${name}"]`;
+
+/**
+ * A list like the one where the bug showed: working grouping on, notes left with only its running thread so it heads
+ * the Working section with its row and timer out, and six more projects so the list outgrows the window.
+ */
+async function busyList(page: BrowserPage, root: string, phone: boolean): Promise<void> {
+  await page.waitFor(`${state}?.booted`);
+  await page.evaluate(`localStorage.setItem('boite.recent.v1', JSON.stringify({ groupWorking: true, groupOtherProjects: true }))`);
+  await page.reload();
+  await page.waitFor(`${state}?.booted && ${state}.threads.some(t => t.id === 't-working-3' && t.projectId === 'p-notes')`);
+  await page.evaluate(`(async () => {
+    const s = ${state};
+    await globalThis.__boiteTest.workspace.select(s, s.threads.find(t => t.projectId === 'p-boite' && t.status !== 'running').id);
+    await s.client.call('threads.archive', { threadId: 't-descriptors' });
+    for (let i = 0; i < 6; i++) {
+      const project = await s.client.call('projects.add', { path: '/workspace/scroll/project-' + i });
+      for (let j = 0; j < 2; j++) await s.client.call('threads.create', { projectId: project.id, title: 'Conversation ' + i + '.' + j, providerId: 'echo', accountId: 'a-echo', model: 'echo-1', permissionMode: 'default' });
+    }
+  })()`);
+  if (phone) await mobileAction(page, 'mobile-conversations');
+  await page.waitFor(`document.querySelectorAll('${root} ${id('project-working-toggle')}').length >= 2`);
+  // Every card's running threads out, notes' and boite's, so a running row with its timer sits near either place a test stops.
+  await page.evaluate(`[...document.querySelectorAll('${root} :is(${id('project')}, ${id('mobile-project-group')})')]
+    .map(card => card.querySelector('${id('project-working-toggle')}[aria-expanded=false]')).forEach(toggle => toggle?.click())`);
+  await page.waitFor(`document.querySelectorAll('${root} ${id('thread-elapsed')}').length >= 3`);
+  await page.settleAnimations();
+}
+
+/** Every running row's timer drawn in the list. */
+const timers = (root: string) => `[...document.querySelectorAll('${root} ${id('thread-elapsed')}')].map(timer => timer.textContent).join()`;
+
+/** Where the list rests once a gesture is over: the same offset two reads 150 ms apart. */
+async function rest(page: BrowserPage, list: string): Promise<number> {
+  let last = -1;
+  for (let read = 0; read < 40; read += 1) {
+    const now = await page.evaluate<number>(`new Promise(done => setTimeout(() => done(${list}.scrollTop), 150))`);
+    if (now === last) return now;
+    last = now;
+  }
+  throw new Error(`the list never came to rest, last at ${last}`);
+}
+
+/**
+ * The project list stays where a gesture leaves it. It used to snap (scroll-snap proximity) to the top of a card or a
+ * row: the open Mochis category, tall with one snap point at its top, left the whole stretch down to the first card
+ * close to that card, so a wheel that stopped on the Working header was pulled down onto the card it had just left.
+ */
+test('the project list stays where a wheel leaves it between the mochis and the first card, while rows redraw', async () => {
+  const port = await freePort();
+  const server = await startUi(port);
+  let page: BrowserPage | undefined;
+  try {
+    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&agents=1&working=3`, windowSize: { width: 1100, height: 900 } });
+    const root = id('sidebar');
+    await busyList(page, root, false);
+    const list = `document.querySelector('${root} .scroll')`;
+    const card = `document.querySelector('${root} ${id('working-projects')} ${id('project')}')`;
+    await page.waitFor(`document.querySelector('${root} ${id('sidebar-mochi')}') && ${list}.scrollHeight - ${list}.clientHeight > ${card}.getBoundingClientRect().top - ${list}.getBoundingClientRect().top + ${list}.scrollTop + 200`);
+    // The list as it came back on its own: the first card's top at the list's top.
+    await page.evaluate(`${card}.scrollIntoView({ block: 'start' })`);
+    const start = await rest(page, list);
+    expect(start).toBeGreaterThan(200);
+    const box = await page.evaluate<{ x: number; y: number }>(`(() => { const r = ${list}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: box.x, y: box.y, deltaX: 0, deltaY: -120 });
+    const left = await rest(page, list);
+    // Where the user brought it: the foot of the Mochis category, the Working header, then the card under them.
+    const shown = `(() => {
+      const box = ${list}.getBoundingClientRect();
+      const mochis = document.querySelector('${root} ${id('sidebar-mochis')}').getBoundingClientRect();
+      const header = document.querySelector('${root} ${id('working-projects-toggle')}').getBoundingClientRect();
+      return { mochis: mochis.bottom > box.top, header: header.top >= box.top && header.bottom <= box.bottom };
+    })()`;
+    const timer = timers(root);
+    const before = await page.evaluate<string>(timer);
+    await page.screenshot(join(import.meta.dir, '.artifacts', 'sidebar-scroll-left.png'));
+    // Longer than a row's refresh: the timer redraws every second and the fake core reports progress as often.
+    await page.evaluate('new Promise(done => setTimeout(done, 2500))');
+    const later = await page.evaluate<number>(`${list}.scrollTop`);
+    await page.screenshot(join(import.meta.dir, '.artifacts', 'sidebar-scroll-later.png'));
+    expect(await page.evaluate<string>(timer)).not.toBe(before);
+    expect({ left, later, shown: await page.evaluate(shown) }).toEqual({ left: start - 120, later: start - 120, shown: { mochis: true, header: true } });
+    expect(page.errors()).toEqual([]);
+  } finally {
+    await page?.close();
+    await server.close();
+  }
+}, 60_000);
+
+/** The phone's list snapped the same way (MobileNavigation.svelte): a drag that ends between two cards stays there too. */
+test('the phone project list stays where a drag leaves it, while rows redraw', async () => {
+  const port = await freePort();
+  const server = await startUi(port);
+  let page: BrowserPage | undefined;
+  try {
+    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&working=3`, windowSize: { width: 390, height: 844 } });
+    const root = id('mobile-list');
+    await busyList(page, root, true);
+    const list = `document.querySelector('${root}')`;
+    const card = `document.querySelector('${root} ${id('paused-projects')} ${id('mobile-project-group')}')`;
+    await page.waitFor(`${card} && ${list}.scrollHeight - ${list}.clientHeight > ${card}.getBoundingClientRect().top - ${list}.getBoundingClientRect().top + ${list}.scrollTop + 200`);
+    // The first inactive project's card at the list's top; the drag brings back the Inactive header above it.
+    await page.evaluate(`${card}.scrollIntoView({ block: 'start' })`);
+    const start = await rest(page, list);
+    expect(start).toBeGreaterThan(200);
+    const box = await page.evaluate<{ x: number; y: number }>(`(() => { const r = ${list}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 3) }; })()`);
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    // A finger dragged 120 px down in steps, then held still so it lifts without a fling.
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...box, id: 1 }] });
+    for (let step = 1; step <= 12; step += 1) {
+      await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: box.x, y: box.y + step * 10, id: 1 }] });
+      await page.evaluate('new Promise(done => setTimeout(done, 16))');
+    }
+    await page.evaluate('new Promise(done => setTimeout(done, 300))');
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const left = await rest(page, list);
+    const header = `(() => { const box = ${list}.getBoundingClientRect(), r = document.querySelector('${root} ${id('paused-projects-toggle')}').getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom; })()`;
+    const timer = timers(root);
+    const before = await page.evaluate<string>(timer);
+    await page.evaluate('new Promise(done => setTimeout(done, 2500))');
+    const later = await page.evaluate<number>(`${list}.scrollTop`);
+    await page.screenshot(join(import.meta.dir, '.artifacts', 'mobile-list-scroll-later.png'));
+    // A touch drag scrolls by its distance less the touch slop it spends before the list moves (15 px).
+    expect(start - left).toBeGreaterThan(90);
+    expect(start - left).toBeLessThanOrEqual(120);
+    expect({ later, header: await page.evaluate(header) }).toEqual({ later: left, header: true });
+    expect(await page.evaluate<string>(timer)).not.toBe(before);
+    expect(page.errors()).toEqual([]);
   } finally {
     await page?.close();
     await server.close();
