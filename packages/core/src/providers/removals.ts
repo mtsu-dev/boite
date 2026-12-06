@@ -17,6 +17,14 @@ const keyOf = (moved: string) => PREFIX + basename(moved).slice(0, -REMOVING.len
 
 type Log = (level: 'warn' | 'error', message: string) => void;
 
+/** The sweep runs at each turn of the reload queue: what keeps failing is logged once per path, not each turn. */
+const warned = new Set<string>();
+const warnOnce = (log: Log, path: string, message: string): void => {
+  if (warned.has(path)) return;
+  warned.add(path);
+  log('warn', message);
+};
+
 /** Before a removal sets its file aside: what an earlier one of the same file left goes first. Throws when it cannot. */
 export function clearRemoval(journal: Journal, moved: string): void {
   rmSync(moved, { force: true });
@@ -44,7 +52,13 @@ export function finishRemoval(journal: Journal, moved: string, log: Log): void {
  * file is gone goes too. Nothing here stops the start: what fails stays and is logged.
  */
 export function settleRemovals(dir: string, journal: Journal, log: Log): void {
-  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+  let names: string[] = [];
+  try {
+    names = existsSync(dir) ? readdirSync(dir) : [];
+  } catch (error) {
+    warnOnce(log, dir, `${dir} could not be read for removals left behind: ${messageOf(error)}`);
+  }
+  for (const name of names) {
     if (!name.endsWith(`.json${REMOVING}`)) continue;
     const moved = join(dir, name);
     const file = moved.slice(0, -REMOVING.length);
@@ -57,7 +71,7 @@ export function settleRemovals(dir: string, journal: Journal, log: Log): void {
         log('warn', `${file} is back: the removal that set it aside did not finish`);
       }
     } catch (error) {
-      log('warn', `${moved} stays: ${messageOf(error)}`);
+      warnOnce(log, moved, `${moved} stays: ${messageOf(error)}`);
     }
   }
   try {

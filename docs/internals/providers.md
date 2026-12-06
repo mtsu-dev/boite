@@ -633,7 +633,10 @@ reads no commands from Muse's session protocol.
   copy of a provider the clients still list. A setting whose file is gone goes
   too. What it cannot settle is logged and the start or the turn goes on. An
   account's status is judged on the providers the clients were last told of,
-  so a check during a removal that then fails stores no error. Adding
+  and `accounts.check` waits until no reload runs or waits, so a check during
+  a removal that then fails neither stores nor answers an error; a check made
+  inside a reload (a sign-in ending then) reads the setup before it, and the
+  account's next check reads the new one. Adding
   an account waits until no reload runs or waits, so a provider a failing
   reload takes back does not keep an account added meanwhile. Default accounts made outside a reload (a
   gateway turned on, a Muse pool found) and the account checks that go with

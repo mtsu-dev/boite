@@ -442,9 +442,9 @@ export class ProviderRegistry {
   }
 
   /** Runs `write` with no reload running or waiting, at once when none is: it never reads a setup no client was told of. */
-  async betweenReloads<T>(write: () => T): Promise<T> {
+  async betweenReloads<T>(write: () => T): Promise<Awaited<T>> {
     while (!this.isPublished()) await this.published();
-    return write();
+    return await write();
   }
 
   /** The core can run programs now: candidates waiting on a version get theirs, and `changed` hears each one. */

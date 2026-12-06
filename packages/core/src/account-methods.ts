@@ -15,7 +15,8 @@ export function registerAccountMethods(core: Core): void {
     return { ok: true } as const;
   });
   core.router.register('accounts.rename', params => core.accounts.rename(params.accountId, params.label));
-  core.router.register('accounts.check', (params) => params.refresh === true ? core.accounts.verify(params.accountId) : core.accounts.check(params.accountId));
+  // Between reloads: a removal still running may yet put the provider back, and its answer would not be the account's.
+  core.router.register('accounts.check', (params) => core.providers.betweenReloads(() => params.refresh === true ? core.accounts.verify(params.accountId) : core.accounts.check(params.accountId)));
   core.router.register('accounts.login', (params) => core.accounts.login(params.accountId));
   core.router.register('accounts.logins', () => core.accounts.loginStates());
   core.router.register('accounts.loginTerminal', (params, ctx) => {

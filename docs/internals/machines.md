@@ -658,9 +658,9 @@ read as providers, accounts and models (each provider with its names, protocol
 and capabilities, each account with its provider, label and identity, each
 model's effort a list of levels, its aliases and speeds rows, the providers'
 own models included) opens without them. The
-agents are written after the rows and only whole: a catalog too large for what
-the rows leave is left out, and a model list that arrives after a write is
-written again.
+agents are written only whole: a catalog too large for what the open thread
+leaves is left out, and a model list that arrives after a write is written
+again.
 
 Until that hello, the list's core id and principal stand in for the live ones
 (`StartupListState.identity`): `DeviceSnapshots` reads (`mayHold`, `read`, never
