@@ -639,7 +639,6 @@ export class HarnessUpdates {
       starts: (command) => this.#current(target, command),
       profile: target.profile,
       startsInstalled: (program) => this.#current(target, program),
-      program: target.program,
       install,
       broken: () => this.#skipBroken(id, npm.version),
       settled: () => this.#settleUndone(id),

@@ -279,6 +279,14 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(pathWithNodeManagers(`/run/user/1000/fnm_multishells/42_1/bin:/a`, at)).toBe(`/run/user/1000/fnm_multishells/42_1/bin:/a:${nvm}:${volta}`);
     // Already on PATH: not twice.
     expect(pathWithNodeManagers(`/a:${volta}`, at)).toBe(`/a:${volta}:${nvm}`);
+    // A manager's root that is a link is named by the folder it leads to: a shell that set nvm up there keeps its Node alone.
+    const linked = join(home, 'linked');
+    mkdirSync(linked, { recursive: true });
+    symlinkSync(join(home, '.nvm'), join(linked, '.nvm'));
+    symlinkSync(join(home, '.volta'), join(linked, '.volta'));
+    const viaLink = { home: linked, env: {}, os: 'linux' as const };
+    expect(pathWithNodeManagers(`/a:${shell}`, viaLink)).toBe(`/a:${shell}:${join(linked, '.volta/bin')}`);
+    expect(pathWithNodeManagers(`/a:${volta}:${shell}`, viaLink)).toBe(`/a:${volta}:${shell}`);
   });
 
   test('a desktop launch keeps the copy it found before; a copy in a manager\'s Node runs with that Node first', () => {
@@ -421,6 +429,12 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(ownNodeLaunch('./alias', { PATH: system }, home)).toEqual(['./alias', { PATH: system }]);
       symlinkSync(join(old, 'pi'), join(old, 'pi-alias'));
       expect(ownNodeLaunch(`./${relative(home, join(old, 'pi-alias'))}`, { PATH: system }, home)).toEqual([join(realpathSync(old), 'pi-alias'), { PATH: `${old}:${system}` }]);
+      // A relative PATH entry through a link and `..` is the folder the system reaches, fnm's bin, not the one its text names.
+      mkdirSync(join(fnm, 'sub'), { recursive: true });
+      symlinkSync(join(fnm, 'sub'), join(home, 'jump'));
+      expect(ownNodeLaunch('pi', { PATH: `jump/..:${old}` }, home)).toEqual([join(realpathSync(fnm), 'pi'), { PATH: `${fnm}:jump/..:${old}` }]);
+      // A path named outright through a missing folder stays as written: the system would not find it either.
+      expect(ownNodeLaunch(`./absent/../${relative(home, join(old, 'pi'))}`, { PATH: system }, home)[0]).not.toBe(join(old, 'pi'));
       file(join(project, 'codex'), 'ELF', 0o755);
       forgetWhich();
       expect(withOwnNode(join(launchers, 'codex'), { PATH: `${launchers}::${fnm}` }, project)).toEqual({ PATH: `${launchers}::${fnm}` });

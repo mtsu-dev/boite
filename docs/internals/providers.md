@@ -821,7 +821,8 @@ manager's own files at core startup, without starting a shell, and:
   bare is the copy that PATH resolves, and Boite then starts it by that path,
   a login terminal's command included, so the launcher that answered for the
   name still runs. A relative or empty PATH entry is read from the child's
-  own directory, where its lookups start, so a copy the project holds there
+  own directory, where its lookups start, as the system reads it (a link
+  before a `..` followed first), so a copy the project holds there
   is the one that counts; for the version reads and updates, which start in
   the data folder, from there. A script is only read when it is a regular file. A
   child given no PATH keeps none
@@ -835,8 +836,9 @@ manager's own files at core startup, without starting a shell, and:
   install, OpenCode 2, Muse, Antigravity), whose `node` stays the first one on
   the inherited PATH.
 
-When the inherited PATH already names a manager (one of its folders, or fnm's
-`fnm_multishells`), a shell set that Node up, Boite started from a terminal for
+When the inherited PATH already names a manager (one of its folders, by its
+text or its real path when the root is a link, or fnm's `fnm_multishells`), a
+shell set that Node up, Boite started from a terminal for
 one: its directories are not appended again, only the other managers'.
 
 | Manager | Root | Default Node |
@@ -898,10 +900,10 @@ The check after npm starts only the copy it resolved in the installed
 package, so a reload during that check cannot credit it with another copy's
 answer. When another copy answers after npm (a reload during it followed a new
 default), or none does, the command npm wrote is started by its own path:
-`<prefix>/bin/<name>` for each command the profile runs that the installed
-package declares and that leads into it, else the program that ran before when
-still in the package. If one starts with a major its candidate accepts (any
-candidate's, for the program that ran before), the update fails the same
+`<prefix>/bin/<name>` for each command the profile runs that leads into the
+installed package (and that its manifest declares). A file of the package no
+such command reaches is not the agent. If one starts with a major its
+candidate accepts, the update fails the same
 way and the release is neither put back nor skipped; if not, the release is put
 back and skipped as broken, and the release put back counts as starting when
 that command starts. Windows

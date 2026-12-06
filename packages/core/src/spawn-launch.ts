@@ -1,8 +1,7 @@
-import { realpathSync } from 'node:fs';
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { launchOf as gitLaunchOf } from './git/command.ts';
 import { nodeManagerLaunchPath, nodeManagersApplied } from './providers/node-managers.ts';
-import { programBehindWrappers } from './providers/resolve.ts';
+import { programBehindWrappers, systemPath } from './providers/resolve.ts';
 import { whichAny } from './providers/which.ts';
 import { resolveSpawnCommand } from './spawn-command.ts';
 
@@ -23,12 +22,13 @@ type Env = Record<string, string | undefined>;
 export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E, cwd = process.cwd()): [string, E] {
   const PATH = (env ?? process.env)['PATH'];
   if (!nodeManagersApplied() || PATH === undefined || program.length === 0) return [program, env];
-  const seen = PATH.split(delimiter).map((entry) => (isAbsolute(entry) ? entry : resolve(cwd, entry))).join(delimiter);
+  const seen = PATH.split(delimiter).map((entry) => (isAbsolute(entry) ? entry : systemPath(`${cwd}/${entry}`))).join(delimiter);
   // A path named outright (`./.nvm/.../bin/agent`) is read from the child's directory; a bare name is looked up.
   // Its folder is resolved as the system does (a link before a `..` is followed first); its last part stays, since a
   // program can act on the name it was started by (a mise shim, a link to a multi-call binary).
   const named = !isAbsolute(program) && program.includes('/') ? `${cwd}/${program}` : null;
-  const found = named !== null ? join(realpathOr(dirname(named)), basename(named)) : isAbsolute(program) ? program : resolveSpawnCommand(program, { PATH: seen });
+  const folder = named === null ? null : systemPath(dirname(named));
+  const found = named !== null ? (folder === dirname(named) ? named : join(folder!, basename(named))) : isAbsolute(program) ? program : resolveSpawnCommand(program, { PATH: seen });
   if (!isAbsolute(found)) return [program, env];
   const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, seen, cwd), PATH);
   // A bare name a lookup of its own would answer otherwise (a manager's shim Boite passes over) goes by its path too.
@@ -45,12 +45,4 @@ export function withOwnNode<E extends Env | undefined>(program: string, env: E, 
 export function launchOf<E extends Env | undefined>(cmd: string, env: E, cwd?: string): [string, E] {
   const [command, launchEnv] = gitLaunchOf(cmd, env);
   return ownNodeLaunch(command, launchEnv, cwd);
-}
-
-function realpathOr(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return path;
-  }
 }

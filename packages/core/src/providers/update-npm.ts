@@ -111,8 +111,6 @@ export interface PutBack {
   profile: OsProfile;
   /** Starts `program` by its own path and returns the version it prints, throwing when it does not start. */
   startsInstalled?: (program: string) => Promise<string>;
-  /** The program the agent ran before the install, the copy to start when the package names no command. */
-  program?: string;
 }
 
 /** Reads of the version after an install before the release counts as broken: the first start of a fresh program can be slow. */
@@ -161,7 +159,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   };
   // The copy npm wrote, started by its own path whatever PATH answers now, and only when its version fits the profile.
   const installedRuns = async (): Promise<boolean> => {
-    for (const entry of io.startsInstalled === undefined ? [] : installedEntries(npm.install, io.profile, io.program)) {
+    for (const entry of io.startsInstalled === undefined ? [] : installedEntries(npm.install, io.profile)) {
       const version = await io.startsInstalled!(entry.path).catch(() => null);
       if (version === null || !entry.fits(version)) continue;
       answered = version;
@@ -205,21 +203,18 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
 
 /**
  * What npm wrote for the agent, each with the versions it may print: the
- * `<prefix>/bin` link of each command the profile runs that the installed
- * package declares and that leads into it, under that candidate's major; else
- * `program`, the copy that ran before, when it is still in the package, under
- * any candidate's.
+ * `<prefix>/bin` link of each command the profile runs that leads into the
+ * installed package (and that its manifest declares, when it has one), under
+ * that candidate's major. A file of the package no command reaches any more is
+ * not the agent: a release that dropped its command does not start.
  */
-function installedEntries(install: NpmInstall, profile: OsProfile, program: string | undefined): { path: string; fits: (version: string) => boolean }[] {
+function installedEntries(install: NpmInstall, profile: OsProfile): { path: string; fits: (version: string) => boolean }[] {
   const names = binNames(install.packageDir);
-  const major = (version: string): number => Number.parseInt(version, 10);
-  const entries = profile.executable.flatMap((candidate) => {
+  return profile.executable.flatMap((candidate) => {
     const link = join(install.prefix, 'bin', candidate.value);
-    if (candidate.kind !== 'path' || !names.includes(candidate.value) || !existsSync(link) || !installedBy(install, realpathOr(link))) return [];
-    return [{ path: link, fits: (version: string) => candidate.major === undefined || candidate.major === major(version) }];
+    if (candidate.kind !== 'path' || (names.length > 0 && !names.includes(candidate.value)) || !existsSync(link) || !installedBy(install, realpathOr(link))) return [];
+    return [{ path: link, fits: (version: string) => candidate.major === undefined || candidate.major === Number.parseInt(version, 10) }];
   });
-  if (entries.length > 0 || program === undefined || !existsSync(program) || !installedBy(install, realpathOr(program))) return entries;
-  return [{ path: program, fits: (version: string) => profile.executable.some((candidate) => candidate.major === undefined || candidate.major === major(version)) }];
 }
 
 /** An npm update that did not hold: `current` is the version put back, null when none starts. */

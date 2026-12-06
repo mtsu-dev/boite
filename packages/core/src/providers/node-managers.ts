@@ -390,7 +390,9 @@ function inside(root: string, path: string): boolean {
 
 /** True when an entry of `PATH` is one of this manager's: a shell already set it up. fnm's shell line puts a per-shell link under `fnm_multishells`. */
 function namedBy(manager: Manager, entries: readonly string[]): boolean {
-  return entries.some((entry) => manager.roots.some((root) => inside(root, entry)) || (manager.name === 'fnm' && entry.split(/[\\/]/).includes('fnm_multishells')));
+  // By the text and by the real path: a root that is a link (`~/.asdf` to another disk) is named by the folder it leads to.
+  const roots = manager.roots.flatMap((root) => [root, realpathOr(root)]);
+  return entries.some((entry) => roots.some((root) => inside(root, entry) || inside(root, realpathOr(entry))) || (manager.name === 'fnm' && entry.split(/[\\/]/).includes('fnm_multishells')));
 }
 
 /** Every directory the managers found in this home would put on PATH, without duplicates. */
@@ -409,7 +411,8 @@ function compose(PATH: string | undefined, at: NodeManagerHome): { path: string 
   // Appended to the PATH as written: an empty entry is the current directory on POSIX, and stays where it was.
   for (const manager of managers(at)) {
     if (namedBy(manager, entries)) continue;
-    for (const place of manager.places) if (!entries.includes(place.dir) && !places.some((kept) => kept.dir === place.dir)) places.push(place);
+    const real = entries.map(realpathOr);
+    for (const place of manager.places) if (!entries.includes(place.dir) && !real.includes(realpathOr(place.dir)) && !places.some((kept) => kept.dir === place.dir)) places.push(place);
   }
   const added = places.map((place) => place.dir).join(delimiter);
   // An absent PATH stays absent when nothing is added; an empty one is kept as the empty entry it is.

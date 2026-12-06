@@ -106,6 +106,19 @@ function realpathOr(path: string): string {
 }
 
 /**
+ * `path` as the system reads it, a link followed before a `..` after it
+ * (Bun's `realpathSync` drops `link/..` by its text), or `path` as written
+ * when part of it is missing: never a shorter path that exists.
+ */
+export function systemPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
  * A launcher with no agent behind it: the BoiteOS one before the agent is
  * installed, or one whose next copy on PATH is a manager's shim no selected
  * Node answers for ({@link staleNodeShim}), which it would still run.
@@ -201,7 +214,7 @@ export function wrapperChain(found: string, every = false, PATH = process.env['P
   let first = true;
   // A relative or empty entry (the current directory) is read from the directory the program starts in.
   for (const entry of (PATH ?? '').split(delimiter)) {
-    const dir = isAbsolute(entry) ? entry : resolve(cwd, entry);
+    const dir = isAbsolute(entry) ? entry : systemPath(`${cwd}/${entry}`);
     // The program is where Boite's lookup finds it, past a shim it skips; what the launcher reaches after it is any file, that shim included.
     const hit = first ? which(name, dir) : whichAny(name, dir);
     if (hit === null) continue;
