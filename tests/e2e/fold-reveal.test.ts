@@ -22,6 +22,9 @@ for (const width of [1280, 390]) {
       const root = width < 720 ? id('mobile-list') : id('sidebar');
       const toggle = `${root} ${id('project-shelf-toggle')}`;
       await page.waitFor(`document.querySelector('${toggle}')`);
+      // The phone's contacts close its list and load apart (MobileNavigation.svelte): a list pinned at its end before
+      // they come in ends above them.
+      if (width < 720) await page.waitFor(`document.querySelector('${root} ${id('sidebar-contacts')}')`);
       const scroller = `(() => { let e = document.querySelector('${toggle}'); while (e && !['auto','scroll'].includes(getComputedStyle(e).overflowY)) e = e.parentElement; return e; })()`;
       // A short list, anchored at its end: the fold opens below the visible edge. Big projects fold their threads,
       // so the desktop list can be under 300 px: the cap stays 100 px short of it. The list is drawn once before, as
