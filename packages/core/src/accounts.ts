@@ -226,7 +226,8 @@ export class AccountStore {
   }
 
   #statusOf(account: Account): Account['status'] {
-    const provider = this.#core.providers.get(account.providerId);
+    // Judged on what the clients were told of: a reload still running (a removal) may yet put the provider back.
+    const provider = this.#core.providers.announcedDescriptor(account.providerId);
     const status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
     // A session file cannot overrule an authentication refusal from the agent.
     return status !== 'error' && this.#core.journal.getSetting(`account-auth-rejected:${account.id}`) === true ? 'unauthenticated' : status;

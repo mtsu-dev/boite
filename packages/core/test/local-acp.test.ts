@@ -613,3 +613,37 @@ test('a removal whose reload fails keeps the descriptor, so the provider it puts
   const list = await client.call('providers.reload', {});
   expect(list.loaded.some((entry) => entry.id === 'first')).toBe(true);
 });
+
+test('an account checked while a removal of its provider waits on its reload keeps its status when that removal fails', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const providers = harness.core.providers;
+  const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'first')!;
+  const load = providers.load.bind(providers);
+  const settle = providers.settle.bind(providers);
+  let armed = false;
+  let fail: ((error: Error) => void) | undefined;
+  spyOn(providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((_, reject) => { fail = reject; });
+  });
+  spyOn(providers, 'load').mockImplementation(() => { armed = true; return load(); });
+  const removed = refusal(client.call('providers.removeLocal', { providerId: 'first' }));
+  await waitFor(() => fail !== undefined);
+  expect(providers.get('first')).toBeUndefined();
+  await client.call('accounts.check', { accountId: account.id });
+  fail!(new Error('the version read failed'));
+  expect((await removed).code).not.toBe(0);
+  expect(providers.get('first')).toBeDefined();
+  expect(harness.core.accounts.list().find((entry) => entry.id === account.id)?.status).toBe(account.status);
+});
+
+test('a provider whose file a failed removal could not put back stays listed through the next reload', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const file = join(harness.dataDir, 'providers', 'first.json');
+  // The removal's reload failed and so did its rename back: the provider is listed, its only file is aside, unrecorded.
+  renameSync(file, `${file}.removing`);
+  const list = await client.call('providers.reload', {});
+  expect(list.loaded.some((entry) => entry.id === 'first')).toBe(true);
+  expect(existsSync(file)).toBe(true);
+});

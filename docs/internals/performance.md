@@ -553,8 +553,9 @@ for the after build only. The counts are what changed. Those runs started
 the measured launch a fixed 2.5 s after the open; the bench now waits for the
 store's `boite:startup-list` mark naming the conversation and its model's
 effort scale. On 2026-12-06 that bench, `--agent acp --only phone --runs 5`,
-kept 0 px, 5/5 chips, 5/5 first taps and 5/5 keys, with Send live and the
-key typed at 1196 (1248) ms on loopback and 1724 (1898) ms on the slow link.
+kept 0 px, 5/5 chips, 5/5 first taps and 5/5 keys. The key was typed at
+1185 (1237) ms on loopback and 1684 (1863) ms on the slow link; Send was live
+at 1196 (1248) ms and 1724 (1898) ms.
 
 Two causes put the phone's field 48 px off, both on the way the models
 reach the composer:

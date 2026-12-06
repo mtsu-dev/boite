@@ -87,6 +87,27 @@ function visibleRows(rows: readonly ThreadSummary[], open: string | null, budget
   });
 }
 
+const sizeOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).byteLength;
+
+/**
+ * What a copy keeps within `budget`: the open conversation and its parents, then the agents `agentsOf` names for it,
+ * whole or not at all, then the other rows, so a long list never leaves the composer's field without its chips. A
+ * conversation the rows do not hold (a page the copy keeps that the list has not named yet) is not open in the copy,
+ * and its agents are asked for without it. `left` is what the rest of the copy may still use.
+ */
+export function fitList<A>(rows: readonly ThreadSummary[], open: string | null, budget: number, agentsOf: (openKept: boolean) => A | undefined): { threads: ThreadSummary[]; open: string | null; agents?: A; left: number } {
+  const openRows = open === null ? [] : visibleRows(rows, open, budget, true);
+  const openKept = openRows.some(row => row.id === open);
+  const agents = agentsOf(openKept);
+  const agentBytes = agents === undefined ? 0 : sizeOf(agents) + ',"agents":'.length;
+  const reserved = agents !== undefined && agentBytes <= budget - sizeOf(openRows) ? agentBytes : 0;
+  const threads = visibleRows(rows, open, budget - reserved);
+  const shown = threads.some(row => row.id === open) ? open : null;
+  // Agents asked for an open conversation go only with it; the reserve leaves its rows room, so they stay together.
+  const kept = reserved > 0 && (shown !== null || !openKept) ? agents : undefined;
+  return { threads, open: shown, ...(kept === undefined ? {} : { agents: kept }), left: budget - reserved - sizeOf(threads) };
+}
+
 /** A Store's provisional startup rows and the live revision that can replace them on disk. */
 export class StartupListState {
   painted = $state(false);
@@ -624,18 +645,11 @@ export class StartupListState {
         const budget = STARTUP_LIST_BYTES - encoder.encode(JSON.stringify(held)).byteLength;
         const live = new Map(store.threads.map(row => [row.id, row]));
         if (shown && id && !live.has(id) && !this.#pages.has(id) && !this.#preview?.history.has(id)) live.set(id, summaryOf(shown));
-        const rows = [...live.values()];
-        // The open conversation and its parents first, then the agents its composer draws its chips from, then the
-        // other rows: a long list never leaves that field without them, to move once they come. The agents go only
-        // whole: a catalog too large for what the open conversation leaves goes, and the copy keeps its rows.
-        const openRows = id === null ? [] : visibleRows(rows, id, budget, true);
-        const agents = this.#keptAgents(openRows.some(row => row.id === id) ? shown : null, scope);
-        const agentBytes = agents ? encoder.encode(JSON.stringify(agents)).byteLength + ',"agents":'.length : 0;
-        const reserved = agents && agentBytes <= budget - encoder.encode(JSON.stringify(openRows)).byteLength ? agentBytes : 0;
-        held.threads = visibleRows(rows, id, budget - reserved);
-        if (!held.threads.some(row => row.id === id)) held.open = null;
-        if (reserved > 0 && (held.open !== null || id === null)) held.agents = agents;
-        let historyBudget = budget - reserved - encoder.encode(JSON.stringify(held.threads)).byteLength;
+        const fit = fitList([...live.values()], id, budget, openKept => this.#keptAgents(openKept ? shown : null, scope));
+        held.threads = fit.threads;
+        held.open = fit.open;
+        if (fit.agents) held.agents = fit.agents;
+        let historyBudget = fit.left;
         const projectIds = new Set(projects.map(project => project.id));
         for (const saved of this.history) {
           if (this.#preview && this.#preview.scope !== scope && this.#preview.history.has(saved.id)) continue;

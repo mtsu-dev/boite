@@ -626,11 +626,14 @@ reads no commands from Muse's session protocol.
   it, and the provider stays. The file set aside is deleted only once the
   transaction committed, then the setting; a file the disk keeps (held open on
   Windows) stays with its setting until the next start. A removal first clears
-  what an earlier one of the same file left. Before the first load, a start
-  deletes a set-aside file whose setting is there or whose `<id>.json` is back,
-  and puts back one with no setting: its removal never finished, and it may be
-  the only copy of a provider the clients still list. A setting whose file is
-  gone goes too. What it cannot settle is logged and the start goes on. Adding
+  what an earlier one of the same file left. Before the first load, and at the
+  start of each turn of the queue, when no removal runs, the core deletes a
+  set-aside file whose setting is there or whose `<id>.json` is back, and puts
+  back one with no setting: its removal never finished, and it may be the only
+  copy of a provider the clients still list. A setting whose file is gone goes
+  too. What it cannot settle is logged and the start or the turn goes on. An
+  account's status is judged on the providers the clients were last told of,
+  so a check during a removal that then fails stores no error. Adding
   an account waits until no reload runs or waits, so a provider a failing
   reload takes back does not keep an account added meanwhile. Default accounts made outside a reload (a
   gateway turned on, a Muse pool found) and the account checks that go with

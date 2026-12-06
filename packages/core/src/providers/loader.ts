@@ -36,6 +36,7 @@ import vibeShipped from './shipped/vibe.json';
 import echoShipped from './shipped/echo.json';
 import { detectionLogger, installLogger } from './install-log.ts';
 import { registerLocalCommands } from './local-command.ts';
+import { settleRemovals } from './removals.ts';
 import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { homePath } from '../paths.ts';
 import { ISOLATION_DEFAULTS, variableHome } from '../profile-share.ts';
@@ -675,7 +676,11 @@ export function registerProviderMethods(core: Core): void {
   let reloading = 0;
   const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
     reloading++;
-    const run = reloadsDone.then(work);
+    // No removal runs between two turns: a file one set aside and could not put back returns before the next load.
+    const run = reloadsDone.then(() => {
+      settleRemovals(join(core.dataDir, 'providers'), core.journal, (level, message) => core.log(level, message));
+      return work();
+    });
     const done = (): void => { reloading--; };
     reloadsDone = run.then(done, done);
     return run;
