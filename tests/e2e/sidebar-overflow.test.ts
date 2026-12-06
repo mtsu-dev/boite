@@ -89,10 +89,13 @@ async function busyList(page: BrowserPage, root: string, phone: boolean): Promis
   })()`);
   if (phone) await mobileAction(page, 'mobile-conversations');
   await page.waitFor(`document.querySelectorAll('${root} ${id('project-working-toggle')}').length >= 2`);
-  // Every card's running threads out, notes' and boite's, so a running row with its timer sits near either place a test stops.
+  // Every card's running threads out, notes' and boite's, so a running row with its timer sits near either place a test
+  // stops. Only the folds' state is awaited: their rows draw where the list shows them (WindowList), and how far down
+  // they sit depends on the Mochis category above.
+  const toggles = `[...document.querySelectorAll('${root} ${id('project-working-toggle')}')]`;
   await page.evaluate(`[...document.querySelectorAll('${root} :is(${id('project')}, ${id('mobile-project-group')})')]
     .map(card => card.querySelector('${id('project-working-toggle')}[aria-expanded=false]')).forEach(toggle => toggle?.click())`);
-  await page.waitFor(`document.querySelectorAll('${root} ${id('thread-elapsed')}').length >= 3`);
+  await page.waitFor(`${toggles}.length >= 2 && ${toggles}.every(toggle => toggle.getAttribute('aria-expanded') !== 'false')`);
   await page.settleAnimations();
 }
 
