@@ -405,7 +405,7 @@ export class AccountStore {
   }
 
   /** Adopt existing CLI logins; guided sign-in creates its own isolated account. */
-  ensureDefaults(): void {
+  ensureDefaults(commit?: () => void): void {
     const known = new Set(this.list().map((account) => account.providerId));
     const missing: ProviderId[] = [];
     for (const summary of this.#core.providers.available()) {
@@ -415,7 +415,7 @@ export class AccountStore {
         && provider.login.terminal !== true && this.#sessionStatus({ isolationDir: null }, provider) === 'unauthenticated') continue;
       missing.push(provider.id);
     }
-    if (missing.length === 0) return;
+    if (missing.length === 0) { commit?.(); return; }
     // All or none: a reload whose write fails puts its providers back (`registerProviderMethods`), and an account
     // stored before the failure would stay without one. Each account and its first status go in one transaction,
     // and nobody hears of one before all are committed.
@@ -432,6 +432,8 @@ export class AccountStore {
           catch (error) { this.#core.log('warn', `accounts: preparing ${account.label} (${provider.id}): ${messageOf(error)}`); }
           stored[stored.length - 1]!.next = this.#storeStatus(account, this.#statusOf(account));
         }
+        // A reload's last step that may fail (a removal's file) fails these accounts with it, before anyone hears of them.
+        commit?.();
       })();
     } catch (error) {
       for (const { account } of stored) if (account.isolationDir !== null) rmSync(account.isolationDir, { recursive: true, force: true });

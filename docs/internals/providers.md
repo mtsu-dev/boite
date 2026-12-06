@@ -618,11 +618,11 @@ reads no commands from Muse's session protocol.
   reload reads the file before its own; a failed add deletes the file again,
   and a removal moves the file aside (`<id>.json.removing`, which the loader
   skips) and renames it back when its reload fails, so the provider and its
-  file return together. Once the reload has stored its default accounts, and
-  before any client hears the provider left, the file set aside is deleted,
+  file return together. In the transaction that stores the reload's default
+  accounts, before any client hears of them or of the removal, the file set aside is deleted,
   or, when the disk refuses (a file held open on Windows), marked removed with
-  an empty `<id>.json.removed` beside it; when neither works, the reload fails
-  and the provider stays. A removal that finds only the set-aside file (an
+  an empty `<id>.json.removed` beside it; when neither works, the reload fails,
+  its new default accounts with it, and the provider stays. A removal that finds only the set-aside file (an
   earlier one could not put it back) takes it as its own. Before the first load,
   a start deletes a set-aside file that is marked or whose `<id>.json` is back,
   and puts back one with no mark: its removal never finished, and it may be
@@ -632,8 +632,8 @@ reads no commands from Muse's session protocol.
   them wait until no reload runs or waits; a gateway change clears the sign-in
   refusals of the accounts it serves at once, judged on the descriptors the
   clients were last told of (a running reload's may yet be undone); once a
-  reload that passed made the gateway serve another account, that account's
-  refusal from before the change goes too. A refusal the agent records after
+  reload that passed made the gateway, as it then stands, serve another
+  account, that account's refusal from before the change goes too. A refusal the agent records after
   the change stays, and a model read waiting behind another in its account does
   too before it looks at the provider. A default account whose files cannot be prepared (a
   full disk) is stored all the same, with a warning in the log. A

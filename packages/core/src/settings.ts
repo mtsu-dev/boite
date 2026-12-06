@@ -200,11 +200,13 @@ export class SettingsStore {
     // and has not announced would outlive its failure.
     void this.#core.providers.betweenReloads(() => {
       if (this.#core.stopping || this.#core.journal.isClosed()) return;
-      // A reload announced meanwhile made the gateway serve an agent it did not at the change: a refusal from before
-      // the change goes as the others did, one recorded since stays.
+      // A reload announced meanwhile made the gateway, as it stands now, serve an agent it did not at the change: a
+      // refusal from before the change goes as the others did, one recorded since stays. A gateway turned off again
+      // meanwhile serves none of them.
+      const now = this.#core.settings.get();
       for (const account of this.#core.accounts.list()) {
         const count = held.get(account.id);
-        if (count === undefined || !served(this.#core.providers.get(account.providerId)) || this.#core.accounts.refusalsRecorded(account.id) !== count) continue;
+        if (count === undefined || subscriptionProxyOf(now, this.#core.providers.get(account.providerId)) === null || this.#core.accounts.refusalsRecorded(account.id) !== count) continue;
         rechecked.add(account.id);
         this.#core.journal.deleteSetting(`account-auth-rejected:${account.id}`);
       }

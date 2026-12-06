@@ -711,13 +711,12 @@ export function registerProviderMethods(core: Core): void {
   });
   // One fingerprint for every change found behind a list, so the next one is not announced twice.
   // A reload's own announce is strict: default accounts it cannot store fail it, and nothing is announced.
-  // `commit` is a reload's last step that may fail, after its default accounts and before any client hears of it.
+  // `commit` is a reload's last step that may fail: in the default accounts' transaction, before any client hears of them.
   const announce = (after: string, strict = false, commit?: () => void): void => {
     if (core.stopping || core.journal.isClosed()) { commit?.(); return; }
     // A running reload announces at its end what changed until then.
     if (!strict && reloading > 0) return;
-    if (strict) core.accounts.ensureDefaults();
-    commit?.();
+    if (strict) core.accounts.ensureDefaults(commit);
     if (!noteListed(core.providers.list())) return;
     if (!strict) {
       try { core.accounts.ensureDefaults(); }

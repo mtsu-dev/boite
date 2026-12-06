@@ -257,9 +257,9 @@ test('a reload whose new default account the journal refuses to mark checked sto
   const journal = harness.core.journal;
   journal.putMessage({ id: 'msg-late', threadId: 'thr-late', turnId: 'turn-late', role: 'assistant', state: 'complete', createdAt: Date.now(), parts: [{ type: 'text', text: 'kept' }] });
   const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
-  const late = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementation(() => {
+  const late = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementation((commit) => {
     if (!journal.getMessage('msg-late')?.parts.some((part) => part.type === 'text' && part.text.endsWith('late'))) journal.appendDelta('thr-late', 'msg-late', 0, ' and late');
-    ensureDefaults();
+    ensureDefaults(commit);
   });
   const heard: string[] = [];
   client.on('accounts.updated', (account) => { heard.push(account.providerId); });
@@ -321,10 +321,10 @@ test('a removal whose reload passed answers once the provider left, even when it
   const aside = `${file}.removing`;
   // Something holds what was set aside (an antivirus on Windows): deleting it fails.
   const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
-  const locked = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce(() => {
+  const locked = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce((commit) => {
     rmSync(aside, { force: true });
     mkdirSync(join(aside, 'held'), { recursive: true });
-    ensureDefaults();
+    ensureDefaults(commit);
   });
   const list = await client.call('providers.removeLocal', { providerId: 'first' });
   locked.mockRestore();
@@ -439,18 +439,26 @@ test('a removal whose file set aside can neither be deleted nor marked removed f
   await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
   const file = join(harness.dataDir, 'providers', 'first.json');
   const aside = `${file}.removing`;
+  // The same reload finds a descriptor written by hand meanwhile: its default account fails with the removal.
+  const first = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  writeFileSync(join(harness.dataDir, 'providers', 'second.json'), JSON.stringify({ ...first, id: 'second', name: 'second', shortName: 'second' }));
+  const heard: string[] = [];
+  client.on('accounts.updated', (account) => { heard.push(account.providerId); });
   // Held (a folder here, as a locked file on Windows), and a folder where its mark would go.
   const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
-  const locked = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce(() => {
-    ensureDefaults();
+  const locked = spyOn(harness.core.accounts, 'ensureDefaults').mockImplementationOnce((commit) => {
     const descriptor = readFileSync(aside, 'utf8');
     rmSync(aside, { force: true });
     mkdirSync(aside);
     writeFileSync(join(aside, 'held'), descriptor);
     mkdirSync(join(`${file}.removed`, 'held'), { recursive: true });
+    ensureDefaults(commit);
   });
   expect((await refusal(client.call('providers.removeLocal', { providerId: 'first' }))).code).toBe(RpcErrorCode.Internal);
   locked.mockRestore();
+  await Bun.sleep(50);
+  expect(harness.core.accounts.list().some((account) => account.providerId === 'second')).toBe(false);
+  expect(heard).not.toContain('second');
   // Never told the provider left, the clients still list it, as the next start would put it back.
   expect(harness.core.providers.get('first')).toBeDefined();
   expect((await client.call('providers.list', {})).loaded.some((entry) => entry.id === 'first')).toBe(true);
@@ -507,6 +515,41 @@ test('a gateway turned on during a reload that passes clears the refusals of an 
   await reloaded;
   await waitFor(() => harness.core.journal.getSetting(`account-auth-rejected:${first.id}`) === undefined);
   expect(harness.core.journal.getSetting(`account-auth-rejected:${second.id}`)).toBe(true);
+});
+
+test('a gateway turned on and off again during a reload that then serves an agent keeps that agent\'s refusal', async () => {
+  await client.call('providers.addLocal', { name: 'First', command: 'bun', args: [FAKE_AGENT], env: {} });
+  const providers = harness.core.providers;
+  const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'first')!;
+  const mark = `account-auth-rejected:${account.id}`;
+  harness.core.journal.setSetting(mark, true);
+  const load = providers.load.bind(providers);
+  const settle = providers.settle.bind(providers);
+  let armed = false;
+  let open: (() => void) | undefined;
+  spyOn(providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((resolve) => { open = resolve; });
+  });
+  spyOn(providers, 'load').mockImplementation(() => {
+    armed = true;
+    const result = load();
+    const entries = (providers as unknown as { entries: Map<string, { descriptor: Record<string, unknown> }> }).entries;
+    const entry = entries.get('first')!;
+    entries.set('first', { ...entry, descriptor: { ...entry.descriptor, protocol: 'claude-sdk' } });
+    return result;
+  });
+  const reloaded = client.call('providers.reload', {});
+  await waitFor(() => open !== undefined);
+  const proxy = { kind: 'douane', baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/' } as const;
+  harness.core.settings.set({ subscriptionProxy: { ...proxy, enabled: true } });
+  harness.core.settings.set({ subscriptionProxy: { ...proxy, enabled: false } });
+  open!();
+  await reloaded;
+  await Bun.sleep(100);
+  // The agent's own login refused it, and no gateway stands in for that login now.
+  expect(harness.core.journal.getSetting(mark)).toBe(true);
 });
 
 test('a default account whose files cannot be prepared is still stored, so the reload passes', async () => {
