@@ -640,8 +640,11 @@ reads no commands from Muse's session protocol.
   once the agent answered, until no reload runs or waits, and asks again under
   the setup then loaded when a reload changed or put back its provider; it
   stores nothing before, and in that same step, with no reload able to begin
-  in between. A sign-in refusal a turn recorded since the check began is
-  newer than its answer: the check leaves it in place. A start or a queue turn judges removal records only
+  in between. It also asks again when the gateway started serving its agent
+  or the agent was turned off meanwhile, and so answers as those do. A
+  sign-in refusal a turn recorded since the check began is newer than its
+  answer: the check leaves it in place, unless it is the check that ends a
+  sign-in, which reads the new login. A start or a queue turn judges removal records only
   on the names it read: a folder it cannot read, or a file it cannot reach,
   keeps its record.
   Adding

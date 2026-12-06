@@ -498,24 +498,24 @@ What the numbers show:
   every run types. At full CPU speed the tap comes after the move, so every
   key went in before as well.
 - On a phone the main thread is busy without a break from the first script
-  to the conversation drawn, about 900 ms on loopback with the CPU slowed 4
-  times (250 ms at full speed). The machine is ready at 465 ms; the next
-  425 ms build the first screen. A `--profile` of the phone launch, read with
-  source maps, spreads it over Svelte's runtime building the app, the
+  to the conversation drawn, about 990 ms on loopback with the CPU slowed 4
+  times. The machine is ready at 511 ms; the next 476 ms build the first
+  screen. A `--profile` of the phone launch on 2026-12-05, read with source
+  maps, spreads it over Svelte's runtime building the app, the
   conversation view and its message list (about 120 ms for the rows); no part
   dominates, so there is no contained fix there.
 - On desktop loopback the machine answers within 120 ms, while the first
   screen is still being built, so its live data lands first: the composer is
-  drawn about 140 ms later, once the store has handled the machine's answers
+  drawn about 150 ms later, once the store has handled the machine's answers
   (its page of the conversation is about 130 KB). On the slow link the saved
-  copy draws the composer at 335 ms, 225 ms before the machine's first frame,
-  and Send turns live with the machine's page, just before the ready mark.
-  The key goes in at 340 ms, 220 ms before the machine's first frame; on
-  loopback it waits for the machine's answers and goes in at 265 ms.
+  copy draws the composer at 346 ms, 219 ms before the machine's first frame,
+  and Send turns live with the machine's page, 10 ms after the ready mark.
+  The key goes in at 350 ms, 215 ms before the machine's first frame; on
+  loopback it waits for the machine's answers and goes in at 276 ms.
 - A phone on the slow link opens on its saved list, then the conversation
-  slides in after the row is tapped: its composer is drawn about 200 ms after
-  the tap, and the tap on the field lands about 380 ms later, once the 220 ms
-  slide has ended.
+  slides in after the row is tapped: its composer is drawn about 220 ms after
+  the tap, and the tap on the field lands about 470 ms later, once the 220 ms
+  slide has ended and the field has stopped moving.
   On loopback the machine answers before the list is placed, and the phone
   opens on the conversation itself.
 

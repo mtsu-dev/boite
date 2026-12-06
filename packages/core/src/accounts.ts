@@ -286,10 +286,10 @@ export class AccountStore {
         }, onLine: () => {},
       });
     } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { await operation.close(); }
-    // Judged and stored, or asked again, in one step with no reload running or waiting, on the setup that stayed; a sign-in refusal recorded since the check began is newer than its answer and stays.
+    // Judged and stored in one step with no reload running or waiting; asked again when the setup, the gateway or the switch changed meanwhile. A sign-in refusal recorded since the check began is newer than its answer and stays, unless the check ends a sign-in.
     return this.#core.providers.betweenReloads(() => {
-      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider)) return this.#verifyConnection(accountId, signedIn, refusals);
-      const kept = this.refusalsRecorded(accountId) !== refusals;
+      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider) || activeSubscriptionProxy(this.#core, provider) || !this.#core.providers.enabled(provider.id)) return this.#verifyConnection(accountId, signedIn, refusals);
+      const kept = !signedIn && this.refusalsRecorded(accountId) !== refusals;
       if (failed === null) return kept ? shownAccount(this.#core, this.require(accountId)) : this.#saveCheck(accountId, result, signedIn);
       if (!kept) this.#saveCheck(accountId, result);
       throw refused(`connection check failed: ${messageOf(failed.error)}`, { accountId });

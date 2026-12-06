@@ -358,6 +358,44 @@ describe('accounts', () => {
     expect(harness.core.journal.getSetting(`account-auth-rejected:${account.id}`)).toBe(true);
   });
 
+  test('a fresh check overtaken by the gateway starting to serve its agent answers as the gateway does', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const gate = join(harness.dataDir, 'check-may-answer');
+    const script = join(harness.dataDir, 'gated-auth-status.ts');
+    writeFileSync(script, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: false }));`);
+    for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const checked = client.call('accounts.check', { accountId: account.id, refresh: true });
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    await client.call('settings.set', { subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/#quotas' } });
+    await waitFor(() => harness.core.accounts.require(account.id).status === 'ok');
+    writeFileSync(gate, '');
+    expect((await checked).status).toBe('ok');
+    expect(harness.core.accounts.require(account.id).status).toBe('ok');
+  });
+
+  test('the check that ends a sign-in is newer than a refusal a turn recorded while it ran', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const gate = join(harness.dataDir, 'check-may-answer');
+    const script = join(harness.dataDir, 'gated-auth-status.ts');
+    writeFileSync(script, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: true, email: 'work@example.com' }));`);
+    for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const signedIn = harness.core.accounts.verify(account.id, true);
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    // A turn started on the credentials from before the sign-in is refused meanwhile.
+    harness.core.accounts.authenticationFailed(account.id);
+    writeFileSync(gate, '');
+    expect(await signedIn).toMatchObject({ status: 'ok', identity: 'work@example.com' });
+    expect(harness.core.journal.getSetting(`account-auth-rejected:${account.id}`)).not.toBe(true);
+  });
+
   test('a fresh Claude check reads the CLI login and email instead of trusting a session file', async () => {
     const client = await harness.connect();
     const providerId = await addLoginProvider(harness, client);
