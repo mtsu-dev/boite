@@ -56,3 +56,24 @@ test('a phone that drew its pairing screen keeps it when the navigation lands, s
   expect(frame.earlyPairing).toBe(false);
   stop();
 });
+
+test('a pairing screen never drawn gives way to a navigation that loaded before the first frame', () => {
+  // The key is refused, but another remembered machine keeps the window waiting: no frame yet.
+  const store = $state({ pairingRequired: true, page: 'chat', core: null, connection: 'closed', booted: true, startupListPainted: false, offlineCopy: false, threads: [], startupHistory: [], userNavigation: 0 });
+  const workspace = $state({ active: store, primary: store, machines: [], waiting: true });
+  const navigation = $state<{ current: unknown; failed: boolean }>({ current: undefined, failed: false });
+  let frame!: ReturnType<typeof startupFrame>;
+  const stop = $effect.root(() => {
+    frame = startupFrame(workspace as unknown as Workspace, navigation as never, false, () => true, () => true, () => true, () => {});
+  });
+  flushSync();
+  expect(frame.ready).toBe(false);
+  navigation.current = {};
+  flushSync();
+  // The wait ends: the first frame draws the navigation that is already there.
+  workspace.waiting = false;
+  flushSync();
+  expect(frame.ready).toBe(true);
+  expect(frame.earlyPairing).toBe(false);
+  stop();
+});
