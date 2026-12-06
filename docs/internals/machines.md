@@ -592,8 +592,9 @@ another proxy than the one the lists in memory came under drops those lists,
 except the ones answered on that load. A live `settings.updated` that changes
 the proxy sends the write held under the old one, then drops every agent's
 lists and reads, an account's the load has not listed yet and a first read
-still running included; one that comes before the client ever read settings is
-no known change: the lists that load answered go from memory, under a proxy
+still running included; one that comes before the client ever read settings,
+or before this load read them (the core may have left the last proxy and come
+back to it while the link was down), is no known change: the lists that load answered go from memory, under a proxy
 the client cannot know, the cache keeps its own, and the load compares the
 proxy itself. The startup copy names the
 proxy its model list was answered under, and the first settings of a load that

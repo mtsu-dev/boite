@@ -178,27 +178,27 @@ export class SettingsStore {
   }
 
   #recheckProxied(previous: Settings, next: Settings): void {
-    // Between reloads: a default account made for a provider a running reload loaded and has not announced would outlive its failure.
-    void this.#core.providers.betweenReloads(() => {
-      if (!this.#core.stopping && !this.#core.journal.isClosed()) this.#recheckProxiedNow(previous, next);
-    }).catch((error: unknown) => this.#core.log('error', `accounts after a gateway change: ${error instanceof Error ? error.message : String(error)}`));
-  }
-
-  #recheckProxiedNow(previous: Settings, next: Settings): void {
+    // Only an account the gateway answered for before or answers for now: a
+    // refusal kept on any other one came from its own sign-in, and a proxy
+    // that never served it has nothing to say about it. Cleared now: a refusal
+    // recorded after this change is the agent's own, and stays.
+    const rechecked = new Set<string>();
     for (const account of this.#core.accounts.list()) {
       const provider = this.#core.providers.get(account.providerId);
-      // Only an account the gateway answered for before or answers for now: a
-      // refusal kept on any other one came from its own sign-in, and a proxy
-      // that never served it has nothing to say about it.
-      if (subscriptionProxyOf(previous, provider) !== null || subscriptionProxyOf(next, provider) !== null) {
-        this.#core.journal.deleteSetting(`account-auth-rejected:${account.id}`);
-        this.#core.accounts.check(account.id, true);
+      if (subscriptionProxyOf(previous, provider) === null && subscriptionProxyOf(next, provider) === null) continue;
+      rechecked.add(account.id);
+      this.#core.journal.deleteSetting(`account-auth-rejected:${account.id}`);
+    }
+    // The checks and default accounts wait between reloads: an account made for a provider a running reload loaded
+    // and has not announced would outlive its failure.
+    void this.#core.providers.betweenReloads(() => {
+      if (this.#core.stopping || this.#core.journal.isClosed()) return;
+      for (const account of this.#core.accounts.list()) if (rechecked.has(account.id)) this.#core.accounts.check(account.id, true);
+      // A provider the gateway starts serving needs an account to name, as it gets at startup: its last one may be gone.
+      if (this.#core.providers.available().some(provider => subscriptionProxyOf(previous, provider) === null && subscriptionProxyOf(next, provider) !== null)) {
+        this.#core.accounts.ensureDefaults();
       }
-    }
-    // A provider the gateway starts serving needs an account to name, as it gets at startup: its last one may be gone.
-    if (this.#core.providers.available().some(provider => subscriptionProxyOf(previous, provider) === null && subscriptionProxyOf(next, provider) !== null)) {
-      this.#core.accounts.ensureDefaults();
-    }
+    }).catch((error: unknown) => this.#core.log('error', `accounts after a gateway change: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   /** A value the policy holds anyway is not the user's choice: the saved one stays for when the policy lifts. */

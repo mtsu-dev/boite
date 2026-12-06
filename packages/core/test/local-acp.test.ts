@@ -338,13 +338,51 @@ test('a file a removal set aside before its core stopped is deleted at the next 
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-local-removing-'));
   mkdirSync(join(dataDir, 'providers'), { recursive: true });
   writeFileSync(join(dataDir, 'providers', 'gone.json.removing'), '{"env":{"TOKEN":"secret"}}', { mode: 0o600 });
+  // One it cannot delete (held, here a folder) leaves the start alone, and a name that is no descriptor's is not its to delete.
+  mkdirSync(join(dataDir, 'providers', 'held.json.removing', 'inside'), { recursive: true });
+  writeFileSync(join(dataDir, 'providers', 'notes.removing'), 'mine');
   const again = await startTestCore({ dataDir });
   try {
-    expect(readdirSync(join(dataDir, 'providers')).filter((name) => name.startsWith('gone.'))).toEqual([]);
+    expect(readdirSync(join(dataDir, 'providers')).filter((name) => name.endsWith('.removing')).sort()).toEqual(['held.json.removing', 'notes.removing']);
   } finally {
     await again.stop();
     rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+test('a gateway change clears the sign-in refusals it answers for at once, and a refusal recorded during a reload stays', async () => {
+  const providers = harness.core.providers;
+  const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo')!;
+  const mark = `account-auth-rejected:${account.id}`;
+  harness.core.journal.setSetting(mark, true);
+  // Echo stands for an agent the gateway serves.
+  const get = providers.get.bind(providers);
+  spyOn(providers, 'get').mockImplementation((id) => {
+    const provider = get(id);
+    return id === 'echo' && provider !== undefined ? { ...provider, protocol: 'claude-sdk' } : provider;
+  });
+  const load = providers.load.bind(providers);
+  const settle = providers.settle.bind(providers);
+  let armed = false;
+  let open: (() => void) | undefined;
+  spyOn(providers, 'settle').mockImplementation(() => {
+    if (!armed) return settle();
+    armed = false;
+    return new Promise<void>((resolve) => { open = resolve; });
+  });
+  spyOn(providers, 'load').mockImplementation(() => { armed = true; return load(); });
+  const reloaded = client.call('providers.reload', {});
+  await waitFor(() => open !== undefined);
+  harness.core.settings.set({ subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/' } });
+  // The refusal came from the agent's own sign-in, which the gateway now stands in for: it goes at once.
+  expect(harness.core.journal.getSetting(mark)).toBeUndefined();
+  // The gateway turned off again, the agent's own login refuses the account while the reload still runs.
+  harness.core.settings.set({ subscriptionProxy: { enabled: false, kind: 'douane', baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/' } });
+  harness.core.journal.setSetting(mark, true);
+  open!();
+  await reloaded;
+  await Bun.sleep(50);
+  expect(harness.core.journal.getSetting(mark)).toBe(true);
 });
 
 test('a default account whose files cannot be prepared is still stored, so the reload passes', async () => {

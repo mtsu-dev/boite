@@ -1522,6 +1522,38 @@ test('a catalog that comes after a reconnect, before that load\'s settings, is w
   }, { timeout: 4000 });
 });
 
+test('a catalog answered under gateway B after a reconnect goes when the first settings of that load name gateway A again', async () => {
+  const proxyA = { enabled: true, kind: 'douane' as const, baseUrl: 'http://127.0.0.1:9', dashboardUrl: 'http://127.0.0.1:9' };
+  const { store, backend } = await returning();
+  let current: unknown = proxyA, holdSettings = false;
+  const call = backend.call.bind(backend);
+  vi.spyOn(backend, 'call').mockImplementation((async (method: string, params: never) => {
+    const answer = await call(method as never, params);
+    return method === 'settings.get' ? { ...(answer as object), subscriptionProxy: current } : answer;
+  }) as never);
+  const pushed: Parameters<typeof stubSocket>[3] = {};
+  const answered = stubSocket(backend, method => holdSettings && method === 'settings.get', [], pushed);
+  onTestFinished(() => { holdSettings = false; });
+  await store.boot();
+  await store.open('t-descriptors');
+  await vi.waitFor(() => expect(store.settings?.subscriptionProxy).toEqual(proxyA));
+  const choice = chipChoice(store, store.openThread)!;
+  const key = `${choice.providerId}::${choice.accountId}`;
+  // The link drops under A; the new load's settings answer is late.
+  holdSettings = true;
+  const lists = answered.filter(method => method === 'accounts.list').length;
+  pushed.drop!();
+  await vi.waitFor(() => expect(answered.filter(method => method === 'accounts.list').length).toBeGreaterThan(lists), { timeout: 5000 });
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  // The core runs under B: a catalog answered through it comes first, then the gateway goes back to A.
+  pushed.event!('providers.probed', { providerId: choice.providerId, accountId: choice.accountId, models: [{ id: 'through-b', name: 'Through B' }] });
+  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.id).toBe('through-b'));
+  pushed.event!('settings.updated', { ...store.settings!, subscriptionProxy: proxyA });
+  // Settings this load never read cannot tell which gateway that list came through: it goes, and the next look asks again.
+  await vi.waitFor(() => expect(store.probedModels[key]?.[0]?.id).not.toBe('through-b'));
+  holdSettings = false;
+});
+
 test('the copy\'s models leave when the account list says the account is gone, even if the agents never list', async () => {
   const { store, backend, row, key, model } = await keptAgents();
   const call = backend.call.bind(backend);

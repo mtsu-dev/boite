@@ -387,9 +387,10 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('subscriptionProxy.quotasUpdated', quotas => accounts.acceptProxyQuotas(quotas));
   on('settings.updated', (settings) => {
     ctx.metadataRevision.settings++;
-    // Settings the client never read are no known change: the lists this load answered go, under a proxy it cannot
-    // know (`AgentLists.settingsUnread`), and the load compares the rest itself (`AgentLists.settingsIn`).
-    if (s.settings == null) ctx.connection.agents.settingsUnread();
+    // Settings this load never read are no known change: the lists it answered go, under a proxy it cannot know
+    // (`AgentLists.settingsUnread`), and the load compares the rest itself (`AgentLists.settingsIn`). The settings of an
+    // earlier connection say nothing either: the core may have left that proxy and come back to it while the link was down.
+    if (s.settings == null || ctx.connection.agents.proxyOfLoad() === undefined) ctx.connection.agents.settingsUnread();
     const proxyChanged = s.settings != null && proxyRevision(s.settings) !== proxyRevision(settings);
     // A write held under the old proxy goes first; the next is held under the new one.
     if (proxyChanged) models.flushModels();

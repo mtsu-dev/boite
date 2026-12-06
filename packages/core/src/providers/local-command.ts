@@ -69,8 +69,10 @@ const REMOVING = '.removing';
 export function registerLocalCommands(core: Core, reload: () => Promise<ProviderList>, exclusive: <T>(work: () => Promise<T>) => Promise<T>): void {
   const dir = join(core.dataDir, 'providers');
   // A removal the last core stopped in the middle of: the provider left with it, and its file (environment values in plain text) goes now.
-  if (existsSync(dir)) {
-    for (const name of readdirSync(dir)) if (name.endsWith(REMOVING)) rmSync(join(dir, name), { force: true });
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    if (!name.endsWith(`.json${REMOVING}`)) continue;
+    try { rmSync(join(dir, name), { force: true }); }
+    catch (error) { core.log('warn', `${join(dir, name)} stays: ${messageOf(error)}`); }
   }
 
   core.router.register('providers.addLocal', async (params) => {
