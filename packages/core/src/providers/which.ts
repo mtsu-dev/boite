@@ -21,18 +21,24 @@ let generation = 0;
  * file is gone is looked up again, so a spawn never gets a stale path.
  */
 export function which(name: string, PATH = process.env['PATH'] ?? ''): string | null {
+  let hit = whichAny(name, PATH);
+  // A mise or asdf shim no selected Node answers for is no program: the lookup goes on past its folder.
+  for (let rest = PATH; hit !== null && staleNodeShim(hit);) {
+    const skipped = dirname(hit);
+    const next = rest.split(delimiter).filter((entry) => entry !== skipped).join(delimiter);
+    hit = next === rest ? null : whichAny(name, next);
+    rest = next;
+  }
+  return hit;
+}
+
+/** The first file of that name on PATH, a shim {@link which} passes over included: what a process looking the name up runs. */
+export function whichAny(name: string, PATH = process.env['PATH'] ?? ''): string | null {
   const key = `${name}\0${PATH}`;
   const now = Date.now();
   const kept = remembered.get(key);
   if (kept !== undefined && now - kept.at < WHICH_TTL_MS && (kept.hit === null || existsSync(kept.hit))) return kept.hit;
-  let hit = Bun.which(name, { PATH });
-  // A mise or asdf shim only an unselected Node version answers for is no program: the lookup goes on past its folder.
-  for (let rest = PATH; hit !== null && staleNodeShim(hit);) {
-    const skipped = dirname(hit);
-    const next = rest.split(delimiter).filter((entry) => entry !== skipped).join(delimiter);
-    hit = next === rest ? null : Bun.which(name, { PATH: next });
-    rest = next;
-  }
+  const hit = Bun.which(name, { PATH });
   if (remembered.size >= WHICH_MAX_ENTRIES) remembered = new Map();
   remembered.set(key, { at: now, hit });
   return hit;

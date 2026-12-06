@@ -4,12 +4,12 @@ import type { ExecutableCandidate, Os, OsProfile, ProviderDescriptor } from '@bo
 import { currentOs } from '../paths.ts';
 import { codexBehindLauncher } from './codex-launcher.ts';
 import { substituteHome } from './expand.ts';
-import { nodeManagerOf } from './node-managers.ts';
+import { nodeManagerOf, staleNodeShim } from './node-managers.ts';
 import { globalRoots, resolveNpm } from './npm.ts';
 import { BOITEOS_AGENT_SHIM } from './opencode.ts';
 import { prefixPackageOf } from './termux.ts';
 import { majorAt, pendingVersion } from './versions.ts';
-import { which } from './which.ts';
+import { which, whichAny } from './which.ts';
 
 /**
  * `BOITE_HOST_AGENTS=0` keeps a core away from the agents installed on the
@@ -87,7 +87,7 @@ function whichProgram(name: string, scripts = false): string | null {
   // Named outright: Bun.which alone would keep the PATH the process started with.
   const PATH = process.env['PATH'] ?? '';
   const found = which(name, PATH);
-  if (found !== null && missingBoiteOsAgent(found)) return null;
+  if (found !== null && reachesNothing(found)) return null;
   if (found === null || scripts || !isLauncherScript(found)) return found;
   for (const dir of PATH.split(delimiter)) {
     if (dir.length === 0) continue;
@@ -103,6 +103,15 @@ function realpathOr(path: string): string {
   } catch {
     return path;
   }
+}
+
+/**
+ * A launcher with no agent behind it: the BoiteOS one before the agent is
+ * installed, or one whose next copy on PATH is a manager's shim no selected
+ * Node answers for ({@link staleNodeShim}), which it would still run.
+ */
+function reachesNothing(executable: string): boolean {
+  return missingBoiteOsAgent(executable) || staleNodeShim(programBehindWrappers(executable));
 }
 
 /** BoiteOS creates these launchers even before the corresponding agents are installed. */
@@ -193,7 +202,8 @@ export function wrapperChain(found: string, every = false, PATH = process.env['P
   // A relative or empty entry (the current directory) is read from the directory the program starts in.
   for (const entry of (PATH ?? '').split(delimiter)) {
     const dir = isAbsolute(entry) ? entry : resolve(cwd, entry);
-    const hit = which(name, dir);
+    // What the launcher reaches: a shim `which` passes over still runs.
+    const hit = whichAny(name, dir);
     if (hit === null) continue;
     // Only the program PATH resolves runs a wrapper's contract; a file named outright is what it says.
     if (first) {
@@ -256,7 +266,7 @@ function resolveCommandOrRead(profile: OsProfile, ask: boolean, launcher: boolea
       if (fits) return { executable: program, prefix: [], shown: found, updateEnv };
     } else if (candidate.kind === 'file') {
       for (const path of filePaths(candidate.value, profile)) {
-        if (!runnableFile(path) || missingBoiteOsAgent(path)) continue;
+        if (!runnableFile(path) || reachesNothing(path)) continue;
         const fits = atMajor(candidate, path, profile, ask);
         if (fits === undefined) return ask ? pendingVersion(path) ?? null : null;
         if (fits) return { executable: path, prefix: [], shown: path, updateEnv };

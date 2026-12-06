@@ -180,6 +180,12 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin'), bin]);
     file(join(home, '.config/mise/config.toml'), '[tools]\nnode = { version = "20", os = ["linux"] }\n');
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
+    // An entry whose `os` leaves this system out is skipped, as mise skips it; an array may span lines.
+    file(join(home, '.config/mise/config.toml'), '[tools]\nnode = [\n  { version = "20", os = ["macos"] },  # mac only\n  { version = "22", os = ["linux", "windows"] },\n  "20.1.0",\n]\npython = "3.12"\n');
+    expect(dirs()).toEqual([bin, join(installs, '20.1.0', 'bin')]);
+    expect(dirs(undefined, 'macos')).toEqual([join(installs, '20.1.0', 'bin')]);
+    file(join(home, '.config/mise/config.toml'), '[tools]\nnode = { version = "20", os = ["macos"] }\n');
+    expect(dirs()).toEqual([]);
     file(join(home, '.config/mise/config.toml'), "[tools]\nnode = '20'\n");
     expect(dirs()).toEqual([join(installs, '20.1.0', 'bin')]);
     // A name only mise resolves is left to its shims, never guessed from the newest install.
@@ -534,7 +540,9 @@ describe.skipIf(!posix)('Node version managers', () => {
       const v20 = prefix(join(at.installs, '20.1.0'));
       const v22 = prefix(join(at.installs, '22.11.0'));
       rmSync(join(v22, 'codex'));
-      for (const cli of CLIS) file(join(at.shims, cli.bin), `#!/usr/bin/env bash\nexec ${name} exec "${cli.bin}" "$@"\n`, 0o755);
+      // asdf writes the plugin versions that provide each shim into it; mise links its shims to itself.
+      const shim = (bin: string): string => `#!/usr/bin/env bash\n# asdf-plugin: nodejs 20.1.0\n# asdf-plugin: nodejs 22.11.0\nexec ${name} exec "${bin}" "$@"\n`;
+      for (const cli of CLIS) file(join(at.shims, cli.bin), shim(cli.bin), 0o755);
       at.pick('22.11.0');
       process.env['PATH'] = DESKTOP_PATH;
       let stop = useNodeManagers(process.env, home, 'linux');
@@ -557,7 +565,41 @@ describe.skipIf(!posix)('Node version managers', () => {
       forgetWhich();
       expect([name, resolveCommand(shippedLinux('codex'))?.shown ?? null]).toEqual([name, null]);
       stop();
+      // Uninstalled from the only Node that held it (`npm uninstall -g`), its shim stays and still answers nothing.
+      rmSync(join(v20, 'codex'));
+      at.pick('20.1.0');
+      process.env['PATH'] = DESKTOP_PATH;
+      stop = useNodeManagers(process.env, home, 'linux');
+      forgetWhich();
+      expect([name, resolveCommand(shippedLinux('codex'))?.shown ?? null]).toEqual([name, null]);
+      // A launcher first on PATH that runs the next copy reaches that shim: Codex is missing, and what
+      // the updater reads behind it is the shim it would run, not a copy further down.
+      const launchers = join(home, 'launchers');
+      file(join(launchers, 'codex'), '#!/bin/sh\nexec codex "$@"\n', 0o755);
+      const later = join(home, 'later');
+      file(join(later, 'codex'), 'ELF', 0o755);
+      process.env['PATH'] = `${launchers}:${process.env['PATH']}:${later}`;
+      forgetWhich();
+      expect([name, resolveCommand(shippedLinux('codex'))?.shown ?? null]).toEqual([name, null]);
+      expect([name, programBehindWrappers(join(launchers, 'codex'))]).toEqual([name, join(at.shims, 'codex')]);
+      stop();
     }
+    // An asdf shim another plugin provides too keeps answering; one only Node's plugin provides does not.
+    const asdfShim = (bin: string, plugins: string[]): void => file(join(home, '.asdf/shims', bin), `#!/usr/bin/env bash\n${plugins.map((plugin) => `# asdf-plugin: ${plugin}\n`).join('')}exec asdf exec "${bin}" "$@"\n`, 0o755);
+    asdfShim('tool', ['python 3.12.0', 'nodejs 20.1.0']);
+    asdfShim('nodetool', ['nodejs 20.1.0']);
+    const asdfWith = (versions: string): Record<string, string | null> => {
+      file(join(home, '.tool-versions'), `nodejs ${versions}\n`);
+      process.env['PATH'] = DESKTOP_PATH;
+      const stopped = useNodeManagers(process.env, home, 'linux');
+      forgetWhich();
+      const seen = { tool: which('tool'), nodetool: which('nodetool') };
+      stopped();
+      return seen;
+    };
+    expect(asdfWith('22.11.0')).toEqual({ tool: join(home, '.asdf/shims/tool'), nodetool: null });
+    // `path:` names a Node only asdf finds: its shims answer.
+    expect(asdfWith('path:/opt/node')).toEqual({ tool: join(home, '.asdf/shims/tool'), nodetool: join(home, '.asdf/shims/nodetool') });
     // A command another mise backend installs (`npm:`, `aqua:`) is reached through its shim only: it stays,
     // even when an unselected Node version holds a copy too.
     const installs = layouts.mise.installs;

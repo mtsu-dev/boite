@@ -121,7 +121,7 @@ function absolute(env: NodeManagerHome['env'], name: string): string | null {
 interface Place {
   dir: string;
   scopes: string[];
-  /** For a shim folder: the names whose shim only a Node version that is not selected holds ({@link withShims}). */
+  /** For a shim folder: the names whose shim no selected version answers for ({@link withShims}). */
   hides?: ReadonlySet<string>;
 }
 
@@ -215,24 +215,62 @@ function volta({ home, env }: NodeManagerHome): Manager {
   return { name: 'Volta', roots: existing([root]), places: isDir(bin) ? [shimPlace(bin, root)] : [] };
 }
 
-/** The first version a TOML `[tools]` table gives `node`: `"22"`, `'22'`, `["22", "20"]` or `{ version = "22" }`. */
-function miseNode(toml: string): string[] {
+/**
+ * The versions a TOML `[tools]` table gives `node`, in order: `"22"`, `'22'`,
+ * `["22", "20"]` (over several lines too) or `{ version = "22" }`, an entry
+ * whose `os` list leaves this system out skipped, as mise skips it.
+ */
+function miseNode(toml: string, os: NodeManagerHome['os']): string[] {
   let inTools = false;
+  let value: string | null = null;
   for (const raw of toml.split('\n')) {
     const line = raw.replace(/\s+#.*$/, '').trim();
-    if (line.startsWith('[')) {
-      inTools = /^\[\s*tools\s*\]$/.test(line);
-      continue;
+    if (value !== null) {
+      value += ` ${line}`;
+    } else {
+      if (line.startsWith('[')) {
+        inTools = /^\[\s*tools\s*\]$/.test(line);
+        continue;
+      }
+      if (!inTools) continue;
+      const match = /^(?:node|"node"|'node')\s*=\s*(.+)$/.exec(line);
+      if (match === null) continue;
+      value = match[1] ?? '';
     }
-    if (!inTools) continue;
-    const match = /^(?:node|"node"|'node')\s*=\s*(.+)$/.exec(line);
-    if (match === null) continue;
-    const value = (match[1] ?? '').trim();
-    // `node = { version = "22", ... }` names its version; `node = ["22", "20"]` several, tried in order.
-    const named = value.startsWith('{') ? /\bversion\s*=\s*("[^"]+"|'[^']+')/.exec(value)?.[1] ?? '' : value.startsWith('[') ? value : /"[^"]+"|'[^']+'/.exec(value)?.[0] ?? '';
-    return [...named.matchAll(/"([^"]+)"|'([^']+)'/g)].map((quoted) => quoted[1] ?? quoted[2] ?? '').filter((version) => version.length > 0);
+    // An array or table runs until its brackets close.
+    if (balance(value) === 0) break;
   }
-  return [];
+  if (value === null) return [];
+  value = value.trim();
+  const here = os === 'macos' ? ['macos', 'darwin'] : [os];
+  const versions: string[] = [];
+  const items = value.startsWith('[') ? value.slice(1) : value;
+  for (const item of items.matchAll(/\{[^}]*\}|"([^"]*)"|'([^']*)'/g)) {
+    const text = item[0];
+    if (!text.startsWith('{')) {
+      versions.push(item[1] ?? item[2] ?? '');
+    } else {
+      const only = /\bos\s*=\s*\[([^\]]*)\]/.exec(text);
+      if (only !== null && !quotedIn(only[1] ?? '').some((name) => here.includes(name))) continue;
+      versions.push(quotedIn(/\bversion\s*=\s*("[^"]*"|'[^']*')/.exec(text)?.[1] ?? '')[0] ?? '');
+    }
+    if (!value.startsWith('[')) break;
+  }
+  return versions.filter((version) => version.length > 0);
+}
+
+/** How many `[` and `{` are still open in `text`, outside quotes. */
+function balance(text: string): number {
+  let open = 0;
+  for (const part of text.replace(/"[^"]*"|'[^']*'/g, '').split('')) {
+    if (part === '[' || part === '{') open++;
+    else if (part === ']' || part === '}') open--;
+  }
+  return open;
+}
+
+function quotedIn(text: string): string[] {
+  return [...text.matchAll(/"([^"]*)"|'([^']*)'/g)].map((quoted) => quoted[1] ?? quoted[2] ?? '');
 }
 
 /** Every version, in order, the first line of `~/.tool-versions` for one of these tools gives. */
@@ -244,12 +282,20 @@ function toolVersions(text: string | null, tools: readonly string[]): string[] {
   return [];
 }
 
-/** The names of the programs in each `<tool>/<version>/bin` of an install folder, for the tools `pick` keeps. */
-function binNames(installs: string, pick: (tool: string) => boolean): Set<string> {
+/**
+ * The names in each `<tool>/<version>` of an install folder and one level
+ * below (`bin/claude`, a binary at the root), for the tools `pick` keeps.
+ */
+function installedNames(installs: string, pick: (tool: string) => boolean): Set<string> {
   const names = new Set<string>();
   for (const tool of readdirOr(installs)) {
     if (!pick(tool)) continue;
-    for (const version of readdirOr(join(installs, tool))) for (const name of readdirOr(join(installs, tool, version, 'bin'))) names.add(name);
+    for (const version of readdirOr(join(installs, tool))) {
+      for (const entry of readdirOr(join(installs, tool, version))) {
+        names.add(entry);
+        for (const name of readdirOr(join(installs, tool, version, entry))) names.add(name);
+      }
+    }
   }
   return names;
 }
@@ -264,33 +310,36 @@ function readdirOr(dir: string): string[] {
 
 /**
  * A manager's shim folder, after the selected installs. A shim stays for a
- * command any version ever installed, and the manager refuses it under a
- * selected version without it: when Boite knows every selected version
- * (`known`), the names only another Node version holds, in no selected `bin`
- * and in no other tool's install (mise's `npm:` or `aqua:` backends), are
- * hidden from lookups, so such an agent is not shown available. A name only
- * the manager resolves (`lts`) leaves every shim to it.
+ * command any version ever installed, even once uninstalled, and the manager
+ * refuses it under a selected version without it. When Boite knows every
+ * selected version, a command of Node's is already found in the selected
+ * installs, which come first, or not at all: the shims `hides` names, Node's
+ * own, are skipped by lookups ({@link staleNodeShim}), so such an agent is not
+ * shown available. A name only the manager resolves (`lts`) leaves every shim
+ * to it.
  */
-function withShims(found: Place[], shims: string, installs: string, node: readonly string[], known: boolean): Place[] {
+function withShims(found: Place[], shims: string, hides: (names: string[]) => string[]): Place[] {
   if (!isDir(shims)) return found;
   const place = shimPlace(shims);
-  if (known) {
-    const isNode = (tool: string): boolean => node.includes(tool);
-    const kept = new Set([...binNames(installs, (tool) => !isNode(tool)), ...found.flatMap((at) => readdirOr(at.dir))]);
-    place.hides = new Set([...binNames(installs, isNode)].filter((name) => !kept.has(name)));
-  }
+  const hidden = hides(readdirOr(shims));
+  if (hidden.length > 0) place.hides = new Set(hidden);
   return [...found, place];
+}
+
+/** The plugins an asdf shim names in its `# asdf-plugin: <plugin> <version>` lines. */
+function asdfShimPlugins(path: string): string[] {
+  return [...(readText(path) ?? '').matchAll(/^# asdf-plugin: (\S+)/gm)].map((line) => line[1] ?? '');
 }
 
 
 /** mise: the global Node versions of its config (or `~/.tool-versions`), then its shims ({@link withShims}). */
-function mise({ home, env }: NodeManagerHome): Manager {
+function mise({ home, env, os }: NodeManagerHome): Manager {
   const data = absolute(env, 'MISE_DATA_DIR') ?? join(absolute(env, 'XDG_DATA_HOME') ?? join(home, '.local', 'share'), 'mise');
   const config = absolute(env, 'MISE_CONFIG_DIR') ?? join(absolute(env, 'XDG_CONFIG_HOME') ?? join(home, '.config'), 'mise');
   // `MISE_GLOBAL_CONFIG_FILE` replaces the global `config.toml`; `conf.d` and project files are not read.
   // `MISE_NODE_VERSION` overrides every config, as mise reads it, and may name several versions, tried in order.
   const set = env['MISE_NODE_VERSION']?.trim().split(/\s+/).filter((version) => version.length > 0) ?? [];
-  let wanted = set.length > 0 ? set : miseNode(readText(absolute(env, 'MISE_GLOBAL_CONFIG_FILE') ?? join(config, 'config.toml')) ?? '');
+  let wanted = set.length > 0 ? set : miseNode(readText(absolute(env, 'MISE_GLOBAL_CONFIG_FILE') ?? join(config, 'config.toml')) ?? '', os);
   if (wanted.length === 0) wanted = toolVersions(readText(join(home, '.tool-versions')), ['node', 'nodejs']);
   const found: Place[] = [];
   // Known: each version names an install, is numeric and matches none (not installed), or is `system`.
@@ -300,7 +349,12 @@ function mise({ home, env }: NodeManagerHome): Manager {
     if (bin === null && !/^\d/.test(version) && version !== 'system') known = false;
     if (bin !== null && !found.some((place) => place.dir === bin)) found.push(installPlace(bin));
   }
-  return { name: 'mise', roots: existing([data]), places: withShims(found, join(data, 'shims'), join(data, 'installs'), ['node'], known) };
+  // A mise shim links to mise itself: a name no other tool's install holds (`npm:` and `aqua:` backends) is Node's.
+  const others = (names: string[]): string[] => {
+    const held = installedNames(join(data, 'installs'), (tool) => tool !== 'node');
+    return names.filter((name) => !held.has(name));
+  };
+  return { name: 'mise', roots: existing([data]), places: withShims(found, join(data, 'shims'), (names) => (known ? others(names) : [])) };
 }
 
 /**
@@ -322,14 +376,20 @@ function asdf({ home, env }: NodeManagerHome): Manager {
   for (const plugin of ['nodejs', 'node']) {
     const set = plugin === 'nodejs' ? env['ASDF_NODEJS_VERSION']?.trim() || null : null;
     const wanted = set !== null ? set.split(/\s+/) : toolVersions(text, [plugin]);
-    known ||= wanted.length > 0;
+    // asdf takes exact versions; `path:` and `ref:` name a Node only asdf finds.
+    known ||= wanted.length > 0 && wanted.every((version) => !/^(?:path|ref):/.test(version));
     for (const version of wanted) {
       const bin = binOf(installFor(join(data, 'installs', plugin), version, true));
       if (bin !== null && !found.some((place) => place.dir === bin)) found.push(installPlace(bin));
     }
     if (found.length > 0) break;
   }
-  return { name: 'asdf', roots: [data], places: withShims(found, join(data, 'shims'), join(data, 'installs'), ['nodejs', 'node'], known) };
+  // An asdf shim names the plugins that provide it: one only Node's plugin provides is Node's.
+  const nodeOnly = (names: string[]): string[] => names.filter((shim) => {
+    const plugins = asdfShimPlugins(join(data, 'shims', shim));
+    return plugins.length > 0 && plugins.every((plugin) => plugin === 'nodejs' || plugin === 'node');
+  });
+  return { name: 'asdf', roots: [data], places: withShims(found, join(data, 'shims'), (names) => (known ? nodeOnly(names) : [])) };
 }
 
 function managers(at: NodeManagerHome): Manager[] {
@@ -376,7 +436,7 @@ export function pathWithNodeManagers(PATH: string, at: NodeManagerHome): string 
 }
 
 /** The manager whose folders hold `path` in this home (`nvm`, `fnm`, `Volta`, `mise`, `asdf`), or null. */
-/** True when `path` is a shim Boite added whose command only a Node version that is not selected holds ({@link withShims}). */
+/** True when `path` is a shim Boite added that no selected Node version answers for ({@link withShims}). */
 export function staleNodeShim(path: string): boolean {
   if (applied === null) return false;
   const dir = dirname(path);

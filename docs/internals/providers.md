@@ -844,7 +844,7 @@ one: its directories are not appended again, only the other managers'.
 | nvm | the first of `$NVM_DIR`, `$XDG_CONFIG_HOME/nvm`, `~/.nvm` | `alias/default`, followed through alias files (`lts/*`, `lts/iron`); a partial version or `node` picks the newest matching `versions/node/v*` |
 | fnm | `$FNM_DIR`, else the first of `$XDG_DATA_HOME/fnm` (`~/.local/share/fnm`), `~/.fnm`, `~/Library/Application Support/fnm` on macOS, as fnm picks it | the install the `aliases/default` link points at, inside that folder |
 | Volta | `$VOLTA_HOME`, `~/.volta` | its `bin` shims |
-| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | each version, in order, of `$MISE_NODE_VERSION`, else of `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml`, else of `~/.tool-versions`, matched in `installs/node`; then `shims` |
+| mise | `$MISE_DATA_DIR`, `$XDG_DATA_HOME/mise` | each version, in order, of `$MISE_NODE_VERSION`, else of `node` in `[tools]` of `$MISE_GLOBAL_CONFIG_FILE` or the global `config.toml` (an entry whose `os` leaves this system out skipped), else of `~/.tool-versions`, matched in `installs/node`; then `shims` |
 | asdf | `$ASDF_DATA_DIR`, `~/.asdf` | the install `$ASDF_NODEJS_VERSION` or the `nodejs` line of `~/.tool-versions` (`$ASDF_TOOL_VERSIONS_FILENAME`, `$ASDF_DEFAULT_TOOL_VERSIONS_FILENAME`) names in `installs/nodejs`, each version of that line in order as its shims try them, then its `shims` |
 
 Alias and config files are read only when they are small regular files; an
@@ -856,12 +856,18 @@ PATH, so a moved link is a new directory), else, for mise, the newest install a 
 is a prefix of; asdf takes exact versions only. A name only the manager resolves (`lts-iron`, `ref:`, `path:`)
 adds no install: the shims answer for it. A shim stays for a command any
 version ever installed, and the manager refuses it under a selected version
-without it: when every selected version is known (installed, or a number or
-`system` with no install), a shim whose name only an unselected Node version
-holds is skipped by lookups (`staleNodeShim`), so a Codex installed under Node
-20 is not shown available once the default moved to a 22 that lacks it or is
-not installed. A name another tool's install holds (mise's `npm:` or `aqua:`
-backends) keeps its shim. A root set only in a shell file
+without it, or once it was uninstalled. When every selected version is known
+(installed, or a number or `system` with no install; for asdf neither `path:`
+nor `ref:`), a command of Node's is found in the selected installs, which come
+first, or not at all, so the shims of Node's own commands are skipped by
+lookups (`staleNodeShim`): a Codex installed under Node 20 is not shown
+available once the default moved to a 22 that lacks it or is not installed,
+nor once it was uninstalled. Node's own commands are, for asdf, the shims whose
+`# asdf-plugin:` lines name only `nodejs`; for mise, whose shims all link to
+mise, the names no other tool's install holds (`npm:` or `aqua:` backends, in
+`installs/<tool>/<version>` or one folder below). A launcher whose next copy is
+such a shim counts as missing too, since it would run it, and the updater reads
+that shim behind it. A root set only in a shell file
 (`NVM_DIR` in `.bashrc` pointing elsewhere) is not seen; mise's `conf.d` and
 project files are not read. A copy under a manager's folders, as this home
 sets them (`MISE_DATA_DIR`, `VOLTA_HOME`), or found through a Volta, mise or
