@@ -332,7 +332,11 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     else readUnder.set(lane, identity);
   };
 
-  const probe: ProviderProbe = (params) => read(params, false);
+  // A read asked while a reload runs waits for its announce: it answers under the setup the clients are told of.
+  const probe: ProviderProbe = async (params) => {
+    await core.providers.published();
+    return read(params, false);
+  };
   /** Lanes whose look-started refresh a refresh request joined: it reads whatever it finds. */
   const asked = new Set<string>();
 

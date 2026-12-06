@@ -58,8 +58,12 @@ function refusal(message: string, field: string, expected: string, extra: Record
   throw invalidParams(message, { field, expected, ...extra });
 }
 
-/** `reload` reads the descriptors again and tells every client, as `providers.reload` does. */
-export function registerLocalCommands(core: Core, reload: () => Promise<ProviderList>): void {
+/**
+ * `reload` reads the descriptors again and tells every client, as `providers.reload` does; it runs only inside
+ * `exclusive`, the queue every reload shares, so the descriptor written or removed here, the reload that loads it and
+ * the undo of a failed one are one turn of that queue: no other reload reads the file before its own does.
+ */
+export function registerLocalCommands(core: Core, reload: () => Promise<ProviderList>, exclusive: <T>(work: () => Promise<T>) => Promise<T>): void {
   const dir = join(core.dataDir, 'providers');
 
   core.router.register('providers.addLocal', async (params) => {
@@ -67,53 +71,55 @@ export function registerLocalCommands(core: Core, reload: () => Promise<Provider
     const checked = checkLocalAcpCommand(params, os);
     if (!checked.ok) refusal(checked.refusal.message, checked.refusal.field, checked.refusal.expected);
     const { id, command, executable } = checked;
-    const file = join(dir, `${id}.json`);
-    if (core.providers.get(id) !== undefined || existsSync(file)) {
-      refusal(`a provider with the id ${id} already exists`, 'name', 'a name no other provider uses', { providerId: id });
-    }
+    return exclusive(async () => {
+      const file = join(dir, `${id}.json`);
+      if (core.providers.get(id) !== undefined || existsSync(file)) {
+        refusal(`a provider with the id ${id} already exists`, 'name', 'a name no other provider uses', { providerId: id });
+      }
 
-    const raw = localAcpDescriptor(id, command, executable, os);
-    const shipped = new Set(core.providers.list().loaded.filter((entry) => entry.source === 'shipped').map((entry) => entry.id));
-    let profile;
-    try {
-      profile = profileFor(validateDescriptor(structuredClone(raw), file, shipped, core.dataDir), os);
-    } catch (error) {
-      if (error instanceof Rejection) refusal(error.rejected.message, error.rejected.field, error.rejected.expected);
-      throw error;
-    }
-    if (profile === undefined || resolveCommand(profile) === null) {
-      const launcher = profile === undefined ? null : launcherScriptOnly(profile);
-      refusal(
-        launcher === null
-          ? `Boite cannot find ${command.command} on this machine`
-          : `${command.command} on PATH is the launcher script ${launcher}: enter the program it starts`,
-        'command',
-        'a program this machine can start',
-      );
-    }
+      const raw = localAcpDescriptor(id, command, executable, os);
+      const shipped = new Set(core.providers.list().loaded.filter((entry) => entry.source === 'shipped').map((entry) => entry.id));
+      let profile;
+      try {
+        profile = profileFor(validateDescriptor(structuredClone(raw), file, shipped, core.dataDir), os);
+      } catch (error) {
+        if (error instanceof Rejection) refusal(error.rejected.message, error.rejected.field, error.rejected.expected);
+        throw error;
+      }
+      if (profile === undefined || resolveCommand(profile) === null) {
+        const launcher = profile === undefined ? null : launcherScriptOnly(profile);
+        refusal(
+          launcher === null
+            ? `Boite cannot find ${command.command} on this machine`
+            : `${command.command} on PATH is the launcher script ${launcher}: enter the program it starts`,
+          'command',
+          'a program this machine can start',
+        );
+      }
 
-    mkdirSync(dir, { recursive: true });
-    const partial = `${file}.${process.pid}.part`;
-    // Owner-only: the file holds the environment values in plain text.
-    writeFileSync(partial, `${JSON.stringify(raw, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-    renameSync(partial, file);
-    let list: ProviderList;
-    try {
-      list = await reload();
-    } catch (error) {
-      // The provider loaded before the reload failed (a default account it could not store): the file leaves with it.
-      unlinkSync(file);
-      await reload().catch(() => undefined);
-      throw error;
-    }
-    if (!list.loaded.some((entry) => entry.id === id)) {
-      // Only a file that loads stays: a refusal here would otherwise sit on the page as a rejected descriptor.
-      const why = list.rejected.find((entry) => entry.file === file);
-      unlinkSync(file);
-      await reload();
-      throw invalidParams(why?.message ?? `${id} did not load`, { field: why?.field ?? 'command', expected: why?.expected ?? 'a descriptor that loads' });
-    }
-    return { providerId: id, ...list };
+      mkdirSync(dir, { recursive: true });
+      const partial = `${file}.${process.pid}.part`;
+      // Owner-only: the file holds the environment values in plain text.
+      writeFileSync(partial, `${JSON.stringify(raw, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+      renameSync(partial, file);
+      let list: ProviderList;
+      try {
+        list = await reload();
+      } catch (error) {
+        // The provider loaded before the reload failed (a default account it could not store): the file leaves with it.
+        unlinkSync(file);
+        await reload().catch(() => undefined);
+        throw error;
+      }
+      if (!list.loaded.some((entry) => entry.id === id)) {
+        // Only a file that loads stays: a refusal here would otherwise sit on the page as a rejected descriptor.
+        const why = list.rejected.find((entry) => entry.file === file);
+        unlinkSync(file);
+        await reload();
+        throw invalidParams(why?.message ?? `${id} did not load`, { field: why?.field ?? 'command', expected: why?.expected ?? 'a descriptor that loads' });
+      }
+      return { providerId: id, ...list };
+    });
   });
 
   core.router.register('providers.removeLocal', async (params) => {
@@ -128,8 +134,10 @@ export function registerLocalCommands(core: Core, reload: () => Promise<Provider
       throw refused(`a turn of ${summary.name} is still running: stop it first`, { providerId: id });
     }
     for (const thread of threads) core.threads.releaseAgent(thread.id);
-    const file = core.providers.userFile(id);
-    if (file !== undefined && existsSync(file)) unlinkSync(file);
-    return reload();
+    return exclusive(async () => {
+      const file = core.providers.userFile(id);
+      if (file !== undefined && existsSync(file)) unlinkSync(file);
+      return reload();
+    });
   });
 }

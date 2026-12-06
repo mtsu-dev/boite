@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { RpcErrorCode, type RpcEvents } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -132,4 +132,34 @@ test('removing a provider is refused for a shipped one, an unknown one and one w
   await client.call('turns.stop', { threadId: thread.id });
   await waitFor(() => !['queued', 'running', 'waiting'].includes(harness.core.threads.get(thread.id).status));
   expect((await client.call('providers.removeLocal', { providerId: 'slow' })).loaded.some((entry) => entry.id === 'slow')).toBe(false);
+});
+
+test('a local ACP command added while reloads run or wait is written only at its turn, so a refused account fails its own add', async () => {
+  const gates: (() => void)[] = [];
+  const settle = spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+  // The journal refuses the new provider's default account once.
+  const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+  let refused = false;
+  harness.core.accounts.ensureDefaults = () => {
+    if (!refused && harness.core.providers.get('queued') !== undefined) {
+      refused = true;
+      throw new Error('the journal refused the write');
+    }
+    return ensureDefaults();
+  };
+  const outcome = (call: Promise<unknown>) => call.then(() => 'ok', (error: { rpc?: { code: number } }) => `failed ${error.rpc?.code}`);
+  const running = outcome(client.call('providers.reload', {}));
+  await waitFor(() => gates.length === 1);
+  const waiting = outcome(client.call('providers.reload', {}));
+  const added = outcome(client.call('providers.addLocal', { name: 'Queued', command: 'bun', args: [FAKE_AGENT], env: {} }));
+  let settled = false;
+  const all = Promise.all([running, waiting, added]).finally(() => { settled = true; });
+  for (let opened = 0; !settled;) {
+    if (gates.length > opened) gates[opened++]!();
+    await Bun.sleep(20);
+  }
+  expect(await all).toEqual(['ok', 'ok', `failed ${RpcErrorCode.Internal}`]);
+  expect(existsSync(join(harness.dataDir, 'providers', 'queued.json'))).toBe(false);
+  settle.mockRestore();
+  expect((await client.call('providers.list', {})).loaded.some((entry) => entry.id === 'queued')).toBe(false);
 });

@@ -393,6 +393,21 @@ export class ProviderRegistry {
     };
   }
 
+  #published: () => Promise<void> = () => Promise.resolve();
+
+  /** `wait` settles once no reload is about to announce another setup (`registerProviderMethods`). */
+  attachPublished(wait: () => Promise<void>): void {
+    this.#published = wait;
+  }
+
+  /**
+   * Settles once the setup held here is one the clients were told of: a reload replaces it before it announces it, and
+   * a model read asked meanwhile would answer under a setup no list shows yet.
+   */
+  published(): Promise<void> {
+    return this.#published();
+  }
+
   /** The core can run programs now: candidates waiting on a version get theirs, and `changed` hears each one. */
   attachVersions(run: (program: string, args: string[]) => Promise<string>, changed: () => void): void {
     this.#leaveVersions();
@@ -603,10 +618,18 @@ export function registerProviderMethods(core: Core): void {
     }
     await core.providers.settle();
   };
-  // Reloads run one after the other, each storing the default accounts of the registry it loaded; this counts the ones
-  // running or waiting, which announce their change themselves.
+  // Reloads run one after the other, each storing the default accounts of the registry it loaded, with the descriptor
+  // writes that lead to them (`exclusive`); this counts the ones running or waiting, which announce their change themselves.
   let reloadsDone: Promise<unknown> = Promise.resolve();
   let reloading = 0;
+  const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
+    reloading++;
+    const run = reloadsDone.then(work);
+    const done = (): void => { reloading--; };
+    reloadsDone = run.then(done, done);
+    return run;
+  };
+  core.providers.attachPublished(() => reloading > 0 ? reloadsDone.then(() => undefined) : Promise.resolve());
   const settledList = async (): Promise<ProviderLoadResult> => {
     await settledReads();
     // A list overlapping a reload answers what was last announced: the reload's
@@ -681,20 +704,14 @@ export function registerProviderMethods(core: Core): void {
     } catch { /* the next list is logged */ }
   }, () => { settledOnce = true; });
   // The reload announces what the load changed, once, before any client is answered with it.
-  const reload = (): Promise<ProviderLoadResult> => {
-    reloading++;
-    const run = reloadsDone.then(async () => {
-      core.providers.load();
-      await settledReads();
-      announce('a reload', true);
-      return core.providers.list();
-    });
-    const done = (): void => { reloading--; };
-    reloadsDone = run.then(done, done);
-    return run;
+  const reloadNow = async (): Promise<ProviderLoadResult> => {
+    core.providers.load();
+    await settledReads();
+    announce('a reload', true);
+    return core.providers.list();
   };
-  core.router.register('providers.reload', reload);
-  registerLocalCommands(core, reload);
+  core.router.register('providers.reload', () => exclusive(reloadNow));
+  registerLocalCommands(core, reloadNow, exclusive);
   core.router.register('providers.install', async (params) => {
     const id = core.providers.require(params.providerId).id;
     // An install fetches the newest release, read again unless it was read in the last minute.

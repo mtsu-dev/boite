@@ -449,6 +449,23 @@ describe('providers', () => {
     expect(order).toEqual(['first ok', 'listed', 'second failed']);
   });
 
+  test('a model read asked while a reload runs answers under the setup that reload announces', async () => {
+    const client = await harness.connect();
+    const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo')!;
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    const order: string[] = [];
+    client.on('providers.updated', () => { order.push('updated'); });
+    writeUserDescriptor('mine.json', validDescriptor());
+    const reloaded = client.call('providers.reload', {}).then(() => { order.push('reloaded'); });
+    await waitFor(() => gates.length === 1);
+    const probed = client.call('providers.probe', { providerId: 'echo', accountId: account.id }).then(() => { order.push('probed'); });
+    await Bun.sleep(200);
+    gates[0]!();
+    await Promise.all([reloaded, probed]);
+    expect(order).toEqual(['updated', 'reloaded', 'probed']);
+  });
+
   test('a revision is keyed to its installation: it holds over a restart, and the same descriptor elsewhere gives another', () => {
     writeUserDescriptor('mine.json', validDescriptor());
     harness.core.providers.load();
