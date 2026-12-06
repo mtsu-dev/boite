@@ -156,8 +156,8 @@ function startsWithShebang(path: string): boolean {
  * `isLauncherScript` covers, is returned as is. The updater reads that copy's
  * install and still runs `found`, so the wrapper's own caps apply to it.
  */
-export function programBehindWrappers(found: string): string {
-  return wrapperChain(found).at(-1) ?? found;
+export function programBehindWrappers(found: string, PATH = process.env['PATH']): string {
+  return wrapperChain(found, false, PATH).at(-1) ?? found;
 }
 
 /**
@@ -167,7 +167,7 @@ export function programBehindWrappers(found: string): string {
  * With `every`, the copies after the first program that is no wrapper count too:
  * the wrapper may pick any install of its name further down PATH.
  */
-export function wrapperChain(found: string, every = false): string[] {
+export function wrapperChain(found: string, every = false, PATH = process.env['PATH']): string[] {
   if (process.platform === 'win32') return [];
   // A Node manager's shim (asdf, mise), or a link to one, is a script that picks its own install, never the next copy on PATH.
   const wraps = (path: string): boolean => {
@@ -180,7 +180,7 @@ export function wrapperChain(found: string, every = false): string[] {
   const chain: string[] = [];
   let copy = found;
   let first = true;
-  for (const dir of (process.env['PATH'] ?? '').split(delimiter)) {
+  for (const dir of (PATH ?? '').split(delimiter)) {
     if (dir.length === 0) continue;
     const hit = which(name, dir);
     if (hit === null) continue;

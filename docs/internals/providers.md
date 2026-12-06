@@ -810,11 +810,15 @@ manager's own files at core startup, without starting a shell, and:
   native install in `~/.local/bin`, the BoiteOS launcher, an OpenCode 1) stays
   the one it starts; a copy only a manager holds is found after them.
 - starts a program that lives in any Node a manager installed (the default
-  or another version), or a launcher whose next copy on PATH, the one it
-  runs, does (the BoiteOS launcher, a tracer), with that Node's `bin` added
+  or another version), or a launcher whose copy behind it does (the BoiteOS
+  launcher, a tracer, several stacked), with that Node's `bin` added
   first on its own PATH. The `bin` then appears twice: its other entries stay
-  in place so a launcher still finds the copy after its own folder (`withOwnNode` in `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`,
-  `spawnChild` and the login terminal). A script agent's `#!/usr/bin/env node`
+  in place so a launcher still finds the copy after its own folder. The copy
+  behind a launcher is looked up on the PATH that program gets and is the one
+  the updater and the version probe read (`programBehindWrappers`): a script
+  ahead of an install counts as a launcher of the next copy (`withOwnNode` in
+  `spawn-launch.ts`, applied by `procs.spawn`, `spawnPiped`, `spawnChild` and
+  the login terminal). A script agent's `#!/usr/bin/env node`
   and the `node` or `npm` its commands call are then its own Node's, not an
   older system Node or another manager's: with nvm and fnm both set up, fnm's
   Codex runs fnm's Node and nvm's Claude nvm's. A program under a Volta root

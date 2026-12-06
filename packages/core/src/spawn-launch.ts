@@ -1,14 +1,14 @@
 import { isAbsolute } from 'node:path';
 import { launchOf as gitLaunchOf } from './git/command.ts';
 import { nodeManagerLaunchPath, nodeManagersApplied } from './providers/node-managers.ts';
-import { wrapperChain } from './providers/resolve.ts';
+import { programBehindWrappers } from './providers/resolve.ts';
 
 type Env = Record<string, string | undefined>;
 
 /**
  * `env` with the PATH `program` starts with when it lives in a Node a version
- * manager holds, or is a launcher (the BoiteOS one, a tracer) whose next copy
- * on PATH, the one it runs, does: that Node first, so the `#!/usr/bin/env node` of the agent and
+ * manager holds, or is a launcher (the BoiteOS one, a tracer, several stacked)
+ * whose copy behind it on that PATH does: that Node first, so the `#!/usr/bin/env node` of the agent and
  * the `npm` or `node` its commands call are its own
  * (`providers/node-managers.ts`). Anything else keeps `env` as it is, and an
  * absent one stays absent (inherited).
@@ -16,9 +16,8 @@ type Env = Record<string, string | undefined>;
 export function withOwnNode<E extends Env | undefined>(program: string, env: E): E {
   if (!nodeManagersApplied() || !isAbsolute(program)) return env;
   const PATH = (env ?? process.env)['PATH'];
-  // Only the copy the launcher runs itself: a script behind it that is no manager's may run anything.
-  const next = wrapperChain(program)[0];
-  const own = nodeManagerLaunchPath(program, PATH) ?? (next === undefined ? null : nodeManagerLaunchPath(next, PATH));
+  // The copy the updater and the version probe read too, looked up on the PATH this child gets.
+  const own = nodeManagerLaunchPath(program, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(program, PATH), PATH);
   return (own === null ? env : { ...(env ?? process.env), PATH: own }) as E;
 }
 

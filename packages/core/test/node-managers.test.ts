@@ -291,10 +291,9 @@ describe.skipIf(!posix)('Node version managers', () => {
     marker(old, 'nvm20');
     // A launcher ahead of everything, under the BoiteOS shim's rule: the first copy after its own
     // folder; one before it counts only when that folder is not on PATH. Here that is fnm's.
-    const launchers = join(home, 'launchers');
-    file(join(launchers, 'codex'), [
+    const launcher = (here: string): void => file(join(here, 'codex'), [
       '#!/bin/sh',
-      `here=${launchers}; seen=; real=; after=; IFS=:`,
+      `here=${here}; seen=; real=; after=; IFS=:`,
       'for d in $PATH; do',
       '  if [ "$d" = "$here" ]; then seen=1; continue; fi',
       '  [ -x "$d/codex" ] || continue',
@@ -306,6 +305,8 @@ describe.skipIf(!posix)('Node version managers', () => {
       'exec "$real" "$@"',
       '',
     ].join('\n'), 0o755);
+    const launchers = join(home, 'launchers');
+    launcher(launchers);
     process.env['PATH'] = `${launchers}:${system}:/usr/bin:/bin`;
     const stop = useNodeManagers(process.env, home, 'linux');
     forgetWhich();
@@ -336,13 +337,22 @@ describe.skipIf(!posix)('Node version managers', () => {
         expect(await nodeOf(join(old, 'pi'), how)).toBe('nvm20');
         expect(await nodeOf(join(launchers, 'codex'), how)).toBe('fnm');
       }
-      // A second copy between the launcher and fnm, a script no manager holds, is the one the launcher
-      // runs, with the PATH it was given: its `node` is the system one, not fnm's further down.
-      const native = join(home, 'native');
-      file(join(native, 'codex'), '#!/bin/sh\nexec node\n', 0o755);
-      process.env['PATH'] = `${launchers}:${native}:${system}:/usr/bin:/bin:${fnm}`;
+      // Two launchers stacked (a tracer before the BoiteOS one): each runs the next copy, so fnm's runs,
+      // with fnm's Node, the copy the updater reads too (`programBehindWrappers`).
+      const tracer = join(home, 'tracer');
+      launcher(tracer);
+      process.env['PATH'] = `${tracer}:${launchers}:${system}:/usr/bin:/bin:${fnm}`;
       forgetWhich();
-      for (const how of ['spawn', 'spawnPiped', 'spawnChild'] as const) expect(await nodeOf(join(launchers, 'codex'), how)).toBe('system');
+      for (const how of ['spawn', 'spawnPiped', 'spawnChild'] as const) expect(await nodeOf(join(tracer, 'codex'), how)).toBe('fnm');
+      // The copy behind a launcher is the one on the PATH the child gets, not on the core's: a login
+      // whose PATH skips the core's own copy (a binary, no manager's) runs fnm's.
+      const own = join(home, 'own');
+      file(join(own, 'codex'), 'ELF', 0o755);
+      process.env['PATH'] = `${launchers}:${own}:${system}:/usr/bin:/bin:${fnm}`;
+      forgetWhich();
+      const login = `${launchers}:${system}:${fnm}`;
+      expect(withOwnNode(join(launchers, 'codex'), { PATH: login })).toEqual({ PATH: `${fnm}:${login}` });
+      expect(withOwnNode(join(launchers, 'codex'), undefined)).toBeUndefined();
       // The login terminal runs an npm candidate as `<install>/bin/node <script>`: that install first too.
       expect(withOwnNode(join(old, 'node'), { PATH: system, HOME: home })).toEqual({ PATH: `${old}:${system}`, HOME: home });
       expect(withOwnNode(join(system, 'node'), { PATH: system })).toEqual({ PATH: system });
