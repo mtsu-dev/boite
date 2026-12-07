@@ -1481,7 +1481,7 @@ the language it speaks, on screen and editable before Create. A built-in
 mochi starts with none, and so does a mochi saved before the field existed:
 it works as it did, and its settings offer Start from the proposed lists,
 which writes them through the same save. Nothing is sent to the mochi about
-it. A move carries the lists (`agents/move.ts`).
+it. A move carries the lists (`agents/move-payload.ts`).
 
 The context block's `Rights` section (`rightsText` in `agents/rights.ts`)
 lists them after Writing to the user. It is empty while a mochi has none, so
@@ -2098,7 +2098,8 @@ card, row, stall or pull request).
 
 `agents.move` (`{agentId, machine, requestId?}`, owner only) sends a mochi to
 another machine of the group in one sealed, member-only request (`bot.move`,
-`packages/core/src/agents/move.ts`). The target must have `features.botMove`;
+`packages/core/src/agents/move.ts`; the machine it arrives on in `move-in.ts`,
+the payload both read in `move-payload.ts`). The target must have `features.botMove`;
 an older one is refused with "update Boite on <machine>". The request carries:
 
 - the profile without what only the source knows (account, session, thread
@@ -2108,9 +2109,14 @@ an older one is refused with "update Boite on <machine>". The request carries:
 - its saved settings: auto memory, event wakes, daily budget and the
   subagent switches (allowed routes and subagent profiles start again from
   the new route);
-- the brain files `AGENTS.md`, `MEMORY.md` and `memories-archive.md`, at most
-  96,000 bytes together, refused past it with the file named (`brain.<file>`);
-  `skills/` and `notebooks/` stay behind;
+- its whole brain folder, byte for byte, as a manifest (`tree`, see
+  [The brain folder](#the-brain-folder)); to a target without
+  `features.botMoveBrain`, only `AGENTS.md`, `MEMORY.md` and
+  `memories-archive.md` as text, at most 96,000 bytes together (the room one
+  request of an older target leaves), and only when the brain holds nothing
+  else;
+- what stays behind, counted (`left`, the same counts as
+  `agents.move.preview`), for the arrival note;
 - its routines (name, prompt, schedule, on or off, a spent one-shot stays
   spent, the morning brief's mark, one at most), whose next occurrence the target computes again;
 - the facts still waiting for it, filed there to wait for its next turn,
@@ -2147,10 +2153,28 @@ where it went, and posts still waiting for it wake it there
 The target creates the mochi and a new thread whose earlier turns are the
 carried excerpts; its first turn sends them to a fresh session, as a fork
 does. No wake runs on arrival and a paused mochi stays paused. Its next prompt
-(not a slash command or a compaction) carries a move note, once: "You moved
-from <source> to <target> on <ISO date>. Your memory, notes, routines and the
-end of your conversation came with you; the projects of <source> are reached
-as <source>/<project> through the group."
+(not a slash command or a compaction) carries a move note, once
+(`moveNote`): where it came from and when; what of its brain came, counted by
+kind, with its files and size; that the projects of the source are reached as
+`<source>/<project>`; what stayed on the source (triggers and mailboxes,
+removed there; connector choices; decision cards; threads on its desk, with
+`boite mochi watch <source>/<thread-id>` for those of its projects it still
+needs; account grants; a picture too large; older messages); that its
+conversations from before the move stay archived on the source, where
+`boite mochi recall` from the target does not reach; and, for a merged mochi
+whose merge could still be undone, that its `MEMORY.md` line about recall
+holds on the source only and that the merge can no longer be undone.
+`MEMORY.md` itself is not rewritten. A source without `left` (an older one)
+gives the note of before.
+
+`agents.move.preview` (`{agentId, machine?}`, owner only) answers what the Move
+window shows before the click (`AgentMovePreview`): the brain counted by kind
+(`files`, `bytes`, `notebooks`, `skills`, `openItems`, `runs`, `others`),
+`plain` when it holds only the three files an older target takes, `left` with
+the same counts as the note, and `problem`, the reason the brain cannot go as
+it is, naming the file, with the name rules of `machine`'s system (Windows when
+the group view does not say). The window refuses an older target ("update
+Boite on <machine>") from that machine's `features` before any request.
 
 From the snapshot to the end of the move, the source holds the mochi's wakes
 (`BotMoves.moving`): a due routine, an event or a waking fact waits as it
@@ -2179,7 +2203,9 @@ a lost answer stay in its archived thread.
 The source changes nothing until the target has the mochi and every fact.
 Then it adds the line "Moved to <machine>" to the old thread and archives it,
 which stays readable; it removes the profile, its routines, its session, its
-waiting facts and its settings, and renames its brain folder to
+waiting facts and its settings (its merge record with them: a merged mochi that
+moved can no longer be undone, and the old mochis stay archived there), and
+renames its brain folder to
 `<folder>-moved-<date>`. A built-in mochi moves the same way: afterwards
 `builtinThread` answers on the target and is null on the source. The
 `requestId` defaults to a new one per call; the same one again returns the
@@ -2196,6 +2222,80 @@ window's storage (`boite.agentMoves`, `lib/agent-move.ts`) until the move
 succeeds or a refusal that read the request ends it; after a lost answer, a
 silent target (`reason: 'unreachable'`), a busy mochi or a dropped connection,
 the next try, even after a reload, sends the same id.
+
+### The brain folder
+
+`packages/core/src/agents/move-brain.ts`. The source reads every file of the
+brain once, byte for byte (`readBrain`), and lists them in a manifest: each
+file's path from the brain's top with `/`, its size and SHA-256, and every
+folder. A temporary file of a write in flight (`.<name>.<24 hex>.tmp`) is
+skipped; a link or a junction is refused. The manifest and the files travel as
+blobs named by their print, in `bot.move.files` requests (sealed,
+member-only), since one request stays under `MAX_BODY` (262,144 bytes):
+
+1. `{v: 1, requestId, ask: [sha]}` answers `{held, at}`: the blobs the target
+   holds whole, and how far it got in each one it holds in part.
+2. `{v: 1, requestId, pieces: [{sha, size, offset, data}]}` sends what it lacks
+   from where it stopped, at most `PIECE_BYTES` (120,000) raw bytes per request,
+   160,000 once in base64. A lost answer sends again only what is missing; three
+   requests in a row that move nothing forward end the move with
+   `reason: 'unreachable'`, the mochi kept on the source.
+3. `bot.move` with `v: 2` carries `tree: {manifest, files, bytes}`. The target
+   answers the receipt, whose `brain` is the manifest's print, or
+   `{missing: [sha]}`, which the source sends and asks again, at most three
+   times.
+
+The target stages blobs under `<data>/agent-moves-in/`, a folder per print
+of the source and of the request,
+`<sha>.part` while pieces arrive and `<sha>` once whole and checked. A request's
+folder goes once its move is written or refused, and all of them at the core's
+start, so a target that stopped sends for every piece again. One move stages at
+most 16 MiB (twice the brain cap and four file caps, for files changed on the
+way); one source stages at most 4 moves, and drops one that received nothing for
+an hour.
+
+A first arrival writes the whole brain in a temporary folder beside its place,
+checks each file's print on disk, and renames it into place in one step: a
+refusal or a failure leaves no half brain. The setting
+`agents:move-placing:<agentId>` names that folder until the rename, and a core
+stopped in between removes it at start. A folder already at that place is
+renamed `<folder>-before-move-<date>`, or removed when empty. The same request
+again (a lost answer, or what the source changed on the way) applies file by
+file against the prints the target applied: a file the source changed replaces
+the target's, a file the source left alone keeps what the target wrote, and a
+file the source removed goes unless the target changed it.
+
+Caps, the same at both ends; the source refuses before any request, naming the
+file, and `agents.move.preview` says the same:
+
+- `BRAIN_TOTAL_MAX`, 4 MiB: about eight times four mochis merged into one with
+  their notebooks, skills and open lists, and 35 requests, within the 120 a
+  member may send in a minute. Past it, the refusal names the three largest
+  files and says to move them to a project.
+- `BRAIN_FILE_MAX`, 1 MiB per file: about thirty full notebooks
+  (`AGENT_NOTEBOOK_MAX`). Larger files are logs or data, which belong in a
+  project.
+- `BRAIN_FILES_MAX` 2,000 files, `BRAIN_DEPTH_MAX` 12 names deep, and
+  `BRAIN_PATH_MAX` 240 characters per path from the brain's top: a brain is
+  notes, not a project tree.
+
+Paths, checked on the target before anything is written and named in the
+refusal (`bot.move.brain: <path> …`): relative, with `/` and no backslash, no
+`.` or `..`, no empty name, no control character, no drive letter on any
+system, and names of at most 255 bytes. When the target runs Windows (`BotMoves.os`, the host's; the source reads
+it from the group view): no reserved device name (`con`, `aux`, `nul`, `com1`,
+`lpt1` and the others, with or without an extension), no `< > : " | ? *`, no
+final dot or space, no two names that differ only by case, and no full path
+past 259 characters. On macOS, or a system the group view does not name, two
+names that differ only by case or Unicode form are refused too.
+
+A target without `features.botMoveBrain` answers `bot.move.files` with an
+unknown operation. The source then sends the version 1 request, with
+`AGENTS.md`, `MEMORY.md` and `memories-archive.md` as text, when the brain
+holds nothing else; otherwise it refuses with "update Boite on <machine> to
+move <mochi> there", `expected: 'features.botMoveBrain'`, and the mochi stays.
+A new target takes a version 1 request from an older source as before: the
+three files, the rest of its brain left on the source.
 
 ### After the mochi's turn
 
@@ -2238,10 +2338,15 @@ built-in (`builtin`); when its thread or a thread below it runs or is queued,
 or a memory pass or the nightly tidy runs on it (`busy`); when a question, a
 decision card or a permission waits on one of those threads, which archiving
 would drop (`waiting`); while it moves or waits to (`moving`); and when it is in
-a team another machine holds (`team-elsewhere`). A plan has `problems` when the
+a team another machine holds (`team-elsewhere`), whose places only that machine
+changes: the reason says to take it out of that team there, or to merge before
+moving, since a merged mochi moves with its team places
+([teams](teams.md#a-member-that-moves)). Taking a place over at a remote holder
+would need a `team.*` request the holder answers, with an undo; there is none. A
+plan has `problems` when the
 merged mochi would pass what one mochi holds: 8 lines in a rights list, 30
 notebooks, 50 skills, routines, triggers or projects, 3 mailboxes, 32,000 characters of
-`AGENTS.md`. `agents.merge` refuses both, naming the mochi or the limit.
+`AGENTS.md` once each one's own rules went to its notebook. `agents.merge` refuses both, naming the mochi or the limit.
 
 `agents.merge` (`{agentIds, into, name, requestId?}`) creates a new mochi with
 its own id, thread and conversation:
@@ -2280,8 +2385,19 @@ The brain is new (`reserveBrain`):
 - `OPEN.md` joins their open items, `<name>: ` in front and ids taken apart,
   `waits user` first, within `AGENT_OPEN_ITEMS_MAX` and `AGENT_OPEN_MAX`;
   what does not fit goes under Open items moved here in that mochi's notebook;
-- `AGENTS.md` keeps Boite's start, then each one's own rules under a heading;
+- `AGENTS.md` keeps Boite's start, then the marked blocks
+  (`<!-- name -->` … `<!-- /name -->`) and sections two or more of them hold
+  the same (line ends and trailing spaces aside), once under
+  "Rules <names> shared", then each one's own rules under its name;
   `memories-archive.md` each one's older notes under its name.
+
+Past `RULES_MAX` (32,000 characters together), nothing is cut and nothing is
+refused: each one's own rules go whole to the notebook of its domain, section
+"Brain rules" (split as the notebook is), and `AGENTS.md` keeps Boite's start,
+the shared parts and, under "Rules of each domain", one line per old mochi
+naming its notebooks. The plan says so (`rules`: `characters`, `max`, `shared`,
+`split`), and the screen shows one line only when `split` is set. Under the
+cap, `AGENTS.md` is as before.
 
 All or nothing: the brain is written first in its new folder, named by the
 setting `agents:merging:<agentId>`; one transaction then creates the mochi,
@@ -2295,7 +2411,9 @@ first answer. Once committed the merge stands: a step after it that fails
 still gets the result; the undo does the same. Once committed the mochi wakes
 once (`MERGE_PROMPT`): it reads
 its map, introduces itself in two sentences and proposes, without changing
-any, which routines could be combined. The old mochis keep everything they
+any, which routines could be combined. When its rules were split, the prompt
+adds `MERGE_RULES_PROMPT`: read them, then propose a few short rules common to
+all its domains, writing nothing until the user says which. The old mochis keep everything they
 held: nothing of theirs is rewritten. Recall (`agents.memory.recall`) reads
 their archived conversations too (`formerThreads`).
 
