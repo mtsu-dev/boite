@@ -2358,7 +2358,10 @@ Scrolling sends 24 → 45 to 54 pictures a second, each at full size under
 960 px instead of half: 2 to 9 times the bytes while the page moves. A busy
 page (its scripts take 30 ms in every 50) still answers a click in 59 to
 112 ms, most of it Chromium's own work and the page read each picture
-carries.
+carries. Sent as WebCodecs video instead, the same pages would take 4 to
+100 times fewer bytes and 40 to 90 % more of Chromium's processor without
+a GPU ([prototype results](../../bench/results/2026-12-07-server-browser-video.md));
+nothing of it is wired.
 
 ## Browser tabs nobody uses
 
@@ -2710,6 +2713,7 @@ bun bench/ademark/run.ts --ade boite            # ADEMark's Track A on Linux; AD
 bun bench/remote-browser-frames.ts --rtt 0,80,200   # frames a second a viewer gets from the agent's browser
 bun bench/server-browser.ts --idle --relay        # gesture to picture by step, fps, bytes, CPU per panel size, browser in software
 bun bench/server-browser.ts --sizes= --shapes <dir>   # proportions of every picture two viewers paint, with a capture per step
+bun bench/server-browser-video.ts --scale 1          # the same pages as WebCodecs video against the JPEG screencast: bytes, CPU, delay
 bun bench/browser-agent.ts --repeat 3             # CLI calls, bytes and call times of eight scripted browser tasks
 bun run build:ui
 bun run bench/bandwidth.ts --rtt 150          # bytes and time per scenario behind a delayed relay
@@ -2783,6 +2787,7 @@ Results: [bench/results/2026-10-15-perf-runtime.md](../../bench/results/2026-10-
 [bench/results/2026-10-05-rpc-actions.md](../../bench/results/2026-10-05-rpc-actions.md),
 [bench/results/2026-11-14-ademark.md](../../bench/results/2026-11-14-ademark.md),
 [bench/results/2026-12-07-server-browser.md](../../bench/results/2026-12-07-server-browser.md),
+[bench/results/2026-12-07-server-browser-video.md](../../bench/results/2026-12-07-server-browser-video.md),
 [bench/results/2026-11-11-remote-browser-stream.md](../../bench/results/2026-11-11-remote-browser-stream.md),
 [bench/results/2026-10-05-remote-browser-frames.md](../../bench/results/2026-10-05-remote-browser-frames.md),
 [bench/results/2026-10-03-remote-browser-frames.md](../../bench/results/2026-10-03-remote-browser-frames.md),
