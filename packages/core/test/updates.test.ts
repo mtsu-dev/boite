@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { HarnessUpdate } from '@boite/contracts';
@@ -413,41 +413,100 @@ describe('harness updates', () => {
   });
 
   /** A self update of `fake-agent` in a first folder, with a second copy put first on PATH once `moves` says so of a reading between reloads. */
-  async function updateMoved(moves: (answer: unknown) => boolean): Promise<{ row: HarnessUpdate; state: string }> {
+  async function updateMoved(moves: (answer: unknown) => boolean, then: (at: { dirs: string[]; saved: string }) => void = ({ dirs, saved }) => { process.env['PATH'] = [dirs[1], saved].join(delimiter); }, candidate?: (dirs: string[]) => Candidate): Promise<{ row: HarnessUpdate; state: string; log: string }> {
     const saved = process.env['PATH'] ?? '';
     const dirs = ['first', 'second'].map((name) => join(tmpdir(), `boite-update-copy-${process.pid}-${name}`));
+    const log = join(tmpdir(), `boite-update-copy-${process.pid}.log`);
     try {
+      rmSync(log, { force: true });
       for (const dir of dirs) {
         rmSync(dir, { recursive: true, force: true });
         mkdirSync(dir, { recursive: true });
-        // Two copies, each its own program.
-        writeFileSync(join(dir, 'fake-agent'), `#!/bin/sh\n'${process.execPath}' "$@"\n`);
+        // Two copies, each its own program, each noting its runs.
+        writeFileSync(join(dir, 'fake-agent'), `#!/bin/sh\necho ${basename(dir)} >> '${log}'\n'${process.execPath}' "$@"\n`);
         chmodSync(join(dir, 'fake-agent'), 0o755);
       }
       process.env['PATH'] = [dirs[0], saved].join(delimiter);
-      const { client, state } = await start('command', 'update', undefined, () => ({ kind: 'path', value: 'fake-agent' }));
+      const { client, state } = await start('command', 'update', undefined, () => candidate?.(dirs) ?? { kind: 'path', value: 'fake-agent' });
       expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', pending: true });
       const providers = harness!.core.providers;
       const betweenReloads = providers.betweenReloads.bind(providers);
+      const move = (value: unknown): unknown => {
+        if (moves(value)) { then({ dirs, saved }); forgetWhich(); }
+        return value;
+      };
       spyOn(providers, 'betweenReloads').mockImplementation(((read: () => unknown) => betweenReloads(() => {
         const answer = read();
-        if (answer instanceof Promise) return answer.then((value: unknown) => { if (moves(value)) { process.env['PATH'] = [dirs[1], saved].join(delimiter); forgetWhich(); } return value; });
-        if (moves(answer)) { process.env['PATH'] = [dirs[1], saved].join(delimiter); forgetWhich(); }
-        return answer;
+        return answer instanceof Promise ? answer.then(move) : move(answer);
       })) as typeof providers.betweenReloads);
       const done = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || (list[0]?.state === 'idle' && list[0]?.current !== '1.0.0'), 20000);
       await client.call('providers.update', { providerId: 'update-fake' });
-      return { row: only(await done), state: readFileSync(state, 'utf8') };
+      const row = only(await done);
+      return { row, state: readFileSync(state, 'utf8'), log: readFileSync(log, 'utf8') };
     } finally {
       process.env['PATH'] = saved;
       for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+      rmSync(log, { force: true });
     }
   }
 
+  /** True of the second copy an update names between reloads: the one right before it starts its updater. */
+  function secondNamed(): (answer: unknown) => boolean {
+    let named = 0;
+    return (answer) => answer !== null && typeof answer === 'object' && 'found' in answer && ++named === 2;
+  }
+
+  test.skipIf(process.platform === 'win32')('an updater starts the copy the agent\'s descriptor names when it starts, not one an older descriptor\'s link now leads to', async () => {
+    // The descriptor named a link of the user's to the first copy; a reload names that copy outright, and the link moves to the second.
+    const alias = join(tmpdir(), `boite-update-copy-${process.pid}-alias`);
+    rmSync(alias, { force: true });
+    try {
+      const { row, log } = await updateMoved(secondNamed(), ({ dirs }) => {
+        const descriptor = harness!.core.providers.require('update-fake');
+        const profile = { ...descriptor.profiles.linux!, executable: [{ kind: 'file' as const, value: join(dirs[0]!, 'fake-agent') }] };
+        Object.assign(descriptor, { profiles: { windows: profile, linux: profile, macos: profile } });
+        rmSync(alias);
+        symlinkSync(join(dirs[1]!, 'fake-agent'), alias);
+      }, (dirs) => {
+        symlinkSync(join(dirs[0]!, 'fake-agent'), alias);
+        return { kind: 'file', value: alias };
+      });
+      expect(row).toMatchObject({ state: 'idle', current: '1.2.0' });
+      expect(log).not.toContain('second');
+    } finally {
+      rmSync(alias, { force: true });
+    }
+  });
+
+  test.skipIf(process.platform === 'win32')('npm does not start once the agent was turned off after its update named its copy', async () => {
+    let layout!: ReturnType<typeof npmLayout>;
+    const { client } = await start('npm', 'update', undefined, (dataDir) => {
+      layout = npmLayout(dataDir);
+      return { kind: 'file', value: layout.link };
+    });
+    const calls = join(harness!.dataDir, 'npm-calls.txt');
+    const cli = join(harness!.dataDir, 'npm-cli.js');
+    writeFileSync(cli, `require('node:fs').appendFileSync(${JSON.stringify(calls)}, 'npm\\n');`);
+    harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
+    expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0' });
+    const providers = harness!.core.providers;
+    const betweenReloads = providers.betweenReloads.bind(providers);
+    const summary = providers.summary.bind(providers);
+    const named = secondNamed();
+    spyOn(providers, 'betweenReloads').mockImplementation(((read: () => unknown) => betweenReloads(() => {
+      const answer = read();
+      if (named(answer)) spyOn(providers, 'summary').mockImplementation((id) => { const real = summary(id); return real === undefined || id !== 'update-fake' ? real : { ...real, enabled: false }; });
+      return answer;
+    })) as typeof providers.betweenReloads);
+    const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 20000);
+    await client.call('providers.update', { providerId: 'update-fake' });
+    expect(only(await failed).message).toContain('was turned off');
+    expect(existsSync(calls)).toBe(false);
+  });
+
   test.skipIf(process.platform === 'win32')('an updater starts only on the copy its update was asked for: a reload that moved the agent to another copy since fails it with nothing run', async () => {
     // Right after the update has named its copy (the second time it names one between reloads), a reload puts another first.
-    let named = 0;
-    const { row, state } = await updateMoved((answer) => answer !== null && typeof answer === 'object' && 'found' in answer && ++named === 2);
+    const { row, state } = await updateMoved(secondNamed());
     expect(row).toMatchObject({ state: 'failed', current: '1.0.0' });
     expect(row.message).toContain('check again');
     expect(state).toBe('1.0.0');
@@ -1159,7 +1218,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; activeAlias?: boolean; innerLink?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; activeAlias?: boolean; innerLink?: boolean; binDirLink?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -1207,6 +1266,13 @@ describe('harness updates', () => {
         renameSync(program, inner('old.js'));
         symlinkSync('../lib/old.js', program);
       }
+      // `binDirLink`: the package's `bin` is a link to `dist/v1`, which the new release replaces with `dist/v2`.
+      const dist = (name: string): string => join(layout.scope, 'fake-agent', 'dist', name);
+      if (release.binDirLink === true) {
+        mkdirSync(join(layout.scope, 'fake-agent', 'dist'), { recursive: true });
+        renameSync(dirname(program), dist('v1'));
+        symlinkSync('dist/v1', dirname(program));
+      }
       const calls = join(harness!.dataDir, 'npm-calls.txt');
       const prefixes = join(harness!.dataDir, 'npm-prefixes.txt');
       const gate = join(harness!.dataDir, 'npm-go');
@@ -1244,6 +1310,10 @@ describe('harness updates', () => {
         ...(release.innerLink === true ? [
           "const { rmSync: dropOld, symlinkSync: linkNew, writeFileSync: writeNew } = require('node:fs');",
           `if (version === '1.1.0') { writeNew(${JSON.stringify(inner('new.js'))}, ${JSON.stringify(script)}); chmodSync(${JSON.stringify(inner('new.js'))}, 0o755); dropOld(${JSON.stringify(program)}); linkNew('../lib/new.js', ${JSON.stringify(program)}); dropOld(${JSON.stringify(inner('old.js'))}); }`,
+        ] : []),
+        ...(release.binDirLink === true ? [
+          "const { mkdirSync: makeDir, rmSync: dropDir, symlinkSync: linkDir, writeFileSync: writeIn } = require('node:fs');",
+          `if (version === '1.1.0') { makeDir(${JSON.stringify(dist('v2'))}, { recursive: true }); writeIn(${JSON.stringify(join(dist('v2'), 'agent'))}, ${JSON.stringify(script)}); chmodSync(${JSON.stringify(join(dist('v2'), 'agent'))}, 0o755); dropDir(${JSON.stringify(dirname(program))}); linkDir('dist/v2', ${JSON.stringify(dirname(program))}); dropDir(${JSON.stringify(dist('v1'))}, { recursive: true }); }`,
         ] : []),
         ...(release.moves === true ? [
           "const { mkdirSync, renameSync, rmSync, symlinkSync } = require('node:fs');",
@@ -1343,6 +1413,19 @@ describe('harness updates', () => {
       rmSync(active);
       symlinkSync(dirname(other), active);
     }, false, { active: true, activeAlias: true, innerLink: true });
+    expect(fine.prefixes).toEqual([first]);
+    expect(fine.update.message).toContain(`installed into ${first}, where it starts, but Fake updating agent now runs from another copy: check again`);
+    expect(fine.update.skipped ?? null).toBeNull();
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release that starts is kept when the user\'s link reaches a command under a folder of the package that links to one the release replaced', async () => {
+    let first = '';
+    const fine = await npmChangedDuring(({ other }) => {
+      const active = join(harness!.dataDir, 'active');
+      first = realpathSync(active);
+      rmSync(active);
+      symlinkSync(dirname(other), active);
+    }, false, { active: true, activeAlias: true, binDirLink: true });
     expect(fine.prefixes).toEqual([first]);
     expect(fine.update.message).toContain(`installed into ${first}, where it starts, but Fake updating agent now runs from another copy: check again`);
     expect(fine.update.skipped ?? null).toBeNull();

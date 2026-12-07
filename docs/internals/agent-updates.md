@@ -111,11 +111,13 @@ it and a put-back all use that prefix by its real path, wherever its link leads
 once npm runs; a profile's file that led into that prefix before npm and
 reaches the package through another prefix since is checked as the same file
 in that prefix (the file it reached in the package is read before npm, a link
-of the user's to it included), and a file that never led there is not. For the same reason the
+of the user's to it included, and kept as the package names it, `bin/cli` even
+when `bin` links to a folder a release replaces), and a file that never led there is not. For the same reason the
 check after npm, and its fallback to the copy npm installed started by its own
 path, count only the prefix npm installed into, not another one sharing its
-package. An updater starts in the same step that checks its copy is still
-the one the update was asked for, and the reading once the update is done is
+package. An updater, and npm's first install, starts in the same step that
+checks the agent is still on and its copy, the program started included, is
+still the one the update was asked for, by the descriptor of that moment; the reading once the update is done is
 recorded only while that copy still runs. An update picks its copy, the check after
 npm reads which copy answers and starts that copy in the same step, the
 reading once the update is done names, starts and records one copy (the one the descriptor and PATH name then), and

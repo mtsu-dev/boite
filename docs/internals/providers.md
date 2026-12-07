@@ -937,7 +937,7 @@ too, since its install is on PATH rather than the link); a reload that fails
 puts the previous PATH back with the previous list. A turn, the warm-up of a
 viewed conversation and a sign-in start their agent once no reload runs or
 waits, under the PATH the clients were told of (a Codex sign-in that waited
-starts nothing once its agent was turned off meanwhile); Stop ends a turn still waiting.
+starts nothing once its agent was turned off meanwhile, and Cancel ends it at once); Stop ends a turn still waiting.
 When a reload fails and puts its PATH back, idle warm agents go at once, and
 one a turn started or reused before that goes when the turn ends, so the next
 turn starts the copy that PATH finds; a turn sent meanwhile lets its warm agent

@@ -2972,6 +2972,44 @@ test('a Codex login that waits on a reload starts nothing once its agent was tur
   expect(paths).toEqual([]);
 }, 30_000);
 
+test('cancelling a Codex login that waits on a reload ends it at once, with nothing started', async () => {
+  const client = await startCore();
+  await codexAccount(client);
+  harness!.core.providers.require('codex-fake').login = { command: ['unused-cli-login'] };
+  const { id: accountId } = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Isolated' });
+  const core = harness!.core;
+  const spawned: string[] = [];
+  const spawnChild = core.procs.spawnChild.bind(core.procs);
+  spyOn(core.procs, 'spawnChild').mockImplementation((threadId, ...rest) => {
+    spawned.push(threadId);
+    return spawnChild(threadId, ...rest);
+  });
+  // A reload starts right after the login call answered, before the login starts its program, and stays under way.
+  let open = true;
+  let go!: () => void;
+  const gate = new Promise<void>((resolve) => { go = resolve; });
+  const betweenReloads = core.providers.betweenReloads.bind(core.providers);
+  spyOn(core.providers, 'betweenReloads').mockImplementationOnce(((read: () => unknown) => betweenReloads(() => {
+    const answer = read();
+    open = false;
+    core.providers.attachPublished(() => gate, () => open);
+    return answer;
+  })) as typeof core.providers.betweenReloads);
+  const finished = client.next('account.login', event => event.accountId === accountId && event.state !== 'running', 20_000);
+  try {
+    await client.call('accounts.login', { accountId });
+    await Bun.sleep(200);
+    const cancelled = client.call('accounts.loginCancel', { accountId }).then(() => 'cancelled');
+    expect(await Promise.race([cancelled, Bun.sleep(3000).then(() => 'still waiting')])).toBe('cancelled');
+    expect(await finished).toMatchObject({ state: 'failed', output: expect.stringContaining('Sign-in cancelled') });
+  } finally {
+    open = true;
+    go();
+  }
+  await Bun.sleep(200);
+  expect(spawned.filter((threadId) => threadId === `login:${accountId}`)).toEqual([]);
+}, 30_000);
+
 test('cancelling a Codex device login closes its process and releases the install', async () => {
   process.env['CODEX_FAKE_LOGIN_WAIT'] = '1';
   const client = await startCore();

@@ -7,6 +7,7 @@ import type { Core } from './core.ts';
 import { newId } from './ids.ts';
 import { stripAnsi } from './ansi.ts';
 import { invalidParams, messageOf, notFound, refused } from './errors.ts';
+import { abortable } from './abortable.ts';
 import { runAcpLogin, type AcpLoginRun } from './drivers/acp/login.ts';
 import { antigravityCertificates } from './drivers/antigravity.ts';
 import { loginFolders, publishLoginCatalog } from './account-login.ts';
@@ -51,6 +52,8 @@ const CALLBACK_TIMEOUT_MS = 10_000;
 
 interface LoginRun {
   cancelled?: boolean;
+  /** Ends a wait the login has not started its program from (a reload under way). */
+  stop?: AbortController;
   done: Promise<void>;
   /** The CLI form: a piped process whose stdin takes a pasted code. */
   spawned: SpawnedPipedProcess | null;
@@ -609,17 +612,12 @@ export class AccountStore {
         env: { ...env, ...folders.env },
         catalogCwd: folders.catalogCwd,
         spawnChild: (cmd, args, opts) => this.#core.procs.spawnChild(loginThreadId(accountId), cmd, args, opts),
-        onLine: (line) => {
-          this.#onLoginLine(accountId, line);
-        },
+        onLine: (line) => this.#onLoginLine(accountId, line),
       });
     } catch (error) {
       this.#core.providers.installs.release(provider.id);
       this.operations.settle(accountId, folders?.dispose());
-      throw refused(`the ${provider.name} agent did not start: ${messageOf(error)}`, {
-        accountId,
-        command: launch.executable,
-      });
+      throw refused(`the ${provider.name} agent did not start: ${messageOf(error)}`, { accountId, command: launch.executable });
     }
 
     const run: LoginRun = { spawned: null, acp, url: null, lastLine: '', done: Promise.resolve() };
@@ -631,15 +629,15 @@ export class AccountStore {
 
   #codexLogin(account: Account, provider: ProviderDescriptor): { ok: true } {
     if (!resolveLaunch(profileFor(provider))) throw refused(`${provider.name} is not installed`, { accountId: account.id });
-    const run: LoginRun = { spawned: null, acp: null, url: null, lastLine: '', done: Promise.resolve() };
+    const run: LoginRun = { spawned: null, acp: null, url: null, lastLine: '', done: Promise.resolve(), stop: new AbortController() };
     this.#logins.set(account.id, run);
     this.#core.providers.installs.acquire(provider.id);
     this.#emitLogin(account.id, 'running', '', run);
     run.done = (async () => {
       try {
         const { runCodexLogin } = await import('./drivers/codex/auth.ts');
-        // Found and started in one step with no reload running or waiting, which may put its PATH back; a cancel may come first.
-        const login = await this.#core.providers.betweenReloads(() => {
+        // Found and started in one step with no reload running or waiting, which may put its PATH back; a cancel ends the wait.
+        const login = await abortable(this.#core.providers.betweenReloads(() => {
           if (run.cancelled) return null;
           // Read as it stands now: the agent may have been turned off, or its descriptor reloaded, while this waited.
           this.#assertOn(provider, account.id);
@@ -647,7 +645,7 @@ export class AccountStore {
           return !now ? null : runCodexLogin({ executable: now.executable, args: [...now.prefix, ...(profile?.launch?.args ?? [])],
             cwd: account.isolationDir!, env: agentEnv(current, this.accountEnv(account, current, {}, { gateway: false })), onLine: line => this.#onLoginLine(account.id, line),
             spawnChild: (cmd, args, opts) => this.#core.procs.spawnChild(loginThreadId(account.id), cmd, args, opts) });
-        });
+        }), run.stop!.signal).catch((error: unknown) => { if (run.cancelled) return null; throw error; });
         if (login === null) { this.#logins.delete(account.id); this.#emitLogin(account.id, 'failed', run.cancelled ? 'Sign-in cancelled' : `${provider.name} is not installed`, run, 1); return; }
         run.acp = login;
         await this.#finishAcpLogin(account.id, run, login);
@@ -676,6 +674,7 @@ export class AccountStore {
     const run = this.#logins.get(accountId);
     if (run !== undefined) {
       run.cancelled = true;
+      run.stop?.abort();
       const pids = this.#core.procs.liveOf(loginThreadId(accountId)).map(process => process.pid);
       this.#core.procs.killTree(loginThreadId(accountId));
       run.acp?.kill();

@@ -278,18 +278,20 @@ function candidatePaths(install: NpmInstall, value: string, profile: OsProfile):
 
 /**
  * The file of `install`'s package that `path` first reaches along its chain of
- * links, relative to the package: the one npm writes again (`bin/cli.js`), not
- * a file of the package it links to (`lib/old.js`), which a release may drop.
+ * links, relative to the package as named there: the entry npm writes again
+ * (`bin/cli.js`), not what it links to inside the package (`lib/old.js`, or
+ * `dist/v1/cli.js` through a linked `bin`), which a release may drop.
  */
 function placeInPackage(install: NpmInstall, path: string): string | null {
   const root = realpathOr(install.packageDir);
   let at = path;
   for (let hops = 0; hops < 40; hops++) {
-    const here = join(realpathOr(dirname(at)), basename(at));
-    const inner = relative(root, here);
-    if (inner !== '' && !inner.startsWith('..') && !isAbsolute(inner)) return inner;
+    // The folder above that is the package by its real path; what follows it stays as named.
+    for (let dir = dirname(at); dir !== dirname(dir); dir = dirname(dir)) {
+      if (realpathOr(dir) === root) return relative(dir, at) || null;
+    }
     try {
-      at = linkTarget(dirname(here), readlinkSync(here));
+      at = linkTarget(realpathOr(dirname(at)), readlinkSync(at));
     } catch {
       return null;
     }

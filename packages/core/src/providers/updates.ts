@@ -270,11 +270,7 @@ export class HarnessUpdates {
     // its updater checks by itself, and what it installed is read afterwards.
     const blind = target.route === 'self' && entry.latest === null && entry.current !== null;
     if (!blind && !this.#newer(entry)) {
-      throw refused(`${target.descriptor.name} is already on its newest known version`, {
-        providerId,
-        current: entry.current,
-        latest: entry.latest,
-      });
+      throw refused(`${target.descriptor.name} is already on its newest known version`, { providerId, current: entry.current, latest: entry.latest });
     }
     // Turns of this agent in flight pause between two tool calls rather than refuse the update.
     const held = automatic && backgroundHolders(this.#core, providerId).size > 0;
@@ -522,18 +518,21 @@ export class HarnessUpdates {
    * name (npm installing it), and returns what it printed. `label` names the
    * command in a failure.
    */
-  async #run(target: Target, args: string[], timeoutMs: number, via?: Via): Promise<string> {
+  async #run(target: Target, args: string[], timeoutMs: number, via?: Via, asked = via === undefined): Promise<string> {
     this.#assertOpen();
     // An updater just rewrote the program, or it was never asked its version: a
     // candidate that names a major resolves once the program has answered.
     // The program as installed, a launcher included: an updater reads its install method from what the launcher sets.
     if (via === undefined && resolveCommand(target.profile, true, true) === null) await this.#core.providers.settle(this.versionTimeoutMs).then(() => this.#core.providers.betweenReloads(() => null));
     const label = via?.label ?? args.join(' ');
-    // Named and started in one step with no reload under way: a program named again (an updater) must be the copy asked for.
+    // Named and started in one step with no reload under way. `asked` (a program named again, npm's first install): the agent
+    // still on and that copy what its descriptor names now, the program started included.
     const spawned = await this.#core.providers.betweenReloads(() => {
-      if (via === undefined && !sameCopy(target, this.#targetOf(target.descriptor.id))) throw new Error(`${target.descriptor.name} no longer runs from the ${target.found} it was asked for: check again`);
-      const command = via?.command ?? resolveCommand(target.profile, true, true);
+      const now = asked ? this.#targetOf(target.descriptor.id) : null, moved = (): Error => new Error(`${target.descriptor.name} no longer runs from the ${target.found} it was asked for: check again`);
+      if (asked && !sameCopy(target, now)) throw this.#core.providers.summary(target.descriptor.id)?.enabled === false ? new Error(`${target.descriptor.name} was turned off while the update waited`) : moved();
+      const command = via?.command ?? resolveCommand((now ?? target).profile, true, true);
       if (command === null) throw new Error(`${target.descriptor.name} is not on this machine any more`);
+      if (via === undefined && !sameCopy(target, { route: target.route, ...programAt(programBehindWrappers(command.shown), command.shown) })) throw moved();
       return this.#core.procs.spawnPiped(updateThreadId(target.descriptor.id), command.executable, [...command.prefix, ...args], {
         cwd: this.#core.dataDir,
         env: updaterEnv(programBehindWrappers(command.shown), command.updateEnv, via !== undefined && 'install' in via ? (via as NpmUpdate).install.prefix : undefined),
@@ -638,7 +637,7 @@ export class HarnessUpdates {
   /** npm's install, the release that ran before put back when the new one no longer starts ({@link installKeepingStart}). */
   async #runNpm(target: Target, before: Entry, npm: NpmUpdate): Promise<string> {
     const id = target.descriptor.id;
-    const install = (via: NpmUpdate): Promise<string> => runNpmUpdate(via, () => this.#run(target, via.args, this.updateTimeoutMs, via), () => this.#core.procs.waitForExit(updateThreadId(id), undefined, { native: true, stops: true }));
+    const install = (via: NpmUpdate): Promise<string> => runNpmUpdate(via, () => this.#run(target, via.args, this.updateTimeoutMs, via, via === npm), () => this.#core.procs.waitForExit(updateThreadId(id), undefined, { native: true, stops: true }));
     return installKeepingStart(npm, before.current, target.descriptor.name, {
       starts: (command) => this.#current(target, command),
       profile: target.profile, install, betweenReloads: (read) => this.#core.providers.betweenReloads(read), gone: () => (this.#core.providers.summary(id)?.enabled !== true ? goneDuring(target.descriptor.name, this.#core.providers.summary(id)?.enabled) : null),
