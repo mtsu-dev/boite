@@ -552,7 +552,7 @@ export function refreshNodeManagers(): void {
  * folder `alias` links to); every other part stays as written, since the path
  * through a prefix's `lib/node_modules`, linked or not, is what names that prefix.
  */
-function linkTarget(dir: string, text: string): string {
+export function linkTarget(dir: string, text: string): string {
   const root = isAbsolute(text) ? parse(text).root : '';
   let path = root === '' ? dir : root;
   // A `\` separates only on Windows: on POSIX it is a character of a folder's name.
@@ -635,7 +635,9 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
     // even a link to another install's Node (an asdf `path:` one or an nvm version to another): that `bin`'s `npm` is
     // the install's, a place or one a manager lays out, read by the path asked for before its real path.
     : (basename(program) === 'node'
-      ? places.find((place) => [place.dir, realpathOr(place.dir)].some((dir) => dir === dirname(program) || dir === realpathOr(dirname(program))))?.dir ?? installHolding(applied.roots, program)
+      ? places.find((place) => [place.dir, realpathOr(place.dir)].some((dir) => dir === dirname(program) || dir === realpathOr(dirname(program))))?.dir
+        // Its folder by its real path too, as the managers' roots are (`~/.nvm` a link to another disk), not the file's link.
+        ?? installHolding(applied.roots, program) ?? installHolding(applied.roots, join(realpathOr(dirname(program)), 'node'))
       : null)
       ?? installHolding(applied.roots, real) ?? places.find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir ?? null;
   if (first === null) return null;

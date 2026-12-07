@@ -704,7 +704,9 @@ reads no commands from Muse's session protocol.
   `@openai/codex/bin/codex.js` launcher is replaced by the executable vendor
   binary the launcher would start (the platform package beside it, or the
   launcher's own `vendor/`), found again when the link moves to another
-  install even while the old one stays. The updater still runs the launcher, which tells
+  install even while the old one stays. The binary is named under the prefix
+  the command was found in, so a Node version whose `lib/node_modules` is a
+  link to another version's still runs Codex's tools with its own Node. The updater still runs the launcher, which tells
   `codex update` which package manager owns the install. The launcher is a
   Node process that otherwise stays up beside each Codex process. A wrapper script in front of it, which may set limits of its
   own, is still what runs (`packages/core/src/providers/codex-launcher.ts`).
@@ -840,7 +842,9 @@ manager's own files at core startup, without starting a shell, and:
   goes up through a linked folder (`A/alias/../bin/pi`, `alias` a link into
   another install) names the install the system reaches. With a manager's root
   a link (`~/.nvm` to another disk), a command or package script named through
-  that link still runs the Node of the version it sits in. An install's own
+  that link still runs the Node of the version it sits in, and so does Pi
+  started by that version's `node` when that `node` is a link to another
+  version's. An install's own
   `node`, which starts a package with no command link (an `npm` candidate),
   gets that install's `bin` first, an asdf `path:` one or an nvm version
   that is not the default included, even when
@@ -932,13 +936,15 @@ the inherited PATH, so a changed default replaces the old directory (fnm's
 too, since its install is on PATH rather than the link); a reload that fails
 puts the previous PATH back with the previous list. A turn, the warm-up of a
 viewed conversation and a sign-in start their agent once no reload runs or
-waits, under the PATH the clients were told of; Stop ends a turn still waiting.
+waits, under the PATH the clients were told of (a Codex sign-in that waited
+starts nothing once its agent was turned off meanwhile); Stop ends a turn still waiting.
 When a reload fails and puts its PATH back, idle warm agents go at once, and
 one a turn started or reused before that goes when the turn ends, so the next
 turn starts the copy that PATH finds; a turn sent meanwhile lets its warm agent
 go before it starts. A view stays open, and an ACP agent that a command or a
-delegation of an earlier turn still runs in is kept. A failed reload whose
-managers read the same places as before puts nothing back and lets nothing go.
+delegation of an earlier turn still runs in is kept, on the copy it started
+with, since letting it go would end that work. A failed reload whose managers
+read the same places as before puts nothing back and lets nothing go.
 An npm update writes into the prefix of the copy that runs, with the `npm` and
 `node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)).
 An update that waited on a turn does not run when a reload meanwhile made

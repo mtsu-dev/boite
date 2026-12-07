@@ -2918,7 +2918,8 @@ test('Codex device login keeps its code, checks the completed login and returns 
   expect(core.quotas.generation(accountId)).not.toBe(quotaGeneration);
 });
 
-test('a Codex login that a reload overtakes while it loads starts its program under the PATH the clients were told of', async () => {
+/** A Codex login whose module load a reload overtakes: another folder first on PATH, the old PATH back 1 s later; `turnOff` turns the agent off meanwhile. */
+async function loginOvertaken(turnOff: boolean): Promise<{ state: string; message: string; paths: string[]; saved: string }> {
   const client = await startCore();
   await codexAccount(client);
   harness!.core.providers.require('codex-fake').login = { command: ['unused-cli-login'] };
@@ -2931,8 +2932,7 @@ test('a Codex login that a reload overtakes while it loads starts its program un
     if (threadId === `login:${accountId}`) paths.push(process.env['PATH'] ?? '');
     return spawnChild(threadId, ...rest);
   });
-  // A reload starts right after the login call answered, while the login still loads its module: it puts another
-  // folder first on PATH, and puts the old PATH back 1 s later.
+  // The reload starts right after the login call answered, while the login still loads its module.
   let open = true;
   let go!: () => void;
   const gate = new Promise<void>((resolve) => { go = resolve; });
@@ -2942,18 +2942,34 @@ test('a Codex login that a reload overtakes while it loads starts its program un
     open = false;
     core.providers.attachPublished(() => gate, () => open);
     process.env['PATH'] = [join(harness!.dataDir, 'other-bin'), saved].join(delimiter);
-    setTimeout(() => { process.env['PATH'] = saved; open = true; go(); }, 1000);
+    setTimeout(() => {
+      if (turnOff) spyOn(core.providers, 'enabled').mockReturnValue(false);
+      process.env['PATH'] = saved; open = true; go();
+    }, 1000);
     return answer;
   })) as typeof core.providers.betweenReloads);
   const finished = client.next('account.login', event => event.accountId === accountId && event.state !== 'running', 20_000);
   try {
     await client.call('accounts.login', { accountId });
-    expect((await finished).state).toBe('done');
-    expect(paths.length).toBeGreaterThan(0);
-    expect(paths[0]).toBe(saved);
+    const event = await finished;
+    return { state: event.state, message: event.output, paths, saved };
   } finally {
     process.env['PATH'] = saved;
   }
+}
+
+test('a Codex login that a reload overtakes while it loads starts its program under the PATH the clients were told of', async () => {
+  const { state, paths, saved } = await loginOvertaken(false);
+  expect(state).toBe('done');
+  expect(paths.length).toBeGreaterThan(0);
+  expect(paths[0]).toBe(saved);
+}, 30_000);
+
+test('a Codex login that waits on a reload starts nothing once its agent was turned off meanwhile', async () => {
+  const { state, message, paths } = await loginOvertaken(true);
+  expect(state).toBe('failed');
+  expect(message).toContain('is turned off on this machine');
+  expect(paths).toEqual([]);
 }, 30_000);
 
 test('cancelling a Codex device login closes its process and releases the install', async () => {

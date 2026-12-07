@@ -114,7 +114,9 @@ in that prefix (the file it reached in the package is read before npm, a link
 of the user's to it included), and a file that never led there is not. For the same reason the
 check after npm, and its fallback to the copy npm installed started by its own
 path, count only the prefix npm installed into, not another one sharing its
-package. An update picks its copy, the check after
+package. An updater starts in the same step that checks its copy is still
+the one the update was asked for, and the reading once the update is done is
+recorded only while that copy still runs. An update picks its copy, the check after
 npm reads which copy answers and starts that copy in the same step, the
 reading once the update is done names, starts and records one copy (the one the descriptor and PATH name then), and
 the list sent to clients after it is read, all with no provider reload under

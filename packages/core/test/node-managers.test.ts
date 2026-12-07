@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { OsProfile } from '@boite/contracts';
 import { nodeManagerDirs, nodeManagerLaunchPath, nodeManagerOf, nodeManagersApplied, pathWithNodeManagers, refreshNodeManagers, useNodeManagers } from '../src/providers/node-managers.ts';
@@ -215,6 +215,32 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
   });
 
+  test('Pi started by the node of an nvm version that is not the default, a link to another version\'s Node, keeps that version\'s bin first when ~/.nvm is a link to another disk', () => {
+    const disk = join(home, 'disk', 'nvm');
+    const v20 = prefix(join(disk, 'versions/node/v20.1.0'));
+    const v22 = prefix(join(disk, 'versions/node/v22.11.0'));
+    file(join(disk, 'alias/default'), '22\n');
+    rmSync(join(v20, 'pi'));
+    rmSync(join(v22, 'pi'));
+    rmSync(join(dirname(v22), 'lib/node_modules/@earendil-works'), { recursive: true });
+    rmSync(join(v20, 'node'));
+    symlinkSync(join(v22, 'node'), join(v20, 'node'));
+    symlinkSync(disk, join(home, '.nvm'));
+    // npm's configured prefix names v20 through ~/.nvm, as written.
+    process.env['PATH'] = DESKTOP_PATH;
+    process.env['npm_config_prefix'] = join(home, '.nvm/versions/node/v20.1.0');
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      const pi = resolveCommand(shippedLinux('pi'), true, true);
+      expect(pi).not.toBeNull();
+      expect(ownNodeLaunch(pi!.executable, process.env)[1]?.['PATH']?.split(':')[0]).toBe(realpathSync(v20));
+    } finally {
+      stop();
+      delete process.env['npm_config_prefix'];
+    }
+  });
+
   test('a command npm linked in an nvm version that is not the default runs with that version\'s Node when ~/.nvm is a link to another disk', () => {
     const disk = join(home, 'disk', 'nvm');
     const v20 = prefix(join(disk, 'versions/node/v20.1.0'));
@@ -230,6 +256,33 @@ describe.skipIf(!posix)('Node version managers', () => {
       for (const each of [join(install, 'bin', CLIS[0]!.bin), script]) {
         expect(nodeManagerLaunchPath(each, process.env['PATH'])?.split(':')[0]).toBe(realpathSync(v20));
       }
+    } finally {
+      stop();
+    }
+  });
+
+  test.skipIf(!['x64', 'arm64'].includes(process.arch))('Codex\'s native binary keeps the nvm version its command was found in when that version\'s lib/node_modules is a link to the default\'s', () => {
+    const nvm = join(home, '.nvm/versions/node');
+    const v20 = prefix(join(nvm, 'v20.1.0'));
+    const v22 = prefix(join(nvm, 'v22.11.0'));
+    file(join(home, '.nvm/alias/default'), '22\n');
+    const pkg = join(nvm, 'v22.11.0/lib/node_modules/@openai/codex');
+    file(join(pkg, 'bin', 'codex.js'), '#!/usr/bin/env node\n', 0o755);
+    const target = process.platform === 'darwin' ? `codex-darwin-${process.arch}` : `codex-linux-${process.arch}`;
+    const triple = `${process.arch === 'x64' ? 'x86_64' : 'aarch64'}-${process.platform === 'darwin' ? 'apple-darwin' : 'unknown-linux-musl'}`;
+    file(join(pkg, 'node_modules/@openai', target, 'vendor', triple, 'bin/codex'), '#!/bin/sh\n', 0o755);
+    rmSync(join(nvm, 'v20.1.0/lib/node_modules'), { recursive: true });
+    symlinkSync(join(nvm, 'v22.11.0/lib/node_modules'), join(nvm, 'v20.1.0/lib/node_modules'));
+    rmSync(join(v20, 'codex'));
+    symlinkSync('../lib/node_modules/@openai/codex/bin/codex.js', join(v20, 'codex'));
+    process.env['PATH'] = [v20, DESKTOP_PATH].join(':');
+    const stop = useNodeManagers(process.env, home, 'linux');
+    try {
+      const native = resolveCommand({ detect: {}, isolation: {}, executable: [{ kind: 'path', value: 'codex' }] })!.executable;
+      expect(basename(native)).toBe('codex');
+      expect(native.startsWith(realpathSync(join(nvm, 'v20.1.0')))).toBe(true);
+      expect(nodeManagerLaunchPath(native, process.env['PATH'])?.split(':')[0]).toBe(realpathSync(v20));
+      expect(realpathSync(v22)).not.toBe(realpathSync(v20));
     } finally {
       stop();
     }

@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { HarnessUpdate } from '@boite/contracts';
 import { DEFAULT_DELEGATION_CONFIG } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
@@ -410,6 +410,55 @@ describe('harness updates', () => {
     failCheck();
     expect(only(await failed).message).toMatch(/unreachable/);
     expect(heard).toEqual(['update-fake']);
+  });
+
+  /** A self update of `fake-agent` in a first folder, with a second copy put first on PATH once `moves` says so of a reading between reloads. */
+  async function updateMoved(moves: (answer: unknown) => boolean): Promise<{ row: HarnessUpdate; state: string }> {
+    const saved = process.env['PATH'] ?? '';
+    const dirs = ['first', 'second'].map((name) => join(tmpdir(), `boite-update-copy-${process.pid}-${name}`));
+    try {
+      for (const dir of dirs) {
+        rmSync(dir, { recursive: true, force: true });
+        mkdirSync(dir, { recursive: true });
+        // Two copies, each its own program.
+        writeFileSync(join(dir, 'fake-agent'), `#!/bin/sh\n'${process.execPath}' "$@"\n`);
+        chmodSync(join(dir, 'fake-agent'), 0o755);
+      }
+      process.env['PATH'] = [dirs[0], saved].join(delimiter);
+      const { client, state } = await start('command', 'update', undefined, () => ({ kind: 'path', value: 'fake-agent' }));
+      expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', pending: true });
+      const providers = harness!.core.providers;
+      const betweenReloads = providers.betweenReloads.bind(providers);
+      spyOn(providers, 'betweenReloads').mockImplementation(((read: () => unknown) => betweenReloads(() => {
+        const answer = read();
+        if (answer instanceof Promise) return answer.then((value: unknown) => { if (moves(value)) { process.env['PATH'] = [dirs[1], saved].join(delimiter); forgetWhich(); } return value; });
+        if (moves(answer)) { process.env['PATH'] = [dirs[1], saved].join(delimiter); forgetWhich(); }
+        return answer;
+      })) as typeof providers.betweenReloads);
+      const done = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || (list[0]?.state === 'idle' && list[0]?.current !== '1.0.0'), 20000);
+      await client.call('providers.update', { providerId: 'update-fake' });
+      return { row: only(await done), state: readFileSync(state, 'utf8') };
+    } finally {
+      process.env['PATH'] = saved;
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test.skipIf(process.platform === 'win32')('an updater starts only on the copy its update was asked for: a reload that moved the agent to another copy since fails it with nothing run', async () => {
+    // Right after the update has named its copy (the second time it names one between reloads), a reload puts another first.
+    let named = 0;
+    const { row, state } = await updateMoved((answer) => answer !== null && typeof answer === 'object' && 'found' in answer && ++named === 2);
+    expect(row).toMatchObject({ state: 'failed', current: '1.0.0' });
+    expect(row.message).toContain('check again');
+    expect(state).toBe('1.0.0');
+  });
+
+  test.skipIf(process.platform === 'win32')('an update\'s reading is not recorded once a reload has moved the agent to another copy since it was read', async () => {
+    // Right after the reading once the updater ran, a reload puts another copy first.
+    const { row, state } = await updateMoved((answer) => Array.isArray(answer) && answer.length === 2 && typeof answer[1] === 'object' && answer[1] !== null && 'found' in answer[1]);
+    expect(state).toBe('1.2.0');
+    expect(row.state).toBe('failed');
+    expect(row.message).toContain('was updated, but another copy runs now: check again');
   });
 
   test('an agent that checks by itself is read, updated by its own updater, and traced', async () => {
@@ -1110,7 +1159,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; activeAlias?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; activeAlias?: boolean; innerLink?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -1151,6 +1200,13 @@ describe('harness updates', () => {
       const program = join(layout.scope, 'fake-agent', 'bin', 'agent');
       const moved = join(layout.scope, 'fake-agent', 'dist', 'agent');
       const script = readFileSync(program, 'utf8');
+      // `innerLink`: the command is a link inside the package to `lib/old.js`, which the new release replaces with `lib/new.js`.
+      const inner = (name: string): string => join(layout.scope, 'fake-agent', 'lib', name);
+      if (release.innerLink === true) {
+        mkdirSync(dirname(inner('old.js')), { recursive: true });
+        renameSync(program, inner('old.js'));
+        symlinkSync('../lib/old.js', program);
+      }
       const calls = join(harness!.dataDir, 'npm-calls.txt');
       const prefixes = join(harness!.dataDir, 'npm-prefixes.txt');
       const gate = join(harness!.dataDir, 'npm-go');
@@ -1184,6 +1240,10 @@ describe('harness updates', () => {
           "const { rmSync: unlink, symlinkSync: relink } = require('node:fs');",
           `if (version === '1.1.0') { unlink(${JSON.stringify(layout.link)}); writeFileSync(${JSON.stringify(join(layout.scope, 'fake-agent', 'package.json'))}, JSON.stringify({ name: '@boite-test/fake-agent', bin: {} })); }`,
           `if (version === '1.0.0' && !existsSync(${JSON.stringify(layout.link)})) relink(${JSON.stringify(program)}, ${JSON.stringify(layout.link)});`,
+        ] : []),
+        ...(release.innerLink === true ? [
+          "const { rmSync: dropOld, symlinkSync: linkNew, writeFileSync: writeNew } = require('node:fs');",
+          `if (version === '1.1.0') { writeNew(${JSON.stringify(inner('new.js'))}, ${JSON.stringify(script)}); chmodSync(${JSON.stringify(inner('new.js'))}, 0o755); dropOld(${JSON.stringify(program)}); linkNew('../lib/new.js', ${JSON.stringify(program)}); dropOld(${JSON.stringify(inner('old.js'))}); }`,
         ] : []),
         ...(release.moves === true ? [
           "const { mkdirSync, renameSync, rmSync, symlinkSync } = require('node:fs');",
@@ -1270,6 +1330,19 @@ describe('harness updates', () => {
       rmSync(active);
       symlinkSync(dirname(other), active);
     }, false, { active: true, activeAlias: true });
+    expect(fine.prefixes).toEqual([first]);
+    expect(fine.update.message).toContain(`installed into ${first}, where it starts, but Fake updating agent now runs from another copy: check again`);
+    expect(fine.update.skipped ?? null).toBeNull();
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release that starts is kept when the user\'s link reaches a command that links inside the package to a file the release replaced', async () => {
+    let first = '';
+    const fine = await npmChangedDuring(({ other }) => {
+      const active = join(harness!.dataDir, 'active');
+      first = realpathSync(active);
+      rmSync(active);
+      symlinkSync(dirname(other), active);
+    }, false, { active: true, activeAlias: true, innerLink: true });
     expect(fine.prefixes).toEqual([first]);
     expect(fine.update.message).toContain(`installed into ${first}, where it starts, but Fake updating agent now runs from another copy: check again`);
     expect(fine.update.skipped ?? null).toBeNull();

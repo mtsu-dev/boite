@@ -1,6 +1,7 @@
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { currentOs } from '../paths.ts';
+import { npmLinkedPath } from './node-managers.ts';
 import { Remembered } from './which.ts';
 
 /** The platform package and target triple npm's Codex launcher picks on this machine. */
@@ -34,9 +35,12 @@ function realpathOr(path: string): string | null {
 
 function vendorBinary(found: string, real: string | null): string | null {
   if (currentOs() === 'windows' || basename(found) !== 'codex' || real === null) return null;
-  // `<root>/@openai/codex/bin/codex.js`: the launcher itself, not a wrapper around it.
-  if (basename(real) !== 'codex.js' || basename(dirname(real)) !== 'bin') return null;
-  const packageDir = dirname(dirname(real));
+  // `<root>/@openai/codex/bin/codex.js`: the launcher itself, not a wrapper around it. Read as npm's link names it, under
+  // the prefix the command was found in: that prefix's `lib/node_modules` may be a link to another Node version's, whose
+  // Node the binary's real path would start it with.
+  const launcher = npmLinkedPath(found) ?? real;
+  if (basename(launcher) !== 'codex.js' || basename(dirname(launcher)) !== 'bin') return null;
+  const packageDir = dirname(dirname(launcher));
   if (basename(packageDir) !== 'codex' || basename(dirname(packageDir)) !== '@openai') return null;
   const target = platformTarget();
   if (target === null) return null;

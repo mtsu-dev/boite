@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import type { OsProfile } from '@boite/contracts';
 import { binNames, npmCommandIn, npmInstallOf, npmParked, npmReplacedPaths, restoreNpmParked, type NpmCommand, type NpmInstall } from './npm.ts';
+import { linkTarget } from './node-managers.ts';
 import { recheckVersions } from './versions.ts';
 import { forgetWhich } from './which.ts';
 import { filePaths, programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
@@ -139,7 +140,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   // these name that file of the package once a link of the user's leads to another prefix.
   const reached = new Map(io.profile.executable.flatMap((candidate) => candidate.kind === 'file' ? candidatePaths(npm.install, candidate.value, io.profile) : [])
     .filter((each) => existsSync(each) && installedHere(npm.install, each))
-    .map((each) => [each, relative(realpathOr(npm.install.packageDir), realpathOr(each))] as const));
+    .flatMap((each) => { const at = placeInPackage(npm.install, each); return at === null ? [] : [[each, at] as const]; }));
   const said = await io.install(npm);
   // The version the program printed at its last successful start.
   let answered = '';
@@ -273,6 +274,27 @@ function candidatePaths(install: NpmInstall, value: string, profile: OsProfile):
   // The `node_modules` the package sits in: `<prefix>/lib/node_modules`, or `<prefix>\\node_modules` on Windows.
   const root = join(install.packageDir, ...install.name.split('/').map(() => '..'));
   return value.startsWith('{npmRoot}/') ? [join(root, ...value.slice('{npmRoot}/'.length).split('/'))] : filePaths(value, profile);
+}
+
+/**
+ * The file of `install`'s package that `path` first reaches along its chain of
+ * links, relative to the package: the one npm writes again (`bin/cli.js`), not
+ * a file of the package it links to (`lib/old.js`), which a release may drop.
+ */
+function placeInPackage(install: NpmInstall, path: string): string | null {
+  const root = realpathOr(install.packageDir);
+  let at = path;
+  for (let hops = 0; hops < 40; hops++) {
+    const here = join(realpathOr(dirname(at)), basename(at));
+    const inner = relative(root, here);
+    if (inner !== '' && !inner.startsWith('..') && !isAbsolute(inner)) return inner;
+    try {
+      at = linkTarget(dirname(here), readlinkSync(here));
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /** The file `inside` of `install`'s package when `path` now reaches a package of the same name elsewhere, else null. */

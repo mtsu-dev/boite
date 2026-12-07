@@ -1,6 +1,5 @@
-import { ACTIVE_THREAD_STATUSES } from '@boite/contracts';
+import { ACTIVE_THREAD_STATUSES, type HarnessUpdate, type OsProfile, type ProviderDescriptor, type ProviderId, type ProviderInstall, type ProviderSelfUpdate, type ThreadId } from '@boite/contracts';
 import { join, resolve } from 'node:path';
-import type { HarnessUpdate, OsProfile, ProviderDescriptor, ProviderId, ProviderInstall, ProviderSelfUpdate, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { notFound, refused } from '../errors.ts';
@@ -529,27 +528,28 @@ export class HarnessUpdates {
     // candidate that names a major resolves once the program has answered.
     // The program as installed, a launcher included: an updater reads its install method from what the launcher sets.
     if (via === undefined && resolveCommand(target.profile, true, true) === null) await this.#core.providers.settle(this.versionTimeoutMs).then(() => this.#core.providers.betweenReloads(() => null));
-    const command = via?.command ?? resolveCommand(target.profile, true, true);
-    if (command === null) throw new Error(`${target.descriptor.name} is not on this machine any more`);
     const label = via?.label ?? args.join(' ');
-    const spawned = this.#core.procs.spawnPiped(updateThreadId(target.descriptor.id), command.executable, [...command.prefix, ...args], {
-      cwd: this.#core.dataDir,
-      env: updaterEnv(programBehindWrappers(command.shown), command.updateEnv, via !== undefined && 'install' in via ? (via as NpmUpdate).install.prefix : undefined),
+    // Named and started in one step with no reload under way: a program named again (an updater) must be the copy asked for.
+    const spawned = await this.#core.providers.betweenReloads(() => {
+      if (via === undefined && !sameCopy(target, this.#targetOf(target.descriptor.id))) throw new Error(`${target.descriptor.name} no longer runs from the ${target.found} it was asked for: check again`);
+      const command = via?.command ?? resolveCommand(target.profile, true, true);
+      if (command === null) throw new Error(`${target.descriptor.name} is not on this machine any more`);
+      return this.#core.procs.spawnPiped(updateThreadId(target.descriptor.id), command.executable, [...command.prefix, ...args], {
+        cwd: this.#core.dataDir,
+        env: updaterEnv(programBehindWrappers(command.shown), command.updateEnv, via !== undefined && 'install' in via ? (via as NpmUpdate).install.prefix : undefined),
+      });
     });
     spawned.proc.stdin.end();
     const readers = [spawned.proc.stdout.getReader(), spawned.proc.stderr.getReader()] as const;
     let timedOut = false;
     let grace: ReturnType<typeof setTimeout> | undefined;
-    let giveUp = (): void => {};
-    const late = new Promise<'late'>((resolve) => {
-      giveUp = () => resolve('late');
-    });
+    const { promise: late, resolve: giveUp } = Promise.withResolvers<'late'>();
     const timer = setTimeout(() => {
       timedOut = true;
       // The whole tree: a launcher's child that inherited the pipes would hold them open.
       // A check and an update of one agent never overlap, so nothing else runs under this id.
       this.#core.procs.killTree(updateThreadId(target.descriptor.id));
-      grace = setTimeout(giveUp, PIPE_GRACE_MS);
+      grace = setTimeout(() => giveUp('late'), PIPE_GRACE_MS);
     }, timeoutMs);
     try {
       const ran = await Promise.race([Promise.all([capture(readers[0]), capture(readers[1]), spawned.exited]), late]);
@@ -603,6 +603,8 @@ export class HarnessUpdates {
       if (landed === null) throw new Error(goneDuring(target.descriptor.name, this.#core.providers.summary(id)?.enabled));
       const [read, after] = landed;
       if (this.#closed || this.#core.stopping) return;
+      // Recorded only while that copy still runs, as a check's reading is: a reload since may have named another.
+      if (!(await this.#core.providers.betweenReloads(() => sameCopy(after, this.#targetOf(id))))) throw new Error(`${target.descriptor.name} was updated, but another copy runs now: check again`);
       const same = sameCopy(target, after);
       const stuck = same && target.route === 'self' && before.current !== null && read.current === before.current && this.#newer({ ...before, ...read });
       const reason = stuck ? stuckReason(said) : undefined;

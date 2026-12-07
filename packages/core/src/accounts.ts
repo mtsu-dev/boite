@@ -479,10 +479,8 @@ export class AccountStore {
       });
     }
     if (account.isolationDir === null) {
-      throw refused(
-        `${account.label} uses ${provider.name}'s own location: log it in with your own ${provider.shortName} CLI, outside Boite`,
-        { accountId, providerId: provider.id, field: 'isolationDir' },
-      );
+      throw refused(`${account.label} uses ${provider.name}'s own location: log it in with your own ${provider.shortName} CLI, outside Boite`,
+        { accountId, providerId: provider.id, field: 'isolationDir' });
     }
     if (this.#logins.has(accountId) || this.#core.terminals.has(loginThreadId(accountId))) {
       throw refused(`a login is already running for ${account.label}`, { accountId });
@@ -632,8 +630,7 @@ export class AccountStore {
   }
 
   #codexLogin(account: Account, provider: ProviderDescriptor): { ok: true } {
-    const profile = profileFor(provider);
-    if (!resolveLaunch(profile)) throw refused(`${provider.name} is not installed`, { accountId: account.id });
+    if (!resolveLaunch(profileFor(provider))) throw refused(`${provider.name} is not installed`, { accountId: account.id });
     const run: LoginRun = { spawned: null, acp: null, url: null, lastLine: '', done: Promise.resolve() };
     this.#logins.set(account.id, run);
     this.#core.providers.installs.acquire(provider.id);
@@ -643,9 +640,12 @@ export class AccountStore {
         const { runCodexLogin } = await import('./drivers/codex/auth.ts');
         // Found and started in one step with no reload running or waiting, which may put its PATH back; a cancel may come first.
         const login = await this.#core.providers.betweenReloads(() => {
-          const now = run.cancelled ? null : resolveLaunch(profile);
+          if (run.cancelled) return null;
+          // Read as it stands now: the agent may have been turned off, or its descriptor reloaded, while this waited.
+          this.#assertOn(provider, account.id);
+          const current = this.#core.providers.get(provider.id) ?? provider, profile = profileFor(current), now = resolveLaunch(profile);
           return !now ? null : runCodexLogin({ executable: now.executable, args: [...now.prefix, ...(profile?.launch?.args ?? [])],
-            cwd: account.isolationDir!, env: agentEnv(provider, this.accountEnv(account, provider, {}, { gateway: false })), onLine: line => this.#onLoginLine(account.id, line),
+            cwd: account.isolationDir!, env: agentEnv(current, this.accountEnv(account, current, {}, { gateway: false })), onLine: line => this.#onLoginLine(account.id, line),
             spawnChild: (cmd, args, opts) => this.#core.procs.spawnChild(loginThreadId(account.id), cmd, args, opts) });
         });
         if (login === null) { this.#logins.delete(account.id); this.#emitLogin(account.id, 'failed', run.cancelled ? 'Sign-in cancelled' : `${provider.name} is not installed`, run, 1); return; }
