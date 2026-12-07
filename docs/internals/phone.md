@@ -799,9 +799,11 @@ copies and pastes on the page itself ([the agent's browser](browser.md#watching-
 While the view is shown and the app visible, the core pushes the page's
 pictures to the phone on a websocket of their own
 ([the agent's browser](browser.md#watching-it)): JPEGs sized to the phone's
-screen (at most twice its CSS width), some twenty a second while the page
-moves on a link that carries them, smaller and lighter while a finger scrolls,
-and nothing while the page rests. The phone acknowledges each picture, so a
+screen (at most twice its CSS width, and its CSS width when the browser draws
+without a GPU), some twenty-five a second while the page moves on a link that
+carries them, up to thirty for a second after a tap, a key or a scroll,
+smaller only when a picture wider than 960 pixels scrolls, and nothing while
+the page rests. The phone acknowledges each picture, so a
 slow link is sent the next only once the last arrived, and decodes one at a
 time, the newest first. A stream that closes is opened again with a growing
 pause, up to ten seconds. Pause, Hide, closing the view or hiding the app
