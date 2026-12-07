@@ -125,6 +125,11 @@ const START_TRIES = 2;
  * package. The program the agent resolves to must sit in the package npm
  * installed: another copy that answers on PATH is not the one updated.
  */
+/** The copy a launcher in front of `command` runs when the probe starts it: with the PATH the candidate's `updateEnv` gives it. */
+function probedProgram(command: ResolvedCommand): string {
+  return programBehindWrappers(command.shown, command.updateEnv['PATH'] ?? process.env['PATH']);
+}
+
 export async function installKeepingStart(npm: NpmUpdate, fallback: string | null, name: string, io: PutBack): Promise<string> {
   const previous = npmManifestVersion(npm.install) ?? fallback;
   const said = await io.install(npm);
@@ -142,7 +147,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
       now ??= resolveCommand(io.profile, false, true);
       // What answers must be the copy npm installed, wherever the release moved it in its package, not another one on
       // PATH; that copy is the one started, so a reload meanwhile cannot credit it with another's answer.
-      if (now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)))) {
+      if (now === null || !installedBy(npm.install, realpathOr(probedProgram(now)))) {
         reason = error ?? `the program that answers is not in ${npm.install.packageDir}`;
         continue;
       }
@@ -170,7 +175,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   // Another copy answers while the one npm installed starts by its own path: something else (a reload following a
   // Node manager's new default) moved the agent, and the release is fine: nothing to put back or skip.
   const now = resolveCommand(io.profile, false, true);
-  const elsewhere = now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)));
+  const elsewhere = now === null || !installedBy(npm.install, realpathOr(probedProgram(now)));
   if (elsewhere && (await installedRuns())) {
     throw new Error(`\`${npm.label}\` installed into ${npm.install.prefix}, where it starts, but ${name} now runs from another copy: check again`);
   }

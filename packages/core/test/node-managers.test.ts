@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
@@ -417,6 +417,17 @@ describe.skipIf(!posix)('Node version managers', () => {
     } finally {
       stop();
       forgetWhich();
+    }
+    // Its `node_modules` a link to another disk: Codex there still starts with that Node, a system Node first on PATH.
+    mkdirSync(join(home, 'srv'), { recursive: true });
+    renameSync(join(dirname(own), 'lib/node_modules'), join(home, 'srv/npm-packages'));
+    symlinkSync(join(home, 'srv/npm-packages'), join(dirname(own), 'lib/node_modules'));
+    process.env['PATH'] = `${system}:${DESKTOP_PATH}`;
+    const linked = useNodeManagers(process.env, home, 'linux');
+    try {
+      expect(nodeManagerLaunchPath(join(own, 'codex'), process.env['PATH'])).toBe(`${own}:${process.env['PATH']}`);
+    } finally {
+      linked();
     }
   });
 

@@ -165,7 +165,9 @@ function pathPlace(install: string | null): Place | null {
   } catch {
     return null;
   }
-  return { dir: bin, scopes: [...new Set([join(install, 'lib', 'node_modules'), join(realpathOr(install), 'lib', 'node_modules')])] };
+  // By the text, through the real prefix, and by its own real path: a `node_modules` that is a link to another disk.
+  const modules = join(install, 'lib', 'node_modules');
+  return { dir: bin, scopes: [...new Set([modules, join(realpathOr(install), 'lib', 'node_modules'), realpathOr(modules)])] };
 }
 
 /** A folder of shims: each picks its Node itself. */
