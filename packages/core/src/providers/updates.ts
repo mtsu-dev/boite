@@ -462,9 +462,9 @@ export class HarnessUpdates {
   }
 
   /** The version the agent prints, throwing when it does not start: the program PATH resolves, `program` run by its path, or that command, asked with the version arguments of `profile` (the one that named it), else of the profile it runs by. */
-  async #current(target: Target, program?: string | ResolvedCommand, profile?: OsProfile): Promise<string> {
+  async #current(target: Target, program?: string | ResolvedCommand, profile?: OsProfile, holds?: () => boolean): Promise<string> {
     const command = typeof program === 'string' ? { executable: program, prefix: [], shown: program, updateEnv: {} } : program;
-    const via = command === undefined ? undefined : { command, label: 'version' };
+    const via = command === undefined ? undefined : { command, label: 'version', holds };
     const current = readVersion(await this.#run(target, profile === undefined ? versionArgs : versionArgs(profile), this.versionTimeoutMs, via));
     if (current === null) throw new Error(`${target.descriptor.name} printed no version`);
     return current;
@@ -528,6 +528,7 @@ export class HarnessUpdates {
       if (asked && !sameCopy(target, now)) throw this.#core.providers.summary(target.descriptor.id)?.enabled === false ? new Error(`${target.descriptor.name} was turned off while the update waited`) : moved();
       const command = via?.command ?? resolveCommand((now ?? target).profile, true, true);
       if (command === null) throw new Error(`${target.descriptor.name} is not on this machine any more`);
+      if (via?.holds?.() === false) throw new Error(`${command.shown} no longer leads where it was named for`);
       if (via === undefined && !sameCopy(target, { route: target.route, ...programAt(programBehindWrappers(command.shown), command.shown) })) throw moved();
       const argv = typeof args === 'function' ? args((now ?? target).profile) : args;
       label ||= argv.join(' ');
@@ -637,7 +638,7 @@ export class HarnessUpdates {
     const id = target.descriptor.id;
     const install = (via: NpmUpdate): Promise<string> => runNpmUpdate(via, () => this.#run(target, via.args, this.updateTimeoutMs, via, via === npm), () => this.#core.procs.waitForExit(updateThreadId(id), undefined, { native: true, stops: true }));
     return installKeepingStart(npm, before.current, target.descriptor.name, {
-      starts: (command, profile) => this.#current(target, command, profile),
+      starts: (command, profile, holds) => this.#current(target, command, profile, holds),
       profile: target.profile, now: () => { const now = this.#core.providers.get(id); return (now && profileFor(now)) ?? target.profile; }, install, betweenReloads: (read) => this.#core.providers.betweenReloads(read), gone: () => (this.#core.providers.summary(id)?.enabled !== true ? goneDuring(target.descriptor.name, this.#core.providers.summary(id)?.enabled) : null),
       broken: () => this.#skipBroken(id, npm.version), settled: () => this.#settleUndone(id),
     });

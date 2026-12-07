@@ -368,6 +368,7 @@ export class MuseSession {
     this.#mcp = sessionMcp(ctx);
     if (this.#mcp !== null) {
       const support = await museMcpSupport(executable, () => probeMuseVersion(ctx, executable));
+      await ctx.published?.();
       if (this.#ended) throw new Error('the muse session was closed before it started');
       if (support !== true) {
         this.#mcp.release();

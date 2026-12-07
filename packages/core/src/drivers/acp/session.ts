@@ -660,6 +660,7 @@ export class AcpSession {
 
   async #open(ctx: SessionContext): Promise<void> {
     const sdk = await this.#deps.loadSdk();
+    await ctx.published?.();
     if (this.#ended) throw Object.assign(new Error('the acp session was closed before it started'), { abandoned: true });
     const current = () => this.#current;
     this.#mcp = sessionMcp(ctx);

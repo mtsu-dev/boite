@@ -1225,7 +1225,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; activeAlias?: boolean; innerLink?: boolean; binDirLink?: boolean; aliasDir?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; activeAlias?: boolean; innerLink?: boolean; binDirLink?: boolean; aliasDir?: boolean; brokenScript?: string; ownThenAlias?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -1264,6 +1264,11 @@ describe('harness updates', () => {
           }
           symlinkSync(script, join(dataDir, 'cli'));
           return { kind: 'file', value: join(dataDir, 'cli') };
+        }
+        // `ownThenAlias`: after the agent's own command, a link of the user's to the script of the first prefix's package.
+        if (release.ownThenAlias === true) {
+          symlinkSync(join(layout.scope, 'fake-agent', 'bin', 'agent'), join(dataDir, 'cli'));
+          return [own, { kind: 'file', value: join(dataDir, 'cli') }];
         }
         if (release.fileCandidate === true) return [{ kind: 'path', value: 'other-agent' }, { kind: 'file', value: join(layout.scope, 'fake-agent', 'bin', 'agent') }];
         return release.npmCandidate === true ? [own, { kind: 'npm', value: '@boite-test/fake-agent#fake-agent' }] : own;
@@ -1415,6 +1420,17 @@ describe('harness updates', () => {
     expect(fine.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
     expect(fine.update).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
     expect(fine.update.skipped ?? null).toBeNull();
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a broken release is put back when a link of the user\'s to it is repointed at another prefix\'s copy while the release is asked by its own command', async () => {
+    // PATH answers with the other prefix's copy; the release fails by its own command, and that start (run in the data
+    // folder) repoints the user's link at the other prefix's copy, which answers.
+    const repoint = "#!/bin/sh\nrm -f cli\nln -s other/npm/lib/node_modules/@boite-test/fake-agent/bin/agent cli\nexit 3\n";
+    const broken = await npmChangedDuring(({ other, early, first, saved }) => {
+      process.env['PATH'] = [other, early, first, saved].join(delimiter);
+    }, true, { ownThenAlias: true, brokenScript: repoint });
+    expect(broken.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
+    expect(broken.update.message).toContain('Boite put back 1.0.0');
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('a release that answers only the version arguments of the descriptor a reload published during npm is kept', async () => {

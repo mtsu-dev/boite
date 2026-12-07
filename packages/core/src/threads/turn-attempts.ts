@@ -1,7 +1,7 @@
 import { ranModel, type Account, type MessageId, type ProviderDescriptor, type ProviderId, type RpcEvents, type ThreadId, type ThreadRetry, type ThreadSummary, type Turn, type TurnId, type Usage } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { assertDriverRunnable, releaseMoved, releaseThread } from '../drivers/index.ts';
-import { publishedProvider } from './published-provider.ts';
+import { assertDriverRunnable, releaseThread } from '../drivers/index.ts';
+import { launchTarget, publishedProvider } from './published-provider.ts';
 import type { Driver, PiCatalog, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
 import type { Resume } from '../providers/update-resume.ts';
 import type { ThreadStore } from '../threads.ts';
@@ -228,7 +228,7 @@ export class TurnAttempts {
   async run(queued: Turn, state: TurnAttemptState, target: TurnAttemptTarget, permissions: LivePermissions): Promise<TurnResult> {
     const { threadId, turnId } = state;
     let { provider } = target;
-    const { driver } = target;
+    const { driver } = target, take = launchTarget(this.#core.providers, threadId, provider);
     const accountId = target.account.id;
     const { signal } = state.stop;
     signal.throwIfAborted();
@@ -237,8 +237,9 @@ export class TurnAttempts {
       if (protection) { if (state.quota) state.quota.waited = true; await abortable(protection, signal); }
       signal.throwIfAborted();
       const checkpoint = this.threads.codeCheckpoints.begin(state.thread, turnId, signal);
-      // A quota resume warms nothing before its launch guard.
-      if (checkpoint && driver.prepare && !state.quota) {
+      // A quota resume warms nothing before its launch guard, nor a turn while a reload runs; one warms the copy published now.
+      if (checkpoint && driver.prepare && !state.quota && this.#core.providers.isPublished()) {
+        take(provider = publishedProvider(this.#core.providers, provider, signal) as ProviderDescriptor);
         const account = this.#core.accounts.require(accountId);
         assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
         const context = this.threads.contexts.makeSessionContext(state.thread, provider, account);
@@ -314,9 +315,9 @@ export class TurnAttempts {
       try {
         if (state.quota) await this.#launchQuota(state);
         // Launched from the descriptor published now: after a reload during the waits above, the context is built again from it and an agent warmed on the old copy goes.
-        for (let now = publishedProvider(this.#core.providers, provider, signal); now !== provider; now = publishedProvider(this.#core.providers, provider, signal)) {
-          if (now instanceof Promise && (now = await now) === provider) break;
-          releaseMoved(threadId); provider = now; prepared = prepare();
+        for (let now = publishedProvider(this.#core.providers, provider, signal); ; now = publishedProvider(this.#core.providers, provider, signal)) {
+          if (!take(provider = now instanceof Promise ? await now : now)) break;
+          prepared = prepare();
           if (prepared.ready) await abortable(prepared.ready, signal);
         }
         // Check and record the route in the same step that builds the context and starts the driver.

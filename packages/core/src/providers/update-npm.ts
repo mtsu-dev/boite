@@ -105,8 +105,8 @@ export async function runNpmUpdate(npm: NpmUpdate, run: () => Promise<string>, e
 
 /** What {@link installKeepingStart} asks of the updater. */
 export interface PutBack {
-  /** Resolves once the agent prints its version (`command` when given, else what PATH resolves), and throws when it does not start. */
-  starts: (command?: ResolvedCommand, profile?: OsProfile) => Promise<string>;
+  /** Resolves once the agent prints its version (`command` when given, else what PATH resolves), and throws when it does not start or `holds` answers false as it starts. */
+  starts: (command?: ResolvedCommand, profile?: OsProfile, holds?: () => boolean) => Promise<string>;
   install: (npm: NpmUpdate) => Promise<string>;
   /** The new release is known broken: skip it, so neither automatic updates nor Update all install it again. */
   broken: () => unknown;
@@ -199,7 +199,8 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   const installedRuns = async (): Promise<boolean> => {
     // By the profile published now, then by the one asked for: the copy written stays the one in npm's prefix.
     for (const entry of [...installedEntries(npm.install, io.now(), reached), ...installedEntries(npm.install, io.profile, reached)]) {
-      const version = await on(() => io.starts(entry.command, entry.profile).catch(() => null));
+      // Still in npm's package in the step that starts it: a link of the user's repointed during an earlier start runs another copy.
+      const version = await on(() => io.starts(entry.command, entry.profile, () => installedHere(npm.install, entry.command.shown)).catch(() => null));
       if (version === null || !entry.fits(version)) continue;
       answered = version;
       return true;

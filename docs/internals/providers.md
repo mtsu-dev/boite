@@ -851,8 +851,9 @@ manager's own files at core startup, without starting a shell, and:
   a link (`~/.nvm` to another disk), a command or package script named through
   that link still runs the Node of the version it sits in, and so does Pi
   started by that version's `node` when that `node` is a link to another
-  version's, and so does Pi when both its `node` and its `npm` link to another
-  version that holds the same package. An install's own
+  version's. When both the `node` and the `npm` of a manager's selected version
+  link to another version, Pi is looked for in the selected version's packages
+  only, never in the other's. An install's own
   `node`, which starts a package with no command link (an `npm` candidate),
   gets that install's `bin` first, an asdf `path:` one or an nvm version
   that is not the default included, even when
@@ -948,7 +949,12 @@ waits, under the PATH the clients were told of (a Codex sign-in that waited
 starts nothing once its agent was turned off meanwhile, and Cancel ends it at once); Stop ends a turn still waiting.
 A turn that waited, for its protection, a checkpoint or its context, through a
 reload starts from the setup that reload published, and fails asking to send
-it again when the agent was replaced by another protocol.
+it again when the agent was replaced by another protocol; one in a project
+folder warms its agent from that setup too, and none warms while a reload
+runs. Its warm agent goes only when the reload moved that agent's copy, not
+when it read the same programs again. An agent session that waits on
+something after its turn starts (loading an SDK, a previous process exiting)
+waits for any reload under way before it finds and starts its agent.
 When a reload fails and puts its PATH back, idle warm agents go at once, and
 one a turn started or reused before that goes when the turn ends, so the next
 turn starts the copy that PATH finds; a turn sent meanwhile lets its warm agent

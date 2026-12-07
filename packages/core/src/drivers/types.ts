@@ -280,6 +280,14 @@ export interface TurnContext {
    * keep no host.
    */
   readCatalogIdentity?: () => string | null;
+  /**
+   * Settles once no provider reload runs or waits. A session that awaited
+   * something after its turn launched (an SDK load, a previous process) waits
+   * on it again in the step before it finds and starts its agent, so the copy
+   * is never found under a reload's PATH that may yet be put back. Absent for
+   * a core with no reloads to wait for.
+   */
+  published?: () => Promise<void>;
   /** Claude labels each batch of tool calls, one small-model request each (`Settings.toolSummaries`). Absent means off. */
   toolSummaries?: boolean;
   /**
@@ -417,7 +425,7 @@ export interface NativeScheduledJob {
 /** Native session setup without a prompt, a turn or a message sink. */
 export type SessionContext = Pick<TurnContext,
   'thread' | 'account' | 'provider' | 'sessionId' | 'resumeAt' | 'sessionBefore' |
-  'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'systemGuide' | 'mochi' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
+  'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'published' | 'systemGuide' | 'mochi' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
   'background' | 'backgroundFinished' | 'backgroundLost' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
 
 type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error';

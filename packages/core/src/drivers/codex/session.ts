@@ -412,7 +412,10 @@ export class CodexSession {
     try {
       args = await subscriptionProxyCodexArgs(args, ctx.accountEnv);
       for (let attempt = 1; ; attempt += 1) {
+        // After the waits above, the copy is found and started under the PATH the clients were told of.
+        await ctx.published?.();
         if (this.#closing || this.#active?.isStopped) throw new Error('the codex startup was stopped');
+        executable = resolveExecutable(profileFor(ctx.provider)!) ?? executable;
         this.#exitCode = null;
         this.#lastStderr = '';
         this.#sqliteInitFailed = false;

@@ -260,6 +260,30 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
   });
 
+  test('Pi only in another nvm version, the default\'s node and npm links to that version\'s, is not taken from that version\'s packages', () => {
+    const v20 = prefix(join(home, '.nvm/versions/node/v20.1.0'));
+    const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    file(join(home, '.nvm/alias/default'), '20\n');
+    // Pi only in v22, with no command link; v20's `node` and `npm` are v22's.
+    rmSync(join(v20, 'pi'));
+    rmSync(join(v22, 'pi'));
+    const pkg = CLIS.find((cli) => cli.bin === 'pi')!.pkg;
+    rmSync(join(dirname(v20), 'lib', 'node_modules', ...pkg.split('/')), { recursive: true });
+    file(join(v22, 'npm'), '#!/bin/sh\nexit 0\n', 0o755);
+    rmSync(join(v20, 'node'));
+    symlinkSync(join(v22, 'node'), join(v20, 'node'));
+    symlinkSync(join(v22, 'npm'), join(v20, 'npm'));
+    process.env['PATH'] = join(home, 'no-node');
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      const pi = resolveCommand(shippedLinux('pi'), true, true);
+      expect(pi?.prefix[0]?.startsWith(dirname(v22)) ?? false).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
   test('Pi started by the node of an nvm version that is not the default, a link to another version\'s Node, keeps that version\'s bin first when ~/.nvm is a link to another disk', () => {
     const disk = join(home, 'disk', 'nvm');
     const v20 = prefix(join(disk, 'versions/node/v20.1.0'));

@@ -609,8 +609,8 @@ export class PiSession {
   }
 
   async #open(ctx: SessionContext): Promise<void> {
-    // A stop meanwhile ends the wait at once; what it waited for still holds the next session (`#drop`).
-    const exited = await Promise.race([exitWithin(this.#before.then(() => 0), stopDeadlineMs), this.#dropped]);
+    // A stop meanwhile ends the wait at once; what it waited for still holds the next session (`#drop`). Then a reload settles first.
+    const exited = await Promise.race([exitWithin(this.#before.then(() => 0), stopDeadlineMs).then(async code => { await ctx.published?.(); return code; }), this.#dropped]);
     if (this.#ended) throw new Error('the pi session was closed before it started');
     if (exited === undefined) throw new Error(`the thread's previous pi process did not exit within ${stopDeadlineMs / 1000} s: its session opens once it has`);
     const profile = profileFor(ctx.provider);

@@ -118,7 +118,9 @@ moment, and asked its version with that setup's arguments, so a reload naming
 the same copy otherwise puts nothing back), and a file that never led there is not. For the same reason the
 check after npm, and its fallback to the copy npm installed started by its own
 path, count only the prefix npm installed into, not another one sharing its
-package. An updater, and npm's first install, starts in the same step that
+package; each of those copies is checked to still lead into npm's package in
+the step that starts it, so a link of the user's repointed during an earlier
+start cannot answer for the release. An updater, and npm's first install, starts in the same step that
 checks the agent is still on and its copy, the program started included, is
 still the one the update was asked for, by the descriptor of that moment; the reading once the update is done is
 recorded in the step that checks that copy still runs. An update picks its copy, the check after

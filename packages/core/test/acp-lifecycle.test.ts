@@ -86,3 +86,44 @@ for (const stopped of [false, true]) {
     }
   }, 30_000);
 }
+
+test('an ACP session whose SDK loaded while a reload ran finds and starts its agent only once that reload settles', async () => {
+  const harness = await startTestCore();
+  let session: AcpSession | undefined;
+  try {
+    const owner = await harness.connect();
+    const { threadId } = await echoThread(harness, owner);
+    const thread = harness.core.threads.require(threadId);
+    const provider = structuredClone(harness.core.providers.require('opencode-v2'));
+    const profile = {
+      executable: [{ kind: 'file' as const, value: process.execPath }], detect: {}, isolation: {},
+      launch: { args: [join(import.meta.dir, 'fixtures/opencode2-server.ts'), 'acp'] },
+    };
+    Object.assign(provider, { auth: { kind: 'none' }, env: {}, profiles: { linux: profile, windows: profile, macos: profile } });
+    let publish!: () => void;
+    const published = new Promise<void>((resolve) => { publish = resolve; });
+    const spawned: string[] = [];
+    const ctx = {
+      thread: { ...thread, providerId: provider.id, model: 'default' },
+      account: harness.core.accounts.require(thread.accountId), provider,
+      accountEnv: {}, sessionId: null, warmProcessMinutes: 5, log() {}, commands() {}, context() {},
+      published: () => published,
+      spawnChild: (...args: Parameters<TurnContext['spawnChild']>) => {
+        spawned.push(args[0]);
+        return harness.core.procs.spawnChild(threadId, ...args);
+      },
+      killTree: () => harness.core.procs.killTree(threadId),
+    } as unknown as SessionContext;
+    session = new AcpSession('reload', 300_000, { loadSdk: () => import('@agentclientprotocol/sdk/unstable') },
+      { costPerProcess: new Set(), refusedLoads: new Set(), compactionWindows: new Map(), resolvedModels: new Map() }, () => {});
+    void session.prepare(ctx).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(spawned).toEqual([]);
+    publish();
+    await waitFor(() => spawned.length === 1, 10_000);
+    expect(spawned).toEqual([process.execPath]);
+  } finally {
+    session?.close(null);
+    await harness.stop();
+  }
+}, 30_000);

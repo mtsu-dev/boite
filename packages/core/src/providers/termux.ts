@@ -119,6 +119,8 @@ const APT_KEEP_CONFIG = ['-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::O
 export interface Via {
   command: ResolvedCommand;
   label: string;
+  /** Asked in the step that starts the command: false when it no longer leads where it was named for (a link repointed meanwhile). */
+  holds?: () => boolean;
 }
 
 /** apt run for an agent's package, with nobody to answer it and in the language its output is read in. */

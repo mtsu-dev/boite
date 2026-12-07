@@ -34,6 +34,8 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
   const released: string[] = [];
   // How many releases each turn's start came after.
   const releasedBefore: number[] = [];
+  // Each turn's context.
+  const contexts: TurnContext[] = [];
   restoreDriver = setDriver('echo', {
     protocol: 'echo',
     async prepare(ctx) {
@@ -43,6 +45,7 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
     },
     startTurn(ctx: TurnContext) {
       paths.push(process.env['PATH'] ?? '');
+      contexts.push(ctx);
       startedAs.push(JSON.stringify(ctx.provider.profiles[osKey]?.executable ?? null));
       releasedBefore.push(released.length);
       const done = hold.then((): TurnResult => {
@@ -55,7 +58,7 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
     },
     releaseThread(threadId) { released.push(threadId); },
   });
-  return { paths, prepared, preparedAs, startedAs, released, releasedBefore };
+  return { paths, prepared, preparedAs, startedAs, released, releasedBefore, contexts };
 }
 
 /** A reload held with another folder first on PATH; `end` puts the PATH back and publishes. */
@@ -318,6 +321,60 @@ test('a turn that waited for its protection through a reload naming another prog
   open();
   await waitFor(() => turnsDone(threadId) && seen.startedAs.length === 1, 10000);
   expect(JSON.parse(seen.startedAs[0]!)).toEqual([{ kind: 'file', value: process.execPath }]);
+}, 30000);
+
+test('a turn in a project folder that waited for its protection through a reload naming another program warms its agent from the descriptor that reload published', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const seen = recording();
+  let open!: () => void;
+  spyOn(harness.core.sharedAccess.execution, 'prepare').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+  // A folder with files to protect: the turn warms its agent while its code checkpoint is taken.
+  spyOn(harness.core.threads.codeCheckpoints, 'begin').mockImplementationOnce(() => Promise.resolve());
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => open !== undefined, 10000);
+  echoNames(() => [{ kind: 'file', value: process.execPath }]);
+  await connected.call('providers.reload', {});
+  open();
+  await waitFor(() => turnsDone(threadId) && seen.startedAs.length === 1, 10000);
+  expect(seen.preparedAs.map((each) => JSON.parse(each))).toEqual([[{ kind: 'file', value: process.execPath }]]);
+  expect(JSON.parse(seen.startedAs[0]!)).toEqual([{ kind: 'file', value: process.execPath }]);
+}, 30000);
+
+test('a reload that names the same programs while a turn waits for its protection lets no warm agent go', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const seen = recording();
+  let open!: () => void;
+  spyOn(harness.core.sharedAccess.execution, 'prepare').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => open !== undefined, 10000);
+  await connected.call('providers.reload', {});
+  open();
+  await waitFor(() => turnsDone(threadId) && seen.startedAs.length === 1, 10000);
+  expect(seen.releasedBefore).toEqual([0]);
+}, 30000);
+
+test('a turn\'s agent session, once it has waited on something, finds its agent only after a reload under way settles', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const seen = recording();
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => turnsDone(threadId) && seen.contexts.length === 1, 10000);
+  let open = false;
+  let go!: () => void;
+  const gate = new Promise<void>((resolve) => { go = resolve; });
+  harness.core.providers.attachPublished(() => gate, () => open);
+  let settled = false;
+  void seen.contexts[0]!.published!().then(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(settled).toBe(false);
+  open = true;
+  go();
+  await waitFor(() => settled, 5000);
 }, 30000);
 
 test('a warm-up that waited while its agent was turned off starts nothing', async () => {
