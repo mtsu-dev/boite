@@ -1893,6 +1893,10 @@ MCP server (`GMAIL_MCP_URL`) installed as an MCP server, the Gmail connector
   trigger of the mailbox is `no-bulk`). New ids join each trigger's queue,
   oldest first (at most 200, oldest dropped), in the journal setting
   `agents:mail-state:<mailboxId>`, so a restart or an outage loses none. A
+  check looks again after each answer from Google: its mailbox disconnected,
+  signed out, lost or connected again meanwhile, or its reading started again
+  (`restart`, `resume`, `forget`, a trigger enabled after idle), it writes and
+  delivers nothing, and the next reading decides. A
   429, 5xx, timeout or broken session retries from `2 × pollMs`, doubling up
   to 5 minutes. The full check counts `omittedContent` (mails Google withholds
   from every reader, spam aside) into `AgentMailbox.withheld`, shown on the

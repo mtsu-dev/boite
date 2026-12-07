@@ -41,6 +41,8 @@ export interface FakeGmail extends OAuthFixture {
   failNext(status: number, times?: number): void;
   /** What a search reports withheld (`omittedContent`). */
   withheld: { reason: string; omittedCount: number }[];
+  /** Searches from now wait for `release`, then answer with the mails of that moment; `held` counts them. */
+  holdSearches(): { held: () => number; release: () => void };
 }
 
 const NEVER_SEARCHED = ['SPAM', 'TRASH'];
@@ -52,6 +54,7 @@ export function startFakeGmail(): FakeGmail {
   const calls: string[] = [];
   const withheld: FakeGmail['withheld'] = [];
   let failing: { status: number; times: number } | null = null;
+  let hold: { held: number; done: Promise<void> } | null = null;
   const text = (data: unknown) => ({ content: [{ type: 'text', text: JSON.stringify(data) }] });
 
   const search = (args: Record<string, unknown>) => {
@@ -102,6 +105,7 @@ export function startFakeGmail(): FakeGmail {
         failing.times -= 1;
         return new Response('busy', { status: failing.status });
       }
+      if (name === 'search_threads' && hold !== null) { const gate = hold; gate.held += 1; return gate.done.then(() => search(args)); }
       if (name === 'search_threads') return search(args);
       if (name === 'get_message') return message(args);
       if (name === 'send_message' && !scope.split(' ').includes('https://www.googleapis.com/auth/gmail.send')) {
@@ -120,5 +124,11 @@ export function startFakeGmail(): FakeGmail {
       return full;
     },
     failNext(status: number, times = 1) { failing = { status, times }; },
+    holdSearches() {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const gate = { held: 0, done: promise };
+      hold = gate;
+      return { held: () => gate.held, release: () => { if (hold === gate) hold = null; resolve(); } };
+    },
   });
 }

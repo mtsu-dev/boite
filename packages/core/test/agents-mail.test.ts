@@ -338,7 +338,8 @@ test('after the owner\'s Disconnect, or the connector signed out in MCP Servers,
   const { threadId, box } = await mailMochi();
   const serverId = box.serverId!;
   await owner.call('agents.mail.disconnect', { mailboxId: box.id });
-  gmail.add({ subject: 'While disconnected' });
+  // Dated a millisecond back: reading starts at the connection's millisecond, and a mail of that same one is part of the new reading.
+  gmail.add({ subject: 'While disconnected', internalDate: Date.now() - 1 });
   expect((await owner.call('agents.mail.connect', { mailboxId: box.id })).url).toBeUndefined();
   gmail.add({ subject: 'Connected again' });
   await waitFor(() => delivered(threadId).includes('Connected again') && settled(h, threadId), 10_000);
@@ -352,6 +353,33 @@ test('after the owner\'s Disconnect, or the connector signed out in MCP Servers,
   await waitFor(() => delivered(threadId).includes('Signed in again'), 10_000);
   await checks(2);
   expect(delivered(threadId)).toEqual(['Connected again', 'Signed in again']);
+});
+
+test('a check under way when the mailbox is disconnected, or disconnected and connected again, writes and delivers nothing', async () => {
+  const { threadId, box } = await mailMochi();
+  // Disconnect while a check waits on Google: its answer holds a mail of after the Disconnect.
+  let search = gmail.holdSearches();
+  await waitFor(() => search.held() === 1);
+  await owner.call('agents.mail.disconnect', { mailboxId: box.id });
+  gmail.add({ subject: 'While disconnected', internalDate: Date.now() - 1 });
+  search.release();
+  await h.core.workforce.mail.pollNow();
+  expect(h.core.journal.getSetting(stateKey(box.id))).toBeUndefined();
+  expect(delivered(threadId)).toEqual([]);
+  // Disconnect and Connect while a check waits: the new reading starts at the connection, the check's answer is no part of it.
+  expect((await owner.call('agents.mail.connect', { mailboxId: box.id })).url).toBeUndefined();
+  await checks(1);
+  search = gmail.holdSearches();
+  await waitFor(() => search.held() === 1);
+  await owner.call('agents.mail.disconnect', { mailboxId: box.id });
+  gmail.add({ subject: 'Between', internalDate: Date.now() - 1 });
+  expect((await owner.call('agents.mail.connect', { mailboxId: box.id })).url).toBeUndefined();
+  search.release();
+  await h.core.workforce.mail.pollNow();
+  gmail.add({ subject: 'After' });
+  await waitFor(() => delivered(threadId).includes('After'), 10_000);
+  await checks(2);
+  expect(delivered(threadId)).toEqual(['After']);
 });
 
 test('a merge hands each mailbox over with its Mail triggers: the merged mochi reads on, hears and reconnects it; the undo gives each back', async () => {

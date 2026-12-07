@@ -88,6 +88,8 @@ export class MailReader {
   readonly #sessions = new Map<string, { serverId: string; session: GmailMcp }>();
   readonly #cache = new Map<string, GmailMail | null>();
   readonly #retry = new Map<string, { at: number; delayMs: number }>();
+  /** Moves on each time a mailbox's reading is dropped or starts again: a check begun before writes and delivers nothing. */
+  readonly #epochs = new Map<string, number>();
   readonly #shutdown = new AbortController();
   readonly sorter: MailSorter;
   #timer: ReturnType<typeof setTimeout> | null = null;
@@ -111,6 +113,7 @@ export class MailReader {
     this.#saveState(mailboxId, { ...this.#state(mailboxId), since: now, checkedAt: now, fullAt: null, idleSince: null });
     this.#retry.delete(mailboxId);
     this.#endSession(mailboxId);
+    this.#moveOn(mailboxId);
   }
 
   /**
@@ -125,14 +128,23 @@ export class MailReader {
     if (state.since !== null && state.checkedAt !== null) this.#saveState(mailboxId, { ...state, since: Math.max(state.since, state.checkedAt - MARGIN_MS) });
     this.#retry.delete(mailboxId);
     this.#endSession(mailboxId);
+    this.#moveOn(mailboxId);
   }
 
   /** The mailbox stops reading: its session and cache go, and its reading too with `dropState`. */
   forget(mailboxId: string, dropState: boolean): void {
     this.#endSession(mailboxId);
     this.#retry.delete(mailboxId);
+    this.#moveOn(mailboxId);
     for (const key of [...this.#cache.keys()]) if (key.startsWith(`${mailboxId}:`)) this.#cache.delete(key);
     if (dropState) this.#core.journal.deleteSetting(STATE_KEY + mailboxId);
+  }
+
+  #moveOn(mailboxId: string): void { this.#epochs.set(mailboxId, (this.#epochs.get(mailboxId) ?? 0) + 1); }
+
+  /** The check begun at `epoch` still reads its mailbox: nothing dropped or restarted the reading since, and the mailbox is connected. */
+  #current(mailboxId: string, epoch: number): boolean {
+    return (this.#epochs.get(mailboxId) ?? 0) === epoch && this.#records.find('mailbox', mailboxId)?.status === 'connected';
   }
 
   #endSession(mailboxId: string): void {
@@ -171,6 +183,7 @@ export class MailReader {
         state.fullAt = null;
         state.idleSince = null;
         changed = true;
+        this.#moveOn(mailbox.id);
       }
       if (changed) this.#saveState(mailbox.id, state);
     }
@@ -273,11 +286,13 @@ export class MailReader {
       if (triggers.length === 0) continue;
       const retry = this.#retry.get(mailbox.id);
       if (retry !== undefined && retry.at > Date.now()) continue;
+      const epoch = this.#epochs.get(mailbox.id) ?? 0;
       try {
-        await this.#check(mailbox, triggers, await this.#gmail());
+        await this.#check(mailbox, triggers, await this.#gmail(), epoch);
         this.#retry.delete(mailbox.id);
       } catch (error) {
-        if (error instanceof MailboxLost || this.#shutdown.signal.aborted) continue;
+        // A check whose reading was dropped or started again meanwhile leaves no retry to the new one.
+        if (error instanceof MailboxLost || this.#shutdown.signal.aborted || !this.#current(mailbox.id, epoch)) continue;
         // Rate limits, server errors, no answer, or a connector with no token: later, longer each time; never a tight loop.
         const delayMs = Math.min(RETRY_MAX_MS, retry ? retry.delayMs * 2 : this.#pollMs * 2);
         this.#retry.set(mailbox.id, { at: Date.now() + delayMs, delayMs });
@@ -299,7 +314,13 @@ export class MailReader {
     return session;
   }
 
-  async #check(mailbox: AgentMailbox, triggers: AgentTrigger[], gmail: Gmail): Promise<void> {
+  /**
+   * One check of a mailbox. After each answer from Google it looks again: a
+   * mailbox disconnected, signed out, lost or connected again meanwhile, or
+   * whose reading started again, gets nothing from it, written or delivered.
+   */
+  async #check(mailbox: AgentMailbox, triggers: AgentTrigger[], gmail: Gmail, epoch: number): Promise<void> {
+    if (!this.#current(mailbox.id, epoch)) return;
     const session = this.#session(mailbox, gmail);
     const state = this.#state(mailbox.id);
     const now = Date.now();
@@ -315,6 +336,7 @@ export class MailReader {
     // Gmail's after: counts in seconds; spam and trash are left out of a search unless asked for, drafts always.
     // Promotions are listed all the same: every mail is taken in once, so a trigger saved later never gets an old one.
     const found = await session.search(`after:${Math.floor(after / 1000) - 1} -in:sent -in:chats`, pages);
+    if (!this.#current(mailbox.id, epoch)) return;
     const noBulk = triggers.every(trigger => trigger.source.kind === 'mail' && trigger.source.filter === 'no-bulk');
     const seen = this.#state(mailbox.id).seen;
     const taken = new Set<string>();
@@ -331,6 +353,7 @@ export class MailReader {
       if (read >= READ_MAX) { more = true; continue; }
       read += 1;
       const mail = await this.#mail(mailbox.id, listed.id, session, gmail);
+      if (!this.#current(mailbox.id, epoch)) return;
       taken.add(listed.id);
       if (mail === null || mail.received < floor || gmail.neverDelivered(mail.labelIds)) continue;
       fresh.push({ id: listed.id, received: mail.received });
@@ -350,7 +373,7 @@ export class MailReader {
       this.#saveState(mailbox.id, { ...current, ...(more ? {} : { checkedAt: now }), ...(full && !more ? { fullAt: now } : {}) });
       if (full) this.#withheld(mailbox.id, found.withheld, now);
     });
-    await this.#offer(mailbox, triggers, session, gmail);
+    await this.#offer(mailbox, triggers, session, gmail, epoch);
   }
 
   /** What Google withheld at a full check, but spam: counted and shown on the trigger, never read. */
@@ -371,7 +394,7 @@ export class MailReader {
    * its sort let it through; what holds the mochi's wakes (a pause, its
    * budget, a move) holds its sorts, and its mails wait unsorted.
    */
-  async #offer(mailbox: AgentMailbox, triggers: AgentTrigger[], session: GmailMcp, gmail: Gmail): Promise<void> {
+  async #offer(mailbox: AgentMailbox, triggers: AgentTrigger[], session: GmailMcp, gmail: Gmail, epoch: number): Promise<void> {
     for (const trigger of triggers) {
       if (trigger.source.kind !== 'mail') continue;
       const { filter, triage } = trigger.source;
@@ -387,6 +410,7 @@ export class MailReader {
         if (items.length >= AGENT_MAIL_PER_WAKE) break;
         read += 1;
         const mail = await this.#mail(mailbox.id, id, session, gmail);
+        if (!this.#current(mailbox.id, epoch)) return;
         if (mail === null || gmail.neverDelivered(mail.labelIds) || (filter === 'no-bulk' && mail.bulk)) { dropped.push(id); continue; }
         if (triage === undefined) { items.push(mail.item); continue; }
         const mark = this.#state(mailbox.id).sorted[trigger.id]?.[id];
