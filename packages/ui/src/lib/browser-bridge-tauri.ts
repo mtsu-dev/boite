@@ -21,28 +21,34 @@ import type { BrowserBridge, BrowserEvent, SurfaceRect } from './browser-bridge'
 import { DEFAULT_BROWSER_PROFILE, type PreviewReference } from '@boite/contracts';
 import { currentZoom } from './zoom';
 import { fitBrowserViewport } from './browser-viewport';
+import { windowsShell } from './shell-platform';
 
 /** The one event the shell emits for every surface. `src/browser.rs` sends it. */
 const EVENT = 'browser://event';
 
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
-/** CSS pixels to the window's logical pixels, under an interface zoom of `factor`. */
+/** CSS pixels to the window's logical pixels, `factor` of them to one CSS pixel. */
 function scaleRect(rect: SurfaceRect | null, factor: number): SurfaceRect | null {
   if (!rect || factor === 1) return rect;
   return { x: rect.x * factor, y: rect.y * factor, width: rect.width * factor, height: rect.height * factor };
 }
 
-/** The key a repeated `setBounds` is skipped on. */
-function boundsKey(rect: SurfaceRect | null): string {
+/** The key a repeated `setBounds` is skipped on: the slot and what converts it. */
+function boundsKey(rect: SurfaceRect | null, scale: string): string {
   if (!rect) return 'parked';
-  return `${rect.x},${rect.y},${rect.width},${rect.height}`;
+  return `${rect.x},${rect.y},${rect.width},${rect.height},${scale}`;
 }
 
 export class TauriBridge implements BrowserBridge {
   readonly paints = true;
   #viewports = new Map<string, { width: number; height: number }>();
+  /** Each surface's slot as the interface measured it, in CSS pixels. */
+  #measured = new Map<string, SurfaceRect | null>();
+  /** Each surface's slot in the window's logical pixels, as last placed. */
   #slots = new Map<string, SurfaceRect | null>();
+  /** The window's own scale on Windows, physical pixels per logical one, once read. */
+  #windowScale: number | null = null;
   viewport(id: string): { width: number; height: number } | null { return this.#viewports.get(id) ?? null; }
 
   /** Await native input in the same queue as create, navigation and layout. */
@@ -193,19 +199,50 @@ export class TauriBridge implements BrowserBridge {
   }
 
   /**
-   * The rectangle comes off `getBoundingClientRect` in CSS pixels. At 100 % the
-   * window and the page share one scale factor, so those are the logical pixels
-   * `LogicalPosition` and `LogicalSize` want; the interface zoom (`lib/zoom.ts`)
-   * makes one CSS pixel that many logical ones, so the rectangle is scaled by it.
+   * The rectangle comes off `getBoundingClientRect` in CSS pixels, and is
+   * placed in the window's logical pixels (`#logical`) when its turn comes.
    */
   setBounds(id: string, rect: SurfaceRect | null): void {
     if (!this.#live.has(id)) return;
-    const scaled = scaleRect(rect, currentZoom());
-    const key = boundsKey(scaled);
+    const key = boundsKey(rect, `${currentZoom()},${windowsShell() ? window.devicePixelRatio : 1}`);
     if (this.#bounds.get(id) === key) return;
     this.#bounds.set(id, key);
-    this.#slots.set(id, scaled);
-    this.#run(id, 'browser_set_bounds', { rect: scaled });
+    this.#measured.set(id, rect);
+    this.#run(id, 'browser_set_bounds', {});
+  }
+
+  /**
+   * Logical pixels to one CSS pixel of the interface: what `LogicalPosition`
+   * and `LogicalSize` want. The window and the interface share the screen's
+   * scale, so one CSS pixel is as many logical ones as the interface zoom
+   * (`lib/zoom.ts`) asked of the webview. On Windows that holds only while
+   * WebView2 agrees: it draws the interface at the screen's scale times the
+   * text size times its own zoom (`devicePixelRatio`), the window at the
+   * screen's scale alone, so a text size other than 100 % or a zoom the UI
+   * did not set parts them, and the page shrinks or grows from the window's
+   * corner. Their ratio is used then; equal to the zoom asked for, the zoom
+   * itself is, so a ratio read in single precision moves nothing.
+   */
+  #logical(): number {
+    const zoom = currentZoom();
+    if (this.#windowScale === null) return zoom;
+    const real = window.devicePixelRatio / this.#windowScale;
+    return Math.abs(real / zoom - 1) < 1e-3 ? zoom : real;
+  }
+
+  /** The window's scale, and every slot placed again when it changes. */
+  async #followScale(): Promise<void> {
+    try {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      const win = getCurrentWindow();
+      this.#windowScale = await win.scaleFactor();
+      await win.onScaleChanged(({ payload }) => {
+        this.#windowScale = payload.scaleFactor;
+        for (const [id, rect] of this.#measured) if (rect && this.#live.has(id)) this.#run(id, 'browser_set_bounds', {});
+      });
+    } catch (error) {
+      console.warn('[browser] the window scale is unknown: pages are placed by the interface zoom alone', error);
+    }
   }
 
   setZoom(id: string, factor: number): void {
@@ -234,6 +271,7 @@ export class TauriBridge implements BrowserBridge {
     this.#loaded.delete(id);
     this.#bounds.delete(id);
     this.#viewports.delete(id);
+    this.#measured.delete(id);
     this.#slots.delete(id);
   }
 
@@ -251,6 +289,7 @@ export class TauriBridge implements BrowserBridge {
           import('@tauri-apps/api/event')
         ]);
         await events.listen<BrowserEvent>(EVENT, (message) => this.#emit(message.payload));
+        if (windowsShell()) await this.#followScale();
         return core.invoke as Invoke;
       })();
     }
@@ -258,7 +297,8 @@ export class TauriBridge implements BrowserBridge {
   }
 
   async #place(invoke: Invoke, id: string, size = this.viewport(id)): Promise<unknown> {
-    const slot = this.#slots.get(id);
+    const slot = scaleRect(this.#measured.get(id) ?? null, this.#logical());
+    this.#slots.set(id, slot);
     const layout = slot ? fitBrowserViewport(slot, size) : null;
     await invoke('browser_set_bounds', { id, rect: layout?.rect ?? null });
     if (size) return invoke('browser_protocol', { id, method: 'Emulation.setDeviceMetricsOverride', params: {
