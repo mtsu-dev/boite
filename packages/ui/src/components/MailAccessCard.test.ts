@@ -1,6 +1,7 @@
 import { flushSync, mount, unmount } from 'svelte';
+import { fromStore, writable } from 'svelte/store';
 import { expect, vi } from 'vitest';
-import { mailPlanLines, type AgentMailAccessAsk, type AgentMailPlan, type DecisionAsk } from '@boite/contracts';
+import { mailPlanLines, type AgentMailAccessAsk, type AgentMailPlan, type DecisionAsk, type QuestionAnswer } from '@boite/contracts';
 import { test } from '../test/fake-client';
 import DecisionCard from './DecisionCard.svelte';
 import MailAccessCard from './MailAccessCard.svelte';
@@ -37,7 +38,13 @@ test('the owner\'s access card opens the provider\'s page on Connect and answers
   await client.call('agents.mail.disconnect', { mailboxId: mailbox.id });
   const ask: AgentMailAccessAsk = { agentId: nova.id, mailboxId: mailbox.id, provider: 'google' };
   const respond = vi.fn(async () => true);
-  let mounted = mount(MailAccessCard, { target: document.body, props: { store, ask, answer: null, pending: true, respond } });
+  const question = writable<{ answer: QuestionAnswer | null; pending: boolean }>({ answer: null, pending: true });
+  const currentQuestion = fromStore(question);
+  let mounted = mount(MailAccessCard, { target: document.body, props: {
+    store, ask, respond,
+    get answer() { return currentQuestion.current.answer; },
+    get pending() { return currentQuestion.current.pending; },
+  } });
   try {
     flushSync();
     expect(document.body.textContent).toContain('You sign in on Google\'s page; the mochi never sees your password.');
@@ -48,6 +55,14 @@ test('the owner\'s access card opens the provider\'s page on Connect and answers
     byId<HTMLButtonElement>('mail-access-later')!.click();
     await settle();
     expect(respond).toHaveBeenCalledExactlyOnceWith('later');
+    question.set({ answer: null, pending: false });
+    flushSync();
+    expect(byId('mail-access-card')!.dataset.state).toBe('pending');
+    expect(byId<HTMLButtonElement>('mail-access-later')!.disabled).toBe(true);
+    question.set({ answer: { optionIds: ['later'] }, pending: false });
+    flushSync();
+    expect(byId('mail-access-card')!.dataset.state).toBe('answered');
+    expect(byId('mail-access-card')!.dataset.outcome).toBe('later');
     await unmount(mounted);
     mounted = mount(MailAccessCard, { target: document.body, props: { store, ask, answer: { optionIds: ['connected'], value: 'Gmail' }, pending: false, respond } });
     flushSync();

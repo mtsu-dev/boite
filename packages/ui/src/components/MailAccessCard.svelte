@@ -72,7 +72,7 @@
   }
 </script>
 
-{#if answer !== null || !pending}
+{#if answer !== null || (!pending && !busy)}
   <div class="mail-access resolved" data-testid="mail-access-card" data-state={answer === null ? 'closed' : 'answered'} data-outcome={answer?.optionIds[0]}>
     <span class="glyph"><Mail size={15} strokeWidth={1.75} /></span>
     <span class="verdict ui-label">{verdict(answer)}</span>
