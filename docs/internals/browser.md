@@ -812,6 +812,14 @@ HEVC; a codec the browser cannot encode is refused with the ones it can. The sam
 as before apply: a recording still running when the agent's turn ends is
 stopped and thrown away.
 
+No picture of a Google Cloud console page reaches the agent, as it can show
+an OAuth client secret ([Mail trigger](mochis.md)). A screenshot there is
+refused, and checked again once taken. Each frame of a take is checked
+against the tab's address as it arrives, and the address once more at
+`recording-stop`: a take that showed the console at any moment stops and is
+thrown away unread, and `recording-stop`, `recording-read` or the next
+`recording-start` fails saying so (`browser/google-guard.ts`).
+
 ## Watching it
 
 The panel's **Browser** surface looks like a browser: a strip of the
