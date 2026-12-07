@@ -531,12 +531,18 @@ export class RemoteDrive {
     await this.#context.send(tab, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: keyCode });
   }
 
-  /** `count` is the click's rank in a double or triple click; Shift extends the selection to the point. */
+  /**
+   * `count` is the click's rank in a double or triple click; Shift extends the selection to the point.
+   * The three events leave together: DevTools hands them to the page in order, and the press no longer
+   * waits for the frame Chromium holds a mouse move to.
+   */
   async #click(tab: Tab, point: { x: number; y: number }, count = 1, shift = false): Promise<void> {
     const modifiers = shift ? 8 : 0;
-    await this.#context.send(tab, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, modifiers });
-    await this.#context.send(tab, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: count, modifiers });
-    await this.#context.send(tab, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: count, modifiers });
+    await Promise.all([
+      this.#context.send(tab, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, modifiers }),
+      this.#context.send(tab, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: count, modifiers }),
+      this.#context.send(tab, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: count, modifiers }),
+    ]);
   }
 
   /** The button held from one point to the other, through a few steps so the page sees a drag and not a jump. */
