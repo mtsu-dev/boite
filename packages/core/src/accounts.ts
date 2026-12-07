@@ -633,8 +633,7 @@ export class AccountStore {
 
   #codexLogin(account: Account, provider: ProviderDescriptor): { ok: true } {
     const profile = profileFor(provider);
-    const launch = resolveLaunch(profile);
-    if (!launch) throw refused(`${provider.name} is not installed`, { accountId: account.id });
+    if (!resolveLaunch(profile)) throw refused(`${provider.name} is not installed`, { accountId: account.id });
     const run: LoginRun = { spawned: null, acp: null, url: null, lastLine: '', done: Promise.resolve() };
     this.#logins.set(account.id, run);
     this.#core.providers.installs.acquire(provider.id);
@@ -642,13 +641,14 @@ export class AccountStore {
     run.done = (async () => {
       try {
         const { runCodexLogin } = await import('./drivers/codex/auth.ts');
-        // Cancellation may have arrived while the module loaded.
-        if (run.cancelled) { this.#logins.delete(account.id); this.#emitLogin(account.id, 'failed', 'Sign-in cancelled', run, 1); return; }
-        const login = runCodexLogin({ executable: launch.executable, args: [...launch.prefix, ...(profile?.launch?.args ?? [])],
-          cwd: account.isolationDir!, env: agentEnv(provider, this.accountEnv(account, provider, {}, { gateway: false })),
-          spawnChild: (cmd, args, opts) => this.#core.procs.spawnChild(loginThreadId(account.id), cmd, args, opts),
-          onLine: line => this.#onLoginLine(account.id, line),
+        // Found and started in one step with no reload running or waiting, which may put its PATH back; a cancel may come first.
+        const login = await this.#core.providers.betweenReloads(() => {
+          const now = run.cancelled ? null : resolveLaunch(profile);
+          return !now ? null : runCodexLogin({ executable: now.executable, args: [...now.prefix, ...(profile?.launch?.args ?? [])],
+            cwd: account.isolationDir!, env: agentEnv(provider, this.accountEnv(account, provider, {}, { gateway: false })), onLine: line => this.#onLoginLine(account.id, line),
+            spawnChild: (cmd, args, opts) => this.#core.procs.spawnChild(loginThreadId(account.id), cmd, args, opts) });
         });
+        if (login === null) { this.#logins.delete(account.id); this.#emitLogin(account.id, 'failed', run.cancelled ? 'Sign-in cancelled' : `${provider.name} is not installed`, run, 1); return; }
         run.acp = login;
         await this.#finishAcpLogin(account.id, run, login);
       } catch (error) {

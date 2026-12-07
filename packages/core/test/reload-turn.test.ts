@@ -27,6 +27,8 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
   const paths: string[] = [];
   const prepared: string[] = [];
   const released: string[] = [];
+  // How many releases each turn's start came after.
+  const releasedBefore: number[] = [];
   restoreDriver = setDriver('echo', {
     protocol: 'echo',
     async prepare() {
@@ -35,6 +37,7 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
     },
     startTurn(ctx: TurnContext) {
       paths.push(process.env['PATH'] ?? '');
+      releasedBefore.push(released.length);
       const done = hold.then((): TurnResult => {
         const message = ctx.emit.startMessage('assistant');
         ctx.emit.part(message, 0, { type: 'text', text: 'ok' });
@@ -45,7 +48,7 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
     },
     releaseThread(threadId) { released.push(threadId); },
   });
-  return { paths, prepared, released };
+  return { paths, prepared, released, releasedBefore };
 }
 
 /** A reload held with another folder first on PATH; `end` puts the PATH back and publishes. */
@@ -180,4 +183,33 @@ test('a turn stopped while it waits for a reload ends without starting its agent
   } finally {
     reload.end();
   }
+}, 30000);
+
+test('a turn sent while a reload runs lets a warm agent go before it starts one when that reload fails and puts its PATH back', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const seen = recording();
+  const providers = harness.core.providers;
+  // A reload whose load puts another folder first, held on its reads, then failing: a warm-up may have run meanwhile.
+  const load = providers.load.bind(providers);
+  spyOn(providers, 'load').mockImplementationOnce(() => {
+    const loaded = load();
+    process.env['PATH'] = [join(harness!.dataDir, 'other-bin'), saved].join(delimiter);
+    return loaded;
+  });
+  let fail!: (error: Error) => void;
+  spyOn(providers, 'settle').mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  const reloaded = client.call('providers.reload', {}).then(() => 'reloaded', () => 'failed');
+  await waitFor(() => fail !== undefined);
+  await client.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => harness!.core.threads.get(threadId).status === 'running', 10000);
+  await Bun.sleep(100);
+  expect(seen.paths).toEqual([]);
+  fail(new Error('the reads failed'));
+  expect(await reloaded).toBe('failed');
+  await waitFor(() => seen.paths.length === 1, 10000);
+  expect(seen.paths[0]).toBe(saved);
+  expect(seen.releasedBefore[0]).toBe(1);
+  expect(seen.released).toEqual([threadId]);
 }, 30000);

@@ -14,7 +14,7 @@ import { AcpSession } from '../src/drivers/acp/session.ts';
 import { toolOutputText } from '../src/drivers/acp/turn.ts';
 import { sessionNotificationOf } from '../src/drivers/acp/updates.ts';
 import { stderrLines } from '../src/drivers/lines.ts';
-import { forgetProbes, getDriver, setDriver } from '../src/drivers/index.ts';
+import { forgetProbes, getDriver, releaseMoved, setDriver } from '../src/drivers/index.ts';
 import { profileFor } from '../src/providers/resolve.ts';
 import * as threadCwd from '../src/threads/cwd.ts';
 import { recordReadings, startTurn, waitFor } from './harness.ts';
@@ -523,6 +523,28 @@ test('ACP keeps an idle process whose earlier prompt left a delegation working, 
   await (await startTurn(client, threadId, 'After the change')).finished;
   // Replacing the process would end the delegation with it.
   expect(countLogLines(fakeLog(), 'initialize')).toBe(1);
+});
+
+test('ACP lets an idle warm process go after a failed reload put its PATH back, unless an earlier prompt left work running in it', async () => {
+  const client = await startCore({ warmProcessMinutes: 5 });
+  const core = harness!.core;
+  const profile = { detect: {}, isolation: {}, env: {}, executable: [{ kind: 'file' as const, value: process.execPath }], launch: { args: [FAKE_AGENT] } };
+  Object.assign(core.providers.require('hermes'), { auth: { kind: 'none' }, env: {}, seedFiles: undefined, profiles: { windows: profile, linux: profile, macos: profile } });
+  await client.call('providers.setEnabled', { providerId: 'hermes', enabled: true });
+  const account = await client.call('accounts.add', { providerId: 'hermes', label: 'Fixture' });
+  const project = await client.call('projects.add', { path: harness!.dataDir });
+  const threadId = (await client.call('threads.create', { projectId: project.id, providerId: 'hermes', accountId: account.id })).id;
+  await client.call('threads.subscribe', { threadId });
+  await (await startTurn(client, threadId, 'Plain')).finished;
+  releaseMoved(threadId);
+  await (await startTurn(client, threadId, 'After the put-back')).finished;
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(2);
+  // A delegation the prompt left still runs in the process: letting it go would end the delegation with it.
+  for (const gate of ['first', 'second', 'end']) writeFileSync(`${logFile}.${gate}`, '');
+  expect((await (await startTurn(client, threadId, '[parallel-tools] [detached-delegation]')).finished).status).toBe('done');
+  releaseMoved(threadId);
+  await (await startTurn(client, threadId, 'After another put-back')).finished;
+  expect(countLogLines(fakeLog(), 'initialize')).toBe(2);
 });
 
 test('ACP reads as waiting for the provider once its prompt is out, not as starting', async () => {

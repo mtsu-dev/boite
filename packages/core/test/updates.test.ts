@@ -1020,6 +1020,30 @@ describe('harness updates', () => {
     }
   }, 30000);
 
+  test.skipIf(process.platform === 'win32')('a check that fails on the copy a reload moved to another prefix sharing the package keeps none of the version read in the first', async () => {
+    const saved = process.env['PATH'] ?? '';
+    let first = '', other = '';
+    try {
+      const { client } = await start('npm', 'update', undefined, (dataDir) => {
+        const layout = npmLayout(dataDir);
+        first = dirname(layout.link);
+        other = sharedPrefix(layout, join(dataDir, 'other'));
+        // One package, two prefixes: through the first prefix's link it reports the newest release, through the other's nothing.
+        writeFileSync(join(layout.scope, 'fake-agent', 'bin', 'agent'), '#!/bin/sh\ncase "$0" in */other/*) echo no version here;; *) echo 1.1.0;; esac\n');
+        process.env['PATH'] = [first, saved].join(delimiter);
+        return { kind: 'path', value: 'fake-agent' };
+      });
+      expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.1.0', state: 'idle' });
+      process.env['PATH'] = [other, first, saved].join(delimiter);
+      forgetWhich();
+      const row = only(await client.call('providers.updates', { refresh: true }));
+      expect(row).toMatchObject({ state: 'failed', failedPhase: 'check' });
+      expect(row.current).not.toBe('1.1.0');
+    } finally {
+      process.env['PATH'] = saved;
+    }
+  }, 30000);
+
   test.skipIf(process.platform === 'win32')('a failed row read again before an update asked by hand reads the copy PATH holds once a reload that fails puts it back', async () => {
     const saved = process.env['PATH'] ?? '';
     let own = '', other = '';
@@ -1086,7 +1110,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; activeAlias?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -1115,7 +1139,11 @@ describe('harness updates', () => {
         // `active`: the package named under npm's configured prefix `active`, a link to the first prefix.
         if (release.active === true) {
           symlinkSync(layout.prefix, join(dataDir, 'active'));
-          return { kind: 'file', value: join(dataDir, 'active', 'lib', 'node_modules', '@boite-test', 'fake-agent', 'bin', 'agent') };
+          const script = join(dataDir, 'active', 'lib', 'node_modules', '@boite-test', 'fake-agent', 'bin', 'agent');
+          // `activeAlias`: the candidate is a link of the user's to that file.
+          if (release.activeAlias !== true) return { kind: 'file', value: script };
+          symlinkSync(script, join(dataDir, 'cli'));
+          return { kind: 'file', value: join(dataDir, 'cli') };
         }
         if (release.fileCandidate === true) return [{ kind: 'path', value: 'other-agent' }, { kind: 'file', value: join(layout.scope, 'fake-agent', 'bin', 'agent') }];
         return release.npmCandidate === true ? [own, { kind: 'npm', value: '@boite-test/fake-agent#fake-agent' }] : own;
@@ -1229,6 +1257,19 @@ describe('harness updates', () => {
       rmSync(active);
       symlinkSync(dirname(other), active);
     }, false, { active: true });
+    expect(fine.prefixes).toEqual([first]);
+    expect(fine.update.message).toContain(`installed into ${first}, where it starts, but Fake updating agent now runs from another copy: check again`);
+    expect(fine.update.skipped ?? null).toBeNull();
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release that starts is kept when the profile names its file through a link of the user\'s to a prefix link that now leads to another', async () => {
+    let first = '';
+    const fine = await npmChangedDuring(({ other }) => {
+      const active = join(harness!.dataDir, 'active');
+      first = realpathSync(active);
+      rmSync(active);
+      symlinkSync(dirname(other), active);
+    }, false, { active: true, activeAlias: true });
     expect(fine.prefixes).toEqual([first]);
     expect(fine.update.message).toContain(`installed into ${first}, where it starts, but Fake updating agent now runs from another copy: check again`);
     expect(fine.update.skipped ?? null).toBeNull();

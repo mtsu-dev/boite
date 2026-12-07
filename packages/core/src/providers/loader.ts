@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { nodeManagerState, refreshNodeManagers, restoreNodeManagerState } from './node-managers.ts';
+import { nodeManagerState, refreshNodeManagers, restoreNodeManagerState, sameNodeManagerState } from './node-managers.ts';
 import { forgetWhich } from './which.ts';
 import {
   acpSteeringKind,
@@ -16,7 +16,7 @@ import {
   type ProviderSummary,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { releaseThread, writesTitles } from '../drivers/index.ts';
+import { releaseMoved, writesTitles } from '../drivers/index.ts';
 import { InstallManager } from './install.ts';
 import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, LATEST_MAX_AGE_MS, resolveLatestInstall } from './install-latest.ts';
 import { detectResolves, HOST_CANDIDATES, hostAgentsEnabled, launcherScriptOnly, pendingCommandVersion, profileFor, resolveCommand, setProbeDirectory } from './resolve.ts';
@@ -345,7 +345,7 @@ export class ProviderRegistry {
   restore(snapshot: { entries: Map<ProviderId, LoadedProvider>; rejected: ProviderRejected[]; paths?: ReturnType<typeof nodeManagerState> }): void {
     this.entries = snapshot.entries;
     this.rejected = snapshot.rejected;
-    if (snapshot.paths !== undefined && (process.env['PATH'] !== snapshot.paths.path || nodeManagerState().read?.places !== snapshot.paths.read?.places)) {
+    if (snapshot.paths !== undefined && !sameNodeManagerState(nodeManagerState(), snapshot.paths)) {
       restoreNodeManagerState(snapshot.paths);
       forgetWhich();
       this.#pathsPutBack += 1;
@@ -790,10 +790,14 @@ export function registerProviderMethods(core: Core): void {
     } catch (error) {
       const putBack = core.providers.pathsPutBack();
       core.providers.restore(announced);
-      // A warm agent idle now may have started under the PATH just put back: it goes, and the next turn starts the copy
-      // the announced PATH finds. One in a turn goes when the turn ends, one being warmed once warmed (`threads/`).
+      // A warm agent may have started under the PATH just put back: an idle one goes now, and the next turn starts the
+      // copy the announced PATH finds; a turn under way lets its own go before it starts the agent, or when it ends,
+      // one being warmed once warmed (`threads/`).
       if (core.providers.pathsPutBack() !== putBack) {
-        for (const thread of core.journal.listThreads()) if (!threadActive(thread.status)) releaseThread(thread.id);
+        for (const thread of core.journal.listThreads()) {
+          if (threadActive(thread.status)) core.threads.focus.markStale(thread.id);
+          else releaseMoved(thread.id);
+        }
       }
       throw error;
     } finally {

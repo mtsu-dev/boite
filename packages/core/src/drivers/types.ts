@@ -678,6 +678,8 @@ export interface Driver {
   title?(ctx: TitleContext): Promise<string | null>;
   /** Drop whatever this thread keeps alive between turns: a warm process, a session. */
   releaseThread?(threadId: ThreadId): void;
+  /** Drop the thread's idle warm process, which may run a copy of its agent PATH no longer finds; the view stays. Absent: `releaseThread`. */
+  releaseMoved?(threadId: ThreadId): void;
   /** Core shutdown: drop what every thread keeps alive between turns. */
   shutdown?(): void;
 }

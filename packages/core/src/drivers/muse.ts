@@ -65,6 +65,10 @@ export function createMuseDriver(): Driver {
       sessions.takeIdle(threadId)?.close(null);
     },
 
+    releaseMoved(threadId: ThreadId): void {
+      sessions.takeIdle(threadId)?.close(null);
+    },
+
     shutdown(): void {
       const open = sessions.takeAll();
       probes.forget();

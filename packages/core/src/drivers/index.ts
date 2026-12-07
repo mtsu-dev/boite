@@ -214,6 +214,17 @@ export function releaseThread(threadId: ThreadId): void {
   for (const driver of DRIVERS.values()) driver.releaseThread?.(threadId);
 }
 
+/**
+ * The thread's idle warm process may run a copy of its agent PATH no longer finds (a failed reload put its PATH
+ * back): it goes, unless work it left still runs, and the thread stays viewed.
+ */
+export function releaseMoved(threadId: ThreadId): void {
+  for (const driver of DRIVERS.values()) {
+    if (driver.releaseMoved) driver.releaseMoved(threadId);
+    else driver.releaseThread?.(threadId);
+  }
+}
+
 /** Viewing pins only existing sessions; it never loads an unsupported driver. */
 export function setThreadViewed(threadId: ThreadId, viewed: boolean): void {
   for (const driver of DRIVERS.values()) driver.setViewed?.(threadId, viewed);

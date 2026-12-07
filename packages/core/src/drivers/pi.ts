@@ -100,6 +100,10 @@ export function createPiDriver(): Driver {
       sessions.takeIdle(threadId)?.close(null);
     },
 
+    releaseMoved(threadId: ThreadId): void {
+      sessions.takeIdle(threadId)?.close(null);
+    },
+
     shutdown(): void {
       const open = sessions.takeAll();
       for (const session of open) session.close(null);

@@ -1,11 +1,5 @@
 import { logMessageOf } from '../../log-errors.ts';
-import type {
-  ClientConnection,
-  ClientContext,
-  PromptResponse,
-  SessionConfigOption,
-  SessionNotification,
-} from '@agentclientprotocol/sdk/unstable';
+import type { ClientConnection, ClientContext, PromptResponse, SessionConfigOption, SessionNotification } from '@agentclientprotocol/sdk/unstable';
 import type { Attachment, PermissionMode, ProviderId, ModelInfo, TurnId } from '@boite/contracts';
 import { nativeImage } from '../../attachments.ts';
 import { messageOf, refused } from '../../errors.ts';
@@ -271,9 +265,14 @@ export class AcpSession {
     return wantedCompactionBuffer(this.#memory, ctx) !== this.#compactionBuffer;
   }
 
-  /** An idle process started before its agent changed outside Boite, replaced before the next turn (never during one) unless a command or a delegation an earlier turn left keeps it: Antigravity's records cannot prove no child is left. */
+  /** A command or a delegation an earlier turn left still runs: Antigravity's records cannot prove no child is left. */
+  keepsWork(): boolean {
+    return this.#commands.outlived() || this.#hasDetachedWork;
+  }
+
+  /** An idle process started before its agent changed outside Boite, replaced before the next turn (never during one) unless {@link keepsWork}. */
   programMoved(ctx: SessionContext): boolean {
-    if (this.#hostIdentity === null || this.busy() || this.#ended || this.#closing || this.#commands.outlived() || this.#hasDetachedWork) return false;
+    if (this.#hostIdentity === null || this.busy() || this.#ended || this.#closing || this.keepsWork()) return false;
     return (ctx.readCatalogIdentity?.() ?? this.#hostIdentity) !== this.#hostIdentity;
   }
 

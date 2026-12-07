@@ -27,6 +27,12 @@ export function copyOf(target: { program: string; prefix: string | null }): { pr
   return { program: target.program, prefix: target.prefix };
 }
 
+/** What a row of `target`'s copy keeps of `previous`: its version readings only when they came from that copy by that route. */
+export function keptReadings(previous: Entry | undefined, target: { route: Entry['route']; program: string; prefix: string | null }): { current: string | null; latest: string | null } {
+  const same = previous !== undefined && previous.route === target.route && readFrom(previous, target);
+  return { current: same ? previous.current : null, latest: same ? previous.latest : null };
+}
+
 /** True when `entry` may stand for the copy `target` names: the same program and, when it kept one, the same npm prefix. */
 export function readFrom(entry: Entry, target: { program: string; prefix: string | null }): boolean {
   return entry.program === null || (entry.program === target.program && (entry.prefix === undefined || entry.prefix === target.prefix));

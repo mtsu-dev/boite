@@ -838,7 +838,9 @@ manager's own files at core startup, without starting a shell, and:
   version's) still runs its own Node, and a command of the install linked to
   (`/usr/local`'s, when no manager owns it) keeps its PATH. A link whose text
   goes up through a linked folder (`A/alias/../bin/pi`, `alias` a link into
-  another install) names the install the system reaches. An install's own
+  another install) names the install the system reaches. With a manager's root
+  a link (`~/.nvm` to another disk), a command or package script named through
+  that link still runs the Node of the version it sits in. An install's own
   `node`, which starts a package with no command link (an `npm` candidate),
   gets that install's `bin` first, an asdf `path:` one or an nvm version
   that is not the default included, even when
@@ -933,7 +935,10 @@ viewed conversation and a sign-in start their agent once no reload runs or
 waits, under the PATH the clients were told of; Stop ends a turn still waiting.
 When a reload fails and puts its PATH back, idle warm agents go at once, and
 one a turn started or reused before that goes when the turn ends, so the next
-turn starts the copy that PATH finds.
+turn starts the copy that PATH finds; a turn sent meanwhile lets its warm agent
+go before it starts. A view stays open, and an ACP agent that a command or a
+delegation of an earlier turn still runs in is kept. A failed reload whose
+managers read the same places as before puts nothing back and lets nothing go.
 An npm update writes into the prefix of the copy that runs, with the `npm` and
 `node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)).
 An update that waited on a turn does not run when a reload meanwhile made

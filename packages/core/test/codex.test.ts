@@ -1,7 +1,7 @@
 import { inspectJournal } from '../src/journal/integrity.ts';
 import { accountLoginRevision } from '../src/account-login-revision.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { LIMIT_SWITCH_NO_QUOTA, type MessagePart, type PermissionMode, type QuotaReading, type RpcEvents, type Settings } from '@boite/contracts';
@@ -2917,6 +2917,44 @@ test('Codex device login keeps its code, checks the completed login and returns 
   expect(accountLoginRevision(core, accountId)).not.toBe(revision);
   expect(core.quotas.generation(accountId)).not.toBe(quotaGeneration);
 });
+
+test('a Codex login that a reload overtakes while it loads starts its program under the PATH the clients were told of', async () => {
+  const client = await startCore();
+  await codexAccount(client);
+  harness!.core.providers.require('codex-fake').login = { command: ['unused-cli-login'] };
+  const { id: accountId } = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Isolated' });
+  const core = harness!.core;
+  const saved = process.env['PATH'] ?? '';
+  const paths: string[] = [];
+  const spawnChild = core.procs.spawnChild.bind(core.procs);
+  spyOn(core.procs, 'spawnChild').mockImplementation((threadId, ...rest) => {
+    if (threadId === `login:${accountId}`) paths.push(process.env['PATH'] ?? '');
+    return spawnChild(threadId, ...rest);
+  });
+  // A reload starts right after the login call answered, while the login still loads its module: it puts another
+  // folder first on PATH, and puts the old PATH back 1 s later.
+  let open = true;
+  let go!: () => void;
+  const gate = new Promise<void>((resolve) => { go = resolve; });
+  const betweenReloads = core.providers.betweenReloads.bind(core.providers);
+  spyOn(core.providers, 'betweenReloads').mockImplementationOnce(((read: () => unknown) => betweenReloads(() => {
+    const answer = read();
+    open = false;
+    core.providers.attachPublished(() => gate, () => open);
+    process.env['PATH'] = [join(harness!.dataDir, 'other-bin'), saved].join(delimiter);
+    setTimeout(() => { process.env['PATH'] = saved; open = true; go(); }, 1000);
+    return answer;
+  })) as typeof core.providers.betweenReloads);
+  const finished = client.next('account.login', event => event.accountId === accountId && event.state !== 'running', 20_000);
+  try {
+    await client.call('accounts.login', { accountId });
+    expect((await finished).state).toBe('done');
+    expect(paths.length).toBeGreaterThan(0);
+    expect(paths[0]).toBe(saved);
+  } finally {
+    process.env['PATH'] = saved;
+  }
+}, 30_000);
 
 test('cancelling a Codex device login closes its process and releases the install', async () => {
   process.env['CODEX_FAKE_LOGIN_WAIT'] = '1';

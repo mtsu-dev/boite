@@ -145,6 +145,11 @@ export function lazyDriver(
       for (const entry of pending) if (entry.threadId === threadId) entry.cancel();
       loaded?.releaseThread?.(threadId);
     },
+    releaseMoved(threadId) {
+      for (const entry of pending) if (entry.threadId === threadId) entry.cancel();
+      if (loaded?.releaseMoved) loaded.releaseMoved(threadId);
+      else loaded?.releaseThread?.(threadId);
+    },
     shutdown() {
       viewed.clear();
       for (const entry of pending) entry.cancel();

@@ -10,7 +10,7 @@ import { npmCli, type NpmCommand } from './npm.ts';
 import { UpdateUndone, installKeepingStart, npmLatest, npmUpdate, runNpmUpdate, type NpmUpdate } from './update-npm.ts';
 import { profileFor, programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
 import { BACKGROUND_LIMIT_MS, backgroundHolders, resumeCut, withCut } from './update-background.ts';
-import { copyOf, readFrom, readReadings, readSkips, writeReadings, writeSkips, type Entry } from './update-readings.ts';
+import { copyOf, keptReadings, readFrom, readReadings, readSkips, writeReadings, writeSkips, type Entry } from './update-readings.ts';
 import { resumeAfterUpdate, resumePostponed, resumeUnwaited, type Resume } from './update-resume.ts';
 import { AptPackages, prefixPackageOf, type Via } from './termux.ts';
 import { readVersion, recheckVersions } from './versions.ts';
@@ -426,8 +426,7 @@ export class HarnessUpdates {
       if (previous?.state === 'updating') continue;
       this.#entries.set(target.descriptor.id, {
         route: target.route,
-        current: previous?.current ?? null,
-        latest: previous?.latest ?? null,
+        ...keptReadings(previous, target),
         state: 'checking',
         message: null,
         checkedAt: previous?.checkedAt ?? null,
@@ -450,8 +449,7 @@ export class HarnessUpdates {
           if ('read' in outcome) return void this.#entries.set(id, { route: target.route, ...outcome.read, state: 'idle', message: null, checkedAt: Date.now(), ...copyOf(target) });
           this.#entries.set(id, {
             route: target.route,
-            current: previous?.current ?? null,
-            latest: previous?.latest ?? null,
+            ...keptReadings(previous, target),
             state: 'failed',
             failedPhase: 'check',
             message: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),

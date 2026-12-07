@@ -1,6 +1,6 @@
 import type { ProviderId, ThreadId, ThreadRetry, ThreadSummary, Turn, TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { assertDriverRunnable, getDriver, releaseThread } from '../drivers/index.ts';
+import { assertDriverRunnable, getDriver, releaseMoved, releaseThread } from '../drivers/index.ts';
 import type { TurnHandle, TurnResult } from '../drivers/types.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
@@ -172,6 +172,9 @@ export class TurnRunner {
       // finds its copy, then put it back if it fails. One that fails after this point leaves no warm agent of its copy (below).
       while (!this.#core.providers.isPublished()) await abortable(this.#core.providers.published(), state.stop.signal);
       putBack = this.#core.providers.pathsPutBack();
+      // A reload that failed and put its PATH back since the thread went busy (or a warm-up of it that ended after one)
+      // marked it: its warm agent goes before the turn starts one.
+      if (this.threads.focus.takeStale(threadId)) releaseMoved(threadId);
       const provider = this.#core.providers.require(state.thread.providerId);
       const account = this.#core.accounts.require(state.thread.accountId);
       assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
@@ -265,7 +268,7 @@ export class TurnRunner {
       // Whoever the turn's end belongs to (a parent for a subagent), its agent may run a copy a reload put back: one
       // this turn started, or one a warm-up started that the turn reused.
       const warmedStale = this.threads.focus.takeStale(threadId);
-      if (warmedStale || (putBack !== null && this.#core.providers.pathsPutBack() !== putBack)) releaseThread(threadId);
+      if (warmedStale || (putBack !== null && this.#core.providers.pathsPutBack() !== putBack)) releaseMoved(threadId);
     });
     // No in-memory events or after-finish effects run before the transaction
     // commits. Even a failure in the thread write cannot publish completion twice.

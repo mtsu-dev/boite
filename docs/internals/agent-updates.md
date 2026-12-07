@@ -110,7 +110,8 @@ then built from the path that reaches that copy now, and npm, the checks after
 it and a put-back all use that prefix by its real path, wherever its link leads
 once npm runs; a profile's file that led into that prefix before npm and
 reaches the package through another prefix since is checked as the same file
-in that prefix, and a file that never led there is not. For the same reason the
+in that prefix (the file it reached in the package is read before npm, a link
+of the user's to it included), and a file that never led there is not. For the same reason the
 check after npm, and its fallback to the copy npm installed started by its own
 path, count only the prefix npm installed into, not another one sharing its
 package. An update picks its copy, the check after
@@ -127,8 +128,8 @@ starts nothing either once the agent is turned off, and a release that failed
 its last start then is neither skipped nor put back. A version check
 (`refresh`), and the reading of a failed row before an update asked by hand,
 name, read and record each copy with no reload under way too; a reading is
-kept only while the same copy (program and prefix) still runs, and records
-both, so an update asked once another prefix sharing the package runs reads
+kept only while the same copy (program and prefix) still runs, a check under
+way or failed included, and records both, so an update asked once another prefix sharing the package runs reads
 that copy again first. An agent that starts through a
 launcher is not updated while the core's PATH holds a relative or empty entry
 between the launcher's folder and the copy's: each process reads it from its

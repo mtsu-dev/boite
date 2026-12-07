@@ -215,6 +215,26 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
   });
 
+  test('a command npm linked in an nvm version that is not the default runs with that version\'s Node when ~/.nvm is a link to another disk', () => {
+    const disk = join(home, 'disk', 'nvm');
+    const v20 = prefix(join(disk, 'versions/node/v20.1.0'));
+    prefix(join(disk, 'versions/node/v22.11.0'));
+    file(join(disk, 'alias/default'), '22\n');
+    symlinkSync(disk, join(home, '.nvm'));
+    process.env['PATH'] = DESKTOP_PATH;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    try {
+      // `file` candidates that name v20's command, or the script of its package, through ~/.nvm, as written.
+      const install = join(home, '.nvm/versions/node/v20.1.0');
+      const script = join(install, 'lib/node_modules', ...CLIS[0]!.pkg.split('/'), 'cli.js');
+      for (const each of [join(install, 'bin', CLIS[0]!.bin), script]) {
+        expect(nodeManagerLaunchPath(each, process.env['PATH'])?.split(':')[0]).toBe(realpathSync(v20));
+      }
+    } finally {
+      stop();
+    }
+  });
+
   test('a link to a prefix whose folder name holds a backslash names that prefix on POSIX', () => {
     const shared = prefix(join(home, 'usr/local'));
     const odd = prefix(join(home, 'odd\\dir/npm'));
@@ -1089,6 +1109,13 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(path).toBe(`${DESKTOP_PATH}:${v22}`);
       expect(nodeManagerLaunchPath(join(v22, 'claude'), path)).toBe(`${v22}:${DESKTOP_PATH}:${v22}`);
       expect(claude()).toBe(join(v22, 'claude'));
+      expect(registry.pathsPutBack()).toBe(1);
+      // A reload that changed nothing and fails puts back no PATH: the managers' places are read anew, the same.
+      file(join(home, '.nvm/alias/default'), '22\n');
+      const same = registry.snapshot();
+      registry.load();
+      registry.restore(same);
+      expect(registry.pathsPutBack()).toBe(1);
     } finally {
       stop();
       if (hostAgents === undefined) delete process.env['BOITE_HOST_AGENTS'];

@@ -258,6 +258,12 @@ export function createAcpDriver(deps: AcpDeps, memory: AcpMemory = { costPerProc
       sessions.takeIdle(threadId)?.close(null);
     },
 
+    releaseMoved(threadId: ThreadId): void {
+      // A command or a delegation an earlier turn left keeps its process, as it does when the program moves outside Boite.
+      if (sessions.current.get(threadId)?.keepsWork() === true) return;
+      sessions.takeIdle(threadId)?.close(null);
+    },
+
     shutdown(): void {
       const open = sessions.takeAll();
       places.clear();

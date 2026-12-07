@@ -627,7 +627,10 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
   const linked = npmLinkedPath(program);
   const bin = linked === null ? '' : join(linked.slice(0, linked.indexOf(`${sep}lib${sep}node_modules${sep}`)), 'bin');
   const first = linked !== null
-    ? installHolding(applied.roots, linked) ?? places.find((place) => place.dir === bin || realpathOr(place.dir) === realpathOr(bin))?.dir ?? null
+    // Its prefix is also read by its real path, as the managers' roots are (`~/.nvm` a link to another disk); the
+    // `lib/node_modules` under it stays as linked.
+    ? installHolding(applied.roots, linked) ?? installHolding(applied.roots, join(realpathOr(dirname(bin)), 'bin'))
+      ?? places.find((place) => place.dir === bin || realpathOr(place.dir) === realpathOr(bin))?.dir ?? null
     // An install's own `node` is its Node, which an `npm` candidate with no command link starts its package's script with,
     // even a link to another install's Node (an asdf `path:` one or an nvm version to another): that `bin`'s `npm` is
     // the install's, a place or one a manager lays out, read by the path asked for before its real path.
@@ -673,6 +676,12 @@ export function nodeManagersApplied(): boolean {
 /** What a failed reload puts back with the provider list. */
 export function nodeManagerState(): { path: string | undefined; read: { places: Place[]; roots: string[]; managers: Manager[] } | null } {
   return { path: process.env['PATH'], read: applied === null ? null : { places: applied.places, roots: applied.roots, managers: applied.managers } };
+}
+
+/** True when two states name the same PATH and the same managers' places, by content: each load builds them anew. */
+export function sameNodeManagerState(a: ReturnType<typeof nodeManagerState>, b: ReturnType<typeof nodeManagerState>): boolean {
+  const text = (state: ReturnType<typeof nodeManagerState>) => JSON.stringify(state, (_key, value: unknown) => (value instanceof Set ? [...value].sort() : value));
+  return text(a) === text(b);
 }
 
 export function restoreNodeManagerState(state: ReturnType<typeof nodeManagerState>): void {
