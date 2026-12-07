@@ -747,6 +747,16 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     expect(countEvents(harness.core.journal, 'account.checked')).toBe(rows + 1);
   });
 
+  test('removing an account forgets the sign-in refusals counted for it', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const refused = await client.call('accounts.add', { providerId, label: 'Refused then removed', useDefaultLocation: false });
+    harness.core.accounts.authenticationFailed(refused.id);
+    expect(harness.core.accounts.refusalsRecorded(refused.id)).toBe(1);
+    await client.call('accounts.remove', { accountId: refused.id });
+    expect(harness.core.accounts.refusalsRecorded(refused.id)).toBe(0);
+  });
+
   test('a profile whose login lives outside any file reads unknown rather than unauthenticated', async () => {
     const client = await harness.connect();
     const providerId = await addLoginProvider(harness, client);
