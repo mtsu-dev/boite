@@ -1736,7 +1736,11 @@ test('a turn the parent there started with delegate send is cut by a restart han
   // Before, nothing kept it: the handoff skips sub-work, and delegation only kept local children.
   expect(pc.core.journal.getSetting('delegation-restart-cut')).toEqual([{ childId: child.thread.id, turnId: cut.id }]);
   await pc.core.delegation.remote.flush(desk.core.coordination.card().coreId);
-  expect(desk.core.delegation.remote.child(threadId, child.thread.id)?.state).toMatchObject({ lastTurn: { id: cut.id, status: 'stopped' }, restarting: true });
+  // flush is best effort while an earlier report is in flight, the new turn's on its timer on a slow
+  // runner: wait for the report of the cut to arrive before checking the receiving machine.
+  const state = () => desk.core.delegation.remote.child(threadId, child.thread.id)?.state;
+  await waitFor(() => state()?.lastTurn?.id === cut.id && state()?.restarting === true);
+  expect(state()).toMatchObject({ lastTurn: { id: cut.id, status: 'stopped' }, restarting: true });
   expect(pc.core.delegation.resumeAfterRestart()).toBe(1);
   await waitFor(() => pc.core.journal.listTurns(child.thread.id)[2]?.status === 'done');
   const resumed = pc.core.journal.listTurns(child.thread.id)[2]!;
