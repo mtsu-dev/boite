@@ -63,8 +63,8 @@ function fold(path: string): string {
  * copied into a folder of the user's own. Read from where the copy sits: a
  * global npm install, a package manager's folder, the Nix store or a snap, or
  * the folder of one of the profile's own `file` candidates (the agent's own
- * installer, or Boite's managed release). `program` is the copy as the update
- * row names it, its links followed.
+ * installer, or Boite's managed release). `program` is the copy as PATH reaches
+ * it, links kept: npm's link names its prefix, and the rest reads its real path.
  */
 export function standaloneOwner(program: string, profile: OsProfile): string | null {
   if (npmInstallOf(program) !== null) return 'npm';

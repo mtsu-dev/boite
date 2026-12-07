@@ -1,6 +1,6 @@
 import type { Protocol, ProviderDescriptor } from '@boite/contracts';
 import { expandDescriptor } from './expand.ts';
-import { reject, asObject, asString, asBoolean, checkKeys, checkRoots, checkStringMap } from './validate-primitives.ts';
+import { reject, asObject, asString, asBoolean, checkKeys, checkRoots, checkAgentEnv } from './validate-primitives.ts';
 import { checkProfiles } from './validate-profile.ts';
 import { checkAuth, checkLogin, checkIsolation, checkSeedFiles } from './validate-auth.ts';
 import { checkShared, checkSharedKeys, checkHookSources, checkModelSources, checkQuirks } from './validate-share.ts';
@@ -68,7 +68,7 @@ export function validateDescriptor(
 
   const profiles = checkProfiles(obj['profiles'], file, protocol as Protocol);
   if (obj['env'] !== undefined) {
-    const env = checkStringMap(obj['env'], file, 'env');
+    const env = checkAgentEnv(obj['env'], file, 'env');
     for (const profile of Object.values(profiles)) profile.env = { ...env, ...profile.env };
   }
 

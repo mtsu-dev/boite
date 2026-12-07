@@ -1093,6 +1093,11 @@ descriptor uses additional fields available to other providers:
 - `unsetEnv`, on an OS profile, names variables taken out of the inherited
   environment before the spawn, so a key the user set for their own tools cannot
   redirect the agent Boite runs.
+- None of a descriptor's environments (`env`, a profile's `env` and
+  `isolation`, `login.env`, a candidate's `updateEnv`) may set `PATH`, and
+  `unsetEnv` may not remove it, in any case: sessions, logins and updates find
+  the agent on the core's PATH, so they reach the same copy. Such a descriptor
+  is rejected naming the field.
 - `session`, on an OS profile, replaces `auth.session` on that OS. An empty list
   says the login can live outside any file there: the `auth.session` files still
   read `ok` when present, and without them its accounts read `unknown` and turns

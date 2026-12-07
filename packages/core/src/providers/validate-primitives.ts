@@ -67,6 +67,24 @@ export function checkRoots(value: unknown, file: string): string[] {
   return roots;
 }
 
+/** The message of a descriptor that sets or removes PATH for the agent. */
+export const PATH_KEPT = 'sessions, logins and updates find the agent on the core\'s PATH, so they reach the same copy';
+
+/** Rejects `name` when it is PATH in any case (Windows names it `Path`). */
+export function checkNotPath(name: string, file: string, field: string): void {
+  if (name.toUpperCase() === 'PATH') reject(file, field, 'a variable other than PATH', `${field} cannot be PATH: ${PATH_KEPT}`);
+}
+
+/**
+ * Variables a descriptor gives the agent's processes: a string map that leaves
+ * PATH alone, so which copy of the agent runs never depends on the process.
+ */
+export function checkAgentEnv(value: unknown, file: string, field: string): Record<string, string> {
+  const env = checkStringMap(value, file, field);
+  for (const name of Object.keys(env)) checkNotPath(name, file, `${field}.${name}`);
+  return env;
+}
+
 export function checkStringMap(value: unknown, file: string, field: string): Record<string, string> {
   const obj = asObject(value, file, field);
   const out: Record<string, string> = {};

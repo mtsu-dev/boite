@@ -2,7 +2,7 @@
 import type { OsProfile, Protocol, ProviderDescriptor } from '@boite/contracts';
 import { piArgs, PI_SESSION_OPTIONS, PI_VALUED } from '../drivers/pi/args.ts';
 import { OS_KEYS } from './expand.ts';
-import { reject, asObject, asString, asArray, checkKeys, checkStringMap } from './validate-primitives.ts';
+import { reject, asObject, asString, asArray, checkKeys, checkAgentEnv, checkNotPath } from './validate-primitives.ts';
 import { checkCandidate, checkInstall, checkUpdate } from './validate-install.ts';
 
 function checkProfile(value: unknown, file: string, field: string): OsProfile {
@@ -22,7 +22,7 @@ function checkProfile(value: unknown, file: string, field: string): OsProfile {
   const profile: OsProfile = {
     detect,
     executable,
-    isolation: checkStringMap(obj['isolation'] ?? {}, file, `${field}.isolation`),
+    isolation: checkAgentEnv(obj['isolation'] ?? {}, file, `${field}.isolation`),
   };
 
   if (obj['launch'] !== undefined) {
@@ -43,12 +43,14 @@ function checkProfile(value: unknown, file: string, field: string): OsProfile {
     profile.close = { processes };
   }
 
-  if (obj['env'] !== undefined) profile.env = checkStringMap(obj['env'], file, `${field}.env`);
+  if (obj['env'] !== undefined) profile.env = checkAgentEnv(obj['env'], file, `${field}.env`);
 
   if (obj['unsetEnv'] !== undefined) {
-    profile.unsetEnv = asArray(obj['unsetEnv'], file, `${field}.unsetEnv`).map((entry, index) =>
-      asString(entry, file, `${field}.unsetEnv[${index}]`),
-    );
+    profile.unsetEnv = asArray(obj['unsetEnv'], file, `${field}.unsetEnv`).map((entry, index) => {
+      const name = asString(entry, file, `${field}.unsetEnv[${index}]`);
+      checkNotPath(name, file, `${field}.unsetEnv[${index}]`);
+      return name;
+    });
   }
 
   if (obj['session'] !== undefined) {

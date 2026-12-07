@@ -287,11 +287,16 @@ test('a descriptor accepts version, status and SQLite login metadata and rejects
     field: 'profiles.linux.executable[0].major',
     message: 'an npm candidate names its package and takes no major',
   });
-  // The updater's environment never moves where programs are found: the update would reach another copy than sessions.
+  // No environment a descriptor gives the agent moves where programs are found: a session, a login and an update
+  // would reach different copies.
   expect(rejection(descriptor({ profiles: { linux: os([{ kind: 'path', value: 'lab', updateEnv: { LAB_MANAGED: '1', Path: '/elsewhere' } }]) } }))).toEqual({
     field: 'profiles.linux.executable[0].updateEnv.Path',
-    message: 'updateEnv cannot set PATH: the update must reach the copy sessions run',
+    message: "profiles.linux.executable[0].updateEnv.Path cannot be PATH: sessions, logins and updates find the agent on the core's PATH, so they reach the same copy",
   });
+  expect(rejection(descriptor({ env: { PATH: '/elsewhere' } })).field).toBe('env.PATH');
+  expect(rejection(descriptor({ profiles: { linux: { ...os([{ kind: 'path', value: 'lab' }]), env: { PATH: '/elsewhere' } } } })).field).toBe('profiles.linux.env.PATH');
+  expect(rejection(descriptor({ profiles: { linux: { ...os([{ kind: 'path', value: 'lab' }]), isolation: { PATH: '{isolationDir}' } } } })).field).toBe('profiles.linux.isolation.PATH');
+  expect(rejection(descriptor({ profiles: { linux: { ...os([{ kind: 'path', value: 'lab' }]), unsetEnv: ['LAB_KEY', 'path'] } } })).field).toBe('profiles.linux.unsetEnv[1]');
   expect(rejection(descriptor({ auth: { kind: 'oauth-cli', sqlite: { file: 'login.db', tables: ['a; drop'] } } })).field).toBe('auth.sqlite.tables[0]');
   expect(rejection(descriptor({ auth: { kind: 'oauth-cli', sqlite: { file: '../login.db', tables: ['credential'] } } })).field).toBe('auth.sqlite.file');
   expect(rejection(descriptor({ auth: { kind: 'oauth-cli', sqlite: { file: 'login.db', tables: [] } } })).field).toBe('auth.sqlite.tables');

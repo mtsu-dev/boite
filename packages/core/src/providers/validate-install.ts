@@ -4,7 +4,7 @@ import { isNpmSpec } from './npm.ts';
 import { NPM_ROOT } from './resolve.ts';
 import { PLAIN_VERSION, SHA256_HEX } from './install-latest.ts';
 import { safeEntryPath } from './install-unpack.ts';
-import { reject, asObject, asString, asBoolean, asArray, asPositiveInteger, checkKeys, checkStringMap } from './validate-primitives.ts';
+import { reject, asObject, asString, asBoolean, asArray, asPositiveInteger, checkKeys, checkAgentEnv } from './validate-primitives.ts';
 
 const CANDIDATE_KINDS: readonly ExecutableCandidate['kind'][] = ['path', 'file', 'npm'];
 
@@ -24,11 +24,8 @@ export function checkCandidate(value: unknown, file: string, field: string): Exe
   }
   const candidate: ExecutableCandidate = { kind: kind as ExecutableCandidate['kind'], value: candidateValue };
   if (obj['updateEnv'] !== undefined) {
-    candidate.updateEnv = checkStringMap(obj['updateEnv'], file, `${field}.updateEnv`);
-    // What a skipped launcher sets for the updater, never where programs are found: the update, the check that the
-    // release starts and every session must reach the same copy, the one PATH resolves for turns.
-    const path = Object.keys(candidate.updateEnv).find((key) => key.toUpperCase() === 'PATH');
-    if (path !== undefined) reject(file, `${field}.updateEnv.${path}`, 'variables other than PATH', 'updateEnv cannot set PATH: the update must reach the copy sessions run');
+    // What a skipped launcher sets for the updater, never where programs are found.
+    candidate.updateEnv = checkAgentEnv(obj['updateEnv'], file, `${field}.updateEnv`);
   }
   if (obj['major'] !== undefined) {
     // An npm candidate is already one package, and its program is `node`: there is no version to ask it.

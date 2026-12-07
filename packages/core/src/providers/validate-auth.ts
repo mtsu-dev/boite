@@ -1,6 +1,6 @@
 // Authentication, login, isolation policy and seeded file checks.
 import type { ProviderAuth, ProviderLogin, ProviderIsolation } from '@boite/contracts';
-import { reject, asObject, asString, asBoolean, asArray, checkKeys, checkStringMap } from './validate-primitives.ts';
+import { reject, asObject, asString, asBoolean, asArray, checkKeys, checkAgentEnv } from './validate-primitives.ts';
 import { checkRelative } from './validate-share.ts';
 
 const AUTH_KINDS: readonly ProviderAuth['kind'][] = ['oauth-cli', 'api-key', 'none'];
@@ -88,7 +88,7 @@ export function checkLogin(value: unknown, file: string): ProviderLogin {
     checkKeys(acp, ['methodId'], file, 'login.acp');
     login.acp = { methodId: asString(acp['methodId'], file, 'login.acp.methodId') };
   }
-  if (obj['env'] !== undefined) login.env = checkStringMap(obj['env'], file, 'login.env');
+  if (obj['env'] !== undefined) login.env = checkAgentEnv(obj['env'], file, 'login.env');
   if (obj['terminal'] !== undefined) {
     if (!hasCommand) reject(file, 'login.terminal', 'a login with a command', 'login.terminal types a command, and this login has none');
     login.terminal = asBoolean(obj['terminal'], file, 'login.terminal');

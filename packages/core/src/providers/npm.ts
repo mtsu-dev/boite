@@ -210,13 +210,17 @@ export function npmInstallOf(program: string): NpmInstall | null {
   return { prefix, packageDir, name };
 }
 
-/** The first path along `program`'s chain of links, each read by its text, that holds `marker`; null when none does. */
+/**
+ * The first path along `program`'s chain of links that holds `marker`, each
+ * link read by its text from its folder's real path, as the system follows it;
+ * null when none does, or when that path is not `program`.
+ */
 function linkedInto(program: string, marker: string): string | null {
   let path = program;
   for (let hops = 0; hops < 40; hops++) {
-    if (path.includes(marker)) return path;
+    if (path.includes(marker)) return realpathOr(path) === realpathOr(program) ? path : null;
     try {
-      path = resolve(dirname(path), readlinkSync(path));
+      path = resolve(realpathOr(dirname(path)), readlinkSync(path));
     } catch {
       return null;
     }

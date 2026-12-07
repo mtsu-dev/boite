@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { isNpmSpec, npmRetirePath, resolveNpm } from '../src/providers/npm.ts';
+import { isNpmSpec, npmInstallOf, npmRetirePath, resolveNpm } from '../src/providers/npm.ts';
 import { forgetWhich } from '../src/providers/which.ts';
 
 const windows = process.platform === 'win32';
@@ -34,6 +34,28 @@ afterEach(() => {
 });
 
 describe('npm candidates', () => {
+  test.skipIf(windows)('a prefix whose lib/node_modules is a link is read from the link npm wrote, followed as the system does', () => {
+    // `<prefix>/lib/node_modules` on another disk, and `active` a link to `<prefix>/bin` elsewhere in the home.
+    install('@lab/agent', { version: '1.0.0', bin: { lab: 'cli.js' } }, ['cli.js']);
+    const modules = join(prefix, 'lib', 'node_modules');
+    const disk = join(prefix, '..', `${prefix.split('/').at(-1)}-disk`);
+    rmSync(disk, { recursive: true, force: true });
+    renameSync(modules, disk);
+    symlinkSync(disk, modules);
+    mkdirSync(join(prefix, 'bin'), { recursive: true });
+    symlinkSync('../lib/node_modules/@lab/agent/cli.js', join(prefix, 'bin', 'lab'));
+    const home = join(prefix, 'home');
+    mkdirSync(home, { recursive: true });
+    symlinkSync(join(prefix, 'bin'), join(home, 'active'));
+    try {
+      expect(npmInstallOf(join(prefix, 'bin', 'lab'))?.prefix).toBe(prefix);
+      // `../lib` from `active` would be `<prefix>/home/lib`; the system reads it from `<prefix>/bin`.
+      expect(npmInstallOf(join(home, 'active', 'lab'))?.prefix).toBe(prefix);
+    } finally {
+      rmSync(disk, { recursive: true, force: true });
+    }
+  });
+
   test.skipIf(windows)('a path npm replaces is parked under the name arborist gives it', () => {
     // Names arborist's `retire-path.js` (npm 11.20) gives these paths.
     expect(npmRetirePath('/home/u/.npm-global/lib/node_modules/@opencode/cli')).toBe('/home/u/.npm-global/lib/node_modules/@opencode/.cli-dadbR8H9');
