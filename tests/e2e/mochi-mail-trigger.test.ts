@@ -13,8 +13,8 @@ import { startUi } from './lib/ui.ts';
  * over, the access card whose Connect opens Google's page for the connector,
  * the trigger the Go covers, then a mail that wakes it. The fake connector
  * signs in by itself and reaches no provider.
- * Captures at desktop and phone widths: the plan card, the trigger card and
- * the Mail form.
+ * Captures at desktop and phone widths: the plan card, the trigger card, the
+ * Mail form, and its sort when the models could not be listed.
  */
 const ARTIFACTS = join(import.meta.dir, '.artifacts', 'mochi-mail-trigger');
 const DESKTOP = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
@@ -139,4 +139,32 @@ test('a mochi installs a Mail trigger with two cards the owner answers, and the 
   await page.evaluate(`${visible(card)}.scrollIntoView({ block: 'center' })`);
   expect(await page.evaluate<boolean>(reachable(`${card} [data-testid="trigger-test"]`))).toBe(true);
   await capture('trigger-card-phone.png');
+
+  // 6. The sort's models are asked for once: when that fails, the field waits for Try again.
+  await page.evaluate(`(() => {
+    const client = window.__boiteTest.workspace.active.client, call = client.call.bind(client);
+    window.__modelsAsked = 0;
+    client.call = (method, params) => method === 'agents.mail.models' ? (window.__modelsAsked++, Promise.reject(new Error('the models are out of reach'))) : call(method, params);
+    window.__restoreCall = () => { client.call = call; };
+  })()`);
+  await page.evaluate(`${visible(`${card} [data-testid="trigger-edit"]`)}.click()`);
+  await page.waitFor(`!!${visible('[data-testid="trigger-mail-sort"]')}`);
+  await page.evaluate(`${visible('[data-testid="trigger-mail-sort"]')}.click()`);
+  const sortRows = '[data-testid="trigger-mail-sort-menu"] [role=menuitemradio]';
+  await page.waitFor(`!!${visible(sortRows)}`);
+  await page.evaluate(`[...document.querySelectorAll(${JSON.stringify(sortRows)})].find(row => row.textContent.includes('A small model sorts first')).click()`);
+  const retry = '[data-testid="trigger-mail-models-retry"]';
+  await page.waitFor(`!!${visible(retry)}`);
+  await page.evaluate(`${visible(retry)}.scrollIntoView({ block: 'center' })`);
+  expect(await page.evaluate<boolean>(reachable(retry))).toBe(true);
+  await capture('mail-sort-failed-phone.png');
+  await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
+  await page.waitFor(`!!${visible(retry)}`);
+  await page.evaluate(`${visible(retry)}.scrollIntoView({ block: 'center' })`);
+  expect(await page.evaluate<boolean>(reachable(retry))).toBe(true);
+  await capture('mail-sort-failed-desktop.png');
+  expect(await page.evaluate<number>('window.__modelsAsked')).toBe(1);
+  await page.evaluate('window.__restoreCall()');
+  await page.evaluate(`${visible(retry)}.click()`);
+  await page.waitFor(`!!${visible('[data-testid="trigger-mail-sort-model"]')}`);
 }, 90000);
