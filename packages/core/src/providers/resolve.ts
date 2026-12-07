@@ -5,7 +5,7 @@ import { currentOs } from '../paths.ts';
 import { codexBehindLauncher } from './codex-launcher.ts';
 import { substituteHome } from './expand.ts';
 import { nodeManagerOf, staleNodeShim } from './node-managers.ts';
-import { globalRoots, resolveNpm } from './npm.ts';
+import { globalRoots, npmInstallOf, resolveNpm } from './npm.ts';
 import { BOITEOS_AGENT_SHIM } from './opencode.ts';
 import { prefixPackageOf } from './termux.ts';
 import { majorAt, pendingVersion } from './versions.ts';
@@ -205,7 +205,8 @@ export function wrapperChain(found: string, every = false, PATH = process.env['P
   const wraps = (path: string): boolean => {
     if (!startsWithShebang(path) || prefixPackageOf(path) !== null) return false;
     const real = realpathOr(path);
-    return !real.includes(`${sep}node_modules${sep}`) && nodeManagerOf(path) === null && nodeManagerOf(real) === null;
+    // A package npm installed, its `node_modules` a link to another disk included, runs itself.
+    return !real.includes(`${sep}node_modules${sep}`) && npmInstallOf(path) === null && nodeManagerOf(path) === null && nodeManagerOf(real) === null;
   };
   if (!wraps(found)) return [];
   const name = basename(found);

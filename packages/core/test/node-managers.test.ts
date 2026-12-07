@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { OsProfile } from '@boite/contracts';
-import { nodeManagerDirs, nodeManagerLaunchPath, nodeManagerOf, pathWithNodeManagers, refreshNodeManagers, useNodeManagers } from '../src/providers/node-managers.ts';
+import { nodeManagerDirs, nodeManagerLaunchPath, nodeManagerOf, nodeManagersApplied, pathWithNodeManagers, refreshNodeManagers, useNodeManagers } from '../src/providers/node-managers.ts';
+import { npmInstallOf } from '../src/providers/npm.ts';
 import { npmUpdate } from '../src/providers/update-npm.ts';
 import { Bus } from '../src/bus.ts';
 import { Journal } from '../src/journal.ts';
@@ -73,8 +74,16 @@ afterEach(() => {
 });
 
 describe.skipIf(!posix)('Node version managers', () => {
-  test('nothing is added for a home without a manager', () => {
+  test('nothing is added for a home without a manager, and a launch reads nothing more', () => {
     expect(dirs()).toEqual([]);
+    const saved = process.env['PATH'];
+    const stop = useNodeManagers(process.env, home, 'linux');
+    try {
+      expect(process.env['PATH']).toBe(saved);
+      expect(nodeManagersApplied()).toBe(false);
+    } finally {
+      stop();
+    }
   });
 
   test('nvm: the default alias picks the newest install of its major', () => {
@@ -428,6 +437,22 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(nodeManagerLaunchPath(join(own, 'codex'), process.env['PATH'])).toBe(`${own}:${process.env['PATH']}`);
     } finally {
       linked();
+    }
+    // First on the inherited PATH, with fnm appended and holding Codex too: the copy is that package, not a launcher
+    // in front of fnm's, and its update goes to its own prefix.
+    const fnm = prefix(join(home, '.local/share/fnm/node-versions/v22.11.0/installation'));
+    link('../node-versions/v22.11.0/installation', join(home, '.local/share/fnm/aliases/default'));
+    process.env['PATH'] = `${own}:${system}:${DESKTOP_PATH}`;
+    const both = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      expect(process.env['PATH']).toBe(`${own}:${system}:${DESKTOP_PATH}:${fnm}:${join(home, '.asdf/shims')}`);
+      expect(which('codex')).toBe(join(own, 'codex'));
+      expect(programBehindWrappers(join(own, 'codex'))).toBe(join(own, 'codex'));
+      expect(npmInstallOf(join(own, 'codex'))?.prefix).toBe(dirname(own));
+    } finally {
+      both();
+      forgetWhich();
     }
   });
 

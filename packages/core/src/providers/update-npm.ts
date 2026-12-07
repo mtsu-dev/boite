@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import type { OsProfile } from '@boite/contracts';
 import { binNames, npmCommandIn, npmInstallOf, npmParked, npmReplacedPaths, restoreNpmParked, type NpmCommand, type NpmInstall } from './npm.ts';
 import { recheckVersions } from './versions.ts';
 import { forgetWhich } from './which.ts';
-import { filePaths, programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
+import { filePaths, programBehindWrappers, resolveCommand, systemPath, type ResolvedCommand } from './resolve.ts';
 
 /** `npm install -g` of an agent's package at the version the registry named, run in place of the agent's own updater. */
 export interface NpmUpdate {
@@ -111,6 +111,18 @@ export interface PutBack {
   profile: OsProfile;
 }
 
+/**
+ * The copy a launcher in front of `command` runs when the probe starts it by
+ * its path: with the PATH the candidate's `updateEnv` gives it, read from the
+ * launcher's own folder on (a launcher runs the first copy after it).
+ */
+function probedProgram(command: ResolvedCommand): string {
+  const entries = (command.updateEnv['PATH'] ?? process.env['PATH'] ?? '').split(delimiter);
+  const folder = systemPath(dirname(command.shown));
+  const at = entries.findIndex((entry) => isAbsolute(entry) && (entry === dirname(command.shown) || systemPath(entry) === folder));
+  return programBehindWrappers(command.shown, entries.slice(Math.max(at, 0)).join(delimiter));
+}
+
 /** Reads of the version after an install before the release counts as broken: the first start of a fresh program can be slow. */
 const START_TRIES = 2;
 
@@ -125,11 +137,6 @@ const START_TRIES = 2;
  * package. The program the agent resolves to must sit in the package npm
  * installed: another copy that answers on PATH is not the one updated.
  */
-/** The copy a launcher in front of `command` runs when the probe starts it: with the PATH the candidate's `updateEnv` gives it. */
-function probedProgram(command: ResolvedCommand): string {
-  return programBehindWrappers(command.shown, command.updateEnv['PATH'] ?? process.env['PATH']);
-}
-
 export async function installKeepingStart(npm: NpmUpdate, fallback: string | null, name: string, io: PutBack): Promise<string> {
   const previous = npmManifestVersion(npm.install) ?? fallback;
   const said = await io.install(npm);
@@ -265,8 +272,11 @@ function realpathOr(path: string): string {
 
 /** True when the program sits in the install's package, or is npm's Windows shim in its prefix for one of the package's commands. */
 function installedBy(install: NpmInstall, program: string): boolean {
-  const inner = relative(install.packageDir, program);
-  if (inner !== '' && !inner.startsWith('..') && !isAbsolute(inner)) return true;
+  // The package by its path under the prefix and by its real one: a `node_modules` that is a link to another disk.
+  for (const dir of new Set([install.packageDir, realpathOr(install.packageDir)])) {
+    const inner = relative(dir, program);
+    if (inner !== '' && !inner.startsWith('..') && !isAbsolute(inner)) return true;
+  }
   if (process.platform !== 'win32' || relative(install.prefix, dirname(program)) !== '') return false;
   const name = basename(program).toLowerCase();
   return binNames(install.packageDir).some((bin) => ['.cmd', '.ps1'].some((ext) => name === `${bin}${ext}`.toLowerCase()));

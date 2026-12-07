@@ -872,7 +872,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; launcher?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; launcher?: boolean; launcherAfter?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -888,9 +888,10 @@ describe('harness updates', () => {
         // Pi's profile also runs the script the package declares, with no link needed.
         // An ACP profile may name the package's file outright, behind a command only another copy provides.
         // A launcher first on PATH runs the next copy; the update's environment gives it a PATH where that is another one.
-        if (release.launcher === true) {
+        // Or a PATH where another copy comes before the launcher, which still runs the first copy after its own folder.
+        if (release.launcher === true || release.launcherAfter === true) {
           writeFileSync(join(early, 'fake-agent'), '#!/bin/sh\nself=$(dirname "$0")\nIFS=:\nfor d in $PATH; do [ "$d" = "$self" ] && continue; [ -x "$d/fake-agent" ] && exec "$d/fake-agent" "$@"; done\nexit 127\n', { mode: 0o755 });
-          return { ...own, updateEnv: { PATH: [early, other, saved].join(delimiter) } };
+          return { ...own, updateEnv: { PATH: (release.launcherAfter === true ? [other, early, dirname(layout.link), saved] : [early, other, saved]).join(delimiter) } };
         }
         if (release.fileCandidate === true) return [{ kind: 'path', value: 'other-agent' }, { kind: 'file', value: join(layout.scope, 'fake-agent', 'bin', 'agent') }];
         return release.npmCandidate === true ? [own, { kind: 'npm', value: '@boite-test/fake-agent#fake-agent' }] : own;
@@ -937,7 +938,7 @@ describe('harness updates', () => {
       ].join('\n'));
       harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
       expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0', pending: true });
-      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 30000);
+      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || (release.launcherAfter === true && list[0]?.state === 'idle' && list[0]?.current === '1.1.0'), 30000);
       await client.call('providers.update', { providerId: 'update-fake' });
       await waitFor(() => existsSync(calls));
       const later = during({ first: dirname(layout.link), other, early, saved });
@@ -1054,6 +1055,12 @@ describe('harness updates', () => {
     expect(broken.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0/);
     expect(broken.update.skipped).toBe('1.1.0');
     expect(broken.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release that starts is kept when the update\'s PATH puts another copy before the launcher, which runs the one updated', async () => {
+    const kept = await npmChangedDuring(() => {}, false, { launcherAfter: true });
+    expect(kept.update).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
+    expect(kept.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('a release that does not start is put back and skipped even when a reload changed PATH meanwhile', async () => {

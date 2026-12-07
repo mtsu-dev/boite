@@ -603,9 +603,10 @@ export function nodeManagerNpmRoots(): string[] {
   return [...new Set(roots)].filter((root) => existsSync(root));
 }
 
-/** True once `useNodeManagers` applied to this core (Linux and macOS servers). */
+/** True once `useNodeManagers` applied to this core (Linux and macOS servers) and found a manager in its home. */
 export function nodeManagersApplied(): boolean {
-  return applied !== null;
+  // A home without any manager: a launch reads nothing more (a reload that finds one turns this on).
+  return applied !== null && (applied.roots.length > 0 || applied.places.length > 0 || applied.managers.some((manager) => (manager.aside ?? []).length > 0));
 }
 
 /** What a failed reload puts back with the provider list. */

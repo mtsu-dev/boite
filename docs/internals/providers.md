@@ -868,7 +868,9 @@ resolves (`lts-iron`, mise's `ref:`, a `ref:` asdf has no install for) adds no
 install: the shims answer for it. An asdf `path:<dir>` counts when its `bin`
 holds an executable `node`, and only the packages its npm installed
 (`lib/node_modules`, also by its real path when it is a link) run with that
-Node, not a native program beside it
+Node, not a native program beside it. Such a package is its own program, not a
+launcher in front of another copy, and its update goes to that prefix, read
+from the links npm wrote
 (`path:/usr/local` and its `git`). Last in the list, it goes on PATH in its
 place. Before another version, the list stops there: asdf 0.16 and later try it
 after every other version, older ones in its place, so its shims decide from it
@@ -915,7 +917,8 @@ another copy the one that runs, or left none: it fails asking to check again.
 The check after npm starts only the copy it resolved in the installed
 package, so a reload during that check cannot credit it with another copy's
 answer; a launcher in front is followed with the PATH the candidate's
-`updateEnv` gives the check, the one it runs with. When another copy answers after npm (a reload during it followed a new
+`updateEnv` gives the check, the one it runs with, from the launcher's own
+folder on (a launcher runs the first copy after it). When another copy answers after npm (a reload during it followed a new
 default), or none does, what npm wrote is started as each of the profile's
 candidates reaches it in that prefix, with the candidate's arguments and
 environment: a `path` candidate by `<prefix>/bin/<name>` (one the manifest

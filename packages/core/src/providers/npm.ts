@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { currentOs, homePath } from '../paths.ts';
 import { nodeManagerNpmRoots } from './node-managers.ts';
@@ -193,8 +193,10 @@ export function binNames(packageDir: string): string[] {
  */
 export function npmInstallOf(program: string): NpmInstall | null {
   const windows = currentOs() === 'windows';
-  const real = realpathOr(program);
   const marker = windows ? `${sep}node_modules${sep}` : `${sep}lib${sep}node_modules${sep}`;
+  const resolved = realpathOr(program);
+  // A `lib/node_modules` that is a link to another disk: the links npm wrote, followed by their text, name the prefix.
+  const real = resolved.includes(marker) || windows ? resolved : (linkedInto(program, marker) ?? resolved);
   // Windows paths compare without case: `Node_Modules` is the same folder.
   const at = (windows ? real.toLowerCase() : real).indexOf(marker);
   if (at < 0) return null;
@@ -206,6 +208,20 @@ export function npmInstallOf(program: string): NpmInstall | null {
   // A `node_modules` alone proves nothing on Windows: npm's own shim beside it does.
   if (windows && !binNames(packageDir).some((bin) => existsSync(join(prefix, `${bin}.cmd`)))) return null;
   return { prefix, packageDir, name };
+}
+
+/** The first path along `program`'s chain of links, each read by its text, that holds `marker`; null when none does. */
+function linkedInto(program: string, marker: string): string | null {
+  let path = program;
+  for (let hops = 0; hops < 40; hops++) {
+    if (path.includes(marker)) return path;
+    try {
+      path = resolve(dirname(path), readlinkSync(path));
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /**
