@@ -102,10 +102,12 @@ reaches, its links followed as the system does (a link's text from its folder's
 real path): the prefix is the one whose `bin` npm wrote the command in, so a
 prefix whose `lib/node_modules` is a link to another disk, or to another
 prefix's, is still updated by npm into that prefix. An update that waited
-runs only while the agent is still that copy: the same program and the same
-npm prefix, since two prefixes sharing one `lib/node_modules` run one program.
-An update picks its copy, and the check after npm reads which copy answers,
-with no provider reload under way: a reload applies its PATH before its reads
+runs only while the agent is still that copy: the same program and the npm
+prefix read when it was asked, since two prefixes sharing one
+`lib/node_modules` run one program, each with its own Node. For the same
+reason the check after npm counts only the prefix npm installed into, not
+another one sharing its package. An update picks its copy, and the check after
+npm reads which copy answers, with no provider reload under way: a reload applies its PATH before its reads
 settle, and puts the old one back when it fails. An agent that starts through a
 launcher is not updated while the core's PATH holds a relative or empty entry
 between the launcher's folder and the copy's: each process reads it from its

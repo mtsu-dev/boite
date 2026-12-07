@@ -110,6 +110,23 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
   });
 
+  test('a command npm linked in an ordinary prefix keeps its PATH when an asdf `path:` install\'s lib/node_modules is a link to that prefix\'s', () => {
+    const local = prefix(join(home, 'usr/local'));
+    const own = prefix(join(home, 'opt/node20'));
+    file(join(home, '.asdf/shims/node'), '#!/bin/sh\n', 0o755);
+    rmSync(join(dirname(own), 'lib/node_modules'), { recursive: true });
+    symlinkSync(join(dirname(local), 'lib/node_modules'), join(dirname(own), 'lib/node_modules'));
+    file(join(home, '.tool-versions'), `nodejs path:${dirname(own)}\n`);
+    process.env['PATH'] = `${local}:${DESKTOP_PATH}`;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    try {
+      expect(nodeManagerLaunchPath(join(local, 'codex'), process.env['PATH'])).toBeNull();
+      expect(nodeManagerLaunchPath(join(own, 'codex'), process.env['PATH'])?.split(':')[0]).toBe(own);
+    } finally {
+      stop();
+    }
+  });
+
   test('nothing is added for a home without a manager, and a launch reads nothing more', () => {
     expect(dirs()).toEqual([]);
     const saved = process.env['PATH'];

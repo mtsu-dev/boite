@@ -590,13 +590,15 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
   const real = realpathOr(program);
   // The places Boite added, then the installs a manager the inherited PATH names selects, an asdf `path:` one included.
   const selected = applied.managers.flatMap((manager) => [...manager.places.filter((place) => place.shim !== true), ...(manager.aside ?? [])]);
-  // The install whose `bin` npm wrote the command in first, a manager's or one a place names (an asdf `path:`): its
-  // `lib/node_modules` may be a link to another install's, which its real path would name.
+  const places = [...applied.places, ...selected];
+  // A command npm linked names its install, the prefix whose `bin` holds it, and nothing else does: its `lib/node_modules`
+  // may be a link to another install's (an asdf `path:` one to an nvm version's, or to `/usr/local`'s), which its real
+  // path would name instead.
   const linked = npmLinkedPath(program);
-  const holding = (path: string): string | null => installHolding(applied!.roots, path) ?? [...applied!.places, ...selected].find((place) => place.scopes.some((scope) => inside(scope, path)))?.dir ?? null;
-  const first = (linked === null ? null : holding(linked)) ?? installHolding(applied.roots, real)
-    ?? [...applied.places, ...selected].find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir
-    ?? null;
+  const bin = linked === null ? '' : join(linked.slice(0, linked.indexOf(`${sep}lib${sep}node_modules${sep}`)), 'bin');
+  const first = linked !== null
+    ? installHolding(applied.roots, linked) ?? places.find((place) => place.dir === bin || realpathOr(place.dir) === realpathOr(bin))?.dir ?? null
+    : installHolding(applied.roots, real) ?? places.find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir ?? null;
   if (first === null) return null;
   // Added in front, never moved: a launcher (the BoiteOS one) runs the first copy after its own folder, which must stay there.
   // The rest is kept as written, an empty entry (the current directory on POSIX, all of an empty PATH) included.

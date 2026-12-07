@@ -85,6 +85,8 @@ interface Target {
   found: string;
   /** What PATH resolves, a launcher in front of `found` included. */
   shown: string;
+  /** The npm prefix `found` named when the target was read ({@link programAt}). */
+  prefix: string | null;
 }
 
 /**
@@ -528,7 +530,7 @@ export class HarnessUpdates {
     // An updater just rewrote the program, or it was never asked its version: a
     // candidate that names a major resolves once the program has answered.
     // The program as installed, a launcher included: an updater reads its install method from what the launcher sets.
-    if (via === undefined && resolveCommand(target.profile, true, true) === null) await this.#core.providers.settle(this.versionTimeoutMs);
+    if (via === undefined && resolveCommand(target.profile, true, true) === null) await this.#core.providers.settle(this.versionTimeoutMs).then(() => this.#core.providers.betweenReloads(() => null));
     const command = via?.command ?? resolveCommand(target.profile, true, true);
     if (command === null) throw new Error(`${target.descriptor.name} is not on this machine any more`);
     const label = via?.label ?? args.join(' ');

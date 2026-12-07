@@ -132,22 +132,27 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   const said = await io.install(npm);
   // The version the program printed at its last successful start.
   let answered = '';
+  // What PATH resolves, and it again when it is the copy npm installed, read together with no reload under way.
+  const answering = (): { now: ResolvedCommand | null; ours: ResolvedCommand | null } => {
+    const now = resolveCommand(io.profile, false, true);
+    return { now, ours: now !== null && installedHere(npm.install, programBehindWrappers(now.shown)) ? now : null };
+  };
   const fails = async (): Promise<string | null> => {
     let reason = '';
     for (let tries = 0; tries < START_TRIES; tries++) {
       // The install may have moved or removed what PATH and the version cache knew.
-      let now = await io.betweenReloads(() => { forgetWhich(); recheckVersions(); return resolveCommand(io.profile, false, true); });
+      let read = await io.betweenReloads(() => { forgetWhich(); recheckVersions(); return answering(); });
       // A candidate that names a major resolves once a program has answered.
-      const error = now === null ? await io.starts().then(() => null, messageOf) : null;
-      now ??= await io.betweenReloads(() => resolveCommand(io.profile, false, true));
+      const error = read.now === null ? await io.starts().then(() => null, messageOf) : null;
+      if (read.now === null) read = await io.betweenReloads(answering);
       // What answers must be the copy npm installed, wherever the release moved it in its package, not another one on
       // PATH; that copy is the one started, so a reload meanwhile cannot credit it with another's answer.
-      if (now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)))) {
+      if (read.ours === null) {
         reason = error ?? `the program that answers is not in ${npm.install.packageDir}`;
         continue;
       }
       try {
-        answered = await io.starts(now);
+        answered = await io.starts(read.ours);
         return null;
       } catch (failure) {
         reason = messageOf(failure);
@@ -169,8 +174,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   if (reason === null) return said;
   // Another copy answers while the one npm installed starts by its own path: something else (a reload following a
   // Node manager's new default) moved the agent, and the release is fine: nothing to put back or skip.
-  const now = await io.betweenReloads(() => resolveCommand(io.profile, false, true));
-  const elsewhere = now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)));
+  const elsewhere = (await io.betweenReloads(answering)).ours === null;
   if (elsewhere && (await installedRuns())) {
     throw new Error(`\`${npm.label}\` installed into ${npm.install.prefix}, where it starts, but ${name} now runs from another copy: check again`);
   }
@@ -256,6 +260,17 @@ function realpathOr(path: string): string {
   } catch {
     return path;
   }
+}
+
+/**
+ * True when `program`, as PATH reaches it, is the install's copy: in its
+ * package, and of its prefix when the link npm wrote names one, since another
+ * prefix whose `lib/node_modules` is a link to this one's runs the same files
+ * with its own Node.
+ */
+function installedHere(install: NpmInstall, program: string): boolean {
+  const prefix = npmInstallOf(program)?.prefix;
+  return installedBy(install, realpathOr(program)) && (prefix === undefined || realpathOr(prefix) === realpathOr(install.prefix));
 }
 
 /** True when the program sits in the install's package, or is npm's Windows shim in its prefix for one of the package's commands. */

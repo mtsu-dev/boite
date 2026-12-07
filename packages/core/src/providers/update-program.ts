@@ -25,18 +25,23 @@ export function programIdentity(program: string): string {
   }
 }
 
-/** {@link programIdentity} of `found`, beside `found` itself (the link npm wrote names its prefix) and the `shown` PATH resolves. */
-export function programAt(found: string, shown: string): { program: string; found: string; shown: string } {
-  return { program: programIdentity(found), found, shown };
+/**
+ * {@link programIdentity} of `found`, beside `found` itself, the `shown` PATH
+ * resolves, and the npm prefix the link PATH reaches names, read now: a link
+ * repointed later to another prefix sharing one `lib/node_modules` keeps
+ * `found` and `program`, not `prefix`.
+ */
+export function programAt(found: string, shown: string): { program: string; found: string; shown: string; prefix: string | null } {
+  return { program: programIdentity(found), found, shown, prefix: npmInstallOf(found)?.prefix ?? null };
 }
 
 /**
  * Whether `now` is still the copy an update was asked for: the same route and
- * program, and the same npm prefix read from the link PATH reaches, since two
+ * program, and the same npm prefix as read when it was asked, since two
  * prefixes can share one `lib/node_modules` and so one program.
  */
-export function sameCopy(asked: { route: string; program: string; found: string }, now: { route: string; program: string; found: string }): boolean {
-  return now.route === asked.route && now.program === asked.program && npmInstallOf(now.found)?.prefix === npmInstallOf(asked.found)?.prefix;
+export function sameCopy(asked: { route: string; program: string; prefix: string | null }, now: { route: string; program: string; prefix: string | null }): boolean {
+  return now.route === asked.route && now.program === asked.program && now.prefix === asked.prefix;
 }
 
 /**

@@ -833,7 +833,8 @@ manager's own files at core startup, without starting a shell, and:
   Codex runs fnm's Node and nvm's Claude nvm's. The install is the one whose
   `bin` npm wrote the command in, read from that link: a `lib/node_modules`
   that is a link to another install's (an asdf `path:` one to an nvm
-  version's) still runs its own Node. A program under a Volta root
+  version's) still runs its own Node, and a command of the install linked to
+  (`/usr/local`'s, when no manager owns it) keeps its PATH. A program under a Volta root
   runs with Volta's shims first. Everything else keeps the PATH it is given:
   Boite's own commands, and the commands of a native agent (Claude's native
   install, OpenCode 2, Muse, Antigravity), whose `node` stays the first one on

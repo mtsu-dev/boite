@@ -96,6 +96,15 @@ function npmLayout(dataDir: string): { prefix: string; scope: string; link: stri
   return { prefix: realpathSync(prefix), scope: realpathSync(scope), link };
 }
 
+/** A second prefix under `dir` whose `lib/node_modules` is a link to `layout`'s, with npm's relative link in its `bin`; returns that `bin`. */
+function sharedPrefix(layout: ReturnType<typeof npmLayout>, dir: string): string {
+  const other = join(dir, 'npm');
+  for (const each of ['bin', 'lib']) mkdirSync(join(other, each), { recursive: true });
+  symlinkSync(join(layout.prefix, 'lib', 'node_modules'), join(other, 'lib', 'node_modules'));
+  symlinkSync('../lib/node_modules/@boite-test/fake-agent/bin/agent', join(other, 'bin', 'fake-agent'));
+  return join(other, 'bin');
+}
+
 /** Unix permissions decide the writability tests; root writes through them. */
 const unixUser = process.platform !== 'win32' && process.getuid?.() !== 0;
 
@@ -830,7 +839,7 @@ describe('harness updates', () => {
   }, 30000);
 
   /** Asks an update while a turn holds the agent, then moves PATH as a reload would: the update must not run. */
-  async function movedWhileWaiting(after: (first: string, second: string, saved: string) => string, said: string, shared = false): Promise<void> {
+  async function movedWhileWaiting(after: (first: string, second: string, saved: string) => string, said: string, shared = false, homeLink = false): Promise<void> {
     const saved = process.env['PATH'] ?? '';
     let first = '', second = '';
     try {
@@ -838,14 +847,13 @@ describe('harness updates', () => {
         const layout = npmLayout(dataDir);
         first = dirname(layout.link);
         // `shared`: the second prefix's `lib/node_modules` is a link to the first's, so both run one program.
-        if (shared) {
-          const other = join(dataDir, 'other', 'npm');
-          for (const dir of ['bin', 'lib']) mkdirSync(join(other, dir), { recursive: true });
-          symlinkSync(join(layout.prefix, 'lib', 'node_modules'), join(other, 'lib', 'node_modules'));
-          symlinkSync('../lib/node_modules/@boite-test/fake-agent/bin/agent', join(other, 'bin', 'fake-agent'));
-          second = join(other, 'bin');
-        } else second = dirname(npmLayout(join(dataDir, 'other')).link);
-        process.env['PATH'] = [first, saved].join(delimiter);
+        second = shared ? sharedPrefix(layout, join(dataDir, 'other')) : dirname(npmLayout(join(dataDir, 'other')).link);
+        // `homeLink`: PATH reaches the agent through a link of the user's own, `~/bin/fake-agent` to the first prefix's.
+        if (homeLink) {
+          mkdirSync(join(dataDir, 'home-bin'), { recursive: true });
+          symlinkSync(layout.link, join(dataDir, 'home-bin', 'fake-agent'));
+        }
+        process.env['PATH'] = [...(homeLink ? [join(dataDir, 'home-bin')] : []), first, saved].join(delimiter);
         return { kind: 'path', value: 'fake-agent' };
       });
       await client.call('providers.updates', { refresh: true });
@@ -877,6 +885,16 @@ describe('harness updates', () => {
     await movedWhileWaiting((first, second, saved) => [second, first, saved].join(delimiter), 'the update was asked for: check again', true);
   }, 30000);
 
+  test('an update that waited on a turn does not run when the user\'s own link to the agent now points into another prefix sharing its lib/node_modules', async () => {
+    // PATH and both real paths stay the same: only the link, read when the update was asked for, names the prefix.
+    await movedWhileWaiting((first, second, saved) => {
+      const link = join(dirname(dirname(first)), 'home-bin', 'fake-agent');
+      rmSync(link);
+      symlinkSync(join(second, 'fake-agent'), link);
+      return [dirname(link), first, saved].join(delimiter);
+    }, 'the update was asked for: check again', true, true);
+  }, 30000);
+
   test('a relative or empty PATH entry decides a launcher\'s copy only between the launcher\'s folder and the copy\'s', () => {
     const launched = { shown: '/opt/early/fake-agent', found: '/opt/npm/bin/fake-agent' };
     expect(() => assertOneCopy('Fake', launched, ['', '/opt/early', '/opt/npm/bin'].join(delimiter))).not.toThrow();
@@ -895,14 +913,15 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
     try {
       const { client, state } = await start('npm', 'update', undefined, (dataDir) => {
         layout = npmLayout(dataDir);
-        other = dirname(npmLayout(join(dataDir, 'other')).link);
+        // `sharedOther`: the other prefix runs this one's package through a link to its `lib/node_modules`.
+        other = release.sharedOther === true ? sharedPrefix(layout, join(dataDir, 'other')) : dirname(npmLayout(join(dataDir, 'other')).link);
         // A folder already on PATH that holds no copy yet, as a manager's shim folder can.
         early = join(dataDir, 'early');
         mkdirSync(early, { recursive: true });
@@ -1119,6 +1138,14 @@ describe('harness updates', () => {
     }, false);
     expect(held.update).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
     expect(held.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('the check after npm does not take another prefix sharing the package\'s lib/node_modules for the copy npm installed', async () => {
+    // A reload that succeeds puts the other prefix first during npm: same files, its own Node, not the copy updated.
+    const moved = await npmChangedDuring(({ first, other, saved }) => { process.env['PATH'] = [other, first, saved].join(delimiter); }, false, { sharedOther: true });
+    expect(moved.update.state).toBe('failed');
+    expect(moved.update.message).toContain('where it starts, but Fake updating agent now runs from another copy: check again');
+    expect(moved.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('an agent behind a launcher is not updated while a relative or empty PATH entry decides which copy that launcher runs', async () => {
