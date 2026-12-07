@@ -62,6 +62,7 @@ export class PushStream {
   // Chromium may drop the final frame during a burst; a still is sent when it settles.
   #framesInFlight = 0;
   #mayHaveDropped = false;
+  #lastData: string | undefined;
   #motion = false;
   #recentFrames: number[] = [];
   #params: Promise<void> = Promise.resolve();
@@ -129,7 +130,11 @@ export class PushStream {
     const session = this.#session;
     if (this.closed || !session || typeof frame.data !== 'string') return;
     this.#started = true;
-    if (this.#framesInFlight > 0) this.#mayHaveDropped = true;
+    // The same picture again shows nothing new: Chromium draws one on every screencast of the tab for a
+    // still any viewer takes. Taken for a burst, two viewers of a page at rest would take stills for each other.
+    const repeat = frame.data === this.#lastData;
+    this.#lastData = frame.data;
+    if (this.#framesInFlight > 0 && !repeat) this.#mayHaveDropped = true;
     this.#framesInFlight += 1;
     const arrivedAt = Date.now();
     this.#recentFrames.push(arrivedAt);

@@ -111,6 +111,38 @@ test('a page shown no wider than a panel scrolls in whole pictures', async () =>
   stream.close();
 });
 
+test('two viewers of one tab take a still each once a burst ends, then none for each other while the page rests', async () => {
+  // Chromium draws the page again on every screencast of the tab for a still any viewer takes, a few
+  // milliseconds after it is asked; the tab takes its stills one at a time.
+  const sessions: string[] = [], listeners = new Set<(params: Record<string, unknown>, sessionId: string | undefined) => void>();
+  let shown = 'page', frames = 0, stills = 0, lock: Promise<unknown> = Promise.resolve();
+  const drawn = () => {
+    for (const session of sessions) { const sessionId = ++frames; for (const listener of listeners) listener({ data: Buffer.from(shown).toString('base64'), sessionId }, session); }
+  };
+  const cdp: StreamCdp = {
+    send: async <T>(method: string) => {
+      if (method === 'Target.attachToTarget') { sessions.push(`viewer-${sessions.length}`); return { sessionId: sessions.at(-1) } as T; }
+      if (method === 'Page.captureScreenshot') { stills++; setTimeout(drawn, 5); await Bun.sleep(25); return { data: Buffer.from('still').toString('base64') } as T; }
+      return {} as T;
+    },
+    on: (_method, listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+  const oneAtATime = <T>(run: () => Promise<T>): Promise<T> => { const next = lock.then(run); lock = next.catch(() => {}); return next; };
+  const streams = [0, 1].map(() => new PushStream(cdp, 'target', { maxWidth: 1280, quality: 70 }, oneAtATime));
+  const taken: string[][] = [[], []];
+  streams.forEach((stream, i) => stream.attach(picture => { taken[i]!.push(text(picture)); picture.ack(); }));
+  for (const stream of streams) await stream.start();
+  await Bun.sleep(SCREENCAST_SETTLE_MS + SCREENCAST_ACK_PACE_MS + 100);
+  // The page changes faster than Chromium is let go: either viewer may have missed its last picture.
+  stills = 0;
+  const before = taken.map(pictures => pictures.length);
+  for (const page of ['b', 'c', 'd']) { shown = page; drawn(); await Bun.sleep(20); }
+  await Bun.sleep(1500);
+  expect(stills).toBe(2);
+  taken.forEach((pictures, i) => expect(pictures.slice(before[i]).filter(picture => picture === 'still')).toEqual(['still']));
+  for (const stream of streams) stream.close();
+});
+
 test('a still wider than the viewer shows is shrunk by the page, and goes as taken when the page cannot', async () => {
   // A JPEG's first bytes: start of image, then a frame of 1300 by 2400.
   const wide = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x05, 0x14, 0x09, 0x60, 0x03, 0x01, 0x22, 0x00]);
