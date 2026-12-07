@@ -4,7 +4,7 @@ import { startBrowserSession } from './lib/browser-session.ts';
 type Box = { x: number; y: number; width: number; height: number };
 
 const executable = process.env.BOITE_E2E_SHELL_EXE;
-/** What WebView2 draws the interface at instead of the screen's scale, as a text size other than 100 % does. */
+/** What WebView2 draws the interface at beyond the window's scale, as a text size of 113 % does. */
 const SCALE = 1.13;
 
 /**
@@ -59,13 +59,15 @@ async function nativePages(pid: number): Promise<Box[]> {
 /**
  * The shell places a page in the window's logical pixels, from a slot the
  * interface measures in CSS pixels. WebView2 draws the interface at the
- * screen's scale times the text size times the interface zoom, while the window
- * only has the screen's: any other text size parts them. Chromium's own switch
- * stands in for the text size here, as the hidden test window has one screen.
+ * screen's scale times the text size times its zoom, while the window only has
+ * the screen's: any other text size parts them. A zoom set on the interface's
+ * webview behind the interface's back parts them the same way, through the
+ * API, where a scale switch in WebView2's environment variables would be
+ * ignored by an elevated host such as a CI runner.
  */
 test.skipIf(process.platform !== 'win32' || !executable)('a page in the panel covers its slot exactly when WebView2 draws the interface at another scale than the window', async () => {
   const site = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('<!doctype html><title>Placement</title><body style="margin:0;background:#3c3">', { headers: { 'content-type': 'text/html;charset=utf-8' } }) });
-  const session = await startBrowserSession(executable!, undefined, [], { browserArgs: `--force-device-scale-factor=${SCALE}` });
+  const session = await startBrowserSession(executable!);
   const { page, command } = session;
   try {
     for (let i = 0; i < 200 && !((await command({ kind: 'status' })).value as { hosted?: boolean }).hosted; i++) await Bun.sleep(100);
@@ -73,10 +75,16 @@ test.skipIf(process.platform !== 'win32' || !executable)('a page in the panel co
     await command({ kind: 'show' }, opened.tabId);
     await page.waitFor(`document.querySelector('[data-testid=agent-browser-slot]')`, 20_000);
     const windowScale = await page.evaluate<number>(`window.__TAURI_INTERNALS__.invoke('plugin:window|scale_factor', { label: 'main' })`);
+    // What the interface draws at with no zoom: the window's scale, times the text size.
+    const base = await page.evaluate<number>('devicePixelRatio');
+    await page.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:webview|set_webview_zoom', { label: window.__TAURI_INTERNALS__.metadata.currentWebview.label, value: ${SCALE} })`);
+    await page.waitFor(`Math.abs(devicePixelRatio - ${base * SCALE}) < 0.001`);
     const ratio = await page.evaluate<number>('devicePixelRatio');
-    // The premise: the interface and the window do not share a scale.
-    expect(ratio).toBeCloseTo(SCALE, 3);
+    // The premise: the interface and the window do not share a scale, and the
+    // interface's own zoom never moved from 100 %.
+    expect(ratio).toBeCloseTo(base * SCALE, 3);
     expect(Math.abs(ratio / windowScale - 1)).toBeGreaterThan(0.05);
+    expect(await page.evaluate<string | null>(`localStorage.getItem('boite.zoom')`)).toBeNull();
     const placed = async (label: string) => {
       let seen = '';
       for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(100)) {
@@ -87,16 +95,16 @@ test.skipIf(process.platform !== 'win32' || !executable)('a page in the panel co
       }
       throw new Error(`${label}, the page is not over its slot, in the window's pixels: ${seen}`);
     };
-    await placed('At the interface zoom of 100 %');
+    await placed(`With the interface drawn at ${SCALE} times the window's scale`);
     console.log('The page covers its slot when the interface draws at another scale than the window');
-    // A rung of the interface zoom on top of it.
+    // The interface's own zoom takes the webview back, a rung up, then to 100 %.
     const key = async (type: 'rawKeyDown' | 'keyUp', key: string, code: string, vk: number) => page.send('Input.dispatchKeyEvent', { type, modifiers: 2, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
     await key('rawKeyDown', '=', 'Equal', 187); await key('keyUp', '=', 'Equal', 187);
-    await page.waitFor(`Math.abs(devicePixelRatio - ${SCALE * 1.1}) < 0.001`);
+    await page.waitFor(`Math.abs(devicePixelRatio - ${base * 1.1}) < 0.001`);
     await placed('At the interface zoom of 110 %');
     await key('rawKeyDown', '0', 'Digit0', 48); await key('keyUp', '0', 'Digit0', 48);
-    await page.waitFor(`Math.abs(devicePixelRatio - ${SCALE}) < 0.001`);
+    await page.waitFor(`Math.abs(devicePixelRatio - ${base}) < 0.001`);
     await placed('Back at the interface zoom of 100 %');
-    console.log('and at a rung of the interface zoom');
+    console.log('and at the rungs of the interface zoom');
   } finally { await session.close(); site.stop(true); }
 }, 120_000);

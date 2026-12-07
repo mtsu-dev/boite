@@ -7,11 +7,8 @@ import { killProcessTreeAsync, removeDirectory } from './cleanup.ts';
 import { connect } from '../../../packages/core/src/client.ts';
 import type { BrowserAction } from '../../../packages/contracts/src/index.ts';
 
-/**
- * Isolated Echo desktop. Visible mode is only for an explicitly requested manual review.
- * `browserArgs` go to WebView2 after the ones every session needs.
- */
-export async function startBrowserSession(executable: string, title = 'Boite · validation des nouveautés', experiments: string[] = [], options: { visible?: boolean; browserArgs?: string } = {}) {
+/** Isolated Echo desktop. Visible mode is only for an explicitly requested manual review. */
+export async function startBrowserSession(executable: string, title = 'Boite · validation des nouveautés', experiments: string[] = [], options: { visible?: boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-parity-'));
   const projectDir = join(dataDir, 'project'); mkdirSync(projectDir);
   const port = await freePort();
@@ -20,7 +17,7 @@ export async function startBrowserSession(executable: string, title = 'Boite · 
   const hidden = options.visible !== true;
   const shell = Bun.spawn([executable], { windowsHide: hidden, stdout: 'ignore', stderr: Bun.file(join(dataDir, 'shell.log')), env: {
     ...process.env, BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'drafts'), BOITE_SHELL_HIDDEN: hidden ? '1' : '0', BOITE_CORE_RESIDENT: '0', BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_SHELL_DEBUG_PORT: String(port),
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --mute-audio --use-angle=d3d11${options.browserArgs ? ` ${options.browserArgs}` : ''}`,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --mute-audio --use-angle=d3d11`,
   }});
   let page: BrowserPage | undefined, client: Awaited<ReturnType<typeof connect>> | undefined;
   let url = '';
