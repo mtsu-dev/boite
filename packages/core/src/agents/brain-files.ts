@@ -60,22 +60,37 @@ export function readBrainFile(root: string, path: string): string {
   try { return readFileSync(fd, 'utf8'); } finally { closeSync(fd); }
 }
 
+/** The file's bytes as they are, never through a link: a move carries them unchanged (`move-brain.ts`). */
+export function readBrainBytes(root: string, path: string): Buffer {
+  const fd = open(root, path, constants.O_RDONLY);
+  try { return readFileSync(fd); } finally { closeSync(fd); }
+}
+
+/** The name of a temporary file `rewriteBrainFile` writes; one a stopped write left behind is no file of the brain. */
+export const TEMPORARY_FILE = /^\..+\.[0-9a-f]{24}\.tmp$/;
+
+/** Writes all of `data`: a regular file may take a large buffer in more than one write. */
+function writeAll(fd: number, data: string | Uint8Array): void {
+  if (typeof data === 'string') { writeSync(fd, data); return; }
+  for (let at = 0; at < data.length;) at += writeSync(fd, data, at, data.length - at);
+}
+
 export function appendBrainFile(root: string, path: string, text: string): void {
   const fd = open(root, path, constants.O_WRONLY | constants.O_APPEND);
   try { writeSync(fd, text); } finally { closeSync(fd); }
 }
 
 /** A new file only: refused when anything, a link included, already holds the name. */
-export function createBrainFile(root: string, path: string, text: string): void {
+export function createBrainFile(root: string, path: string, data: string | Uint8Array): void {
   const fd = open(root, path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o644);
-  try { writeSync(fd, text); } finally { closeSync(fd); }
+  try { writeAll(fd, data); } finally { closeSync(fd); }
 }
 
 /** The whole file again: written to an unpredictable temporary file created here, then renamed over it. */
-export function rewriteBrainFile(root: string, path: string, text: string): void {
+export function rewriteBrainFile(root: string, path: string, data: string | Uint8Array): void {
   checkBrainPath(root, path);
   const temp = join(dirname(path), `.${basename(path)}.${randomBytes(12).toString('hex')}.tmp`);
-  createBrainFile(root, temp, text);
+  createBrainFile(root, temp, data);
   try {
     // Checked again: a link planted while the temporary file was written is refused too.
     checkBrainPath(root, path);

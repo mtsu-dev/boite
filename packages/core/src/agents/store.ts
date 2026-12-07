@@ -820,6 +820,7 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.move', p => store.moves.move(p));
   core.router.register('agents.move.queue', p => store.moves.queue(p));
   core.router.register('agents.move.cancel', p => store.moves.cancel(p));
+  core.router.register('agents.move.preview', p => store.moves.preview(p));
   core.router.register('agents.merge.preview', p => store.merges.preview(p));
   core.router.register('agents.merge', p => store.merges.merge(p));
   core.router.register('agents.merge.undo', p => store.merges.undo(p));
