@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path';
 import { zipSync } from 'fflate';
 import { Database } from 'bun:sqlite';
 import { downloadPayload, findServerOffer, verifyPayload, unpackPayload } from '../src/server-update/release.ts';
-import { applyServerUpdate, clearStaleUpdates, recoverServerUpdate, UNSAVED_DATA, type UpdateDisk } from '../src/server-update/apply.ts';
+import { applyServerUpdate, clearStaleUpdates, recoverServerUpdate, snapshotBytes, UNSAVED_DATA, type UpdateDisk } from '../src/server-update/apply.ts';
 import { linuxServerUpdates, unitWord } from '../src/platform/linux-server-update.ts';
 import { openDataDir, restoreSnapshot, type FileLock, type RestoreMoves } from '../src/server-update/restore.ts';
 import type { ServerUpdatePlan, ServerUpdatePlatform } from '../src/server-update/types.ts';
@@ -815,6 +815,32 @@ test('an account launch scratch stays out of the snapshot, so a folder no one ma
     if (process.platform !== 'win32') chmodSync(locked, 0o700);
     f.stop();
   }
+});
+
+test('sizing the snapshot skips what the stopping core deletes under it, and still fails on a folder it may not read', () => {
+  const data = mkdtempSync(join(tmpdir(), 'boite-snapshot-size-'));
+  try {
+    writeFileSync(join(data, 'core.json'), '12345');
+    mkdirSync(join(data, 'accounts', 'acc_a'), { recursive: true });
+    writeFileSync(join(data, 'accounts', 'acc_a', 'a'), 'abc');
+    // The core is still exiting while the worker sizes the snapshot: it removes its lock, SQLite its WAL,
+    // and a folder can go between its lstat and its listing.
+    writeFileSync(join(data, 'core.lock'), '{"pid":1}');
+    writeFileSync(join(data, 'journal.db-wal'), 'wal');
+    const vanish = new Set([join(data, 'core.lock'), join(data, 'journal.db-wal')]);
+    const list = (path: string) => {
+      if (path === join(data, 'accounts', 'acc_a')) rmSync(path, { recursive: true, force: true });
+      const names = readdirSync(path);
+      for (const name of names) if (vanish.has(join(path, name))) rmSync(join(path, name), { force: true });
+      return names;
+    };
+    expect(snapshotBytes(data, list)).toBe(5);
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const locked = join(data, 'agents');
+    mkdirSync(locked);
+    chmodSync(locked, 0o000);
+    try { expect(() => snapshotBytes(data)).toThrow('EACCES'); } finally { chmodSync(locked, 0o700); }
+  } finally { rmSync(data, { recursive: true, force: true }); }
 });
 
 test('with the data on another filesystem, an update reserves room there for the rollback copy, which a failed restart then uses', async () => {

@@ -24,16 +24,26 @@ export function unsavedData(dataDir: string, path: string): boolean {
   return parts.length === 1 ? UNSAVED_DATA.has(parts[0]!) : parts.length === 3 && parts[0] === 'accounts' && parts[2] === LAUNCH_TEMP_DIR;
 }
 
-/** Bytes the data snapshot copies: everything but `unsavedData`, symlinks not followed. */
-function snapshotBytes(dataDir: string): number {
+const gone = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
+
+/**
+ * Bytes the data snapshot copies: everything but `unsavedData`, symlinks not followed.
+ * It runs before the stop, while the core exits: its lock, SQLite's WAL and a checkpoint can go
+ * between a listing and the next look. What is gone weighs nothing; any other error still fails.
+ */
+export function snapshotBytes(dataDir: string, list: (path: string) => string[] = readdirSync): number {
   let total = 0;
   const walk = (path: string): void => {
     if (unsavedData(dataDir, path)) return;
-    const info = lstatSync(path);
-    if (info.isDirectory()) for (const name of readdirSync(path)) walk(join(path, name));
-    else if (info.isFile()) total += info.size;
+    let info;
+    try { info = lstatSync(path); } catch (error) { if (gone(error)) return; throw error; }
+    if (info.isDirectory()) {
+      let names: string[];
+      try { names = list(path); } catch (error) { if (gone(error)) return; throw error; }
+      for (const name of names) walk(join(path, name));
+    } else if (info.isFile()) total += info.size;
   };
-  for (const name of readdirSync(dataDir)) walk(join(dataDir, name));
+  for (const name of list(dataDir)) walk(join(dataDir, name));
   return total;
 }
 
