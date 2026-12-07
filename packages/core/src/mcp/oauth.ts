@@ -237,7 +237,17 @@ export class McpOAuth {
       const record = this.#record(server) ?? { url: server.url!, clients: {} };
       const { listenForCallback } = await import('./oauth-callback.ts');
       controller.signal.throwIfAborted();
-      listener = listenForCallback(record.port, url => this.#callback(server.id, url));
+      // A client the owner registers names one redirect address: its port is kept, and a busy one is said, never swapped for another.
+      const stored = Object.hasOwn(record.clients, authServer.issuer) ? record.clients[authServer.issuer] : undefined;
+      const ownOnly = !server.oauth?.clientId && !(this.clientMetadataUrl !== null && authServer.cimd) && authServer.registrationEndpoint === undefined;
+      const pinned = record.port !== undefined && (user !== undefined || stored?.source === 'user' || ownOnly);
+      try { listener = listenForCallback(record.port, url => this.#callback(server.id, url), pinned); }
+      catch (error) {
+        if (!pinned || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+        const busy = `port ${record.port} is taken by another program, and the sign-in comes back to http://127.0.0.1:${record.port}/callback only, the redirect address of your own client: close that program, then sign in again`;
+        this.#errors.set(server.id, busy);
+        throw new protocol.OAuthError(busy);
+      }
       const redirectUri = listener.redirectUri;
       const client = this.#client(protocol, server, authServer, record, user, redirectUri)
         ?? (authServer.registrationEndpoint !== undefined ? await protocol.register(authServer, redirectUri, controller.signal) : null);

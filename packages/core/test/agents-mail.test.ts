@@ -351,6 +351,13 @@ test('a merge hands each mailbox over with its Mail triggers: the merged mochi r
   await waitFor(() => mailbox(ada.box.id).status === 'lost', 10_000);
   await waitFor(() => told(merged.agentId, 'mail-lost:').length > 0);
   expect([...told(ada.agent.id, 'mail-lost:'), ...told(bob.id, 'mail-lost:')]).toEqual([]);
+  // Another program holds the port of the client's redirect address: the owner reads why on the card, the mochi hears it once.
+  const port = (JSON.parse(readFileSync(join(h.dataDir, 'mcp-oauth.json'), 'utf8')) as Record<string, { port?: number }>)[ada.box.serverId!]!.port!;
+  const other = Bun.serve({ hostname: '127.0.0.1', port, fetch: () => new Response('another program') });
+  try {
+    expect(await thrown(owner.call('agents.mail.connect', { mailboxId: ada.box.id }))).toThrow(`Could not start the sign-in to Gmail: port ${port} is taken by another program`);
+    expect(told(merged.agentId, 'mail-sign-in:')).toEqual([expect.objectContaining({ text: expect.stringContaining(`The sign-in for your mailbox ${ada.box.id} failed: Could not start the sign-in to Gmail: port ${port} is taken`) })]);
+  } finally { await other.stop(true); }
   const { url } = await owner.call('agents.mail.connect', { mailboxId: ada.box.id });
   await signIn(url);
   await waitFor(() => mailbox(ada.box.id).status === 'connected');

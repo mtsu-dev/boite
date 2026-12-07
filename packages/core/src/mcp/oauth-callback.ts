@@ -32,10 +32,12 @@ function page(outcome: CallbackOutcome): Response {
 }
 
 /**
- * Listens on `preferredPort` when it is free, else on a port the system picks.
+ * Listens on `preferredPort` when it is free, else on a port the system picks;
+ * a `pinned` port, which an owner's client names in its redirect address, or
+ * not at all (EADDRINUSE).
  * `onCallback` never throws: it says what the page shows.
  */
-export function listenForCallback(preferredPort: number | undefined, onCallback: (url: URL) => Promise<CallbackOutcome>): CallbackListener {
+export function listenForCallback(preferredPort: number | undefined, onCallback: (url: URL) => Promise<CallbackOutcome>, pinned = false): CallbackListener {
   const serve = (port: number) => Bun.serve({
     hostname: '127.0.0.1',
     port,
@@ -47,7 +49,8 @@ export function listenForCallback(preferredPort: number | undefined, onCallback:
     },
   });
   let server: ReturnType<typeof serve>;
-  try { server = serve(preferredPort ?? 0); } catch { server = serve(0); }
+  if (pinned && preferredPort !== undefined) server = serve(preferredPort);
+  else try { server = serve(preferredPort ?? 0); } catch { server = serve(0); }
   const port = server.port!;
   // Closing lets the page being answered finish, and takes no new request.
   return { port, redirectUri: `http://127.0.0.1:${port}/callback`, close: () => { void server.stop(); } };

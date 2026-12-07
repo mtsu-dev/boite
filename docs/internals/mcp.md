@@ -161,8 +161,10 @@ agent cannot start a sign-in or read a token, and no RPC result carries one.
 - The authorization URL carries PKCE `S256`, a random `state`, `resource`
   (RFC 8707) and the scope: the definition's, else the challenge's, else
   `scopes_supported`, with `offline_access` when the server lists it. A
-  listener on `127.0.0.1` (the port of the last sign-in when free) waits 10
-  minutes for `GET /callback` and closes on the first answer.
+  listener on `127.0.0.1` (the port of the last sign-in when free; for a
+  server that takes only the owner's client, that port or none, since its
+  redirect address names it: a busy one refuses the sign-in naming the port)
+  waits 10 minutes for `GET /callback` and closes on the first answer.
   `mcp.oauth.complete` takes the same address pasted from another device. The
   answer must carry the flow's `state` and the `iss` the server announced
   (RFC 9207); an error code is shown sanitized, its description never.

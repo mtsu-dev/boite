@@ -23,7 +23,7 @@
 import {
   AGENT_MAILBOXES_MAX, AGENT_MAIL_ACCESS_OPTIONS, AGENT_MAIL_ACCESS_TEXT, AGENT_MAIL_FILTERS, AGENT_MAIL_PLAN_TEXT, GMAIL_MCP_SCOPE, GMAIL_MCP_URL, GOOGLE_MAIL_SCOPE, mailPlanLines, mailSample,
   type AgentMailbox, type AgentMailItem, type AgentMailPlan, type AgentMailTriage, type AgentProfile, type AgentTrigger, type AgentTriggerConfig, type AgentTriggerSource,
-  type McpServer, type RpcParams, type RpcResult, type ThreadSummary,
+  type McpAuthStatus, type McpServer, type RpcParams, type RpcResult, type ThreadSummary,
 } from '@boite/contracts';
 import type { Core } from '../../core.ts';
 import { invalidParams, messageOf, refused, unavailable } from '../../errors.ts';
@@ -301,7 +301,20 @@ export class AgentMailboxes {
       this.#connected(this.#records.get('mailbox', mailbox.id), server);
       return { mailbox: this.#records.get('mailbox', mailbox.id) };
     }
-    const status = await this.#core.mcp.oauth.start(server.id);
+    let status: McpAuthStatus;
+    try { status = await this.#core.mcp.oauth.start(server.id); }
+    catch (error) {
+      // The user reads why on the card; the mochi hears it once, so it neither waits on a sign-in nor offers the card again for nothing.
+      const why = messageOf(error);
+      this.#core.agentRuntime.fact(mailbox.agentId, {
+        key: `mail-sign-in:${mailbox.id}:${why}`,
+        quiet: true,
+        urgent: false,
+        threadIds: [],
+        text: `The sign-in for your mailbox ${mailbox.id} failed: ${why}. The user saw this on the card. Only they can fix it: do not offer the card again before they say it is done.`,
+      });
+      throw error;
+    }
     mailbox = this.#link(this.#records.get('mailbox', mailbox.id), server);
     if (status.needsClient === true) {
       throw refused(`client: the Gmail connector holds no Google OAuth client yet; paste the client ID and secret of your Web application client, with ${status.redirectUri ?? 'the redirect address MCP Servers shows'} among its authorized redirect URIs`, { field: 'client', mailboxId: mailbox.id, ...(status.redirectUri !== undefined ? { redirectUri: status.redirectUri } : {}) });

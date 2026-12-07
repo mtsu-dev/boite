@@ -119,6 +119,12 @@ account, or deleted the client), the trigger says **The Gmail connector lost
 its access: reconnect it, here or in MCP Servers.** with a **Reconnect**
 button, and the mochi is told once.
 
+If **Reconnect** says a port is taken by another program, close that program
+and press **Reconnect** again: your Google client accepts the sign-in only at
+the redirect address you registered, and that address names the port. Boite
+keeps the port, so the address never changes on its own. Renewing access
+every hour needs no port.
+
 **Disconnect**, in the trigger's form, stops reading this mailbox: its Mail
 triggers stop waking the mochi, and the Gmail server stays connected. To
 withdraw Google's access, choose **Disconnect** on the Gmail row of **MCP

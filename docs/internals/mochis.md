@@ -1979,10 +1979,15 @@ connect and stops the reads ([enterprise](enterprise.md)).
 
 The Google client is a Web application client whose authorized redirect URI is
 the connector's loopback address (`http://127.0.0.1:<port>/callback`, the port
-kept for later sign-ins); Google's documentation for the Gmail MCP server does
-not say which client type it expects, and no real Google account has been
-used with this path yet. If that port is taken at a later sign-in, the address
-changes and Google refuses it until the client accepts the new one.
+picked by the system the first time the address is shown, kept in
+`mcp-oauth.json`, and not a setting). Google's documentation for the Gmail MCP
+server does not say which client type it expects, and no real Google account
+has been used with this path yet. Every later sign-in listens on that port
+only (`mcp/oauth.ts`, `pinned`): when another program holds it, the sign-in
+is refused naming the port and the gesture, on the card, in MCP Servers and to
+the mochi in one quiet fact (`mail-sign-in:`), instead of an address Google
+would refuse. Renewing the access token goes to the token endpoint and needs
+no port.
 ## Budget and limits
 
 A mochi has no run cap: a wake runs as long as any turn, and the thread's own
