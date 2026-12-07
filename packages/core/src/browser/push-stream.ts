@@ -13,6 +13,14 @@ import { jpegWidth, shrunkJpeg } from './shrink.ts';
 
 /** Chromium is acknowledged a picture no sooner than this after it came. It keeps two unacknowledged, so it draws some twenty pictures a second. */
 export const SCREENCAST_ACK_PACE_MS = 100;
+/**
+ * While a viewer drives the page, and this long after its last input, the
+ * pace is `SCREENCAST_DRIVEN_PACE_MS`: what the input does shows as soon as
+ * the page draws it, at up to sixty pictures a second. A page watched and not
+ * driven keeps the slower pace, and its processor.
+ */
+export const SCREENCAST_DRIVEN_MS = 1000;
+export const SCREENCAST_DRIVEN_PACE_MS = 33;
 /** A page that sent nothing for this long is at rest: it is shown a still, and scrolling is over. */
 export const SCREENCAST_SETTLE_MS = 200;
 /** This many pictures within the window, while the viewer scrolls, is motion. */
@@ -62,6 +70,7 @@ export class PushStream {
   #options: PushOptions;
   /** When the viewer last scrolled the page: only then are pictures sent smaller. */
   scrolledAt = 0;
+  #drivenAt = -Infinity;
   closed = false;
 
   constructor(private cdp: StreamCdp, private targetId: string, options: PushOptions, private capture: Capture) {
@@ -145,9 +154,22 @@ export class PushStream {
       ack: () => {
         if (acked) return;
         acked = true;
-        this.#acknowledge(arrivedAt + SCREENCAST_ACK_PACE_MS, frame.sessionId, session);
+        this.#acknowledge(arrivedAt + (arrivedAt - this.#drivenAt < SCREENCAST_DRIVEN_MS ? SCREENCAST_DRIVEN_PACE_MS : SCREENCAST_ACK_PACE_MS), frame.sessionId, session);
       },
     });
+  }
+
+  /**
+   * A viewer's input is on its way to the page: the pictures Chromium waits
+   * on are acknowledged now, so the one that shows the input is not held back
+   * behind them, and the next come at the driven pace.
+   */
+  drove(): void {
+    if (this.closed) return;
+    const now = Date.now();
+    this.#drivenAt = now;
+    for (const ack of this.#acks) ack.due = Math.min(ack.due, now);
+    if (this.#acks.length > 0) this.#sendDueAcks();
   }
 
   /** Queues Chromium's acknowledgement for `due`, behind any due no later. */

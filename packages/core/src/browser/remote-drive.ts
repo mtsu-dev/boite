@@ -403,6 +403,8 @@ export class RemoteDrive {
       await this.#release(held);
       if (input.action === 'up') return { ok: true };
     }
+    // Chromium is let go of the pictures it waits on: the one that shows this input comes as soon as the page draws it.
+    for (const viewer of this.#pushes.values()) if (viewer.tab.id === tab.id) viewer.stream.drove();
     const pressing = input.kind === 'pointer' && input.action === 'down' ? { left: false } : null;
     if (pressing) this.#pressing.set(key, pressing);
     let result: Awaited<ReturnType<RemoteDrive['remoteInput']>>;

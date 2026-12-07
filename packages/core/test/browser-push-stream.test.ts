@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { StreamCdp } from '../src/browser/frames.ts';
 import {
-  PushStream, SCREENCAST_ACK_PACE_MS, SCREENCAST_SETTLE_MS, StreamWire, VIEWER_OUTPUT_LIMIT, type Picture,
+  PushStream, SCREENCAST_ACK_PACE_MS, SCREENCAST_DRIVEN_MS, SCREENCAST_DRIVEN_PACE_MS, SCREENCAST_SETTLE_MS, StreamWire, VIEWER_OUTPUT_LIMIT, type Picture,
 } from '../src/browser/push-stream.ts';
 import { jpegWidth } from '../src/browser/shrink.ts';
 
@@ -153,6 +153,35 @@ test('pictures wait for a viewer up to the limit; one past it is dropped and ack
   const taken: Picture[] = [];
   stream.attach(picture => taken.push(picture));
   expect(taken).toHaveLength(VIEWER_OUTPUT_LIMIT);
+  stream.close();
+});
+
+test('a viewer\'s input lets Chromium go at once, and pictures come at the driven pace until it stops driving', async () => {
+  const chromium = fakeCdp(), taken: Picture[] = [];
+  const stream = new PushStream(chromium.cdp, 'target', { maxWidth: 1280, quality: 70 }, run => run());
+  stream.attach(picture => { taken.push(picture); picture.ack(); });
+  await stream.start();
+  // An animation: two pictures Chromium waits on, held for the slow pace.
+  const first = chromium.draw(), second = chromium.draw();
+  await settle();
+  expect(chromium.of('Page.screencastFrameAck')).toHaveLength(0);
+  // The viewer taps: both go now, so the picture showing the tap is drawn next.
+  stream.drove();
+  expect(chromium.of('Page.screencastFrameAck').map(one => one.params)).toEqual([{ sessionId: first }, { sessionId: second }]);
+  const drivenAt = Date.now(), driven = chromium.draw();
+  await Bun.sleep(SCREENCAST_DRIVEN_PACE_MS + 15);
+  const acks = chromium.of('Page.screencastFrameAck');
+  expect(acks.at(-1)!.params).toEqual({ sessionId: driven });
+  expect(acks.at(-1)!.at - drivenAt).toBeGreaterThanOrEqual(SCREENCAST_DRIVEN_PACE_MS - 2);
+  expect(acks.at(-1)!.at - drivenAt).toBeLessThan(SCREENCAST_ACK_PACE_MS);
+  // Once the viewer stopped, the page is only watched: the slow pace again.
+  await Bun.sleep(SCREENCAST_DRIVEN_MS);
+  const watchedAt = Date.now(), watched = chromium.draw();
+  await Bun.sleep(SCREENCAST_DRIVEN_PACE_MS + 15);
+  expect(chromium.of('Page.screencastFrameAck').at(-1)!.params).toEqual({ sessionId: driven });
+  await Bun.sleep(SCREENCAST_ACK_PACE_MS - SCREENCAST_DRIVEN_PACE_MS);
+  expect(chromium.of('Page.screencastFrameAck').at(-1)!.params).toEqual({ sessionId: watched });
+  expect(chromium.of('Page.screencastFrameAck').at(-1)!.at - watchedAt).toBeGreaterThanOrEqual(SCREENCAST_ACK_PACE_MS - 2);
   stream.close();
 });
 
