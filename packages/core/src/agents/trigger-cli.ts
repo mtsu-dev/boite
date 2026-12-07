@@ -1,6 +1,29 @@
 import { AGENT_MAIL_FILTERS, type AgentMailFilter, type AgentMailTriage, type AgentTrigger, type AgentTriggerSource, type AgentsSnapshot, type RpcParams } from '@boite/contracts';
 import type { CoreClient } from '../client.ts';
 
+/** `boite mochi mail help`: the general help names the family in one line. */
+export const MAIL_HELP = `boite mochi mail: a mochi's mailboxes and its Mail triggers, read-only through the Gmail connector.
+  boite mochi mail [list]        its mailboxes: id, Gmail connector, status, mails
+                                 set aside, mails Google withheld
+  boite mochi mail models        the models it may sort its mail with, small first
+  boite mochi mail plan <json>   the plan card for a Mail trigger: name, prompt,
+                                 filter (${AGENT_MAIL_FILTERS.join(' or ')}), cooldownSeconds, triage
+                                 ({providerId,accountId,model} from mail models)
+  boite mochi mail client <mailbox-id> [<download-id>]
+                                 after a Go that creates the client: without a
+                                 file, the redirect URI to register on it; with
+                                 one, hand Boite the client file the browser
+                                 downloaded: Boite reads and deletes it
+  boite mochi mail connect <mailbox-id>
+                                 the access card: the user signs the Gmail
+                                 connector in on Google's page; connected at once
+                                 when the plan showed it signed in
+  boite mochi mail disconnect <mailbox-id>
+                                 stop reading the mailbox; the Gmail connector
+                                 stays signed in (MCP Servers signs it out)
+A Mail trigger is created only with boite mochi trigger, as the Go on its plan card names it ({"id":…,"enabled":false} turns one off).
+boite mochi trigger-test wakes once with a sample mail and reads nothing from the mailbox.`;
+
 /**
  * `boite mochi trigger|untrigger|trigger-test` and `boite mochi mail ...` from
  * a mochi's own thread: what its settings' Triggers section does, on its own
@@ -82,6 +105,6 @@ async function mailCommand(client: CoreClient, threadId: string, snapshot: Agent
     }
     case 'connect': return client.call('agents.mail.access', { threadId, mailboxId: mailbox(rest[0]) });
     case 'disconnect': return client.call('agents.mail.disconnect', { threadId, mailboxId: mailbox(rest[0]) });
-    default: throw new Error('mochi mail expects list, models, plan, client, connect or disconnect; boite mochi help lists them');
+    default: throw new Error('mochi mail expects list, models, plan, client, connect or disconnect; boite mochi mail help lists them');
   }
 }

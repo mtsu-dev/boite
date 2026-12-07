@@ -110,33 +110,12 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
                                  [text], close <id> [how]; --blocked, --see
   mochi tidy [undo [<id>]]       its nightly tidy's notes, or undo one
   mochi routines|triggers        list routines or event triggers
-  mochi trigger <json>           create or edit one of its triggers: name, prompt,
-                                 source, enabled, cooldownSeconds; with id, an
-                                 edit keeps what it leaves out ({"id":…,
-                                 "enabled":false} turns it off). A Mail trigger
-                                 is created only as a Go on its plan card names it
+  mochi trigger <json>           create a trigger (name, prompt, source, enabled,
+                                 cooldownSeconds); with id, edits only what it gives
   mochi untrigger <trigger-id>   remove one trigger
   mochi trigger-test <trigger-id>
-                                 wake once with a sample event; a Mail trigger's
-                                 sample reads nothing from the mailbox
-  mochi mail [list]              its mailboxes: id, Gmail connector, status, mails
-                                 set aside, mails Google withheld
-  mochi mail models              the models it may sort its mail with, small first
-  mochi mail plan <json>         the plan card for a Mail trigger: name, prompt,
-                                 filter (all or no-bulk), cooldownSeconds, triage
-                                 ({providerId,accountId,model} from mail models)
-  mochi mail client <mailbox-id> [<download-id>]
-                                 after a Go that creates the client: without a
-                                 file, the redirect URI to register on it; with
-                                 one, hand Boite the client file the browser
-                                 downloaded: Boite reads and deletes it
-  mochi mail connect <mailbox-id>
-                                 the access card: the user signs the Gmail
-                                 connector in on Google's page; connected at once
-                                 when the plan showed it signed in
-  mochi mail disconnect <mailbox-id>
-                                 stop reading the mailbox; the Gmail connector
-                                 stays signed in (MCP Servers signs it out)
+                                 wake once with a sample event
+  mochi mail [<action>]          its mailboxes, Mail plans (boite mochi mail help)
   mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled, check (a command: wake only when it prints something new) and apart (true: a pass apart prepares it, you hear only what it found)
   mochi checkpoints [routine]    what the passes of routines run apart left: the
                                  last of each, or the last few of one routine

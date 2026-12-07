@@ -16,6 +16,7 @@ export { teamCli } from './teams-entry.ts';
 export { LOGS_HELP, issueCommand, logsCommand } from './logs-cli.ts';
 export { TRANSCRIPTS_HELP, transcriptsCommand } from './transcripts-cli.ts';
 export { botCommand } from './agents/cli.ts';
+export { MAIL_HELP } from './agents/trigger-cli.ts';
 export { DELEGATE_ACTIONS, delegateCommand } from './delegate-cli.ts';
 export { AgentsUsage, WAIT_MAX_S, agentsCommand } from './agents-cli.ts';
 export { CONTACTS_HELP, contactsCommand } from './contacts/cli.ts';

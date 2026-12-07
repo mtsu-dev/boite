@@ -247,6 +247,7 @@ export async function cliHelp([command, action]: string[], version = CORE_VERSIO
   if (command === 'desktop') return (await import('./desktop-cli.ts')).DESKTOP_HELP;
   if (command === 'team') return (await (await families()).teamCli()).TEAM_HELP;
   const name = commandName(command);
+  if (name === 'mochi' && action === 'mail') return (await families()).MAIL_HELP;
   const entries = usageEntries(name, commandName(action) || undefined);
   return (entries.length ? entries : usageEntries(name)).join('\n\n') || 'usage: boite <command> [args] [--json]';
 }

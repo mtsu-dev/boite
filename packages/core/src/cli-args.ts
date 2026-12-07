@@ -232,6 +232,7 @@ export function parse(argv: string[]): Parsed {
   else if (helpFlag) parsed.help = parsed.positional.slice(0, literalFrom);
   else if (action === 'help' && parsed.positional.length === 2 && literalFrom > 1 && !isPluginCommandWord(command)) parsed.help = parsed.positional.slice(0, 1);
   else if (command === 'settings' && action === 'bot' && last === 'help' && parsed.positional.length === 3 && literalFrom > 2) parsed.help = ['settings', 'bot'];
+  else if (command !== undefined && MOCHI_WORDS.has(command) && action === 'mail' && last === 'help' && parsed.positional.length === 3 && literalFrom > 2) parsed.help = [command, 'mail'];
   return parsed;
 }
 
