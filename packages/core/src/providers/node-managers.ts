@@ -123,6 +123,8 @@ interface Place {
   scopes: string[];
   /** For a shim folder: the names whose shim no selected version answers for ({@link withShims}). */
   hides?: ReadonlySet<string>;
+  /** A folder of shims, which answer with the installs the manager selects, not an install's `bin`. */
+  shim?: true;
 }
 
 /** One manager in this home: the folders that hold what it installs, and the directories its shell line would put on PATH. */
@@ -149,7 +151,7 @@ function installPlace(bin: string): Place {
 
 /** A folder of shims: each picks its Node itself. */
 function shimPlace(dir: string, scope = dir): Place {
-  return { dir, scopes: [scope] };
+  return { dir, scopes: [scope], shim: true };
 }
 
 function existing(paths: readonly (string | null)[]): string[] {
@@ -364,12 +366,14 @@ function asdf({ home, env }: NodeManagerHome): Manager {
   for (const plugin of ['nodejs', 'node']) {
     const set = plugin === 'nodejs' ? env['ASDF_NODEJS_VERSION']?.trim() || null : null;
     const wanted = set !== null ? set.split(/\s+/) : toolVersions(text, [plugin]);
-    // asdf takes exact versions; `path:` and `ref:` name a Node only asdf finds.
-    known ||= wanted.length > 0 && wanted.every((version) => !/^(?:path|ref):/.test(version));
+    let resolved = wanted.length > 0;
     for (const version of wanted) {
-      const bin = binOf(installFor(join(data, 'installs', plugin), version, true));
+      const bin = binOf(asdfInstall(join(data, 'installs', plugin), version));
+      // A `path:` or `ref:` without its install is a Node only asdf finds.
+      if (bin === null && /^(?:path|ref):/.test(version)) resolved = false;
       if (bin !== null && !found.some((place) => place.dir === bin)) found.push(installPlace(bin));
     }
+    known ||= resolved;
     if (found.length > 0) break;
   }
   // An asdf shim names the plugins that provide it: one only Node's plugin provides is Node's.
@@ -378,6 +382,18 @@ function asdf({ home, env }: NodeManagerHome): Manager {
     return plugins.length > 0 && plugins.every((plugin) => plugin === 'nodejs' || plugin === 'node');
   });
   return { name: 'asdf', roots: [data], places: withShims(found, join(data, 'shims'), (names) => (known ? nodeOnly(names) : [])) };
+}
+
+/**
+ * The install an asdf version names, as asdf lays them out: exact versions,
+ * `ref:<ref>` in `ref-<ref>` (`FormatForFS`), `path:<dir>` that folder itself
+ * (`InstallPath`).
+ */
+function asdfInstall(dir: string, version: string): string | null {
+  if (version.startsWith('ref:')) return installFor(dir, `ref-${version.slice('ref:'.length)}`, true);
+  if (!version.startsWith('path:')) return installFor(dir, version, true);
+  const path = version.slice('path:'.length);
+  return isAbsolute(path) && isDir(path) ? realpathOr(path) : null;
 }
 
 function managers(at: NodeManagerHome): Manager[] {
@@ -528,13 +544,26 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
 }
 
 /**
- * The global `node_modules` of every Node install the managers found in this
- * home selected, the ones on the inherited PATH included: an agent installed
- * there with `--no-bin-links` has no command on PATH to point at its prefix.
+ * The global `node_modules` of every Node install that answers on this core's
+ * PATH: an agent installed there with `--no-bin-links` has no command on PATH
+ * to point at its prefix. The installs Boite added for a manager the inherited
+ * PATH does not name; for one it names, the installs that PATH holds (the
+ * active nvm version, not the default), or those its shims answer with.
  */
 export function nodeManagerNpmRoots(): string[] {
   if (applied === null) return [];
-  const roots = applied.managers.flatMap((manager) => manager.places.map((place) => join(dirname(place.dir), 'lib', 'node_modules')));
+  const entries = (applied.inherited ?? '').split(delimiter).filter((entry) => entry.length > 0);
+  const dirs = applied.places.map((place) => place.dir);
+  for (const manager of applied.managers) {
+    if (!namedBy(manager, entries)) continue;
+    for (const entry of entries) {
+      if (!namedBy(manager, [entry])) continue;
+      const shims = manager.places.some((place) => place.shim === true && (place.dir === entry || realpathOr(place.dir) === realpathOr(entry)));
+      if (shims) dirs.push(...manager.places.filter((place) => place.shim !== true).map((place) => place.dir));
+      else dirs.push(entry);
+    }
+  }
+  const roots = dirs.map((dir) => join(dirname(dir), 'lib', 'node_modules'));
   return [...new Set(roots)].filter((root) => existsSync(root));
 }
 

@@ -252,6 +252,13 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs({ ASDF_TOOL_VERSIONS_FILENAME: '.tool-versions' })).toEqual([bin, older]);
     // asdf-nodejs takes exact versions only: a `22` names no install here, the shims answer for it.
     expect(dirs({ ASDF_NODEJS_VERSION: '22' })).toEqual([]);
+    // asdf keeps a `ref:` install in `ref-<ref>` and runs a `path:` one from that folder: each comes in its place.
+    const ref = prefix(join(home, '.asdf/installs/nodejs/ref-v22.11.0'));
+    expect(dirs({ ASDF_NODEJS_VERSION: 'ref:v22.11.0 20.1.0' })).toEqual([ref, older]);
+    const own = prefix(join(home, 'own-node'));
+    expect(dirs({ ASDF_NODEJS_VERSION: `path:${dirname(own)} 20.1.0` })).toEqual([own, older]);
+    // Not installed: asdf runs the next version.
+    expect(dirs({ ASDF_NODEJS_VERSION: 'ref:main 20.1.0' })).toEqual([older]);
     const shims = join(home, '.asdf/shims');
     file(join(shims, 'codex'), '#!/bin/sh\n', 0o755);
     expect(dirs()).toEqual([bin, older, shims]);
@@ -306,6 +313,42 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(resolveCommand(profile)).toMatchObject({ executable: join(nvm, 'node'), prefix: [join(pkg, 'cli.js')] });
     } finally {
       stop();
+      forgetWhich();
+    }
+    // Started from a terminal on nvm 20 while 22 is the default: the Node that answers is 20, whose install lacks
+    // the agent, not the default the shell did not pick.
+    const active = prefix(join(home, '.nvm/versions/node/v20.1.0'));
+    process.env['PATH'] = `${active}:${system}:/usr/bin:/bin`;
+    const fromShell = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    const profile: OsProfile = { detect: {}, executable: [{ kind: 'npm', value: '@boite-test/nobin#nobin' }], isolation: {} };
+    try {
+      expect(resolveCommand(profile)).toBeNull();
+      // Installed in the active one, it is found there with that Node.
+      const there = join(dirname(active), 'lib/node_modules/@boite-test/nobin');
+      file(join(there, 'package.json'), JSON.stringify({ name: '@boite-test/nobin', version: '1.0.0', bin: { nobin: 'cli.js' } }));
+      file(join(there, 'cli.js'), '#!/usr/bin/env node\n', 0o755);
+      forgetWhich();
+      expect(resolveCommand(profile)).toMatchObject({ executable: join(active, 'node'), prefix: [join(there, 'cli.js')] });
+    } finally {
+      fromShell();
+      forgetWhich();
+    }
+    // A shim folder on the inherited PATH answers with the installs its manager selects: asdf's 22 is searched.
+    const asdf = prefix(join(home, '.asdf/installs/nodejs/22.11.0'));
+    file(join(home, '.tool-versions'), 'nodejs 22.11.0\n');
+    const asdfPkg = join(dirname(asdf), 'lib/node_modules/@boite-test/nobin');
+    file(join(asdfPkg, 'package.json'), JSON.stringify({ name: '@boite-test/nobin', version: '1.0.0', bin: { nobin: 'cli.js' } }));
+    file(join(asdfPkg, 'cli.js'), '#!/usr/bin/env node\n', 0o755);
+    file(join(home, '.asdf/shims/node'), '#!/bin/sh\n', 0o755);
+    rmSync(join(home, '.nvm'), { recursive: true });
+    process.env['PATH'] = `${join(home, '.asdf/shims')}:${system}:/usr/bin:/bin`;
+    const viaShims = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      expect(resolveCommand(profile)).toMatchObject({ executable: join(asdf, 'node'), prefix: [join(asdfPkg, 'cli.js')] });
+    } finally {
+      viaShims();
       forgetWhich();
     }
   });
