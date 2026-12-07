@@ -555,7 +555,8 @@ export function refreshNodeManagers(): void {
 function linkTarget(dir: string, text: string): string {
   const root = isAbsolute(text) ? parse(text).root : '';
   let path = root === '' ? dir : root;
-  for (const part of text.slice(root.length).split(/[\\/]+/)) {
+  // A `\` separates only on Windows: on POSIX it is a character of a folder's name.
+  for (const part of text.slice(root.length).split(sep === '\\' ? /[\\/]+/ : '/')) {
     if (part === '' || part === '.') continue;
     path = part === '..' ? dirname(realpathOr(path)) : join(path, part);
   }
@@ -626,9 +627,10 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
   const bin = linked === null ? '' : join(linked.slice(0, linked.indexOf(`${sep}lib${sep}node_modules${sep}`)), 'bin');
   const first = linked !== null
     ? installHolding(applied.roots, linked) ?? places.find((place) => place.dir === bin || realpathOr(place.dir) === realpathOr(bin))?.dir ?? null
-    // A place's own `node` is its Node, which an `npm` candidate with no command link starts its package's script with.
-    : installHolding(applied.roots, real) ?? places.find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real))
-      || (basename(program) === 'node' && [place.dir, realpathOr(place.dir)].some((dir) => dir === dirname(program) || dir === realpathOr(dirname(program)))))?.dir ?? null;
+    // A place's own `node` is its Node, which an `npm` candidate with no command link starts its package's script with,
+    // even a link to another install's Node (an asdf `path:` one to an nvm version's): that `bin`'s `npm` is the place's.
+    : places.find((place) => basename(program) === 'node' && [place.dir, realpathOr(place.dir)].some((dir) => dir === dirname(program) || dir === realpathOr(dirname(program))))?.dir
+      ?? installHolding(applied.roots, real) ?? places.find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir ?? null;
   if (first === null) return null;
   // Added in front, never moved: a launcher (the BoiteOS one) runs the first copy after its own folder, which must stay there.
   // The rest is kept as written, an empty entry (the current directory on POSIX, all of an empty PATH) included.

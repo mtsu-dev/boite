@@ -838,8 +838,10 @@ manager's own files at core startup, without starting a shell, and:
   goes up through a linked folder (`A/alias/../bin/pi`, `alias` a link into
   another install) names the install the system reaches. An install's own
   `node`, which starts a package with no command link (an `npm` candidate),
-  gets that install's `bin` first, an asdf `path:` one included, so Pi's
-  `node` and `npm` are that install's. A program under a Volta root
+  gets that install's `bin` first, an asdf `path:` one included, even when
+  that `node` is a link to another install's Node, so Pi's `node` and `npm`
+  are that install's. On Linux and macOS a `\` in a link's text is part of a
+  folder's name, never a separator. A program under a Volta root
   runs with Volta's shims first. Everything else keeps the PATH it is given:
   Boite's own commands, and the commands of a native agent (Claude's native
   install, OpenCode 2, Muse, Antigravity), whose `node` stays the first one on

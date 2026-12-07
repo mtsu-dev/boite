@@ -168,6 +168,40 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
   });
 
+  test('Pi started by an asdf `path:` install\'s node that is a link to an nvm version\'s Node keeps that install\'s bin first', () => {
+    const own = prefix(join(home, 'opt/node'));
+    const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    // An nvm version no default selects: its Node is only the one the `path:` install links to.
+    rmSync(join(own, 'pi'));
+    rmSync(join(v22, 'pi'));
+    rmSync(join(own, 'node'));
+    symlinkSync(join(v22, 'node'), join(own, 'node'));
+    file(join(home, '.asdf/shims/node'), '#!/bin/sh\n', 0o755);
+    file(join(home, '.tool-versions'), `nodejs path:${dirname(own)}\n`);
+    process.env['PATH'] = DESKTOP_PATH;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      const pi = resolveCommand(shippedLinux('pi'), true, true);
+      expect(pi?.executable).toBe(join(own, 'node'));
+      expect(ownNodeLaunch(pi!.executable, process.env)[1]?.['PATH']?.split(':')[0]).toBe(own);
+    } finally {
+      stop();
+    }
+  });
+
+  test('a link to a prefix whose folder name holds a backslash names that prefix on POSIX', () => {
+    const shared = prefix(join(home, 'usr/local'));
+    const odd = prefix(join(home, 'odd\\dir/npm'));
+    rmSync(join(dirname(odd), 'lib/node_modules'), { recursive: true });
+    symlinkSync(join(dirname(shared), 'lib/node_modules'), join(dirname(odd), 'lib/node_modules'));
+    const own = join(home, 'bin');
+    mkdirSync(own, { recursive: true });
+    symlinkSync(join(odd, 'codex'), join(own, 'codex'));
+    expect(odd).toContain('\\');
+    expect(npmInstallOf(join(own, 'codex'))?.prefix).toBe(dirname(odd));
+  });
+
   test('a launcher script in an nvm version\'s bin that hands over to the next copy runs with that copy\'s Node', () => {
     const v20 = prefix(join(home, '.nvm/versions/node/v20.1.0'));
     const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));

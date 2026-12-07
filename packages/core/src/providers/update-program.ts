@@ -7,6 +7,8 @@ import { npmInstallOf, unwritableDir } from './npm.ts';
 import type { OsProfile } from '@boite/contracts';
 import { realpathOr } from './node-managers.ts';
 import { programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
+import { recheckVersions } from './versions.ts';
+import { forgetWhich } from './which.ts';
 
 /** True when the path sits under that directory, a sibling sharing its first letters left out. */
 export function inside(dir: string, path: string): boolean {
@@ -35,6 +37,30 @@ export function programIdentity(program: string): string {
  */
 export function programAt(found: string, shown: string): { program: string; found: string; shown: string; prefix: string | null } {
   return { program: programIdentity(found), found, shown, prefix: npmInstallOf(found)?.prefix ?? null };
+}
+
+/**
+ * `read` of the copy `targetOf` names now, both with no reload under way, so
+ * the reading and the copy it is recorded under are one (a reload replacing
+ * the descriptor or PATH meanwhile cannot split them). What PATH and the
+ * version cache knew is read again first; a candidate that names a major
+ * resolves once its program has answered, so the versions settle once when
+ * none does. Null when the agent has no copy that runs.
+ */
+export async function readingNow<T, R>(
+  providers: { betweenReloads: <W>(write: () => W) => Promise<Awaited<W>>; settle: (waitMs: number) => Promise<void> },
+  waitMs: number, targetOf: () => T | null, read: (target: T) => Promise<R>,
+): Promise<[R, T] | null> {
+  const reading = (fresh: boolean): Promise<[R, T] | null> => providers.betweenReloads(() => {
+    if (fresh) {
+      forgetWhich();
+      recheckVersions();
+    }
+    const target = targetOf();
+    // `read` starts the program before it awaits anything: no reload can come between naming the copy and starting it.
+    return target === null ? null : read(target).then((value): [R, T] => [value, target]);
+  });
+  return (await reading(true)) ?? (await providers.settle(waitMs).then(() => reading(false)));
 }
 
 /**

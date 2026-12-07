@@ -19,7 +19,7 @@ import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, upToDate } from './install-
 import { logUpdate } from './install-log.ts';
 import { capture, failureSummary, stuckReason } from './update-output.ts';
 import { NPM_REGISTRY, replaceStandalone, STANDALONE_IDLE_MS, STANDALONE_WAIT_MS, standaloneRelease, type StandaloneRelease } from './update-standalone.ts';
-import { assertNpmWritable, assertOneCopy, inside, programAt, sameCopy, startOf, updaterEnv, whoRuns } from './update-program.ts';
+import { assertNpmWritable, assertOneCopy, inside, programAt, readingNow, sameCopy, startOf, updaterEnv, whoRuns } from './update-program.ts';
 
 export { inside, readVersion };
 
@@ -599,18 +599,19 @@ export class HarnessUpdates {
       // The new release may list other models: its lists go before anything waits on a registry (a managed one's as it landed).
       ran = true;
       if (target.route !== 'managed') forgetReleaseCatalogs(this.#core, id);
-      // An updater may have moved the program on PATH.
-      // What runs now (an updater may have moved it on PATH), started and named with no reload under way: one that fails puts back what it moved.
-      const [read, after] = await this.#core.providers.betweenReloads(() => { forgetWhich(); recheckVersions(); return Promise.all([this.#read(target, INSTALL_LATEST_MAX_AGE_MS), this.#targetOf(id)]); });
+      // What runs now (an updater may have moved it, a reload replaced the agent), read and named as one ({@link readingNow}).
+      const landed = await readingNow(this.#core.providers, this.versionTimeoutMs, () => this.#targetOf(id), (at) => this.#read(at, INSTALL_LATEST_MAX_AGE_MS));
+      const [read, after] = landed ?? [await this.#read(target, INSTALL_LATEST_MAX_AGE_MS), null];
       if (this.#closed || this.#core.stopping) return;
-      const stuck = target.route === 'self' && before.current !== null && read.current === before.current && this.#newer({ ...before, ...read });
+      // Another copy answering says nothing of what the updater did: its reading goes in, with no failure.
+      const same = after !== null && sameCopy(target, after);
+      const stuck = same && target.route === 'self' && before.current !== null && read.current === before.current && this.#newer({ ...before, ...read });
       const reason = stuck ? stuckReason(said) : undefined;
-      // An updater that checks by itself and exits cleanly has just named its
-      // newest release: the one it now reports, moved or not. Without this the
-      // row would offer the same run again, as if nothing had happened.
-      const confirmed = target.route === 'self' && read.latest === null ? { ...read, latest: read.current } : read;
+      // An updater that checks by itself and exits cleanly has just named its newest release: the one it now reports.
+      // Without this the row would offer the same run again, as if nothing had happened.
+      const confirmed = same && target.route === 'self' && read.latest === null ? { ...read, latest: read.current } : read;
       this.#entries.set(id, {
-        route: target.route,
+        route: (after ?? target).route,
         ...confirmed,
         state: stuck ? 'failed' : 'idle',
         ...(stuck ? { failedPhase: 'install' as const } : {}),
@@ -620,10 +621,10 @@ export class HarnessUpdates {
       });
       forgetWhich();
       recheckVersions();
-      // The list that goes out names the program as it stands after the update.
+      // The list that goes out names the program as it stands after the update, under the setup the clients were told of.
       await this.#core.providers.settle(this.versionTimeoutMs);
       if (this.#closed || this.#core.stopping) return;
-      this.#core.bus.emit('providers.updated', this.#core.providers.list());
+      await this.#core.providers.betweenReloads(() => this.#core.bus.emit('providers.updated', this.#core.providers.list()));
     } catch (error) {
       const undone = error instanceof UpdateUndone ? { current: error.current } : {};
       // A failed updater may still have replaced the program; an npm release undone dropped them as it settled, a managed one as it landed.
@@ -673,7 +674,7 @@ export class HarnessUpdates {
     forgetReleaseCatalogs(this.#core, id);
     await this.#core.providers.settle(this.versionTimeoutMs);
     if (this.#closed || this.#core.stopping) return;
-    this.#core.bus.emit('providers.updated', this.#core.providers.list());
+    await this.#core.providers.betweenReloads(() => this.#core.bus.emit('providers.updated', this.#core.providers.list()));
   }
 
   /**
