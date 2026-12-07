@@ -23,7 +23,6 @@ import {
   type BrowserAction,
   type BrowserBlockingCommand,
   type BrowserCommandStep,
-  type BrowserRecording,
   type BrowserReply,
   type RemoteBrowserFrame,
   type RemoteBrowserUnchanged,
@@ -61,7 +60,7 @@ import { BrowserDownloads } from './browser/downloads.ts';
 import { BrowserRecipes } from './browser/recipes.ts';
 import { historyChallenge, settleChallenge } from './browser/challenge.ts';
 import { networkCapture, networkCalls, networkDetail, NETWORK_BUFFERS, NO_NETWORK_BUFFERS, watchNetwork } from './browser/network.ts';
-import { consolePage, refuseConsolePicture, refuseConsoleRecording, throwWithoutGoogleClient, withoutGoogleClient } from './browser/google-guard.ts';
+import { consolePage, dropWithheldRecording, refuseConsolePicture, stopRecording, throwWithoutGoogleClient, withoutGoogleClient } from './browser/google-guard.ts';
 import { BROWSER_STEP_MS, RECORDING_ACT_MS } from './browser/steps.ts';
 
 /** The process scope of the agent browser's own processes, in the trace and the registry. */
@@ -760,8 +759,7 @@ export class AgentBrowser {
         return done({ capturing: false });
       case 'recording-start': {
         refuseConsolePicture(tab.url);
-        // A take that showed the console is told of once, then gone.
-        if (tab.recorder?.withheld) { const withheld = tab.recorder; tab.recorder = null; await withheld.dispose(); refuseConsoleRecording(); }
+        await dropWithheldRecording(tab);
         if (tab.recorder?.running) throw refused('a browser recording is already running in this tab');
         if (tab.recorder?.result) throw refused('download or discard the previous recording first');
         tab.discarded = false;
@@ -772,17 +770,8 @@ export class AgentBrowser {
         return done();
       }
       case 'recording-stop': {
-        const recorder = tab.recorder;
-        if (!recorder) throw refused('no browser recording has started in this tab');
-        // Every picture is checked as it comes (`TabRecorder`); a take that ends on the console goes too.
-        if (consolePage(tab.url)) recorder.withhold();
-        let recording: BrowserRecording | null = null;
-        try { if (!recorder.withheld) recording = await recorder.stop(); }
-        catch (error) { if (!recorder.withheld) throw error; }
-        if (recording && !recorder.withheld) return { tabId: tab.id, recording };
-        if (tab.recorder === recorder) tab.recorder = null;
-        await recorder.dispose();
-        refuseConsoleRecording();
+        if (!tab.recorder) throw refused('no browser recording has started in this tab');
+        return { tabId: tab.id, recording: await stopRecording(tab, tab.recorder) };
       }
       case 'recording-read': {
         if (!tab.recorder?.holds(action.recordingId)) throw refused('recording not found in this browser tab');
