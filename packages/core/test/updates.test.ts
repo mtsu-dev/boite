@@ -872,7 +872,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -886,6 +886,8 @@ describe('harness updates', () => {
         process.env['PATH'] = [early, dirname(layout.link), saved].join(delimiter);
         const own: Candidate = { kind: 'path', value: 'fake-agent', ...(release.major === undefined ? {} : { major: release.major }) };
         // Pi's profile also runs the script the package declares, with no link needed.
+        // An ACP profile may name the package's file outright, behind a command only another copy provides.
+        if (release.fileCandidate === true) return [{ kind: 'path', value: 'other-agent' }, { kind: 'file', value: join(layout.scope, 'fake-agent', 'bin', 'agent') }];
         return release.npmCandidate === true ? [own, { kind: 'npm', value: '@boite-test/fake-agent#fake-agent' }] : own;
       });
       const program = join(layout.scope, 'fake-agent', 'bin', 'agent');
@@ -1006,6 +1008,13 @@ describe('harness updates', () => {
     const moved = await npmChangedDuring(({ first, other, early, saved }) => {
       process.env['PATH'] = [early, other, first, saved].join(delimiter);
     }, false, { noBinLinks: true, npmCandidate: true });
+    expect(moved.update.message).toContain('where it starts, but Fake updating agent now runs from another copy: check again');
+    expect(moved.update.skipped ?? null).toBeNull();
+    expect(moved.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release the profile runs by an absolute file of the package is left alone when another command took over', async () => {
+    const moved = await npmChangedDuring(({ other, early }) => symlinkSync(join(other, 'fake-agent'), join(early, 'other-agent')), false, { fileCandidate: true });
     expect(moved.update.message).toContain('where it starts, but Fake updating agent now runs from another copy: check again');
     expect(moved.update.skipped ?? null).toBeNull();
     expect(moved.calls).toEqual(['@boite-test/fake-agent@1.1.0']);

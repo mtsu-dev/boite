@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { currentOs, homePath } from '../paths.ts';
+import { nodeManagerNpmRoots } from './node-managers.ts';
 import { Remembered, which } from './which.ts';
 
 /**
@@ -65,6 +66,8 @@ export function globalRoots(binHint: string | null): string[] {
     add('/opt/homebrew/lib/node_modules');
     add('/usr/lib/node_modules');
   }
+  // Last, the Node installs the managers selected: a copy on PATH or a prefix named above comes first.
+  for (const root of nodeManagerNpmRoots()) add(root);
   return roots;
 }
 
@@ -132,18 +135,18 @@ const resolved = new Remembered<NpmCommand | null>();
  * lookup and dropped with them by `forgetWhich` (a reload, an install, an
  * update). A kept answer whose script or runtime is gone is resolved again.
  */
+export function resolveNpm(spec: string): NpmCommand | null {
+  const env = process.env;
+  const key = [spec, env['PATH'], env['npm_config_prefix'], env['NPM_CONFIG_PREFIX'], env['APPDATA'], env['LOCALAPPDATA'], env['PNPM_HOME'], env['BUN_INSTALL'], homePath()].join('\0');
+  return resolved.get(key, () => walkRoots(spec), (found) => found === null || (existsSync(found.script) && existsSync(found.executable)));
+}
+
 /** The command an `npm` candidate (`<package>#<bin>`) names in one `node_modules` root, run by that root's Node. */
 export function npmCommandIn(root: string, spec: string): NpmCommand | null {
   const { name, bin } = splitSpec(spec);
   const script = scriptIn(root, name, bin);
   const executable = script === null ? null : scriptRuntime(root);
   return script === null || executable === null ? null : { executable, script };
-}
-
-export function resolveNpm(spec: string): NpmCommand | null {
-  const env = process.env;
-  const key = [spec, env['PATH'], env['npm_config_prefix'], env['NPM_CONFIG_PREFIX'], env['APPDATA'], env['LOCALAPPDATA'], env['PNPM_HOME'], env['BUN_INSTALL'], homePath()].join('\0');
-  return resolved.get(key, () => walkRoots(spec), (found) => found === null || (existsSync(found.script) && existsSync(found.executable)));
 }
 
 function walkRoots(spec: string): NpmCommand | null {

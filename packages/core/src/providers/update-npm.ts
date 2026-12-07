@@ -4,7 +4,7 @@ import type { OsProfile } from '@boite/contracts';
 import { binNames, npmCommandIn, npmInstallOf, npmParked, npmReplacedPaths, restoreNpmParked, type NpmCommand, type NpmInstall } from './npm.ts';
 import { recheckVersions } from './versions.ts';
 import { forgetWhich } from './which.ts';
-import { programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
+import { filePaths, programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
 
 /** `npm install -g` of an agent's package at the version the registry named, run in place of the agent's own updater. */
 export interface NpmUpdate {
@@ -205,8 +205,8 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
  * a `path` candidate by its `<prefix>/bin` link (one the manifest declares,
  * when it declares any), an `npm` one by the script the package declares, run
  * by that prefix's Node (an install made with `--no-bin-links` has no link), a
- * `file` one under `{npmRoot}` in that prefix. Each must lead into the
- * installed package. A file of the package no candidate reaches any more is
+ * `file` one under `{npmRoot}` in that prefix or as the profile names it. Each
+ * must lead into the installed package. A file of the package no candidate reaches any more is
  * not the agent: a release that dropped its command does not start.
  */
 function installedEntries(install: NpmInstall, profile: OsProfile): { command: ResolvedCommand; fits: (version: string) => boolean }[] {
@@ -222,9 +222,11 @@ function installedEntries(install: NpmInstall, profile: OsProfile): { command: R
     } else if (candidate.kind === 'npm') {
       const found = npmCommandIn(root, candidate.value);
       if (found !== null) command = { executable: found.executable, prefix: [found.script], shown: found.script, updateEnv };
-    } else if (candidate.kind === 'file' && candidate.value.startsWith('{npmRoot}/')) {
-      const path = join(root, ...candidate.value.slice('{npmRoot}/'.length).split('/'));
-      if (existsSync(path)) command = { executable: path, prefix: [], shown: path, updateEnv };
+    } else if (candidate.kind === 'file') {
+      // Under `{npmRoot}`, in this prefix; any other path as the profile names it, when it leads into the package.
+      const paths = candidate.value.startsWith('{npmRoot}/') ? [join(root, ...candidate.value.slice('{npmRoot}/'.length).split('/'))] : filePaths(candidate.value, profile);
+      const path = paths.find((each) => existsSync(each) && installedBy(install, realpathOr(each)));
+      if (path !== undefined) command = { executable: path, prefix: [], shown: path, updateEnv };
     }
     if (command === null || !installedBy(install, realpathOr(command.shown))) return [];
     return [{ command, fits: (version: string) => candidate.major === undefined || candidate.major === Number.parseInt(version, 10) }];
@@ -250,7 +252,7 @@ function npmManifestVersion(install: NpmInstall): string | null {
 
 function realpathOr(path: string): string {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return path;
   }

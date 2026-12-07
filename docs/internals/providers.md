@@ -836,6 +836,9 @@ manager's own files at core startup, without starting a shell, and:
   install, OpenCode 2, Muse, Antigravity), whose `node` stays the first one on
   the inherited PATH.
 
+An `npm` candidate is also looked for, after every other global root, in the
+`node_modules` of each Node install the managers selected: an agent installed
+there with `--no-bin-links` has no command on PATH to lead to its prefix.
 When the inherited PATH already names a manager (one of its folders, by its
 text or its real path when the root is a link, or fnm's `fnm_multishells`), a
 shell set that Node up, Boite started from a terminal for
@@ -903,8 +906,9 @@ default), or none does, what npm wrote is started as each of the profile's
 candidates reaches it in that prefix, with the candidate's arguments and
 environment: a `path` candidate by `<prefix>/bin/<name>` (one the manifest
 declares), an `npm` one by the script the package declares, run by the
-prefix's Node (an install made with `--no-bin-links` has no link), a
-`{npmRoot}` file under that prefix; each must lead into the installed package.
+prefix's Node (an install made with `--no-bin-links` has no link), a file
+under `{npmRoot}` in that prefix or as the profile names it; each must lead
+into the installed package.
 A file of the package no candidate reaches is not the agent. If one starts with
 a major its candidate accepts, the update fails the same
 way and the release is neither put back nor skipped; if not, the release is put

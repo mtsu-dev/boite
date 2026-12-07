@@ -322,7 +322,7 @@ function runnableFile(path: string): boolean {
  * global npm root. The profile's PATH names are the hints, so the prefix whose
  * shim is on PATH is looked in, whatever Node manager put it there.
  */
-function filePaths(value: string, profile: OsProfile): string[] {
+export function filePaths(value: string, profile: OsProfile): string[] {
   if (!value.startsWith(NPM_ROOT)) return [value];
   const rest = value.slice(NPM_ROOT.length);
   const hints = profile.executable.filter((candidate) => candidate.kind === 'path').map((candidate) => candidate.value);

@@ -289,6 +289,27 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(pathWithNodeManagers(`/a:${volta}:${shell}`, viaLink)).toBe(`/a:${volta}:${shell}`);
   });
 
+  test('an npm candidate installed without bin links in a manager\'s Node is found behind a system Node', () => {
+    const system = join(home, 'usr/bin');
+    file(join(system, 'node'), '#!/bin/sh\n', 0o755);
+    const nvm = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    file(join(home, '.nvm/alias/default'), '22\n');
+    // `npm install -g --no-bin-links`: the package and its manifest, no link in the install's bin.
+    const pkg = join(dirname(nvm), 'lib/node_modules/@boite-test/nobin');
+    file(join(pkg, 'package.json'), JSON.stringify({ name: '@boite-test/nobin', version: '1.0.0', bin: { nobin: 'cli.js' } }));
+    file(join(pkg, 'cli.js'), '#!/usr/bin/env node\n', 0o755);
+    process.env['PATH'] = `${system}:/usr/bin:/bin`;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      const profile: OsProfile = { detect: {}, executable: [{ kind: 'npm', value: '@boite-test/nobin#nobin' }], isolation: {} };
+      expect(resolveCommand(profile)).toMatchObject({ executable: join(nvm, 'node'), prefix: [join(pkg, 'cli.js')] });
+    } finally {
+      stop();
+      forgetWhich();
+    }
+  });
+
   test('a desktop launch keeps the copy it found before; a copy in a manager\'s Node runs with that Node first', () => {
     const system = join(home, 'usr/bin');
     file(join(system, 'node'), '#!/bin/sh\n', 0o755);

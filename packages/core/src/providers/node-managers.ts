@@ -527,6 +527,17 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
   return PATH === undefined ? first : `${first}${delimiter}${PATH}`;
 }
 
+/**
+ * The global `node_modules` of every Node install the managers found in this
+ * home selected, the ones on the inherited PATH included: an agent installed
+ * there with `--no-bin-links` has no command on PATH to point at its prefix.
+ */
+export function nodeManagerNpmRoots(): string[] {
+  if (applied === null) return [];
+  const roots = applied.managers.flatMap((manager) => manager.places.map((place) => join(dirname(place.dir), 'lib', 'node_modules')));
+  return [...new Set(roots)].filter((root) => existsSync(root));
+}
+
 /** True once `useNodeManagers` applied to this core (Linux and macOS servers). */
 export function nodeManagersApplied(): boolean {
   return applied !== null;
