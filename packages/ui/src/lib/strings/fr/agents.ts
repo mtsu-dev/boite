@@ -73,6 +73,8 @@ export const fr: Translation = {
       sorts: { wake: 'Chaque mail réveille le mochi', sort: 'Un petit modèle trie d\'abord' },
       sortModel: 'Modèle de tri',
       pickModel: 'Choisir un modèle',
+      loadingModels: 'Chargement de la liste des modèles',
+      modelsFailed: 'Impossible de charger la liste des modèles.',
       noModels: 'Ce mochi ne peut utiliser aucun modèle pour trier.',
       sortHint: 'Un appel par mail, sans outil, mémoire ni projet : il dit seulement si le mail réveille le mochi. Dans le doute ou en cas d\'échec, le mail le réveille. Chaque tri compte dans son budget du jour.',
       sortedBy: 'tri par {model}',

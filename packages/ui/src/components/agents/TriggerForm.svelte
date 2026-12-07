@@ -62,6 +62,9 @@
   let sorting = $state(source?.kind === 'mail' && source.triage !== undefined);
   let triage = $state<AgentMailTriage | null>(source?.kind === 'mail' ? source.triage ?? null : null);
   let models = $state<AgentMailTriageModel[] | null>(null);
+  /** The list is asked for once; a failure waits for Try again, so a core that keeps failing is not asked in a loop. */
+  let loadingModels = $state(false);
+  let modelsFailed = $state(false);
   const modelKey = (entry: AgentMailTriage) => `${entry.providerId}\n${entry.accountId}\n${entry.model}`;
   const sortModel = $derived(triage ? models?.find(entry => modelKey(entry) === modelKey(triage!)) : undefined);
   /** Several accounts in the list: each row names its account. */
@@ -69,19 +72,22 @@
   const accountOf = (accountId: string) => { const account = view.store.accounts.find(entry => entry.id === accountId); return account ? accountName(account) : undefined; };
 
   $effect(() => {
-    if (kind === 'mail' && sorting && models === null) untrack(() => void loadModels());
+    if (kind === 'mail' && sorting && models === null && !loadingModels && !modelsFailed) untrack(() => void loadModels());
   });
 
   async function loadModels() {
     const client = view.store.client;
-    if (!client) return;
-    models = [];
+    if (!client || loadingModels) return;
+    loadingModels = true;
+    modelsFailed = false;
     try {
       models = (await client.call('agents.mail.models', { agentId })).models;
       if (!triage && models[0]) triage = { providerId: models[0].providerId, accountId: models[0].accountId, model: models[0].model };
     } catch (error) {
-      models = null;
+      modelsFailed = true;
       view.error = errorText(error);
+    } finally {
+      loadingModels = false;
     }
   }
 
@@ -242,6 +248,12 @@
       <div class="agent-field"><span>{t.sortModel}</span>
         {#if models !== null && models.length === 0}
           <p class="hint failed" data-testid="trigger-mail-no-models">{t.noModels}</p>
+        {:else if models === null && modelsFailed}
+          <p class="hint failed models-failed">{t.modelsFailed}
+            <button type="button" class="small" onclick={() => void loadModels()} data-testid="trigger-mail-models-retry">{strings.common.retry}</button>
+          </p>
+        {:else if models === null}
+          <p class="hint" data-testid="trigger-mail-models-loading">{t.loadingModels}</p>
         {:else}
           <Menu placement="bottom" label={t.sortModel} testid="trigger-mail-sort-model"
             items={(models ?? []).map(entry => ({ id: modelKey(entry), label: entry.name, ...(manyAccounts ? { hint: accountOf(entry.accountId) } : {}), checked: triage !== null && modelKey(entry) === modelKey(triage), radio: true }))}
@@ -281,6 +293,8 @@
   .mailbox-field .hint { margin: 0; }
   .hint.failed { color: var(--color-danger); }
   .hint.redirect-uri { overflow-wrap: anywhere; user-select: text; }
+  .hint.models-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .hint.models-failed button { min-height: var(--control-touch); }
   @media (max-width: 480px) {
     .agent-schedule .segmented { display: flex; width: 100%; flex-wrap: nowrap; }
     .agent-schedule .segmented button { flex: 1 1 auto; min-width: 0; justify-content: center; padding: 0 6px; gap: 4px; font-size: var(--text-xs); }

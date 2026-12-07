@@ -364,3 +364,47 @@ test('a Mail trigger may sort first with a model of the mochi, small ones listed
     view.close();
   }
 });
+test('the sorting models are asked for once: no "no model" before the answer, and a failure waits for Try again', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const original = client.call.bind(client);
+  const asked: PromiseWithResolvers<{ models: [] }>[] = [];
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) => {
+    if (method !== 'agents.mail.models') return original(method as never, params as never);
+    const answer = Promise.withResolvers<{ models: [] }>();
+    asked.push(answer);
+    return answer.promise;
+  }) as typeof client.call);
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
+  const click = (id: string) => flushSync(() => element(id).click());
+  const rows = (menu: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${menu}-menu"] [role=menuitemradio]`)];
+  try {
+    click('trigger-add');
+    click('trigger-kind-mail');
+    click('trigger-mail-sort');
+    flushSync(() => rows('trigger-mail-sort').find(row => row.textContent?.includes('A small model sorts first'))!.click());
+    expect(asked).toHaveLength(1);
+    // Still waiting: the field says so, and claims no empty list.
+    expect(element('trigger-mail-no-models')).toBeNull();
+    expect(element('trigger-mail-models-loading').textContent).toBe('Listing the models');
+    asked[0]!.reject(new Error('the core is busy'));
+    await vi.waitFor(() => expect(element('trigger-mail-models-retry')).not.toBeNull());
+    expect(view.error).toContain('the core is busy');
+    expect(element('trigger-mail-no-models')).toBeNull();
+    // No new call until the user asks for one.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    flushSync();
+    expect(asked).toHaveLength(1);
+    click('trigger-mail-models-retry');
+    expect(asked).toHaveLength(2);
+    asked[1]!.resolve({ models: [] });
+    await vi.waitFor(() => expect(element('trigger-mail-no-models').textContent).toBe('This mochi may run no model for a sort.'));
+    expect(element('trigger-mail-models-retry')).toBeNull();
+    expect(asked).toHaveLength(2);
+  } finally {
+    await unmount(component);
+    view.close();
+  }
+});

@@ -73,6 +73,8 @@ export const strings = {
       sorts: { wake: 'Each mail wakes the mochi', sort: 'A small model sorts first' },
       sortModel: 'Sorting model',
       pickModel: 'Pick a model',
+      loadingModels: 'Listing the models',
+      modelsFailed: 'The models could not be listed.',
       noModels: 'This mochi may run no model for a sort.',
       sortHint: 'One call per mail, with no tools, memory or projects: it only says whether the mail wakes the mochi. In doubt or on failure, the mail wakes it. Each sort counts in its daily budget.',
       sortedBy: 'sorted by {model}',
