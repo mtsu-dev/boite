@@ -30,7 +30,9 @@ export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E
   const folder = named === null ? null : systemPath(dirname(named));
   const found = named !== null ? (folder === dirname(named) ? named : join(folder!, basename(named))) : isAbsolute(program) ? program : resolveSpawnCommand(program, { PATH: seen });
   if (!isAbsolute(found)) return [program, env];
-  const own = nodeManagerLaunchPath(found, PATH) ?? nodeManagerLaunchPath(programBehindWrappers(found, seen, cwd), PATH);
+  // The copy a launcher runs decides the Node, wherever the launcher sits (a script in an nvm version's `bin` that hands
+  // over to fnm's copy runs fnm's Node); a program that is no launcher is its own copy.
+  const own = nodeManagerLaunchPath(programBehindWrappers(found, seen, cwd), PATH);
   // A bare name a lookup of its own would answer otherwise (a manager's shim Boite passes over) goes by its path too.
   if (own === null) return [program.includes('/') || whichAny(program, seen) === found ? program : found, env];
   return [found, { ...(env ?? process.env), PATH: own } as E];

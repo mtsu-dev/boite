@@ -19,7 +19,7 @@ import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, upToDate } from './install-
 import { logUpdate } from './install-log.ts';
 import { capture, failureSummary, stuckReason } from './update-output.ts';
 import { NPM_REGISTRY, replaceStandalone, STANDALONE_IDLE_MS, STANDALONE_WAIT_MS, standaloneRelease, type StandaloneRelease } from './update-standalone.ts';
-import { assertNpmWritable, assertOneCopy, inside, programAt, sameCopy, updaterEnv, whoRuns } from './update-program.ts';
+import { assertNpmWritable, assertOneCopy, inside, programAt, sameCopy, startOf, updaterEnv, whoRuns } from './update-program.ts';
 
 export { inside, readVersion };
 
@@ -579,10 +579,10 @@ export class HarnessUpdates {
       const targetNow = (): Promise<Target | null> => this.#core.providers.betweenReloads(() => this.#targetOf(id));
       const now = (await targetNow()) ?? (await this.#core.providers.settle(this.versionTimeoutMs).then(targetNow));
       if (now === null) throw new Error(this.#core.providers.summary(id)?.enabled === false ? `${target.descriptor.name} was turned off while the update waited` : `${target.descriptor.name} is no longer found where the update was asked for (${target.program}): check again`);
-      if (!sameCopy(target, now)) {
-        throw new Error(`${target.descriptor.name} now runs from ${now.found}, not the ${target.found} the update was asked for: check again`);
-      }
+      if (!sameCopy(target, now)) throw new Error(`${target.descriptor.name} now runs from ${now.found}, not the ${target.found} the update was asked for: check again`);
       assertOneCopy(target.descriptor.name, now);
+      // The same copy, maybe reached by another path now (a link of the user's repointed): what runs is built from now's.
+      target = now;
       const pkg = target.route === 'self' ? prefixPackageOf(target.program) : null;
       if (target.route === 'managed') await this.#runManaged(target);
       else if (pkg !== null) said = await this.#apt.upgrade(pkg, target.program, this.versionTimeoutMs, this.updateTimeoutMs, (...run) => this.#run(target, ...run));
@@ -657,7 +657,7 @@ export class HarnessUpdates {
       stageDir: join(providerAgentDir(this.#core.dataDir, id), 'standalone'), dataDir: this.#core.dataDir, user: whoRuns(),
       signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(this.updateTimeoutMs)]), idleMs: STANDALONE_IDLE_MS,
       // The file under the program's path changed: what was read of it before no longer counts.
-      starts: () => this.#core.providers.betweenReloads(() => { forgetWhich(); recheckVersions(); return this.#current(target); }),
+      starts: () => this.#core.providers.betweenReloads(() => { forgetWhich(); recheckVersions(); return this.#current(target, startOf(target.program, target.profile)); }),
       unleased: (timeoutMs) => installs.whenUnleased(id, timeoutMs), leases: () => installs.leaseCount(id), leaseWaitMs: this.standaloneWaitMs,
       broken: () => this.#skipBroken(id, version), settled: () => this.#settleUndone(id), log: (level, message) => this.#core.log(level, message),
     });

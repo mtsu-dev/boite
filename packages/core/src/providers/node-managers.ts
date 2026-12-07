@@ -492,6 +492,18 @@ export function nodeManagerOf(path: string, at?: NodeManagerHome): string | null
   return found.find((manager) => manager.roots.some((root) => inside(root, path) || inside(realpathOr(root), path)))?.name ?? null;
 }
 
+/**
+ * True when `path` is in a manager's shim folder (asdf's, mise's, Volta's
+ * `bin`), or is a link to one: a shim picks its own install, never the next
+ * copy on PATH. A script in an install's `bin` is no shim.
+ */
+export function nodeManagerShim(path: string, at?: NodeManagerHome): boolean {
+  if (!isAbsolute(path)) return false;
+  const found = at === undefined && applied !== null ? applied.managers : managers(at ?? currentHome());
+  const dirs = new Set([dirname(path), dirname(realpathOr(path)), realpathOr(dirname(path))]);
+  return found.some((manager) => manager.places.some((place) => place.shim === true && (dirs.has(place.dir) || dirs.has(realpathOr(place.dir)))));
+}
+
 /** The home `useNodeManagers` reads, else this process's. */
 function currentHome(): NodeManagerHome {
   if (applied !== null) return { home: applied.home, env: applied.env, os: applied.os };

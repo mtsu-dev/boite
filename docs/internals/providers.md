@@ -903,7 +903,10 @@ asdf shim is never replaced by the standalone updater
 ([agent updates](agent-updates.md)): the shim is the manager's own binary. A
 mise or asdf shim, or a link to one, is a script that picks its install
 itself, so an update targets the shim, never the next copy of the name further
-down PATH (`wrapperChain` in `providers/resolve.ts`). mise's global install
+down PATH (`wrapperChain` in `providers/resolve.ts`). A script of the user's in
+an install's `bin` (an nvm version's) is no shim: it is a launcher, and the
+copy after it decides the Node it starts with and the install an update
+reads. mise's global install
 `bin` comes before its shims, as `mise activate` puts it: a project's own mise version is not
 followed for the `node` the agents run. An asdf agent is looked
 up in its install first and runs with that install's `node`, so it starts in a

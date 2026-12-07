@@ -104,9 +104,11 @@ prefix whose `lib/node_modules` is a link to another disk, or to another
 prefix's, is still updated by npm into that prefix. An update that waited
 runs only while the agent is still that copy: the same program and the npm
 prefix read when it was asked, since two prefixes sharing one
-`lib/node_modules` run one program, each with its own Node. For the same
-reason the check after npm counts only the prefix npm installed into, not
-another one sharing its package. An update picks its copy, and the check after
+`lib/node_modules` run one program, each with its own Node; the update is
+then built from the path that reaches that copy now. For the same reason the
+check after npm, and its fallback to the copy npm installed started by its own
+path, count only the prefix npm installed into, not another one sharing its
+package. An update picks its copy, and the check after
 npm reads which copy answers, with no provider reload under way: a reload applies its PATH before its reads
 settle, and puts the old one back when it fails. An agent that starts through a
 launcher is not updated while the core's PATH holds a relative or empty entry
@@ -212,7 +214,10 @@ updater runs as before. `packages/core/src/providers/update-standalone.ts`:
    new file takes its name. Windows renames a running program but does not
    delete it, so a copy the user still runs in a terminal goes on under its new
    name.
-7. The version is read, twice at most. When the new program answers, the old
+7. The version is read, twice at most, from the command PATH resolves when
+   it still leads to the replaced program, else from that program by its own
+   path: another copy a reload put first meanwhile says nothing of the new
+   file. When the new program answers, the old
    one is deleted. When it does not, it becomes `<program>.boite-failed`, the
    old one gets its name back, and the release is skipped like a broken npm
    release; the row says so.

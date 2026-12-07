@@ -4,7 +4,9 @@ import { userInfo } from 'node:os';
 import { delimiter, dirname, isAbsolute, sep } from 'node:path';
 import { currentOs } from '../paths.ts';
 import { npmInstallOf, unwritableDir } from './npm.ts';
+import type { OsProfile } from '@boite/contracts';
 import { realpathOr } from './node-managers.ts';
+import { programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
 
 /** True when the path sits under that directory, a sibling sharing its first letters left out. */
 export function inside(dir: string, path: string): boolean {
@@ -33,6 +35,17 @@ export function programIdentity(program: string): string {
  */
 export function programAt(found: string, shown: string): { program: string; found: string; shown: string; prefix: string | null } {
   return { program: programIdentity(found), found, shown, prefix: npmInstallOf(found)?.prefix ?? null };
+}
+
+/**
+ * What starts `program` as a session would: the command PATH resolves, its
+ * launcher included, when it leads to `program`; else `program` by its own
+ * path, since another copy answering on PATH (one a reload found meanwhile)
+ * says nothing of the file an update replaced.
+ */
+export function startOf(program: string, profile: OsProfile): ResolvedCommand | string {
+  const command = resolveCommand(profile, true, true);
+  return command !== null && programIdentity(programBehindWrappers(command.shown)) === program ? command : program;
 }
 
 /**

@@ -80,7 +80,7 @@ function writeDescriptor(dataDir: string, state: string, update: Record<string, 
  * The copy reports 1.0.0 and any file put in its place 1.2.0. `integrity`
  * overrides the digest the registry publishes for the tarball.
  */
-async function standalone(member: Uint8Array, integrity?: string): Promise<{ client: CoreClient; asked: string[]; id: () => string }> {
+async function standalone(member: Uint8Array, integrity?: string, onTarball?: () => void): Promise<{ client: CoreClient; asked: string[]; id: () => string }> {
   bin = join(realpathSync(mkdtempSync(join(tmpdir(), 'boite-standalone-'))), 'bin');
   mkdirSync(bin);
   const program = join(bin, PROGRAM);
@@ -104,7 +104,10 @@ async function standalone(member: Uint8Array, integrity?: string): Promise<{ cli
       if (route === `/${SERVED}/1.2.0`) {
         return Response.json({ name: SERVED, version: '1.2.0', dist: { tarball: `${url.origin}/agent.tgz`, integrity: digest, unpackedSize: member.byteLength } });
       }
-      if (route === '/agent.tgz') return new Response(tgz);
+      if (route === '/agent.tgz') {
+        onTarball?.();
+        return new Response(tgz);
+      }
       return new Response('not found', { status: 404 });
     },
   });
@@ -213,6 +216,29 @@ describe('standalone agent updates', () => {
     expect(id()).toBe(before);
     untouchedFolder();
     await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
+  });
+
+  test.skipIf(WINDOWS)('a release that does not start is undone even when a reload put another copy first on PATH while it downloaded', async () => {
+    // Another copy of the agent, which answers its version, goes first on PATH, as a reload finding a Node manager's does.
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'boite-standalone-other-')));
+    try {
+      const { client, id } = await standalone(new TextEncoder().encode('not a program'), undefined, () => {
+        copyFileSync(process.execPath, join(other, PROGRAM));
+        chmodSync(join(other, PROGRAM), 0o755);
+        process.env['PATH'] = `${other}${delimiter}${process.env['PATH']}`;
+      });
+      const before = id();
+      await client.call('providers.updates', { refresh: true });
+      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || list[0]?.state === 'idle', 60_000);
+      await client.call('providers.update', { providerId: 'update-fake' });
+      const update = only(await failed);
+      expect(update.message).toContain('Boite put back 1.0.0; Boite skips 1.2.0 until a newer release');
+      expect(id()).toBe(before);
+      untouchedFolder();
+      await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
   });
 
   test('a tarball that does not hash to the digest the registry publishes is refused, and the copy stays as it was', async () => {

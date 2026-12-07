@@ -229,10 +229,10 @@ function installedEntries(install: NpmInstall, profile: OsProfile): { command: R
     } else if (candidate.kind === 'file') {
       // Under `{npmRoot}`, in this prefix; any other path as the profile names it, when it leads into the package.
       const paths = candidate.value.startsWith('{npmRoot}/') ? [join(root, ...candidate.value.slice('{npmRoot}/'.length).split('/'))] : filePaths(candidate.value, profile);
-      const path = paths.find((each) => existsSync(each) && installedBy(install, realpathOr(each)));
+      const path = paths.find((each) => existsSync(each) && installedHere(install, each));
       if (path !== undefined) command = { executable: path, prefix: [], shown: path, updateEnv };
     }
-    if (command === null || !installedBy(install, realpathOr(command.shown))) return [];
+    if (command === null || !installedHere(install, command.shown)) return [];
     return [{ command, fits: (version: string) => candidate.major === undefined || candidate.major === Number.parseInt(version, 10) }];
   });
 }

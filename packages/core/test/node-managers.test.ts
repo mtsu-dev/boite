@@ -127,6 +127,25 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
   });
 
+  test('a launcher script in an nvm version\'s bin that hands over to the next copy runs with that copy\'s Node', () => {
+    const v20 = prefix(join(home, '.nvm/versions/node/v20.1.0'));
+    const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    file(join(home, '.nvm/alias/default'), '20\n');
+    rmSync(join(v20, 'codex'));
+    file(join(v20, 'codex'), '#!/bin/sh\nexec codex "$@"\n', 0o755);
+    process.env['PATH'] = `${v20}:${v22}:${DESKTOP_PATH}`;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      expect(programBehindWrappers(join(v20, 'codex'))).toBe(join(v22, 'codex'));
+      expect(ownNodeLaunch(join(v20, 'codex'), process.env)[1]?.['PATH']?.split(':')[0]).toBe(v22);
+      // A program that is no launcher keeps its own install's Node.
+      expect(ownNodeLaunch(join(v22, 'codex'), process.env)[1]?.['PATH']?.split(':')[0]).toBe(v22);
+    } finally {
+      stop();
+    }
+  });
+
   test('nothing is added for a home without a manager, and a launch reads nothing more', () => {
     expect(dirs()).toEqual([]);
     const saved = process.env['PATH'];

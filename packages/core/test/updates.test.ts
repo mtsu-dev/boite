@@ -839,11 +839,12 @@ describe('harness updates', () => {
   }, 30000);
 
   /** Asks an update while a turn holds the agent, then moves PATH as a reload would: the update must not run. */
-  async function movedWhileWaiting(after: (first: string, second: string, saved: string) => string, said: string, shared = false, homeLink = false): Promise<void> {
+  /** `said` null: the update goes on, by npm, which records the prefix it was given. */
+  async function movedWhileWaiting(after: (first: string, second: string, saved: string) => string, said: string | null, shared = false, homeLink = false): Promise<void> {
     const saved = process.env['PATH'] ?? '';
     let first = '', second = '';
     try {
-      const { client, state } = await start('command', 'update-gated', undefined, (dataDir) => {
+      const { client, state } = await start(said === null ? 'npm' : 'command', 'update-gated', undefined, (dataDir) => {
         const layout = npmLayout(dataDir);
         first = dirname(layout.link);
         // `shared`: the second prefix's `lib/node_modules` is a link to the first's, so both run one program.
@@ -856,6 +857,14 @@ describe('harness updates', () => {
         process.env['PATH'] = [...(homeLink ? [join(dataDir, 'home-bin')] : []), first, saved].join(delimiter);
         return { kind: 'path', value: 'fake-agent' };
       });
+      const prefixes = join(harness!.dataDir, 'npm-prefixes.txt');
+      const cli = join(harness!.dataDir, 'npm-cli.js');
+      writeFileSync(cli, [
+        "const { appendFileSync, writeFileSync } = require('node:fs');",
+        `appendFileSync(${JSON.stringify(prefixes)}, String(process.env.npm_config_prefix) + '\\n');`,
+        `writeFileSync(${JSON.stringify(state)}, process.argv.at(-1).split('@').at(-1));`,
+      ].join('\n'));
+      if (said === null) harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
       await client.call('providers.updates', { refresh: true });
       const project = await client.call('projects.add', { path: harness!.dataDir, name: 'updates' });
       const account = await client.call('accounts.add', { providerId: 'update-fake', label: 'Fake', useDefaultLocation: true });
@@ -866,8 +875,13 @@ describe('harness updates', () => {
       expect((await client.call('providers.update', { providerId: 'update-fake' })).waitingFor).toBe(1);
       process.env['PATH'] = after(first, second, saved);
       forgetWhich();
-      const failed = only(await client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 20000));
-      expect(failed.message).toContain(said);
+      const ended = only(await client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || (list[0]?.state === 'idle' && list[0]?.current === '1.1.0'), 20000));
+      if (said === null) {
+        expect(ended).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
+        expect(readFileSync(prefixes, 'utf8').trim().split('\n')).toEqual([dirname(first)]);
+        return;
+      }
+      expect(ended.message).toContain(said);
       expect(existsSync(`${state}.running`)).toBe(false);
       expect(readFileSync(state, 'utf8')).toBe('1.0.0');
     } finally {
@@ -895,6 +909,15 @@ describe('harness updates', () => {
     }, 'the update was asked for: check again', true, true);
   }, 30000);
 
+  test('an update that waited on a turn installs into the prefix it was asked for when the user\'s link now points elsewhere and that copy comes first by another path', async () => {
+    await movedWhileWaiting((first, second, saved) => {
+      const link = join(dirname(dirname(first)), 'home-bin', 'fake-agent');
+      rmSync(link);
+      symlinkSync(join(second, 'fake-agent'), link);
+      return [first, dirname(link), saved].join(delimiter);
+    }, null, true, true);
+  }, 30000);
+
   test('a relative or empty PATH entry decides a launcher\'s copy only between the launcher\'s folder and the copy\'s', () => {
     const launched = { shown: '/opt/early/fake-agent', found: '/opt/npm/bin/fake-agent' };
     expect(() => assertOneCopy('Fake', launched, ['', '/opt/early', '/opt/npm/bin'].join(delimiter))).not.toThrow();
@@ -913,7 +936,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -935,6 +958,8 @@ describe('harness updates', () => {
           renameSync(modules, join(dataDir, 'srv-modules'));
           symlinkSync(join(dataDir, 'srv-modules'), modules);
         }
+        // `otherFile`: after the agent's own command, a `file` candidate names the other prefix's.
+        if (release.otherFile === true) return [own, { kind: 'file', value: join(other, 'fake-agent') }];
         if (release.fileCandidate === true) return [{ kind: 'path', value: 'other-agent' }, { kind: 'file', value: join(layout.scope, 'fake-agent', 'bin', 'agent') }];
         return release.npmCandidate === true ? [own, { kind: 'npm', value: '@boite-test/fake-agent#fake-agent' }] : own;
       });
@@ -1069,6 +1094,12 @@ describe('harness updates', () => {
     const dropped = await npmChangedDuring(() => {}, false, { unlinks: true, npmCandidate: true });
     expect(dropped.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0; Boite skips/);
     expect(dropped.update.skipped).toBe('1.1.0');
+    expect(dropped.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release that drops the command is put back even when a file candidate reaches the package through another prefix sharing its lib/node_modules', async () => {
+    const dropped = await npmChangedDuring(() => {}, false, { unlinks: true, sharedOther: true, otherFile: true });
+    expect(dropped.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0; Boite skips/);
     expect(dropped.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
   }, 60000);
 
