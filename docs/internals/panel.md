@@ -141,6 +141,17 @@ page paints above every menu, so while an open menu or dialog overlaps the
 slot the page is parked and a still capture shows in its place. A layer marked
 `aria-hidden`, such as the edge scrollbars' full-window popover, does not count.
 
+The slot is measured in CSS pixels and the shell places a page in the window's
+logical pixels, so `lib/browser-bridge-tauri.ts` converts it. One CSS pixel is
+as many logical ones as the interface zoom, while the webview draws at the
+window's scale. On Windows that holds only while WebView2 agrees: it draws the
+interface at the screen's scale times the text size times its zoom
+(`devicePixelRatio`), the window has the screen's scale alone, and a page
+converted by the zoom then shrinks or grows from the window's corner. So there
+the ratio of the two converts the slot whenever it differs from the zoom, a new
+pixel ratio measures the slot again even if the layout did not move, and a new
+window scale places every page again. macOS keeps the zoom alone.
+
 On Windows a hidden page also sleeps: hiding a WebView2 stops its painting,
 not its timers and animations, so the shell calls `TrySuspend` right after it
 hides a page the user browses (`platform::suspend`). WebView2 wakes the page

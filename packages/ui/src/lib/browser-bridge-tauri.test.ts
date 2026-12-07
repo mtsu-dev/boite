@@ -1,16 +1,92 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { TauriBridge } from './browser-bridge-tauri';
+import { ZOOM_STEPS } from './zoom';
 
-const { invoke, listen } = vi.hoisted(() => ({
+const { invoke, listen, shell } = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(),
-  listen: vi.fn(async () => () => undefined)
+  listen: vi.fn(async () => () => undefined),
+  /** The Windows shell's window and interface, as each test sets them. */
+  shell: { windows: false, zoom: 1, scale: 1, rescaled: null as ((event: { payload: { scaleFactor: number } }) => void) | null }
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('@tauri-apps/api/event', () => ({ listen }));
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
+  scaleFactor: async () => shell.scale,
+  onScaleChanged: async (handler: NonNullable<typeof shell.rescaled>) => { shell.rescaled = handler; return () => undefined; }
+}) }));
+vi.mock('./shell-platform', async (original) => ({ ...await original<typeof import('./shell-platform')>(), windowsShell: () => shell.windows }));
+vi.mock('./zoom', async (original) => ({ ...await original<typeof import('./zoom')>(), currentZoom: () => shell.zoom }));
+
+const kept = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+/** What WebView2 draws the interface at: the screen's scale, the text size and the webview's zoom. */
+function ratio(value: number): void { Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value }); }
 
 afterEach(() => {
   invoke.mockReset();
   listen.mockClear();
+  if (kept) Object.defineProperty(window, 'devicePixelRatio', kept); else delete (window as unknown as Record<string, unknown>).devicePixelRatio;
+  Object.assign(shell, { windows: false, zoom: 1, scale: 1, rescaled: null });
+});
+
+/** The rectangle the shell was last asked to place `id` at. */
+async function placed(id: string): Promise<unknown> {
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('browser_set_bounds', expect.objectContaining({ id })));
+  return invoke.mock.calls.filter(([command]) => command === 'browser_set_bounds').at(-1)![1]!.rect;
+}
+
+const slot = { x: 300, y: 48, width: 900, height: 700 };
+
+test('every interface zoom WebView2 agrees with places the page exactly where the zoom alone did', async () => {
+  invoke.mockResolvedValue(null);
+  for (const scale of [1, 1.25, 1.5, 1.75]) {
+    for (const zoom of ZOOM_STEPS) {
+      Object.assign(shell, { windows: true, zoom, scale });
+      // Chromium hands the ratio over in single precision.
+      ratio(Math.fround(scale * zoom));
+      const bridge = new TauriBridge();
+      bridge.create('page', 'https://example.test');
+      bridge.setBounds('page', slot);
+      expect(await placed('page')).toEqual(zoom === 1 ? slot : { x: slot.x * zoom, y: slot.y * zoom, width: slot.width * zoom, height: slot.height * zoom });
+      invoke.mockClear();
+    }
+  }
+});
+
+test('on Windows a page is placed by the scale WebView2 draws the interface at, not the zoom the UI asked for', async () => {
+  invoke.mockResolvedValue(null);
+  const near = (rect: typeof slot, factor: number) => ({ x: expect.closeTo(rect.x * factor, 9), y: expect.closeTo(rect.y * factor, 9), width: expect.closeTo(rect.width * factor, 9), height: expect.closeTo(rect.height * factor, 9) });
+  // A text size of 113 % on a screen at 125 %.
+  Object.assign(shell, { windows: true, zoom: 1, scale: 1.25 });
+  ratio(1.25 * 1.13);
+  let bridge = new TauriBridge();
+  bridge.create('page', 'https://example.test');
+  bridge.setBounds('page', slot);
+  expect(await placed('page')).toEqual(near(slot, 1.13));
+  // The webview zoomed out a rung the UI never set.
+  invoke.mockClear();
+  Object.assign(shell, { zoom: 1, scale: 1 });
+  ratio(0.9);
+  bridge = new TauriBridge();
+  bridge.create('page', 'https://example.test');
+  bridge.setBounds('page', slot);
+  expect(await placed('page')).toEqual(near(slot, 0.9));
+  // On a screen at 150 %, WebView2 can draw at its scale before the window hears of it:
+  // a new ratio alone, the slot unmoved, is a new placement, and so is the window's new scale.
+  invoke.mockClear();
+  ratio(1.5);
+  bridge.setBounds('page', slot);
+  expect(await placed('page')).toEqual(near(slot, 1.5));
+  invoke.mockClear();
+  shell.rescaled!({ payload: { scaleFactor: 1.5 } });
+  expect(await placed('page')).toEqual(slot);
+  // Outside Windows the zoom places the page, as it always did.
+  invoke.mockClear();
+  shell.windows = false;
+  ratio(1.8);
+  bridge = new TauriBridge();
+  bridge.create('page', 'https://example.test');
+  bridge.setBounds('page', slot);
+  expect(await placed('page')).toEqual(slot);
 });
 
 test('fixed viewport fits after panel resize and clearing it restores the whole slot', async () => {
