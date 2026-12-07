@@ -68,6 +68,19 @@ export class AgentDecisions {
     return this.#book(agentId).decisions;
   }
 
+  /**
+   * A mochi made of others (`agents/merge.ts`) inherits their books: a card
+   * held back stays held, and an Alone line one of them was refused is never
+   * proposed again. Theirs stay as they are.
+   */
+  gather(agentId: string, from: readonly string[]): void {
+    const books = from.map(id => this.#book(id));
+    const decisions = books.flatMap(book => book.decisions).sort((a, b) => a.askedAt - b.askedAt);
+    const refusedAlone: string[] = [];
+    for (const line of books.flatMap(book => book.refusedAlone)) if (!refusedAlone.some(kept => sameRight(kept, line))) refusedAlone.push(line);
+    if (decisions.length || refusedAlone.length) this.#write(agentId, { decisions, refusedAlone });
+  }
+
   /** The mochi whose own conversation this is: not a subagent's, not a project thread's. */
   #ownAgent(thread: Pick<ThreadSummary, 'id' | 'parentThreadId'>): string | null {
     return thread.parentThreadId ? null : this.#store.resident.ownerOf(thread.id);

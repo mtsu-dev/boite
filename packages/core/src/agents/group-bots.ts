@@ -136,6 +136,14 @@ export class GroupBots {
     else this.#core.journal.setSetting(`${FOLLOW}${agentId}`, follows);
     this.#store.changed();
   }
+  /** Several bots' threads of other machines on one desk (`agents/merge.ts`): the newest follow of each thread, theirs left as they were. */
+  gatherFollows(agentId: string, from: readonly string[]): void {
+    const gathered: Record<string, RemoteFollow> = {};
+    for (const id of from) {
+      for (const [key, follow] of Object.entries(this.#follows(id))) if ((gathered[key]?.at ?? -1) < follow.at) gathered[key] = follow;
+    }
+    if (Object.keys(gathered).length) this.#writeFollows(agentId, gathered);
+  }
   /** A follow holds while the thread's project is still entrusted, and a day past the thread's archive. */
   #holds(agent: Pick<AgentProfile, 'projectIds'>, key: string, follow: RemoteFollow, now = Date.now()): boolean {
     const grant = remoteGrant(key);

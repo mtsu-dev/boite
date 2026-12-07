@@ -289,7 +289,11 @@ export {
   type AgentCreateApproveParams, type AgentCreateAsked, type AgentCreateContext, type AgentCreated, type AgentCreateParams, type AgentCreateResult, type AgentCreation,
 } from './agent-create.ts';
 export { DECISION_HOLD_MS, DECISION_LINE_MAX, DECISION_LINES_MAX, DECISION_OPTIONS, DECISION_TITLE_MAX, checkDecisionAsk, decisionAnswerText, sameDecision, type DecisionAsk, type DecisionReview } from './decisions.ts';
-export { AGENT_RIGHT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_RIGHTS_PROPOSED, checkAgentRights, checkRightsList, rightLine, sameRight, savedRights, type AgentRights, type AgentRightsList } from './agent-rights.ts';
+export { AGENT_RIGHT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_RIGHTS_PROPOSED, checkAgentRights, checkRightsList, mergedAgentRights, rightLine, sameRight, savedRights, type AgentRights, type AgentRightsList } from './agent-rights.ts';
+export {
+  agentFaceAvatar, clampRobot, encodeRobot, parseRobot, ROBOT_FAMILIES, ROBOT_PARTS, ROBOT_PASTEL, ROBOT_ROWS, seededRobot, shuffledRobot,
+  type Robot, type RobotFamily, type RobotNumberPart, type RobotPart,
+} from './robots.ts';
 export { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_CATALOGUE, SPEECH_COHERE_MIN_MEMORY, SPEECH_CUSTOM_ID, isSpeechModelId, speechDefaultModel, speechUrlProblem, type SpeechBackend, type SpeechCatalogueModel, type SpeechModelTier } from './speech-models.ts';
 
 export { sideQuestionSnapshot } from './side-question-snapshot.ts';

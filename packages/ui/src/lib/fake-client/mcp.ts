@@ -90,6 +90,16 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
     const tools = tested.get(server.id)?.map(({ name, readOnly }) => ({ name, readOnly: readOnly === true })) ?? null;
     return structuredClone({ server, on: ctx.policy.values.mcp !== false && mcpServerReaches(server, null, agentId), tools });
   }
+  // As the core's `McpRegistry.linkedTo` and `gatherChoices`: a merged mochi keeps every connector linked to one of the mochis it was made of, and no other.
+  const linkedTo = (agentIds: readonly string[]) => servers.filter(server => agentIds.some(agentId => mcpServerReaches({ ...server, enabled: true }, null, agentId)));
+  ctx.mcpMerge = {
+    linked: agentIds => linkedTo(agentIds).map(server => server.name),
+    gather: (agentId, from) => {
+      const linked = new Set(linkedTo(from).map(server => server.id));
+      const next = servers.map(server => mcpWithAgentChoice(server, agentId, linked.has(server.id), other => other === agentId || profiles().has(other)));
+      if (JSON.stringify(next) !== JSON.stringify(servers)) updated(next);
+    },
+  };
   return {
     'mcp.list': async () => structuredClone({ servers, presets: MCP_PRESETS, encrypted: !ctx.plainLink }),
     'mcp.save': async input => {

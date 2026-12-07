@@ -128,6 +128,27 @@ export class McpRegistry {
     return { connectors: this.#servers().map(server => this.#connector(server, agent)) };
   }
 
+  /** The servers one of these mochis' projectless threads gets, by its choice or the scope, whatever their own switch: the connectors linked to them. */
+  linkedTo(agentIds: readonly string[]): McpServer[] {
+    return this.#servers().filter(server => agentIds.some(agentId => mcpServerReaches({ ...server, enabled: true }, null, agentId)));
+  }
+
+  /**
+   * A mochi made of others (`agents/merge.ts`) gets every connector linked to
+   * one of them, and the others stay off: a choice of its own where the scope
+   * would say otherwise. Theirs stay. Written with the write around it; its
+   * clients hear of it once that commits.
+   */
+  gatherChoices(agentId: string, from: readonly string[]): void {
+    const records = this.core.workforce.records;
+    const linked = new Set(this.linkedTo(from).map(server => server.id));
+    const servers = this.#servers();
+    const next = servers.map(server => mcpWithAgentChoice(server, agentId, linked.has(server.id), other => other === agentId || records.find('profile', other) !== null));
+    if (JSON.stringify(next) === JSON.stringify(servers)) return;
+    this.core.journal.setSetting(SERVERS_KEY, next);
+    this.core.bus.whenCommitted(() => this.core.bus.emit('mcp.changed', {}));
+  }
+
   /**
    * One mochi's own switch for one server. Nothing else changes: other threads
    * keep their sessions, and the server keeps its cached lists. Turning it off

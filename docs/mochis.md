@@ -21,7 +21,9 @@ Folded, a mark beside the name says what they do, as on a folded project: the
 amber dot when one waits on you, the red disc when one failed, the turning arc
 while one works. They stay in their project's card too. A mochi at rest without threads shows only its line; past
 four of them, the others wait under "3 more at rest", which opens them in
-place. A circle runs around the picture while the mochi works; a mochi with
+place. When a mochi finishes or starts work and its card folds away or comes
+out, the projects below the category stay where they are on screen. A circle
+runs around the picture while the mochi works; a mochi with
 unread answers shows how many, and a team shows a dot. Click a card to open
 its conversation. Drag a card up or down to put mochis and teams in your own
 order within their group, which this device keeps; with the keyboard, the
@@ -424,6 +426,37 @@ and the threads it started are done. Its `skills/` and `notebooks/` folders
 and its choice of connectors stay behind. Its triggers and mailboxes do not
 move: Boite removes them, the Gmail server stays in MCP Servers, and the mochi
 sets up again there those it still needs, a mailbox on your card.
+
+## Merge mochis into one
+
+Right click a mochi in the sidebar and pick Merge into one…, or press and hold
+it on a phone's Mochis screen. Check the mochis that go together, give the
+merged mochi a name and press Merge. The screen shows before the click what the
+merged mochi gets, and how many mochis you will have after.
+
+- The merged mochi is new, with a fresh conversation. It takes the face, model,
+  account and When it writes to you of the mochi whose menu you opened.
+- Its memory stays light: a short map, and a notebook per old mochi with its
+  role, instructions and memory, read only when that subject comes up. Their
+  notebooks and skills come along; two with the same name get the old mochi's
+  name in front.
+- It keeps every project, routine, event trigger (same address and secret),
+  connected mailbox, thread on their desks and team place. A Mail trigger keeps
+  its mailbox and reads on from where it was, so no mail is lost or comes
+  twice. A mochi keeps at most 3 mailboxes. Its rights and permission mode are the
+  strictest of theirs; its daily budget is the sum of theirs, or none if one of
+  them had no cap.
+- The old mochis are archived, not deleted. Their conversations stay readable in
+  Archived threads, in Settings, General.
+
+A built-in mochi, one at work, one waiting on your answer, one moving to
+another machine or in a team another machine holds is greyed, with the reason
+beside it.
+
+Undo, right after the merge or later from the merged mochi's menu with Undo the
+merge, brings the old mochis back as they were and archives the merged one.
+The entry is greyed with the reason when it cannot, for instance once you
+restored one of the old mochis yourself.
 
 ## Teams
 

@@ -291,6 +291,7 @@ async function stream(
   if (!record.cancelled && spawn && spawn[1]) {
     await spawnProcess(ctx, thread, spawn[1]);
   }
+  await sleepFor(prompt, record);
 
   appendSteering(ctx, thread, message, record);
 
@@ -298,6 +299,16 @@ async function stream(
 }
 
 type StreamRecord = { cancelled: boolean; steered?: { prompt: string; attachments: Attachment[] }[] };
+
+/**
+ * `[sleep:<ms>]`, as in the echo driver: the turn stays running that long, each directive adding its time, and Stop
+ * ends the wait at once. A test holds a turn under way with it, then ends it when it chooses.
+ */
+async function sleepFor(prompt: string, record: StreamRecord): Promise<void> {
+  const total = [...prompt.matchAll(/\[sleep:(\d+)\]/g)].reduce((sum, match) => sum + Number(match[1]), 0);
+  const end = Date.now() + total;
+  while (!record.cancelled && Date.now() < end) await new Promise(resolve => setTimeout(resolve, Math.min(50, end - Date.now())));
+}
 type TurnMarker = {
   matches: (prompt: string) => boolean;
   run: (ctx: FakeContext, thread: Thread, turn: Turn, message: Message, record: StreamRecord) => Promise<void> | void;

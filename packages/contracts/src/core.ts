@@ -70,6 +70,8 @@ export interface CoreInfo {
     botMove?: boolean;
     /** `agents.move.queue|cancel` and `AgentStatus.leaving`: a move asked while the bot works waits for its turn to end. */
     botMoveQueue?: boolean;
+    /** `agents.merge`, `agents.merge.preview|undo` and `AgentStatus.merged`: several bots of this machine become one, and the merge can be undone. */
+    botMerge?: boolean;
     threadMachineMove?: boolean;
     /** `threads.listChanges`: a reconnect reads only the threads that changed while it was away. */
     listChanges?: boolean;

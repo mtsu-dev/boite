@@ -1,9 +1,10 @@
-import { Archive, ArrowRightLeft, Copy, MessageSquare, MessageSquarePlus, Pause, PencilLine, Pin, PinOff, Play, RotateCcw, Settings2, X } from '@lucide/svelte';
-import type { AgentProfile } from '@boite/contracts';
+import { Archive, ArrowRightLeft, Copy, Merge, MessageSquare, MessageSquarePlus, Pause, PencilLine, Pin, PinOff, Play, RotateCcw, Settings2, Undo2, X } from '@lucide/svelte';
+import type { AgentMergeInfo, AgentProfile } from '@boite/contracts';
 import { agentDirectory } from './agent-directory.svelte';
+import { mergesBots, openAgentMerge, undoMerge, undoReason } from './agent-merge.svelte';
 import { cancelMove, moveBot, moveItems, moveMachines } from './agent-move-flow';
 import { startNewConversation } from './agent-new-session';
-import { resetBuiltin, type AgentsView } from './agents.svelte';
+import { resetBuiltin, statusOf, type AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
 import { contextMenu } from './context-menu.svelte';
 import { separator, type MenuItem } from './menu';
@@ -21,17 +22,20 @@ interface AgentMenuOptions {
   leaving?: boolean;
   /** It has a conversation: a new one can follow it (`agent-new-session.ts`). */
   conversation?: boolean;
+  /** It was made by merging others (`AgentStatus.merged`): its menu offers the undo, greyed with the reason when it cannot. */
+  merged?: AgentMergeInfo | null;
 }
 
 /**
  * A bot's row menu, cut from the thread menu (`threadMenuItems`): the same
  * groups in the same order (Open; what it is called and who has it: Rename,
- * Pin, Edit, New conversation, Move; where it stands: Pause, Archive; then its tools), with the
+ * Pin, Edit, New conversation, Move, Merge; where it stands: Pause, Archive; then its tools), with the
  * same words and glyphs where a thread has the action, and only what a bot has. `store` is the bot's machine. Every
  * action but Open and Copy the path is its owner's, as in the bot's own menu
  * (`AgentHeader`): a paired device keeps those two on a desktop and has no
  * menu on a phone. A built-in bot takes Reset in Archive's place, unless it is
- * a copy the group does not use (`builtinSpare`): that one is archived.
+ * a copy the group does not use (`builtinSpare`): that one is archived. A
+ * built-in bot is never merged; a merged one offers its undo while it can.
  */
 export function agentMenuItems(store: Store, agent: AgentProfile, options: AgentMenuOptions): MenuItem[] {
   const labels = strings.agents;
@@ -41,16 +45,29 @@ export function agentMenuItems(store: Store, agent: AgentProfile, options: Agent
   const rename: MenuItem = { id: 'rename', label: strings.common.rename, glyph: PencilLine };
   const edit: MenuItem = { id: 'edit', label: labels.edit, glyph: Settings2 };
   const fresh = options.conversation ? [newConversationItem()] : [];
-  if (options.phone) return owner ? [rename, pin, edit, ...fresh, separator('sep-archive'), ...lifecycle] : [];
+  const merge = owner && mergesBots(store) ? mergeItems(agent, options.merged ?? null) : [];
+  if (options.phone) return owner ? [rename, pin, edit, ...fresh, ...merge, separator('sep-archive'), ...lifecycle] : [];
   // Like "Move to project": a picker opens where the menu stood. A move that waits for the turn's end is cancelled instead.
   const move: MenuItem[] = options.leaving ? [{ id: 'move-cancel', label: strings.threadMove.cancelMove, glyph: X }]
     : moveMachines(store).others.length > 0 ? [{ id: 'move', label: labels.move.menu, glyph: ArrowRightLeft }] : [];
   return [
     { id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open },
-    ...(owner ? [separator('sep-open'), rename, pin, edit, ...fresh, ...move, separator('sep-archive'), ...lifecycle] : []),
+    ...(owner ? [separator('sep-open'), rename, pin, edit, ...fresh, ...move, ...merge, separator('sep-archive'), ...lifecycle] : []),
     separator('sep-tools'),
     { id: 'copy', label: strings.sidebar.copyPath, glyph: Copy }
   ];
+}
+
+/** Merge into one…, beside Move; on a merged mochi, Undo the merge, greyed with the reason while it cannot be undone. */
+function mergeItems(agent: AgentProfile, merged: AgentMergeInfo | null): MenuItem[] {
+  if (agent.builtin) return [];
+  const words = strings.agents.merge;
+  const items: MenuItem[] = [{ id: 'merge', label: words.menu, glyph: Merge }];
+  if (merged) {
+    const reason = undoReason(merged);
+    items.push({ id: 'merge-undo', label: words.undoMenu, glyph: Undo2, ...(reason ? { disabled: true, hint: reason } : {}) });
+  }
+  return items;
 }
 
 function newConversationItem(): MenuItem {
@@ -86,6 +103,12 @@ export function pickAgentAction(owner: AgentsView, agent: AgentProfile, action: 
     case 'pin': void saveAgent(owner, agent.id, { pinned: !agent.pinned }, view.report); return;
     case 'move': contextMenu.follow(moveItems(owner.store, agent.id), id => void moveBot(owner, agent, id, view.report)); return;
     case 'move-cancel': void cancelMove(owner, agent, view.report); return;
+    case 'merge': openAgentMerge(owner.store, agent.id); return;
+    case 'merge-undo': {
+      const merged = statusOf(owner.snapshot, agent.id)?.merged;
+      if (merged && merged.undo === null) void undoMerge(owner, agent, merged, view.report);
+      return;
+    }
     case 'copy': void copyBrainPath(owner, agent.id, view.report); return;
     default: pickAgentLifecycle(owner, agent, action, view.report);
   }

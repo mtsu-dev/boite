@@ -49,6 +49,18 @@ export class AgentEntrustments {
     this.#held = next;
   }
 
+  /**
+   * Entrusted threads change hands without a word (`agents/merge.ts`): each
+   * keeps its goal and date. Read again from the journal next time, so a
+   * write that rolls back leaves the list as it was.
+   */
+  reassign(changes: readonly { threadId: string; agentId: string }[]): void {
+    if (!changes.length) return;
+    const to = new Map(changes.map(change => [change.threadId, change.agentId]));
+    this.#write(this.list().map(entry => to.has(entry.threadId) ? { ...entry, agentId: to.get(entry.threadId)! } : entry));
+    this.#held = null;
+  }
+
   entrust(params: RpcParams<'agents.entrust'>): AgentEntrustment | null {
     object(params, 'params');
     const threadId = text(params.threadId, 'threadId', 160);

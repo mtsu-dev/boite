@@ -1,6 +1,6 @@
 import {
   AGENT_MAILBOXES_MAX, AGENT_MAIL_FILTERS, AGENT_MAIL_SET_ASIDE_KEPT, RpcErrorCode,
-  type AgentMailbox, type AgentMailFilter, type AgentMailPlan, type AgentMailSetAside, type AgentMailTriage, type AgentMailTriageModel, type AgentProfile, type AgentTrigger, type AgentTriggerConfig,
+  type AgentMailbox, type AgentMailFilter, type AgentMailItem, type AgentMailPlan, type AgentMailSetAside, type AgentMailTriage, type AgentMailTriageModel, type AgentProfile, type AgentTrigger, type AgentTriggerConfig,
 } from '@boite/contracts';
 import { RpcFailure } from './client';
 
@@ -64,6 +64,13 @@ export class FakeAgentMailboxes {
     this.#boxes.set(id, next);
     this.changed();
     return structuredClone(next);
+  }
+
+  /** A merge or its undo gives the mailbox to another mochi, its reading place kept (the core's merge.ts). */
+  handOver(id: string, agentId: string): void {
+    const box = this.get(id);
+    this.#boxes.set(id, { ...box, agentId, revision: box.revision + 1, updatedAt: Date.now() });
+    this.changed();
   }
 
   removeForAgent(agentId: string): void {
@@ -130,5 +137,30 @@ export class FakeAgentMailboxes {
   /** The enabled Mail triggers that read the mailbox. */
   readers(triggers: AgentTrigger[], mailboxId: string): AgentTrigger[] {
     return triggers.filter(trigger => trigger.enabled && trigger.source.kind === 'mail' && trigger.source.mailboxId === mailboxId);
+  }
+
+  /** Mailboxes the demo already wrote to: one mail each. */
+  readonly #demoMailed = new Set<string>();
+  /**
+   * A demo mailbox gets one mail a moment after it is connected and an enabled
+   * Mail trigger reads it, and its mochi wakes as with a real one. Nothing
+   * reaches a mail provider here.
+   */
+  deliverDemo(mailboxId: string, triggers: { list(): AgentTrigger[]; mailArrived(triggerId: string, mails: AgentMailItem[]): void }): void {
+    if (this.find(mailboxId)?.status !== 'connected' || this.#demoMailed.has(mailboxId) || !this.readers(triggers.list(), mailboxId).length) return;
+    this.#demoMailed.add(mailboxId);
+    setTimeout(() => {
+      const mail: AgentMailItem = {
+        id: 'demo-mail-1', from: 'Ana Ruiz <ana@example.com>', to: ['you@example.com'], subject: 'Quote for a new website',
+        date: new Date().toISOString(), text: 'Hello, could you send me a quote for a five-page website by Friday? Thanks, Ana', attachments: ['brief.pdf'], link: 'https://mail.google.com/',
+      };
+      for (const trigger of this.readers(triggers.list(), mailboxId)) {
+        // A trigger that sorts: the demo sort sets a promotion aside and keeps the quote.
+        if (trigger.source.kind === 'mail' && trigger.source.triage) {
+          this.setAside(mailboxId, { triggerId: trigger.id, id: 'demo-mail-0', from: 'Shop <news@example.com>', subject: 'Spring sale: 30% off everything', date: new Date(Date.now() - 60_000).toISOString(), reason: 'An advertisement: nothing the prompt asks about.', at: Date.now() });
+        }
+        triggers.mailArrived(trigger.id, [mail]);
+      }
+    }, 1200);
   }
 }

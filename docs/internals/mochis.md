@@ -94,6 +94,21 @@ mochi, a team or opens the mochi engine; a right click or a long press on a
 card opens the row menu below, a team's its chat's (`teamMenuItems`, loaded
 with the Teams chunk).
 
+The category heads the list's scroller, and its height changes on its own: a
+turn that ends folds a card at rest away, one that starts brings a folded card
+out. `SteadyAfter` (`lib/steady-after.ts`) keeps what follows it on screen,
+as `WindowList` keeps its rows: while the project cards below show, the
+category leaves scroll anchoring to them (`overflow-anchor: none`), since the
+engine would otherwise hold the category's first visible element and move
+everything under the change. WebKit has no scroll anchoring: there the
+category's change goes into `scrollTop` by hand. A list at its top keeps its
+offset. What the user does in the category opens under the hand, as before:
+opening or folding it or "N more at rest", moving a card, and the threads of a
+card opened from the category or its menu unfolding once its conversation is
+on screen each `hold` anchoring on the category until the change and its
+transitions are laid out. A card that folds because another thread opened
+elsewhere is not held: the row clicked below stays put.
+
 A mochi's own conversation is listed in Activity only while it asks the user
 (`activityEvents`, `contracts/src/activity.ts`): a question, a permission or a
 setting, mochi setting or team card. Its picture says the rest of how it
@@ -2037,7 +2052,10 @@ thread:
   `event`), the quiet ones and their spend in API-equivalent dollars. The
   info panel's Activity tab shows it under Today, against `dailyBudgetUsd` read
   with `agents.runtime.get`; an occurrence a check held back starts no turn
-  and is not counted.
+  and is not counted;
+- `merged` (`AgentMergeInfo`): on a mochi made by a merge, the mochis it was
+  made of and why the merge cannot be undone now (`undo`, null when it can),
+  until it is undone ([merging mochis](#merging-mochis)).
 
 The header's one line (`AgentHeader.svelte`) reads the step while it works,
 what it waits on, why it failed, its pause, else `nextWake`, else its role.
@@ -2171,6 +2189,102 @@ move may have reached the target: the window keeps its `requestId` for the
 next move to that machine by hand (`moveResumable`), which finishes it rather
 than making a second mochi.
 
+## Merging mochis
+
+`agents.merge.preview`, `agents.merge` and `agents.merge.undo` (owner only,
+`features.botMerge`; `packages/core/src/agents/merge.ts`, `BotMerges`) make
+several mochis of this machine one new mochi, and put them back. The screen is
+`AgentMergeDialog.svelte`, opened by the `merge` entry of a mochi's row menu
+(`lib/agent-menu.ts`, desktop and phone); an older core has no `botMerge` and
+its menus no entry.
+
+`agents.merge.preview` (`{agentIds, into?}`) lists every unarchived mochi of
+the machine (`candidates`: name, domain, face, status, characters of memory
+and notebooks, `blocked`) and, with two or more that may join, the `plan`: the
+notebooks the merged brain would hold, the counts of projects, routines (spent
+one-shots left out), triggers and desk threads, the connectors any of them
+reaches, the daily budget and the `problems`. `into` is the mochi whose menu
+opened the screen, first in `agentIds`. A mochi is `blocked` when it is
+built-in (`builtin`); when its thread or a thread below it runs or is queued,
+or a memory pass or the nightly tidy runs on it (`busy`); when a question, a
+decision card or a permission waits on one of those threads, which archiving
+would drop (`waiting`); while it moves or waits to (`moving`); and when it is in
+a team another machine holds (`team-elsewhere`). A plan has `problems` when the
+merged mochi would pass what one mochi holds: 8 lines in a rights list, 30
+notebooks, 50 skills, routines, triggers or projects, 3 mailboxes, 32,000 characters of
+`AGENTS.md`. `agents.merge` refuses both, naming the mochi or the limit.
+
+`agents.merge` (`{agentIds, into, name, requestId?}`) creates a new mochi with
+its own id, thread and conversation:
+
+- profile: `name`; `into`'s face (when it chose none, the code of the robot
+  its id draws, `agentFaceAvatar`, since an empty avatar on the new id would
+  draw another), route, account, pin, `notify` and
+  `watchMinutes`; the strictest permission mode (`strictestPermissionMode`);
+  rights from `mergedAgentRights` (Never and Ask are their union, an Alone line
+  stays only when every mochi that had rights has it); projects are the union,
+  those of other machines of the group included; paused only when all were;
+  `domain` names each one's first line;
+- policy: `into`'s routes in that mode; subagents, any model and Add projects
+  on only when all had them, subagents paused when one was; the daily budget
+  is the sum of theirs (capped at `AGENT_DAILY_BUDGET.max`), or none when one
+  had none;
+- account grants given to all of them, or to `into` for its account; connector
+  choices (`mcp.gatherChoices`), decision books, waiting facts, the desk and
+  followed group threads go to it; entrusted threads are reassigned; team
+  places are taken by it, one per team (`teams.mergeMembers`);
+- routines copied as `<old name>: <routine>`; the first morning brief stays,
+  any other becomes a plain routine and is off; a paused mochi's routines and
+  triggers are off. Triggers change hands with their id, address and secret;
+  mailboxes with their id and reading state (`MergeRecord.mailboxes`), so a
+  Mail trigger reads on with no mail lost or repeated, and a lost connection,
+  `agents.mail.*` and `checkMailSource` go to the merged mochi.
+
+The brain is new (`reserveBrain`):
+
+- `MEMORY.md` is a map: one line per old mochi with its notebook, and where
+  its archived conversation is;
+- each old mochi becomes the notebook `<slug>` (its role, instructions,
+  memory and routines), split into `<slug>-2`… past `AGENT_NOTEBOOK_MAX`;
+- its own notebooks, skills, run checkpoints and any other file are copied,
+  never overwritten: a name two of them share becomes `<slug>-<name>`;
+- `OPEN.md` joins their open items, `<name>: ` in front and ids taken apart,
+  `waits user` first, within `AGENT_OPEN_ITEMS_MAX` and `AGENT_OPEN_MAX`;
+  what does not fit goes under Open items moved here in that mochi's notebook;
+- `AGENTS.md` keeps Boite's start, then each one's own rules under a heading;
+  `memories-archive.md` each one's older notes under its name.
+
+All or nothing: the brain is written first in its new folder, named by the
+setting `agents:merging:<agentId>`; one transaction then creates the mochi,
+moves what moves, archives the old mochis (their threads with them, readable in
+Archived threads), records `agents:merged-into:<old>` and the
+`MergeRecord` in `agents:merge:<agentId>`, and appends `agents.merged`. A
+failure before the commit removes the folder; a core stopped in between finds
+the setting at its next start and removes it. The same `requestId` returns the
+first answer. Once committed the merge stands: a step after it that fails
+(event watches, the first turn, the clients' refresh) is logged and the caller
+still gets the result; the undo does the same. Once committed the mochi wakes
+once (`MERGE_PROMPT`): it reads
+its map, introduces itself in two sentences and proposes, without changing
+any, which routines could be combined. The old mochis keep everything they
+held: nothing of theirs is rewritten. Recall (`agents.memory.recall`) reads
+their archived conversations too (`formerThreads`).
+
+`AgentStatus.merged` (`{at, from, undo}`) stays on the merged mochi until the
+undo. `agents.merge.undo` (`{agentId, requestId?}`) is refused with the reason
+in `undo`: an old or the merged mochi was deleted (`gone`), an old one was
+restored by hand (`restored`), the merged one went into another merge
+(`merged-again`), it is busy, waits on the user or moves (`busy`), or a team
+would pass its member cap (`team-full`). Otherwise one transaction gives each
+old mochi back its status, its triggers with their switch, its mailboxes, its
+entrusted threads and its team places; what the merged mochi took on since (a
+trigger, a mailbox, an entrusted thread, a desk row) and every fact still
+waiting for it go to `into`, except a Mail trigger, which stays with the
+mailbox it reads. The merged
+mochi is archived with its brain and conversation, `undoneAt` is set and
+`agents.merge.undone` appended. The row menu offers it as Undo the merge,
+greyed with the reason (`merge-undo`), after a confirmation.
+
 ## Built-in mochis
 
 A built-in mochi is one Boite ships (`AgentProfile.builtin`), one of each kind
@@ -2297,5 +2411,11 @@ an offline machine named and its events delivered on return, access cut when
 `groupBots` goes off), `agents-projects.test.ts`, `agents-entrust.test.ts`,
 `agents-memory.test.ts`, `agents-migration.test.ts`,
 `agents-setting-cards.test.ts`, `agents-triggers.test.ts` and the mochi section of `cli.test.ts`.
+`agents-merge.test.ts` covers a merge field by field and its undo, the blocked
+mochis, a failure before the commit and a core stopped in between, and a
+caller other than the owner; `tests/contract/merge.ts` runs the same path on
+the core and the fake client, `AgentMergeDialog.test.ts` the screen, and
+`tests/e2e/agent-merge.test.ts` the menu, the merge and the undo on desktop and
+phone.
 `bench/agents-snapshot.ts` measures the snapshot over a mochi thread with
 thousands of turns. Real-provider inference is opt-in.

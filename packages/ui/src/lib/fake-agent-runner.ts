@@ -26,6 +26,11 @@ export interface AgentRunner {
   move?: (threadId: string, selection: AgentSelection) => Promise<void>;
   /** Archives a thread, as a built-in bot's reset does to its old one. */
   archive?: (threadId: string) => void;
+  /** Brings an archived thread back, as an undone merge does to its mochis' own threads. */
+  restore?: (threadId: string) => void;
+  /** Names of the connectors linked to one of these mochis, and the merged one's choices for them (the core's McpRegistry.linkedTo and gatherChoices). */
+  connectors?: (agentIds: readonly string[]) => string[];
+  gatherConnectors?: (agentId: string, from: readonly string[]) => void;
   /** The route a new thread takes on this core: a built-in bot created with none named runs there. */
   defaultRoute?: () => AgentSelection | null;
   /** Another member of this core's group named by core id, a prefix of it or its name, as `agents.move` finds it. */

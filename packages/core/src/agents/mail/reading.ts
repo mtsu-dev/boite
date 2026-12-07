@@ -450,7 +450,8 @@ export class MailReader {
       }
     });
     this.#core.workforce.changed();
-    this.#core.agentRuntime.fact(run.agentId, {
+    // The trigger's owner now, which a merge may have changed while the sort ran.
+    this.#core.agentRuntime.fact(trigger.agentId, {
       key: `mail-set-aside:${run.triggerId}:${run.mailId}`,
       quiet: true,
       urgent: false,

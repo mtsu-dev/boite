@@ -326,6 +326,48 @@ test('a refused access marks the mailbox lost through its connector, tells the m
   expect(agent.id).toBe(box.agentId);
 });
 
+test('a merge hands each mailbox over with its Mail triggers: the merged mochi reads on, hears and reconnects it; the undo gives each back', async () => {
+  const ada = await mailMochi();
+  const { agent: bob } = await makeAgent(h, owner, { name: 'Bob' });
+  const { mailbox: bobBox } = await owner.call('agents.mail.connect', { agentId: bob.id });
+  expect(bobBox.status).toBe('connected');
+  await saveMail(bob.id, bobBox.id, { enabled: false });
+  gmail.add({ subject: 'Before the merge' });
+  await waitFor(() => delivered(ada.threadId).includes('Before the merge') && settled(h, ada.threadId), 10_000);
+  const merged = await owner.call('agents.merge', { agentIds: [ada.agent.id, bob.id], into: ada.agent.id, name: 'Both' });
+  expect([mailbox(ada.box.id).agentId, mailbox(bobBox.id).agentId]).toEqual([merged.agentId, merged.agentId]);
+  // It reads on from where the mailbox was: the next mail wakes the merged mochi once, the one before never again.
+  gmail.add({ subject: 'After the merge' });
+  await waitFor(() => delivered(merged.threadId).includes('After the merge') && settled(h, merged.threadId), 10_000);
+  await checks(2);
+  expect(delivered(merged.threadId)).toEqual(['After the merge']);
+  expect(delivered(ada.threadId)).toEqual(['Before the merge']);
+
+  // Its mailboxes are its own: a new Mail trigger reads one, and a lost connection reaches it, never the archived mochis.
+  const { trigger: since } = await saveMail(merged.agentId, bobBox.id);
+  const told = (agentId: string, prefix: string) => h.core.agentRuntime.facts(agentId).filter(fact => fact.key.startsWith(prefix));
+  gmail.revokeGrants();
+  gmail.expireAccess();
+  await waitFor(() => mailbox(ada.box.id).status === 'lost', 10_000);
+  await waitFor(() => told(merged.agentId, 'mail-lost:').length > 0);
+  expect([...told(ada.agent.id, 'mail-lost:'), ...told(bob.id, 'mail-lost:')]).toEqual([]);
+  const { url } = await owner.call('agents.mail.connect', { mailboxId: ada.box.id });
+  await signIn(url);
+  await waitFor(() => mailbox(ada.box.id).status === 'connected');
+
+  // The undo gives each mailbox back; a Mail trigger made since stays with the mailbox it reads.
+  await waitFor(() => settled(h, merged.threadId), 10_000);
+  const { agentIds } = await owner.call('agents.merge.undo', { agentId: merged.agentId });
+  expect(agentIds.toSorted()).toEqual([ada.agent.id, bob.id].toSorted());
+  expect([mailbox(ada.box.id).agentId, mailbox(bobBox.id).agentId]).toEqual([ada.agent.id, bob.id]);
+  const ownerOf = (id: string) => (h.core.workforce.records.get('trigger', id) as AgentTrigger).agentId;
+  expect([ownerOf(ada.trigger.id), ownerOf(since.id)]).toEqual([ada.agent.id, bob.id]);
+  // Four mailboxes are more than a mochi holds: the plan says so before anything merges.
+  for (let n = 0; n < 2; n++) expect((await owner.call('agents.mail.connect', { agentId: ada.agent.id })).mailbox.status).toBe('connected');
+  const { plan } = await owner.call('agents.merge.preview', { agentIds: [ada.agent.id, bob.id], into: ada.agent.id });
+  expect(plan?.problems).toEqual([{ kind: 'mailboxes', count: 4, max: 3 }]);
+});
+
 test('Tester wakes the mochi with a sample and reads nothing from the mailbox', async () => {
   const { threadId, trigger } = await mailMochi();
   const calls = gmail.calls.filter(name => name === 'get_message').length;

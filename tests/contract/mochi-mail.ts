@@ -1,5 +1,5 @@
 import { GMAIL_MCP_SCOPE, RpcErrorCode, type AgentSelection, type QuestionRequest } from '../../packages/contracts/src/index.ts';
-import type { ContractEnv, Scenario } from './scenarios.ts';
+import { until, type ContractEnv, type Scenario } from './scenarios.ts';
 
 /*
  * A mochi's Mail trigger set up from its own conversation, the same on the
@@ -24,8 +24,8 @@ async function refused(call: Promise<unknown>, code: number, field?: string): Pr
   if (field !== undefined) check(got.data?.field === field, `expected field ${field}, got ${String(got.data?.field)}`);
 }
 
-/** A paused mochi on the echo provider with a turn to ask in, and a plain thread beside it. */
-async function mochi(env: ContractEnv, name: string): Promise<{ agentId: string; threadId: string; plainId: string }> {
+/** The echo provider's default route. */
+async function echoSelection(env: ContractEnv): Promise<AgentSelection> {
   const { loaded } = await env.call('providers.list', {});
   const provider = loaded.find(entry => entry.protocol === 'echo');
   check(provider !== undefined, 'no echo provider');
@@ -33,7 +33,12 @@ async function mochi(env: ContractEnv, name: string): Promise<{ agentId: string;
   check(account !== undefined, 'no echo account');
   const model = provider.models.find(entry => entry.default === true) ?? provider.models[0];
   check(model !== undefined, 'the echo provider lists no model');
-  const selection: AgentSelection = { providerId: provider.id, accountId: account.id, model: model.id, effort: null, permissionMode: 'default' };
+  return { providerId: provider.id, accountId: account.id, model: model.id, effort: null, permissionMode: 'default' };
+}
+
+/** A paused mochi on the echo provider with a turn to ask in, and a plain thread beside it. */
+async function mochi(env: ContractEnv, name: string): Promise<{ agentId: string; threadId: string; plainId: string }> {
+  const selection = await echoSelection(env);
   const agent = await env.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'paused' } });
   const { threadId } = await env.call('agents.open', { agentId: agent.id });
   await env.call('turns.start', { threadId, prompt: 'hello' });
@@ -119,5 +124,32 @@ export const MOCHI_MAIL_SCENARIOS: Record<string, Scenario> = {
     const card = await pending(env, threadId, planned.questionId);
     check(card?.decision?.mail?.trigger.triage?.model === pick.model && card.decision.mail.triageName === pick.name, 'the plan carries the sort and its model\'s name');
     check(card.decision.lines.length === 6 && card.decision.lines[5]!.startsWith('Sorting by '), 'the card\'s last line names the sort');
+  },
+  'a merge takes each mochi\'s mailbox along with its Mail trigger, and the undo gives each back; a Mail trigger made since stays with its mailbox': async (env) => {
+    // Paused mochis with no turn of their own: a merge waits for none.
+    const selection = await echoSelection(env);
+    const make = async (name: string) => ({ agentId: (await env.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'paused' } })).id });
+    const one = await make('Mail merge one'), two = await make('Mail merge two');
+    const ids = [one.agentId, two.agentId];
+    await until('their first turns to end', async () => (await env.call('agents.snapshot', {})).status
+      .filter(entry => ids.includes(entry.agentId)).every(entry => entry.state !== 'working' && entry.state !== 'queued'));
+    const first = (await env.call('agents.mail.connect', { agentId: one.agentId, client: CLIENT })).mailbox;
+    const second = (await env.call('agents.mail.connect', { agentId: two.agentId })).mailbox;
+    const mailTrigger = (agentId: string, mailboxId: string) => env.call('agents.trigger.save', { value: {
+      agentId, name: TRIGGER.name, prompt: TRIGGER.prompt, enabled: true, cooldownSeconds: 60, source: { kind: 'mail', mailboxId, filter: TRIGGER.filter },
+    } });
+    const { trigger } = await mailTrigger(one.agentId, first.id);
+    const owners = async (triggerIds: string[]) => {
+      const snapshot = await env.call('agents.snapshot', {});
+      return [...[first.id, second.id].map(id => snapshot.mailboxes?.find(box => box.id === id)?.agentId), ...triggerIds.map(id => snapshot.triggers?.find(entry => entry.id === id)?.agentId)].join();
+    };
+    const merged = await env.call('agents.merge', { agentIds: ids, into: one.agentId, name: 'Mail merged' });
+    check(await owners([trigger.id]) === [merged.agentId, merged.agentId, merged.agentId].join(), `after the merge, mailboxes and trigger belong to: ${await owners([trigger.id])}`);
+    // The second mailbox is the merged mochi's: a Mail trigger on it is its own.
+    const since = (await mailTrigger(merged.agentId, second.id)).trigger;
+    await env.call('agents.merge.undo', { agentId: merged.agentId });
+    check(await owners([trigger.id, since.id]) === [one.agentId, two.agentId, one.agentId, two.agentId].join(), `after the undo: ${await owners([trigger.id, since.id])}`);
+    const connector = (await env.call('mcp.list', {})).servers.find(server => server.id === first.serverId);
+    if (connector !== undefined) await env.call('mcp.oauth.disconnect', { id: connector.id });
   },
 };
