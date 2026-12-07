@@ -16,7 +16,7 @@ import {
   type ProviderSummary,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { writesTitles } from '../drivers/index.ts';
+import { releaseThread, writesTitles } from '../drivers/index.ts';
 import { InstallManager } from './install.ts';
 import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, LATEST_MAX_AGE_MS, resolveLatestInstall } from './install-latest.ts';
 import { detectResolves, HOST_CANDIDATES, hostAgentsEnabled, launcherScriptOnly, pendingCommandVersion, profileFor, resolveCommand, setProbeDirectory } from './resolve.ts';
@@ -788,7 +788,13 @@ export function registerProviderMethods(core: Core): void {
       core.providers.holdAnnounced(null);
       announce('a reload', true, commit);
     } catch (error) {
+      const putBack = core.providers.pathsPutBack();
       core.providers.restore(announced);
+      // A warm agent idle now may have started under the PATH just put back: it goes, and the next turn starts the copy
+      // the announced PATH finds. One in a turn goes when the turn ends, one being warmed once warmed (`threads/`).
+      if (core.providers.pathsPutBack() !== putBack) {
+        for (const thread of core.journal.listThreads()) if (!threadActive(thread.status)) releaseThread(thread.id);
+      }
       throw error;
     } finally {
       core.providers.holdAnnounced(null);

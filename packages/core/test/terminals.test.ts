@@ -577,6 +577,25 @@ describe('terminals', () => {
     expect(accountLoginRevision(harness.core, account.id)).toEqual(expect.any(String));
   }, 40_000);
 
+  test('a terminal login asked while a reload runs starts its command once the reload is done', async () => {
+    const client = await harness.connect();
+    await addTerminalLoginProvider(harness, client);
+    const account = await client.call('accounts.add', { providerId: 'echo-menu', label: 'Menu', useDefaultLocation: false });
+    const id = `login:${account.id}`;
+    // A reload runs: its PATH may yet be put back, and the login's command is started under the one clients were told of.
+    let open = false;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => { go = resolve; });
+    harness.core.providers.attachPublished(() => gate, () => open);
+    const asked = client.call('accounts.loginTerminal', { accountId: account.id, cols: 120, rows: 30 });
+    await Bun.sleep(300);
+    expect(harness.core.terminals.has(id)).toBe(false);
+    open = true;
+    go();
+    expect((await asked).id).toBe(id);
+    await client.call('terminals.close', { id });
+  }, 30_000);
+
   test('a login that is not a terminal one refuses a terminal, and the shipped menu logins are', async () => {
     const client = await harness.connect();
     const accounts = await client.call('accounts.list', {});

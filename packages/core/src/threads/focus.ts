@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises';
 import { threadActive, ATTENTION_IDLE_MS, ATTENTION_LEASE_MS, protectedThreadIdsError, type ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { assertDriverRunnable, getDriver, setThreadViewed } from '../drivers/index.ts';
+import { assertDriverRunnable, getDriver, releaseThread, setThreadViewed } from '../drivers/index.ts';
 import { invalidParams } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
 
@@ -24,6 +24,8 @@ export class ThreadFocus {
   readonly #prepared = new Map<ThreadId, { key: string; pending: boolean }>();
   /** Viewed threads past their dwell, or shown with intent: only these prepare. */
   readonly #settled = new Set<ThreadId>();
+  /** Threads warmed while a reload put its PATH back, busy with a turn when the warm-up ended: that turn lets the agent go. */
+  readonly #stale = new Set<ThreadId>();
   /** Per connection, the thread it shows that still waits for `dwellMs`. */
   readonly #dwells = new Map<string, { threadId: ThreadId; timer: ReturnType<typeof setTimeout> }>();
   /** `FOCUS_DWELL_MS`; a test shortens it. */
@@ -210,7 +212,15 @@ export class ThreadFocus {
     });
   }
 
+  /** True once for a thread whose warm agent a reload's put-back left on the PATH no client was told of. */
+  takeStale(threadId: ThreadId): boolean {
+    return this.#stale.delete(threadId);
+  }
+
   private async prepare(threadId: ThreadId): Promise<void> {
+    // Warmed under the setup the clients were told of; a reload that puts its PATH back meanwhile leaves nothing warm of it.
+    while (!this.#core.providers.isPublished()) await this.#core.providers.published();
+    const putBack = this.#core.providers.pathsPutBack();
     const thread = this.#core.threads.require(threadId);
     const provider = this.#core.providers.require(thread.providerId);
     const driver = getDriver(provider.protocol);
@@ -228,7 +238,14 @@ export class ThreadFocus {
     if (protection) await protection;
     const ready = this.#core.threads.require(threadId);
     if (ready.selectionVersion !== latest.selectionVersion || ready.sessionGeneration !== latest.sessionGeneration || ready.archived || threadActive(ready.status)) return;
-    await driver.prepare(this.#core.threads.contexts.makeSessionContext(ready, provider, account));
+    try {
+      await driver.prepare(this.#core.threads.contexts.makeSessionContext(ready, provider, account));
+    } finally {
+      if (this.#core.providers.pathsPutBack() !== putBack) {
+        if (threadActive(this.#core.threads.require(threadId).status)) this.#stale.add(threadId);
+        else releaseThread(threadId);
+      }
+    }
   }
 
   close(): void {

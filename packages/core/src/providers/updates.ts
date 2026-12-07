@@ -10,7 +10,7 @@ import { npmCli, type NpmCommand } from './npm.ts';
 import { UpdateUndone, installKeepingStart, npmLatest, npmUpdate, runNpmUpdate, type NpmUpdate } from './update-npm.ts';
 import { profileFor, programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
 import { BACKGROUND_LIMIT_MS, backgroundHolders, resumeCut, withCut } from './update-background.ts';
-import { readReadings, readSkips, writeReadings, writeSkips, type Entry } from './update-readings.ts';
+import { copyOf, readFrom, readReadings, readSkips, writeReadings, writeSkips, type Entry } from './update-readings.ts';
 import { resumeAfterUpdate, resumePostponed, resumeUnwaited, type Resume } from './update-resume.ts';
 import { AptPackages, prefixPackageOf, type Via } from './termux.ts';
 import { readVersion, recheckVersions } from './versions.ts';
@@ -148,7 +148,7 @@ export class HarnessUpdates {
    * spawning anything. A managed row is read again at once, since its read is
    * the release on disk and the version this Boite pins, and a new build may
    * pin a newer one. A row whose provider lost its route, took another, or now
-   * resolves to another program is dropped. A 'self' row keeps its reading
+   * resolves to another copy (program or prefix) is dropped. A 'self' row keeps its reading
    * until the scheduled check, which has to run the agent to read it. A 'self'
    * row dropped because its program moved leaves nothing to show for that
    * agent, so the last check stops counting: the first one comes at the usual
@@ -163,7 +163,7 @@ export class HarnessUpdates {
       if (target?.route !== entry.route) {
         this.#entries.delete(id);
         changed = true;
-      } else if (entry.program !== null && target.program !== entry.program) {
+      } else if (!readFrom(entry, target)) {
         this.#entries.delete(id);
         changed = true;
         moved ||= entry.route === 'self';
@@ -177,7 +177,7 @@ export class HarnessUpdates {
       if (target?.route !== 'managed' || previous?.state === 'updating' || previous?.state === 'checking') continue;
       const read = this.#readManaged(target);
       if (previous !== undefined && previous.current === read.current && previous.latest === read.latest) continue;
-      this.#entries.set(id, { route: 'managed', ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program });
+      this.#entries.set(id, { route: 'managed', ...read, state: 'idle', message: null, checkedAt: Date.now(), ...copyOf(target) });
       changed = true;
     }
     if (moved) this.#lastCheckAt = null;
@@ -239,8 +239,8 @@ export class HarnessUpdates {
     if (this.#checking !== null) await this.#checking.catch(() => {});
     let entry = this.#entries.get(providerId);
     // A reading kept from before a restart may name a route this machine no longer
-    // takes, or a program PATH no longer finds.
-    if (entry === undefined || entry.route !== target.route || (entry.program !== null && entry.program !== target.program)) {
+    // takes, or a copy (program and prefix) PATH no longer finds.
+    if (entry === undefined || entry.route !== target.route || !readFrom(entry, target)) {
       await this.check();
       entry = this.#entries.get(providerId);
     }
@@ -261,7 +261,7 @@ export class HarnessUpdates {
       const now = this.#entries.get(providerId);
       if (now?.state === 'updating') throw refused(`${target.descriptor.name} is already updating`, { providerId });
       if (read !== null && now?.state === 'failed') {
-        entry = { route: target.route, ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program };
+        entry = { route: target.route, ...read, state: 'idle', message: null, checkedAt: Date.now(), ...copyOf(target) };
         this.#put(providerId, entry);
         this.#writeReadings();
         if (entry.latest !== null && !this.#newer(entry)) return this.#describe(providerId)!;
@@ -431,7 +431,7 @@ export class HarnessUpdates {
         state: 'checking',
         message: null,
         checkedAt: previous?.checkedAt ?? null,
-        program: target.program,
+        ...copyOf(target),
       });
     }
     this.#emit();
@@ -447,7 +447,7 @@ export class HarnessUpdates {
           if (previous?.state === 'updating') return;
           if (landed === null || !sameCopy(landed[1], this.#targetOf(id))) return void this.#entries.delete(id);
           const [outcome, target] = landed;
-          if ('read' in outcome) return void this.#entries.set(id, { route: target.route, ...outcome.read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program });
+          if ('read' in outcome) return void this.#entries.set(id, { route: target.route, ...outcome.read, state: 'idle', message: null, checkedAt: Date.now(), ...copyOf(target) });
           this.#entries.set(id, {
             route: target.route,
             current: previous?.current ?? null,
@@ -456,7 +456,7 @@ export class HarnessUpdates {
             failedPhase: 'check',
             message: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
             checkedAt: Date.now(),
-            program: target.program,
+            ...copyOf(target),
           });
         });
       }
@@ -618,7 +618,7 @@ export class HarnessUpdates {
         ...(stuck ? { failedPhase: 'install' as const } : {}),
         message: stuck ? `${target.descriptor.name} ran its updater and still reports ${read.current}${reason === undefined ? '' : `: ${reason}`}` : null,
         checkedAt: Date.now(),
-        program: after?.program ?? target.program,
+        ...copyOf(after ?? target),
       });
       forgetWhich(); recheckVersions();
       // The list that goes out names the program as it stands after the update, under the setup the clients were told of.
@@ -629,7 +629,7 @@ export class HarnessUpdates {
       const undone = error instanceof UpdateUndone ? { current: error.current } : {};
       // A failed updater may still have replaced the program; an npm release undone dropped them as it settled, a managed one as it landed.
       if (!ran && target.route !== 'managed' && !(error instanceof UpdateUndone)) forgetReleaseCatalogs(this.#core, id);
-      this.#entries.set(id, { ...before, ...undone, state: 'failed', failedPhase: 'install', message: error instanceof Error ? error.message : String(error), checkedAt: Date.now(), program: target.program });
+      this.#entries.set(id, { ...before, ...undone, state: 'failed', failedPhase: 'install', message: error instanceof Error ? error.message : String(error), checkedAt: Date.now(), ...copyOf(target) });
     }
     this.#writeReadings();
     this.#emit();

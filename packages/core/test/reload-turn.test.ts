@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import { threadActive } from '@boite/contracts';
 import { delimiter, join } from 'node:path';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -18,12 +19,20 @@ afterEach(async () => {
   harness = null;
 });
 
-/** An echo driver that records the PATH each turn's agent would start under, and the threads whose warm agent was let go. */
-function recording(hold: Promise<void> = Promise.resolve()) {
+/**
+ * An echo driver that records the PATH each turn's agent and each warm-up would start under, and the threads whose warm
+ * agent was let go. A warm-up holds on `warming`.
+ */
+function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<void> = Promise.resolve()) {
   const paths: string[] = [];
+  const prepared: string[] = [];
   const released: string[] = [];
   restoreDriver = setDriver('echo', {
     protocol: 'echo',
+    async prepare() {
+      prepared.push(process.env['PATH'] ?? '');
+      await warming;
+    },
     startTurn(ctx: TurnContext) {
       paths.push(process.env['PATH'] ?? '');
       const done = hold.then((): TurnResult => {
@@ -36,8 +45,21 @@ function recording(hold: Promise<void> = Promise.resolve()) {
     },
     releaseThread(threadId) { released.push(threadId); },
   });
-  return { paths, released };
+  return { paths, prepared, released };
 }
+
+/** A reload held with another folder first on PATH; `end` puts the PATH back and publishes. */
+function heldReload(dataDir: string): { end: () => void } {
+  let open = false;
+  let go!: () => void;
+  const gate = new Promise<void>((resolve) => { go = resolve; });
+  harness!.core.providers.attachPublished(() => gate, () => open);
+  process.env['PATH'] = [join(dataDir, 'other-bin'), saved].join(delimiter);
+  forgetWhich();
+  return { end: () => { process.env['PATH'] = saved; forgetWhich(); open = true; go(); } };
+}
+
+const turnsDone = (threadId: string) => harness!.core.journal.listTurns(threadId).every((turn) => turn.status !== 'running' && turn.status !== 'queued');
 
 test('a turn asked while a reload holds a PATH it then puts back starts its agent under the PATH the clients were told of', async () => {
   harness = await startTestCore();
@@ -84,4 +106,78 @@ test('a turn with no reload put back keeps its warm agent', async () => {
   await waitFor(() => harness!.core.journal.listTurns(threadId).some((turn) => turn.status === 'done'), 10000);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(seen.released).not.toContain(threadId);
+}, 30000);
+
+test('a warm-up asked while a reload holds a PATH it then puts back starts the agent under the PATH the clients were told of', async () => {
+  harness = await startTestCore();
+  harness.core.threads.focus.dwellMs = 0;
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const seen = recording();
+  const reload = heldReload(harness.dataDir);
+  setTimeout(reload.end, 1500);
+  await client.call('threads.focus', { threadId });
+  await waitFor(() => seen.prepared.length === 1, 10000);
+  expect(seen.prepared[0]).toBe(saved);
+}, 30000);
+
+test('a warm-up that ends during a turn after a reload put its PATH back lets the agent go once that turn ends', async () => {
+  harness = await startTestCore();
+  harness.core.threads.focus.dwellMs = 0;
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  let warmed!: () => void;
+  let finish!: () => void;
+  const seen = recording(new Promise<void>((resolve) => { finish = resolve; }), new Promise<void>((resolve) => { warmed = resolve; }));
+  await client.call('threads.focus', { threadId });
+  await waitFor(() => seen.prepared.length === 1, 10000);
+  // A reload changed the PATH while the agent warmed, then failed and put it back; a turn then reuses that agent.
+  const before = harness.core.providers.snapshot();
+  process.env['PATH'] = [join(harness.dataDir, 'other-bin'), saved].join(delimiter);
+  harness.core.providers.restore(before);
+  await client.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => seen.paths.length === 1, 10000);
+  warmed();
+  await Bun.sleep(200);
+  expect(seen.released).not.toContain(threadId);
+  finish();
+  await waitFor(() => turnsDone(threadId), 10000);
+  await waitFor(() => seen.released.includes(threadId), 10000);
+}, 30000);
+
+test('a reload that fails and puts its PATH back lets the idle warm agents go', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const seen = recording();
+  await client.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => harness!.core.journal.listTurns(threadId).some((turn) => turn.status === 'done'), 10000);
+  const providers = harness.core.providers;
+  const load = providers.load.bind(providers);
+  spyOn(providers, 'load').mockImplementationOnce(() => {
+    const loaded = load();
+    process.env['PATH'] = [join(harness!.dataDir, 'other-bin'), saved].join(delimiter);
+    return loaded;
+  });
+  spyOn(providers, 'settle').mockImplementationOnce(() => Promise.reject(new Error('the reads failed')));
+  expect(await client.call('providers.reload', {}).then(() => 'reloaded', () => 'failed')).toBe('failed');
+  expect(process.env['PATH']).toBe(saved);
+  expect(seen.released).toContain(threadId);
+}, 30000);
+
+test('a turn stopped while it waits for a reload ends without starting its agent', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const seen = recording();
+  const reload = heldReload(harness.dataDir);
+  try {
+    await client.call('turns.start', { threadId, prompt: 'hello' });
+    await waitFor(() => harness!.core.threads.get(threadId).status === 'running', 10000);
+    await client.call('turns.stop', { threadId });
+    await waitFor(() => !threadActive(harness!.core.threads.get(threadId).status), 5000);
+    expect(seen.paths).toEqual([]);
+  } finally {
+    reload.end();
+  }
 }, 30000);

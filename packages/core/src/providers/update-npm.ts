@@ -135,6 +135,10 @@ const START_TRIES = 2;
  */
 export async function installKeepingStart(npm: NpmUpdate, fallback: string | null, name: string, io: PutBack): Promise<string> {
   const previous = npmManifestVersion(npm.install) ?? fallback;
+  // The profile's `file` paths that lead into the package before npm runs: only these may name its file once a link
+  // of the user's leads to another prefix.
+  const reached = new Set(io.profile.executable.flatMap((candidate) => candidate.kind === 'file' ? candidatePaths(npm.install, candidate.value, io.profile) : [])
+    .filter((each) => existsSync(each) && installedHere(npm.install, each)));
   const said = await io.install(npm);
   // The version the program printed at its last successful start.
   let answered = '';
@@ -184,7 +188,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   };
   // The copy npm wrote, started by its own path whatever PATH answers now, and only when its version fits the profile.
   const installedRuns = async (): Promise<boolean> => {
-    for (const entry of installedEntries(npm.install, io.profile)) {
+    for (const entry of installedEntries(npm.install, io.profile, reached)) {
       const version = await on(() => io.starts(entry.command).catch(() => null));
       if (version === null || !entry.fits(version)) continue;
       answered = version;
@@ -237,7 +241,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
  * must lead into the installed package. A file of the package no candidate reaches any more is
  * not the agent: a release that dropped its command does not start.
  */
-function installedEntries(install: NpmInstall, profile: OsProfile): { command: ResolvedCommand; fits: (version: string) => boolean }[] {
+function installedEntries(install: NpmInstall, profile: OsProfile, reached: ReadonlySet<string>): { command: ResolvedCommand; fits: (version: string) => boolean }[] {
   const names = binNames(install.packageDir);
   // The `node_modules` the package sits in: `<prefix>/lib/node_modules`, or `<prefix>\\node_modules` on Windows.
   const root = join(install.packageDir, ...install.name.split('/').map(() => '..'));
@@ -251,17 +255,23 @@ function installedEntries(install: NpmInstall, profile: OsProfile): { command: R
       const found = npmCommandIn(root, candidate.value);
       if (found !== null) command = { executable: found.executable, prefix: [found.script], shown: found.script, updateEnv };
     } else if (candidate.kind === 'file') {
-      // Under `{npmRoot}`, in this prefix; any other path as the profile names it, when it leads into the package.
-      const paths = candidate.value.startsWith('{npmRoot}/') ? [join(root, ...candidate.value.slice('{npmRoot}/'.length).split('/'))] : filePaths(candidate.value, profile);
-      // A path that reaches the package through another prefix now (a link of the user's repointed) names the same
-      // file of the package npm wrote here.
+      const paths = candidatePaths(install, candidate.value, profile);
+      // A path that led into this package before npm and reaches it through another prefix now (a link of the user's
+      // repointed) names the same file of the package npm wrote here.
       const path = paths.find((each) => existsSync(each) && installedHere(install, each))
-        ?? paths.map((each) => samePackageFile(install, each)).find((each): each is string => each !== null && existsSync(each));
+        ?? paths.filter((each) => reached.has(each)).map((each) => samePackageFile(install, each)).find((each): each is string => each !== null && existsSync(each));
       if (path !== undefined) command = { executable: path, prefix: [], shown: path, updateEnv };
     }
     if (command === null || !installedHere(install, command.shown)) return [];
     return [{ command, fits: (version: string) => candidate.major === undefined || candidate.major === Number.parseInt(version, 10) }];
   });
+}
+
+/** A `file` candidate's paths: under `{npmRoot}` in the install's prefix, any other as the profile names it. */
+function candidatePaths(install: NpmInstall, value: string, profile: OsProfile): string[] {
+  // The `node_modules` the package sits in: `<prefix>/lib/node_modules`, or `<prefix>\\node_modules` on Windows.
+  const root = join(install.packageDir, ...install.name.split('/').map(() => '..'));
+  return value.startsWith('{npmRoot}/') ? [join(root, ...value.slice('{npmRoot}/'.length).split('/'))] : filePaths(value, profile);
 }
 
 /** `path`'s file in `install`'s package when `path` sits in a package of the same name elsewhere, else null. */

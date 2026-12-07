@@ -989,6 +989,37 @@ describe('harness updates', () => {
     }
   }, 30000);
 
+  test.skipIf(process.platform === 'win32')('an update asked by hand once a reload moved the agent to another prefix sharing its package reads that prefix\'s copy again', async () => {
+    const saved = process.env['PATH'] ?? '';
+    let first = '', other = '';
+    try {
+      const { client } = await start('npm', 'update', undefined, (dataDir) => {
+        const layout = npmLayout(dataDir);
+        first = dirname(layout.link);
+        other = sharedPrefix(layout, join(dataDir, 'other'));
+        // One package, two prefixes: through the first prefix's link it reports the newest release, through the other's 1.0.0.
+        writeFileSync(join(layout.scope, 'fake-agent', 'bin', 'agent'), '#!/bin/sh\ncase "$0" in */other/*) echo 1.0.0;; *) echo 1.1.0;; esac\n');
+        process.env['PATH'] = [first, saved].join(delimiter);
+        return { kind: 'path', value: 'fake-agent' };
+      });
+      expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.1.0', latest: '1.1.0', state: 'idle' });
+      // A reload settled with the other prefix first: the reading of the first one does not stand for it.
+      process.env['PATH'] = [other, first, saved].join(delimiter);
+      forgetWhich();
+      const calls = join(harness!.dataDir, 'npm-calls.txt');
+      const cli = join(harness!.dataDir, 'npm-cli.js');
+      writeFileSync(cli, `require('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv.at(-1) + '\\n');\n`);
+      harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
+      const answer = await client.call('providers.update', { providerId: 'update-fake' }).then(() => 'started', (error: unknown) => String(error));
+      expect(answer).not.toContain('already on its newest known version');
+      await waitFor(() => existsSync(calls), 10000);
+      expect(readFileSync(calls, 'utf8')).toContain('@boite-test/fake-agent@1.1.0');
+      await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0, 20000);
+    } finally {
+      process.env['PATH'] = saved;
+    }
+  }, 30000);
+
   test.skipIf(process.platform === 'win32')('a failed row read again before an update asked by hand reads the copy PATH holds once a reload that fails puts it back', async () => {
     const saved = process.env['PATH'] ?? '';
     let own = '', other = '';
@@ -1055,7 +1086,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; active?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -1079,6 +1110,8 @@ describe('harness updates', () => {
         }
         // `otherFile`: after the agent's own command, a `file` candidate names the other prefix's.
         if (release.otherFile === true) return [own, { kind: 'file', value: join(other, 'fake-agent') }];
+        // `otherPackageFile`: after the agent's own command, a `file` candidate names the script of the other prefix's package.
+        if (release.otherPackageFile === true) return [own, { kind: 'file', value: join(dirname(other), 'lib', 'node_modules', '@boite-test', 'fake-agent', 'bin', 'agent') }];
         // `active`: the package named under npm's configured prefix `active`, a link to the first prefix.
         if (release.active === true) {
           symlinkSync(layout.prefix, join(dataDir, 'active'));
@@ -1260,6 +1293,13 @@ describe('harness updates', () => {
 
   test.skipIf(process.platform === 'win32')('a release that drops the command is put back even when a file candidate reaches the package through another prefix sharing its lib/node_modules', async () => {
     const dropped = await npmChangedDuring(() => {}, false, { unlinks: true, sharedOther: true, otherFile: true });
+    expect(dropped.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0; Boite skips/);
+    expect(dropped.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release that drops the command is put back though a file candidate names the same script in another prefix\'s package', async () => {
+    // That candidate never led to the prefix npm installed into: the old file left there is no command of the profile.
+    const dropped = await npmChangedDuring(() => {}, false, { unlinks: true, otherPackageFile: true });
     expect(dropped.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0; Boite skips/);
     expect(dropped.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
   }, 60000);

@@ -18,6 +18,18 @@ export interface Entry {
   checkedAt: number | null;
   /** The program this reading came from. Null in a reading kept by an older build. */
   program: string | null;
+  /** The npm prefix that program was read in: two prefixes can share one package. Absent in a reading kept by an older build. */
+  prefix?: string | null;
+}
+
+/** The copy `target` names, as a reading records it. */
+export function copyOf(target: { program: string; prefix: string | null }): { program: string; prefix: string | null } {
+  return { program: target.program, prefix: target.prefix };
+}
+
+/** True when `entry` may stand for the copy `target` names: the same program and, when it kept one, the same npm prefix. */
+export function readFrom(entry: Entry, target: { program: string; prefix: string | null }): boolean {
+  return entry.program === null || (entry.program === target.program && (entry.prefix === undefined || entry.prefix === target.prefix));
 }
 
 export function readSkips(dataDir: string, log: Log): Record<string, string> {
@@ -63,6 +75,7 @@ export function readReadings(dataDir: string, entries: Map<ProviderId, Entry>, l
         ...(failed && (raw['failedPhase'] === 'check' || raw['failedPhase'] === 'install') ? { failedPhase: raw['failedPhase'] } : {}),
         checkedAt: typeof raw['checkedAt'] === 'number' ? raw['checkedAt'] : null,
         program: text(raw['program']),
+        ...('prefix' in raw ? { prefix: text(raw['prefix']) } : {}),
       });
     }
   } catch (error) {

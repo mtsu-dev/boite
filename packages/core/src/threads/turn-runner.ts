@@ -170,7 +170,7 @@ export class TurnRunner {
       this.#core.workforce.resident.assertThreadRoute(threadId, state.thread);
       // The agent starts under the setup the clients were told of: a reload running or waiting may change the PATH that
       // finds its copy, then put it back if it fails. One that fails after this point leaves no warm agent of its copy (below).
-      while (!this.#core.providers.isPublished()) await this.#core.providers.published();
+      while (!this.#core.providers.isPublished()) await abortable(this.#core.providers.published(), state.stop.signal);
       putBack = this.#core.providers.pathsPutBack();
       const provider = this.#core.providers.require(state.thread.providerId);
       const account = this.#core.accounts.require(state.thread.accountId);
@@ -262,6 +262,10 @@ export class TurnRunner {
     const completion = await settleTurn(this.#core, settlement).finally(() => {
       if (handoffOutcome) this.threads.handoff.releaseQueuedInputOutcome(turnId);
       this.#attempts.close(threadId);
+      // Whoever the turn's end belongs to (a parent for a subagent), its agent may run a copy a reload put back: one
+      // this turn started, or one a warm-up started that the turn reused.
+      const warmedStale = this.threads.focus.takeStale(threadId);
+      if (warmedStale || (putBack !== null && this.#core.providers.pathsPutBack() !== putBack)) releaseThread(threadId);
     });
     // No in-memory events or after-finish effects run before the transaction
     // commits. Even a failure in the thread write cannot publish completion twice.
@@ -299,7 +303,7 @@ export class TurnRunner {
       await this.threads.spawns.sendResult(threadId);
       return;
     }
-    if (next.archived || (putBack !== null && this.#core.providers.pathsPutBack() !== putBack)) releaseThread(threadId);
+    if (next.archived) releaseThread(threadId);
     // Expose the interrupted turn before any asynchronous work can let the user
     // change the selection or stop it. Reading the reset can finish later.
     if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit);
