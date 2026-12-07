@@ -146,10 +146,14 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   const said = await io.install(npm);
   // The version the program printed at its last successful start.
   let answered = '';
-  // What PATH resolves, and it again when it is the copy npm installed, read together with no reload under way.
+  // What PATH resolves, and it again when it is the copy npm installed, read together with no reload under way: by the
+  // setup published now, then by the one the update was asked under (a reload may name that copy otherwise, or another).
   const answering = (): { now: ResolvedCommand | null; ours: ResolvedCommand | null } => {
-    const now = resolveCommand(io.now(), false, true);
-    return { now, ours: now !== null && installedHere(npm.install, programBehindWrappers(now.shown)) ? now : null };
+    const reads = [io.now(), io.profile].map((profile) => {
+      const now = resolveCommand(profile, false, true);
+      return { now, ours: now !== null && installedHere(npm.install, programBehindWrappers(now.shown)) ? now : null };
+    });
+    return reads.find((read) => read.ours !== null) ?? reads[0]!;
   };
   // An agent turned off meanwhile is started by nothing, and nothing is skipped or put back for it: checked with no
   // reload under way, where the switch happens, in the call that starts.
