@@ -41,8 +41,12 @@ export async function npmLatest(name: string, timeoutMs: number): Promise<string
  */
 export function npmUpdate(program: string, pkg: string | undefined, latest: string | null, cli: NpmCommand | null): NpmUpdate | null {
   if (pkg === undefined || latest === null) return null;
-  const install = npmInstallOf(program);
-  if (install === null || install.name !== pkg) return null;
+  const named = npmInstallOf(program);
+  if (named === null || named.name !== pkg) return null;
+  // The prefix by its real path for the whole update: one named through a link of its own (npm's configured `~/active`)
+  // may lead to another prefix once npm runs, and the checks and the put-back stay with the prefix npm was given.
+  const prefix = realpathOr(named.prefix);
+  const install = { ...named, prefix, packageDir: join(prefix, relative(named.prefix, named.packageDir)) };
   // The npm of the Node the copy lives in (an nvm or fnm version) installs it as its own does, with that Node.
   const npm = ownNpm(install) ?? cli;
   if (npm === null) return null;
@@ -139,11 +143,15 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
     const now = resolveCommand(io.profile, false, true);
     return { now, ours: now !== null && installedHere(npm.install, programBehindWrappers(now.shown)) ? now : null };
   };
-  // That copy started in the same call: a reload between could make the launcher PATH resolves run another copy.
-  const probe = (fresh: boolean) => io.betweenReloads(() => {
-    // An agent turned off meanwhile is started by nothing, the check and a put-back included.
+  // An agent turned off meanwhile is started by nothing, and nothing is skipped or put back for it: checked with no
+  // reload under way, where the switch happens, in the call that starts.
+  const on = <T>(start: () => T): Promise<Awaited<T>> => io.betweenReloads(() => {
     const gone = io.gone();
     if (gone !== null) throw new Error(gone);
+    return start();
+  });
+  // That copy started in the same call: a reload between could make the launcher PATH resolves run another copy.
+  const probe = (fresh: boolean) => on(() => {
     // The install may have moved or removed what PATH and the version cache knew.
     if (fresh) {
       forgetWhich();
@@ -157,7 +165,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
     for (let tries = 0; tries < START_TRIES; tries++) {
       let read = await probe(true);
       // A candidate that names a major resolves once a program has answered.
-      const error = read.now === null ? await io.starts().then(() => null, messageOf) : null;
+      const error = read.now === null ? await on(() => io.starts()).then(() => null, messageOf) : null;
       if (read.now === null) read = await probe(false);
       // What answers must be the copy npm installed, wherever the release moved it in its package, not another one on
       // PATH; that copy is the one started, so a reload meanwhile cannot credit it with another's answer.
@@ -177,7 +185,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   // The copy npm wrote, started by its own path whatever PATH answers now, and only when its version fits the profile.
   const installedRuns = async (): Promise<boolean> => {
     for (const entry of installedEntries(npm.install, io.profile)) {
-      const version = await io.starts(entry.command).catch(() => null);
+      const version = await on(() => io.starts(entry.command).catch(() => null));
       if (version === null || !entry.fits(version)) continue;
       answered = version;
       return true;
@@ -192,6 +200,8 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   if (elsewhere && (await installedRuns())) {
     throw new Error(`\`${npm.label}\` installed into ${npm.install.prefix}, where it starts, but ${name} now runs from another copy: check again`);
   }
+  // Turned off during the last start: the release is neither skipped nor put back.
+  await on(() => undefined);
   const broken = `\`${npm.label}\` left ${name} unable to start (${reason})`;
   let skipped = `Boite skips ${npm.version} until a newer release`;
   try {
@@ -243,12 +253,21 @@ function installedEntries(install: NpmInstall, profile: OsProfile): { command: R
     } else if (candidate.kind === 'file') {
       // Under `{npmRoot}`, in this prefix; any other path as the profile names it, when it leads into the package.
       const paths = candidate.value.startsWith('{npmRoot}/') ? [join(root, ...candidate.value.slice('{npmRoot}/'.length).split('/'))] : filePaths(candidate.value, profile);
-      const path = paths.find((each) => existsSync(each) && installedHere(install, each));
+      // A path that reaches the package through another prefix now (a link of the user's repointed) names the same
+      // file of the package npm wrote here.
+      const path = paths.find((each) => existsSync(each) && installedHere(install, each))
+        ?? paths.map((each) => samePackageFile(install, each)).find((each): each is string => each !== null && existsSync(each));
       if (path !== undefined) command = { executable: path, prefix: [], shown: path, updateEnv };
     }
     if (command === null || !installedHere(install, command.shown)) return [];
     return [{ command, fits: (version: string) => candidate.major === undefined || candidate.major === Number.parseInt(version, 10) }];
   });
+}
+
+/** `path`'s file in `install`'s package when `path` sits in a package of the same name elsewhere, else null. */
+function samePackageFile(install: NpmInstall, path: string): string | null {
+  const other = npmInstallOf(path);
+  return other === null || other.name !== install.name ? null : join(install.packageDir, relative(other.packageDir, path));
 }
 
 /** An npm update that did not hold: `current` is the version put back, null when none starts. */

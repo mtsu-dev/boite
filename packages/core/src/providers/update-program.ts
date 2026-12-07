@@ -100,8 +100,8 @@ export function startOf(program: string, profile: OsProfile): ResolvedCommand | 
  * program, and the same npm prefix as read when it was asked, since two
  * prefixes can share one `lib/node_modules` and so one program.
  */
-export function sameCopy(asked: { route: string; program: string; prefix: string | null }, now: { route: string; program: string; prefix: string | null }): boolean {
-  return now.route === asked.route && now.program === asked.program && now.prefix === asked.prefix;
+export function sameCopy(asked: { route: string; program: string; prefix: string | null }, now: { route: string; program: string; prefix: string | null } | null): boolean {
+  return now !== null && now.route === asked.route && now.program === asked.program && now.prefix === asked.prefix;
 }
 
 /**

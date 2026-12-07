@@ -132,6 +132,8 @@ export class TurnRunner {
     let started = false;
     /** A quota resume stopped before its launch: still queued, never settled as a run. */
     let unlaunched = false;
+    // The reloads put back before the agent started: one more by the end means it may run a copy no client was told of.
+    let putBack: number | null = null;
     // Commit the running state before a driver can spawn or stream output.
     const begin = (): void => {
       // In place: a quota resume's context, prepared while it was queued, holds this object.
@@ -166,6 +168,10 @@ export class TurnRunner {
       const project = state.thread.projectId === null ? null : this.#core.journal.getProject(state.thread.projectId);
       if (project !== null) this.#core.worktrees.markReused(project, state.thread.cwd);
       this.#core.workforce.resident.assertThreadRoute(threadId, state.thread);
+      // The agent starts under the setup the clients were told of: a reload running or waiting may change the PATH that
+      // finds its copy, then put it back if it fails. One that fails after this point leaves no warm agent of its copy (below).
+      while (!this.#core.providers.isPublished()) await this.#core.providers.published();
+      putBack = this.#core.providers.pathsPutBack();
       const provider = this.#core.providers.require(state.thread.providerId);
       const account = this.#core.accounts.require(state.thread.accountId);
       assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
@@ -293,7 +299,7 @@ export class TurnRunner {
       await this.threads.spawns.sendResult(threadId);
       return;
     }
-    if (next.archived) releaseThread(threadId);
+    if (next.archived || (putBack !== null && this.#core.providers.pathsPutBack() !== putBack)) releaseThread(threadId);
     // Expose the interrupted turn before any asynchronous work can let the user
     // change the selection or stop it. Reading the reset can finish later.
     if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit);

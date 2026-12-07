@@ -348,7 +348,15 @@ export class ProviderRegistry {
     if (snapshot.paths !== undefined && (process.env['PATH'] !== snapshot.paths.path || nodeManagerState().read?.places !== snapshot.paths.read?.places)) {
       restoreNodeManagerState(snapshot.paths);
       forgetWhich();
+      this.#pathsPutBack += 1;
     }
+  }
+
+  #pathsPutBack = 0;
+
+  /** How many times a reload that failed put back the PATH it had changed: an agent started since may run a copy it found. */
+  pathsPutBack(): number {
+    return this.#pathsPutBack;
   }
 
   /** What the clients were told of while a reload holds a setup it has not announced (`reloadNow`), else null. */

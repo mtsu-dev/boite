@@ -959,6 +959,84 @@ describe('harness updates', () => {
     }
   }, 30000);
 
+  test.skipIf(process.platform === 'win32')('a check whose copy a reload moves to another prefix sharing its package while it reads records nothing for the copy now named', async () => {
+    const saved = process.env['PATH'] ?? '';
+    let first = '', other = '', hold = '', reading = '';
+    try {
+      const { client } = await start('npm', 'update', undefined, (dataDir) => {
+        const layout = npmLayout(dataDir);
+        first = dirname(layout.link);
+        other = sharedPrefix(layout, join(dataDir, 'other'));
+        hold = join(dataDir, 'hold');
+        reading = join(dataDir, 'reading');
+        // One package, two prefixes: run through the other prefix's link it reports 2.0.0, through the first 1.0.0,
+        // once `hold` is gone.
+        writeFileSync(join(layout.scope, 'fake-agent', 'bin', 'agent'), `#!/bin/sh\ncase "$0" in */other/*) echo 2.0.0; exit 0;; esac\nif [ -e '${hold}' ]; then : > '${reading}'; fi\nwhile [ -e '${hold}' ]; do sleep 0.05; done\necho 1.0.0\n`);
+        process.env['PATH'] = [first, saved].join(delimiter);
+        return { kind: 'path', value: 'fake-agent' };
+      });
+      writeFileSync(hold, '');
+      const checked = client.call('providers.updates', { refresh: true });
+      await waitFor(() => existsSync(reading), 10000);
+      // A reload that settled while the first prefix was read: the other prefix comes first now.
+      process.env['PATH'] = [other, first, saved].join(delimiter);
+      forgetWhich();
+      rmSync(hold);
+      expect((await checked).map((update) => update.current)).not.toContain('1.0.0');
+      expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '2.0.0', state: 'idle' });
+    } finally {
+      process.env['PATH'] = saved;
+    }
+  }, 30000);
+
+  test.skipIf(process.platform === 'win32')('a failed row read again before an update asked by hand reads the copy PATH holds once a reload that fails puts it back', async () => {
+    const saved = process.env['PATH'] ?? '';
+    let own = '', other = '';
+    try {
+      const { client, state } = await start('npm', 'update', undefined, (dataDir) => {
+        own = dirname(npmLayout(dataDir).link);
+        // The copy the reload puts first, already on the newest release.
+        other = join(dataDir, 'other-bin');
+        mkdirSync(other, { recursive: true });
+        writeFileSync(join(other, 'fake-agent'), '#!/bin/sh\necho 1.1.0\n');
+        chmodSync(join(other, 'fake-agent'), 0o755);
+        process.env['PATH'] = [own, saved].join(delimiter);
+        return { kind: 'path', value: 'fake-agent' };
+      });
+      writeFileSync(state, 'no version here');
+      expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ state: 'failed', failedPhase: 'check' });
+      writeFileSync(state, '1.0.0');
+      const calls = join(harness!.dataDir, 'npm-calls.txt');
+      const cli = join(harness!.dataDir, 'npm-cli.js');
+      writeFileSync(cli, `require('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv.at(-1) + '\\n'); require('node:fs').writeFileSync(${JSON.stringify(state)}, '1.1.0');`);
+      harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
+      // A reload starts once the update has named its copy, puts the other copy first and fails 1.5 s later.
+      const providers = harness!.core.providers;
+      const between = providers.betweenReloads.bind(providers);
+      let armed = true;
+      providers.betweenReloads = (async (write: () => unknown) => {
+        const out = await between(write);
+        if (armed) {
+          armed = false;
+          let open = false;
+          let go!: () => void;
+          const gate = new Promise<void>((resolve) => { go = resolve; });
+          providers.attachPublished(() => gate, () => open);
+          process.env['PATH'] = [other, own, saved].join(delimiter);
+          forgetWhich();
+          setTimeout(() => { process.env['PATH'] = [own, saved].join(delimiter); forgetWhich(); open = true; go(); }, 1500);
+        }
+        return out;
+      }) as typeof providers.betweenReloads;
+      const asked = await client.call('providers.update', { providerId: 'update-fake' });
+      expect(asked.current).not.toBe('1.1.0');
+      await waitFor(() => existsSync(calls), 20000);
+      expect(readFileSync(calls, 'utf8').trim()).toBe('@boite-test/fake-agent@1.1.0');
+    } finally {
+      process.env['PATH'] = saved;
+    }
+  }, 30000);
+
   test('a relative or empty PATH entry decides a launcher\'s copy only between the launcher\'s folder and the copy\'s', () => {
     const launched = { shown: '/opt/early/fake-agent', found: '/opt/npm/bin/fake-agent' };
     expect(() => assertOneCopy('Fake', launched, ['', '/opt/early', '/opt/npm/bin'].join(delimiter))).not.toThrow();
@@ -977,7 +1055,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; active?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -1001,6 +1079,11 @@ describe('harness updates', () => {
         }
         // `otherFile`: after the agent's own command, a `file` candidate names the other prefix's.
         if (release.otherFile === true) return [own, { kind: 'file', value: join(other, 'fake-agent') }];
+        // `active`: the package named under npm's configured prefix `active`, a link to the first prefix.
+        if (release.active === true) {
+          symlinkSync(layout.prefix, join(dataDir, 'active'));
+          return { kind: 'file', value: join(dataDir, 'active', 'lib', 'node_modules', '@boite-test', 'fake-agent', 'bin', 'agent') };
+        }
         if (release.fileCandidate === true) return [{ kind: 'path', value: 'other-agent' }, { kind: 'file', value: join(layout.scope, 'fake-agent', 'bin', 'agent') }];
         return release.npmCandidate === true ? [own, { kind: 'npm', value: '@boite-test/fake-agent#fake-agent' }] : own;
       });
@@ -1019,7 +1102,7 @@ describe('harness updates', () => {
         "const version = process.argv.at(-1).split('@').at(-1);",
         `if (version === '1.1.0') while (!existsSync(${JSON.stringify(gate)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`,
         `writeFileSync(${JSON.stringify(state)}, version === '1.1.0' ? ${JSON.stringify(release.prints ?? '1.1.0')} : version);`,
-        `writeFileSync(${JSON.stringify(program)}, version === '1.1.0' && ${broken} ? '#!/bin/sh\\nexit 3\\n' : ${JSON.stringify(script)});`,
+        `writeFileSync(${JSON.stringify(program)}, version === '1.1.0' && ${broken} ? ${JSON.stringify(release.brokenScript ?? '#!/bin/sh\nexit 3\n')} : ${JSON.stringify(script)});`,
         `chmodSync(${JSON.stringify(program)}, 0o755);`,
         // A release that moves its command within the package: the old file goes, the link follows the manifest.
         // A release that drops the profile's command and keeps only a helper that answers `--version` too.
@@ -1087,6 +1170,36 @@ describe('harness updates', () => {
       process.env['PATH'] = saved;
     }
   }
+
+  test.skipIf(process.platform === 'win32')('a prefix named through a link of its own that leads to another prefix once npm has started keeps the check and the put-back in the prefix npm was given', async () => {
+    // npm's configured prefix `active` leads to the other prefix once npm runs: the release npm wrote into the first one
+    // does not start, and is put back there; the other prefix is not npm's to touch.
+    let first = '';
+    const repoint = ({ other }: { other: string }) => {
+      const active = join(harness!.dataDir, 'active');
+      first = realpathSync(active);
+      rmSync(active);
+      symlinkSync(dirname(other), active);
+    };
+    const broken = await npmChangedDuring(repoint, true, { active: true });
+    expect(broken.prefixes).toEqual([first, first]);
+    expect(broken.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
+    expect(broken.update.message).toContain(`left Fake updating agent unable to start (the program that answers is not in ${first}`);
+    expect(broken.update.message).toContain('Boite put back 1.0.0');
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a release that starts in the prefix npm was given is kept when that prefix\'s link now leads to another', async () => {
+    let first = '';
+    const fine = await npmChangedDuring(({ other }) => {
+      const active = join(harness!.dataDir, 'active');
+      first = realpathSync(active);
+      rmSync(active);
+      symlinkSync(dirname(other), active);
+    }, false, { active: true });
+    expect(fine.prefixes).toEqual([first]);
+    expect(fine.update.message).toContain(`installed into ${first}, where it starts, but Fake updating agent now runs from another copy: check again`);
+    expect(fine.update.skipped ?? null).toBeNull();
+  }, 60000);
 
   test.skipIf(process.platform === 'win32')('a reload during npm that moves the agent to another copy neither puts back nor skips the release', async () => {
     // The reload puts another prefix first: PATH changed.
@@ -1344,6 +1457,26 @@ describe('harness updates', () => {
     expect(off.update.state).toBe('failed');
     expect(off.update.message).toContain('Fake updating agent was turned off during its update, so its version was not read');
     expect(started).toBe(0);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('an agent turned off during the last start of a release that does not start is neither skipped nor put back', async () => {
+    let starts = '', go = '';
+    const off = await npmChangedDuring(() => async () => {
+      // The second start, the last try, holds until the agent is off, then fails.
+      await waitFor(() => existsSync(starts) && readFileSync(starts, 'utf8').trim() === '2', 20000);
+      const client = await harness!.connect();
+      await client.call('providers.setEnabled', { providerId: 'update-fake', enabled: false });
+      writeFileSync(go, '');
+    }, true, { get brokenScript() {
+      starts = join(harness!.dataDir, 'broken-starts');
+      go = join(harness!.dataDir, 'broken-go');
+      return `#!/bin/sh\nn=$(cat '${starts}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '${starts}'\nif [ $n -ge 2 ]; then while [ ! -e '${go}' ]; do sleep 0.05; done; fi\nexit 3\n`;
+    } });
+    expect(off.update.state).toBe('failed');
+    expect(off.update.message).toContain('Fake updating agent was turned off during its update');
+    expect(off.update.skipped ?? null).toBeNull();
+    expect(off.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
+    expect(readFileSync(starts, 'utf8').trim()).toBe('2');
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('the check after npm does not take another prefix sharing the package\'s lib/node_modules for the copy npm installed', async () => {

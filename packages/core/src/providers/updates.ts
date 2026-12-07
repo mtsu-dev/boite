@@ -252,11 +252,11 @@ export class HarnessUpdates {
       return this.#describe(providerId)!;
     }
     if (entry.state === 'updating') throw refused(`${target.descriptor.name} is already updating`, { providerId });
-    // A failed row keeps what was read before it failed: the program may have
-    // reached the newest release since, by hand or by its own updater. It is read
-    // again, and one that has calms down rather than run an updater for nothing.
+    // A failed row keeps what was read before it failed: the program may have reached the newest release since, by hand or
+    // by its own updater. It is read again ({@link readingHere}), kept while that copy runs, and one there calms down.
     if (entry.state === 'failed' && target.route === 'self') {
-      const read = await this.#read(target).catch(() => null);
+      const landed = await readingHere(this.#core.providers, () => this.#targetOf(providerId), (at) => this.#read(at).catch(() => null));
+      const read = landed !== null && sameCopy(target, landed[1]) && await this.#core.providers.betweenReloads(() => sameCopy(target, this.#targetOf(providerId))) ? landed[0] : null;
       this.#assertOpen();
       const now = this.#entries.get(providerId);
       if (now?.state === 'updating') throw refused(`${target.descriptor.name} is already updating`, { providerId });
@@ -445,7 +445,7 @@ export class HarnessUpdates {
         await this.#core.providers.betweenReloads(() => {
           const previous = this.#entries.get(id);
           if (previous?.state === 'updating') return;
-          if (landed === null || this.#targetOf(id)?.program !== landed[1].program) return void this.#entries.delete(id);
+          if (landed === null || !sameCopy(landed[1], this.#targetOf(id))) return void this.#entries.delete(id);
           const [outcome, target] = landed;
           if ('read' in outcome) return void this.#entries.set(id, { route: target.route, ...outcome.read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program });
           this.#entries.set(id, {
@@ -605,7 +605,7 @@ export class HarnessUpdates {
       if (landed === null) throw new Error(goneDuring(target.descriptor.name, this.#core.providers.summary(id)?.enabled));
       const [read, after] = landed;
       if (this.#closed || this.#core.stopping) return;
-      const same = after !== null && sameCopy(target, after);
+      const same = sameCopy(target, after);
       const stuck = same && target.route === 'self' && before.current !== null && read.current === before.current && this.#newer({ ...before, ...read });
       const reason = stuck ? stuckReason(said) : undefined;
       // An updater that checks by itself and exits cleanly has just named its newest release: the one it now reports.

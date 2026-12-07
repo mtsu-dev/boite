@@ -106,7 +106,10 @@ runs only while the agent is still that copy: the same program and the npm
 prefix read when it was asked, by its real path (a prefix named through a
 link, such as npm's configured `~/active`, may lead elsewhere since), since two prefixes sharing one
 `lib/node_modules` run one program, each with its own Node; the update is
-then built from the path that reaches that copy now. For the same reason the
+then built from the path that reaches that copy now, and npm, the checks after
+it and a put-back all use that prefix by its real path, wherever its link leads
+once npm runs; a profile's file reached through another prefix of the same
+package is checked as the same file in that prefix. For the same reason the
 check after npm, and its fallback to the copy npm installed started by its own
 path, count only the prefix npm installed into, not another one sharing its
 package. An update picks its copy, the check after
@@ -119,9 +122,11 @@ reload replaced the agent), the row takes its version with no failure: the
 updater did not run on it. When no copy runs any more (the agent was
 turned off or removed during the update), nothing is started to read it: the
 update ends failed, naming why, and asks to check again; the check after npm
-starts nothing either once the agent is gone. A version check (`refresh`)
-names, reads and records each copy with no reload under way too, and drops a
-row whose copy changed meanwhile. An agent that starts through a
+starts nothing either once the agent is turned off, and a release that failed
+its last start then is neither skipped nor put back. A version check
+(`refresh`), and the reading of a failed row before an update asked by hand,
+name, read and record each copy with no reload under way too; a reading is
+kept only while the same copy (program and prefix) still runs. An agent that starts through a
 launcher is not updated while the core's PATH holds a relative or empty entry
 between the launcher's folder and the copy's: each process reads it from its
 own folder, so a session in a project and the update could reach two copies;

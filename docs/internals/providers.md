@@ -928,7 +928,10 @@ commands use that Node too, not the project's pin.
 `providers.reload` (Check again on the Accounts page) reads them again from
 the inherited PATH, so a changed default replaces the old directory (fnm's
 too, since its install is on PATH rather than the link); a reload that fails
-puts the previous PATH back with the previous list.
+puts the previous PATH back with the previous list. A turn starts its agent
+once no reload runs or waits, under the PATH the clients were told of; a turn
+that started before a reload failed and put its PATH back lets its warm agent
+go when it ends, so the next turn starts the copy that PATH finds.
 An npm update writes into the prefix of the copy that runs, with the `npm` and
 `node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)).
 An update that waited on a turn does not run when a reload meanwhile made

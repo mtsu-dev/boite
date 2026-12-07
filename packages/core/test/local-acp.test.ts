@@ -180,11 +180,15 @@ test('removing a local ACP command that waits behind a reload is refused when a 
   const removed = refusal(client.call('providers.removeLocal', { providerId: 'slow' }));
   await Bun.sleep(50);
   await client.call('turns.start', { threadId: thread.id, prompt: '[slow]' });
-  await waitFor(() => readScriptedLog(logFile).includes('waiting for cancel'), 20_000);
+  // The turn runs; its agent starts once no reload runs or waits, under the setup the clients were told of.
+  await waitFor(() => harness.core.threads.get(thread.id).status === 'running', 20_000);
+  await Bun.sleep(200);
+  expect(readScriptedLog(logFile)).not.toContain('waiting for cancel');
   open();
   await reloaded;
   expect(await removed).toMatchObject({ code: RpcErrorCode.Refused, data: { providerId: 'slow' } });
   expect(existsSync(join(harness.dataDir, 'providers', 'slow.json'))).toBe(true);
+  await waitFor(() => readScriptedLog(logFile).includes('waiting for cancel'), 20_000);
   await client.call('turns.stop', { threadId: thread.id });
   await waitFor(() => !['queued', 'running', 'waiting'].includes(harness.core.threads.get(thread.id).status));
 });
