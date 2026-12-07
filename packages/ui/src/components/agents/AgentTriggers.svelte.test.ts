@@ -382,8 +382,11 @@ test('the sorting models are asked for once: no "no model" before the answer, an
     click('trigger-add');
     click('trigger-kind-mail');
     click('trigger-mail-sort');
+    // An error the list has nothing to do with stays while the list is asked for.
+    view.error = 'Desk action failed.';
     flushSync(() => rows('trigger-mail-sort').find(row => row.textContent?.includes('A small model sorts first'))!.click());
     expect(asked).toHaveLength(1);
+    expect(view.error).toBe('Desk action failed.');
     // Still waiting: the field says so, and claims no empty list.
     expect(element('trigger-mail-no-models')).toBeNull();
     expect(element('trigger-mail-models-loading').textContent).toBe('Listing the models');
@@ -401,6 +404,8 @@ test('the sorting models are asked for once: no "no model" before the answer, an
     await vi.waitFor(() => expect(element('trigger-mail-no-models').textContent).toBe('This mochi may run no model for a sort.'));
     expect(element('trigger-mail-models-retry')).toBeNull();
     expect(asked).toHaveLength(2);
+    // Listed at last: the failure it reported is gone from the banner too.
+    expect(view.error).toBe('');
   } finally {
     await unmount(component);
     view.close();

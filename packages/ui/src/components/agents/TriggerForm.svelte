@@ -65,6 +65,8 @@
   /** The list is asked for once; a failure waits for Try again, so a core that keeps failing is not asked in a loop. */
   let loadingModels = $state(false);
   let modelsFailed = $state(false);
+  /** The banner text the last failed list wrote, so Try again clears that one only. */
+  let modelsError = '';
   const modelKey = (entry: AgentMailTriage) => `${entry.providerId}\n${entry.accountId}\n${entry.model}`;
   const sortModel = $derived(triage ? models?.find(entry => modelKey(entry) === modelKey(triage!)) : undefined);
   /** Several accounts in the list: each row names its account. */
@@ -80,12 +82,15 @@
     if (!client || loadingModels) return;
     loadingModels = true;
     modelsFailed = false;
+    // Asked again, its own failure leaves the banner; an error from anything else stays.
+    if (modelsError && view.error === modelsError) view.error = '';
+    modelsError = '';
     try {
       models = (await client.call('agents.mail.models', { agentId })).models;
       if (!triage && models[0]) triage = { providerId: models[0].providerId, accountId: models[0].accountId, model: models[0].model };
     } catch (error) {
       modelsFailed = true;
-      view.error = errorText(error);
+      view.error = modelsError = errorText(error);
     } finally {
       loadingModels = false;
     }
