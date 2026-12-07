@@ -602,23 +602,23 @@ export class HarnessUpdates {
       if (landed === null) throw new Error(goneDuring(target.descriptor.name, this.#core.providers.summary(id)?.enabled));
       const [read, after] = landed;
       if (this.#closed || this.#core.stopping) return;
-      // Recorded only while that copy still runs, as a check's reading is: a reload since may have named another.
-      if (!(await this.#core.providers.betweenReloads(() => sameCopy(after, this.#targetOf(id))))) throw new Error(`${target.descriptor.name} was updated, but another copy runs now: check again`);
       const same = sameCopy(target, after);
       const stuck = same && target.route === 'self' && before.current !== null && read.current === before.current && this.#newer({ ...before, ...read });
       const reason = stuck ? stuckReason(said) : undefined;
       // An updater that checks by itself and exits cleanly has just named its newest release: the one it now reports.
       // Without this the row would offer the same run again, as if nothing had happened.
       const confirmed = same && target.route === 'self' && read.latest === null ? { ...read, latest: read.current } : read;
-      this.#entries.set(id, {
-        route: (after ?? target).route,
+      // Recorded in the step that checks that copy still runs, as a check's reading is: a reload since may have named another.
+      const recorded = await this.#core.providers.betweenReloads(() => sameCopy(after, this.#targetOf(id)) && Boolean(this.#entries.set(id, {
+        route: after.route,
         ...confirmed,
         state: stuck ? 'failed' : 'idle',
         ...(stuck ? { failedPhase: 'install' as const } : {}),
         message: stuck ? `${target.descriptor.name} ran its updater and still reports ${read.current}${reason === undefined ? '' : `: ${reason}`}` : null,
         checkedAt: Date.now(),
-        ...copyOf(after ?? target),
-      });
+        ...copyOf(after),
+      })));
+      if (!recorded) throw new Error(`${target.descriptor.name} was updated, but another copy runs now: check again`);
       forgetWhich(); recheckVersions();
       // The list that goes out names the program as it stands after the update, under the setup the clients were told of.
       await this.#core.providers.settle(this.versionTimeoutMs);

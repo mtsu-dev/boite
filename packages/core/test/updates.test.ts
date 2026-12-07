@@ -841,7 +841,9 @@ describe('harness updates', () => {
     await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
   });
 
-  test.skipIf(!unixUser)('an npm install behind a wrapper first on PATH is updated into its own prefix, through the wrapper', async () => {
+  // `toolsFirst`: a relative entry before the wrapper holds another copy in the data folder the updater starts in, not
+  // where the core looked the agent up: the wrapper the core picked still runs the npm install, which is what is updated.
+  for (const toolsFirst of [false, true]) test.skipIf(!unixUser)(toolsFirst ? 'an npm install behind a wrapper the core picked past a relative entry is updated into its own prefix, though that entry holds another copy where the updater starts' : 'an npm install behind a wrapper first on PATH is updated into its own prefix, through the wrapper', async () => {
     // BoiteOS links each agent name to one shim at the head of the core's PATH; the shim runs the next
     // program of that name after its own directory, here an npm install under its own prefix.
     let layout!: ReturnType<typeof npmLayout>;
@@ -867,7 +869,12 @@ describe('harness updates', () => {
         ].join('\n'));
         chmodSync(shim, 0o755);
         symlinkSync(shim, join(wrappers, 'fake-agent'));
-        process.env['PATH'] = [wrappers, dirname(layout.link), saved.PATH].join(delimiter);
+        process.env['PATH'] = [...(toolsFirst ? ['tools'] : []), wrappers, dirname(layout.link), saved.PATH].join(delimiter);
+        if (toolsFirst) {
+          mkdirSync(join(dataDir, 'tools'), { recursive: true });
+          writeFileSync(join(dataDir, 'tools', 'fake-agent'), '#!/bin/sh\nexit 3\n');
+          chmodSync(join(dataDir, 'tools', 'fake-agent'), 0o755);
+        }
         // The core's own npm prefix names another place, as `NPM_CONFIG_PREFIX=$HOME/.local` did on boite-m1.
         process.env['NPM_CONFIG_PREFIX'] = join(dataDir, 'core-prefix');
         return { kind: 'path', value: 'fake-agent' };
@@ -1218,7 +1225,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; activeAlias?: boolean; innerLink?: boolean; binDirLink?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>) | Promise<void>, broken: boolean, release: { anyIdle?: boolean; prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean; sharedOther?: boolean; otherFile?: boolean; otherPackageFile?: boolean; active?: boolean; activeAlias?: boolean; innerLink?: boolean; binDirLink?: boolean; aliasDir?: boolean; brokenScript?: string } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -1250,6 +1257,11 @@ describe('harness updates', () => {
           const script = join(dataDir, 'active', 'lib', 'node_modules', '@boite-test', 'fake-agent', 'bin', 'agent');
           // `activeAlias`: the candidate is a link of the user's to that file.
           if (release.activeAlias !== true) return { kind: 'file', value: script };
+          // `aliasDir`: the user's link is to the package's `bin` folder, the candidate the file named through it.
+          if (release.aliasDir === true) {
+            symlinkSync(dirname(script), join(dataDir, 'cli-bin'));
+            return { kind: 'file', value: join(dataDir, 'cli-bin', 'agent') };
+          }
           symlinkSync(script, join(dataDir, 'cli'));
           return { kind: 'file', value: join(dataDir, 'cli') };
         }
@@ -1426,6 +1438,19 @@ describe('harness updates', () => {
       rmSync(active);
       symlinkSync(dirname(other), active);
     }, false, { active: true, activeAlias: true, binDirLink: true });
+    expect(fine.prefixes).toEqual([first]);
+    expect(fine.update.message).toContain(`installed into ${first}, where it starts, but Fake updating agent now runs from another copy: check again`);
+    expect(fine.update.skipped ?? null).toBeNull();
+  }, 60000);
+
+  for (const binDirLink of [false, true]) test.skipIf(process.platform === 'win32')(`${binDirLink ? 'linked' : 'plain'} package folder: a release that starts is kept when the command is named through a link of the user's to that folder`, async () => {
+    let first = '';
+    const fine = await npmChangedDuring(({ other }) => {
+      const active = join(harness!.dataDir, 'active');
+      first = realpathSync(active);
+      rmSync(active);
+      symlinkSync(dirname(other), active);
+    }, false, { active: true, activeAlias: true, aliasDir: true, binDirLink });
     expect(fine.prefixes).toEqual([first]);
     expect(fine.update.message).toContain(`installed into ${first}, where it starts, but Fake updating agent now runs from another copy: check again`);
     expect(fine.update.skipped ?? null).toBeNull();

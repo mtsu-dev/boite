@@ -1,8 +1,7 @@
 import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 import type { OsProfile } from '@boite/contracts';
 import { binNames, npmCommandIn, npmInstallOf, npmParked, npmReplacedPaths, restoreNpmParked, type NpmCommand, type NpmInstall } from './npm.ts';
-import { linkTarget } from './node-managers.ts';
 import { recheckVersions } from './versions.ts';
 import { forgetWhich } from './which.ts';
 import { filePaths, programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
@@ -277,24 +276,34 @@ function candidatePaths(install: NpmInstall, value: string, profile: OsProfile):
 }
 
 /**
- * The file of `install`'s package that `path` first reaches along its chain of
- * links, relative to the package as named there: the entry npm writes again
- * (`bin/cli.js`), not what it links to inside the package (`lib/old.js`, or
- * `dist/v1/cli.js` through a linked `bin`), which a release may drop.
+ * The file of `install`'s package that `path` first reaches, relative to the
+ * package as named there: the entry npm writes again (`bin/cli.js`), not what
+ * it links to inside the package (`lib/old.js`, or `dist/v1/cli.js` through a
+ * linked `bin`), which a release may drop. Read one name at a time, each link
+ * on the way replaced by what it names, so a link to a folder inside the
+ * package (`~/cli-bin` to its `bin`) enters it as named too.
  */
 function placeInPackage(install: NpmInstall, path: string): string | null {
   const root = realpathOr(install.packageDir);
-  let at = path;
-  for (let hops = 0; hops < 40; hops++) {
-    // The folder above that is the package by its real path; what follows it stays as named.
-    for (let dir = dirname(at); dir !== dirname(dir); dir = dirname(dir)) {
-      if (realpathOr(dir) === root) return relative(dir, at) || null;
-    }
+  // A `\` separates only on Windows: on POSIX it is a character of a folder's name.
+  const names = (text: string): string[] => text.split(sep === '\\' ? /[\\/]+/ : '/').filter((name) => name !== '' && name !== '.');
+  // `at` holds no link: each name is added once read, or replaced by what its link names.
+  let at = parse(path).root, rest = names(path.slice(at.length));
+  for (let steps = 0; rest.length > 0 && steps < 400; steps++) {
+    if (realpathOr(at) === root && !rest.includes('..')) return join(...rest);
+    const [name, ...after] = rest as [string, ...string[]];
+    rest = after;
+    if (name === '..') { at = dirname(at); continue; }
+    let text: string;
     try {
-      at = linkTarget(realpathOr(dirname(at)), readlinkSync(at));
+      text = readlinkSync(join(at, name));
     } catch {
-      return null;
+      at = join(at, name);
+      continue;
     }
+    const from = isAbsolute(text) ? parse(text).root : '';
+    if (from !== '') at = from;
+    rest = [...names(text.slice(from.length)), ...rest];
   }
   return null;
 }

@@ -168,6 +168,67 @@ test('a reload that fails and puts its PATH back lets the idle warm agents go', 
   expect(seen.released).toContain(threadId);
 }, 30000);
 
+/** A reload that succeeds, its load moving the PATH to `other-bin` first when `moves`. */
+async function reloadOk(moves: boolean): Promise<void> {
+  const providers = harness!.core.providers;
+  const load = providers.load.bind(providers);
+  spyOn(providers, 'load').mockImplementationOnce(() => {
+    if (moves) process.env['PATH'] = [join(harness!.dataDir, 'other-bin'), saved].join(delimiter);
+    return load();
+  });
+  await client().call('providers.reload', {});
+}
+let connected: Awaited<ReturnType<TestCore['connect']>> | null = null;
+const client = () => connected!;
+
+test('a reload that succeeds and moves the PATH lets the idle warm agents go, and one that changes nothing keeps them', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const seen = recording();
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => harness!.core.journal.listTurns(threadId).some((turn) => turn.status === 'done'), 10000);
+  await reloadOk(false);
+  expect(seen.released).not.toContain(threadId);
+  await reloadOk(true);
+  expect(seen.released).toContain(threadId);
+}, 30000);
+
+test('a reload that succeeds and names another program for an agent lets its idle warm agents go, under the same PATH', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const seen = recording();
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => harness!.core.journal.listTurns(threadId).some((turn) => turn.status === 'done'), 10000);
+  const providers = harness.core.providers;
+  const load = providers.load.bind(providers);
+  spyOn(providers, 'load').mockImplementationOnce(() => {
+    const loaded = load();
+    const profile = providers.require('echo').profiles[process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux'];
+    profile!.executable = [{ kind: 'file', value: process.execPath }];
+    return loaded;
+  });
+  await connected.call('providers.reload', {});
+  expect(process.env['PATH']).toBe(saved);
+  expect(seen.released).toContain(threadId);
+}, 30000);
+
+test('a turn under way when a reload succeeds and moves the PATH lets its warm agent go once it ends', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  let finish!: () => void;
+  const seen = recording(new Promise<void>((resolve) => { finish = resolve; }));
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => seen.paths.length === 1, 10000);
+  await reloadOk(true);
+  expect(seen.released).not.toContain(threadId);
+  finish();
+  await waitFor(() => turnsDone(threadId), 10000);
+  await waitFor(() => seen.released.includes(threadId), 10000);
+}, 30000);
+
 test('a turn stopped while it waits for a reload ends without starting its agent', async () => {
   harness = await startTestCore();
   const client = await harness.connect();

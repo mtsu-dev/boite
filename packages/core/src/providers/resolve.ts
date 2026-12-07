@@ -179,8 +179,10 @@ function startsWithShebang(path: string): boolean {
  * Anything else, and every program on Windows, whose launchers
  * `isLauncherScript` covers, is returned as is. The updater reads that copy's
  * install and still runs `found`, so the wrapper's own caps apply to it.
+ * `selected` (the default: a path the core looked up, which its launch, version
+ * reads and updater all start) is {@link wrapperChain}'s.
  */
-export function programBehindWrappers(found: string, PATH = process.env['PATH'], cwd?: string, selected = false): string {
+export function programBehindWrappers(found: string, PATH = process.env['PATH'], cwd?: string, selected = true): string {
   return wrapperChain(found, false, PATH, cwd, selected).at(-1) ?? found;
 }
 
@@ -198,10 +200,12 @@ export function setProbeDirectory(dir: string | null): void {
  * update of any of them may change what answers. Empty when `found` is no wrapper.
  * With `every`, the copies after the first program that is no wrapper count too:
  * the wrapper may pick any install of its name further down PATH.
- * With `selected`, `found` is a path the core already picked: a relative entry
- * before it holding another copy where the child starts does not end the chain.
+ * With `selected` (the default), `found` is a path the core already picked: a
+ * relative entry before it holding another copy where the child starts (the data
+ * folder of an update or a version read) does not end the chain; false for a
+ * bare name a child looks up itself.
  */
-export function wrapperChain(found: string, every = false, PATH = process.env['PATH'], cwd = probeDirectory ?? process.cwd(), selected = false): string[] {
+export function wrapperChain(found: string, every = false, PATH = process.env['PATH'], cwd = probeDirectory ?? process.cwd(), selected = true): string[] {
   if (process.platform === 'win32') return [];
   // A Node manager's shim (asdf, mise), or a link to one, is a script that picks its own install, never the next copy on PATH.
   const wraps = (path: string): boolean => {

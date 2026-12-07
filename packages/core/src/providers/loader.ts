@@ -779,26 +779,38 @@ export function registerProviderMethods(core: Core): void {
   }, () => { settledOnce = true; });
   // The reload announces what the load changed, once, before any client is answered with it.
   // A reload that fails puts back the registry last announced: nothing may read a setup no client was told of.
+  // Each provider's program as known, read with no start: what a warm agent of that provider was started as.
+  const copies = (): Map<ProviderId, string> => new Map([...core.providers.snapshot().entries].map(([id, entry]) => {
+    const profile = profileFor(entry.descriptor), command = profile === undefined ? null : resolveCommand(profile, false);
+    return [id, JSON.stringify(command === null ? null : [command.executable, command.prefix])];
+  }));
+  // A warm agent of `moved` may run a copy the clients no longer see: an idle one goes now, and the next turn starts the
+  // copy now found; a turn under way lets its own go before it starts the agent, or when it ends, one being warmed once
+  // warmed (`threads/`).
+  const letMovedGo = (moved: (providerId: ProviderId) => boolean): void => {
+    for (const thread of core.journal.listThreads()) {
+      if (!moved(thread.providerId)) continue;
+      if (threadActive(thread.status)) core.threads.focus.markStale(thread.id);
+      else releaseMoved(thread.id);
+    }
+  };
   const reloadNow = async (commit?: () => void): Promise<ProviderLoadResult> => {
-    const announced = core.providers.snapshot();
+    const announced = core.providers.snapshot(), before = copies();
     core.providers.holdAnnounced(announced.entries);
     try {
       core.providers.load();
       await settledReads();
       core.providers.holdAnnounced(null);
       announce('a reload', true, commit);
+      // One that succeeds may name another copy, or the same under another PATH (a manager's default moved): the agents
+      // warm on the old one go, as after a put-back.
+      const after = copies(), pathMoved = !sameNodeManagerState(nodeManagerState(), announced.paths);
+      letMovedGo((id) => pathMoved || before.get(id) !== after.get(id));
     } catch (error) {
       const putBack = core.providers.pathsPutBack();
       core.providers.restore(announced);
-      // A warm agent may have started under the PATH just put back: an idle one goes now, and the next turn starts the
-      // copy the announced PATH finds; a turn under way lets its own go before it starts the agent, or when it ends,
-      // one being warmed once warmed (`threads/`).
-      if (core.providers.pathsPutBack() !== putBack) {
-        for (const thread of core.journal.listThreads()) {
-          if (threadActive(thread.status)) core.threads.focus.markStale(thread.id);
-          else releaseMoved(thread.id);
-        }
-      }
+      // A warm agent may have started under the PATH just put back.
+      if (core.providers.pathsPutBack() !== putBack) letMovedGo(() => true);
       throw error;
     } finally {
       core.providers.holdAnnounced(null);

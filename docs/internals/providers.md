@@ -824,7 +824,8 @@ manager's own files at core startup, without starting a shell, and:
   a login terminal's command included, so the launcher that answered for the
   name still runs. A launcher Boite picked by its path is followed from its
   own folder, as it reads PATH when it runs, even when a relative entry before
-  it holds a copy where the child starts. A relative or empty PATH entry is read from the child's
+  it holds a copy where the child starts; its version reads and updater, which
+  start in the data folder, follow it the same way. A relative or empty PATH entry is read from the child's
   own directory, where its lookups start, as the system reads it (a link
   before a `..` followed first), so a copy the project holds there
   is the one that counts; for the version reads and updates, which start in
@@ -944,7 +945,10 @@ turn starts the copy that PATH finds; a turn sent meanwhile lets its warm agent
 go before it starts. A view stays open, and an ACP agent that a command or a
 delegation of an earlier turn still runs in is kept, on the copy it started
 with, since letting it go would end that work. A failed reload whose managers
-read the same places as before puts nothing back and lets nothing go.
+read the same places as before puts nothing back and lets nothing go. A
+reload that succeeds and changes the PATH (a manager's default moved), or the
+program an agent is found as, lets that agent's warm processes go the same way,
+so a conversation's next turn runs the copy the agent list shows.
 An npm update writes into the prefix of the copy that runs, with the `npm` and
 `node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)).
 An update that waited on a turn does not run when a reload meanwhile made
