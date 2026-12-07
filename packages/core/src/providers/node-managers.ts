@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
@@ -149,6 +149,23 @@ function realpathOr(path: string): string {
 function installPlace(bin: string): Place {
   const install = dirname(bin);
   return { dir: bin, scopes: [...new Set([install, realpathOr(install)])] };
+}
+
+/**
+ * An install asdf's `path:` names, anywhere (`/usr/local`): one only when its
+ * `bin` holds an executable `node`, and only the packages its npm installed
+ * (`lib/node_modules`) count as its programs, not every program of its `bin`.
+ */
+function pathPlace(install: string | null): Place | null {
+  if (install === null) return null;
+  const bin = join(install, 'bin');
+  try {
+    if (!statSync(join(bin, 'node')).isFile()) return null;
+    accessSync(join(bin, 'node'), constants.X_OK);
+  } catch {
+    return null;
+  }
+  return { dir: bin, scopes: [...new Set([join(install, 'lib', 'node_modules'), join(realpathOr(install), 'lib', 'node_modules')])] };
 }
 
 /** A folder of shims: each picks its Node itself. */
@@ -370,14 +387,20 @@ function asdf({ home, env }: NodeManagerHome): Manager {
     const set = plugin === 'nodejs' ? env['ASDF_NODEJS_VERSION']?.trim() || null : null;
     const wanted = set !== null ? set.split(/\s+/) : toolVersions(text, [plugin]);
     let resolved = wanted.length > 0;
-    for (const version of wanted) {
-      const bin = binOf(asdfInstall(join(data, 'installs', plugin), version));
+    for (const [index, version] of wanted.entries()) {
       if (version.startsWith('path:')) {
-        // asdf 0.16 and later try a `path:` after every other version, older ones in its place: from here its shims decide.
-        if (bin !== null) aside.push(installPlace(bin));
+        const place = pathPlace(asdfInstall(join(data, 'installs', plugin), version));
+        // Last, its turn is the same for every asdf; before others, asdf 0.16 and later try it after them, older
+        // ones in its place: from here its shims decide, and the folder stays off PATH.
+        if (place !== null && index === wanted.length - 1) {
+          if (!found.some((each) => each.dir === place.dir)) found.push(place);
+          continue;
+        }
+        if (place !== null) aside.push(place);
         resolved = false;
         break;
       }
+      const bin = binOf(asdfInstall(join(data, 'installs', plugin), version));
       // A `ref:` without its install is a Node only asdf finds.
       if (bin === null && version.startsWith('ref:')) resolved = false;
       if (bin !== null && !found.some((place) => place.dir === bin)) found.push(installPlace(bin));

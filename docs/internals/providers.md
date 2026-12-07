@@ -865,10 +865,13 @@ PATH, so a moved link is a new directory), else, for mise, the newest install a 
 is a prefix of; asdf takes exact versions only, and a `ref:<ref>` from its
 `ref-<ref>` install, as asdf lays them out. Any other name only the manager
 resolves (`lts-iron`, mise's `ref:`, a `ref:` asdf has no install for) adds no
-install: the shims answer for it. An asdf `path:<dir>` stops the list there:
-asdf 0.16 and later try it after every other version, older ones in its place,
-so its shims decide from it on. That folder stays off PATH, and a program in it
-still starts with its Node. A shim stays for a command any
+install: the shims answer for it. An asdf `path:<dir>` counts when its `bin`
+holds an executable `node`, and only the packages its npm installed
+(`lib/node_modules`) run with that Node, not a native program beside it
+(`path:/usr/local` and its `git`). Last in the list, it goes on PATH in its
+place. Before another version, the list stops there: asdf 0.16 and later try it
+after every other version, older ones in its place, so its shims decide from it
+on; that folder stays off PATH, and its packages still start with its Node. A shim stays for a command any
 version ever installed, and the manager refuses it under a selected version
 without it, or once it was uninstalled. When every selected version is known
 (installed, or a number or `system` with no install; for asdf no `path:` and

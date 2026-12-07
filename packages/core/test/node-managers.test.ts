@@ -259,6 +259,11 @@ describe.skipIf(!posix)('Node version managers', () => {
     const own = prefix(join(home, 'own-node'));
     expect(dirs({ ASDF_NODEJS_VERSION: `path:${dirname(own)} 20.1.0` })).toEqual([]);
     expect(dirs({ ASDF_NODEJS_VERSION: `20.1.0 path:${dirname(own)} 22.11.0` })).toEqual([older]);
+    // Last, its turn is the same for every asdf: it goes on PATH in its place. A folder with no Node is no install.
+    expect(dirs({ ASDF_NODEJS_VERSION: `path:${dirname(own)}` })).toEqual([own]);
+    expect(dirs({ ASDF_NODEJS_VERSION: `20.1.0 path:${dirname(own)}` })).toEqual([older, own]);
+    file(join(home, 'no-node/bin/git'), '#!/bin/sh\n', 0o755);
+    expect(dirs({ ASDF_NODEJS_VERSION: `path:${join(home, 'no-node')}` })).toEqual([]);
     // Not installed: asdf runs the next version.
     expect(dirs({ ASDF_NODEJS_VERSION: 'ref:main 20.1.0' })).toEqual([older]);
     const shims = join(home, '.asdf/shims');
@@ -374,24 +379,44 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
   });
 
-  test('an agent in the folder an asdf `path:` selects runs with that folder\'s Node, which stays off PATH', () => {
+  test('an agent in the folder an asdf `path:` selects runs with that folder\'s Node; the folder\'s other programs keep their PATH', () => {
     const own = prefix(join(home, 'opt/node'));
-    file(join(own, 'agent'), '#!/usr/bin/env node\n', 0o755);
+    // A native program beside Node in that `bin` (`path:/usr/local`): not one of its packages.
+    file(join(own, 'git'), '#!/bin/sh\n', 0o755);
     prefix(join(home, '.asdf/installs/nodejs/20.1.0'));
-    file(join(home, '.tool-versions'), `nodejs path:${dirname(own)}\n`);
     const shims = join(home, '.asdf/shims');
     file(join(shims, 'node'), '#!/bin/sh\n', 0o755);
+    // A shim an earlier version left, for a command only Node's plugin provides.
+    file(join(shims, 'codex'), '#!/usr/bin/env bash\n# asdf-plugin: nodejs 20.1.0\nexec asdf exec "codex" "$@"\n', 0o755);
     const system = join(home, 'usr/bin');
     file(join(system, 'node'), '#!/bin/sh\n', 0o755);
+    // Before another version its turn depends on asdf's version: the shims decide, the folder stays off PATH.
+    file(join(home, '.tool-versions'), `nodejs path:${dirname(own)} 20.1.0\n`);
     for (const PATH of [`${system}:${shims}:/usr/bin:/bin`, `${system}:/usr/bin:/bin`]) {
       process.env['PATH'] = PATH;
       const stop = useNodeManagers(process.env, home, 'linux');
       try {
         expect(process.env['PATH']?.split(':')).not.toContain(own);
-        expect(nodeManagerLaunchPath(join(own, 'agent'), process.env['PATH'])).toBe(`${own}:${process.env['PATH']}`);
+        expect(nodeManagerLaunchPath(join(own, 'codex'), process.env['PATH'])).toBe(`${own}:${process.env['PATH']}`);
+        expect(nodeManagerLaunchPath(join(own, 'git'), process.env['PATH'])).toBeNull();
       } finally {
         stop();
       }
+    }
+    // Alone, it is the selection: from a desktop PATH, Codex is found there and runs with that Node, the stale shim
+    // skipped.
+    file(join(home, '.tool-versions'), `nodejs path:${dirname(own)}\n`);
+    process.env['PATH'] = DESKTOP_PATH;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      expect(process.env['PATH']).toBe(`${DESKTOP_PATH}:${own}:${shims}`);
+      expect(which('codex')).toBe(join(own, 'codex'));
+      expect(nodeManagerLaunchPath(join(own, 'codex'), process.env['PATH'])).toBe(`${own}:${process.env['PATH']}`);
+      expect(nodeManagerLaunchPath(join(own, 'git'), process.env['PATH'])).toBeNull();
+    } finally {
+      stop();
+      forgetWhich();
     }
   });
 
