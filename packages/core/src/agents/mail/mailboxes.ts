@@ -324,13 +324,19 @@ export class AgentMailboxes {
     return { mailbox, url: status.url };
   }
 
-  /** The mailbox reads its connector from now: mails that came before are not delivered. */
+  /**
+   * The mailbox reads its connector from now: mails that came before are not
+   * delivered. One whose access broke reads on from where it stopped instead
+   * (`MailReader.resume`).
+   */
   #connected(mailbox: AgentMailbox, server: McpServer): void {
     const now = Date.now();
     this.#awaiting.delete(mailbox.id);
     this.#records.transaction(() => {
+      const lost = this.#records.get('mailbox', mailbox.id).status === 'lost';
       this.#update(mailbox, { status: 'connected', serverId: server.id, connector: server.name, hasClient: this.#core.mcp.oauth.hasOwnClient(server), connectedAt: now });
-      this.reader.restart(mailbox.id, now);
+      if (lost) this.reader.resume(mailbox.id);
+      else this.reader.restart(mailbox.id, now);
     });
     this.#core.threads.cards.settle(request => request.mailAccess?.mailboxId === mailbox.id ? { optionIds: ['connected'], value: server.name } : null, 'the sign-in');
     this.#core.workforce.changed();

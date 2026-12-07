@@ -113,6 +113,20 @@ export class MailReader {
     this.#endSession(mailboxId);
   }
 
+  /**
+   * A mailbox whose access broke reads on from where it stopped, as after an
+   * outage: what it received meanwhile comes once, within `CATCH_UP_MS`. Mail
+   * from before its last check and the margin before it never comes, so a
+   * sign-in with another account brings that account's mail of the gap alone.
+   * Runs in the caller's transaction.
+   */
+  resume(mailboxId: string): void {
+    const state = this.#state(mailboxId);
+    if (state.since !== null && state.checkedAt !== null) this.#saveState(mailboxId, { ...state, since: Math.max(state.since, state.checkedAt - MARGIN_MS) });
+    this.#retry.delete(mailboxId);
+    this.#endSession(mailboxId);
+  }
+
   /** The mailbox stops reading: its session and cache go, and its reading too with `dropState`. */
   forget(mailboxId: string, dropState: boolean): void {
     this.#endSession(mailboxId);

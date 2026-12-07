@@ -316,6 +316,11 @@ test('a refused access marks the mailbox lost through its connector, tells the m
   await Bun.sleep(400);
   expect(gmail.calls.length).toBe(calls);
   expect(told()).toHaveLength(1);
+  // Mail keeps coming while the access is gone; one from before the last check, as another account's could be, is no part of the gap.
+  gmail.add({ subject: 'While lost' });
+  // Reading began five hours ago and the next check is a full one, which looks two days back.
+  rewind(box.id, { since: Date.now() - 5 * 3_600_000, fullAt: 0 });
+  gmail.add({ subject: 'Long before', internalDate: Date.now() - 3 * 3_600_000 });
   // Reconnect: the same mailbox, the client the connector kept, the same read-only scope.
   const { url } = await owner.call('agents.mail.connect', { mailboxId: box.id });
   await signIn(url);
@@ -323,7 +328,30 @@ test('a refused access marks the mailbox lost through its connector, tells the m
   expect(scopes()).toEqual([READ_ONLY, READ_ONLY]);
   gmail.add({ subject: 'Back again' });
   await waitFor(() => delivered(threadId).includes('Back again'), 10_000);
+  // It read on from where it stopped, as after an outage: the mail of the gap comes once, before the new one.
+  await checks(2);
+  expect(delivered(threadId)).toEqual(['After expiry', 'While lost', 'Back again']);
   expect(agent.id).toBe(box.agentId);
+});
+
+test('after the owner\'s Disconnect, or the connector signed out in MCP Servers, a mailbox reads from its new connection: the mails between never come', async () => {
+  const { threadId, box } = await mailMochi();
+  const serverId = box.serverId!;
+  await owner.call('agents.mail.disconnect', { mailboxId: box.id });
+  gmail.add({ subject: 'While disconnected' });
+  expect((await owner.call('agents.mail.connect', { mailboxId: box.id })).url).toBeUndefined();
+  gmail.add({ subject: 'Connected again' });
+  await waitFor(() => delivered(threadId).includes('Connected again') && settled(h, threadId), 10_000);
+  await owner.call('mcp.oauth.disconnect', { id: serverId });
+  await waitFor(() => mailbox(box.id).status === 'waiting');
+  gmail.add({ subject: 'While signed out' });
+  const { url } = await owner.call('agents.mail.connect', { mailboxId: box.id });
+  await signIn(url);
+  await waitFor(() => mailbox(box.id).status === 'connected');
+  gmail.add({ subject: 'Signed in again' });
+  await waitFor(() => delivered(threadId).includes('Signed in again'), 10_000);
+  await checks(2);
+  expect(delivered(threadId)).toEqual(['Connected again', 'Signed in again']);
 });
 
 test('a merge hands each mailbox over with its Mail triggers: the merged mochi reads on, hears and reconnects it; the undo gives each back', async () => {

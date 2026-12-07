@@ -119,6 +119,21 @@ account, or deleted the client), the trigger says **The Gmail connector lost
 its access: reconnect it, here or in MCP Servers.** with a **Reconnect**
 button, and the mochi is told once.
 
+**Reconnect** reads on from where reading stopped: each mail that came while
+the access was lost wakes the mochi once, if it is no older than 7 days.
+Boite does not see which Google account you sign in with. If you pick another
+one, Boite reads that account from then on: its mails since Boite last read
+the mailbox come once, the same 7 days at most, and older ones never do. The
+mails the first account received while the access was lost are never
+delivered.
+
+Google documents that an app in **Testing** status, for external users, gets
+access that expires after 7 days
+([Google's OAuth documentation](https://developers.google.com/identity/protocols/oauth2#expiration)).
+Its pages on Personal mode do not say whether a Personal mode client counts as
+one. If your mailbox loses its access every week, that is the likely cause:
+press **Reconnect**, and no mail of the week is lost.
+
 If **Reconnect** says a port is taken by another program, close that program
 and press **Reconnect** again: your Google client accepts the sign-in only at
 the redirect address you registered, and that address names the port. Boite

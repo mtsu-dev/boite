@@ -1931,9 +1931,20 @@ MCP server (`GMAIL_MCP_URL`) installed as an MCP server, the Gmail connector
 - **Lost access.** A connector whose renewal Google refuses for good marks its
   connected mailboxes `lost`, stops their reads and tells each mochi once per
   connection (urgent fact `mail-lost:<id>:<connectedAt>`). The trigger card
-  shows it with Reconnect, which signs the connector in again.
-  `agents.mail.disconnect` only unlinks the mailbox: the connector stays
-  signed in, and Disconnect in MCP Servers revokes. Removing or moving the
+  shows it with Reconnect, which signs the connector in again. A `lost`
+  mailbox that connects reads on from where it stopped (`MailReader.resume`):
+  its floor moves to the last check less `MARGIN_MS`, never before reading
+  started, so the mails of the gap come once within `CATCH_UP_MS`, and a
+  sign-in with another Google account (Boite cannot tell) brings that
+  account's gap alone. A first connection, Connect after the owner's
+  Disconnect, and a connector signed out or removed in MCP Servers read from
+  the new connection (`restart`). Google gives an external app in Testing a
+  refresh token that expires after 7 days
+  ([oauth2](https://developers.google.com/identity/protocols/oauth2#expiration));
+  its Personal mode pages do not say whether such a client is in Testing, so
+  a weekly loss is not verified. `agents.mail.disconnect` only unlinks the
+  mailbox: the connector stays signed in, and Disconnect in MCP Servers
+  revokes. Removing or moving the
   mochi (`removeForAgent`, in the move's transaction) drops its mailboxes the
   same way. Nothing travels on a move: the mochi's arrival note tells it to
   set them up again.
