@@ -1,12 +1,18 @@
 <script lang="ts">
-  import { AGENT_TRIGGER_PR_EVENTS, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource } from '@boite/contracts';
-  import { Files, GitPullRequest, Webhook } from '@lucide/svelte';
+  import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailbox, type AgentMailFilter, type AgentMailTriage, type AgentMailTriageModel, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource } from '@boite/contracts';
+  import { Files, GitPullRequest, Mail, Webhook } from '@lucide/svelte';
   import { untrack } from 'svelte';
+  import { accountName } from '../../lib/account-name';
   import { triggerPatterns } from '../../lib/agent-trigger';
   import type { AgentsView } from '../../lib/agents.svelte';
   import { confirm } from '../../lib/confirm.svelte';
-  import { strings } from '../../lib/strings';
+  import { errorText } from '../../lib/errors';
+  import { openExternal } from '../../lib/links';
+  import { lockedBy } from '../../lib/policy';
+  import { RpcFailure } from '../../lib/rpc-error';
+  import { fill, strings } from '../../lib/strings';
   import Menu from '../Menu.svelte';
+  import PolicyLock from '../PolicyLock.svelte';
 
   let { view, agentId, trigger, ondone, oncancel }: {
     view: AgentsView;
@@ -15,31 +21,125 @@
     ondone: (trigger: AgentTrigger, secret?: string) => void;
     oncancel: () => void;
   } = $props();
-  const kinds = [{ id: 'webhook', icon: Webhook }, { id: 'file', icon: Files }, { id: 'pr', icon: GitPullRequest }] as const;
+  const kinds = [{ id: 'webhook', icon: Webhook }, { id: 'file', icon: Files }, { id: 'pr', icon: GitPullRequest }, { id: 'mail', icon: Mail }] as const;
   const initial = untrack(() => trigger);
   const openedRevision = initial?.revision;
   const source = initial?.source;
   const t = $derived(strings.agents.triggers);
   const granted = $derived(view.snapshot?.profiles.find(agent => agent.id === agentId)?.projectIds ?? []);
   const projects = $derived(view.store.projects.filter(project => granted.includes(project.id) && !project.archived));
+  const mailboxes = $derived((view.snapshot?.mailboxes ?? []).filter(box => box.agentId === agentId));
+  /** The machine's policy (`mailTriggers: false`) refuses the sign-in: Connect stays off, the lock says why. */
+  const mailLocked = $derived(lockedBy(view.store.policy, 'mailTriggers', 'mcp') !== null);
 
   let kind = $state<AgentTriggerSource['kind']>(source?.kind ?? 'webhook');
   let name = $state(initial?.name ?? '');
   let prompt = $state(initial?.prompt ?? '');
   let cooldownSeconds = $state<number | undefined>(initial?.cooldownSeconds ?? 60);
-  let projectId = $state(source && source.kind !== 'webhook' ? source.projectId : '');
+  let projectId = $state(source?.kind === 'file' || source?.kind === 'pr' ? source.projectId : '');
   let patterns = $state(source?.kind === 'file' ? source.patterns.join(', ') : '');
   let debounceMs = $state<number | undefined>(source?.kind === 'file' ? source.debounceMs : 500);
   let events = $state<AgentTriggerPrEvent[]>(source?.kind === 'pr' ? [...source.events] : [...AGENT_TRIGGER_PR_EVENTS]);
+  let mailboxId = $state(source?.kind === 'mail' ? source.mailboxId : '');
+  let filter = $state<AgentMailFilter>(source?.kind === 'mail' ? source.filter : 'no-bulk');
   const project = $derived(projects.find(candidate => candidate.id === projectId) ?? (!projectId ? projects[0] : undefined));
   const keepsRevokedProject = $derived(
-    initial !== undefined && !initial.enabled && initial.source.kind !== 'webhook' && initial.source.kind === kind
+    initial !== undefined && !initial.enabled && initial.source.kind === kind && (initial.source.kind === 'file' || initial.source.kind === 'pr')
       && projectId === initial.source.projectId && !project,
   );
   const selectedProjectId = $derived(project?.id ?? (keepsRevokedProject ? projectId : null));
+  const mailbox = $derived(mailboxes.find(box => box.id === mailboxId) ?? (!mailboxId ? mailboxes.find(box => box.status === 'connected') ?? mailboxes[0] : undefined));
+  const watchesProject = $derived(kind === 'file' || kind === 'pr');
+  /** Boite holds no client for the mailbox: the owner pastes the one they made in Google's console. */
+  let askClient = $state(false);
+  /** The address Google's client must list among its redirect URIs, as the core answered it. */
+  let redirectUri = $state('');
+  let clientId = $state('');
+  let clientSecret = $state('');
+  let connecting = $state(false);
+  let signingIn = $state(false);
+  /** The sort: a model the mochi may run reads each mail first (`agents.mail.models`, small families first). */
+  let sorting = $state(source?.kind === 'mail' && source.triage !== undefined);
+  let triage = $state<AgentMailTriage | null>(source?.kind === 'mail' ? source.triage ?? null : null);
+  let models = $state<AgentMailTriageModel[] | null>(null);
+  /** The list is asked for once; a failure waits for Try again, so a core that keeps failing is not asked in a loop. */
+  let loadingModels = $state(false);
+  let modelsFailed = $state(false);
+  /** The banner text the last failed list wrote, so Try again clears that one only. */
+  let modelsError = '';
+  const modelKey = (entry: AgentMailTriage) => `${entry.providerId}\n${entry.accountId}\n${entry.model}`;
+  const sortModel = $derived(triage ? models?.find(entry => modelKey(entry) === modelKey(triage!)) : undefined);
+  /** Several accounts in the list: each row names its account. */
+  const manyAccounts = $derived(new Set((models ?? []).map(entry => entry.accountId)).size > 1);
+  const accountOf = (accountId: string) => { const account = view.store.accounts.find(entry => entry.id === accountId); return account ? accountName(account) : undefined; };
+
+  $effect(() => {
+    if (kind === 'mail' && sorting && models === null && !loadingModels && !modelsFailed) untrack(() => void loadModels());
+  });
+
+  async function loadModels() {
+    const client = view.store.client;
+    if (!client || loadingModels) return;
+    loadingModels = true;
+    modelsFailed = false;
+    // Asked again, its own failure leaves the banner; an error from anything else stays.
+    if (modelsError && view.error === modelsError) view.error = '';
+    modelsError = '';
+    try {
+      models = (await client.call('agents.mail.models', { agentId })).models;
+      if (!triage && models[0]) triage = { providerId: models[0].providerId, accountId: models[0].accountId, model: models[0].model };
+    } catch (error) {
+      modelsFailed = true;
+      view.error = modelsError = errorText(error);
+    } finally {
+      loadingModels = false;
+    }
+  }
 
   function toggle(event: AgentTriggerPrEvent) {
     events = events.includes(event) ? events.filter(value => value !== event) : [...events, event];
+  }
+
+  const mailboxLabel = (box: AgentMailbox) => box.connector ? fill(t.mailboxConnector, { connector: box.connector }) : t.mailboxNone;
+
+  /**
+   * Links the mailbox to the Gmail connector of MCP Servers. Signed in already, it is connected at once;
+   * otherwise Google's page opens in the user's browser, and the mailbox shows connected once the sign-in
+   * comes back to the core. With no client yet, the form asks for one, with the redirect address it needs.
+   */
+  async function connect() {
+    const client = view.store.client;
+    if (!client || connecting) return;
+    connecting = true;
+    view.error = '';
+    const pasted = askClient ? { client: { clientId: clientId.trim(), clientSecret: clientSecret.trim() } } : {};
+    try {
+      const result = await client.call('agents.mail.connect', mailbox ? { mailboxId: mailbox.id, ...pasted } : { agentId, ...pasted });
+      mailboxId = result.mailbox.id;
+      askClient = false;
+      clientId = '';
+      clientSecret = '';
+      if (result.url !== undefined) {
+        await openExternal(result.url);
+        signingIn = true;
+      }
+      await view.refresh();
+    } catch (error) {
+      const data = error instanceof RpcFailure ? error.data as { field?: unknown; redirectUri?: unknown } | undefined : undefined;
+      if (typeof data?.redirectUri === 'string') redirectUri = data.redirectUri;
+      if (data?.field === 'client' && !askClient) askClient = true;
+      else view.error = errorText(error);
+    } finally {
+      connecting = false;
+    }
+  }
+
+  async function disconnect() {
+    if (!mailbox) return;
+    const yes = await confirm.ask({ title: t.disconnectTitle, body: t.disconnectBody, confirmLabel: t.disconnect, cancelLabel: strings.common.cancel, danger: true });
+    if (!yes) return;
+    signingIn = false;
+    await view.call('agents.mail.disconnect', { mailboxId: mailbox.id });
   }
 
   async function save() {
@@ -49,6 +149,9 @@
       source = { kind, projectId: selectedProjectId, patterns: triggerPatterns(patterns), debounceMs };
     } else if (kind === 'pr' && selectedProjectId && events.length) {
       source = { kind, projectId: selectedProjectId, events };
+    } else if (kind === 'mail' && mailbox) {
+      if (sorting && !triage) return;
+      source = { kind, mailboxId: mailbox.id, filter, ...(sorting && triage ? { triage } : {}) };
     } else if (kind !== 'webhook') return;
     if (initial?.hasSecret && kind !== 'webhook') {
       const yes = await confirm.ask({ title: t.dropSecretTitle, body: t.dropSecretBody, confirmLabel: strings.common.save, cancelLabel: strings.common.cancel, danger: true });
@@ -74,7 +177,7 @@
   <label class="agent-field">{t.name}
     <input type="text" bind:value={name} required maxlength={80} data-testid="trigger-name" />
   </label>
-  {#if kind !== 'webhook'}
+  {#if watchesProject}
     <div class="agent-field"><span>{t.project}</span>
       {#if projects.length}
         <Menu placement="bottom" label={t.project} testid="trigger-project"
@@ -98,6 +201,74 @@
         <label><input type="checkbox" checked={events.includes(event)} onchange={() => toggle(event)} />{t.events[event]}</label>
       {/each}
     </div>
+  {:else if kind === 'mail'}
+    <div class="agent-field mailbox-field"><span>{t.mailbox}</span>
+      <div class="mailbox-line">
+        {#if mailboxes.length > 1}
+          <Menu placement="bottom" label={t.pickMailbox} testid="trigger-mailbox"
+            items={mailboxes.map(box => ({ id: box.id, label: mailboxLabel(box), checked: mailbox?.id === box.id, radio: true }))}
+            onpick={id => { mailboxId = id; signingIn = false; }}>
+            {mailbox ? mailboxLabel(mailbox) : t.pickMailbox}
+          </Menu>
+        {:else}
+          <span class="mailbox-name" data-testid="trigger-mailbox" data-status={mailbox?.status ?? 'none'}>{mailbox ? mailboxLabel(mailbox) : t.mailboxNone}</span>
+        {/if}
+        {#if mailbox?.status === 'connected'}
+          <button type="button" class="small ghost" disabled={view.pending} onclick={() => void disconnect()} data-testid="trigger-mail-disconnect">{t.disconnect}</button>
+        {:else}
+          <button type="button" class="small" disabled={connecting || mailLocked || (askClient && (!clientId.trim() || !clientSecret.trim()))}
+            onclick={() => void connect()} data-testid="trigger-mail-connect">{mailbox?.status === 'lost' ? t.reconnect : t.connect}</button>
+          <PolicyLock store={view.store} keys={['mailTriggers', 'mcp']} />
+        {/if}
+      </div>
+      {#if mailbox?.status === 'lost'}<p class="hint failed">{t.mailboxLost}</p>{/if}
+      {#if askClient && mailbox?.status !== 'connected'}
+        <p class="hint" data-testid="trigger-mail-client-hint">{t.clientHint}</p>
+        {#if redirectUri}<p class="hint redirect-uri" data-testid="trigger-mail-redirect">{fill(t.clientRedirect, { redirect: redirectUri })}</p>{/if}
+        <label class="agent-field">{t.clientId}
+          <input type="text" bind:value={clientId} autocomplete="off" spellcheck="false" data-testid="trigger-mail-client-id" />
+        </label>
+        <label class="agent-field">{t.clientSecret}
+          <input type="password" bind:value={clientSecret} autocomplete="off" data-testid="trigger-mail-client-secret" />
+        </label>
+      {/if}
+      <p class="hint">{signingIn && mailbox?.status !== 'connected' ? t.signInOpened : t.signInHint}</p>
+    </div>
+    <div class="agent-field"><span>{t.filter}</span>
+      <Menu placement="bottom" label={t.filter} testid="trigger-mail-filter"
+        items={AGENT_MAIL_FILTERS.map(id => ({ id, label: t.filters[id], checked: filter === id, radio: true }))}
+        onpick={id => { filter = id as AgentMailFilter; }}>
+        {t.filters[filter]}
+      </Menu>
+      {#if filter === 'no-bulk'}<p class="hint">{t.filterHint}</p>{/if}
+    </div>
+    <div class="agent-field"><span>{t.sort}</span>
+      <Menu placement="bottom" label={t.sort} testid="trigger-mail-sort"
+        items={(['wake', 'sort'] as const).map(id => ({ id, label: t.sorts[id], checked: (id === 'sort') === sorting, radio: true }))}
+        onpick={id => { sorting = id === 'sort'; }}>
+        {t.sorts[sorting ? 'sort' : 'wake']}
+      </Menu>
+    </div>
+    {#if sorting}
+      <div class="agent-field"><span>{t.sortModel}</span>
+        {#if models !== null && models.length === 0}
+          <p class="hint failed" data-testid="trigger-mail-no-models">{t.noModels}</p>
+        {:else if models === null && modelsFailed}
+          <p class="hint failed models-failed">{t.modelsFailed}
+            <button type="button" class="small" onclick={() => void loadModels()} data-testid="trigger-mail-models-retry">{strings.common.retry}</button>
+          </p>
+        {:else if models === null}
+          <p class="hint" data-testid="trigger-mail-models-loading">{t.loadingModels}</p>
+        {:else}
+          <Menu placement="bottom" label={t.sortModel} testid="trigger-mail-sort-model"
+            items={(models ?? []).map(entry => ({ id: modelKey(entry), label: entry.name, ...(manyAccounts ? { hint: accountOf(entry.accountId) } : {}), checked: triage !== null && modelKey(entry) === modelKey(triage), radio: true }))}
+            onpick={id => { const entry = models?.find(candidate => modelKey(candidate) === id); if (entry) triage = { providerId: entry.providerId, accountId: entry.accountId, model: entry.model }; }}>
+            {sortModel?.name ?? triage?.model ?? t.pickModel}
+          </Menu>
+        {/if}
+        <p class="hint">{t.sortHint}</p>
+      </div>
+    {/if}
   {/if}
   <label class="agent-field">{t.task}
     <textarea rows="2" bind:value={prompt} required maxlength={4000} data-testid="trigger-prompt"></textarea>
@@ -106,7 +277,7 @@
     <input type="number" bind:value={cooldownSeconds} min={1} max={86400} required />
   </label>
   <div class="agent-actions">
-    <button type="submit" class="primary small" disabled={view.pending || (kind !== 'webhook' && (!selectedProjectId || kind === 'pr' && !events.length))} data-testid="trigger-save">{strings.common.save}</button>
+    <button type="submit" class="primary small" disabled={view.pending || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
     <button type="button" class="ghost small" onclick={oncancel}>{strings.common.cancel}</button>
   </div>
 </form>
@@ -122,10 +293,18 @@
   .agent-field textarea { min-height: 64px; }
   .event-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; }
   .event-filters label { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+  .mailbox-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+  .mailbox-name { min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .mailbox-field .hint { margin: 0; }
+  .hint.failed { color: var(--color-danger); }
+  .hint.redirect-uri { overflow-wrap: anywhere; user-select: text; }
+  .hint.models-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .hint.models-failed button { min-height: var(--control-touch); }
   @media (max-width: 480px) {
     .agent-schedule .segmented { display: flex; width: 100%; flex-wrap: nowrap; }
     .agent-schedule .segmented button { flex: 1 1 auto; min-width: 0; justify-content: center; padding: 0 6px; gap: 4px; font-size: var(--text-xs); }
     .agent-schedule .segmented button :global(svg) { display: none; }
     .seg-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mailbox-line button { min-height: var(--control-touch); }
   }
 </style>

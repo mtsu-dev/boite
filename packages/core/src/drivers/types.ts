@@ -19,6 +19,7 @@ import type {
   SettingCardAsk,
   AgentSettingAsk,
   DecisionAsk,
+  AgentMailAccessAsk,
   TeamAsk,
   RequestId,
   ThreadId,
@@ -93,6 +94,8 @@ export interface QuestionAsk {
   open?: { url: string };
   /** A mochi's decision card (`boite ask --decide`), always asynchronous. */
   decision?: DecisionAsk;
+  /** A mochi's mailbox access card (`agents.mail.access`), always asynchronous. */
+  mailAccess?: AgentMailAccessAsk;
 }
 
 /**

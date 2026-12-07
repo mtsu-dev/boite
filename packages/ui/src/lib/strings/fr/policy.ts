@@ -53,7 +53,8 @@ export const fr: Translation = {
       'network.push': 'Notifications push',
       pullRequests: 'Pull requests',
       mcp: 'Serveurs MCP gérés par Boite',
-      modelPrices: 'Mise à jour des prix des modèles'
+      modelPrices: 'Mise à jour des prix des modèles',
+      mailTriggers: 'Déclencheurs Mail'
     },
     values: {
       on: 'Autorisé',

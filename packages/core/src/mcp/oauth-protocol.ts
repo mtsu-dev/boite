@@ -290,8 +290,16 @@ export function authorizationUrl(server: AuthServer, request: { clientId: string
   url.searchParams.set('state', request.state);
   if (request.scope) url.searchParams.set('scope', request.scope);
   url.searchParams.set('resource', request.resource);
+  // Google gives a refresh token only for offline access, asked of each consent: its access tokens last an hour.
+  if (server.issuer === GOOGLE_ISSUER) {
+    url.searchParams.set('access_type', 'offline');
+    url.searchParams.set('prompt', 'consent');
+  }
   return url.href;
 }
+
+/** Google's authorization server, which grants a refresh token only to an offline request. */
+export const GOOGLE_ISSUER = 'https://accounts.google.com';
 
 /** The method a registration asks for: none when the server takes it, as a public client should. */
 export function preferredAuthMethod(server: AuthServer, hasSecret: boolean): AuthMethod | null {
@@ -384,18 +392,19 @@ async function tokenRequest(endpoint: string, client: OAuthClient, params: Recor
   };
 }
 
-export function exchangeCode(endpoint: string, client: OAuthClient, request: { code: string; redirectUri: string; verifier: string; resource: string }, signal: AbortSignal): Promise<OAuthTokens> {
+/** `resource` (RFC 8707) is left out for a provider that names its APIs by scope alone, as Google does (agents/mail/google.ts). */
+export function exchangeCode(endpoint: string, client: OAuthClient, request: { code: string; redirectUri: string; verifier: string; resource?: string }, signal: AbortSignal): Promise<OAuthTokens> {
   return tokenRequest(endpoint, client, {
     grant_type: 'authorization_code',
     code: request.code,
     redirect_uri: request.redirectUri,
     code_verifier: request.verifier,
-    resource: request.resource,
+    ...(request.resource === undefined ? {} : { resource: request.resource }),
   }, signal);
 }
 
-export function refresh(endpoint: string, client: OAuthClient, refreshToken: string, resource: string, signal: AbortSignal): Promise<OAuthTokens> {
-  return tokenRequest(endpoint, client, { grant_type: 'refresh_token', refresh_token: refreshToken, resource }, signal);
+export function refresh(endpoint: string, client: OAuthClient, refreshToken: string, resource: string | undefined, signal: AbortSignal): Promise<OAuthTokens> {
+  return tokenRequest(endpoint, client, { grant_type: 'refresh_token', refresh_token: refreshToken, ...(resource === undefined ? {} : { resource }) }, signal);
 }
 
 /** RFC 7009, best effort: a server that refuses or does not answer leaves the token to expire. */

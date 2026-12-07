@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BookOpen, Bug, Check, Cloud, CreditCard, Database, ExternalLink, FileText, Folder, GitBranch, Layers, ListChecks, LoaderCircle, Pencil, Play, Plug, Plus, Telescope, Trash2, TriangleAlert } from '@lucide/svelte';
+  import { BookOpen, Bug, Check, Cloud, CreditCard, Database, ExternalLink, FileText, Folder, GitBranch, Layers, ListChecks, LoaderCircle, Mail, Pencil, Play, Plug, Plus, Telescope, Trash2, TriangleAlert } from '@lucide/svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { mcpServerSlug, RpcErrorCode, type McpPreset, type McpProbeResult, type McpServer, type McpServerInput, type RpcResult } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
@@ -27,7 +27,7 @@
   let encrypted = $derived(catalog?.encrypted === true);
   const icons = new Map<string, typeof Plug>([
     ['filesystem', Folder], ['github', GitBranch], ['context7', BookOpen], ['postgresql', Database],
-    ['playwright', Telescope], ['fetch', Cloud], ['linear', ListChecks], ['notion', FileText], ['sentry', Bug],
+    ['playwright', Telescope], ['fetch', Cloud], ['linear', ListChecks], ['notion', FileText], ['sentry', Bug], ['gmail', Mail],
     ['stripe', CreditCard], ['supabase', Layers],
   ]);
   let projects = $derived(store.projects.filter(project => project.kind !== 'drafts' && !project.archived));

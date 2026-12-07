@@ -1,4 +1,5 @@
 import type { AgentsRpcMethods, AgentsRpcEvents } from './agents';
+import type { AgentMailRpcMethods } from './agent-mail';
 import type { ComposerRpcMethods, ComposerRpcEvents } from './composer';
 export * from './composer';
 import type { WorkflowsRpcMethods, WorkflowsRpcEvents } from './workflows';
@@ -16,6 +17,7 @@ export * from './mobile-devices';
 export * from './windows';
 export * from './desktop';
 export * from './agents';
+export * from './agent-mail';
 export { nextAgentOccurrence } from './agent-schedule';
 export * from './agent-memory';
 export * from './agent-open';
@@ -155,6 +157,7 @@ export { collectProcessAgents, processAgentCommand } from './process-agents.ts';
 export interface RpcMethods extends
   ComposerRpcMethods,
   AgentsRpcMethods,
+  AgentMailRpcMethods,
   WorkflowsRpcMethods,
   BrowserRpcMethods,
   PullRequestsRpcMethods,

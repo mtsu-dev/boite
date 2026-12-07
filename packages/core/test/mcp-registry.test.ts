@@ -30,7 +30,7 @@ test('owner CRUD emits changes and persists only credential metadata in the jour
   const server = await client.call('mcp.save', input);
   expect(await changed).toEqual({});
   expect(server).toMatchObject({ id: 'local-tools', env: input.env, envKeys: ['PUBLIC'], secretEnvKeys: ['LAZY_MCP_TOOL', 'OTHER_VALUE'] });
-  expect((await client.call('mcp.list', {})).presets).toHaveLength(11);
+  expect((await client.call('mcp.list', {})).presets).toHaveLength(12);
   expect(await thrown(client.call('mcp.save', input))).toThrow('unique server name and slug');
   expect(await thrown(client.call('mcp.save', { ...input, name: 'bad', scope: 'projects', projectIds: ['missing'] }))).toThrow('projectIds');
   const path = join(harness.dataDir, 'mcp-secrets.json');

@@ -28,7 +28,7 @@ import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync,
 import { dirname, join } from 'node:path';
 import {
   AGENT_DAILY_BUDGET, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOK_NAME_MAX, AGENT_NOTEBOOKS_MAX, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_ITEMS_MAX, AGENT_OPEN_MAX,
-  AGENT_OPEN_TEXT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX,
+  AGENT_OPEN_TEXT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
   mergedAgentRights, agentFaceAvatar, notebookName, openItemLine, parseOpenItem, spentAgentRoutine, strictestPermissionMode,
   type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams, type AgentMergePlan, type AgentMergePreview, type AgentMergeProblem,
   type AgentMergeResult, type AgentMergeUndoBlock, type AgentOpenItem, type AgentProfile, type AgentRoutine, type AgentRuntimeConfig, type AgentSession,
@@ -107,6 +107,8 @@ interface MergeRecord {
   from: { agentId: string; name: string; status: 'active' | 'paused'; threadId: string | null }[];
   /** Each trigger that changed hands, with its owner and switch before. */
   triggers: { id: string; agentId: string; enabled: boolean }[];
+  /** Each mailbox that changed hands with its owner before; absent from a record written before mailboxes moved. */
+  mailboxes?: { id: string; agentId: string }[];
   entrusted: { threadId: string; agentId: string }[];
   teams: TeamMerge[];
   /** The desk threads the merged mochi took over: one it follows besides these goes to `into` on undo. */
@@ -501,10 +503,12 @@ export class BotMerges {
     const projects = this.#projects(agents);
     const routines = layout.routines.filter(routine => !spentAgentRoutine(routine.from)).length;
     const triggers = sources.reduce((sum, source) => sum + source.triggers.length, 0);
+    const mailboxes = this.#store.records.list('mailbox').filter(mailbox => agentIds.includes(mailbox.agentId)).length;
     if (layout.notebooks.length > AGENT_NOTEBOOKS_MAX) problems.push({ kind: 'notebooks', count: layout.notebooks.length, max: AGENT_NOTEBOOKS_MAX });
     if (layout.skills > SKILLS_MAX) problems.push({ kind: 'skills', count: layout.skills, max: SKILLS_MAX });
     if (routines > AGENT_ROUTINES_MAX) problems.push({ kind: 'routines', count: routines, max: AGENT_ROUTINES_MAX });
     if (triggers > AGENT_TRIGGERS_MAX) problems.push({ kind: 'triggers', count: triggers, max: AGENT_TRIGGERS_MAX });
+    if (mailboxes > AGENT_MAILBOXES_MAX) problems.push({ kind: 'mailboxes', count: mailboxes, max: AGENT_MAILBOXES_MAX });
     if (projects.length > PROJECTS_MAX) problems.push({ kind: 'projects', count: projects.length, max: PROJECTS_MAX });
     if (layout.rules > RULES_MAX) problems.push({ kind: 'rules', characters: layout.rules, max: RULES_MAX });
     const entrusted = this.#store.entrusted.list().filter(entry => agentIds.includes(entry.agentId)).map(entry => entry.threadId);
@@ -686,6 +690,13 @@ export class BotMerges {
         triggers.push({ id, agentId: source.agent.id, enabled: trigger.enabled });
       }
     }
+    // Mailboxes follow their triggers, their reading place kept: the merged mochi hears a lost connection, reconnects and edits them.
+    const mailboxes: NonNullable<MergeRecord['mailboxes']> = [];
+    for (const mailbox of records.list('mailbox').filter(entry => oldIds.includes(entry.agentId))) {
+      const { id, revision, createdAt: _created, updatedAt: _updated, ...kept } = mailbox;
+      records.update('mailbox', id, revision, { ...kept, agentId });
+      mailboxes.push({ id, agentId: mailbox.agentId });
+    }
 
     // The desk: what any of them started, was entrusted or follows; a thread one of them started stays started.
     const desk: Record<string, ReturnType<AgentStore['projects']['saved']>[string]> = {};
@@ -710,7 +721,7 @@ export class BotMerges {
       this.#store.setStatus(agent, 'archived');
       this.#core.journal.setSetting(`${MERGED_INTO}${agent.id}`, agentId);
     }
-    const record: MergeRecord = { v: 1, at, agentId, into: into.id, from, triggers, entrusted, teams, follows: Object.keys(desk) };
+    const record: MergeRecord = { v: 1, at, agentId, into: into.id, from, triggers, mailboxes, entrusted, teams, follows: Object.keys(desk) };
     this.#core.journal.append({ type: 'agents.merged', threadId: null, version: 1, payload: { agentId, from: oldIds } }, () => this.#core.journal.setSetting(`${MERGE}${agentId}`, record));
     this.#core.journal.deleteSetting(`${MERGING}${agentId}`);
     return { agentId, threadId: session.threadId, name, from: olds.map(agent => agent.name) };
@@ -764,11 +775,20 @@ export class BotMerges {
     const run = (): RpcResult<'agents.merge.undo'> => {
       const records = this.#store.records;
       for (const old of record.from) this.#store.setStatus(records.get('profile', old.agentId), old.status);
-      // Triggers go back with their switch; one added to the merged mochi since goes to `into`.
+      // Mailboxes go back; one connected since goes to `into`.
+      const owners = new Map<string, string>();
+      for (const mailbox of records.list('mailbox').filter(entry => entry.agentId === agentId)) {
+        const { id, revision, createdAt: _created, updatedAt: _updated, ...kept } = mailbox;
+        const owner = record.mailboxes?.find(entry => entry.id === id)?.agentId ?? record.into;
+        records.update('mailbox', id, revision, { ...kept, agentId: owner });
+        owners.set(id, owner);
+      }
+      // Triggers go back with their switch; one added to the merged mochi since goes to `into`, and a Mail trigger stays with the mailbox it reads.
       for (const trigger of records.list('trigger').filter(entry => entry.agentId === agentId)) {
         const before = record.triggers.find(entry => entry.id === trigger.id);
         const { id, revision, createdAt: _created, updatedAt: _updated, ...kept } = trigger;
-        records.update('trigger', id, revision, { ...kept, agentId: before?.agentId ?? record.into, enabled: before?.enabled ?? trigger.enabled, configRevision: revision + 1 });
+        const owner = (trigger.source.kind === 'mail' ? owners.get(trigger.source.mailboxId) : undefined) ?? before?.agentId ?? record.into;
+        records.update('trigger', id, revision, { ...kept, agentId: owner, enabled: before?.enabled ?? trigger.enabled, configRevision: revision + 1 });
       }
       this.#store.entrusted.reassign(this.#store.entrusted.list().filter(entry => entry.agentId === agentId)
         .map(entry => ({ threadId: entry.threadId, agentId: record.entrusted.find(before => before.threadId === entry.threadId)?.agentId ?? record.into })));

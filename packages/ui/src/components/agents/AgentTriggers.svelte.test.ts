@@ -226,3 +226,188 @@ test('converting an existing webhook trigger to file asks for confirmation befor
     view.close();
   }
 });
+
+test('the owner connects a mailbox from the Mail form, pasting a client when Boite holds none, and its card links it again at once once it is down', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0, agentsDemo: true });
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
+  const click = (id: string) => flushSync(() => element(id).click());
+  const type = (id: string, value: string) => {
+    const input = element<HTMLInputElement>(id);
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  try {
+    click('trigger-add');
+    click('trigger-kind-mail');
+    expect(element('trigger-project')).toBeNull();
+    expect(element('trigger-mailbox').textContent).toBe('Not connected yet');
+    expect(element('trigger-form').textContent).toContain('Read through the Gmail connector of MCP Servers, read-only: no sending, deleting or labels.');
+    expect(element('trigger-mail-filter').textContent).toContain('All but Gmail\'s Promotions');
+    expect(element('trigger-form').textContent).toContain('Gmail files most newsletters under Promotions');
+    expect(element<HTMLButtonElement>('trigger-save').disabled).toBe(true);
+
+    // No client yet: the owner pastes the one made in Google's console, then Google's page opens.
+    click('trigger-mail-connect');
+    await vi.waitFor(() => expect(element('trigger-mail-client-hint')).not.toBeNull());
+    expect(element('trigger-mail-redirect').textContent).toBe('Its authorized redirect URIs must include http://127.0.0.1:53682/callback');
+    expect(opened).not.toHaveBeenCalled();
+    expect(element<HTMLButtonElement>('trigger-mail-connect').disabled).toBe(true);
+    type('trigger-mail-client-id', '123456789012-uitestclient0001.apps.googleusercontent.com');
+    type('trigger-mail-client-secret', 'GOCSPX-ui-test-only-0001');
+    expect(element<HTMLInputElement>('trigger-mail-client-secret').type).toBe('password');
+    click('trigger-mail-connect');
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+    expect(String(opened.mock.calls[0]![0])).toMatch(/^https:\/\/auth\.example\.test\/authorize\?.*scope=https%3A%2F%2Fwww\.googleapis\.com%2Fauth%2Fgmail\.readonly/);
+    expect(element('trigger-mail-client-hint')).toBeNull();
+    await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-mail-disconnect')).not.toBeNull(); }, { timeout: 4000 });
+    expect(element('trigger-mailbox').textContent).toBe('Gmail, read-only');
+
+    type('trigger-name', 'Mail that matters');
+    const prompt = element<HTMLTextAreaElement>('trigger-prompt');
+    prompt.value = 'Tell me when a mail matters.';
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    click('trigger-save');
+    await vi.waitFor(() => expect(element('trigger-form')).toBeNull());
+    const saved = view.snapshot!.triggers!.find(row => row.name === 'Mail that matters')!;
+    const mailboxId = view.snapshot!.mailboxes!.find(box => box.agentId === nova.id)!.id;
+    expect(saved.source).toEqual({ kind: 'mail', mailboxId, filter: 'no-bulk' });
+    const card = element(`trigger-${saved.id}`);
+    expect(card.textContent).toContain('Mail · Gmail, read-only');
+    expect(card.querySelector('[data-testid="trigger-mail-connect"]')).toBeNull();
+
+    // Disconnected, the card says no mail wakes the mochi; the connector is still signed in, so Connect links it again without a page.
+    await view.call('agents.mail.disconnect', { mailboxId });
+    flushSync();
+    expect(element('trigger-mailbox-state').textContent).toBe('Mailbox not connected: no mail wakes the mochi.');
+    click('trigger-mail-connect');
+    await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-mailbox-state')).toBeNull(); }, { timeout: 4000 });
+    expect(opened).toHaveBeenCalledTimes(1);
+  } finally {
+    opened.mockRestore();
+    await unmount(component);
+    view.close();
+  }
+});
+
+test('a Mail trigger whose mailbox lost its connection says so and offers Reconnect', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const { mailbox } = await client.call('agents.mail.connect', { agentId: nova.id, client: { clientId: '123456789012-uitestclient0002.apps.googleusercontent.com', clientSecret: 'GOCSPX-ui-test-only-0002' } });
+  await client.call('agents.mail.disconnect', { mailboxId: mailbox.id });
+  await view.refresh();
+  // The fake connects no mailbox here: a lost one is what the core reports once the connector lost its access.
+  view.snapshot!.mailboxes!.find(box => box.id === mailbox.id)!.status = 'lost';
+  view.snapshot!.triggers = [{
+    id: 'mail-trigger', revision: 1, createdAt: 1, updatedAt: 1, agentId: nova.id, name: 'Inbox', prompt: 'Read it.', enabled: true, cooldownSeconds: 60,
+    source: { kind: 'mail', mailboxId: mailbox.id, filter: 'all' }, webhookPath: null, hasSecret: false, lastFiredAt: null, lastOutcome: null,
+  }];
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
+  try {
+    expect(element('trigger-mailbox-state').textContent).toBe('The Gmail connector lost its access: reconnect it, here or in MCP Servers.');
+    expect(element('trigger-mail-connect').textContent).toContain('Reconnect');
+    expect(element('trigger-mail-connect').getAttribute('aria-label')).toBe('Connect the mailbox for Inbox');
+  } finally { await unmount(component); view.close(); }
+});
+test('a Mail trigger may sort first with a model of the mochi, small ones listed first, and its card lists the mails the sort set aside', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const { mailbox } = await client.call('agents.mail.connect', { agentId: nova.id, client: { clientId: '123456789012-uitestclient0003.apps.googleusercontent.com', clientSecret: 'GOCSPX-ui-test-only-0003' } });
+  await vi.waitFor(async () => { await view.refresh(); expect(view.snapshot!.mailboxes!.find(box => box.id === mailbox.id)!.status).toBe('connected'); }, { timeout: 4000 });
+  const { models } = await client.call('agents.mail.models', { agentId: nova.id });
+  expect(models.length).toBeGreaterThan(1);
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
+  const click = (id: string) => flushSync(() => element(id).click());
+  const rows = (menu: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${menu}-menu"] [role=menuitemradio]`)];
+  try {
+    click('trigger-add');
+    click('trigger-kind-mail');
+    expect(element('trigger-mail-sort').textContent).toContain('Each mail wakes the mochi');
+    expect(element('trigger-mail-sort-model')).toBeNull();
+    click('trigger-mail-sort');
+    flushSync(() => rows('trigger-mail-sort').find(row => row.textContent?.includes('A small model sorts first'))!.click());
+    // The mochi's models, small families first, the first one picked.
+    await vi.waitFor(() => expect(element('trigger-mail-sort-model').textContent).toContain(models[0]!.name));
+    expect(element('trigger-form').textContent).toContain('In doubt or on failure, the mail wakes it.');
+    click('trigger-mail-sort-model');
+    expect(rows('trigger-mail-sort-model').map(row => row.textContent?.trim())).toEqual(models.map(entry => expect.stringContaining(entry.name)));
+    const small = models.map(entry => entry.small);
+    expect(small).toEqual([...small].sort((a, b) => Number(b) - Number(a)));
+    flushSync(() => rows('trigger-mail-sort-model')[1]!.click());
+    const name = element<HTMLInputElement>('trigger-name');
+    name.value = 'Sorted mail';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    const prompt = element<HTMLTextAreaElement>('trigger-prompt');
+    prompt.value = 'Tell me when a mail matters.';
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    click('trigger-save');
+    await vi.waitFor(() => expect(element('trigger-form')).toBeNull());
+    const saved = view.snapshot!.triggers!.find(row => row.name === 'Sorted mail')!;
+    const { providerId, accountId, model } = models[1]!;
+    expect(saved.source).toEqual({ kind: 'mail', mailboxId: mailbox.id, filter: 'no-bulk', triage: { providerId, accountId, model } });
+    expect(element(`trigger-${saved.id}`).textContent).toContain(`sorted by ${model}`);
+    // The demo sort sets a promotion aside: the card lists it with its reason.
+    await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-set-aside')).not.toBeNull(); }, { timeout: 4000 });
+    const list = element('trigger-set-aside');
+    expect(list.querySelector('summary')!.textContent).toBe('Set aside by the sort (1)');
+    expect(list.textContent).toContain('Spring sale: 30% off everything');
+    expect(list.textContent).toContain('An advertisement: nothing the prompt asks about.');
+  } finally {
+    await unmount(component);
+    view.close();
+  }
+});
+test('the sorting models are asked for once: no "no model" before the answer, and a failure waits for Try again', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const original = client.call.bind(client);
+  const asked: { resolve: (value: { models: [] }) => void; reject: (error: Error) => void }[] = [];
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) => {
+    if (method !== 'agents.mail.models') return original(method as never, params as never);
+    return new Promise<{ models: [] }>((resolve, reject) => { asked.push({ resolve, reject }); });
+  }) as typeof client.call);
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
+  const click = (id: string) => flushSync(() => element(id).click());
+  const rows = (menu: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${menu}-menu"] [role=menuitemradio]`)];
+  try {
+    click('trigger-add');
+    click('trigger-kind-mail');
+    click('trigger-mail-sort');
+    // An error the list has nothing to do with stays while the list is asked for.
+    view.error = 'Desk action failed.';
+    flushSync(() => rows('trigger-mail-sort').find(row => row.textContent?.includes('A small model sorts first'))!.click());
+    expect(asked).toHaveLength(1);
+    expect(view.error).toBe('Desk action failed.');
+    // Still waiting: the field says so, and claims no empty list.
+    expect(element('trigger-mail-no-models')).toBeNull();
+    expect(element('trigger-mail-models-loading').textContent).toBe('Listing the models');
+    asked[0]!.reject(new Error('the core is busy'));
+    await vi.waitFor(() => expect(element('trigger-mail-models-retry')).not.toBeNull());
+    expect(view.error).toContain('the core is busy');
+    expect(element('trigger-mail-no-models')).toBeNull();
+    // No new call until the user asks for one.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    flushSync();
+    expect(asked).toHaveLength(1);
+    click('trigger-mail-models-retry');
+    expect(asked).toHaveLength(2);
+    asked[1]!.resolve({ models: [] });
+    await vi.waitFor(() => expect(element('trigger-mail-no-models').textContent).toBe('This mochi may run no model for a sort.'));
+    expect(element('trigger-mail-models-retry')).toBeNull();
+    expect(asked).toHaveLength(2);
+    // Listed at last: the failure it reported is gone from the banner too.
+    expect(view.error).toBe('');
+  } finally {
+    await unmount(component);
+    view.close();
+  }
+});

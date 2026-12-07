@@ -440,6 +440,7 @@ export class BotMoves {
         for (const routine of this.#store.records.list('routine').filter(r => r.agentId === agent.id)) this.#store.records.remove('routine', routine.id);
         for (const session of this.#store.records.list('session').filter(s => s.agentId === agent.id)) this.#store.records.remove('session', session.id);
         this.#store.triggers.removeForAgent(agent.id);
+        this.#store.mail.removeForAgent(agent.id);
         this.#store.records.remove('profile', agent.id);
       });
     });
@@ -500,7 +501,7 @@ export class BotMoves {
     const notice: MoveNotice = {
       from: { projectId: payload.from.coreId, name: peer.name, cwd: `${peer.name}:${thread.cwd}` },
       to: { projectId: self, name: here, cwd: thread.cwd },
-      note: `You moved from ${peer.name} to ${here} on ${new Date(now).toISOString()}. Your memory, notes, routines and the end of your conversation came with you; the projects of ${peer.name} are reached as ${machineArg(this.#core, peer)}/<project> through the group.\n\n`,
+      note: `You moved from ${peer.name} to ${here} on ${new Date(now).toISOString()}. Your memory, notes, routines and the end of your conversation came with you; the projects of ${peer.name} are reached as ${machineArg(this.#core, peer)}/<project> through the group. Your triggers and mailboxes did not come: they were removed there and the mailboxes' access revoked. Set up again here those you still need, a mailbox on the user's card.\n\n`,
       at: now,
     };
     this.#core.journal.setSetting(`${MOVE_NOTE_PREFIX}${thread.id}`, notice);

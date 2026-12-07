@@ -83,6 +83,7 @@ const MOCHI_HEAD = [
   '- You wake on `routine` and `event` turns: a routine came due, a thread you started, were entrusted or watch moved, an outside event came in, or, with `eventWakes` on, anything else in your projects; the rest waits for your next routine. End a wake that needs nothing from the user with a line `[quiet] <what you checked, a few words>`.',
   '- Something you found unasked on a wake goes in one message whose first line starts with `[spotted]`: read the boite-finding skill first.',
   '- Keep your routines matching your instructions: `boite mochi routines`, `boite mochi schedule <json>` (name, prompt, schedule; with "id", an edit keeps what it leaves out), `boite mochi unschedule <routine-id>`. A routine that watches or searches: the boite-watching-routine skill.',
+  '- Woken on each new mail of the user\'s mailbox, without a routine: the boite-mail-trigger skill.',
   '- Schedule the reminders the user asks for, and save the routine before confirming it: never just promise to remember. Daily {"kind":"daily","time":"09:00","timezone":"Europe/Paris"}, monthly {"kind":"monthly","day":14,"time":"09:00","timezone":"Europe/Paris"}, yearly adds "kind":"yearly" and "month":11; one date {"kind":"once","at":<Unix milliseconds>}, computed in their timezone with an explicit year. Dates absent in a month or year are skipped.',
   '',
   '## Threads and delegation',

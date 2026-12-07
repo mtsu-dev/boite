@@ -11,6 +11,7 @@ import type { Channel, CoreInfo, CoreLogContext, ThreadId, UiRevealTarget } from
 import { CORE_VERSION } from './version.ts';
 import { AccountStore } from './accounts.ts';
 import { AgentStore } from './agents/store.ts';
+import type { MailOptions } from './agents/mail/mailboxes.ts';
 import { AgentRuntime } from './agents/runtime.ts';
 import { AgentTokens } from './agent.ts';
 import { FileTickets } from './workdir.ts';
@@ -135,6 +136,8 @@ export interface CoreOptions {
   policyFile?: string;
   /** The version this core is, instead of its package's; tests name a Release to read what it holds off (`experiments.ts` in contracts). */
   version?: string;
+  /** Tests point Google's addresses at a local server and shorten the poll (`agents/mail/mailboxes.ts`). */
+  mail?: MailOptions;
 }
 
 /**
@@ -197,6 +200,7 @@ export class Core {
   readonly providers: ProviderRegistry;
   readonly accounts: AccountStore;
   readonly workforce: AgentStore;
+  readonly mailOptions: MailOptions;
   readonly agentRuntime: AgentRuntime;
   readonly projects: ProjectStore;
   readonly procs: ProcRegistry;
@@ -504,6 +508,7 @@ export class Core {
     this.logs.mask = text => this.secrets.maskAll(text);
     this.procs.mask = (threadId, text) => this.secrets.mask(threadId, text);
 
+    this.mailOptions = options.mail ?? {};
     this.workforce = new AgentStore(this);
     this.teams = teamStore(this);
     this.council = councilStore(this);
@@ -574,6 +579,7 @@ export class Core {
     this.worktreeCleanup.start();
     this.pullRequestWatches.start();
     this.workforce.triggers.start();
+    this.workforce.mail.start();
     this.delegation.retirements.sweep();
     this.logs.record('info', `Core ${this.version} started in ${Date.now() - this.startedAt} ms, ${process.platform} ${process.arch}, Bun ${process.versions.bun ?? 'unknown'}`, {
       source: 'core', event: 'core.started', durationMs: Date.now() - this.startedAt,

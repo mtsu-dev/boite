@@ -48,6 +48,8 @@ export interface TestCoreOptions {
   secretVault?: CoreOptions['secretVault'];
   /** The admin policy file; a missing file inside the data directory by default, so the machine's never applies. */
   policyFile?: string;
+  /** Google's addresses on a local server, and a shorter mail poll (`agents/mail/mailboxes.ts`). */
+  mail?: CoreOptions['mail'];
 }
 
 const HOST_AGENT_OPT_INS = [
@@ -101,7 +103,7 @@ export async function startTestCore(options: TestCoreOptions = {}): Promise<Test
 
   const token = newToken();
   const journalExisted = existsSync(join(dataDir, 'journal.db'));
-  const core = new Core({ dataDir, token, version: options.version ?? TEST_VERSION, onShutdown: options.onShutdown, bundleHash: options.bundleHash, serverUpdates: options.serverUpdates, retentionPassMs: options.retentionPassMs, loadSampling: options.loadSampling, pullRequestWatches: options.pullRequestWatches, secretVault: options.secretVault ?? (() => Promise.resolve(new MemoryVault())), policyFile: options.policyFile ?? join(dataDir, 'no-policy.json') });
+  const core = new Core({ dataDir, token, version: options.version ?? TEST_VERSION, onShutdown: options.onShutdown, bundleHash: options.bundleHash, serverUpdates: options.serverUpdates, retentionPassMs: options.retentionPassMs, loadSampling: options.loadSampling, pullRequestWatches: options.pullRequestWatches, secretVault: options.secretVault ?? (() => Promise.resolve(new MemoryVault())), policyFile: options.policyFile ?? join(dataDir, 'no-policy.json'), ...(options.mail ? { mail: options.mail } : {}) });
   // The scripted agents echo their prompt, and the line that teaches `boite ask`
   // would ride along in every reply: a test that wants it turns it back on.
   // A new data directory starts closed (`agentBotCreation`, `coordinationReach`); the suites written before

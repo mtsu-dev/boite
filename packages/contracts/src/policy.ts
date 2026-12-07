@@ -63,6 +63,8 @@ export interface AdminPolicy {
   pullRequests?: boolean;
   /** False stops fetching public model prices from models.dev; the usage page prices with the rates the core already has. */
   modelPrices?: boolean;
+  /** False refuses connecting a mochi's mailbox and stops reading the connected ones: no sign-in, renewal, read or revocation goes to the mail provider. */
+  mailTriggers?: boolean;
 }
 
 /** Every key a policy can lock, as messages and `PolicyState.locked` name them. */
@@ -81,6 +83,7 @@ export const POLICY_KEYS = [
   'network.lan', 'network.tailscaleServe', 'network.groups', 'network.contacts', 'network.push',
   'pullRequests',
   'modelPrices',
+  'mailTriggers',
 ] as const;
 export type PolicyKey = typeof POLICY_KEYS[number];
 
@@ -101,6 +104,7 @@ export const STRICTEST_POLICY: AdminPolicy = Object.freeze({
   network: { lan: false, tailscaleServe: false, groups: false, contacts: false, push: false },
   pullRequests: false,
   modelPrices: false,
+  mailTriggers: false,
 }) as AdminPolicy;
 
 /** The keys a policy's values lock, in `POLICY_KEYS` order. A `true` that restricts nothing locks nothing. */

@@ -1,3 +1,4 @@
+import type { AgentMailAccessAsk } from './agent-mail';
 import type { AgentSettingAsk } from './agent-setting-requests.ts';
 import type { DecisionAsk } from './decisions.ts';
 import type { ProviderId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
@@ -86,6 +87,12 @@ export interface QuestionRequest {
    * and Not yet, and only the owner answers. Always asynchronous.
    */
   decision?: DecisionAsk;
+  /**
+   * A mochi's mailbox access card (`agents.mail.access`): its button starts
+   * the owner's sign-in on the provider's page, in the user's browser. The
+   * core settles it once the mailbox is connected. Always asynchronous.
+   */
+  mailAccess?: AgentMailAccessAsk;
   createdAt: Timestamp;
 }
 

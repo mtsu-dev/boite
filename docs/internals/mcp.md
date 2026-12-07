@@ -161,8 +161,10 @@ agent cannot start a sign-in or read a token, and no RPC result carries one.
 - The authorization URL carries PKCE `S256`, a random `state`, `resource`
   (RFC 8707) and the scope: the definition's, else the challenge's, else
   `scopes_supported`, with `offline_access` when the server lists it. A
-  listener on `127.0.0.1` (the port of the last sign-in when free) waits 10
-  minutes for `GET /callback` and closes on the first answer.
+  listener on `127.0.0.1` (the port of the last sign-in when free; for a
+  server that takes only the owner's client, that port or none, since its
+  redirect address names it: a busy one refuses the sign-in naming the port)
+  waits 10 minutes for `GET /callback` and closes on the first answer.
   `mcp.oauth.complete` takes the same address pasted from another device. The
   answer must carry the flow's `state` and the `iss` the server announced
   (RFC 9207); an error code is shown sanitized, its description never.
@@ -192,6 +194,28 @@ hosts, whose URL is the `client_id`: `client_name`, `redirect_uris`
 (`authorization_code`, `refresh_token`), `response_types` (`code`) and
 `token_endpoint_auth_method: none`. Servers that support it then need no
 registration, show one stable client, and Vercel becomes possible.
+
+## Gmail
+
+The `gmail` preset is Google's Gmail MCP server (`GMAIL_MCP_URL`,
+`packages/contracts/src/mcp-presets.ts`). Google offers no registration, so it
+signs in with the owner's own Google client: pasted in MCP Servers or a Mail
+trigger's form, or handed over by a mochi as its browser's download
+(`McpOAuth.keepClient`, [Mail trigger](mochis.md#mail-trigger)).
+`hasOwnClient` says whether one is kept. For any server at that URL:
+
+- The scope is frozen at `gmail.readonly` (`GMAIL_MCP_SCOPE`): the
+  definition's, a saved record's, or a challenge's scope is ignored, an
+  `insufficient_scope` is not recorded and offers no wider sign-in.
+- A 403 from Google on a tool call reaches the agent as an `isError` tool
+  result that says the connector is read-only (`readOnlyRefusal`), so it
+  neither retries nor asks the user for more access. Boite filters no tool.
+- Google sign-ins (issuer `https://accounts.google.com`) add
+  `access_type=offline` and `prompt=consent`, Google's way to a refresh token
+  (`oauth-protocol.ts` `authorizationUrl`).
+
+Mail triggers read through the same server and its tokens even when it is off
+for conversations.
 
 ## Provider support
 

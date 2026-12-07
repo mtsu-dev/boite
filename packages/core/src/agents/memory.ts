@@ -176,8 +176,8 @@ export class MemoryKeeper {
 
   close(): void { this.#closed = true; this.#off(); this.tidy.close(); }
 
-  /** A memory pass or tidy child: delegation delivers its answer nowhere and lets it run while the team rests. */
-  owns(threadId: string): boolean { return this.#keepers.has(threadId) || this.#ended.has(threadId) || this.tidy.owns(threadId); }
+  /** A memory pass, tidy or mail sort child: delegation delivers its answer nowhere and lets it run while the team rests. */
+  owns(threadId: string): boolean { return this.#keepers.has(threadId) || this.#ended.has(threadId) || this.tidy.owns(threadId) || this.#store.mail.sorter.owns(threadId); }
   busy(): boolean { return this.#keepers.size > 0 || this.tidy.busy(); }
   /** The agent's last pass: running, or how it ended. Null before the first. */
   lastPass(agentId: string): Pass | null {

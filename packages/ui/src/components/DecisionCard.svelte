@@ -2,6 +2,7 @@
   import { Scale } from '@lucide/svelte';
   import type { DecisionAsk, QuestionAnswer } from '@boite/contracts';
   import { keepFocus } from '../lib/focus';
+  import { mailPlanText } from '../lib/mail-plan';
   import { openDecisionReview } from '../lib/question-page';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -41,6 +42,8 @@
   } = $props();
 
   const words = $derived(strings.decisions);
+  /** A Mail trigger's plan (`boite mochi mail plan`) reads in the user's language; any other card as its mochi wrote it. */
+  const shown = $derived(decision.mail ? mailPlanText(decision.mail) : { title: text, lines: decision.lines, notDone: decision.notDone });
   let busy = $state(false);
 
   async function pick(optionId: 'go' | 'later'): Promise<void> {
@@ -58,10 +61,10 @@
 
 <!-- An answer this client just sent clears the pending list before the card's answer arrives: it stays busy until then. -->
 {#if answer !== null || (!pending && !busy)}
-  <div class="decision-card resolved" data-testid="decision-card" data-state={answer === null ? 'closed' : 'answered'} data-outcome={answer?.optionIds[0]} title={[text, ...decision.lines.map((line) => `- ${line}`)].join('\n')}>
+  <div class="decision-card resolved" data-testid="decision-card" data-state={answer === null ? 'closed' : 'answered'} data-outcome={answer?.optionIds[0]} title={[shown.title, ...shown.lines.map((line) => `- ${line}`)].join('\n')}>
     <span class="glyph"><Scale size={15} strokeWidth={1.75} /></span>
     <span class="verdict ui-label" data-testid="decision-verdict">{verdict(answer)}</span>
-    <span class="given ui-label">{text}</span>
+    <span class="given ui-label">{shown.title}</span>
   </div>
 {:else}
   <div class="decision-card" class:docked data-testid="decision-card" data-state="pending" role="group" aria-label={words.heading}>
@@ -71,14 +74,14 @@
         <span class="muted ui-label">{words.heading}</span>
       </div>
     {/if}
-    <p class="title" data-testid="decision-title">{text}</p>
+    <p class="title" data-testid="decision-title">{shown.title}</p>
     <div class="goes">
       <p class="lead">{words.goes}</p>
       <ul data-testid="decision-lines">
-        {#each decision.lines as line, index (index)}<li>{line}</li>{/each}
+        {#each shown.lines as line, index (index)}<li>{line}</li>{/each}
       </ul>
     </div>
-    <p class="not-done" data-testid="decision-not-done">{fill(words.notDone, { text: decision.notDone })}</p>
+    <p class="not-done" data-testid="decision-not-done">{fill(words.notDone, { text: shown.notDone })}</p>
 
     <!-- The app's one decision pair (DecisionActions.svelte): outlines first, the solid primary last. -->
     <DecisionActions>

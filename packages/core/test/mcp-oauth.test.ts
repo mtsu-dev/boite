@@ -217,6 +217,42 @@ test('a client comes from the owner, the server\'s settings or Boite\'s metadata
   expect((await client.call('mcp.oauth.status', { id: cimd.id })).state).toBe('disconnected');
 });
 
+test('a server that takes only the owner\'s client keeps the port of its redirect address: a busy one is said, never swapped, and a renewal needs none', async () => {
+  const client = await harness.connect();
+  const closed = fixture({ registration: false, clients: { 'owner-client': 'owner-client-secret-value' }, expiresIn: [30, 3600] });
+  const owned = await client.call('mcp.save', signsIn(closed.mcpUrl, { name: 'Closed' }));
+  const asked = await client.call('mcp.oauth.start', { id: owned.id });
+  const port = Number(new URL(asked.redirectUri!).port);
+  const given = { client: { id: 'owner-client', secret: 'owner-client-secret-value' } };
+  const busy = `port ${port} is taken by another program, and the sign-in comes back to http://127.0.0.1:${port}/callback only, the redirect address of your own client: close that program, then sign in again`;
+  const occupy = () => Bun.serve({ hostname: '127.0.0.1', port, fetch: () => new Response('another program') });
+  // Another program took the port between the address the owner registered and the sign-in.
+  let other = occupy();
+  try {
+    expect(await failure(client.call('mcp.oauth.start', { id: owned.id, ...given }))).toMatchObject({ message: `Could not start the sign-in to Closed: ${busy}` });
+    expect(await client.call('mcp.oauth.status', { id: owned.id })).toMatchObject({ state: 'disconnected', error: busy });
+  } finally { await other.stop(true); }
+  const pending = await client.call('mcp.oauth.start', { id: owned.id, ...given });
+  expect(pending.redirectUri).toBe(asked.redirectUri);
+  await fetch(await closed.authorize(pending.url!)).then(response => response.text());
+  expect((await client.call('mcp.oauth.status', { id: owned.id })).state).toBe('connected');
+
+  // The first token ends within a minute: it renews at the token endpoint while the port is taken.
+  other = occupy();
+  try {
+    const { threadId } = await echoThread(harness, client);
+    const agent = agentProxy(threadId, 'boite-managed-closed');
+    const answered = await agent.post(req(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'agent', version: '1' } }));
+    expect(answered.status).toBe(200);
+    await answered.text();
+    expect(closed.tokenRequests.map(entry => entry.grant)).toEqual(['authorization_code', 'refresh_token']);
+    // Signing in again, with the client the server kept, waits for the same port too.
+    await client.call('mcp.oauth.disconnect', { id: owned.id });
+    expect(await failure(client.call('mcp.oauth.start', { id: owned.id }))).toMatchObject({ message: `Could not start the sign-in to Closed: ${busy}` });
+  } finally { await other.stop(true); }
+  expect((await client.call('mcp.oauth.start', { id: owned.id })).redirectUri).toBe(asked.redirectUri);
+});
+
 test('only the owner signs in, the machine policy stops it, a refused scope is asked for again, and removing or moving a server revokes its tokens', async () => {
   const upstream = fixture();
   const owner = await harness.connect();

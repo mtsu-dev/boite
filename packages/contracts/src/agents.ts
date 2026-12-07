@@ -4,6 +4,7 @@ import type { AgentRights } from './agent-rights.ts';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
 import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
+import type { AgentMailbox, AgentMailFilter, AgentMailItem, AgentMailTriage } from './agent-mail';
 
 /**
  * A persistent agent is a thread with an identity. Its conversation is its own
@@ -192,11 +193,15 @@ export type AgentTriggerPrEvent = typeof AGENT_TRIGGER_PR_EVENTS[number];
 export type AgentTriggerSource =
   | { kind: 'webhook' }
   | { kind: 'file'; projectId: string; patterns: string[]; debounceMs: number }
-  | { kind: 'pr'; projectId: string; events: AgentTriggerPrEvent[] };
+  | { kind: 'pr'; projectId: string; events: AgentTriggerPrEvent[] }
+  /** New mail in one of the mochi's mailboxes (agent-mail.ts); `triage`: a model of its own reads each mail first. */
+  | { kind: 'mail'; mailboxId: string; filter: AgentMailFilter; triage?: AgentMailTriage };
 export type AgentTriggerEvent =
   | { kind: 'webhook'; summary: string; eventName?: string }
   | { kind: 'file'; paths: string[]; more?: number }
-  | { kind: 'pr'; events: AgentTriggerPrEvent[]; url: string; additional?: { events: AgentTriggerPrEvent[]; url: string }[] };
+  | { kind: 'pr'; events: AgentTriggerPrEvent[]; url: string; additional?: { events: AgentTriggerPrEvent[]; url: string }[] }
+  /** more: mails past the first ones, which the next wake brings. */
+  | { kind: 'mail'; mails: AgentMailItem[]; more?: number };
 export interface AgentTriggerConfig {
   agentId: string;
   name: string;
@@ -356,12 +361,12 @@ export interface AgentMergeCandidate {
 /**
  * What refuses a merge as checked, before anything is written: a rights list
  * past `AGENT_RIGHTS_LINES_MAX` lines, more notebooks than a mochi keeps,
- * more skills than its context lists, more routines, triggers or projects
- * than a mochi holds, or brain rules (AGENTS.md) past what a turn reads.
+ * more skills than its context lists, more routines, triggers, mailboxes or
+ * projects than a mochi holds, or brain rules (AGENTS.md) past what a turn reads.
  */
 export type AgentMergeProblem =
   | { kind: 'rights'; list: 'alone' | 'ask' | 'never'; lines: number; max: number }
-  | { kind: 'notebooks' | 'skills' | 'routines' | 'triggers' | 'projects'; count: number; max: number }
+  | { kind: 'notebooks' | 'skills' | 'routines' | 'triggers' | 'mailboxes' | 'projects'; count: number; max: number }
   | { kind: 'rules'; characters: number; max: number };
 /** The merge of the checked mochis, as it would go now. */
 export interface AgentMergePlan {
@@ -528,6 +533,8 @@ export interface AgentsSnapshot {
   routines: AgentRoutine[];
   /** Absent when connected to a core predating event triggers. */
   triggers?: AgentTrigger[];
+  /** Absent when connected to a core predating Mail triggers. */
+  mailboxes?: AgentMailbox[];
   status: AgentStatus[];
   /** Every agent's desk, open threads first, then the newest settled ones. */
   watches: AgentWatch[];
@@ -748,9 +755,14 @@ export interface AgentsRpcMethods {
    * (`boite mochi checkpoints`), the owner or a paired device.
    */
   'agents.checkpoints': { params: { threadId?: string; agentId?: string; routineId?: string }; result: AgentCheckpoint[] };
-  'agents.trigger.save': { params: { id?: string; expectedRevision?: number; value: AgentTriggerConfig }; result: { trigger: AgentTrigger; secret?: string } };
-  'agents.trigger.remove': { params: { triggerId: string }; result: { removed: true } };
-  'agents.trigger.test': { params: { triggerId: string; requestId: string }; result: { outcome: NonNullable<AgentTrigger['lastOutcome']>; turnId: string | null } };
+  /**
+   * The owner's, or a mochi's on its own triggers from its own conversation
+   * (`threadId`): never a webhook's secret, and a Mail trigger it creates or
+   * points at another mailbox only as a Go on its plan card names it.
+   */
+  'agents.trigger.save': { params: { id?: string; expectedRevision?: number; value: AgentTriggerConfig; threadId?: string }; result: { trigger: AgentTrigger; secret?: string } };
+  'agents.trigger.remove': { params: { triggerId: string; threadId?: string }; result: { removed: true } };
+  'agents.trigger.test': { params: { triggerId: string; requestId: string; threadId?: string }; result: { outcome: NonNullable<AgentTrigger['lastOutcome']>; turnId: string | null } };
   'agents.trigger.rotateSecret': { params: { triggerId: string }; result: { trigger: AgentTrigger; secret: string } };
   /**
    * An event from outside Boite (a CI job, a script) for a bot, named by id or

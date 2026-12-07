@@ -44,7 +44,7 @@ export function policyFixture(kind: string | null): PolicyState {
     case 'lan': return fakePolicy({ network: { lan: false } });
     case 'broken': return fakePolicy({ ...MANAGED_POLICY, updates: { ...MANAGED_POLICY.updates, app: 'off' } }, [
       { file: FILE, field: 'updates.app', expected: '"off" or "check" or "auto"', message: `${FILE}: updates.app is "weekly"; expected "off" or "check" or "auto"` },
-      { file: FILE, field: 'telemetry', expected: 'one of analytics, updates, providers, gateway, quotaReads, plugins, mcp, issueReports, dictation, previews, agentBrowser, agentDesktop, network, pullRequests, modelPrices', message: `${FILE}: telemetry is an unknown key` }
+      { file: FILE, field: 'telemetry', expected: 'one of analytics, updates, providers, gateway, quotaReads, plugins, mcp, issueReports, dictation, previews, agentBrowser, agentDesktop, network, pullRequests, modelPrices, mailTriggers', message: `${FILE}: telemetry is an unknown key` }
     ]);
     case 'closed': return fakePolicy(STRICTEST_POLICY, [
       { file: FILE, field: '(file)', expected: 'a JSON object', message: `${FILE}: not valid JSON (Unexpected token } in JSON at position 212); every policy key takes its strictest value until it is fixed` }
@@ -75,7 +75,7 @@ const FORBIDS: Record<PolicyKey, string> = {
   quotaReads: 'Quota reads', 'plugins.install': 'Plugin installs', 'plugins.recommended': 'Recommended plugin checks', mcp: 'Boite-managed MCP servers', issueReports: 'Issue reports',
   dictation: 'Dictation', 'previews.remoteResources': 'Remote resources in previews', agentBrowser: 'The agent browser', 'agentBrowser.searchUrl': 'This search address', agentDesktop: 'The agent desktop',
   'network.lan': 'Listening on the local network', 'network.tailscaleServe': 'Tailscale HTTPS serving', 'network.groups': 'Groups', 'network.contacts': 'Contacts',
-  'network.push': 'Push notifications', pullRequests: 'Pull request reads', modelPrices: 'Model price updates'
+  'network.push': 'Push notifications', pullRequests: 'Pull request reads', modelPrices: 'Model price updates', mailTriggers: 'Mail triggers'
 };
 
 /** The core's refusal of a key the policy forbids, with the same message and data. */
@@ -141,6 +141,7 @@ const dictationOff = when('dictation', values => values.dictation === 'off');
 const browserOff = when('agentBrowser', values => values.agentBrowser === false);
 const desktopOff = when('agentDesktop', values => values.agentDesktop === false);
 const pullRequestsOff = when('pullRequests', values => values.pullRequests === false);
+const mailOff = when('mailTriggers', values => values.mailTriggers === false);
 const updatesOff = (values: AdminPolicy, kind: 'app' | 'server' | 'agents') => values.updates?.[kind] === 'off';
 
 /** The core's RPC gate (`policy-gate.ts`), rule for rule. */
@@ -207,6 +208,10 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'desktop.start': desktopOff,
   'desktop.run': desktopOff,
   'desktop.tool': desktopOff,
+  'agents.mail.plan': mailOff,
+  'agents.mail.client': mailOff,
+  'agents.mail.access': mailOff,
+  'agents.mail.connect': mailOff,
 };
 
 /** The methods the fake gate holds a rule for: the parity test compares them with the core's. */

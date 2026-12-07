@@ -19,6 +19,11 @@ export interface OAuthFixtureOptions {
   authMethods?: string[];
   /** Clients registered ahead of time: id to secret, empty for a public client. */
   clients?: Record<string, string>;
+  /**
+   * Tools of the MCP endpoint beside its own: a result to answer, a raw
+   * response, or undefined to fall through. `scope`: the token's.
+   */
+  tools?: (name: string, args: Record<string, unknown>, scope: string) => unknown;
 }
 
 interface Grant { client: string; scope: string; access: string; refresh: string; expiresAt: number }
@@ -41,6 +46,8 @@ export interface OAuthFixture {
   expireAccess(): void;
   /** Every grant is withdrawn: a refresh answers invalid_grant. */
   revokeGrants(): void;
+  /** The next read of the protected resource metadata, and only that one, waits for `release`; `held` tells whether it came. */
+  holdMetadata(): { held: () => boolean; release: () => void };
   /** Plays the user who consents: the address the browser is sent back to. */
   authorize(url: string): Promise<string>;
   stop(): Promise<void>;
@@ -54,6 +61,7 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
   const grants: Grant[] = [];
   const expiries = options.expiresIn ?? [3600];
   let issuedCount = 0;
+  let metadataHold: { held: boolean; done: Promise<void> } | null = null;
   const state = {
     requests: [] as string[],
     registrations: [] as Record<string, unknown>[],
@@ -85,6 +93,8 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
       const resourceMetadata = `${origin}/.well-known/oauth-protected-resource/mcp`;
       state.requests.push(`${request.method} ${url.pathname}`);
       if (url.pathname === '/.well-known/oauth-protected-resource/mcp') {
+        const gate = metadataHold;
+        if (gate !== null) { metadataHold = null; gate.held = true; await gate.done; }
         return json({ resource: mcpUrl, authorization_servers: [issuer], scopes_supported: ['notes:read'] });
       }
       if (url.pathname === '/.well-known/oauth-authorization-server/as') {
@@ -177,9 +187,14 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
           return new Response('sign in', { status: 401, headers: { 'www-authenticate': `Bearer resource_metadata="${resourceMetadata}", scope="notes:read"` } });
         }
         if (request.method !== 'POST') return new Response(null, { status: 405 });
-        const message = await request.json() as { id?: number; method: string; params?: { name?: string; protocolVersion?: string } };
+        const message = await request.json() as { id?: number; method: string; params?: { name?: string; protocolVersion?: string; arguments?: Record<string, unknown> } };
         if (message.id === undefined) return new Response(null, { status: 202 });
         const answer = (result: unknown) => json({ jsonrpc: '2.0', id: message.id, result });
+        if (message.method === 'tools/call' && options.tools !== undefined) {
+          const out = await options.tools(message.params?.name ?? '', message.params?.arguments ?? {}, grant.scope);
+          if (out instanceof Response) return out;
+          if (out !== undefined) return answer(out);
+        }
         if (message.method === 'initialize') return answer({ protocolVersion: message.params?.protocolVersion ?? '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'oauth-fixture', version: '1' } });
         if (message.method === 'tools/list') return answer({ tools: [{ name: 'whoami', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }, { name: 'write_note', inputSchema: { type: 'object' } }] });
         if (message.method === 'tools/call' && message.params?.name === 'whoami') return answer({ content: [{ type: 'text', text: `You called with ${authorization}` }] });
@@ -203,6 +218,12 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
     current: () => grants.at(-1),
     expireAccess: () => { for (const grant of grants) grant.expiresAt = 0; },
     revokeGrants: () => { grants.splice(0); },
+    holdMetadata: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const gate = { held: false, done: promise };
+      metadataHold = gate;
+      return { held: () => gate.held, release: () => { if (metadataHold === gate) metadataHold = null; resolve(); } };
+    },
     authorize: async url => {
       const response = await fetch(url, { redirect: 'manual' });
       if (response.status !== 302) throw new Error(`authorize answered ${response.status}: ${await response.text()}`);

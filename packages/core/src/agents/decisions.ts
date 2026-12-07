@@ -12,7 +12,7 @@
  */
 import {
   checkDecisionAsk, DECISION_HOLD_MS, DECISION_OPTIONS, DECISION_TITLE_MAX, rightLine, sameDecision, sameRight,
-  type AgentProfile, type DecisionAsk, type DecisionReview, type QuestionAnswer, type QuestionRequest, type RequestId, type ThreadSummary,
+  type AgentMailPlan, type AgentProfile, type DecisionAsk, type DecisionReview, type QuestionAnswer, type QuestionRequest, type RequestId, type ThreadSummary,
 } from '@boite/contracts';
 import { checkSurface } from '../agent.ts';
 import type { Core } from '../core.ts';
@@ -36,6 +36,10 @@ export interface DecisionRecord {
   answeredAt: number | null;
   /** This Go was spent on a proposal for the Alone list. */
   proposed?: true;
+  /** A Mail trigger's plan card (`agents.mail.plan`): what its Go covers. */
+  mail?: AgentMailPlan;
+  /** What of that plan its Go was spent on: the client imported, the connected Gmail linked, the trigger created; each once. */
+  mailSpent?: ('client' | 'access' | 'trigger')[];
 }
 
 interface DecisionBook { decisions: DecisionRecord[]; refusedAlone: string[] }
@@ -83,7 +87,7 @@ export class AgentDecisions {
   }
 
   /** `questions.ask` with `decision`: checked, refused while the same card waits or was held back, then drawn and written down. */
-  ask(thread: ThreadSummary, params: { text: unknown; decision?: unknown; options?: unknown; multiple?: unknown; open?: unknown }): { questionId: RequestId } {
+  ask(thread: ThreadSummary, params: { text: unknown; decision?: unknown; options?: unknown; multiple?: unknown; open?: unknown }, mail?: AgentMailPlan): { questionId: RequestId } {
     const agentId = this.#ownAgent(thread);
     if (agentId === null) throw refused('decision: a decision card is a mochi\'s, asked from its own conversation; ask a plain question with boite ask', { field: 'decision', threadId: thread.id });
     if (params.options !== undefined || params.multiple !== undefined || params.open !== undefined) {
@@ -94,7 +98,8 @@ export class AgentDecisions {
     const checked = checkDecisionAsk(params.decision);
     if (!checked.ok) throw refused(checked.message, { field: checked.field });
     const review = checked.value.review === undefined ? undefined : this.#review(thread, checked.value.review);
-    const decision: DecisionAsk = { lines: checked.value.lines, notDone: checked.value.notDone, ...(review === undefined ? {} : { review }) };
+    // A plan card's lines are the core's (mail/mailboxes.ts); `boite ask --decide` never brings `mail`.
+    const decision: DecisionAsk = { lines: checked.value.lines, notDone: checked.value.notDone, ...(review === undefined ? {} : { review }), ...(mail === undefined ? {} : { mail }) };
     const waiting = this.#core.threads.listQuestions(thread.id).find(question => question.decision !== undefined && sameDecision(question.decision, decision));
     if (waiting !== undefined) throw refused(`decision: this same card is still open (${waiting.id}); wait for the user's answer`, { field: 'decision', questionId: waiting.id });
     const now = Date.now();
@@ -104,7 +109,7 @@ export class AgentDecisions {
     }
     const asked = this.#core.threads.cards.drawAsync(thread, { text: title, options: DECISION_OPTIONS.map(option => ({ ...option })), allowText: false, multiple: false, async: true, decision });
     const book = this.#book(agentId);
-    book.decisions.push({ id: asked.questionId, threadId: thread.id, title, lines: decision.lines, notDone: decision.notDone, askedAt: now, answer: null, answeredAt: null });
+    book.decisions.push({ id: asked.questionId, threadId: thread.id, title, lines: decision.lines, notDone: decision.notDone, askedAt: now, answer: null, answeredAt: null, ...(mail === undefined ? {} : { mail }) });
     this.#write(agentId, book);
     return asked;
   }
@@ -168,6 +173,24 @@ export class AgentDecisions {
     const go = book.decisions.filter(record => record.answer === 'go' && record.proposed !== true).at(-1);
     if (go === undefined) return;
     go.proposed = true;
+    this.#write(agentId, book);
+  }
+
+  /**
+   * The newest Go on a Mail plan card for this mailbox, answered within
+   * `within` ms, with what it still covers: null when there is none.
+   */
+  mailGo(agentId: string, mailboxId: string, within: number, now = Date.now()): DecisionRecord | null {
+    return this.#book(agentId).decisions.filter(record => record.answer === 'go' && record.mail?.mailboxId === mailboxId
+      && record.answeredAt !== null && now - record.answeredAt < within).at(-1) ?? null;
+  }
+
+  /** That Go spent on one step of its plan; runs in the transaction of the step. */
+  spendMail(agentId: string, questionId: RequestId, part: 'client' | 'access' | 'trigger'): void {
+    const book = this.#book(agentId);
+    const record = book.decisions.find(entry => entry.id === questionId);
+    if (record === undefined) return;
+    record.mailSpent = [...new Set([...(record.mailSpent ?? []), part])];
     this.#write(agentId, book);
   }
 }

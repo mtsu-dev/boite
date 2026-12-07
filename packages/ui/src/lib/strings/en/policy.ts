@@ -51,7 +51,8 @@ export const strings = {
       'network.push': 'Push notifications',
       pullRequests: 'Pull requests',
       mcp: 'Boite-managed MCP servers',
-      modelPrices: 'Model price updates'
+      modelPrices: 'Model price updates',
+      mailTriggers: 'Mail triggers'
     },
     values: {
       on: 'Allowed',
