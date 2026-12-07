@@ -2354,8 +2354,8 @@ Chromium held to four cores, Chrome 158, the production UI as the viewer
 | Drag on a pad, pictures a second | 12 to 20 | 33 to 39 |
 | Awake tab, nobody watching | 22 % | 10 % |
 
-Scrolling sends 24 → 45 to 54 pictures a second, each at full size under
-960 px instead of half: 2 to 9 times the bytes while the page moves. A busy
+Scrolling sends 23 to 32 → 44 to 54 pictures a second, each at full size
+under 960 px instead of half: 1.5 to 9 times the bytes while the page moves. A busy
 page (its scripts take 30 ms in every 50) still answers a click in 59 to
 112 ms, most of it Chromium's own work and the page read each picture
 carries. Sent as WebCodecs video instead, the same pages would take 4 to

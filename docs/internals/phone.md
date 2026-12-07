@@ -801,7 +801,7 @@ pictures to the phone on a websocket of their own
 ([the agent's browser](browser.md#watching-it)): JPEGs sized to the phone's
 screen (at most twice its CSS width, and its CSS width when the browser draws
 without a GPU), some twenty-five a second while the page moves on a link that
-carries them, up to thirty for a second after a tap, a key or a scroll,
+carries them, up to sixty for a second after a tap, a key or a scroll,
 smaller only when a picture wider than 960 pixels scrolls, and nothing while
 the page rests. The phone acknowledges each picture, so a
 slow link is sent the next only once the last arrived, and decodes one at a
