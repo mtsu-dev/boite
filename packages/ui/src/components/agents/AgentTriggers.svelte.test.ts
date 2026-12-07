@@ -370,12 +370,10 @@ test('the sorting models are asked for once: no "no model" before the answer, an
   await view.refresh();
   const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
   const original = client.call.bind(client);
-  const asked: PromiseWithResolvers<{ models: [] }>[] = [];
+  const asked: { resolve: (value: { models: [] }) => void; reject: (error: Error) => void }[] = [];
   vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) => {
     if (method !== 'agents.mail.models') return original(method as never, params as never);
-    const answer = Promise.withResolvers<{ models: [] }>();
-    asked.push(answer);
-    return answer.promise;
+    return new Promise<{ models: [] }>((resolve, reject) => { asked.push({ resolve, reject }); });
   }) as typeof client.call);
   const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
   const click = (id: string) => flushSync(() => element(id).click());
