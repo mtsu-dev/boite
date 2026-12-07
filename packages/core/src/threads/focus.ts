@@ -222,10 +222,8 @@ export class ThreadFocus {
   }
 
   private async prepare(threadId: ThreadId): Promise<void> {
-    // Warmed under the setup the clients were told of; a reload that moves the agent's copy meanwhile (its PATH put back,
-    // or another copy named) leaves nothing warm of the old one.
+    // Warmed under the setup the clients were told of.
     while (!this.#core.providers.isPublished()) await this.#core.providers.published();
-    const moved = this.#core.providers.copiesMoved();
     const thread = this.#core.threads.require(threadId);
     const provider = this.#core.providers.require(thread.providerId);
     const driver = getDriver(provider.protocol);
@@ -241,16 +239,24 @@ export class ThreadFocus {
     if (threadActive(latest.status)) return;
     const protection = this.#core.sharedAccess.execution.prepare(threadId);
     if (protection) await protection;
-    // Started from the descriptor published now: a reload during those waits may have named another copy.
+    // Started from the descriptor published now, and only while the agent and its account still run: a reload, the
+    // agent turned off or the account removed during those waits. A reload that moves the agent's copy while it warms (its
+    // PATH put back, or another copy named) leaves nothing warm of the old one, and nothing stays warm of an agent
+    // turned off meanwhile.
     while (!this.#core.providers.isPublished()) await this.#core.providers.published();
     const ready = this.#core.threads.require(threadId);
+    const moved = this.#core.providers.copiesMoved(ready.providerId);
     if (ready.selectionVersion !== latest.selectionVersion || ready.sessionGeneration !== latest.sessionGeneration || ready.archived || threadActive(ready.status)) return;
     const current = this.#core.providers.get(ready.providerId);
-    if (current?.protocol !== provider.protocol) return;
+    if (current?.protocol !== provider.protocol || this.#closed || this.#core.stopping) return;
+    if (this.#core.plugins.blocksAccount(ready.accountId) || this.#core.journal.getAccount(ready.accountId) === null) return;
+    const off = (): boolean => this.#core.providers.summary(current.id)?.enabled !== true;
+    if (off()) return;
+    assertDriverRunnable(current.protocol, this.#core.providers.summary(current.id), account);
     try {
       await driver.prepare(this.#core.threads.contexts.makeSessionContext(ready, current, account));
     } finally {
-      if (this.#core.providers.copiesMoved() !== moved) {
+      if (this.#core.providers.copiesMoved(ready.providerId) !== moved || off()) {
         const now = this.#core.journal.getThread(threadId);
         if (now?.status !== undefined && threadActive(now.status)) this.#stale.add(threadId);
         else releaseMoved(threadId);

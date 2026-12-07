@@ -106,7 +106,7 @@ export async function runNpmUpdate(npm: NpmUpdate, run: () => Promise<string>, e
 /** What {@link installKeepingStart} asks of the updater. */
 export interface PutBack {
   /** Resolves once the agent prints its version (`command` when given, else what PATH resolves), and throws when it does not start. */
-  starts: (command?: ResolvedCommand) => Promise<string>;
+  starts: (command?: ResolvedCommand, profile?: OsProfile) => Promise<string>;
   install: (npm: NpmUpdate) => Promise<string>;
   /** The new release is known broken: skip it, so neither automatic updates nor Update all install it again. */
   broken: () => unknown;
@@ -148,10 +148,11 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   let answered = '';
   // What PATH resolves, and it again when it is the copy npm installed, read together with no reload under way: by the
   // setup published now, then by the one the update was asked under (a reload may name that copy otherwise, or another).
-  const answering = (): { now: ResolvedCommand | null; ours: ResolvedCommand | null } => {
+  // Each read keeps its profile, whose version arguments ask that copy.
+  const answering = (): { now: ResolvedCommand | null; ours: ResolvedCommand | null; profile: OsProfile } => {
     const reads = [io.now(), io.profile].map((profile) => {
       const now = resolveCommand(profile, false, true);
-      return { now, ours: now !== null && installedHere(npm.install, programBehindWrappers(now.shown)) ? now : null };
+      return { now, ours: now !== null && installedHere(npm.install, programBehindWrappers(now.shown)) ? now : null, profile };
     });
     return reads.find((read) => read.ours !== null) ?? reads[0]!;
   };
@@ -170,7 +171,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
       recheckVersions();
     }
     const read = answering();
-    return { ...read, started: read.ours === null ? null : io.starts(read.ours) };
+    return { ...read, started: read.ours === null ? null : io.starts(read.ours, read.profile) };
   });
   const fails = async (): Promise<string | null> => {
     let reason = '';
@@ -198,7 +199,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   const installedRuns = async (): Promise<boolean> => {
     // By the profile published now, then by the one asked for: the copy written stays the one in npm's prefix.
     for (const entry of [...installedEntries(npm.install, io.now(), reached), ...installedEntries(npm.install, io.profile, reached)]) {
-      const version = await on(() => io.starts(entry.command).catch(() => null));
+      const version = await on(() => io.starts(entry.command, entry.profile).catch(() => null));
       if (version === null || !entry.fits(version)) continue;
       answered = version;
       return true;
@@ -250,7 +251,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
  * must lead into the installed package. A file of the package no candidate reaches any more is
  * not the agent: a release that dropped its command does not start.
  */
-function installedEntries(install: NpmInstall, profile: OsProfile, reached: ReadonlyMap<string, string>): { command: ResolvedCommand; fits: (version: string) => boolean }[] {
+function installedEntries(install: NpmInstall, profile: OsProfile, reached: ReadonlyMap<string, string>): { command: ResolvedCommand; fits: (version: string) => boolean; profile: OsProfile }[] {
   const names = binNames(install.packageDir);
   // The `node_modules` the package sits in: `<prefix>/lib/node_modules`, or `<prefix>\\node_modules` on Windows.
   const root = join(install.packageDir, ...install.name.split('/').map(() => '..'));
@@ -272,7 +273,7 @@ function installedEntries(install: NpmInstall, profile: OsProfile, reached: Read
       if (path !== undefined) command = { executable: path, prefix: [], shown: path, updateEnv };
     }
     if (command === null || !installedHere(install, command.shown)) return [];
-    return [{ command, fits: (version: string) => candidate.major === undefined || candidate.major === Number.parseInt(version, 10) }];
+    return [{ command, fits: (version: string) => candidate.major === undefined || candidate.major === Number.parseInt(version, 10), profile }];
   });
 }
 

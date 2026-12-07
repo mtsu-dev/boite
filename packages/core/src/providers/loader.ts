@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { npmInstallOf } from './npm.ts';
 import { nodeManagerState, realpathOr, refreshNodeManagers, restoreNodeManagerState, sameNodeManagerState } from './node-managers.ts';
 import { forgetWhich } from './which.ts';
 import {
@@ -348,22 +349,28 @@ export class ProviderRegistry {
     if (snapshot.paths !== undefined && !sameNodeManagerState(nodeManagerState(), snapshot.paths)) {
       restoreNodeManagerState(snapshot.paths);
       forgetWhich();
-      this.#copiesMoved += 1;
+      this.#pathsPutBack += 1;
     }
   }
 
-  #copiesMoved = 0;
+  #pathsPutBack = 0;
+  readonly #moved = new Map<ProviderId, number>();
 
-  /**
-   * How many times a reload moved the copies agents start from: one that failed put back the PATH it had changed, or one
-   * that succeeded named another copy or PATH. An agent started across one may run a copy no client is told of.
-   */
-  copiesMoved(): number {
-    return this.#copiesMoved;
+  /** How many times a reload that failed put back the PATH it had changed. */
+  pathsPutBack(): number {
+    return this.#pathsPutBack;
   }
 
-  noteCopiesMoved(): void {
-    this.#copiesMoved += 1;
+  /**
+   * How many times a reload moved the copy agent `id` starts from: one that failed put back the PATH it had changed, or
+   * one that succeeded named another copy or PATH for it. An agent started across one may run a copy no client is told of.
+   */
+  copiesMoved(id: ProviderId): number {
+    return this.#pathsPutBack + (this.#moved.get(id) ?? 0);
+  }
+
+  noteCopiesMoved(ids: Iterable<ProviderId>): void {
+    for (const id of ids) this.#moved.set(id, (this.#moved.get(id) ?? 0) + 1);
   }
 
   /** What the clients were told of while a reload holds a setup it has not announced (`reloadNow`), else null. */
@@ -788,10 +795,13 @@ export function registerProviderMethods(core: Core): void {
   // The reload announces what the load changed, once, before any client is answered with it.
   // A reload that fails puts back the registry last announced: nothing may read a setup no client was told of.
   // Each provider's program as known, read with no start, by its path and what that path leads to now (a link of the
-  // user's repointed, the copy behind a launcher): what a warm agent of that provider was started as.
+  // user's repointed, the copy behind a launcher, the npm prefix it reaches, which tells apart two Node versions sharing
+  // one `lib/node_modules`): what a warm agent of that provider was started as.
   const copies = (): Map<ProviderId, string> => new Map([...core.providers.snapshot().entries].map(([id, entry]) => {
     const profile = profileFor(entry.descriptor), command = profile === undefined ? null : resolveCommand(profile, false);
-    return [id, JSON.stringify(command === null ? null : [command.executable, command.prefix, realpathOr(command.executable), realpathOr(programBehindWrappers(command.shown))])];
+    if (command === null) return [id, 'null'];
+    const behind = programBehindWrappers(command.shown), prefix = npmInstallOf(behind)?.prefix;
+    return [id, JSON.stringify([command.executable, command.prefix, realpathOr(command.executable), realpathOr(behind), prefix === undefined ? null : realpathOr(prefix)])];
   }));
   // The programs as of the last setup announced (startup's, then each reload's): a link repointed since then counts as a
   // move at the next reload, even when it moved before that reload began.
@@ -815,10 +825,10 @@ export function registerProviderMethods(core: Core): void {
       core.providers.holdAnnounced(null);
       announce('a reload', true, commit);
     } catch (error) {
-      const moved = core.providers.copiesMoved();
+      const putBack = core.providers.pathsPutBack();
       core.providers.restore(announced);
       // A warm agent may have started under the PATH just put back.
-      if (core.providers.copiesMoved() !== moved) letMovedGo(() => true);
+      if (core.providers.pathsPutBack() !== putBack) letMovedGo(() => true);
       throw error;
     } finally {
       core.providers.holdAnnounced(null);
@@ -829,7 +839,7 @@ export function registerProviderMethods(core: Core): void {
       const after = copies(), pathMoved = !sameNodeManagerState(nodeManagerState(), announced.paths);
       const moved = (id: ProviderId): boolean => pathMoved || before.get(id) !== after.get(id);
       known = after;
-      if ([...new Set([...before.keys(), ...after.keys()])].some(moved)) core.providers.noteCopiesMoved();
+      core.providers.noteCopiesMoved([...new Set([...before.keys(), ...after.keys()])].filter(moved));
       letMovedGo(moved);
     } catch (error) {
       core.log('warn', `letting go of agents a reload moved: ${error instanceof Error ? error.message : String(error)}`);

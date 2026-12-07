@@ -950,9 +950,11 @@ with, since letting it go would end that work. A failed reload whose managers
 read the same places as before puts nothing back and lets nothing go. A
 reload that succeeds and changes the PATH (a manager's default moved), or the
 program an agent is found as or what its path leads to since the last setup
-announced (a link repointed), lets that agent's warm processes go the same way,
-so a conversation's next turn runs the copy the agent list shows; a warm-up
-that waited through it starts from the setup it published.
+announced (a link repointed, the npm prefix it reaches when two Node versions
+share their packages), lets that agent's warm processes go the same way, so a
+conversation's next turn runs the copy the agent list shows; other agents stay
+warm. A warm-up that waited through it starts from the setup it published and
+stays warm, and one that waited while its agent was turned off starts nothing.
 An npm update writes into the prefix of the copy that runs, with the `npm` and
 `node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)).
 An update that waited on a turn does not run when a reload meanwhile made

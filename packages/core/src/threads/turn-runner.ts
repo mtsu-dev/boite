@@ -171,7 +171,7 @@ export class TurnRunner {
       // The agent starts under the setup the clients were told of: a reload running or waiting may change the PATH that
       // finds its copy, then put it back if it fails. One that fails after this point leaves no warm agent of its copy (below).
       while (!this.#core.providers.isPublished()) await abortable(this.#core.providers.published(), state.stop.signal);
-      putBack = this.#core.providers.copiesMoved();
+      putBack = this.#core.providers.copiesMoved(state.thread.providerId);
       // A reload that failed and put its PATH back since the thread went busy (or a warm-up of it that ended after one)
       // marked it: its warm agent goes before the turn starts one.
       if (this.threads.focus.takeStale(threadId)) releaseMoved(threadId);
@@ -268,7 +268,7 @@ export class TurnRunner {
       // Whoever the turn's end belongs to (a parent for a subagent), its agent may run a copy a reload put back or moved: one
       // this turn started, or one a warm-up started that the turn reused.
       const warmedStale = this.threads.focus.takeStale(threadId);
-      if (warmedStale || (putBack !== null && this.#core.providers.copiesMoved() !== putBack)) releaseMoved(threadId);
+      if (warmedStale || (putBack !== null && this.#core.providers.copiesMoved(state.thread.providerId) !== putBack)) releaseMoved(threadId);
     });
     // No in-memory events or after-finish effects run before the transaction
     // commits. Even a failure in the thread write cannot publish completion twice.

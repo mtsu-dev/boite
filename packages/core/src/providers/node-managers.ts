@@ -580,12 +580,14 @@ export function alongLinks<T>(path: string, found: (at: string, rest: readonly s
 /**
  * The first path along `program`'s links inside a `lib/node_modules`, a link to
  * a folder included, read as the system follows them; null when none does, or
- * when that path is not `program`. The rest stays as written, since the path
- * through a prefix's `lib/node_modules`, linked or not, is what names that prefix.
+ * when that path is not `program`. It is met once the folder the system has
+ * reached (no link left in it) holds the `lib/node_modules` the rest goes down
+ * through: the rest stays as written, since that path, its `lib` or
+ * `node_modules` a link or not, is what names the prefix; a `..` still to come
+ * would leave it.
  */
 export function npmLinkedPath(program: string): string | null {
-  const marker = `${sep}lib${sep}node_modules${sep}`;
-  const path = alongLinks(program, (at, rest) => { const here = join(at, ...rest); return here.includes(marker) ? here : null; });
+  const path = alongLinks(program, (at, rest) => (rest.length > 2 && rest[0] === 'lib' && rest[1] === 'node_modules' && !rest.includes('..') ? join(at, ...rest) : null));
   return path !== null && realpathOr(path) === realpathOr(program) ? path : null;
 }
 

@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { threadActive } from '@boite/contracts';
-import { chmodSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -69,12 +69,12 @@ function heldReload(dataDir: string): { end: () => void } {
 const osKey = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux';
 
 /** Every load from now on names echo's program as `executable`, as a descriptor the user edited would. */
-function echoNames(executable: () => { kind: 'file'; value: string }[]): void {
+function echoNames(executable: () => { kind: 'file'; value: string }[], id = 'echo'): void {
   const providers = harness!.core.providers;
   const load = providers.load.bind(providers);
   spyOn(providers, 'load').mockImplementation(() => {
     const loaded = load();
-    providers.require('echo').profiles[osKey]!.executable = executable();
+    providers.require(id).profiles[osKey]!.executable = executable();
     return loaded;
   });
 }
@@ -251,6 +251,35 @@ test('a reload that succeeds lets go of the warm agent whose program\'s link the
   expect(seen.released).toContain(threadId);
 }, 30000);
 
+test.skipIf(process.platform === 'win32')('a reload that succeeds lets go of the warm agent whose link the user moved to another Node version sharing its packages', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  // v20's `lib/node_modules` is v22's, so both `bin/agent` links reach one file: only the prefix tells them apart.
+  const version = (name: string): string => join(harness!.dataDir, 'nvm', name);
+  const pkg = join(version('v22'), 'lib', 'node_modules', 'agent');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'cli.js'), '#!/bin/sh\n');
+  chmodSync(join(pkg, 'cli.js'), 0o755);
+  mkdirSync(join(version('v20'), 'lib'), { recursive: true });
+  symlinkSync(join(version('v22'), 'lib', 'node_modules'), join(version('v20'), 'lib', 'node_modules'));
+  for (const name of ['v20', 'v22']) {
+    mkdirSync(join(version(name), 'bin'), { recursive: true });
+    symlinkSync('../lib/node_modules/agent/cli.js', join(version(name), 'bin', 'agent'));
+  }
+  const alias = join(harness.dataDir, 'alias');
+  symlinkSync(join(version('v20'), 'bin', 'agent'), alias);
+  echoNames(() => [{ kind: 'file', value: alias }]);
+  await connected.call('providers.reload', {});
+  const seen = recording();
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => harness!.core.journal.listTurns(threadId).some((turn) => turn.status === 'done'), 10000);
+  rmSync(alias);
+  symlinkSync(join(version('v22'), 'bin', 'agent'), alias);
+  await connected.call('providers.reload', {});
+  expect(seen.released).toContain(threadId);
+}, 30000);
+
 test('a warm-up that waited through a reload naming another program starts from the descriptor that reload published', async () => {
   harness = await startTestCore();
   harness.core.threads.focus.dwellMs = 0;
@@ -263,9 +292,29 @@ test('a warm-up that waited through a reload naming another program starts from 
   await waitFor(() => open !== undefined, 10000);
   echoNames(() => [{ kind: 'file', value: process.execPath }]);
   await connected.call('providers.reload', {});
+  const releases = seen.released.length;
   open();
   await waitFor(() => seen.preparedAs.length === 1, 10000);
   expect(JSON.parse(seen.preparedAs[0]!)).toEqual([{ kind: 'file', value: process.execPath }]);
+  // Warmed on the copy published, so it stays warm.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(seen.released.length).toBe(releases);
+}, 30000);
+
+test('a warm-up that waited while its agent was turned off starts nothing', async () => {
+  harness = await startTestCore();
+  harness.core.threads.focus.dwellMs = 0;
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const seen = recording();
+  let open!: () => void;
+  spyOn(harness.core.sharedAccess.execution, 'prepare').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+  await connected.call('threads.focus', { threadId });
+  await waitFor(() => open !== undefined, 10000);
+  await connected.call('providers.setEnabled', { providerId: 'echo', enabled: false });
+  open();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(seen.prepared).toEqual([]);
 }, 30000);
 
 test('a turn under way when a reload succeeds and moves the PATH lets its warm agent go once it ends', async () => {
@@ -281,6 +330,23 @@ test('a turn under way when a reload succeeds and moves the PATH lets its warm a
   finish();
   await waitFor(() => turnsDone(threadId), 10000);
   await waitFor(() => seen.released.includes(threadId), 10000);
+}, 30000);
+
+test('a turn under way keeps its warm agent when a reload moves only another agent', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const other = [...harness.core.providers.snapshot().entries.keys()].find((id) => id !== 'echo' && harness!.core.providers.get(id)?.profiles[osKey] !== undefined)!;
+  let finish!: () => void;
+  const seen = recording(new Promise<void>((resolve) => { finish = resolve; }));
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => seen.paths.length === 1, 10000);
+  echoNames(() => [{ kind: 'file', value: process.execPath }], other);
+  await connected.call('providers.reload', {});
+  finish();
+  await waitFor(() => turnsDone(threadId), 10000);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(seen.released).not.toContain(threadId);
 }, 30000);
 
 test('a turn stopped while it waits for a reload ends without starting its agent', async () => {

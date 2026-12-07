@@ -42,6 +42,9 @@ export function programAt(found: string, shown: string): { program: string; foun
   return { program: programIdentity(found), found, shown, prefix: prefix === undefined ? null : realpathOr(prefix) };
 }
 
+/** The arguments that make a program of `profile` print its version. */
+export const versionArgs = (profile: OsProfile): string[] => profile.update?.versionArgs ?? ['--version'];
+
 /** Why an update stops at a reading: the agent no longer runs here (turned off, its descriptor or program gone), so nothing starts it. */
 export function goneDuring(name: string, enabled: boolean | undefined): string {
   return `${name} ${enabled === false ? 'was turned off' : 'went away'} during its update, so its version was not read: check again`;

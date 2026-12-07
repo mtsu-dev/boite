@@ -150,6 +150,10 @@ describe.skipIf(!posix)('Node version managers', () => {
     try {
       expect(npmInstallOf(join(own, 'codex'))?.prefix).toBe(dirname(v22));
       expect(ownNodeLaunch(join(own, 'codex'), process.env)[1]?.['PATH']?.split(':')[0]).toBe(v22);
+      // The same way up, straight to the package's script: still v22's `lib/node_modules`.
+      symlinkSync(`${dirname(v20)}/alias/../lib/node_modules/@openai/codex/cli.js`, join(own, 'codex-js'));
+      expect(npmInstallOf(join(own, 'codex-js'))?.prefix).toBe(dirname(v22));
+      expect(nodeManagerLaunchPath(join(own, 'codex-js'), process.env['PATH'])?.split(':')[0]).toBe(v22);
     } finally {
       stop();
     }
@@ -1167,13 +1171,13 @@ describe.skipIf(!posix)('Node version managers', () => {
       expect(path).toBe(`${DESKTOP_PATH}:${v22}`);
       expect(nodeManagerLaunchPath(join(v22, 'claude'), path)).toBe(`${v22}:${DESKTOP_PATH}:${v22}`);
       expect(claude()).toBe(join(v22, 'claude'));
-      expect(registry.copiesMoved()).toBe(1);
+      expect(registry.pathsPutBack()).toBe(1);
       // A reload that changed nothing and fails puts back no PATH: the managers' places are read anew, the same.
       file(join(home, '.nvm/alias/default'), '22\n');
       const same = registry.snapshot();
       registry.load();
       registry.restore(same);
-      expect(registry.copiesMoved()).toBe(1);
+      expect(registry.pathsPutBack()).toBe(1);
     } finally {
       stop();
       if (hostAgents === undefined) delete process.env['BOITE_HOST_AGENTS'];
