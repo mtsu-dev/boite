@@ -88,6 +88,7 @@ describeWindows('job memory notifications', () => {
     const logs: string[] = [];
     bus.onAny((name, event) => { if (name === 'core.log') logs.push((event as { message: string }).message); });
     const child = procs.spawnPiped('limited', process.execPath, ['-e', ALLOCATOR], { cwd: directory });
+    exits.push(child.exited);
     const output = new Response(child.proc.stdout).text();
     await waitFor(() => started.has(child.record.pid), 5000);
     child.proc.stdin.write('40\n');

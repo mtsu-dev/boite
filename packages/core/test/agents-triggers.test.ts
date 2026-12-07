@@ -36,20 +36,34 @@ function save(agentId: string, source: AgentTriggerSource, name = 'On news') {
   return owner.call('agents.trigger.save', { value: { agentId, source, name, prompt: 'Tell me what happened.', enabled: true, cooldownSeconds: 60 } });
 }
 
-/** Saves the trigger once its watch of `folder` exists; `seen` collects the names that watch was told about. */
-async function saveWatching(folder: string, agentId: string, source: AgentTriggerSource) {
+/** Spies on fs.watch: `seen` collects the names the watch of `directory` is told about. */
+function watchNames(directory: string) {
   const seen = new Set<string>();
   const realWatch = fs.watch;
   const watching = spyOn(fs, 'watch').mockImplementation(((path: fs.PathLike, options: fs.WatchOptions, listener: fs.WatchListener<string | Buffer>) =>
-    realWatch(path, options, path !== folder ? listener : (event, name) => {
+    realWatch(path, options, path !== directory ? listener : (event, name) => {
       if (name) seen.add(String(name));
       listener(event, name);
     })) as typeof fs.watch);
+  return { seen, watching };
+}
+
+/** Saves the trigger once its watch of `folder` exists; `seen` collects the names that watch was told about. */
+async function saveWatching(folder: string, agentId: string, source: AgentTriggerSource) {
+  const { seen, watching } = watchNames(folder);
   try {
     const result = await save(agentId, source);
     await waitFor(() => watching.mock.calls.some(([path]) => path === folder));
     return { ...result, seen };
   } finally { watching.mockRestore(); }
+}
+
+/** On macOS, Bun rebuilds its one FSEvents stream after each fs.watch and loses what changed meanwhile: write until the watch reports `name`. */
+async function writeUntilSeen(seen: Set<string>, name: string, write: () => void) {
+  for (let attempt = 0; attempt < 10 && !seen.has(name); attempt++) {
+    write();
+    await waitFor(() => seen.has(name), 500).catch(() => undefined);
+  }
 }
 
 function holdRootProbe(folder: string) {
@@ -311,11 +325,7 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   const { trigger, seen } = await saveWatching(folder, agent.id, source);
   const edit = (path: string) => writeFileSync(join(folder, path), '');
   // The OS can deliver root and child directory notifications in different batches.
-  // On macOS, Bun rebuilds its one FSEvents stream after each fs.watch and loses what changed meanwhile.
-  for (let attempt = 0; attempt < 10 && !seen.has('package.json'); attempt++) {
-    edit('package.json');
-    await waitFor(() => seen.has('package.json'), 500).catch(() => undefined);
-  }
+  await writeUntilSeen(seen, 'package.json', () => edit('package.json'));
   await waitFor(() => driver.prompts.get(threadId)?.length === 2 && settled(h, threadId));
   expect(driver.prompts.get(threadId)!.at(-1)).toContain('package.json');
 
@@ -337,10 +347,13 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   edit('src/edited.ts');
   await Bun.sleep(20);
   let current = read(trigger);
-  const edited = await owner.call('agents.trigger.save', { id: current.id, expectedRevision: current.revision, value: { ...current, source: { ...source, patterns: ['unwatched'] } } });
-  await Bun.sleep(150);
-  expect(read(trigger).lastFiredAt).toBe(edited.trigger.lastFiredAt);
-  edit('unwatched/new.ts');
+  const unwatched = watchNames(join(folder, 'unwatched'));
+  try {
+    const edited = await owner.call('agents.trigger.save', { id: current.id, expectedRevision: current.revision, value: { ...current, source: { ...source, patterns: ['unwatched'] } } });
+    await Bun.sleep(150);
+    expect(read(trigger).lastFiredAt).toBe(edited.trigger.lastFiredAt);
+    await writeUntilSeen(unwatched.seen, 'new.ts', () => edit('unwatched/new.ts'));
+  } finally { unwatched.watching.mockRestore(); }
   await waitFor(() => driver.prompts.get(threadId)?.length === 4 && settled(h, threadId));
 
   oldEnough(trigger);
