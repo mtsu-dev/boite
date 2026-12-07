@@ -132,6 +132,8 @@ interface Manager {
   name: string;
   roots: string[];
   places: Place[];
+  /** Selected installs that stay off PATH, where only the manager's shims know their turn (asdf's `path:`): a program in one runs with its Node. */
+  aside?: Place[];
 }
 
 function realpathOr(path: string): string {
@@ -361,6 +363,7 @@ function asdf({ home, env }: NodeManagerHome): Manager {
   const name = env['ASDF_TOOL_VERSIONS_FILENAME'] || env['ASDF_DEFAULT_TOOL_VERSIONS_FILENAME'] || '.tool-versions';
   const text = readText(isAbsolute(name) ? name : join(home, name));
   const found: Place[] = [];
+  const aside: Place[] = [];
   let known = false;
   // Every version the line names, in order: an asdf shim runs the first of them that holds the command.
   for (const plugin of ['nodejs', 'node']) {
@@ -369,19 +372,25 @@ function asdf({ home, env }: NodeManagerHome): Manager {
     let resolved = wanted.length > 0;
     for (const version of wanted) {
       const bin = binOf(asdfInstall(join(data, 'installs', plugin), version));
-      // A `path:` or `ref:` without its install is a Node only asdf finds.
-      if (bin === null && /^(?:path|ref):/.test(version)) resolved = false;
+      if (version.startsWith('path:')) {
+        // asdf 0.16 and later try a `path:` after every other version, older ones in its place: from here its shims decide.
+        if (bin !== null) aside.push(installPlace(bin));
+        resolved = false;
+        break;
+      }
+      // A `ref:` without its install is a Node only asdf finds.
+      if (bin === null && version.startsWith('ref:')) resolved = false;
       if (bin !== null && !found.some((place) => place.dir === bin)) found.push(installPlace(bin));
     }
     known ||= resolved;
-    if (found.length > 0) break;
+    if (found.length > 0 || aside.length > 0) break;
   }
   // An asdf shim names the plugins that provide it: one only Node's plugin provides is Node's.
   const nodeOnly = (names: string[]): string[] => names.filter((shim) => {
     const plugins = asdfShimPlugins(join(data, 'shims', shim));
     return plugins.length > 0 && plugins.every((plugin) => plugin === 'nodejs' || plugin === 'node');
   });
-  return { name: 'asdf', roots: [data], places: withShims(found, join(data, 'shims'), (names) => (known ? nodeOnly(names) : [])) };
+  return { name: 'asdf', roots: [data], places: withShims(found, join(data, 'shims'), (names) => (known ? nodeOnly(names) : [])), aside };
 }
 
 /**
@@ -527,15 +536,18 @@ function installHolding(roots: readonly string[], path: string): string | null {
 
 /**
  * The PATH `program` starts with: `PATH` with the `bin` of the Node install it
- * lives in first, when a manager holds that install (any version of it), or
- * the shim folder it came from (Volta, mise, asdf) when `useNodeManagers`
- * appended one; null for any other program, which keeps the PATH it is given.
+ * lives in first, when a manager holds that install (any version of it) or
+ * selects it (an asdf `path:` folder), or the shim folder it came from (Volta,
+ * mise, asdf) when `useNodeManagers` appended one; null for any other program,
+ * which keeps the PATH it is given.
  */
 export function nodeManagerLaunchPath(program: string, PATH: string | undefined): string | null {
   if (applied === null || !isAbsolute(program)) return null;
   const real = realpathOr(program);
+  // The places Boite added, then the installs a manager the inherited PATH names selects, an asdf `path:` one included.
+  const selected = applied.managers.flatMap((manager) => [...manager.places.filter((place) => place.shim !== true), ...(manager.aside ?? [])]);
   const first = installHolding(applied.roots, real)
-    ?? applied.places.find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir
+    ?? [...applied.places, ...selected].find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir
     ?? null;
   if (first === null) return null;
   // Added in front, never moved: a launcher (the BoiteOS one) runs the first copy after its own folder, which must stay there.
@@ -552,18 +564,17 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
  */
 export function nodeManagerNpmRoots(): string[] {
   if (applied === null) return [];
-  const entries = (applied.inherited ?? '').split(delimiter).filter((entry) => entry.length > 0);
-  const dirs = applied.places.map((place) => place.dir);
-  for (const manager of applied.managers) {
-    if (!namedBy(manager, entries)) continue;
-    for (const entry of entries) {
-      if (!namedBy(manager, [entry])) continue;
-      const shims = manager.places.some((place) => place.shim === true && (place.dir === entry || realpathOr(place.dir) === realpathOr(entry)));
-      if (shims) dirs.push(...manager.places.filter((place) => place.shim !== true).map((place) => place.dir));
-      else dirs.push(entry);
-    }
+  const dirs: string[] = [];
+  // In the order of the core's PATH, the inherited entries before the places Boite appended.
+  for (const entry of (applied.env['PATH'] ?? '').split(delimiter).filter((each) => each.length > 0)) {
+    const manager = applied.managers.find((each) => namedBy(each, [entry]) || each.places.some((place) => place.dir === entry));
+    if (manager === undefined) continue;
+    const shims = manager.places.some((place) => place.shim === true && (place.dir === entry || realpathOr(place.dir) === realpathOr(entry)));
+    if (shims) dirs.push(...manager.places.filter((place) => place.shim !== true).map((place) => place.dir), ...(manager.aside ?? []).map((place) => place.dir));
+    else dirs.push(entry);
   }
-  const roots = dirs.map((dir) => join(dirname(dir), 'lib', 'node_modules'));
+  // Each folder by its real path: a link straight to an install's `bin` names that install.
+  const roots = dirs.map((dir) => join(dirname(realpathOr(dir)), 'lib', 'node_modules'));
   return [...new Set(roots)].filter((root) => existsSync(root));
 }
 

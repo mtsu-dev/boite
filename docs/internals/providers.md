@@ -839,9 +839,10 @@ manager's own files at core startup, without starting a shell, and:
 An `npm` candidate is also looked for, after every other global root, in the
 `node_modules` of each Node install that answers on the core's PATH: an agent
 installed there with `--no-bin-links` has no command on PATH to lead to its
-prefix. Those are the installs Boite appended and, for a manager the inherited
-PATH names, the installs that PATH holds (a terminal's active nvm version, not
-the default) or, for its shim folder, the installs the manager selects.
+prefix. They come in the order of PATH, each folder read by its real path: the
+installs a manager's entry holds (a terminal's active nvm version, not the
+default, before the installs Boite appended) and, for a shim folder, the
+installs its manager selects.
 When the inherited PATH already names a manager (one of its folders, by its
 text or its real path when the root is a link, or fnm's `fnm_multishells`), a
 shell set that Node up, Boite started from a terminal for
@@ -861,14 +862,17 @@ nvm's folder or of `alias`. For
 mise and asdf an install named outright counts (mise keeps `22`, `latest`
 and `lts` links beside its versions; the version a link points at goes on
 PATH, so a moved link is a new directory), else, for mise, the newest install a numeric version
-is a prefix of; asdf takes exact versions only, a `ref:<ref>` from its
-`ref-<ref>` install and a `path:<dir>` from that folder, as asdf lays them out.
-Any other name only the manager resolves (`lts-iron`, mise's `ref:`, a `ref:`
-or `path:` asdf has no install for) adds no install: the shims answer for it. A shim stays for a command any
+is a prefix of; asdf takes exact versions only, and a `ref:<ref>` from its
+`ref-<ref>` install, as asdf lays them out. Any other name only the manager
+resolves (`lts-iron`, mise's `ref:`, a `ref:` asdf has no install for) adds no
+install: the shims answer for it. An asdf `path:<dir>` stops the list there:
+asdf 0.16 and later try it after every other version, older ones in its place,
+so its shims decide from it on. That folder stays off PATH, and a program in it
+still starts with its Node. A shim stays for a command any
 version ever installed, and the manager refuses it under a selected version
 without it, or once it was uninstalled. When every selected version is known
-(installed, or a number or `system` with no install; for asdf no `path:` or
-`ref:` without its install), a command of Node's is found in the selected installs, which come
+(installed, or a number or `system` with no install; for asdf no `path:` and
+no `ref:` without its install), a command of Node's is found in the selected installs, which come
 first, or not at all, so the shims of Node's own commands are skipped by
 lookups (`staleNodeShim`): a Codex installed under Node 20 is not shown
 available once the default moved to a 22 that lacks it or is not installed,
