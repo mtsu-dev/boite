@@ -872,7 +872,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean; heldReload?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -940,8 +940,26 @@ describe('harness updates', () => {
       ].join('\n'));
       harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
       expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0', pending: true });
-      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || (release.linkedModules === true && list[0]?.state === 'idle' && list[0]?.current === '1.1.0'), 30000);
-      await client.call('providers.update', { providerId: 'update-fake' });
+      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || ((release.linkedModules === true || release.heldReload === true) && list[0]?.state === 'idle' && list[0]?.current === '1.1.0'), 30000);
+      // A reload under way has put another copy first on PATH, and will put the old PATH back when it fails.
+      let reopen = (): void => {};
+      if (release.heldReload === true) {
+        let open = false;
+        let go!: () => void;
+        const gate = new Promise<void>((resolve) => { go = resolve; });
+        harness!.core.providers.attachPublished(() => gate, () => open);
+        const kept = process.env['PATH'];
+        process.env['PATH'] = [other, saved].join(delimiter);
+        forgetWhich();
+        reopen = () => { process.env['PATH'] = kept; forgetWhich(); open = true; go(); };
+      }
+      const asked = client.call('providers.update', { providerId: 'update-fake' });
+      if (release.heldReload === true) {
+        await Bun.sleep(400);
+        expect(existsSync(calls)).toBe(false);
+        reopen();
+      }
+      await asked;
       await waitFor(() => existsSync(calls));
       const later = during({ first: dirname(layout.link), other, early, saved });
       forgetWhich();
@@ -1050,6 +1068,36 @@ describe('harness updates', () => {
     expect(raced.update.skipped).toBe('1.1.0');
     // Boite never asked the copy outside the package.
     expect(answered).toBe(false);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('an update asked during a reload that will fail waits for it, and updates the copy PATH holds once it is put back', async () => {
+    let prefix = '';
+    const kept = await npmChangedDuring(({ first }) => { prefix = dirname(first); }, false, { heldReload: true });
+    expect(kept.update).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
+    expect(kept.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
+    expect(kept.prefixes).toEqual([prefix]);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('an agent behind a launcher is not updated while a relative or empty PATH entry decides which copy that launcher runs', async () => {
+    const saved = process.env['PATH'] ?? '';
+    try {
+      const { client } = await start('npm', 'update', undefined, (dataDir) => {
+        const layout = npmLayout(dataDir);
+        const early = join(dataDir, 'early');
+        mkdirSync(early, { recursive: true });
+        writeFileSync(join(early, 'fake-agent'), `#!/bin/sh\nexec '${layout.link}' "$@"\n`, { mode: 0o755 });
+        process.env['PATH'] = [early, '', dirname(layout.link), saved].join(delimiter);
+        return { kind: 'path', value: 'fake-agent' };
+      });
+      // Never the machine's npm and its registry, whatever this test catches.
+      harness!.core.updates.npmCli = () => null;
+      expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0' });
+      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed', 20000);
+      await client.call('providers.update', { providerId: 'update-fake' });
+      expect(only(await failed).message).toMatch(/relative or empty entry, so the copy it runs depends on the folder it starts in/);
+    } finally {
+      process.env['PATH'] = saved;
+    }
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('an npm prefix whose lib/node_modules is a link to another disk is updated by npm into that prefix', async () => {

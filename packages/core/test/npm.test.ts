@@ -34,6 +34,16 @@ afterEach(() => {
 });
 
 describe('npm candidates', () => {
+  test.skipIf(windows)('a prefix whose lib/node_modules is a link to another prefix\'s is the prefix whose bin npm wrote the command in', () => {
+    install('@lab/agent', { version: '1.0.0', bin: { lab: 'cli.js' } }, ['cli.js']);
+    const other = join(prefix, 'other');
+    mkdirSync(join(other, 'lib'), { recursive: true });
+    mkdirSync(join(other, 'bin'), { recursive: true });
+    symlinkSync(join(prefix, 'lib', 'node_modules'), join(other, 'lib', 'node_modules'));
+    symlinkSync('../lib/node_modules/@lab/agent/cli.js', join(other, 'bin', 'lab'));
+    expect(npmInstallOf(join(other, 'bin', 'lab'))?.prefix).toBe(other);
+  });
+
   test.skipIf(windows)('a prefix whose lib/node_modules is a link is read from the link npm wrote, followed as the system does', () => {
     // `<prefix>/lib/node_modules` on another disk, and `active` a link to `<prefix>/bin` elsewhere in the home.
     install('@lab/agent', { version: '1.0.0', bin: { lab: 'cli.js' } }, ['cli.js']);

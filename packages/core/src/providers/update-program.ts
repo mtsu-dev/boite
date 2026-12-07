@@ -1,7 +1,7 @@
 // Where the program an update replaces sits, who may write there, and what its updater runs under.
 import { realpathSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { sep } from 'node:path';
+import { delimiter, isAbsolute, sep } from 'node:path';
 import { currentOs } from '../paths.ts';
 import { npmInstallOf, unwritableDir } from './npm.ts';
 
@@ -24,9 +24,22 @@ export function programIdentity(program: string): string {
   }
 }
 
-/** {@link programIdentity} of `found`, beside `found` itself: the path PATH reaches keeps the link npm wrote, which names its prefix. */
-export function programAt(found: string): { program: string; found: string } {
-  return { program: programIdentity(found), found };
+/** {@link programIdentity} of `found`, beside `found` itself (the link npm wrote names its prefix) and the `shown` PATH resolves. */
+export function programAt(found: string, shown: string): { program: string; found: string; shown: string } {
+  return { program: programIdentity(found), found, shown };
+}
+
+/**
+ * Throws when the copy behind a launcher depends on the folder it starts in:
+ * a relative or empty entry on the core's PATH is read from each child's own
+ * directory, so a session in a project and the update could reach two copies.
+ */
+export function assertOneCopy(name: string, target: { shown: string; found: string }, PATH = process.env['PATH'] ?? ''): void {
+  if (target.shown === target.found || PATH.split(delimiter).every((entry) => isAbsolute(entry))) return;
+  throw new Error(
+    `${name} starts through ${target.shown}, and the core's PATH holds a relative or empty entry, so the copy it runs depends on the folder it starts in. ` +
+      'Boite does not update it: take that entry out of the core\'s PATH.',
+  );
 }
 
 /** The account the core runs as, for a message about what it may write. */

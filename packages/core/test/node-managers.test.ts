@@ -74,6 +74,23 @@ afterEach(() => {
 });
 
 describe.skipIf(!posix)('Node version managers', () => {
+  test('an nvm version whose lib/node_modules is a link to another version\'s runs and updates as the version npm linked the command in', () => {
+    const v20 = prefix(join(home, '.nvm/versions/node/v20.1.0'));
+    const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    file(join(home, '.nvm/alias/default'), '22\n');
+    rmSync(join(dirname(v20), 'lib/node_modules'), { recursive: true });
+    symlinkSync(join(dirname(v22), 'lib/node_modules'), join(dirname(v20), 'lib/node_modules'));
+    process.env['PATH'] = `${v20}:${DESKTOP_PATH}`;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    try {
+      expect(npmInstallOf(join(v20, 'codex'))?.prefix).toBe(dirname(v20));
+      expect(nodeManagerLaunchPath(join(v20, 'codex'), process.env['PATH'])?.split(':')[0]).toBe(v20);
+      expect(npmInstallOf(join(v22, 'codex'))?.prefix).toBe(dirname(v22));
+    } finally {
+      stop();
+    }
+  });
+
   test('nothing is added for a home without a manager, and a launch reads nothing more', () => {
     expect(dirs()).toEqual([]);
     const saved = process.env['PATH'];

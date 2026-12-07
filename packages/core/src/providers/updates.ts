@@ -19,7 +19,7 @@ import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, upToDate } from './install-
 import { logUpdate } from './install-log.ts';
 import { capture, failureSummary, stuckReason } from './update-output.ts';
 import { NPM_REGISTRY, replaceStandalone, STANDALONE_IDLE_MS, STANDALONE_WAIT_MS, standaloneRelease, type StandaloneRelease } from './update-standalone.ts';
-import { assertNpmWritable, inside, programAt, updaterEnv, whoRuns } from './update-program.ts';
+import { assertNpmWritable, assertOneCopy, inside, programAt, updaterEnv, whoRuns } from './update-program.ts';
 
 export { inside, readVersion };
 
@@ -83,6 +83,8 @@ interface Target {
   program: string;
   /** `program` as PATH reaches it, links kept: the link npm wrote names its prefix when `lib/node_modules` is itself a link. */
   found: string;
+  /** What PATH resolves, a launcher in front of `found` included. */
+  shown: string;
 }
 
 /**
@@ -228,7 +230,7 @@ export class HarnessUpdates {
   async update(providerId: ProviderId, automatic = false): Promise<HarnessUpdate> {
     this.#assertOpen();
     this.#core.policy.assert(this.#core.policy.update('agents') === 'off', 'updates.agents', providerId);
-    const target = this.#targetOf(providerId);
+    const target = await this.#core.providers.betweenReloads(() => this.#targetOf(providerId));
     if (target === null) throw refused(`${providerId} has no update Boite can run on this machine`, { providerId });
     // A check in flight writes its reading when it lands: an update started under it
     // would be written over as idle, and a second updater could then start.
@@ -403,9 +405,9 @@ export class HarnessUpdates {
       this.#core.providers.installs.installedVersion(providerId) !== null &&
       command !== null &&
       inside(managedDir, resolve(command.executable));
-    if (runsManaged && profile.install !== undefined) return { descriptor, profile, route: 'managed', ...programAt(command.shown) };
+    if (runsManaged && profile.install !== undefined) return { descriptor, profile, route: 'managed', ...programAt(command.shown, command.shown) };
     // A download in flight belongs to the install card, not to this list.
-    if (profile.update !== undefined && command !== null) return { descriptor, profile, route: 'self', ...programAt(programBehindWrappers(command.shown)) };
+    if (profile.update !== undefined && command !== null) return { descriptor, profile, route: 'self', ...programAt(programBehindWrappers(command.shown), command.shown) };
     return null;
   }
 
@@ -570,17 +572,15 @@ export class HarnessUpdates {
     const id = target.descriptor.id;
     let said = '', ran = false;
     try {
-      // What was asked for may have moved while the update waited (a reload followed a Node manager's new default).
-      // A program that names a major waits for its version read before it resolves.
-      let now = this.#targetOf(id);
-      if (now === null) {
-        await this.#core.providers.settle(this.versionTimeoutMs);
-        now = this.#targetOf(id);
-      }
+      // What was asked for may have moved while the update waited (a reload followed a Node manager's new default); read
+      // with no reload under way, whose PATH may still be put back. A program that names a major waits for its version.
+      const targetNow = (): Promise<Target | null> => this.#core.providers.betweenReloads(() => this.#targetOf(id));
+      const now = (await targetNow()) ?? (await this.#core.providers.settle(this.versionTimeoutMs).then(targetNow));
       if (now === null) throw new Error(this.#core.providers.summary(id)?.enabled === false ? `${target.descriptor.name} was turned off while the update waited` : `${target.descriptor.name} is no longer found where the update was asked for (${target.program}): check again`);
       if (now.route !== target.route || now.program !== target.program) {
         throw new Error(`${target.descriptor.name} now runs from ${now.program}, not the ${target.program} the update was asked for: check again`);
       }
+      assertOneCopy(target.descriptor.name, now);
       const pkg = target.route === 'self' ? prefixPackageOf(target.program) : null;
       if (target.route === 'managed') await this.#runManaged(target);
       else if (pkg !== null) said = await this.#apt.upgrade(pkg, target.program, this.versionTimeoutMs, this.updateTimeoutMs, (...run) => this.#run(target, ...run));

@@ -99,8 +99,14 @@ cannot set `PATH`, like every environment a descriptor gives
 ([providers](providers.md)): the updater and the check that the new release
 starts reach the copy sessions run. An npm install is read from the path PATH
 reaches, its links followed as the system does (a link's text from its folder's
-real path), so a prefix whose `lib/node_modules` is a link to another disk is
-still updated by npm into that prefix. On Linux and
+real path): the prefix is the one whose `bin` npm wrote the command in, so a
+prefix whose `lib/node_modules` is a link to another disk, or to another
+prefix's, is still updated by npm into that prefix. An update picks its copy
+with no provider reload under way: a reload applies its PATH before its reads
+settle, and puts the old one back when it fails. An agent that starts through a
+launcher is not updated while the core's PATH holds a relative or empty entry:
+each process reads it from its own folder, so a session in a project and the
+update could reach two copies; the update fails asking to take that entry out. On Linux and
 macOS sessions and probes run the binary directly when PATH reaches the
 launcher itself, but the updater still runs the launcher: it names the package
 manager that owns the install (npm, Bun, pnpm or Vite+) and the package root,

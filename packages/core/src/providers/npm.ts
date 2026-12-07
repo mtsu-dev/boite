@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { accessSync, constants, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { currentOs, homePath } from '../paths.ts';
-import { nodeManagerNpmRoots } from './node-managers.ts';
+import { nodeManagerNpmRoots, npmLinkedPath } from './node-managers.ts';
 import { Remembered, which } from './which.ts';
 
 /**
@@ -195,8 +195,9 @@ export function npmInstallOf(program: string): NpmInstall | null {
   const windows = currentOs() === 'windows';
   const marker = windows ? `${sep}node_modules${sep}` : `${sep}lib${sep}node_modules${sep}`;
   const resolved = realpathOr(program);
-  // A `lib/node_modules` that is a link to another disk: the links npm wrote, followed by their text, name the prefix.
-  const real = resolved.includes(marker) || windows ? resolved : (linkedInto(program, marker) ?? resolved);
+  // The links npm wrote, followed by their text, name the prefix first: a `lib/node_modules` that is a link to another
+  // disk, or to another prefix's, belongs to the prefix whose `bin` holds the command.
+  const real = windows ? resolved : (npmLinkedPath(program) ?? resolved);
   // Windows paths compare without case: `Node_Modules` is the same folder.
   const at = (windows ? real.toLowerCase() : real).indexOf(marker);
   if (at < 0) return null;
@@ -208,24 +209,6 @@ export function npmInstallOf(program: string): NpmInstall | null {
   // A `node_modules` alone proves nothing on Windows: npm's own shim beside it does.
   if (windows && !binNames(packageDir).some((bin) => existsSync(join(prefix, `${bin}.cmd`)))) return null;
   return { prefix, packageDir, name };
-}
-
-/**
- * The first path along `program`'s chain of links that holds `marker`, each
- * link read by its text from its folder's real path, as the system follows it;
- * null when none does, or when that path is not `program`.
- */
-function linkedInto(program: string, marker: string): string | null {
-  let path = program;
-  for (let hops = 0; hops < 40; hops++) {
-    if (path.includes(marker)) return realpathOr(path) === realpathOr(program) ? path : null;
-    try {
-      path = resolve(realpathOr(dirname(path)), readlinkSync(path));
-    } catch {
-      return null;
-    }
-  }
-  return null;
 }
 
 /**

@@ -1,6 +1,6 @@
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
  * Agent CLIs published on npm (Claude Code, Codex, OpenCode, Pi) are often
@@ -535,6 +535,25 @@ export function refreshNodeManagers(): void {
 }
 
 /**
+ * The first path along `program`'s chain of links inside a `lib/node_modules`, each
+ * link read by its text from its folder's real path, as the system follows it;
+ * null when none does, or when that path is not `program`.
+ */
+export function npmLinkedPath(program: string): string | null {
+  const marker = `${sep}lib${sep}node_modules${sep}`;
+  let path = program;
+  for (let hops = 0; hops < 40; hops++) {
+    if (path.includes(marker)) return realpathOr(path) === realpathOr(program) ? path : null;
+    try {
+      path = resolve(realpathOr(dirname(path)), readlinkSync(path));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * The `bin` of the Node install that holds `path` under a manager's root, as
  * each lays its versions out: nvm `versions/node/<v>`, fnm
  * `node-versions/<v>/installation`, mise `installs/node/<v>`, asdf
@@ -571,7 +590,9 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
   const real = realpathOr(program);
   // The places Boite added, then the installs a manager the inherited PATH names selects, an asdf `path:` one included.
   const selected = applied.managers.flatMap((manager) => [...manager.places.filter((place) => place.shim !== true), ...(manager.aside ?? [])]);
-  const first = installHolding(applied.roots, real)
+  // The install whose `bin` npm wrote the command in first: its `lib/node_modules` may be a link to another install's.
+  const linked = npmLinkedPath(program);
+  const first = (linked === null ? null : installHolding(applied.roots, linked)) ?? installHolding(applied.roots, real)
     ?? [...applied.places, ...selected].find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir
     ?? null;
   if (first === null) return null;
