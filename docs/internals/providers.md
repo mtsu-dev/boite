@@ -820,7 +820,9 @@ manager's own files at core startup, without starting a shell, and:
   ahead of an install counts as a launcher of the next copy. A program named
   bare is the copy that PATH resolves, and Boite then starts it by that path,
   a login terminal's command included, so the launcher that answered for the
-  name still runs. A relative or empty PATH entry is read from the child's
+  name still runs. A launcher Boite picked by its path is followed from its
+  own folder, as it reads PATH when it runs, even when a relative entry before
+  it holds a copy where the child starts. A relative or empty PATH entry is read from the child's
   own directory, where its lookups start, as the system reads it (a link
   before a `..` followed first), so a copy the project holds there
   is the one that counts; for the version reads and updates, which start in
@@ -838,11 +840,13 @@ manager's own files at core startup, without starting a shell, and:
   goes up through a linked folder (`A/alias/../bin/pi`, `alias` a link into
   another install) names the install the system reaches. An install's own
   `node`, which starts a package with no command link (an `npm` candidate),
-  gets that install's `bin` first, an asdf `path:` one included, even when
+  gets that install's `bin` first, an asdf `path:` one or an nvm version
+  that is not the default included, even when
   that `node` is a link to another install's Node, so Pi's `node` and `npm`
   are that install's. On Linux and macOS a `\` in a link's text is part of a
-  folder's name, never a separator. A program under a Volta root
-  runs with Volta's shims first. Everything else keeps the PATH it is given:
+  folder's name, never a separator. A program under a Volta root,
+  or a command linked to one npm linked in a Node Volta holds, runs with
+  Volta's shims first. Everything else keeps the PATH it is given:
   Boite's own commands, and the commands of a native agent (Claude's native
   install, OpenCode 2, Muse, Antigravity), whose `node` stays the first one on
   the inherited PATH.

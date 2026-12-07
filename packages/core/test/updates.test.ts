@@ -1255,6 +1255,47 @@ describe('harness updates', () => {
     expect(executables.every((each) => each === link)).toBe(true);
   }, 60000);
 
+  test.skipIf(process.platform === 'win32')('a broken release is put back even when a reload starts between resolving the launcher in front of the copy npm installed and starting it', async () => {
+    const dropped = await npmChangedDuring(async ({ first, other, saved }) => {
+      // A launcher in front runs the first copy after its own folder: the copy npm installed, until the reload.
+      const launchers = join(harness!.dataDir, 'launchers');
+      mkdirSync(launchers, { recursive: true });
+      writeFileSync(join(launchers, 'fake-agent'), '#!/bin/sh\nPATH="${PATH#*:}"; export PATH; exec fake-agent "$@"\n');
+      chmodSync(join(launchers, 'fake-agent'), 0o755);
+      process.env['PATH'] = [launchers, first, saved].join(delimiter);
+      forgetWhich();
+      const providers = harness!.core.providers;
+      const betweenReloads = providers.betweenReloads.bind(providers);
+      const state = join(harness!.dataDir, 'fake-version.txt');
+      // Once the check after npm has found the launcher leading to that copy, a reload puts another copy behind it, then fails.
+      providers.betweenReloads = (async (write: () => unknown) => {
+        const value = await betweenReloads(write);
+        if (readFileSync(state, 'utf8') !== '1.1.0' || (value as { ours?: unknown } | null)?.ours == null) return value;
+        providers.betweenReloads = betweenReloads;
+        let open = false;
+        let go!: () => void;
+        const gate = new Promise<void>((resolve) => { go = resolve; });
+        providers.attachPublished(() => gate, () => open);
+        const kept = process.env['PATH'];
+        process.env['PATH'] = [launchers, other, saved].join(delimiter);
+        forgetWhich();
+        setTimeout(() => { process.env['PATH'] = kept; forgetWhich(); open = true; go(); }, 1500);
+        return value;
+      }) as typeof providers.betweenReloads;
+    }, true);
+    expect(dropped.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0/);
+    expect(dropped.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('an agent turned off during npm is not started again to read its version', async () => {
+    const off = await npmChangedDuring(async () => {
+      const client = await harness!.connect();
+      await client.call('providers.setEnabled', { providerId: 'update-fake', enabled: false });
+    }, false);
+    expect(off.update.state).toBe('failed');
+    expect(off.update.message).toContain('Fake updating agent was turned off during its update, so its version was not read');
+  }, 60000);
+
   test.skipIf(process.platform === 'win32')('the check after npm does not take another prefix sharing the package\'s lib/node_modules for the copy npm installed', async () => {
     // A reload that succeeds puts the other prefix first during npm: same files, its own Node, not the copy updated.
     const moved = await npmChangedDuring(({ first, other, saved }) => { process.env['PATH'] = [other, first, saved].join(delimiter); }, false, { sharedOther: true });

@@ -190,6 +190,31 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
   });
 
+  test('Pi started by the node of an nvm version that is not the default, npm\'s prefix, a link to another version\'s Node, keeps that version\'s bin first', () => {
+    const v20 = prefix(join(home, '.nvm/versions/node/v20.1.0'));
+    const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    file(join(home, '.nvm/alias/default'), '22\n');
+    // Pi only in v20, with no command link.
+    rmSync(join(v20, 'pi'));
+    rmSync(join(v22, 'pi'));
+    rmSync(join(dirname(v22), 'lib/node_modules/@earendil-works'), { recursive: true });
+    rmSync(join(v20, 'node'));
+    symlinkSync(join(v22, 'node'), join(v20, 'node'));
+    // v20 is on no PATH: npm's configured prefix names it, so no manager place holds it.
+    process.env['PATH'] = DESKTOP_PATH;
+    process.env['npm_config_prefix'] = dirname(v20);
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      const pi = resolveCommand(shippedLinux('pi'), true, true);
+      expect(pi?.executable).toBe(join(v20, 'node'));
+      expect(ownNodeLaunch(pi!.executable, process.env)[1]?.['PATH']?.split(':')[0]).toBe(v20);
+    } finally {
+      stop();
+      delete process.env['npm_config_prefix'];
+    }
+  });
+
   test('a link to a prefix whose folder name holds a backslash names that prefix on POSIX', () => {
     const shared = prefix(join(home, 'usr/local'));
     const odd = prefix(join(home, 'odd\\dir/npm'));
@@ -320,6 +345,23 @@ describe.skipIf(!posix)('Node version managers', () => {
     const moved = join(home, 'volta-home');
     file(join(moved, 'bin/codex'), '#!/bin/sh\n', 0o755);
     expect(dirs({ VOLTA_HOME: moved })).toEqual([join(moved, 'bin')]);
+  });
+
+  test('a Volta command that is a link to the command npm linked in a Node Volta holds starts with Volta\'s shims first', () => {
+    const image = prefix(join(home, '.volta/tools/image/node/22.11.0'));
+    const shims = join(home, '.volta/bin');
+    mkdirSync(shims, { recursive: true });
+    for (const bin of ['opencode', 'codex', 'node']) symlinkSync(join(image, bin), join(shims, bin));
+    process.env['PATH'] = DESKTOP_PATH;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      // Its `#!/usr/bin/env node` then finds Volta's Node, not the system's.
+      expect(nodeManagerLaunchPath(join(shims, 'opencode'), DESKTOP_PATH)?.split(':')[0]).toBe(shims);
+      expect(ownNodeLaunch(join(shims, 'codex'), process.env)[1]?.['PATH']?.split(':')[0]).toBe(shims);
+    } finally {
+      stop();
+    }
   });
 
   test('mise: the global node of config.toml, each version in order, then its shims', () => {
@@ -719,6 +761,12 @@ describe.skipIf(!posix)('Node version managers', () => {
       const login = `${launchers}:${system}:${fnm}`;
       expect(withOwnNode(join(launchers, 'codex'), { PATH: login })).toEqual({ PATH: `${fnm}:${login}` });
       expect(withOwnNode(join(launchers, 'codex'), undefined)).toBeUndefined();
+      // A relative entry before the launcher holds another copy in the folder the child starts in: the launcher the core
+      // picked still runs the first copy after its own folder, fnm's, and gets fnm's Node.
+      file(join(home, 'project/tools/codex'), 'ELF', 0o755);
+      forgetWhich();
+      const fromTools = `tools:${launchers}:${system}:${fnm}`;
+      expect(withOwnNode(join(launchers, 'codex'), { PATH: fromTools }, join(home, 'project'))).toEqual({ PATH: `${fnm}:${fromTools}` });
       // An environment that drops PATH keeps none.
       expect(withOwnNode(join(fnm, 'codex'), { HOME: home })).toEqual({ HOME: home });
       // A login command named bare (`pi`, an ACP login tool): its copy in a Node's own bin gets that Node first,

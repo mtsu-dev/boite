@@ -622,14 +622,19 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
   const places = [...applied.places, ...selected];
   // A command npm linked names its install, the prefix whose `bin` holds it, and nothing else does: its `lib/node_modules`
   // may be a link to another install's (an asdf `path:` one to an nvm version's, or to `/usr/local`'s), which its real
-  // path would name instead.
+  // path would name instead. An install no manager lays out that a manager's root holds (a Volta command linked to a
+  // Node under `tools/image`) runs that manager's shims.
   const linked = npmLinkedPath(program);
   const bin = linked === null ? '' : join(linked.slice(0, linked.indexOf(`${sep}lib${sep}node_modules${sep}`)), 'bin');
   const first = linked !== null
-    ? installHolding(applied.roots, linked) ?? places.find((place) => place.dir === bin || realpathOr(place.dir) === realpathOr(bin))?.dir ?? null
-    // A place's own `node` is its Node, which an `npm` candidate with no command link starts its package's script with,
-    // even a link to another install's Node (an asdf `path:` one to an nvm version's): that `bin`'s `npm` is the place's.
-    : places.find((place) => basename(program) === 'node' && [place.dir, realpathOr(place.dir)].some((dir) => dir === dirname(program) || dir === realpathOr(dirname(program))))?.dir
+    ? installHolding(applied.roots, linked) ?? places.find((place) => place.dir === bin || realpathOr(place.dir) === realpathOr(bin))?.dir
+      ?? places.find((place) => place.shim === true && place.scopes.some((scope) => inside(scope, linked)))?.dir ?? null
+    // An install's own `node` is its Node, which an `npm` candidate with no command link starts its package's script with,
+    // even a link to another install's Node (an asdf `path:` one or an nvm version to another): that `bin`'s `npm` is
+    // the install's, a place or one a manager lays out, read by the path asked for before its real path.
+    : (basename(program) === 'node'
+      ? places.find((place) => [place.dir, realpathOr(place.dir)].some((dir) => dir === dirname(program) || dir === realpathOr(dirname(program))))?.dir ?? installHolding(applied.roots, program)
+      : null)
       ?? installHolding(applied.roots, real) ?? places.find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir ?? null;
   if (first === null) return null;
   // Added in front, never moved: a launcher (the BoiteOS one) runs the first copy after its own folder, which must stay there.

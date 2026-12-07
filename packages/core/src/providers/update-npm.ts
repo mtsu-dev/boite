@@ -137,22 +137,31 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
     const now = resolveCommand(io.profile, false, true);
     return { now, ours: now !== null && installedHere(npm.install, programBehindWrappers(now.shown)) ? now : null };
   };
+  // That copy started in the same call: a reload between could make the launcher PATH resolves run another copy.
+  const probe = (fresh: boolean) => io.betweenReloads(() => {
+    // The install may have moved or removed what PATH and the version cache knew.
+    if (fresh) {
+      forgetWhich();
+      recheckVersions();
+    }
+    const read = answering();
+    return { ...read, started: read.ours === null ? null : io.starts(read.ours) };
+  });
   const fails = async (): Promise<string | null> => {
     let reason = '';
     for (let tries = 0; tries < START_TRIES; tries++) {
-      // The install may have moved or removed what PATH and the version cache knew.
-      let read = await io.betweenReloads(() => { forgetWhich(); recheckVersions(); return answering(); });
+      let read = await probe(true);
       // A candidate that names a major resolves once a program has answered.
       const error = read.now === null ? await io.starts().then(() => null, messageOf) : null;
-      if (read.now === null) read = await io.betweenReloads(answering);
+      if (read.now === null) read = await probe(false);
       // What answers must be the copy npm installed, wherever the release moved it in its package, not another one on
       // PATH; that copy is the one started, so a reload meanwhile cannot credit it with another's answer.
-      if (read.ours === null) {
+      if (read.started === null) {
         reason = error ?? `the program that answers is not in ${npm.install.packageDir}`;
         continue;
       }
       try {
-        answered = await io.starts(read.ours);
+        answered = await read.started;
         return null;
       } catch (failure) {
         reason = messageOf(failure);

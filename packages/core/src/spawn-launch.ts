@@ -32,7 +32,9 @@ export function ownNodeLaunch<E extends Env | undefined>(program: string, env: E
   if (!isAbsolute(found)) return [program, env];
   // The copy a launcher runs decides the Node, wherever the launcher sits (a script in an nvm version's `bin` that hands
   // over to fnm's copy runs fnm's Node); a program that is no launcher is its own copy.
-  const own = nodeManagerLaunchPath(programBehindWrappers(found, seen, cwd), PATH);
+  // A program the core picked by its path is followed from its own folder; a bare name is the copy the child's PATH resolves.
+  // The chain reads relative entries itself: from the core's folder for that pick, from the child's after it.
+  const own = nodeManagerLaunchPath(programBehindWrappers(found, PATH, cwd, isAbsolute(program)), PATH);
   // A bare name a lookup of its own would answer otherwise (a manager's shim Boite passes over) goes by its path too.
   if (own === null) return [program.includes('/') || whichAny(program, seen) === found ? program : found, env];
   return [found, { ...(env ?? process.env), PATH: own } as E];

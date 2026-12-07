@@ -109,13 +109,15 @@ then built from the path that reaches that copy now. For the same reason the
 check after npm, and its fallback to the copy npm installed started by its own
 path, count only the prefix npm installed into, not another one sharing its
 package. An update picks its copy, the check after
-npm reads which copy answers, the reading once the update is done names,
-starts and records one copy (the one the descriptor and PATH name then), and
+npm reads which copy answers and starts that copy in the same step, the
+reading once the update is done names, starts and records one copy (the one the descriptor and PATH name then), and
 the list sent to clients after it is read, all with no provider reload under
 way: a reload applies its PATH before its reads settle, and puts the old one
 back when it fails. When that reading is another copy than the one updated (a
 reload replaced the agent), the row takes its version with no failure: the
-updater did not run on it. An agent that starts through a
+updater did not run on it. When no copy runs any more (the agent was
+turned off or removed during the update), nothing is started to read it: the
+update ends failed, naming why, and asks to check again. An agent that starts through a
 launcher is not updated while the core's PATH holds a relative or empty entry
 between the launcher's folder and the copy's: each process reads it from its
 own folder, so a session in a project and the update could reach two copies;

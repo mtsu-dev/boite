@@ -599,11 +599,12 @@ export class HarnessUpdates {
       // The new release may list other models: its lists go before anything waits on a registry (a managed one's as it landed).
       ran = true;
       if (target.route !== 'managed') forgetReleaseCatalogs(this.#core, id);
-      // What runs now (an updater may have moved it, a reload replaced the agent), read and named as one ({@link readingNow}).
+      // What runs now (an updater may have moved it, a reload replaced the agent), read and named as one ({@link readingNow}),
+      // nothing started when no copy runs any more (turned off, removed); another copy's reading goes in with no failure.
       const landed = await readingNow(this.#core.providers, this.versionTimeoutMs, () => this.#targetOf(id), (at) => this.#read(at, INSTALL_LATEST_MAX_AGE_MS));
-      const [read, after] = landed ?? [await this.#read(target, INSTALL_LATEST_MAX_AGE_MS), null];
+      if (landed === null) throw new Error(`${target.descriptor.name} ${this.#core.providers.summary(id)?.enabled === false ? 'was turned off' : 'went away'} during its update, so its version was not read: check again`);
+      const [read, after] = landed;
       if (this.#closed || this.#core.stopping) return;
-      // Another copy answering says nothing of what the updater did: its reading goes in, with no failure.
       const same = after !== null && sameCopy(target, after);
       const stuck = same && target.route === 'self' && before.current !== null && read.current === before.current && this.#newer({ ...before, ...read });
       const reason = stuck ? stuckReason(said) : undefined;
@@ -619,8 +620,7 @@ export class HarnessUpdates {
         checkedAt: Date.now(),
         program: after?.program ?? target.program,
       });
-      forgetWhich();
-      recheckVersions();
+      forgetWhich(); recheckVersions();
       // The list that goes out names the program as it stands after the update, under the setup the clients were told of.
       await this.#core.providers.settle(this.versionTimeoutMs);
       if (this.#closed || this.#core.stopping) return;

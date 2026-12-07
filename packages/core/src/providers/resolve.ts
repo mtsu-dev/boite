@@ -180,8 +180,8 @@ function startsWithShebang(path: string): boolean {
  * `isLauncherScript` covers, is returned as is. The updater reads that copy's
  * install and still runs `found`, so the wrapper's own caps apply to it.
  */
-export function programBehindWrappers(found: string, PATH = process.env['PATH'], cwd?: string): string {
-  return wrapperChain(found, false, PATH, cwd).at(-1) ?? found;
+export function programBehindWrappers(found: string, PATH = process.env['PATH'], cwd?: string, selected = false): string {
+  return wrapperChain(found, false, PATH, cwd, selected).at(-1) ?? found;
 }
 
 /** Where Boite's own probes and updates of an agent start (`core.dataDir`), set by the provider registry. */
@@ -198,8 +198,10 @@ export function setProbeDirectory(dir: string | null): void {
  * update of any of them may change what answers. Empty when `found` is no wrapper.
  * With `every`, the copies after the first program that is no wrapper count too:
  * the wrapper may pick any install of its name further down PATH.
+ * With `selected`, `found` is a path the core already picked: a relative entry
+ * before it holding another copy where the child starts does not end the chain.
  */
-export function wrapperChain(found: string, every = false, PATH = process.env['PATH'], cwd = probeDirectory ?? process.cwd()): string[] {
+export function wrapperChain(found: string, every = false, PATH = process.env['PATH'], cwd = probeDirectory ?? process.cwd(), selected = false): string[] {
   if (process.platform === 'win32') return [];
   // A Node manager's shim (asdf, mise), or a link to one, is a script that picks its own install, never the next copy on PATH.
   const wraps = (path: string): boolean => {
@@ -222,7 +224,12 @@ export function wrapperChain(found: string, every = false, PATH = process.env['P
     // Only the program PATH resolves runs a wrapper's contract; a file named outright is what it says.
     if (first) {
       // The same file by its folder: a lookup reads a relative entry by its real path, while `found` may name a link to it.
-      if (resolve(hit) !== resolve(found) && (basename(hit) !== basename(found) || systemPath(dirname(hit)) !== systemPath(dirname(found)))) return [];
+      if (resolve(hit) !== resolve(found) && (basename(hit) !== basename(found) || systemPath(dirname(hit)) !== systemPath(dirname(found)))) {
+        // `selected`: a program the core already looked up by name, from its own folder, where a relative entry before
+        // it reads another folder than where the child starts; the launcher, once running, reads PATH after its own.
+        if (selected && !isAbsolute(entry)) continue;
+        return [];
+      }
       first = false;
       continue;
     }
