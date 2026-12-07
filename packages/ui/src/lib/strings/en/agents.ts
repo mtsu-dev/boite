@@ -148,7 +148,42 @@ export const strings = {
       projectsLost: 'No longer on {machine}: {projects}. {name} leaves them.',
       /** It holds triggers or mailboxes: none moves with it. */
       triggers: 'Its triggers and mailboxes do not move: Boite removes them here; the Gmail connector stays in MCP Servers. On {machine}, {name} sets up again those it still needs, a mailbox with your OK.',
-      cancelLate: '{name} is already on its way: the move can no longer be cancelled.'
+      cancelLate: '{name} is already on its way: the move can no longer be cancelled.',
+      /** In place of `body` once its machine counted what goes: `{brain}` lists its brain (`brain`), `{size}` its size. */
+      whole: 'Its whole brain goes to {machine}: {brain}, {size} in all. Its routines and the end of its conversation go too. The old conversation stays archived on {source}. With its next message, {name} reads a note about the move.',
+      /** The parts of its brain, each named only when it has one. */
+      brain: {
+        memory: 'memory and rules',
+        notebooksOne: '1 notebook', notebooksMany: '{count} notebooks',
+        skillsOne: '1 skill', skillsMany: '{count} skills',
+        openOne: 'its open list with 1 item', openMany: 'its open list with {count} items',
+        runsOne: '1 checkpoint of a routine run apart', runsMany: '{count} checkpoints of routines run apart',
+        othersOne: '1 other file', othersMany: '{count} other files',
+      },
+      /** In place of `triggers` once its machine counted what stays: `{items}` lists `left`'s parts. */
+      stays: 'Does not follow: {items}.',
+      /** What stays on the machine it leaves, each named only when it has one. */
+      left: {
+        /** Its triggers and mailboxes (`{items}`), which the machine it leaves removes. */
+        removed: '{items} (removed here)',
+        removedMail: '{items} (removed here, mail access revoked)',
+        triggersOne: '1 trigger', triggersMany: '{count} triggers',
+        mailboxesOne: '1 mailbox', mailboxesMany: '{count} mailboxes',
+        connectorsOne: '1 connector choice (those of {machine} apply there)', connectorsMany: '{count} connector choices (those of {machine} apply there)',
+        decisionsOne: '1 decision card', decisionsMany: '{count} decision cards',
+        threadsOne: '1 thread on its desk', threadsMany: '{count} threads on its desk',
+        grantsOne: '1 account grant', grantsMany: '{count} account grants',
+        picture: 'its picture (too large to travel)',
+        messagesOne: '1 message older than the excerpts', messagesMany: '{count} messages older than the excerpts',
+      },
+      /** It was made by a merge that can still be undone on the machine it leaves. */
+      merged: 'Once moved, its merge of {names} can no longer be undone. They stay archived on {source}.',
+      /** Its conversations before the move stay on the machine it leaves. */
+      recall: 'Its earlier conversations stay archived on {source}: from {machine}, {name} cannot search them.',
+      /** Its brain cannot go as it is: `{problem}` is its machine's reason, naming the file. */
+      brainProblem: '{name} cannot move: {problem}',
+      /** The target takes only memory and rules, and its brain holds more. */
+      brainOlder: 'Update Boite on {machine} to move {name} there: its brain holds more than its memory and rules.'
     },
     /** Several mochis of this machine become one (`AgentMergeDialog`), and the merge undone. */
     merge: {
@@ -177,6 +212,11 @@ export const strings = {
       threadsOne: '1 thread moves to its desk', threadsMany: '{count} threads move to its desk',
       connectorsLabel: 'Connectors',
       budgetLabel: 'Budget',
+      /** Their brain rules together pass what a turn reads: each one's go to the notebook of its domain. */
+      rulesLabel: 'Rules',
+      rulesSplit: '{count} characters together, past the {max} a mochi reads: each one\'s rules go whole to the notebook of its domain, read before it acts there.',
+      /** Blocks and sections several of them held word for word. */
+      rulesSharedOne: '1 shared block kept once', rulesSharedMany: '{count} shared blocks kept once',
       /** Its daily budget for its own wakes: the sum of theirs, so each domain keeps what it could spend. */
       budget: '{amount} a day, the sum of theirs',
       budgetNone: 'no cap: one of them had none',
@@ -203,7 +243,7 @@ export const strings = {
         busy: 'It is at work. Wait until its turn and the threads it started end.',
         waiting: 'A question, a decision or a permission waits for you on it. Answer it first.',
         moving: 'It is moving to another machine.',
-        'team-elsewhere': 'It is in a team another machine holds, which cannot change with the rest.',
+        'team-elsewhere': 'It is in a team another machine holds. Take it out of that team on that machine, or merge before moving: a merged mochi moves with its team places.',
       },
       problems: {
         rights: 'Their "{list}" rules would come to {count} lines, past the {max} a mochi keeps. Shorten them on one of them first.',

@@ -1,5 +1,5 @@
 import type { AgentMergePlan, AgentMergeProblem } from '@boite/contracts';
-import { formatTokens } from './format';
+import { count, formatTokens } from './format';
 import { fill, strings } from './strings';
 import { formatMetric } from './usage';
 
@@ -16,6 +16,17 @@ export function planLines(plan: AgentMergePlan, name: string): { projects: strin
     threads: counted(plan.threads, words.threadsOne, words.threadsMany),
     connectors: plan.connectors.length ? plan.connectors.join(', ') : words.none,
     budget: plan.budgetUsd === null ? words.budgetNone : fill(words.budget, { amount: formatMetric('cost', plan.budgetUsd) }),
+  };
+}
+
+/** Their rules together past what a turn reads, said as a plan: each one's go to its domain's notebook, shared blocks kept once. Null unless they split. */
+export function rulesLine(plan: AgentMergePlan): { split: string; shared: string | null } | null {
+  const rules = plan.rules;
+  if (!rules?.split) return null;
+  const words = strings.agents.merge;
+  return {
+    split: fill(words.rulesSplit, { count: count(rules.characters), max: count(rules.max) }),
+    shared: rules.shared > 0 ? fill(rules.shared === 1 ? words.rulesSharedOne : words.rulesSharedMany, { count: count(rules.shared) }) : null,
   };
 }
 

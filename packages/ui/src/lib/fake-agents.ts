@@ -1,4 +1,4 @@
-import { savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
+import { savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
 import { FakeNotebooks, notedMemory } from './fake-client/notebooks';
 import { FakeOpenItems } from './fake-client/open-items';
@@ -8,6 +8,8 @@ import type {
 import { RpcFailure } from './client';
 import { FakeAgentMailboxes } from './fake-agent-mail';
 import { FakeAgentMerges } from './fake-agent-merge';
+import { fakeMovePreview } from './fake-agent-move';
+import { FakeAgentPictures } from './fake-agent-pictures';
 import type { AgentRunner, BotParcel } from './fake-agent-runner';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
 
@@ -343,7 +345,7 @@ export class FakeAgents {
   private readonly handlers: AgentHandlers = {
     'agents.snapshot': p => this.snapshot(p.threadId, p.desk),
     'agents.profile.save': p => this.saveProfile(p, true),
-    'agents.picture.put': p => this.putPicture(p.dataUrl),
+    'agents.picture.put': p => this.pictures.put(p.dataUrl),
     'agents.picture.get': p => {
       const dataUrl = typeof p.avatar === 'string' && AGENT_PICTURE_CODE.test(p.avatar) ? this.pictures.get(p.avatar) : undefined;
       if (dataUrl === undefined) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `avatar: no picture ${String(p.avatar)} on this machine`, data: { field: 'avatar' } });
@@ -374,6 +376,7 @@ export class FakeAgents {
     'agents.limits.set': p => { this.limits = { paused: p.paused === true }; this.bump(); return { ...this.limits }; },
     'agents.entrust': p => this.entrust(p),
     'agents.move': p => this.move(p),
+    'agents.move.preview': p => this.movePreview(p),
     'agents.move.queue': p => this.queueMove(p),
     'agents.move.cancel': p => {
       const cancelled = this.queued.delete(String(p.agentId));
@@ -427,6 +430,8 @@ export class FakeAgents {
       from: this.runner?.selfName?.() ?? 'this machine',
       requestId,
       ...(this.pictures.has(agent.avatar.trim()) ? { picture: this.pictures.get(agent.avatar.trim())! } : {}),
+      notebooks: this.notebooks.list(agent.id).notebooks.map(book => ({ name: book.name, text: this.notebooks.get(agent.id, { name: book.name }).text })),
+      open: { file: this.openItems.file(agent.id), archived: this.openItems.archived(agent.id) },
     };
     const landed = found.agents.receive(parcel, found.name);
     for (const [id, session] of [...this.sessions]) {
@@ -446,6 +451,25 @@ export class FakeAgents {
     this.movedOut.set(requestId, structuredClone(result));
     return result;
   }
+  /** The core's `agents.move.preview`, which writes nothing (`fake-agent-move.ts`). */
+  private movePreview(p: RpcParams<'agents.move.preview'>): RpcResult<'agents.move.preview'> {
+    const agent = this.profile(p.agentId);
+    if (typeof p.machine === 'string') {
+      const found = this.runner?.member?.(p.machine);
+      if (!found) this.refuse('agents.move.machine: this machine is in no group; --machine names another machine of its group');
+      if ('refused' in found) this.refuse(found.refused);
+    }
+    const open = this.openItems.file(agent.id);
+    return fakeMovePreview({
+      brain: this.getBrain(agent.id), open, archived: this.openItems.archived(agent.id), openItems: open === undefined ? 0 : this.openItems.list(agent.id).count,
+      books: this.notebooks.list(agent.id).notebooks.map(book => this.notebooks.get(agent.id, { name: book.name }).text),
+      triggers: this.triggers.list().filter(trigger => trigger.agentId === agent.id).length, mailboxes: this.mail.list(agent.id).length,
+      connectors: this.runner?.connectors?.([agent.id]).length ?? 0,
+      threads: new Set([...this.watches.filter(watch => watch.agentId === agent.id).map(watch => watch.threadId), ...this.entrusted.filter(entry => entry.agentId === agent.id).map(entry => entry.threadId)]).size,
+      grants: this.grants.filter(grant => grant.agentIds?.includes(agent.id) === true).length, merge: this.merges.info(agent.id),
+    });
+  }
+
   /** The target's side of a move: refused before anything is written, then the bot and a new thread. */
   receive(parcel: BotParcel, here: string): string {
     const moved = parcel.profile;
@@ -462,11 +486,14 @@ export class FakeAgents {
     // Its picture is stored here first, else it wears its robot, as the core's move.ts #picture.
     let avatar = moved.avatar;
     if (isAgentPicture(avatar) && !this.pictures.has(avatar.trim())) {
-      try { avatar = parcel.picture === undefined ? '' : this.putPicture(parcel.picture).avatar; } catch { avatar = ''; }
+      try { avatar = parcel.picture === undefined ? '' : this.pictures.put(parcel.picture).avatar; } catch { avatar = ''; }
     }
     const agent: AgentProfile = { ...moved, avatar, selection, projectIds: [], revision: moved.revision + 1, updatedAt: Date.now() };
     this.profiles.set(agent.id, agent);
     if (parcel.brain) this.brains.set(agent.id, parcel.brain);
+    // Its whole brain folder, as a machine with `features.botMoveBrain` takes it.
+    for (const book of parcel.notebooks ?? []) this.notebooks.put(agent.id, book.name, book.text);
+    if (parcel.open) this.openItems.adopt(agent.id, parcel.open.file, parcel.open.archived);
     if (parcel.config) this.configs.set(agent.id, parcel.config);
     for (const routine of parcel.routines) {
       const copy = { ...this.stamp(routine, undefined, 'routine'), lastTurnId: null };
@@ -480,32 +507,9 @@ export class FakeAgents {
   }
 
   /** Imported pictures by avatar, as the core keeps them in its data folder (agents/pictures.ts). */
-  private readonly pictures = new Map<string, string>();
+  private readonly pictures = new FakeAgentPictures();
   /** Whether an `img:` avatar names a picture held here, as the core's `AgentPictures.has`. */
   hasPicture(avatar: string): boolean { return this.pictures.has(avatar); }
-  /** The core's `agents.picture.put`: the same checks, and the same bytes give the same avatar. */
-  private putPicture(dataUrl: unknown): { avatar: string } {
-    const match = typeof dataUrl === 'string' ? /^data:(image\/[a-z]+);base64,([A-Za-z0-9+/]*={0,2})$/.exec(dataUrl) : null;
-    if (!match || !(AGENT_PICTURE_TYPES as readonly string[]).includes(match[1]!)) {
-      throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `dataUrl: expected data:<type>;base64,<bytes> with a type among ${AGENT_PICTURE_TYPES.join(', ')}`, data: { field: 'dataUrl' } });
-    }
-    const bytes = Math.floor(match[2]!.length * 3 / 4) - (match[2]!.match(/=+$/)?.[0].length ?? 0);
-    if (bytes === 0 || bytes > AGENT_PICTURE_MAX_BYTES) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `dataUrl: the picture is ${bytes} bytes; expected 1 to ${AGENT_PICTURE_MAX_BYTES}`, data: { field: 'dataUrl' } });
-    // The header must be the type it claims, as the core's fits() in agents/pictures.ts.
-    let head = '';
-    try { head = atob(match[2]!.slice(0, 16)); } catch { /* refused below */ }
-    const fits = match[1] === 'image/png' ? head.startsWith('\x89PNG')
-      : match[1] === 'image/jpeg' ? head.startsWith('\xff\xd8\xff')
-        : match[1] === 'image/webp' ? head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP'
-          : /^GIF8[79]a/.test(head);
-    if (!fits) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `dataUrl: the bytes are not a ${match[1]} image`, data: { field: 'dataUrl', expected: match[1] } });
-    // Two FNV-1a passes stand in for the core's SHA-256: only "same bytes, same name" matters here.
-    let a = 0x811c9dc5, b = 0x01000193;
-    for (let i = 0; i < match[2]!.length; i++) { const code = match[2]!.charCodeAt(i); a = Math.imul(a ^ code, 0x01000193) >>> 0; b = Math.imul(b ^ code, 0x811c9dc5) >>> 0; }
-    const avatar = `img:${a.toString(16).padStart(8, '0')}${b.toString(16).padStart(8, '0')}`;
-    this.pictures.set(avatar, dataUrl as string);
-    return { avatar };
-  }
 
   private saveProfile(p: RpcParams<'agents.profile.save'>, wakes: boolean, morning = true): AgentProfile {
     if (typeof p.value.name !== 'string' || !p.value.name.trim()) this.refuse('name: expected nonempty text');

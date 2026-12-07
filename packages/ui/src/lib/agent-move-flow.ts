@@ -1,10 +1,10 @@
 import { SvelteSet } from 'svelte/reactivity';
-import type { AgentProfile, AgentQueuedMove, Project } from '@boite/contracts';
+import type { AgentMovePreview, AgentProfile, AgentQueuedMove, Project } from '@boite/contracts';
 import { moveEnded, moveRefusedForGood, moveRequestId, moveResumable } from './agent-move';
 import { openAgent, statusOf, type AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
 import { errorText } from './errors';
-import { projectName } from './format';
+import { bytes, count, projectName } from './format';
 import { GroupLinks } from './group-links.svelte';
 import type { MenuItem } from './menu';
 import { RpcFailure } from './rpc-error';
@@ -17,8 +17,10 @@ import { listedName, workspace, type Machine } from './workspace.svelte';
  * The Bots page's one way to move a bot, from the Machine row of its settings
  * or from its row's menu: the other members of its group, each a menu row
  * shut with why while it cannot take the bot, then the app's dialog, which
- * names the bot's projects the target does not have, `agents.move` on the
- * machine that holds the bot, and the page following it to its new machine.
+ * names the bot's projects the target does not have and, where its machine
+ * counts the move (`agents.move.preview`), what goes and what does not,
+ * `agents.move` on the machine that holds the bot, and the page following it
+ * to its new machine.
  * A bot at work leaves once its turn ends (`agents.move.queue`): its row says
  * where it goes until then, and the move can be cancelled. A refusal is told
  * in the toast. A try that did not finish keeps its `requestId` for the next
@@ -144,11 +146,68 @@ function projectsReport(store: Store, target: Machine, coreId: string, projectId
 }
 
 /**
+ * What the move would take and leave (`agents.move.preview`), asked of the
+ * machine that holds the bot when it counts it (`features.botMoveBrain`);
+ * null from an older machine or when the count fails, and the dialog says
+ * what it said before.
+ */
+async function previewOf(store: Store, agentId: string, coreId: string): Promise<AgentMovePreview | null> {
+  const client = store.client;
+  if (!client || store.core?.features?.botMoveBrain !== true) return null;
+  try { return await client.call('agents.move.preview', { agentId, machine: coreId }); } catch { return null; }
+}
+
+/** "3 notebooks", "1 notebook": a count's words, none for zero. */
+function counted(n: number, one: string, many: string, slots: Record<string, string> = {}): string[] {
+  return n > 0 ? [fill(n === 1 ? one : many, { ...slots, count: count(n) })] : [];
+}
+
+/**
+ * The dialog's lines once its machine counted the move: the whole brain and
+ * its size, what does not follow, the merge the move ends, and where its
+ * earlier conversations stay. `projects` sit after what goes.
+ */
+function countedReport(preview: AgentMovePreview, names: { name: string; machine: string; source: string }, projects: string[]): string[] {
+  const labels = strings.agents.move;
+  const parts = labels.brain;
+  const { brain, left } = preview;
+  const held = [
+    parts.memory,
+    ...counted(brain.notebooks, parts.notebooksOne, parts.notebooksMany),
+    ...counted(brain.skills, parts.skillsOne, parts.skillsMany),
+    ...counted(brain.openItems, parts.openOne, parts.openMany),
+    ...counted(brain.runs, parts.runsOne, parts.runsMany),
+    ...counted(brain.others, parts.othersOne, parts.othersMany),
+  ];
+  const stays = labels.left;
+  const removed = [...counted(left.triggers, stays.triggersOne, stays.triggersMany), ...counted(left.mailboxes, stays.mailboxesOne, stays.mailboxesMany)];
+  const items = [
+    ...(removed.length ? [fill(left.mailboxes > 0 ? stays.removedMail : stays.removed, { items: listNames(removed) })] : []),
+    ...counted(left.connectors, stays.connectorsOne, stays.connectorsMany, names),
+    ...counted(left.decisions, stays.decisionsOne, stays.decisionsMany),
+    ...counted(left.threads, stays.threadsOne, stays.threadsMany),
+    ...counted(left.grants, stays.grantsOne, stays.grantsMany),
+    ...(left.picture ? [stays.picture] : []),
+    ...counted(left.messages, stays.messagesOne, stays.messagesMany),
+  ];
+  return [
+    fill(labels.whole, { ...names, brain: held.join(', '), size: bytes(brain.bytes) }),
+    ...projects,
+    ...(items.length ? [fill(labels.stays, { items: items.join(', ') })] : []),
+    ...(left.merged.length ? [fill(labels.merged, { ...names, names: listNames(left.merged) })] : []),
+    fill(labels.recall, names),
+  ];
+}
+
+/**
  * Moves the bot to the picked machine once the owner confirmed it. True once
  * it lives there and the Bots page shows it there, or once it waits to leave
  * at the end of its turn; false when cancelled, refused (the toast of
  * `report`, the page on screen, says why) or the machine cannot take it.
- * `view` is the bot's machine's.
+ * `view` is the bot's machine's. Where its machine counts the move, the
+ * dialog says what goes and what does not, and a brain that cannot go, or
+ * that a target taking only memory and rules would refuse, is told in the
+ * toast with no dialog.
  */
 export async function moveBot(view: AgentsView, agent: Pick<AgentProfile, 'id' | 'name' | 'projectIds'>, machineId: string, report: Store = view.store): Promise<boolean> {
   const store = view.store;
@@ -160,9 +219,16 @@ export async function moveBot(view: AgentsView, agent: Pick<AgentProfile, 'id' |
   if (!coreId) return false;
   const names = { name: agent.name, machine: moveName(target), source: moveName(here) };
   const later = queues(store) && atWork(view, agent.id);
+  const preview = await previewOf(store, agent.id, coreId);
+  if (preview?.problem) { report.error = fill(labels.brainProblem, { name: agent.name, problem: preview.problem }); return false; }
+  const whole = target.store.core?.features?.botMoveBrain === true;
+  if (preview && !preview.plain && !whole) { report.error = fill(labels.brainOlder, names); return false; }
+  const projects = projectsReport(store, target, coreId, agent.projectIds ?? [], names);
+  const lines = preview && whole ? countedReport(preview, names, projects)
+    : [fill(labels.body, names), ...projects, ...(holdsTriggers(view, agent.id) ? [fill(labels.triggers, names)] : [])];
   const ok = await confirm.ask({
     title: fill(labels.title, names),
-    body: [...(later ? [fill(labels.later, names)] : []), fill(labels.body, names), ...projectsReport(store, target, coreId, agent.projectIds ?? [], names), ...(holdsTriggers(view, agent.id) ? [fill(labels.triggers, names)] : [])].join('\n\n'),
+    body: [...(later ? [fill(labels.later, names)] : []), ...lines].join('\n\n'),
     confirmLabel: later ? labels.confirmLater : labels.confirm,
     cancelLabel: strings.common.cancel,
   });

@@ -58,4 +58,7 @@ export interface BotParcel {
   requestId: string;
   /** The imported picture the profile wears, as a `data:` URL, as the core's `bot.move` carries it. */
   picture?: string;
+  /** The rest of its brain folder, as a machine with `features.botMoveBrain` takes it: its notebooks, its open list and the archive of closed items. */
+  notebooks?: { name: string; text: string }[];
+  open?: { file: string | undefined; archived: readonly string[] };
 }
