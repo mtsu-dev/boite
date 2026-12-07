@@ -78,8 +78,7 @@ async function mailCommand(client: CoreClient, threadId: string, snapshot: Agent
     case 'models': return (await client.call('agents.mail.models', { threadId })).models;
     case 'client': {
       const downloadId = rest[1];
-      if (!downloadId) throw new Error('mochi mail client needs a mailbox id and the id of the file the browser downloaded (browser downloads lists them)');
-      return client.call('agents.mail.client', { threadId, mailboxId: mailbox(rest[0]), downloadId });
+      return client.call('agents.mail.client', { threadId, mailboxId: mailbox(rest[0]), ...(downloadId ? { downloadId } : {}) });
     }
     case 'connect': return client.call('agents.mail.access', { threadId, mailboxId: mailbox(rest[0]) });
     case 'disconnect': return client.call('agents.mail.disconnect', { threadId, mailboxId: mailbox(rest[0]) });

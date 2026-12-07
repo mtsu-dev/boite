@@ -1,17 +1,17 @@
 /**
  * A mochi's Mail trigger set up on the in-memory client, as
  * `packages/core/src/agents/mail/mailboxes.ts` does it: the plan card (a
- * decision card whose lines come from the plan), the client file handed over
- * after its Go, the access card, and the owner's sign-in, which here completes
- * by itself a moment after its page opens, on a demo address. No provider is
- * reached and no client or token exists.
+ * decision card whose lines come from the plan), the Gmail connector of MCP
+ * Servers (`mcp.ts`) installed and given the client handed over after its Go,
+ * the access card, and the owner's sign-in of the connector, which here
+ * completes by itself a moment after its page opens. No provider is reached
+ * and no client or token exists.
  */
 import {
   AGENT_MAIL_ACCESS_OPTIONS, AGENT_MAIL_ACCESS_TEXT, AGENT_MAIL_FILTERS, AGENT_MAIL_PLAN_TEXT, GOOGLE_MAIL_SCOPE, mailPlanLines, mailSmallRank, mailTriageOrder, RpcErrorCode,
-  type AgentMailbox, type AgentMailFilter, type AgentMailPlan, type AgentMailTriageModel, type AgentMailRpcMethods, type AgentProfile, type RpcParams, type RpcResult, type Thread,
+  type AgentMailbox, type AgentMailFilter, type AgentMailPlan, type AgentMailTriageModel, type AgentMailRpcMethods, type AgentProfile, type McpServer, type RpcParams, type RpcResult, type Thread,
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
-import { FAKE_MAIL_ADDRESS } from '../fake-agent-mail';
 import type { FakeContext } from './context';
 import { decisionGoAt, recordDecision } from './decisions';
 import { drawAsync } from './requests';
@@ -19,14 +19,14 @@ import { drawAsync } from './requests';
 type Handlers = { [M in keyof AgentMailRpcMethods]: (params: RpcParams<M>) => RpcResult<M> };
 
 const refused = (message: string, data?: Record<string, unknown>) => new RpcFailure({ code: RpcErrorCode.Refused, message, ...(data ? { data } : {}) });
-/** As the core's `checkGoogleClient`: what Google's console shows for a Desktop client. */
+/** As the core's `checkGoogleClient`: what Google's console shows for an OAuth client. */
 const CLIENT_ID = /^[0-9]{4,40}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com$/;
 const CLIENT_SECRET = /^[\x21-\x7e]{8,256}$/;
 function checkClient(client: { clientId?: unknown; clientSecret?: unknown }): void {
   const id = typeof client.clientId === 'string' ? client.clientId.trim() : '';
   const secret = typeof client.clientSecret === 'string' ? client.clientSecret.trim() : '';
-  if (!CLIENT_ID.test(id)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'client.clientId: expected the client ID Google shows, ending in .apps.googleusercontent.com' });
-  if (!CLIENT_SECRET.test(secret)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'client.clientSecret: expected the client secret Google shows with it' });
+  if (!CLIENT_ID.test(id)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'client.clientId: expected the client ID Google shows, ending in .apps.googleusercontent.com', data: { field: 'client' } });
+  if (!CLIENT_SECRET.test(secret)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'client.clientSecret: expected the client secret Google shows with it', data: { field: 'client' } });
 }
 /** How long the fake's sign-in takes once its page opened, as a user clicking through Google's page. */
 const SIGN_IN_MS = 800;
@@ -37,6 +37,7 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
   mail.now = () => ctx.now();
   mail.models = agent => sortModels(ctx, agent);
   const signIns = new Map<string, ReturnType<typeof setTimeout>>();
+  const gmail = () => ctx.mcpGmail;
 
   /** No plugin reaches these, and an agent only from its own conversation. */
   const reach = (method: string, threadId?: unknown) => {
@@ -64,18 +65,26 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
     if (!turn) throw refused('the thread has no turn to ask in yet', { threadId: thread.id });
     return turn;
   };
-  const anyClient = (except: string) => mail.list().some(box => box.id !== except && box.hasClient);
+  /** The mailbox's connector, else the one signed in, else the first installed. */
+  const connectorFor = (box?: AgentMailbox): McpServer | null => {
+    const all = gmail().servers();
+    return all.find(server => server.id === box?.serverId) ?? all.find(server => gmail().connected(server.id)) ?? all[0] ?? null;
+  };
+  const link = (box: AgentMailbox, server: McpServer): AgentMailbox => {
+    const hasClient = gmail().hasClient(server.id);
+    if (box.serverId === server.id && box.connector === server.name && box.hasClient === hasClient) return box;
+    return mail.update(box.id, { serverId: server.id, connector: server.name, hasClient });
+  };
 
-  /** The sign-in finished: the mailbox reads from now, and its access cards settle with the address. */
-  const complete = (mailboxId: string) => {
+  /** The mailbox reads from now, and its access cards settle with the connector's name. */
+  const connected = (mailboxId: string, server: McpServer) => {
     signIns.delete(mailboxId);
-    const box = mail.find(mailboxId);
-    if (!box) return;
-    mail.update(mailboxId, { status: 'connected', address: FAKE_MAIL_ADDRESS, connectedAt: Date.now() });
+    if (!mail.find(mailboxId)) return;
+    mail.update(mailboxId, { status: 'connected', serverId: server.id, connector: server.name, hasClient: gmail().hasClient(server.id), connectedAt: Date.now() });
     for (const [questionId, pending] of [...ctx.pendingQuestions]) {
       if (pending.request.mailAccess?.mailboxId !== mailboxId) continue;
       ctx.pendingQuestions.delete(questionId);
-      pending.resolve({ optionIds: ['connected'], value: FAKE_MAIL_ADDRESS });
+      pending.resolve({ optionIds: ['connected'], value: server.name });
     }
     ctx.agents.deliverDemoMail(mailboxId);
   };
@@ -95,8 +104,15 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
       const sort = params.triage === undefined || params.triage === null ? undefined : mail.checkTriage(agent, params.triage, 'triage');
       const mine = mail.list(agent.id);
       const box = mine.find(entry => entry.status === 'connected') ?? mine.find(entry => entry.status !== 'connected') ?? mail.create(agent);
-      const client: AgentMailPlan['client'] = box.hasClient || anyClient(box.id) ? 'existing' : 'create';
-      const plan: AgentMailPlan = { provider: 'google', client, mailboxId: box.id, scope: GOOGLE_MAIL_SCOPE, trigger: { name, prompt, filter: params.filter as AgentMailFilter, cooldownSeconds, ...(sort ? { triage: { providerId: sort.providerId, accountId: sort.accountId, model: sort.model } } : {}) }, ...(sort ? { triageName: sort.name } : {}), ...(box.status === 'connected' && box.address !== null ? { address: box.address } : {}) };
+      const server = connectorFor(box);
+      const signedIn = server !== null && gmail().connected(server.id);
+      const client: AgentMailPlan['client'] = server !== null && (signedIn || gmail().hasClient(server.id)) ? 'existing' : 'create';
+      const plan: AgentMailPlan = {
+        provider: 'google', client, mailboxId: box.id, scope: GOOGLE_MAIL_SCOPE,
+        trigger: { name, prompt, filter: params.filter as AgentMailFilter, cooldownSeconds, ...(sort ? { triage: { providerId: sort.providerId, accountId: sort.accountId, model: sort.model } } : {}) },
+        ...(sort ? { triageName: sort.name } : {}),
+        ...(server ? { connector: { name: server.name, connected: signedIn } } : {}),
+      };
       const decision = { ...mailPlanLines(plan), mail: plan };
       const questionId = drawAsync(ctx, thread, turnOf(thread), null, { text: AGENT_MAIL_PLAN_TEXT, options: [{ id: 'go', label: 'Go' }, { id: 'later', label: 'Not yet' }], allowText: false, multiple: false, decision });
       recordDecision(ctx, agent.id, questionId, decision);
@@ -107,32 +123,49 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
       reach('agents.mail.client', params.threadId);
       if (params.threadId !== undefined) {
         const { agent } = ownMochi(params.threadId, 'agents.mail.client');
-        const box = ownMailbox(agent, params.mailboxId);
+        let box = ownMailbox(agent, params.mailboxId);
         if (params.client !== undefined) throw refused('client: a mochi never handles a client secret; name the file its browser downloaded with downloadId', { field: 'client' });
         const go = mail.go(agent.id, box.id);
         if (go === null || go.plan.client !== 'create' || go.spent.has('client')) {
           throw refused('agents.mail.client: a mochi hands over a client file once, after the user answered Go on a plan card that creates the client (boite mochi mail plan)', { field: 'mailboxId' });
         }
+        const server = connectorFor(box) ?? gmail().install();
+        box = link(box, server);
+        if (params.downloadId === undefined) {
+          if (gmail().hasClient(server.id)) throw refused(`the Gmail connector "${server.name}" already holds a client; ask for access with boite mochi mail connect ${box.id}`, { field: 'mailboxId' });
+          return { mailbox: box, redirectUri: gmail().redirectUri };
+        }
         if (typeof params.downloadId !== 'string' || !params.downloadId.trim()) throw refused('downloadId: expected the id of the file the browser downloaded', { field: 'downloadId' });
-        mail.spendClient(go);
-        return { mailbox: mail.update(box.id, { hasClient: true }) };
+        gmail().keepClient(server.id);
+        mail.spend(go, 'client');
+        return { mailbox: link(mail.get(box.id), server) };
       }
       ownerOnly('agents.mail.client');
       if (ctx.plainLink && params.client?.clientSecret) throw refused('agents.mail.client: a client secret travels only over an encrypted link', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
-      if (params.client === undefined) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'client: expected { clientId, clientSecret }' });
+      if (params.client === undefined) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'client: expected { clientId, clientSecret }', data: { field: 'client' } });
       checkClient(params.client);
-      return { mailbox: mail.update(mail.get(params.mailboxId).id, { hasClient: true }) };
+      const box = mail.get(params.mailboxId);
+      const server = connectorFor(box) ?? gmail().install();
+      gmail().keepClient(server.id);
+      return { mailbox: link(mail.get(box.id), server) };
     },
     'agents.mail.access': params => {
       reach('agents.mail.access', params.threadId);
       const { agent, thread } = ownMochi(params.threadId, 'agents.mail.access');
-      const box = ownMailbox(agent, params.mailboxId);
-      if (box.status === 'connected') throw refused(`mailbox ${box.id} is connected (${box.address ?? 'no address'}); there is nothing to ask`, { field: 'mailboxId' });
+      let box = ownMailbox(agent, params.mailboxId);
+      if (box.status === 'connected') throw refused(`mailbox ${box.id} is connected through ${box.connector ?? 'its Gmail connector'}; there is nothing to ask`, { field: 'mailboxId' });
       const go = mail.go(agent.id, box.id);
-      if (go === null && box.connectedAt === null) throw refused('agents.mail.access: ask for access after the user answered Go on your plan card (boite mochi mail plan), or to connect again a mailbox that was connected', { field: 'mailboxId' });
-      if (!box.hasClient) {
-        if (go?.plan.client !== 'existing' || !anyClient(box.id)) throw refused(`mailbox ${box.id} has no OAuth client yet: create it in Google's console and hand the downloaded file over with boite mochi mail client ${box.id} <download-id>`, { field: 'mailboxId' });
-        mail.update(box.id, { hasClient: true });
+      const known = box.connectedAt !== null || ctx.agents.snapshot().triggers?.some(trigger => trigger.source.kind === 'mail' && trigger.source.mailboxId === box.id) === true;
+      if (go === null && !known) throw refused('agents.mail.access: ask for access after the user answered Go on your plan card (boite mochi mail plan), or to connect again a mailbox that was connected', { field: 'mailboxId' });
+      const server = connectorFor(box);
+      if (server === null || (!gmail().connected(server.id) && !gmail().hasClient(server.id))) {
+        throw refused(`mailbox ${box.id}: the Gmail connector holds no OAuth client yet: create it in Google's console and hand the downloaded file over with boite mochi mail client ${box.id} <download-id>`, { field: 'mailboxId' });
+      }
+      box = link(box, server);
+      if (go !== null && go.plan.connector?.connected === true && !go.spent.has('access') && gmail().connected(server.id)) {
+        mail.spend(go, 'access');
+        connected(box.id, server);
+        return { mailbox: mail.get(box.id) };
       }
       const open = [...ctx.pendingQuestions.values()].find(pending => pending.request.mailAccess?.mailboxId === box.id);
       if (open !== undefined) throw refused(`the access card for this mailbox is still open (${open.request.id}); wait for the user`, { field: 'mailboxId', questionId: open.request.id });
@@ -140,7 +173,7 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
         text: AGENT_MAIL_ACCESS_TEXT, options: AGENT_MAIL_ACCESS_OPTIONS.map(option => ({ ...option })), allowText: false, multiple: false,
         mailAccess: { agentId: agent.id, mailboxId: box.id, provider: box.provider },
       });
-      return { questionId };
+      return { questionId, mailbox: box };
     },
     'agents.mail.connect': params => {
       ownerOnly('agents.mail.connect');
@@ -151,21 +184,27 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
       else {
         const agent = ctx.agents.profileOf(String(params.agentId));
         if (agent === null) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `agentId: unknown agent ${String(params.agentId)}` });
-        const existing = mail.list(agent.id).find(entry => entry.status !== 'connected');
-        if (existing === undefined && params.client === undefined && !anyClient('')) throw refused('client: Boite holds no Google client yet; paste the client ID and secret of your Desktop client', { field: 'client' });
-        box = existing ?? mail.create(agent);
+        box = mail.list(agent.id).find(entry => entry.status !== 'connected') ?? mail.create(agent);
       }
-      if (params.client !== undefined) {
-        box = mail.update(box.id, { hasClient: true });
-      } else if (!box.hasClient) {
-        if (!anyClient(box.id)) throw refused('client: this mailbox has no Google client yet; paste the client ID and secret of your Desktop client', { field: 'client', mailboxId: box.id });
-        box = mail.update(box.id, { hasClient: true });
+      const server = connectorFor(box) ?? gmail().install();
+      box = link(box, server);
+      if (params.client !== undefined) gmail().keepClient(server.id);
+      if (gmail().connected(server.id)) {
+        connected(box.id, server);
+        return { mailbox: mail.get(box.id) };
       }
+      box = link(mail.get(box.id), server);
+      if (!gmail().hasClient(server.id)) {
+        throw refused(`client: the Gmail connector holds no Google OAuth client yet; paste the client ID and secret of your Web application client, with ${gmail().redirectUri} among its authorized redirect URIs`, { field: 'client', mailboxId: box.id, redirectUri: gmail().redirectUri });
+      }
+      const url = gmail().start(server.id);
       clearTimeout(signIns.get(box.id));
       const id = box.id;
-      signIns.set(id, setTimeout(() => complete(id), SIGN_IN_MS));
-      const state = crypto.randomUUID();
-      return { mailbox: box, url: `https://accounts.example.test/o/oauth2/v2/auth?response_type=code&scope=${encodeURIComponent(GOOGLE_MAIL_SCOPE)}&state=${state}` };
+      signIns.set(id, setTimeout(() => {
+        gmail().complete(server.id);
+        connected(id, server);
+      }, SIGN_IN_MS));
+      return { mailbox: box, url };
     },
     'agents.mail.models': params => {
       reach('agents.mail.models', params.threadId);
@@ -175,6 +214,7 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
       if (agent === null) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `agentId: unknown agent ${String(params.agentId)}` });
       return { models: sortModels(ctx, agent) };
     },
+    /** The mochi stops reading the mailbox; the connector stays signed in. */
     'agents.mail.disconnect': params => {
       reach('agents.mail.disconnect', params.threadId);
       let box = mail.get(params.mailboxId);
@@ -182,7 +222,7 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
       else ownerOnly('agents.mail.disconnect');
       clearTimeout(signIns.get(box.id));
       signIns.delete(box.id);
-      return { mailbox: mail.update(box.id, { status: 'waiting' }) };
+      return { mailbox: mail.update(box.id, { status: 'waiting', serverId: null, connector: null, hasClient: false, withheld: undefined }) };
     },
   };
 }

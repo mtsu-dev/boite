@@ -38,8 +38,8 @@ export interface DecisionRecord {
   proposed?: true;
   /** A Mail trigger's plan card (`agents.mail.plan`): what its Go covers. */
   mail?: AgentMailPlan;
-  /** What of that plan its Go was spent on: the client imported, the trigger created; each once. */
-  mailSpent?: ('client' | 'trigger')[];
+  /** What of that plan its Go was spent on: the client imported, the connected Gmail linked, the trigger created; each once. */
+  mailSpent?: ('client' | 'access' | 'trigger')[];
 }
 
 interface DecisionBook { decisions: DecisionRecord[]; refusedAlone: string[] }
@@ -173,7 +173,7 @@ export class AgentDecisions {
   }
 
   /** That Go spent on one step of its plan; runs in the transaction of the step. */
-  spendMail(agentId: string, questionId: RequestId, part: 'client' | 'trigger'): void {
+  spendMail(agentId: string, questionId: RequestId, part: 'client' | 'access' | 'trigger'): void {
     const book = this.#book(agentId);
     const record = book.decisions.find(entry => entry.id === questionId);
     if (record === undefined) return;

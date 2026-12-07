@@ -11,10 +11,11 @@
   import PolicyLock from './PolicyLock.svelte';
 
   /**
-   * A mochi's mailbox access card (`boite mochi mail connect`): Connect opens
-   * the provider's sign-in page in the user's browser, where the user picks the
-   * account and allows read-only access; the core closes the card with the
-   * address once it is connected (agents/mail/mailboxes.ts). The sign-in
+   * A mochi's mailbox access card (`boite mochi mail connect`): Connect signs in
+   * the Gmail connector of MCP Servers on Google's page in the user's browser,
+   * where the user picks the account and allows read-only access, or links the
+   * mailbox at once when the connector is signed in already; the core closes
+   * the card with the connector's name (agents/mail/mailboxes.ts). The sign-in
    * comes back to the computer that runs Boite, so only its owner starts it.
    */
   let {
@@ -48,8 +49,10 @@
     error = '';
     try {
       const { url } = await store.client.call('agents.mail.connect', { mailboxId: ask.mailboxId });
-      await openExternal(url);
-      opened = true;
+      if (url !== undefined) {
+        await openExternal(url);
+        opened = true;
+      }
     } catch (failure) {
       error = errorText(failure);
     } finally {
@@ -90,8 +93,8 @@
     <DecisionActions>
       <button type="button" class="secondary" data-testid="mail-access-later" disabled={busy} onmousedown={keepFocus} onclick={() => void later()}><span class="ui-label">{words.later}</span></button>
       {#if store.owner}
-        <PolicyLock {store} keys={['mailTriggers']} />
-        <button type="button" class="primary" data-testid="mail-access-connect" disabled={busy || lockedBy(store.policy, 'mailTriggers') !== null} onmousedown={keepFocus} onclick={() => void connect()}><span class="ui-label">{words.connect}</span></button>
+        <PolicyLock {store} keys={['mailTriggers', 'mcp']} />
+        <button type="button" class="primary" data-testid="mail-access-connect" disabled={busy || lockedBy(store.policy, 'mailTriggers', 'mcp') !== null} onmousedown={keepFocus} onclick={() => void connect()}><span class="ui-label">{words.connect}</span></button>
       {/if}
     </DecisionActions>
   </div>

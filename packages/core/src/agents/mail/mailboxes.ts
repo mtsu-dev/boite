@@ -1,104 +1,77 @@
 /*
  * A mochi's mailboxes, and what its Mail triggers read (docs/internals/mochis.md,
- * Mail trigger). A mailbox is a record (`agents.record`, kind `mailbox`); its
- * OAuth client and tokens live in `mochi-mail.json` (secrets.ts) and in the
- * process's masks, never in the journal.
+ * Mail trigger). A mailbox is a record (`agents.record`, kind `mailbox`) linked
+ * to the Gmail connector: an MCP server of MCP Servers whose sign-in
+ * (mcp/oauth.ts) holds the user's own OAuth client and its tokens, with the
+ * read-only scope alone. No record, card or answer carries either. The core
+ * reads the mailbox whatever the connector's switches for conversations.
  *
  * The core polls each connected mailbox that an enabled Mail trigger of an
- * active mochi reads: Gmail's profile every `pollMs`, its history when the
- * history id moved. New mail ids go to each trigger's durable queue in the
- * journal settings in the same write that moves the history id, so a restart
- * or an outage loses none; the turn that quotes them takes them off the queue
- * in the commit that admits it, and leaves a receipt, so none comes twice.
+ * active mochi reads (`MailReader`, reading.ts): Gmail's `search_threads`
+ * every `pollMs`, `get_message` once per new mail. New mail ids go to each
+ * trigger's durable queue in the journal settings in the same write that marks
+ * them seen, so a restart or an outage loses none; the turn that quotes them
+ * takes them off the queue in the commit that admits it, and leaves a
+ * receipt, so none comes twice.
  *
- * A mochi sets up its own Mail trigger with two cards: the plan card, a
- * decision card whose lines the core composes from what it creates, and the
- * access card, whose button starts the owner's sign-in on Google's page in the
- * user's browser. Nothing here clicks, reads or answers for the user.
+ * A mochi sets up its own Mail trigger with at most two cards: the plan card,
+ * a decision card whose lines the core composes from what it creates, and the
+ * access card, whose button starts the owner's sign-in of the connector on
+ * Google's page in the user's browser. Nothing here clicks, reads or answers
+ * for the user.
  */
-import { createHash } from 'node:crypto';
 import {
-  AGENT_MAILBOXES_MAX, AGENT_MAIL_ACCESS_OPTIONS, AGENT_MAIL_ACCESS_TEXT, AGENT_MAIL_FILTERS, AGENT_MAIL_PER_WAKE, AGENT_MAIL_PLAN_TEXT, AGENT_MAIL_SET_ASIDE_KEPT, GOOGLE_MAIL_SCOPE, mailPlanLines, mailSample,
-  type AgentMailbox, type AgentMailItem, type AgentMailPlan, type AgentMailSetAside, type AgentMailTriage, type AgentProfile, type AgentTrigger, type AgentTriggerConfig, type AgentTriggerSource,
-  type RpcParams, type RpcResult, type ThreadSummary,
+  AGENT_MAILBOXES_MAX, AGENT_MAIL_ACCESS_OPTIONS, AGENT_MAIL_ACCESS_TEXT, AGENT_MAIL_FILTERS, AGENT_MAIL_PLAN_TEXT, GMAIL_MCP_SCOPE, GMAIL_MCP_URL, GOOGLE_MAIL_SCOPE, mailPlanLines, mailSample,
+  type AgentMailbox, type AgentMailItem, type AgentMailPlan, type AgentMailTriage, type AgentProfile, type AgentTrigger, type AgentTriggerConfig, type AgentTriggerSource,
+  type McpServer, type RpcParams, type RpcResult, type ThreadSummary,
 } from '@boite/contracts';
 import type { Core } from '../../core.ts';
-import { invalidParams, messageOf, refused } from '../../errors.ts';
-import type { CallbackListener, CallbackOutcome } from '../../mcp/oauth-callback.ts';
-import { archivePass } from '../pass-child.ts';
+import { invalidParams, messageOf, refused, unavailable } from '../../errors.ts';
 import type { AgentStore } from '../store.ts';
 import { mailTriage } from '../trigger-validation.ts';
 import { integer, oneOf, text } from '../validation.ts';
-import { GOOGLE_ENDPOINTS, type GoogleEndpoints } from './endpoints.ts';
-import type { GmailMail, GoogleClient, GoogleSignIn } from './google.ts';
-import { MailSecrets, type MailSecret } from './secrets.ts';
-import { MailSorter, type MailVerdict, type SortRun } from './triage.ts';
+import { checkGoogleClient, googleClientFile, type GoogleClient } from './google-client.ts';
+import { MailReader } from './reading.ts';
+import type { MailSorter } from './triage.ts';
 
-type Google = typeof import('./google.ts');
+/** Tests point the Gmail connector at a local server and shorten the poll. */
+export interface MailOptions { gmailUrl?: string; pollMs?: number }
 
-/** Tests point Google at a local server and shorten the poll. */
-export interface MailOptions { google?: Partial<GoogleEndpoints>; pollMs?: number }
-
-const STATE_KEY = 'agents:mail-state:';
-const DELIVERED = 'trigger-mail';
-const POLL_MS = 15_000;
-const RETRY_MAX_MS = 5 * 60_000;
-const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
-const RENEW_BEFORE_MS = 60_000;
-/** Mail ids a trigger's queue keeps; past it, the oldest go. */
-const QUEUE_MAX = 200;
-/** Sorts of one trigger that run at once; the mails past them wait for the next check. */
-const SORTS_AT_ONCE = 3;
-/** A mail's sort mark once it may wake the mochi; a running sort's mark is its child thread's id. */
-const WAKE = 'wake';
 /** How long a Go on a plan card covers its steps. */
 export const MAIL_PLAN_GO_MS = 7 * 86_400_000;
-const CACHE_MAX = 500;
 const CLIENT_FILE_MAX = 64 * 1024;
-const MASK_SCOPE = 'mochi-mail:';
-const MASK_NAME = 'Mail sign-in';
-const encoder = new TextEncoder();
+const CONNECTOR_NAME = 'Gmail';
 
-/**
- * A mailbox's reading, in the journal settings: where Gmail's history stands,
- * each trigger's mails not delivered yet, and since when no enabled trigger
- * reads it. sorted: per trigger with a sort, the mark of each queued mail
- * sorted or being sorted; a mail without one is sorted on the next check.
- */
-interface MailState { historyId: string | null; checkedAt: number | null; idleSince: number | null; queues: Record<string, string[]>; sorted: Record<string, Record<string, string>> }
-
-interface SignIn { listener: CallbackListener; sign: GoogleSignIn; timer: ReturnType<typeof setTimeout>; abort: AbortController }
-
-class MailboxLost extends Error {}
+type MailboxChange = Partial<Pick<AgentMailbox, 'serverId' | 'connector' | 'status' | 'hasClient' | 'connectedAt' | 'withheld' | 'setAside'>>;
 
 export class AgentMailboxes {
   readonly #core: Core;
   readonly #store: AgentStore;
-  readonly #secrets: MailSecrets;
-  readonly #endpoints: GoogleEndpoints;
-  readonly #pollMs: number;
-  readonly #signIns = new Map<string, SignIn>();
-  readonly #cache = new Map<string, GmailMail | null>();
-  readonly #retry = new Map<string, { at: number; delayMs: number }>();
+  readonly #gmailUrl: string;
   readonly #shutdown = new AbortController();
-  /** The sorts of the Mail triggers that have one (triage.ts). */
-  readonly sorter: MailSorter;
-  #timer: ReturnType<typeof setTimeout> | null = null;
-  #polling: Promise<void> | null = null;
-  #started = false;
+  /** What the core reads, and the sorts (reading.ts, triage.ts). */
+  readonly reader: MailReader;
+  #syncing = false;
+  /** Mailboxes whose sign-in the owner started with Connect: the next sign-in of their connector connects them. */
+  readonly #awaiting = new Set<string>();
+  #unsubscribe: (() => void) | null = null;
 
   constructor(core: Core, store: AgentStore, options: MailOptions = {}) {
     this.#core = core;
     this.#store = store;
-    this.#secrets = new MailSecrets(core.dataDir);
-    this.#endpoints = { ...GOOGLE_ENDPOINTS, ...options.google };
-    this.#pollMs = options.pollMs ?? POLL_MS;
-    this.sorter = new MailSorter(core, store, (run, verdict) => this.#sorted(run, verdict));
+    this.#gmailUrl = options.gmailUrl ?? GMAIL_MCP_URL;
+    this.reader = new MailReader(core, store, {
+      pollMs: options.pollMs,
+      update: (mailbox, change) => this.#update(mailbox, change),
+      triggersOf: (mailboxId, enabledOnly) => this.#triggersOf(mailboxId, enabledOnly),
+      server: mailbox => this.#gmailServer(mailbox.serverId),
+    });
   }
 
-  get #records() { return this.#store.records; }
+  /** The sorts of the Mail triggers that have one (triage.ts). */
+  get sorter(): MailSorter { return this.reader.sorter; }
 
-  #google(): Promise<Google> { return import('./google.ts'); }
+  get #records() { return this.#store.records; }
 
   list(agentId?: string): AgentMailbox[] {
     const all = this.#records.list('mailbox');
@@ -123,17 +96,66 @@ export class AgentMailboxes {
 
   #create(agent: AgentProfile): AgentMailbox {
     if (this.list(agent.id).length >= AGENT_MAILBOXES_MAX) throw refused(`mailbox: a mochi holds at most ${AGENT_MAILBOXES_MAX} mailboxes; disconnect one it no longer reads`, { field: 'mailboxId' });
-    return this.#records.create('mailbox', { agentId: agent.id, provider: 'google', address: null, status: 'waiting', hasClient: false, connectedAt: null });
+    return this.#records.create('mailbox', { agentId: agent.id, provider: 'google', serverId: null, connector: null, status: 'waiting', hasClient: false, connectedAt: null });
   }
 
-  #update(mailbox: AgentMailbox, change: Partial<Pick<AgentMailbox, 'address' | 'status' | 'hasClient' | 'connectedAt' | 'setAside'>>): AgentMailbox {
+  #update(mailbox: AgentMailbox, change: MailboxChange): AgentMailbox {
     const current = this.#records.get('mailbox', mailbox.id);
     const { id: _id, revision, createdAt: _created, updatedAt: _updated, ...draft } = current;
-    return this.#records.update('mailbox', current.id, revision, { ...draft, ...change });
+    const next: Record<string, unknown> = { ...draft, ...change };
+    for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
+    return this.#records.update('mailbox', current.id, revision, next as typeof draft);
   }
 
   #triggersOf(mailboxId: string, enabledOnly = true): AgentTrigger[] {
     return this.#records.list('trigger').filter(trigger => trigger.source.kind === 'mail' && trigger.source.mailboxId === mailboxId && (!enabledOnly || trigger.enabled));
+  }
+
+  // -- the Gmail connector ---------------------------------------------------------
+
+  /** An installed Gmail connector by id: an HTTP server at Gmail's MCP address that signs in. */
+  #gmailServer(id: string | null): McpServer | null {
+    if (id === null) return null;
+    const server = this.#core.mcp.list().servers.find(entry => entry.id === id);
+    return server !== undefined && server.transport === 'http' && server.url === this.#gmailUrl && server.oauth !== undefined ? server : null;
+  }
+
+  /** The mailbox's connector, else the one signed in, else the first installed; null when there is none. */
+  #connectorFor(mailbox?: AgentMailbox): McpServer | null {
+    const linked = this.#gmailServer(mailbox?.serverId ?? null);
+    if (linked !== null) return linked;
+    const all = this.#core.mcp.list().servers.filter(server => this.#gmailServer(server.id) !== null);
+    return all.find(server => this.#core.mcp.oauth.connected(server)) ?? all[0] ?? null;
+  }
+
+  /** Installs the Gmail connector, off for conversations: Mail triggers read it whatever its switches. */
+  #install(): McpServer {
+    if (this.#core.policy.values.mcp === false) throw this.#core.policy.refusal('mcp');
+    const taken = new Set(this.#core.mcp.list().servers.map(server => server.name.toLowerCase()));
+    let name = CONNECTOR_NAME;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${CONNECTOR_NAME} ${n}`;
+    const server = this.#core.mcp.save({ name, transport: 'http', url: this.#gmailUrl, enabled: false, scope: 'global', projectIds: [], oauth: { scope: GMAIL_MCP_SCOPE } });
+    this.#core.logs.info('Gmail connector installed for a Mail trigger', { source: 'agents', event: 'mail.connector', data: { serverId: server.id } });
+    return server;
+  }
+
+  #link(mailbox: AgentMailbox, server: McpServer): AgentMailbox {
+    const hasClient = this.#core.mcp.oauth.hasOwnClient(server);
+    if (mailbox.serverId === server.id && mailbox.connector === server.name && mailbox.hasClient === hasClient) return mailbox;
+    const linked = this.#update(mailbox, { serverId: server.id, connector: server.name, hasClient });
+    this.#core.workforce.changed();
+    return linked;
+  }
+
+  #pasted(client: unknown): GoogleClient {
+    const given = client as { clientId?: unknown; clientSecret?: unknown } | null;
+    try { return checkGoogleClient(given?.clientId, given?.clientSecret); }
+    catch (error) { throw invalidParams(messageOf(error), { field: 'client' }); }
+  }
+
+  /** Keeps the owner's client on the connector; the connector's former tokens go if they were another client's. */
+  async #keepClient(server: McpServer, client: GoogleClient): Promise<void> {
+    await this.#core.mcp.oauth.keepClient(server.id, { id: client.clientId, secret: client.clientSecret });
   }
 
   // -- the plan card, the client, the access card --------------------------------
@@ -151,80 +173,95 @@ export class AgentMailboxes {
     const triage = sorter === null ? undefined : { providerId: sorter.providerId, accountId: sorter.accountId, model: sorter.model };
     const mine = this.list(agent.id);
     const mailbox = mine.find(entry => entry.status === 'connected') ?? mine.find(entry => entry.status !== 'connected') ?? this.#create(agent);
-    const client: AgentMailPlan['client'] = mailbox.hasClient || this.#clientToAdopt(mailbox.id) !== null ? 'existing' : 'create';
-    const plan: AgentMailPlan = { provider: 'google', client, mailboxId: mailbox.id, scope: GOOGLE_MAIL_SCOPE, trigger: triage === undefined ? trigger : { ...trigger, triage }, ...(sorter === null ? {} : { triageName: sorter.name }), ...(mailbox.status === 'connected' && mailbox.address !== null ? { address: mailbox.address } : {}) };
-    const asked = this.#store.decisions.ask(thread, {
-      text: AGENT_MAIL_PLAN_TEXT,
-      decision: mailPlanLines(plan),
-    }, plan);
+    const server = this.#connectorFor(mailbox);
+    const connected = server !== null && this.#core.mcp.oauth.connected(server);
+    const client: AgentMailPlan['client'] = server !== null && (connected || this.#core.mcp.oauth.hasOwnClient(server)) ? 'existing' : 'create';
+    const plan: AgentMailPlan = {
+      provider: 'google', client, mailboxId: mailbox.id, scope: GOOGLE_MAIL_SCOPE,
+      trigger: triage === undefined ? trigger : { ...trigger, triage },
+      ...(sorter === null ? {} : { triageName: sorter.name }),
+      ...(server === null ? {} : { connector: { name: server.name, connected } }),
+    };
+    const asked = this.#store.decisions.ask(thread, { text: AGENT_MAIL_PLAN_TEXT, decision: mailPlanLines(plan) }, plan);
     return { questionId: asked.questionId, mailbox: this.#records.get('mailbox', mailbox.id), client };
   }
 
-  /** Another mailbox's client the owner already gave Boite: Google's Personal mode client serves its creator's accounts. */
-  #clientToAdopt(except: string): MailSecret | null {
-    for (const [id, secret] of [...this.#secrets.entries()].reverse()) if (id !== except) return { clientId: secret.clientId, clientSecret: secret.clientSecret };
-    return null;
-  }
-
-  /** `agents.mail.client`: a mochi's downloaded client file, read here and deleted; or the owner's pasted client. */
+  /**
+   * `agents.mail.client`. A mochi, after a Go on a plan that creates the
+   * client: without a download, the redirect address to register on it (the
+   * connector installed first if there is none); with one, the client file its
+   * browser downloaded, read here, kept in the connector's sign-in and
+   * deleted. The owner pastes a client instead.
+   */
   async client(params: RpcParams<'agents.mail.client'>): Promise<RpcResult<'agents.mail.client'>> {
-    const google = await this.#google();
     let mailbox = this.#mailbox(params.mailboxId);
-    let client: GoogleClient;
-    if (params.threadId !== undefined) {
-      const { agent, thread } = this.#ownMochi(params.threadId, 'agents.mail.client');
-      mailbox = this.#ownMailbox(agent, mailbox.id);
-      if (params.client !== undefined) throw refused('client: a mochi never handles a client secret; name the file its browser downloaded with downloadId', { field: 'client' });
+    if (params.threadId === undefined) {
+      if (params.client === undefined) throw invalidParams('client: expected { clientId, clientSecret }', { field: 'client' });
+      const pasted = this.#pasted(params.client);
+      const server = this.#connectorFor(mailbox) ?? this.#install();
+      mailbox = this.#link(mailbox, server);
+      await this.#keepClient(server, pasted);
+      return { mailbox: this.#link(this.#records.get('mailbox', mailbox.id), server) };
+    }
+    const { agent, thread } = this.#ownMochi(params.threadId, 'agents.mail.client');
+    mailbox = this.#ownMailbox(agent, mailbox.id);
+    if (params.client !== undefined) throw refused('client: a mochi never handles a client secret; name the file its browser downloaded with downloadId', { field: 'client' });
+    const covering = () => {
       const go = this.#store.decisions.mailGo(agent.id, mailbox.id, MAIL_PLAN_GO_MS);
       if (go === null || go.mail?.client !== 'create' || go.mailSpent?.includes('client')) {
         throw refused('agents.mail.client: a mochi hands over a client file once, after the user answered Go on a plan card that creates the client (boite mochi mail plan)', { field: 'mailboxId' });
       }
-      const downloadId = text(params.downloadId, 'downloadId', 200);
-      const bytes = this.#core.browser.takeDownload(thread.id, downloadId, CLIENT_FILE_MAX);
-      try { client = google.googleClientFile(bytes); }
-      catch (error) { throw refused(`downloadId: ${messageOf(error)}; the download was deleted`, { field: 'downloadId' }); }
-      finally { bytes.fill(0); }
-      return { mailbox: this.#keepClient(mailbox, client, google, () => this.#store.decisions.spendMail(agent.id, go.id, 'client')) };
+      return go;
+    };
+    covering();
+    const server = this.#connectorFor(mailbox) ?? this.#install();
+    mailbox = this.#link(mailbox, server);
+    if (params.downloadId === undefined) {
+      if (this.#core.mcp.oauth.hasOwnClient(server)) {
+        throw refused(`the Gmail connector "${server.name}" already holds a client; ask for access with boite mochi mail connect ${mailbox.id}`, { field: 'mailboxId' });
+      }
+      const status = await this.#core.mcp.oauth.start(server.id);
+      if (status.needsClient !== true || status.redirectUri === undefined) {
+        // A sign-in page opened after all: opening it is the owner's, never the mochi's.
+        if (status.state === 'pending') await this.#core.mcp.oauth.disconnect(server.id);
+        throw unavailable(`the Gmail connector "${server.name}" did not ask for a client of its own${status.error ? `: ${status.error}` : ''}`, { mailboxId: mailbox.id });
+      }
+      return { mailbox, redirectUri: status.redirectUri };
     }
-    if (params.client === undefined) throw invalidParams('client: expected { clientId, clientSecret }');
-    try { client = google.checkGoogleClient(params.client.clientId, params.client.clientSecret); }
-    catch (error) { throw invalidParams(messageOf(error)); }
-    return { mailbox: this.#keepClient(mailbox, client, google) };
+    const downloadId = text(params.downloadId, 'downloadId', 200);
+    const bytes = this.#core.browser.takeDownload(thread.id, downloadId, CLIENT_FILE_MAX);
+    let client: GoogleClient;
+    try { client = googleClientFile(bytes); }
+    catch (error) { throw refused(`downloadId: ${messageOf(error)}; the download was deleted`, { field: 'downloadId' }); }
+    finally { bytes.fill(0); }
+    await this.#keepClient(server, client);
+    this.#store.decisions.spendMail(agent.id, covering().id, 'client');
+    return { mailbox: this.#link(this.#records.get('mailbox', mailbox.id), server) };
   }
 
-  /** A client kept for the mailbox: a connection made with another client ends, as Google ties its tokens to the client. */
-  #keepClient(mailbox: AgentMailbox, client: GoogleClient, google: Google, spend?: () => void): AgentMailbox {
-    const previous = this.#secrets.get(mailbox.id);
-    const same = previous?.clientId === client.clientId && previous.clientSecret === client.clientSecret;
-    const kept = this.#records.transaction(() => {
-      spend?.();
-      return this.#update(mailbox, same ? { hasClient: true } : { hasClient: true, status: mailbox.status === 'connected' ? 'waiting' : mailbox.status });
-    });
-    if (!same) {
-      this.#secrets.set(mailbox.id, same ? previous : { clientId: client.clientId, clientSecret: client.clientSecret });
-      if (previous?.refreshToken) void google.googleRevoke(this.#endpoints, previous, previous.refreshToken);
-    }
-    this.#mask(mailbox.id);
-    this.#core.workforce.changed();
-    return kept;
-  }
-
-  /** `agents.mail.access`: the access card, after a Go on the plan, or to connect again a mailbox that was connected. */
+  /**
+   * `agents.mail.access`: the access card, after a Go on the plan, or to
+   * connect again a mailbox that was connected. A Go whose plan showed the
+   * connector signed in connects the mailbox at once instead, once.
+   */
   access(params: RpcParams<'agents.mail.access'>): RpcResult<'agents.mail.access'> {
     const { agent, thread } = this.#ownMochi(params.threadId, 'agents.mail.access');
-    const mailbox = this.#ownMailbox(agent, params.mailboxId);
-    if (mailbox.status === 'connected') throw refused(`mailbox ${mailbox.id} is connected (${mailbox.address ?? 'no address'}); there is nothing to ask`, { field: 'mailboxId' });
+    let mailbox = this.#ownMailbox(agent, params.mailboxId);
+    if (mailbox.status === 'connected') throw refused(`mailbox ${mailbox.id} is connected through ${mailbox.connector ?? 'its Gmail connector'}; there is nothing to ask`, { field: 'mailboxId' });
     const go = this.#store.decisions.mailGo(agent.id, mailbox.id, MAIL_PLAN_GO_MS);
     const known = mailbox.connectedAt !== null || this.#triggersOf(mailbox.id, false).length > 0;
     if (go === null && !known) {
       throw refused('agents.mail.access: ask for access after the user answered Go on your plan card (boite mochi mail plan), or to connect again a mailbox that was connected', { field: 'mailboxId' });
     }
-    if (this.#secrets.get(mailbox.id) === undefined) {
-      const adopted = go?.mail?.client === 'existing' ? this.#clientToAdopt(mailbox.id) : null;
-      if (adopted === null) throw refused(`mailbox ${mailbox.id} has no OAuth client yet: create it in Google's console and hand the downloaded file over with boite mochi mail client ${mailbox.id} <download-id>`, { field: 'mailboxId' });
-      this.#secrets.set(mailbox.id, adopted);
-      this.#mask(mailbox.id);
-      this.#update(mailbox, { hasClient: true });
+    const server = this.#connectorFor(mailbox);
+    if (server === null || (!this.#core.mcp.oauth.connected(server) && !this.#core.mcp.oauth.hasOwnClient(server))) {
+      throw refused(`mailbox ${mailbox.id}: the Gmail connector holds no OAuth client yet: create it in Google's console and hand the downloaded file over with boite mochi mail client ${mailbox.id} <download-id>`, { field: 'mailboxId' });
+    }
+    mailbox = this.#link(mailbox, server);
+    if (go !== null && go.mail?.connector?.connected === true && !go.mailSpent?.includes('access') && this.#core.mcp.oauth.connected(server)) {
+      this.#records.transaction(() => this.#store.decisions.spendMail(agent.id, go.id, 'access'));
+      this.#connected(mailbox, server);
+      return { mailbox: this.#records.get('mailbox', mailbox.id) };
     }
     const open = this.#core.threads.listQuestions(thread.id).find(question => question.mailAccess?.mailboxId === mailbox.id);
     if (open !== undefined) throw refused(`the access card for this mailbox is still open (${open.id}); wait for the user`, { field: 'mailboxId', questionId: open.id });
@@ -237,142 +274,119 @@ export class AgentMailboxes {
       mailAccess: { agentId: agent.id, mailboxId: mailbox.id, provider: mailbox.provider },
     });
     this.#core.workforce.changed();
-    return asked;
+    return { questionId: asked.questionId, mailbox };
   }
 
   // -- the owner's sign-in --------------------------------------------------------
 
-  /** `agents.mail.connect`, the owner's: a sign-in on Google's page, opened by the app in the user's browser. */
+  /**
+   * `agents.mail.connect`, the owner's: links the mailbox to the Gmail
+   * connector and starts the connector's sign-in, Google's page opened by the
+   * app in the user's browser. The callback reaches the connector's sign-in;
+   * the mailbox follows it (`#sync`).
+   */
   async connect(params: RpcParams<'agents.mail.connect'>): Promise<RpcResult<'agents.mail.connect'>> {
     if (this.#shutdown.signal.aborted) throw refused('the core is shutting down');
-    const google = await this.#google();
-    let given: GoogleClient | null = null;
-    if (params.client !== undefined) {
-      try { given = google.checkGoogleClient(params.client.clientId, params.client.clientSecret); }
-      catch (error) { throw invalidParams(messageOf(error)); }
-    }
+    const given = params.client === undefined ? null : this.#pasted(params.client);
     let mailbox: AgentMailbox;
     if (params.mailboxId !== undefined) mailbox = this.#mailbox(params.mailboxId);
     else {
       const agent = this.#records.get('profile', text(params.agentId, 'agentId', 160));
-      const existing = this.list(agent.id).find(entry => entry.status !== 'connected');
-      if (existing === undefined && given === null && this.#clientToAdopt('') === null) {
-        throw refused('client: Boite holds no Google client yet; paste the client ID and secret of your Desktop client', { field: 'client' });
-      }
-      mailbox = existing ?? this.#create(agent);
+      mailbox = this.list(agent.id).find(entry => entry.status !== 'connected') ?? this.#create(agent);
     }
-    if (given !== null) mailbox = this.#keepClient(mailbox, given, google);
-    let secret = this.#secrets.get(mailbox.id);
-    if (secret === undefined) {
-      const adopted = this.#clientToAdopt(mailbox.id);
-      if (adopted === null) throw refused('client: this mailbox has no Google client yet; paste the client ID and secret of your Desktop client', { field: 'client', mailboxId: mailbox.id });
-      this.#secrets.set(mailbox.id, secret = adopted);
-      this.#mask(mailbox.id);
-      mailbox = this.#update(mailbox, { hasClient: true });
+    const server = this.#connectorFor(mailbox) ?? this.#install();
+    mailbox = this.#link(mailbox, server);
+    if (given !== null) await this.#keepClient(server, given);
+    if (this.#core.mcp.oauth.connected(server)) {
+      this.#connected(this.#records.get('mailbox', mailbox.id), server);
+      return { mailbox: this.#records.get('mailbox', mailbox.id) };
     }
-    this.#endSignIn(mailbox.id);
-    const { listenForCallback } = await import('../../mcp/oauth-callback.ts');
-    const id = mailbox.id;
-    const listener = listenForCallback(undefined, url => this.#complete(id, url));
-    const sign = google.googleSignIn(this.#endpoints, secret, listener.redirectUri);
-    const timer = setTimeout(() => this.#endSignIn(id), SIGN_IN_TIMEOUT_MS);
-    timer.unref?.();
-    this.#signIns.set(id, { listener, sign, timer, abort: new AbortController() });
-    return { mailbox, url: sign.url };
+    const status = await this.#core.mcp.oauth.start(server.id);
+    mailbox = this.#link(this.#records.get('mailbox', mailbox.id), server);
+    if (status.needsClient === true) {
+      throw refused(`client: the Gmail connector holds no Google OAuth client yet; paste the client ID and secret of your Web application client, with ${status.redirectUri ?? 'the redirect address MCP Servers shows'} among its authorized redirect URIs`, { field: 'client', mailboxId: mailbox.id, ...(status.redirectUri !== undefined ? { redirectUri: status.redirectUri } : {}) });
+    }
+    if (status.url === undefined) throw unavailable(`Could not start the sign-in of ${server.name}${status.error ? `: ${status.error}` : ''}`, { mailboxId: mailbox.id });
+    this.#awaiting.add(mailbox.id);
+    return { mailbox, url: status.url };
   }
 
-  async #complete(id: string, url: URL): Promise<CallbackOutcome> {
-    const pending = this.#signIns.get(id);
-    if (pending === undefined) return 'stray';
+  /** The mailbox reads its connector from now: mails that came before are not delivered. */
+  #connected(mailbox: AgentMailbox, server: McpServer): void {
+    const now = Date.now();
+    this.#awaiting.delete(mailbox.id);
+    this.#records.transaction(() => {
+      this.#update(mailbox, { status: 'connected', serverId: server.id, connector: server.name, hasClient: this.#core.mcp.oauth.hasOwnClient(server), connectedAt: now });
+      this.reader.restart(mailbox.id, now);
+    });
+    this.#core.threads.cards.settle(request => request.mailAccess?.mailboxId === mailbox.id ? { optionIds: ['connected'], value: server.name } : null, 'the sign-in');
+    this.#core.workforce.changed();
+    this.#core.logs.info('Mailbox connected', { source: 'agents', event: 'mail.connected', data: { mailboxId: mailbox.id, serverId: server.id } });
+    this.reader.wake();
+  }
+
+  /**
+   * Each linked mailbox follows its connector's sign-in: signed in, the one
+   * the owner is connecting, or one that was lost, is connected (any other
+   * waits for Connect, so no sign-in connects a mailbox without the user);
+   * refused for good, it is lost and its mochi hears it once; signed out, it
+   * waits; removed or moved off Gmail, it is unlinked.
+   */
+  #sync(): void {
+    if (this.#shutdown.signal.aborted || this.#syncing) return;
+    this.#syncing = true;
     try {
-      // A sign-in opened before the policy turned Mail triggers off exchanges no code.
-      if (this.#core.policy.mailTriggersOff()) throw new MailboxLost('the machine policy turns Mail triggers off (key mailTriggers)');
-      const google = await this.#google();
-      const secret = this.#secrets.get(id);
-      if (secret === undefined) throw new Error('the mailbox lost its client');
-      const signal = AbortSignal.any([pending.abort.signal, this.#shutdown.signal]);
-      const tokens = await google.googleTokens(this.#endpoints, secret, pending.sign, url, pending.listener.redirectUri, signal);
-      const profile = await google.gmailProfile(this.#endpoints, tokens.accessToken, signal);
-      const current = this.#records.find('mailbox', id);
-      if (current === null) {
-        void google.googleRevoke(this.#endpoints, secret, tokens.refreshToken);
-        return 'failed';
+      for (const mailbox of this.#records.list('mailbox')) {
+        if (mailbox.serverId === null) continue;
+        const server = this.#gmailServer(mailbox.serverId);
+        if (server === null) {
+          this.#update(mailbox, { serverId: null, connector: null, hasClient: false, status: 'waiting' });
+          this.reader.forget(mailbox.id, false);
+          this.#core.workforce.changed();
+          continue;
+        }
+        const state = this.#core.mcp.oauth.status(server.id).state;
+        // Signed in: a mailbox the owner is connecting, or one whose connection broke, reads again; another waits for Connect.
+        if (state === 'connected' && (mailbox.status === 'lost' || (mailbox.status === 'waiting' && this.#awaiting.has(mailbox.id)))) this.#connected(mailbox, server);
+        else if (state === 'reconnect' && mailbox.status === 'connected') this.reader.lost(mailbox, 'Google refused the Gmail connector\'s saved access: it was revoked or it expired, or its OAuth client was deleted');
+        else if (state === 'disconnected' && mailbox.status !== 'waiting') {
+          this.#update(mailbox, { status: 'waiting' });
+          this.reader.forget(mailbox.id, false);
+          this.#core.workforce.changed();
+        } else {
+          const hasClient = this.#core.mcp.oauth.hasOwnClient(server);
+          if (hasClient !== mailbox.hasClient || server.name !== mailbox.connector) {
+            this.#update(mailbox, { hasClient, connector: server.name });
+            this.#core.workforce.changed();
+          }
+        }
       }
-      if (secret.refreshToken !== undefined && secret.refreshToken !== tokens.refreshToken) void google.googleRevoke(this.#endpoints, secret, secret.refreshToken);
-      this.#secrets.set(id, { clientId: secret.clientId, clientSecret: secret.clientSecret, refreshToken: tokens.refreshToken, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt ?? Date.now() + 3_600_000 });
-      this.#mask(id);
-      const now = Date.now();
-      this.#records.transaction(() => {
-        this.#update(current, { status: 'connected', address: profile.address, connectedAt: now, hasClient: true });
-        // Mails that came before the connection are not delivered: reading starts here.
-        const state = this.#state(id);
-        this.#saveState(id, { ...state, historyId: profile.historyId, checkedAt: now, idleSince: null });
-      });
-      this.#retry.delete(id);
-      this.#core.threads.cards.settle(request => request.mailAccess?.mailboxId === id ? { optionIds: ['connected'], value: profile.address } : null, 'the sign-in');
-      this.#core.workforce.changed();
-      this.#core.logs.info('Mailbox connected', { source: 'agents', event: 'mail.connected', data: { mailboxId: id, provider: current.provider } });
-      return 'connected';
     } catch (error) {
-      this.#core.log('warn', `mailbox ${id}: the sign-in did not complete: ${this.#safe(error)}`);
-      return 'failed';
+      this.#core.log('warn', `mail: could not follow the Gmail connector: ${messageOf(error)}`);
     } finally {
-      this.#endSignIn(id);
+      this.#syncing = false;
     }
   }
 
-  /** An error's message when it is one of ours, which quote no value; its name otherwise. */
-  #safe(error: unknown): string {
-    if (error instanceof Error && (error.constructor.name === 'OAuthError' || error.constructor.name === 'GmailError' || error instanceof MailboxLost)) return error.message;
-    return error instanceof Error ? error.name : 'error';
-  }
-
-  #endSignIn(id: string): void {
-    const pending = this.#signIns.get(id);
-    if (pending === undefined) return;
-    this.#signIns.delete(id);
-    clearTimeout(pending.timer);
-    pending.abort.abort();
-    pending.listener.close();
-  }
-
-  /** `agents.mail.disconnect`: Google revokes the access, Boite forgets the tokens and keeps the client. */
-  async disconnect(params: RpcParams<'agents.mail.disconnect'>): Promise<RpcResult<'agents.mail.disconnect'>> {
+  /** `agents.mail.disconnect`: the mochi stops reading the mailbox; the connector stays signed in. */
+  disconnect(params: RpcParams<'agents.mail.disconnect'>): RpcResult<'agents.mail.disconnect'> {
     let mailbox = this.#mailbox(params.mailboxId);
     if (params.threadId !== undefined) mailbox = this.#ownMailbox(this.#ownMochi(params.threadId, 'agents.mail.disconnect').agent, mailbox.id);
-    this.#endSignIn(mailbox.id);
-    const secret = this.#secrets.get(mailbox.id);
-    if (secret !== undefined) this.#secrets.set(mailbox.id, { clientId: secret.clientId, clientSecret: secret.clientSecret });
+    this.#awaiting.delete(mailbox.id);
     const kept = this.#records.transaction(() => {
-      this.#core.journal.deleteSetting(STATE_KEY + mailbox.id);
-      return this.#update(mailbox, { status: 'waiting' });
+      this.reader.forget(mailbox.id, true);
+      return this.#update(mailbox, { status: 'waiting', serverId: null, connector: null, hasClient: false, withheld: undefined });
     });
-    this.#forgetCache(mailbox.id);
     this.#core.workforce.changed();
-    if (secret?.refreshToken !== undefined && !this.#core.policy.mailTriggersOff()) {
-      const google = await this.#google();
-      await google.googleRevoke(this.#endpoints, secret, secret.refreshToken);
-    }
     return { mailbox: kept };
   }
 
-  /** A mochi that leaves this machine or is reset: its mailboxes go, their access revoked. */
+  /** A mochi that leaves this machine or is reset: its mailboxes go; the Gmail connector stays. */
   removeForAgent(agentId: string): void {
     for (const mailbox of this.list(agentId)) {
-      this.#endSignIn(mailbox.id);
-      const secret = this.#secrets.get(mailbox.id);
       this.#records.remove('mailbox', mailbox.id);
-      this.#core.journal.deleteSetting(STATE_KEY + mailbox.id);
-      this.#forgetCache(mailbox.id);
-      this.#core.bus.whenCommitted(() => {
-        try { this.#secrets.set(mailbox.id, undefined); }
-        catch (error) { this.#core.log('warn', messageOf(error)); }
-        this.#core.secrets.masks.removeScope(MASK_SCOPE + mailbox.id);
-        if (secret?.refreshToken !== undefined && !this.#core.policy.mailTriggersOff()) {
-          const token = secret.refreshToken;
-          void this.#google().then(google => google.googleRevoke(this.#endpoints, secret, token)).catch(() => undefined);
-        }
-      });
+      this.#awaiting.delete(mailbox.id);
+      this.reader.forget(mailbox.id, true);
     }
   }
 
@@ -410,398 +424,35 @@ export class AgentMailboxes {
     return { models: this.sorter.models(agent) };
   }
 
-  /**
-   * A trigger saved or removed, in its transaction: a queue it no longer reads
-   * goes, and a mailbox no enabled trigger read starts again from now.
-   */
-  triggerChanged(triggerId: string, trigger: AgentTrigger | null, previous: AgentTrigger | null): void {
-    const reads = (entry: AgentTrigger | null): string | null => entry?.enabled && entry.source.kind === 'mail' ? entry.source.mailboxId : null;
-    const now = reads(trigger), before = reads(previous);
-    for (const mailbox of this.#records.list('mailbox')) {
-      const state = this.#state(mailbox.id);
-      const others = this.#triggersOf(mailbox.id).some(other => other.id !== triggerId);
-      let changed = false;
-      if (now !== mailbox.id && state.queues[triggerId] !== undefined) { delete state.queues[triggerId]; changed = true; }
-      // Marks of a sort the trigger no longer runs here go; a sort still running ends unheard (`#sorted`).
-      const sorts = now === mailbox.id && trigger?.source.kind === 'mail' && trigger.source.triage !== undefined;
-      if (!sorts && state.sorted[triggerId] !== undefined) { delete state.sorted[triggerId]; changed = true; }
-      const aside = mailbox.setAside ?? [];
-      if (now !== mailbox.id && aside.some(entry => entry.triggerId === triggerId)) this.#update(mailbox, { setAside: aside.filter(entry => entry.triggerId !== triggerId) });
-      if (before === mailbox.id && now !== mailbox.id && !others) { state.idleSince = Date.now(); changed = true; }
-      // Mails that came while no trigger read the mailbox are not delivered: reading starts again here.
-      if (now === mailbox.id && before !== mailbox.id && !others && state.idleSince !== null) {
-        state.historyId = null;
-        state.idleSince = null;
-        changed = true;
-      }
-      if (changed) this.#saveState(mailbox.id, state);
-    }
-    if (now !== null) this.#core.bus.whenCommitted(() => this.#schedule(0));
-  }
+  // -- what the triggers and the runtime ask of the reader --------------------------
 
-  /** The mails of a trigger's queue a wake may quote now: with a sort, those it let through. */
-  queued(triggerId: string, mailboxId: string): ReadonlySet<string> {
-    const state = this.#state(mailboxId);
-    const queue = state.queues[triggerId] ?? [];
-    const trigger = this.#records.find('trigger', triggerId);
-    if (trigger?.source.kind !== 'mail' || trigger.source.triage === undefined) return new Set(queue);
-    const marks = state.sorted[triggerId] ?? {};
-    return new Set(queue.filter(id => marks[id] === WAKE));
-  }
+  triggerChanged(triggerId: string, trigger: AgentTrigger | null, previous: AgentTrigger | null): void { this.reader.triggerChanged(triggerId, trigger, previous); }
+
+  queued(triggerId: string, mailboxId: string): ReadonlySet<string> { return this.reader.queued(triggerId, mailboxId); }
+
+  delivered(triggerId: string, mailboxId: string, ids: readonly string[]): () => void { return this.reader.delivered(triggerId, mailboxId, ids); }
 
   /** What Tester sends: a sample, nothing read from the mailbox. */
   sample(): AgentMailItem { return mailSample(new Date().toISOString()); }
 
-  /**
-   * The turn that quotes these mails was admitted: they leave the trigger's
-   * queue and leave a receipt, in the same commit. Runs inside it.
-   */
-  delivered(triggerId: string, mailboxId: string, ids: readonly string[]): () => void {
-    const state = this.#state(mailboxId);
-    const queue = state.queues[triggerId];
-    const marks = state.sorted[triggerId];
-    if (queue !== undefined || marks !== undefined) {
-      if (queue !== undefined) state.queues[triggerId] = queue.filter(id => !ids.includes(id));
-      if (state.queues[triggerId]?.length === 0) delete state.queues[triggerId];
-      if (marks !== undefined) for (const id of ids) delete marks[id];
-      this.#saveState(mailboxId, state);
-    }
-    const now = Date.now();
-    const insert = this.#core.journal.db.query('INSERT OR IGNORE INTO agent_requests (actor, request_id, fingerprint, result, created_at) VALUES (?, ?, ?, ?, ?)');
-    for (const id of ids) insert.run(DELIVERED, receipt(triggerId, id), '', 'null', now);
-    return () => undefined;
-  }
-
-  #wasDelivered(triggerId: string, id: string): boolean {
-    return this.#core.journal.db.query('SELECT 1 FROM agent_requests WHERE actor = ? AND request_id = ?').get(DELIVERED, receipt(triggerId, id)) !== null;
-  }
-
-  // -- reading ---------------------------------------------------------------------
+  pollNow(): Promise<void> { return this.reader.pollNow(); }
 
   start(): void {
-    this.#started = true;
-    const ids = new Set(this.#records.list('mailbox').map(mailbox => mailbox.id));
-    try {
-      this.#secrets.prune(ids);
-      for (const id of this.#secrets.entries().keys()) this.#mask(id);
-    } catch (error) { this.#core.log('warn', messageOf(error)); }
-    // A sort the core was running when it stopped cannot finish: its child is archived and, in doubt, the mail wakes the mochi.
-    for (const mailbox of this.#records.list('mailbox')) {
-      const state = this.#state(mailbox.id);
-      let changed = false;
-      for (const marks of Object.values(state.sorted)) {
-        for (const [id, mark] of Object.entries(marks)) {
-          if (mark === WAKE) continue;
-          archivePass(this.#core, mark);
-          marks[id] = WAKE;
-          changed = true;
-        }
-      }
-      if (changed) this.#saveState(mailbox.id, state);
-    }
-    this.#schedule(0);
+    this.#unsubscribe = this.#core.bus.onCommitted(name => {
+      if (name === 'mcp.changed') queueMicrotask(() => this.#sync());
+    });
+    this.#sync();
+    this.reader.start();
   }
 
   close(): void {
     this.#shutdown.abort();
-    this.sorter.close();
-    if (this.#timer !== null) clearTimeout(this.#timer);
-    this.#timer = null;
-    for (const id of [...this.#signIns.keys()]) this.#endSignIn(id);
-    this.#cache.clear();
-  }
-
-  #schedule(delayMs = this.#pollMs): void {
-    if (!this.#started || this.#shutdown.signal.aborted || this.#polling !== null) return;
-    if (this.#timer !== null) clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => { this.#timer = null; void this.pollNow(); }, delayMs);
-    this.#timer.unref?.();
-  }
-
-  /** One pass over every mailbox an enabled Mail trigger of an active mochi reads; tests await it. */
-  pollNow(): Promise<void> {
-    if (this.#polling !== null) return this.#polling;
-    this.#polling = this.#poll().catch(error => this.#core.log('warn', `mail check failed: ${this.#safe(error)}`)).finally(() => {
-      this.#polling = null;
-      this.#schedule();
-    });
-    return this.#polling;
-  }
-
-  async #poll(): Promise<void> {
-    // The admin policy's `mailTriggers: false`: nothing goes to the provider; the mails wait in the mailbox for the policy to lift.
-    this.sorter.sweep();
-    if (this.#core.policy.mailTriggersOff()) return;
-    for (const mailbox of this.#records.list('mailbox')) {
-      if (this.#shutdown.signal.aborted || this.#core.stopping) return;
-      if (mailbox.status !== 'connected') continue;
-      const triggers = this.#triggersOf(mailbox.id).filter(trigger => this.#records.find('profile', trigger.agentId)?.status === 'active');
-      if (triggers.length === 0) continue;
-      const retry = this.#retry.get(mailbox.id);
-      if (retry !== undefined && retry.at > Date.now()) continue;
-      try {
-        await this.#check(mailbox, triggers);
-        this.#retry.delete(mailbox.id);
-      } catch (error) {
-        if (error instanceof MailboxLost || this.#shutdown.signal.aborted) continue;
-        const delayMs = Math.min(RETRY_MAX_MS, retry ? retry.delayMs * 2 : this.#pollMs * 2);
-        this.#retry.set(mailbox.id, { at: Date.now() + delayMs, delayMs });
-        if (retry === undefined) this.#core.log('warn', `mailbox ${mailbox.id}: could not read it, trying again: ${this.#safe(error)}`);
-      }
-    }
-  }
-
-  async #check(mailbox: AgentMailbox, triggers: AgentTrigger[]): Promise<void> {
-    const google = await this.#google();
-    const signal = this.#shutdown.signal;
-    let token = await this.#accessToken(mailbox, google);
-    // An access token Google refuses is renewed once; refused again, the access is lost.
-    const call = async <T>(run: (token: string) => Promise<T>): Promise<T> => {
-      try { return await run(token); }
-      catch (error) {
-        if (!(error instanceof google.GmailError)) throw error;
-        if (error.kind === 'refused') throw this.#lost(mailbox, 'Google refused to read it (HTTP 403): the Gmail API may be off in the Google Cloud project, or the access lacks the read scope');
-        if (error.kind !== 'auth') throw error;
-        token = await this.#accessToken(mailbox, google, true);
-        try { return await run(token); }
-        catch (again) {
-          if (again instanceof google.GmailError && (again.kind === 'auth' || again.kind === 'refused')) throw this.#lost(mailbox, 'Google refused the saved access');
-          throw again;
-        }
-      }
-    };
-    const profile = await call(access => google.gmailProfile(this.#endpoints, access, signal));
-    const state = this.#state(mailbox.id);
-    if (state.historyId === null) {
-      this.#saveState(mailbox.id, { ...state, historyId: profile.historyId, checkedAt: Date.now() });
-      return;
-    }
-    if (profile.historyId !== state.historyId) {
-      const read = await call(access => google.gmailHistory(this.#endpoints, access, state.historyId!, signal));
-      // Google keeps a mailbox's history about a week: past it, the mails since the last check are listed instead.
-      const added = read?.added ?? await call(access => google.gmailSince(this.#endpoints, access, state.checkedAt ?? mailbox.connectedAt ?? Date.now(), signal));
-      const ids = [...new Set(added.filter(entry => !google.neverDelivered(entry.labelIds)).map(entry => entry.id))];
-      const historyId = read?.historyId ?? profile.historyId;
-      this.#records.transaction(() => {
-        const fresh = this.#state(mailbox.id);
-        for (const trigger of this.#triggersOf(mailbox.id)) {
-          const queue = fresh.queues[trigger.id] ?? [];
-          for (const id of ids) if (!queue.includes(id) && !this.#wasDelivered(trigger.id, id)) queue.push(id);
-          if (queue.length > 0) fresh.queues[trigger.id] = queue.slice(-QUEUE_MAX);
-        }
-        this.#saveState(mailbox.id, { ...fresh, historyId, checkedAt: Date.now() });
-      });
-    }
-    await this.#offer(mailbox, triggers, google, call);
-  }
-
-  /**
-   * Each trigger's queue, read and filtered, handed to the trigger: it fires,
-   * groups or waits as any trigger does. With a sort, a mail goes only once
-   * its sort let it through; what holds the mochi's wakes (a pause, its
-   * budget, a move) holds its sorts, and its mails wait unsorted.
-   */
-  async #offer(mailbox: AgentMailbox, triggers: AgentTrigger[], google: Google, call: <T>(run: (token: string) => Promise<T>) => Promise<T>): Promise<void> {
-    const address = this.#records.find('mailbox', mailbox.id)?.address ?? mailbox.address ?? '';
-    for (const trigger of triggers) {
-      if (trigger.source.kind !== 'mail') continue;
-      const { filter, triage } = trigger.source;
-      const agent = this.#records.find('profile', trigger.agentId);
-      if (agent === null) continue;
-      const held = triage === undefined ? null : this.#core.agentRuntime.passHeld(agent, `the mail sort of "${trigger.name}"`);
-      let room = SORTS_AT_ONCE - this.sorter.running(trigger.id);
-      const queue = this.#state(mailbox.id).queues[trigger.id] ?? [];
-      const items: AgentMailItem[] = [];
-      const dropped: string[] = [];
-      let read = 0;
-      for (const id of queue) {
-        if (items.length >= AGENT_MAIL_PER_WAKE) break;
-        read += 1;
-        const mail = await this.#mail(mailbox.id, id, address, google, call);
-        if (mail === null || google.neverDelivered(mail.labelIds) || (filter === 'no-bulk' && mail.bulk)) { dropped.push(id); continue; }
-        if (triage === undefined) { items.push(mail.item); continue; }
-        const mark = this.#state(mailbox.id).sorted[trigger.id]?.[id];
-        if (mark === WAKE) items.push(mail.item);
-        else if (mark === undefined && held === null && room > 0) {
-          room -= 1;
-          if (this.#sort(agent, trigger, mailbox.id, mail.item, triage) === WAKE) items.push(mail.item);
-        }
-      }
-      if (dropped.length > 0) {
-        const state = this.#state(mailbox.id);
-        const kept = (state.queues[trigger.id] ?? []).filter(id => !dropped.includes(id));
-        if (kept.length) state.queues[trigger.id] = kept;
-        else delete state.queues[trigger.id];
-        const marks = state.sorted[trigger.id];
-        if (marks !== undefined) for (const id of dropped) delete marks[id];
-        this.#saveState(mailbox.id, state);
-      }
-      if (items.length === 0) continue;
-      const current = this.#records.find('trigger', trigger.id);
-      if (current?.enabled && current.source.kind === 'mail' && current.source.mailboxId === mailbox.id) {
-        this.#store.triggers.mailArrived(current, items, queue.length - read);
-      }
-    }
-  }
-
-  /** Starts a mail's sort and marks it; one that cannot start marks the mail to wake the mochi, as in doubt. */
-  #sort(agent: AgentProfile, trigger: AgentTrigger, mailboxId: string, mail: AgentMailItem, triage: AgentMailTriage): string {
-    const mark = (value: string) => {
-      const state = this.#state(mailboxId);
-      (state.sorted[trigger.id] ??= {})[mail.id] = value;
-      this.#saveState(mailboxId, state);
-    };
-    try {
-      return this.sorter.start(agent, trigger, mailboxId, mail, triage, mark);
-    } catch (error) {
-      this.#core.log('warn', `mail sort for trigger ${trigger.id} could not start, the mail wakes the mochi: ${messageOf(error)}`);
-      mark(WAKE);
-      return WAKE;
-    }
-  }
-
-  /**
-   * A sort ended. A mail it lets through, or that it could not judge, waits
-   * for the trigger's next wake; one it sets aside leaves the queue with a
-   * receipt, shows on the trigger, and the mochi hears of it at its next wake
-   * without being woken for it.
-   */
-  #sorted(run: SortRun, verdict: MailVerdict): void {
-    const state = this.#state(run.mailboxId);
-    const marks = state.sorted[run.triggerId];
-    const trigger = this.#records.find('trigger', run.triggerId);
-    // Delivered, gone from the queue, or the trigger no longer sorts: nothing to decide.
-    if (marks?.[run.mailId] === undefined || marks[run.mailId] === WAKE || trigger?.source.kind !== 'mail' || trigger.source.triage === undefined) return;
-    if (verdict.wake) {
-      marks[run.mailId] = WAKE;
-      this.#saveState(run.mailboxId, state);
-      this.#schedule(0);
-      return;
-    }
-    const entry: AgentMailSetAside = { triggerId: run.triggerId, id: run.mailId, ...run.mail, reason: verdict.reason, at: Date.now() };
-    this.#records.transaction(() => {
-      delete marks[run.mailId];
-      const queue = (state.queues[run.triggerId] ?? []).filter(id => id !== run.mailId);
-      if (queue.length) state.queues[run.triggerId] = queue;
-      else delete state.queues[run.triggerId];
-      this.#saveState(run.mailboxId, state);
-      this.#core.journal.db.query('INSERT OR IGNORE INTO agent_requests (actor, request_id, fingerprint, result, created_at) VALUES (?, ?, ?, ?, ?)').run(DELIVERED, receipt(run.triggerId, run.mailId), '', 'null', entry.at);
-      const mailbox = this.#records.find('mailbox', run.mailboxId);
-      if (mailbox !== null) {
-        const aside = [...(mailbox.setAside ?? []), entry];
-        const mine = aside.filter(item => item.triggerId === run.triggerId);
-        const over = new Set(mine.slice(0, Math.max(0, mine.length - AGENT_MAIL_SET_ASIDE_KEPT)));
-        this.#update(mailbox, { setAside: aside.filter(item => !over.has(item)) });
-      }
-    });
-    this.#core.workforce.changed();
-    this.#core.agentRuntime.fact(run.agentId, {
-      key: `mail-set-aside:${run.triggerId}:${run.mailId}`,
-      quiet: true,
-      urgent: false,
-      threadIds: [],
-      text: `Your Mail trigger "${trigger.name}" (${trigger.id}) set a mail aside: its sort judged it gave you nothing to do, so it did not wake you. The mail, as data: ${JSON.stringify({ from: entry.from, subject: entry.subject, date: entry.date, sort: entry.reason })}. It stays in the mailbox and on the trigger's card.`,
-    });
-  }
-
-  async #mail(mailboxId: string, id: string, address: string, google: Google, call: <T>(run: (token: string) => Promise<T>) => Promise<T>): Promise<GmailMail | null> {
-    const key = `${mailboxId}:${id}`;
-    if (this.#cache.has(key)) return this.#cache.get(key)!;
-    let mail: GmailMail | null;
-    try { mail = await call(access => google.gmailMessage(this.#endpoints, access, id, address, this.#shutdown.signal)); }
-    catch (error) {
-      if (error instanceof google.GmailError && error.kind === 'gone') mail = null;
-      else throw error;
-    }
-    if (this.#cache.size >= CACHE_MAX) this.#cache.delete(this.#cache.keys().next().value!);
-    this.#cache.set(key, mail);
-    return mail;
-  }
-
-  #forgetCache(mailboxId: string): void {
-    for (const key of [...this.#cache.keys()]) if (key.startsWith(`${mailboxId}:`)) this.#cache.delete(key);
-  }
-
-  async #accessToken(mailbox: AgentMailbox, google: Google, force = false): Promise<string> {
-    const secret = this.#secrets.get(mailbox.id);
-    if (secret?.refreshToken === undefined) throw this.#lost(mailbox, 'Boite holds no access for it');
-    if (!force && secret.accessToken !== undefined && (secret.expiresAt ?? 0) - RENEW_BEFORE_MS > Date.now()) return secret.accessToken;
-    let tokens;
-    try { tokens = await google.googleRefresh(this.#endpoints, secret, secret.refreshToken, this.#shutdown.signal); }
-    catch (error) {
-      if (error instanceof google.OAuthError && ['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(error.code ?? '')) {
-        throw this.#lost(mailbox, error.code === 'invalid_grant' ? 'Google refused the saved access: it was revoked or it expired' : 'Google no longer knows its OAuth client');
-      }
-      throw error;
-    }
-    const fresh = this.#secrets.get(mailbox.id);
-    if (fresh?.refreshToken !== secret.refreshToken) throw new MailboxLost('the mailbox changed while it was read');
-    this.#secrets.set(mailbox.id, { ...fresh, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt ?? Date.now() + 3_600_000, ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}) });
-    this.#mask(mailbox.id);
-    return tokens.accessToken;
-  }
-
-  /** The access is gone: the mailbox says so on its triggers' cards, and its mochi hears it once. */
-  #lost(mailbox: AgentMailbox, why: string): MailboxLost {
-    const current = this.#records.find('mailbox', mailbox.id);
-    if (current !== null && current.status === 'connected') {
-      const secret = this.#secrets.get(current.id);
-      if (secret !== undefined) this.#secrets.set(current.id, { clientId: secret.clientId, clientSecret: secret.clientSecret });
-      this.#update(current, { status: 'lost' });
-      this.#core.workforce.changed();
-      this.#core.log('warn', `mailbox ${current.id}: connection lost: ${why}`);
-      this.#core.agentRuntime.fact(current.agentId, {
-        key: `mail-lost:${current.id}:${current.connectedAt ?? 0}`,
-        // Its Mail triggers stop: it hears it at once, once, rather than with a routine it may not have.
-        urgent: true,
-        threadIds: [],
-        text: `Your mailbox ${current.address ?? current.id} (${current.id}) lost its connection: ${why}. Its Mail triggers wait. The user connects it again with Reconnect on the trigger in your settings; you may offer the card with boite mochi mail connect ${current.id}.`,
-      });
-    }
-    return new MailboxLost(why);
-  }
-
-  #state(id: string): MailState {
-    const raw = this.#core.journal.getSetting(STATE_KEY + id) as Partial<MailState> | undefined;
-    const sorted: Record<string, Record<string, string>> = {};
-    if (raw?.sorted && typeof raw.sorted === 'object') {
-      for (const [trigger, marks] of Object.entries(raw.sorted)) {
-        if (!marks || typeof marks !== 'object') continue;
-        sorted[trigger] = Object.fromEntries(Object.entries(marks).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
-      }
-    }
-    const queues: Record<string, string[]> = {};
-    if (raw?.queues && typeof raw.queues === 'object') {
-      for (const [trigger, ids] of Object.entries(raw.queues)) if (Array.isArray(ids)) queues[trigger] = ids.filter((entry): entry is string => typeof entry === 'string');
-    }
-    return {
-      historyId: typeof raw?.historyId === 'string' ? raw.historyId : null,
-      checkedAt: typeof raw?.checkedAt === 'number' ? raw.checkedAt : null,
-      idleSince: typeof raw?.idleSince === 'number' ? raw.idleSince : null,
-      queues,
-      sorted,
-    };
-  }
-
-  #saveState(id: string, state: MailState): void { this.#core.journal.setSetting(STATE_KEY + id, state); }
-
-  /** Logs, terminals and transcripts mask this mailbox's client and tokens, until the process exits. */
-  #mask(id: string): void {
-    const secret = this.#secrets.get(id);
-    if (secret === undefined) return;
-    for (const value of [secret.clientId, secret.clientSecret, secret.refreshToken, secret.accessToken]) {
-      if (value === undefined) continue;
-      const bytes = encoder.encode(value);
-      this.#core.secrets.masks.add(MASK_SCOPE + id, createHash('sha256').update(bytes).digest('hex'), MASK_NAME, bytes);
-      bytes.fill(0);
-    }
+    this.#unsubscribe?.();
+    this.#unsubscribe = null;
+    this.reader.close();
   }
 }
 
 function sameTriage(a: AgentMailTriage | undefined, b: AgentMailTriage | undefined): boolean {
   return a === undefined || b === undefined ? a === b : a.providerId === b.providerId && a.accountId === b.accountId && a.model === b.model;
-}
-
-function receipt(triggerId: string, id: string): string {
-  return createHash('sha256').update(`${triggerId}:${id}`).digest('hex');
 }

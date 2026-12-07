@@ -1835,35 +1835,53 @@ completes.
 ### Mail trigger
 
 A `{ kind: 'mail', mailboxId, filter, triage? }` source wakes a mochi on each new mail
-of a mailbox it owns, with no routine (`packages/core/src/agents/mail/`). Google
-only (`provider: 'google'`, Gmail and Workspace); `AgentMailbox.provider` leaves
-room for others.
+of a mailbox it owns, with no routine (`packages/core/src/agents/mail/`). Gmail
+only (`provider: 'google'`, Gmail and Workspace), read through Google's Gmail
+MCP server (`GMAIL_MCP_URL`) installed as an MCP server, the Gmail connector
+([MCP](mcp.md#gmail)). No Gmail REST call.
 
 - **Mailboxes.** An `agents.record` of kind `mailbox` (`AgentMailbox`: agent,
-  provider, `address`, `status` `waiting | connected | lost`, `hasClient`,
-  `connectedAt`), at most `AGENT_MAILBOXES_MAX` per mochi, listed in
+  provider, `serverId` and `connector` (the linked Gmail server and its name),
+  `status` `waiting | connected | lost`, `hasClient`, `connectedAt`,
+  `withheld`), at most `AGENT_MAILBOXES_MAX` per mochi, listed in
   `agents.snapshot.mailboxes` and `boite mochi mail`. `checkMailSource` refuses
-  a trigger on another mochi's mailbox. The user's OAuth client and the tokens
-  live in `mochi-mail.json` in the data directory (`MailSecrets`, owner-only file
-  as `mochi-trigger-secrets.json`), pruned at startup against the records and
-  registered as masks (`mochi-mail:<id>`) so logs and diagnostics redact them.
-  No record, event, journal row, log line or RPC answer carries a client
-  secret or a token. Boite ships no Google client: the user's Desktop client
-  (Personal mode) signs in with PKCE through the loopback listener of MCP
-  sign-ins (`mcp/oauth-callback.ts`), scope `gmail.readonly` only
-  (`GOOGLE_MAIL_SCOPE`); a sign-in left open ends after 10 minutes.
-- **Reading.** `AgentMailboxes` polls every 15 s (`POLL_MS`) each connected
-  mailbox an enabled Mail trigger of an active mochi reads: Gmail's profile,
-  then its history from the stored `historyId` when it moved, or, past
-  Google's week of history, the mails since the last check. Spam, trash,
-  drafts, sent and chat (`NEVER`) never enter a queue; `no-bulk` also drops
-  Promotions, `List-Unsubscribe` and `Precedence: bulk|list|junk` mails when
-  they are read. New ids join each trigger's queue (at most 200, oldest
-  dropped) in the journal setting `agents:mail-state:<mailboxId>`, in the
-  same write that moves the history id, so a restart or an outage loses none.
-  Reading starts at the connection, and again where a trigger starts reading
-  a mailbox no trigger read: earlier mails are never delivered. A failed read
-  retries with a doubling delay up to 5 minutes.
+  a trigger on another mochi's mailbox. The mail code holds no client, token or
+  address: the connector's sign-in (`mcp/oauth.ts`, `mcp-oauth.json`) keeps
+  the owner's Google client and the tokens, masked like other MCP secrets. A
+  Go that finds no Gmail server installs one (`Gmail`, `Gmail 2`…) off for
+  conversations (`enabled: false`); the trigger reads it anyway, so no mochi
+  gets Gmail's tools unless the owner turns it on. Several mailboxes may share
+  one connector.
+- **Following the connector.** `AgentMailboxes` listens to `mcp.changed`
+  (`#sync`). Signed in, a mailbox the owner is connecting (`#awaiting`, set by
+  `agents.mail.connect`) or one that was `lost` connects; any other waits for
+  Connect, so a sign-in made elsewhere never connects a mailbox without the
+  user. A sign-in refused for good (`reconnect`) marks it `lost`; signed out,
+  it waits; the server removed or moved off Gmail, it is unlinked.
+- **Read-only.** `McpOAuth` freezes the Gmail server's scope at
+  `gmail.readonly` (`GMAIL_MCP_SCOPE`): whatever the server's settings, a
+  saved record or an `insufficient_scope` challenge say, a sign-in asks that
+  scope alone, and an `insufficient_scope` never offers a wider one. A tool
+  call Google refuses for scope (`send_message`, labels…) comes back to a
+  conversation as a tool error that says the connector is read-only. Google
+  sign-ins ask `access_type=offline` and `prompt=consent` for a refresh token
+  (`oauth-protocol.ts`).
+- **Reading.** `MailReader` (`mail/reading.ts`, `mail/gmail-mcp.ts`, loaded on
+  the first check) checks every 15 s (`POLL_MS`) each connected mailbox an
+  enabled Mail trigger of an active mochi reads, with `search_threads`
+  (`after:<seconds> -in:sent -in:chats`) over the hour before the last check
+  (`MARGIN_MS`), and every 30 min (`FULL_EVERY_MS`) over the last two days,
+  never before the connection nor more than 7 days back (`CATCH_UP_MS`). A
+  message no check took in yet (`seen`) and received since reading started is
+  read once with `get_message`; spam, trash, drafts, sent and chats (`NEVER`)
+  never are, and `no-bulk` drops `CATEGORY_PROMOTIONS` (unread when every
+  trigger of the mailbox is `no-bulk`). New ids join each trigger's queue,
+  oldest first (at most 200, oldest dropped), in the journal setting
+  `agents:mail-state:<mailboxId>`, so a restart or an outage loses none. A
+  429, 5xx, timeout or broken session retries from `2 × pollMs`, doubling up
+  to 5 minutes. The full check counts `omittedContent` (mails Google withholds
+  from every reader, spam aside) into `AgentMailbox.withheld`, shown on the
+  trigger and never fetched.
 - **Wakes.** `triggers.mailArrived` hands up to `AGENT_MAIL_PER_WAKE` (10)
   mails, each cut at 4,000 characters, plus a `more` count, to the regular
   event wake: cooldown, busy turns, pauses and the daily budget hold the queue,
@@ -1895,15 +1913,15 @@ room for others.
   accounts granted to it unless free model choice is off. Small families come
   first (`AGENT_MAIL_SMALL_FAMILIES`: Haiku, Sonnet, Sol, Terra; the catalog
   marks no model small). A trigger or a plan naming another model is refused.
-- **Lost access.** A refused renewal (`invalid_grant`, `invalid_client`,
-  `unauthorized_client`), a Gmail 403 (API off, scope missing) or a 401 after one
-  renewal marks the mailbox
-  `lost`, stops its reads and tells the mochi once per connection (key
-  `mail-lost:<id>:<connectedAt>`). The trigger card shows it with Reconnect.
-  `agents.mail.disconnect` revokes the refresh token and keeps the client;
-  removing or moving the mochi (`removeForAgent`, in the move's transaction)
-  drops its mailboxes and secrets and revokes after commit. Nothing travels on
-  a move: the mochi's arrival note tells it to set them up again.
+- **Lost access.** A connector whose renewal Google refuses for good marks its
+  connected mailboxes `lost`, stops their reads and tells each mochi once per
+  connection (urgent fact `mail-lost:<id>:<connectedAt>`). The trigger card
+  shows it with Reconnect, which signs the connector in again.
+  `agents.mail.disconnect` only unlinks the mailbox: the connector stays
+  signed in, and Disconnect in MCP Servers revokes. Removing or moving the
+  mochi (`removeForAgent`, in the move's transaction) drops its mailboxes the
+  same way. Nothing travels on a move: the mochi's arrival note tells it to
+  set them up again.
 
 A mochi sets the whole thing up from its own conversation
 (`boite mochi mail models|plan|client|connect|disconnect`, the `boite-mail-trigger`
@@ -1911,23 +1929,29 @@ built-in skill), with the floor below whatever its Alone list says:
 
 1. `agents.mail.plan` draws a decision card whose lines the core composes from
    what it creates (`mailPlanLines`: the client in Personal mode or the one
-   Boite holds, the read-only scope, the mailbox, the trigger with its filter,
-   cooldown, prompt and sort). `DecisionAsk.mail` carries the plan, which the app
-   draws in the user's language. The owner's Go (`questions.answer`, owner or
-   paired device) covers it for 7 days (`MAIL_PLAN_GO_MS`), each step once.
-2. When the plan creates the client, the mochi makes it in Boite's browser and
-   hands over the downloaded file (`agents.mail.client` with `downloadId`, once
-   per Go): the core reads it from the browser's downloads (`takeDownload`),
-   keeps the client and deletes the file. A mochi never passes `client`. The
-   browser redacts Google client IDs and secrets from page text, errors and
+   the connector holds, the Gmail connector and its read-only scope, the
+   mailbox, the trigger with its filter, cooldown, prompt and sort).
+   `DecisionAsk.mail` carries the plan, which the app draws in the user's
+   language. The owner's Go (`questions.answer`, owner or paired device)
+   covers it for 7 days (`MAIL_PLAN_GO_MS`), each step once.
+2. When the plan creates the client, `agents.mail.client` without a file
+   installs the connector when there is none and answers the `redirectUri` of
+   its sign-in; the mochi makes a Web application client in Boite's browser
+   and hands over the downloaded file (`agents.mail.client` with `downloadId`,
+   once per Go): the core reads it from the browser's downloads
+   (`takeDownload`), gives the client to the connector's sign-in
+   (`McpOAuth.keepClient`) and deletes the file. A mochi never passes `client`.
+   The browser redacts Google client IDs and secrets from page text, errors and
    download names, refuses pictures of Google Cloud console pages, and seals a
    download that holds one, so the mochi never reads it.
 3. `agents.mail.access` draws the access card (`QuestionRequest.mailAccess`),
-   after a Go or to reconnect a mailbox that was connected. Its Connect calls
-   `agents.mail.connect`, owner-only (a paired device sees the card without
-   Connect), and opens Google's page in the user's browser. The sign-in
-   settles the card with `connected` and the address; the mochi never answers
-   it.
+   after a Go or to reconnect a mailbox that was connected. When the plan
+   showed the connector signed in, the Go connects the mailbox at once instead,
+   once, with no card. Its Connect calls `agents.mail.connect`, owner-only (a
+   paired device sees the card without Connect), which starts the connector's
+   sign-in and returns Google's page for the app to open, or links the mailbox
+   at once when the connector is signed in. The sign-in settles the card with
+   `connected` and the connector's name; the mochi never answers it.
 4. `agents.trigger.save` with `threadId` creates the Mail trigger the Go names,
    once per Go, with exactly its prompt, filter, sort and cooldown, and points
    a trigger at another mailbox only the same way; later edits to its prompt,
@@ -1935,10 +1959,15 @@ built-in skill), with the floor below whatever its Alone list says:
 
 `agents.mail.client` and `agents.mail.connect` refuse a client secret over a
 plain link (loopback, Tailscale or HTTPS only). The admin policy
-`mailTriggers: false` refuses plan, client, access and connect, stops the
-reads, and sends no renewal or revocation to Google
-([enterprise](enterprise.md)).
+`mailTriggers: false`, like `mcp: false`, refuses plan, client, access and
+connect and stops the reads ([enterprise](enterprise.md)).
 
+The Google client is a Web application client whose authorized redirect URI is
+the connector's loopback address (`http://127.0.0.1:<port>/callback`, the port
+kept for later sign-ins); Google's documentation for the Gmail MCP server does
+not say which client type it expects, and no real Google account has been
+used with this path yet. If that port is taken at a later sign-in, the address
+changes and Google refuses it until the client accepts the new one.
 ## Budget and limits
 
 A mochi has no run cap: a wake runs as long as any turn, and the thread's own

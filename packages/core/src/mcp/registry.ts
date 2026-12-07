@@ -9,8 +9,12 @@ import type { StdioServer } from './lazy.ts';
 import { McpOAuth, type McpSignIn } from './oauth.ts';
 import { mcpToolsOf, probeMcp } from './probe.ts';
 
-/** `oauth`: the server signs in, and the proxy asks it for the token of each request. */
-export interface HttpServer { url: string; headers: Record<string, string>; hasSecretHeaders: boolean; oauth?: McpSignIn }
+/**
+ * `oauth`: the server signs in, and the proxy asks it for the token of each
+ * request. `readOnly`: its scope is frozen (oauth.ts), and a refused call
+ * answers this text as the tool's error.
+ */
+export interface HttpServer { url: string; headers: Record<string, string>; hasSecretHeaders: boolean; oauth?: McpSignIn; readOnly?: string }
 export type ManagedServer = { id: string; redact: (text: string) => string } & (StdioServer | HttpServer);
 
 type Credentials = { env: Record<string, string>; headers: Record<string, string> };
@@ -281,6 +285,7 @@ export class McpRegistry {
         ...base, url: server.url!, headers: { ...server.headers, ...secretHeaders },
         hasSecretHeaders: Object.keys(secretHeaders).length > 0 || signsIn,
         ...(signsIn ? { oauth: this.oauth.signIn(server.id) } : {}),
+        ...(signsIn && this.oauth.readOnlyRefusal(server) !== undefined ? { readOnly: this.oauth.readOnlyRefusal(server) } : {}),
       };
     }
     return { ...base, command: server.command!, args: server.args!, env: { ...server.env, ...secretEnv } };

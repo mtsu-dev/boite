@@ -16,7 +16,7 @@ const plan = (change: Partial<AgentMailPlan> = {}): AgentMailPlan => ({
 });
 
 test('a Mail trigger plan card draws the plan in the app\'s language, line for line what the core wrote', async ({ store }) => {
-  for (const mail of [plan(), plan({ client: 'existing', address: 'contact@example.com', trigger: { name: 'Inbox', prompt: 'Read it.', filter: 'all', cooldownSeconds: 3600 } })]) {
+  for (const mail of [plan(), plan({ client: 'existing', connector: { name: 'Gmail', connected: true }, trigger: { name: 'Inbox', prompt: 'Read it.', filter: 'all', cooldownSeconds: 3600 } })]) {
     const decision: DecisionAsk = { ...mailPlanLines(mail), mail };
     const mounted = mount(DecisionCard, { target: document.body, props: { store, threadId: 't-mochi', questionId: 'qst_1', text: 'Set up a Mail trigger', decision, answer: null, pending: true, respond: async () => true } });
     try {
@@ -28,7 +28,7 @@ test('a Mail trigger plan card draws the plan in the app\'s language, line for l
   }
 });
 
-test('the owner\'s access card opens the provider\'s page on Connect and answers Not now; the card closes with the address', async ({ ready }) => {
+test('the owner\'s access card opens the provider\'s page on Connect and answers Not now; the card closes with the connector\'s name', async ({ ready }) => {
   const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
   const opened = vi.spyOn(window, 'open').mockReturnValue(null);
   const agents = await client.call('agents.snapshot', {});
@@ -49,10 +49,10 @@ test('the owner\'s access card opens the provider\'s page on Connect and answers
     await settle();
     expect(respond).toHaveBeenCalledExactlyOnceWith('later');
     await unmount(mounted);
-    mounted = mount(MailAccessCard, { target: document.body, props: { store, ask, answer: { optionIds: ['connected'], value: 'contact@example.com' }, pending: false, respond } });
+    mounted = mount(MailAccessCard, { target: document.body, props: { store, ask, answer: { optionIds: ['connected'], value: 'Gmail' }, pending: false, respond } });
     flushSync();
     expect(byId('mail-access-card')!.dataset.outcome).toBe('connected');
-    expect(byId('mail-access-card')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('Connected contact@example.com');
+    expect(byId('mail-access-card')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('Connected Gmail');
   } finally {
     opened.mockRestore();
     await unmount(mounted);

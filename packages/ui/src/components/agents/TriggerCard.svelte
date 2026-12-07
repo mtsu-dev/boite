@@ -59,6 +59,9 @@
   /** Its sort's model, and the mails the sort set aside, the newest first. */
   const sortedBy = $derived(trigger.source.kind === 'mail' ? trigger.source.triage?.model ?? null : null);
   const setAside = $derived((mailbox?.setAside ?? []).filter(entry => entry.triggerId === trigger.id).reverse());
+  /** What Gmail kept out of its answers (spam aside): counted, never read. */
+  const withheld = $derived(mailbox?.status === 'connected' ? mailbox.withheld : undefined);
+  const withheldWhy = $derived(Object.entries(withheld?.reasons ?? {}).map(([reason, count]) => `${(t.withheldReasons as Record<string, string>)[reason] ?? reason} (${count})`).join(', '));
   let connecting = $state(false);
 
   async function connect() {
@@ -67,8 +70,9 @@
     connecting = true;
     view.error = '';
     try {
+      // The Gmail connector signed in already: the mailbox is connected at once, no page opens.
       const { url } = await client.call('agents.mail.connect', { mailboxId: mailbox.id });
-      await openExternal(url);
+      if (url !== undefined) await openExternal(url);
     } catch (error) {
       // No client to sign in with: the form takes the one the owner pastes.
       if (error instanceof RpcFailure && (error.data as { field?: unknown } | undefined)?.field === 'client') onedit();
@@ -101,11 +105,12 @@
     <span class="routine-icon" title={t.kinds[trigger.source.kind]}><Icon size={compact ? 14 : 16} strokeWidth={1.75} /></span>
     <div class="routine-text">
       <strong title={trigger.name}>{trigger.name}</strong>
-      <span class="routine-when">{t.kinds[trigger.source.kind]}{#if project}{' · '}{project.name}{/if}{#if mailbox?.address}{' · '}{mailbox.address}{/if}{#if sortedBy}{' · '}{fill(t.sortedBy, { model: sortedBy })}{/if}</span>
+      <span class="routine-when">{t.kinds[trigger.source.kind]}{#if project}{' · '}{project.name}{/if}{#if mailbox?.connector}{' · '}{fill(t.mailboxConnector, { connector: mailbox.connector })}{/if}{#if sortedBy}{' · '}{fill(t.sortedBy, { model: sortedBy })}{/if}</span>
       {#if trigger.watchUnavailable}<span class="trigger-last failed">{trigger.watchUnavailableReason === 'limit' ? t.watchLimit : t.watchUnavailable}</span>{/if}
       {#if projectUnavailable}<span class="trigger-last failed">{t.projectUnavailable}</span>{/if}
       {#if mailboxDown}<span class="trigger-last failed" data-testid="trigger-mailbox-state">{mailbox?.status === 'lost' ? t.mailboxLost : t.mailboxWaiting}</span>{/if}
       {#if last}<span class="trigger-last" class:failed={trigger.lastOutcome === 'error'}>{last}</span>{/if}
+      {#if withheld}<span class="trigger-last" title={withheldWhy} data-testid="trigger-mail-withheld">{fill(t.withheld, { count: String(withheld.count) })}{#if !compact}{' · '}{withheldWhy}{/if}</span>{/if}
     </div>
     {#if canEdit}
       <SettingSwitch checked={trigger.enabled} aria-label={fill(t.toggleLabel, { name: trigger.name })} disabled={view.pending} onchange={() => void toggle()} />
@@ -155,10 +160,10 @@
   {#if canEdit}
     <div class="agent-actions">
       {#if mailboxDown && mailbox}
-        <button type="button" class="small primary" disabled={view.pending || connecting || lockedBy(view.store.policy, 'mailTriggers') !== null} title={mailbox.status === 'lost' ? t.reconnect : t.connect} aria-label={fill(t.connectLabel, { name: trigger.name })} onclick={() => void connect()} data-testid="trigger-mail-connect">
+        <button type="button" class="small primary" disabled={view.pending || connecting || lockedBy(view.store.policy, 'mailTriggers', 'mcp') !== null} title={mailbox.status === 'lost' ? t.reconnect : t.connect} aria-label={fill(t.connectLabel, { name: trigger.name })} onclick={() => void connect()} data-testid="trigger-mail-connect">
           <PlugZap size={13} strokeWidth={1.75} />{#if !compact}{mailbox.status === 'lost' ? t.reconnect : t.connect}{/if}
         </button>
-        <PolicyLock store={view.store} keys={['mailTriggers']} />
+        <PolicyLock store={view.store} keys={['mailTriggers', 'mcp']} />
       {/if}
       <button type="button" class="small" class:ghost={compact} disabled={view.pending || !trigger.enabled} title={t.test} aria-label={fill(t.testLabel, { name: trigger.name })}
         onclick={() => void view.call('agents.trigger.test', { triggerId: trigger.id, requestId: secureId() })} data-testid="trigger-test">

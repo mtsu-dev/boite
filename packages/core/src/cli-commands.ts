@@ -119,18 +119,24 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
   mochi trigger-test <trigger-id>
                                  wake once with a sample event; a Mail trigger's
                                  sample reads nothing from the mailbox
-  mochi mail [list]              its mailboxes: id, address, status, mails set aside
+  mochi mail [list]              its mailboxes: id, Gmail connector, status, mails
+                                 set aside, mails Google withheld
   mochi mail models              the models it may sort its mail with, small first
   mochi mail plan <json>         the plan card for a Mail trigger: name, prompt,
                                  filter (all or no-bulk), cooldownSeconds, triage
                                  ({providerId,accountId,model} from mail models)
-  mochi mail client <mailbox-id> <download-id>
-                                 hand Boite the OAuth client file the browser
-                                 downloaded, after a Go: Boite reads and deletes it
+  mochi mail client <mailbox-id> [<download-id>]
+                                 after a Go that creates the client: without a
+                                 file, the redirect URI to register on it; with
+                                 one, hand Boite the client file the browser
+                                 downloaded: Boite reads and deletes it
   mochi mail connect <mailbox-id>
-                                 the access card: the user signs in on Google's page
+                                 the access card: the user signs the Gmail
+                                 connector in on Google's page; connected at once
+                                 when the plan showed it signed in
   mochi mail disconnect <mailbox-id>
-                                 revoke the mailbox's access; its client stays
+                                 stop reading the mailbox; the Gmail connector
+                                 stays signed in (MCP Servers signs it out)
   mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled, check (a command: wake only when it prints something new) and apart (true: a pass apart prepares it, you hear only what it found)
   mochi checkpoints [routine]    what the passes of routines run apart left: the
                                  last of each, or the last few of one routine

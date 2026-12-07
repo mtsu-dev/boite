@@ -9,9 +9,10 @@ import { startUi } from './lib/ui.ts';
 /*
  * A mochi sets up its own Mail trigger on the fake client, from its own
  * conversation (docs/internals/mochis.md, Mail trigger): its plan card, the
- * owner's Go, the client file it hands over, the access card whose Connect
- * opens the provider's page, the trigger the Go covers, then a mail that wakes
- * it. The fake signs in by itself on a demo address and reaches no provider.
+ * owner's Go, the Gmail connector it installs and the client file it hands
+ * over, the access card whose Connect opens Google's page for the connector,
+ * the trigger the Go covers, then a mail that wakes it. The fake connector
+ * signs in by itself and reaches no provider.
  * Captures at desktop and phone widths: the plan card, the trigger card and
  * the Mail form.
  */
@@ -68,7 +69,7 @@ test('a mochi installs a Mail trigger with two cards the owner answers, and the 
   const plan = '[data-testid="decision-card"][data-state="pending"]';
   await page.waitFor(`${reachable(`${plan} [data-testid="decision-go"]`)}`);
   expect(await page.evaluate(`${visible(plan)}.querySelector('[data-testid="decision-title"]').textContent`)).toBe('Set up a Mail trigger');
-  expect(await page.evaluate(`${visible(plan)}.querySelectorAll('[data-testid="decision-lines"] li').length`)).toBe(5);
+  expect(await page.evaluate(`${visible(plan)}.querySelectorAll('[data-testid="decision-lines"] li').length`)).toBe(6);
   // Before the Go, no trigger and no access card.
   expect(await thrown(mochi('agents.trigger.save', { threadId, value: { agentId: ids.agent, name: TRIGGER.name, prompt: TRIGGER.prompt, enabled: true, cooldownSeconds: 60, source: { kind: 'mail', mailboxId, filter: 'no-bulk' } } }))).toThrow('Go');
   expect(await thrown(mochi('agents.mail.access', { threadId, mailboxId }))).toThrow('Go');
@@ -81,7 +82,10 @@ test('a mochi installs a Mail trigger with two cards the owner answers, and the 
   await page.evaluate(`${visible(`${plan} [data-testid="decision-go"]`)}.click()`);
   await page.waitFor(`!${visible(plan)}`);
 
-  // 2. The client file its browser downloaded, once, then the access card.
+  // 2. The Gmail connector and the redirect address its client needs, then the client file its browser downloaded, once, then the access card.
+  const asked = await mochi('agents.mail.client', { threadId, mailboxId }) as { mailbox: { connector: string; hasClient: boolean }; redirectUri: string };
+  expect(asked.mailbox).toMatchObject({ connector: 'Gmail', hasClient: false });
+  expect(asked.redirectUri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
   const kept = await mochi('agents.mail.client', { threadId, mailboxId, downloadId: 'download-1' }) as { mailbox: { hasClient: boolean } };
   expect(kept.mailbox.hasClient).toBe(true);
   expect(await thrown(mochi('agents.mail.client', { threadId, mailboxId, downloadId: 'download-2' }))).toThrow('once');
@@ -94,9 +98,10 @@ test('a mochi installs a Mail trigger with two cards the owner answers, and the 
   await capture('access-card-desktop.png');
   await page.evaluate(`${visible(`${access} [data-testid="mail-access-connect"]`)}.click()`);
   await page.waitFor(`window.__opened?.length === 1`);
-  expect(await page.evaluate<string>(`window.__opened[0]`)).toStartWith('https://accounts.example.test/');
-  // The sign-in settles the card with the address; the mochi reads it.
+  expect(await page.evaluate<string>(`window.__opened[0]`)).toContain('scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.readonly');
+  // The connector's sign-in settles the card with its name; the mochi reads it.
   await page.waitFor(`!!document.querySelector('[data-testid="mail-access-card"][data-outcome="connected"]')`);
+  expect(await page.evaluate<string>(`document.querySelector('[data-testid="mail-access-card"][data-outcome="connected"]').textContent`)).toContain('Gmail');
 
   // 3. The trigger its Go covers, once.
   const saved = await mochi('agents.trigger.save', { threadId, value: { agentId: ids.agent, name: TRIGGER.name, prompt: TRIGGER.prompt, enabled: true, cooldownSeconds: 60, source: { kind: 'mail', mailboxId, filter: 'no-bulk' } } }) as { trigger: { id: string } };
@@ -112,12 +117,12 @@ test('a mochi installs a Mail trigger with two cards the owner answers, and the 
   const card = `[data-testid="trigger-${saved.trigger.id}"]`;
   await page.waitFor(`!!${visible(card)}`);
   await page.evaluate(`${visible(card)}.scrollIntoView({ block: 'center' })`);
-  expect(await page.evaluate<string>(`${visible(card)}.textContent`)).toContain('Mail · contact@example.com');
+  expect(await page.evaluate<string>(`${visible(card)}.textContent`)).toContain('Mail · Gmail, read-only');
   await capture('trigger-card-desktop.png');
   await page.evaluate(`${visible(`${card} [data-testid="trigger-edit"]`)}.click()`);
   await page.waitFor(`!!${visible('[data-testid="trigger-mailbox"]')}`);
   await page.evaluate(`${visible('[data-testid="trigger-form"]')}.scrollIntoView({ block: 'center' })`);
-  expect(await page.evaluate<string>(`${visible('[data-testid="trigger-mailbox"]')}.textContent`)).toBe('contact@example.com (Google)');
+  expect(await page.evaluate<string>(`${visible('[data-testid="trigger-mailbox"]')}.textContent`)).toBe('Gmail, read-only');
   expect(await page.evaluate<boolean>(reachable('[data-testid="trigger-mail-disconnect"]'))).toBe(true);
   await capture('mail-form-desktop.png');
 

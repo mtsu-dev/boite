@@ -194,11 +194,12 @@ the event that should wake it and say what to do when it wakes.
 - **Pull requests** listens to pull requests that Boite already watches in a
   granted project. Choose failed CI, review requests, requests for changes,
   merge conflicts or merges.
-- **Mail** wakes the mochi on each new mail of a connected Gmail or Google
-  Workspace mailbox, read-only. Choose **All** or **All but promotions and
-  newsletters**, and whether **A small model sorts first** so only the mails
-  that may need the mochi wake it. Ask the mochi to set it up: its built-in
-  Mail trigger guide does the work and you answer two cards. See
+- **Mail** wakes the mochi on each new mail of a Gmail or Google Workspace
+  mailbox, read through the **Gmail** server of MCP Servers, read-only.
+  Choose **All** or **All but Gmail's Promotions**, and whether **A small
+  model sorts first** so only the mails that may need the mochi wake it. Ask
+  the mochi to set it up: its built-in Mail trigger guide does the work and
+  you answer two cards, or one when the Gmail server is already connected. See
   [Mail triggers](mail-trigger.md), including how to create your own Google
   client.
 
@@ -421,8 +422,8 @@ Its memory, notes, routines and the end of its conversation go along; the old
 conversation stays archived where it was. A mochi at work moves once its turn
 and the threads it started are done. Its `skills/` and `notebooks/` folders
 and its choice of connectors stay behind. Its triggers and mailboxes do not
-move: Boite removes them and gives up the mailboxes' access, and the mochi sets
-up again there those it still needs, a mailbox on your card.
+move: Boite removes them, the Gmail server stays in MCP Servers, and the mochi
+sets up again there those it still needs, a mailbox on your card.
 
 ## Teams
 

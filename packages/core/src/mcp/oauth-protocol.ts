@@ -290,8 +290,16 @@ export function authorizationUrl(server: AuthServer, request: { clientId: string
   url.searchParams.set('state', request.state);
   if (request.scope) url.searchParams.set('scope', request.scope);
   url.searchParams.set('resource', request.resource);
+  // Google gives a refresh token only for offline access, asked of each consent: its access tokens last an hour.
+  if (server.issuer === GOOGLE_ISSUER) {
+    url.searchParams.set('access_type', 'offline');
+    url.searchParams.set('prompt', 'consent');
+  }
   return url.href;
 }
+
+/** Google's authorization server, which grants a refresh token only to an offline request. */
+export const GOOGLE_ISSUER = 'https://accounts.google.com';
 
 /** The method a registration asks for: none when the server takes it, as a public client should. */
 export function preferredAuthMethod(server: AuthServer, hasSecret: boolean): AuthMethod | null {

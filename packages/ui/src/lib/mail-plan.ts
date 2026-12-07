@@ -12,8 +12,8 @@ export function mailPlanText(plan: AgentMailPlan): { title: string; lines: strin
     title: words.title,
     lines: [
       plan.client === 'create' ? words.clientCreate : words.clientExisting,
-      words.scope,
-      plan.address !== undefined ? fill(words.mailboxConnected, { address: mailExcerpt(plan.address, 180) }) : words.mailboxNew,
+      plan.connector === undefined ? words.scope : fill(words.scopeConnector, { name: mailExcerpt(plan.connector.name, 60) }),
+      plan.connector?.connected ? words.mailboxConnected : words.mailboxNew,
       fill(words.trigger, { name: mailExcerpt(trigger.name, 60), filter: words.filters[trigger.filter], cooldown: mailCooldownText(trigger.cooldownSeconds) }),
       fill(words.prompt, { count: String(trigger.prompt.length), text: mailExcerpt(trigger.prompt, 140) }),
       trigger.triage !== undefined ? fill(words.sorted, { model: mailExcerpt(plan.triageName ?? trigger.triage.model, 30) }) : words.unsorted,

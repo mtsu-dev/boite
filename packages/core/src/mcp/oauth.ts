@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import type { McpAuthStatus, McpServer } from '@boite/contracts';
+import { GMAIL_MCP_SCOPE, GMAIL_MCP_URL, type McpAuthStatus, type McpServer } from '@boite/contracts';
 import { loopbackCallback } from '../login-callback.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, unavailable } from '../errors.ts';
@@ -133,6 +133,61 @@ export class McpOAuth {
     return server;
   }
 
+  /**
+   * The one scope Boite ever asks this server for, whatever its settings or a
+   * refusal say: the Gmail connector's stays read-only, so Google refuses its
+   * tools that send, delete or label (agents/mail/, docs/internals/mcp.md).
+   */
+  frozenScope(server: Pick<McpServer, 'url'>): string | undefined {
+    return server.url !== undefined && server.url === (this.core.mailOptions.gmailUrl ?? GMAIL_MCP_URL) ? GMAIL_MCP_SCOPE : undefined;
+  }
+
+  /**
+   * What a refusal of this server's tool becomes for the caller when its scope
+   * is frozen: a tool result that says why, so a model neither retries nor
+   * asks for more access (http.ts).
+   */
+  readOnlyRefusal(server: Pick<McpServer, 'url' | 'name'>): string | undefined {
+    if (this.frozenScope(server) === undefined) return undefined;
+    return `${server.name} is read-only in Boite (gmail.readonly): sending, replying, forwarding, drafts, deleting, spam and labels are refused. Do not retry and do not ask for more access; tell the user what you would have done instead.`;
+  }
+
+  /** The server's sign-in holds a client the owner gave, for its next sign-in. */
+  hasOwnClient(server: McpServer): boolean {
+    return Object.values(this.#record(server)?.clients ?? {}).some(client => client.source === 'user');
+  }
+
+  /**
+   * Keeps a client the owner registered, for the server's next sign-in,
+   * without starting one: a Mail trigger's plan hands over the one Google's
+   * console made (agents/mail/mailboxes.ts). Tokens a former client of the
+   * same authorization server got are revoked, as they belong to it.
+   */
+  async keepClient(id: unknown, given: unknown): Promise<McpAuthStatus> {
+    if (this.core.policy.values.mcp === false) throw this.core.policy.refusal('mcp');
+    const server = this.#oauthServer(id);
+    const user = userClient(given);
+    if (user === undefined) throw invalidParams('client must be an object', { field: 'client', expected: 'an object with id and an optional secret' });
+    const protocol = await this.#protocolModule();
+    let found: Protocol.Discovery;
+    try { found = await protocol.discover(server.url!, AbortSignal.timeout(TOKEN_TIMEOUT_MS)); }
+    catch (error) { throw unavailable(`Could not reach the sign-in of ${server.name}: ${reasonOf(error)}`, { id: server.id }); }
+    const authMethod = protocol.preferredAuthMethod(found.authServer, user.secret !== undefined);
+    if (authMethod === null) throw unavailable(`The sign-in of ${server.name} takes no client secret Boite can send`, { id: server.id });
+    const issuer = found.authServer.issuer;
+    const before = this.#record(server);
+    if (before?.tokens !== undefined && before.issuer === issuer && before.clients[issuer]?.clientId !== user.id) await this.disconnect(server.id);
+    const record = this.#record(server) ?? { url: server.url!, clients: {} };
+    const client: Protocol.OAuthClient = { clientId: user.id, ...(user.secret !== undefined ? { clientSecret: user.secret } : {}), authMethod, source: 'user' };
+    const next: SignInRecord = { ...record, clients: { ...record.clients, [issuer]: client } };
+    this.#records().set(server.id, next);
+    this.#mask(server.id, next);
+    this.#needsClient.delete(server.id);
+    this.#errors.delete(server.id);
+    this.host.changed(server.id, false);
+    return this.status(server.id);
+  }
+
   /** Whether the server has a token to send: a server that signs in reaches threads only then. */
   connected(server: McpServer): boolean {
     const record = this.#record(server);
@@ -251,8 +306,10 @@ export class McpOAuth {
     return null;
   }
 
-  /** The server's own scopes, else the challenge's or its metadata's, plus what refusals asked for since. */
+  /** The server's own scopes, else the challenge's or its metadata's, plus what refusals asked for since; a frozen scope alone. */
   #scope(server: McpServer, found: Protocol.Discovery, record: SignInRecord): string | undefined {
+    const frozen = this.frozenScope(server);
+    if (frozen !== undefined) return frozen;
     const scope = union(server.oauth?.scope ?? found.scope, record.wantedScope);
     // offline_access asks for a refresh token where the authorization server lists it.
     if (scope !== undefined && server.oauth?.scope === undefined && found.authServer.scopes?.includes('offline_access')) return union(scope, 'offline_access');
@@ -469,6 +526,9 @@ export class McpOAuth {
   async #forbidden(id: string, header: string | null): Promise<void> {
     const challenge = (await this.#protocolModule()).bearerChallenge(header);
     if (challenge?.error !== 'insufficient_scope') return;
+    // A frozen scope asks for nothing more: the refusal stands, and the next sign-in asks for the same.
+    const server = this.host.find(id);
+    if (server !== undefined && this.frozenScope(server) !== undefined) return;
     const record = this.#records().get(id);
     if (record?.tokens === undefined || record.lost) return;
     const wanted = union(record.wantedScope, challenge.scope);

@@ -1,7 +1,26 @@
-import { MCP_PRESETS, McpInputError, mcpEnvKey, mcpServerReaches, mcpWithAgentChoice, normalizeMcpServer, RpcErrorCode, type McpAuthStatus, type McpConnector, type McpServer, type McpTool } from '@boite/contracts';
+import { GMAIL_MCP_SCOPE, GMAIL_MCP_URL, MCP_PRESETS, McpInputError, mcpEnvKey, mcpServerReaches, mcpWithAgentChoice, normalizeMcpServer, RpcErrorCode, type McpAuthStatus, type McpConnector, type McpServer, type McpTool } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { policyRefusal } from './policy';
 import type { FakeContext, FakeMethods } from './context';
+
+/**
+ * The Gmail connector as the core's Mail triggers use it (agents/mail/mailboxes.ts):
+ * installed off for conversations, its own Google client kept, and a sign-in
+ * this client completes by itself. No account is reached.
+ */
+export interface FakeGmailConnector {
+  servers(): McpServer[];
+  install(): McpServer;
+  connected(id: string): boolean;
+  hasClient(id: string): boolean;
+  keepClient(id: string): void;
+  readonly redirectUri: string;
+  /** Opens the sign-in page; complete signs the connector in. */
+  start(id: string): string;
+  complete(id: string): void;
+}
+
+const REDIRECT_URI = 'http://127.0.0.1:53682/callback';
 
 export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` & keyof FakeMethods> {
   let servers: McpServer[] = [];
@@ -9,6 +28,9 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
   const tested = new Map<string, McpTool[]>();
   /** Each OAuth server's sign-in: its status, and the state a pending one waits for. */
   const signIns = new Map<string, { status: McpAuthStatus; state?: string; previous?: McpAuthStatus }>();
+  /** Gmail connectors that hold the owner's own Google client: Google registers none. */
+  const clients = new Set<string>();
+  const isGmail = (server: McpServer | undefined) => server !== undefined && server.transport === 'http' && server.url === GMAIL_MCP_URL && server.oauth !== undefined;
   const updated = (next: McpServer[]): void => {
     servers = next;
     ctx.emit('mcp.changed', {});
@@ -26,6 +48,39 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
     if (server.transport !== 'http' || server.oauth === undefined) throw invalid('id', 'an installed HTTP server with oauth');
     return server;
   }
+  const pageFor = (server: McpServer, state: string) => `https://auth.example.test/authorize?response_type=code&client_id=boite&state=${state}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}${isGmail(server) ? `&scope=${encodeURIComponent(GMAIL_MCP_SCOPE)}` : ''}`;
+  ctx.mcpGmail = {
+    servers: () => structuredClone(servers.filter(isGmail)),
+    install: () => {
+      if (ctx.policy.values.mcp === false) throw policyRefusal(ctx, 'mcp');
+      const taken = new Set(servers.map(server => server.name.toLowerCase()));
+      let name = 'Gmail';
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `Gmail ${n}`;
+      const server = normalizeMcpServer({ name, transport: 'http', url: GMAIL_MCP_URL, enabled: false, scope: 'global', projectIds: [], oauth: { scope: GMAIL_MCP_SCOPE } }, servers, () => false, key => mcpEnvKey(key, ctx.core.os));
+      updated([...servers, server]);
+      return structuredClone(server);
+    },
+    connected: id => signIns.get(id)?.status.state === 'connected',
+    hasClient: id => clients.has(id),
+    keepClient: id => {
+      if (clients.has(id)) return;
+      clients.add(id);
+      ctx.emit('mcp.changed', {});
+    },
+    redirectUri: REDIRECT_URI,
+    start: id => {
+      const server = get(id);
+      const state = crypto.randomUUID();
+      const url = pageFor(server, state);
+      signIns.set(id, { state, status: { id, state: 'pending', url, redirectUri: REDIRECT_URI } });
+      ctx.emit('mcp.changed', {});
+      return url;
+    },
+    complete: id => {
+      signIns.set(id, { status: { id, state: 'connected', expiresAt: Date.now() + 3_600_000 } });
+      ctx.emit('mcp.changed', {});
+    },
+  };
   const profiles = () => new Set(ctx.agents.snapshot().profiles.map(profile => profile.id));
   function agent(id: unknown): string {
     if (typeof id !== 'string' || !profiles().has(id)) throw invalid('agentId', 'the id of a mochi on this machine');
@@ -55,7 +110,10 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
       tested.delete(server.id);
       // Tokens are for one URL: another one, or no sign-in, forgets them.
       const before = servers.find(old => old.id === server.id);
-      if (before?.oauth !== undefined && (server.oauth === undefined || server.url !== before.url)) signIns.delete(server.id);
+      if (before?.oauth !== undefined && (server.oauth === undefined || server.url !== before.url)) {
+        signIns.delete(server.id);
+        clients.delete(server.id);
+      }
       updated(input.id === undefined ? [...servers, server] : servers.map(old => old.id === server.id ? server : old));
       return structuredClone(server);
     },
@@ -71,6 +129,7 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
       const server = get(input?.id);
       tested.delete(server.id);
       signIns.delete(server.id);
+      clients.delete(server.id);
       updated(servers.filter(old => old.id !== server.id));
       return { removed: true as const };
     },
@@ -109,9 +168,12 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
       if (ctx.plainLink && typeof input?.client?.secret === 'string' && input.client.secret) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'mcp.oauth.start: a client secret travels only over an encrypted link', data: { field: 'connection', expected: 'loopback, Tailscale or HTTPS' } });
       }
+      // Google registers no client: the Gmail connector signs in with the owner's own.
+      if (isGmail(server) && input?.client !== undefined) clients.add(server.id);
+      if (isGmail(server) && !clients.has(server.id)) return { id: server.id, state: 'disconnected' as const, needsClient: true, redirectUri: REDIRECT_URI };
       const state = crypto.randomUUID();
-      const redirectUri = 'http://127.0.0.1:53682/callback';
-      const url = `https://auth.example.test/authorize?response_type=code&client_id=boite&state=${state}&redirect_uri=${encodeURIComponent(redirectUri)}`;
+      const redirectUri = REDIRECT_URI;
+      const url = pageFor(server, state);
       const before = signIns.get(server.id);
       const previous = before?.state === undefined ? before?.status : before.previous;
       signIns.set(server.id, { state, status: { id: server.id, state: 'pending', url, redirectUri }, ...(previous?.state === 'connected' ? { previous } : {}) });

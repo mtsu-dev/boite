@@ -85,6 +85,7 @@ import { fakeFirewall, fakeFirewallKind, fakeLan, type FakeFirewall } from './la
 import { modelsOf } from './provider-catalog';
 import { settleAgentSettings } from './agent-settings';
 import type { FakeFinishedTurn } from '../fake-usage';
+import type { FakeGmailConnector } from './mcp';
 import { activityMethods, finishActivityTurn } from './activity';
 import { FakeBus } from './bus';
 import { FAKE_TREE } from './files';
@@ -252,6 +253,8 @@ export class FakeContext {
   desktopUpdate: DesktopUpdateStatus | null = null;
   readonly bus: FakeBus;
   readonly agents: FakeAgents;
+  /** The Gmail connector of MCP Servers, as Mail triggers use it; set up by `mcp.ts`. */
+  mcpGmail!: FakeGmailConnector;
   /** A settle of the agent setting cards is queued after the current change. */
   private settlingAgentCards = false;
   readonly plugins: FakePlugins;

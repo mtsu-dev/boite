@@ -12,7 +12,7 @@ import {
   type ThreadId,
 } from '@boite/contracts';
 import { refused } from '../errors.ts';
-import { holdsGoogleClient, redactGoogleClient } from '../agents/mail/endpoints.ts';
+import { holdsGoogleClient, redactGoogleClient } from '../agents/mail/google-text.ts';
 import { bareUrl } from './page-events.ts';
 import type { Engine } from './types.ts';
 import type { AgentPage } from './automation.ts';

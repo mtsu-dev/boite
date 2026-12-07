@@ -6,7 +6,7 @@
  * (agents/mail/mailboxes.ts, docs/internals/mochis.md, Mail trigger).
  */
 import { refused } from '../errors.ts';
-import { googleConsoleHost, holdsGoogleClient, redactGoogleClient } from '../agents/mail/endpoints.ts';
+import { googleConsoleHost, holdsGoogleClient, redactGoogleClient } from '../agents/mail/google-text.ts';
 
 const CONSOLE_PICTURE = 'screenshots and recordings of Google Cloud console pages are off, as they can show an OAuth client secret; read the page with browser snapshot';
 

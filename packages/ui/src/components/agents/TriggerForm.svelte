@@ -30,7 +30,7 @@
   const projects = $derived(view.store.projects.filter(project => granted.includes(project.id) && !project.archived));
   const mailboxes = $derived((view.snapshot?.mailboxes ?? []).filter(box => box.agentId === agentId));
   /** The machine's policy (`mailTriggers: false`) refuses the sign-in: Connect stays off, the lock says why. */
-  const mailLocked = $derived(lockedBy(view.store.policy, 'mailTriggers') !== null);
+  const mailLocked = $derived(lockedBy(view.store.policy, 'mailTriggers', 'mcp') !== null);
 
   let kind = $state<AgentTriggerSource['kind']>(source?.kind ?? 'webhook');
   let name = $state(initial?.name ?? '');
@@ -52,6 +52,8 @@
   const watchesProject = $derived(kind === 'file' || kind === 'pr');
   /** Boite holds no client for the mailbox: the owner pastes the one they made in Google's console. */
   let askClient = $state(false);
+  /** The address Google's client must list among its redirect URIs, as the core answered it. */
+  let redirectUri = $state('');
   let clientId = $state('');
   let clientSecret = $state('');
   let connecting = $state(false);
@@ -87,9 +89,13 @@
     events = events.includes(event) ? events.filter(value => value !== event) : [...events, event];
   }
 
-  const mailboxLabel = (box: AgentMailbox) => box.address ? fill(t.mailboxAddress, { address: box.address }) : t.mailboxNone;
+  const mailboxLabel = (box: AgentMailbox) => box.connector ? fill(t.mailboxConnector, { connector: box.connector }) : t.mailboxNone;
 
-  /** Opens Google's page in the user's browser; the mailbox shows connected once the sign-in comes back to the core. */
+  /**
+   * Links the mailbox to the Gmail connector of MCP Servers. Signed in already, it is connected at once;
+   * otherwise Google's page opens in the user's browser, and the mailbox shows connected once the sign-in
+   * comes back to the core. With no client yet, the form asks for one, with the redirect address it needs.
+   */
   async function connect() {
     const client = view.store.client;
     if (!client || connecting) return;
@@ -102,11 +108,15 @@
       askClient = false;
       clientId = '';
       clientSecret = '';
-      await openExternal(result.url);
-      signingIn = true;
+      if (result.url !== undefined) {
+        await openExternal(result.url);
+        signingIn = true;
+      }
       await view.refresh();
     } catch (error) {
-      if (error instanceof RpcFailure && (error.data as { field?: unknown } | undefined)?.field === 'client' && !askClient) askClient = true;
+      const data = error instanceof RpcFailure ? error.data as { field?: unknown; redirectUri?: unknown } | undefined : undefined;
+      if (typeof data?.redirectUri === 'string') redirectUri = data.redirectUri;
+      if (data?.field === 'client' && !askClient) askClient = true;
       else view.error = errorText(error);
     } finally {
       connecting = false;
@@ -115,7 +125,7 @@
 
   async function disconnect() {
     if (!mailbox) return;
-    const yes = await confirm.ask({ title: fill(t.disconnectTitle, { address: mailbox.address ?? t.mailboxNone }), body: t.disconnectBody, confirmLabel: t.disconnect, cancelLabel: strings.common.cancel, danger: true });
+    const yes = await confirm.ask({ title: t.disconnectTitle, body: t.disconnectBody, confirmLabel: t.disconnect, cancelLabel: strings.common.cancel, danger: true });
     if (!yes) return;
     signingIn = false;
     await view.call('agents.mail.disconnect', { mailboxId: mailbox.id });
@@ -197,12 +207,13 @@
         {:else}
           <button type="button" class="small" disabled={connecting || mailLocked || (askClient && (!clientId.trim() || !clientSecret.trim()))}
             onclick={() => void connect()} data-testid="trigger-mail-connect">{mailbox?.status === 'lost' ? t.reconnect : t.connect}</button>
-          <PolicyLock store={view.store} keys={['mailTriggers']} />
+          <PolicyLock store={view.store} keys={['mailTriggers', 'mcp']} />
         {/if}
       </div>
       {#if mailbox?.status === 'lost'}<p class="hint failed">{t.mailboxLost}</p>{/if}
       {#if askClient && mailbox?.status !== 'connected'}
         <p class="hint" data-testid="trigger-mail-client-hint">{t.clientHint}</p>
+        {#if redirectUri}<p class="hint redirect-uri" data-testid="trigger-mail-redirect">{fill(t.clientRedirect, { redirect: redirectUri })}</p>{/if}
         <label class="agent-field">{t.clientId}
           <input type="text" bind:value={clientId} autocomplete="off" spellcheck="false" data-testid="trigger-mail-client-id" />
         </label>
@@ -218,6 +229,7 @@
         onpick={id => { filter = id as AgentMailFilter; }}>
         {t.filters[filter]}
       </Menu>
+      {#if filter === 'no-bulk'}<p class="hint">{t.filterHint}</p>{/if}
     </div>
     <div class="agent-field"><span>{t.sort}</span>
       <Menu placement="bottom" label={t.sort} testid="trigger-mail-sort"
@@ -268,6 +280,7 @@
   .mailbox-name { min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
   .mailbox-field .hint { margin: 0; }
   .hint.failed { color: var(--color-danger); }
+  .hint.redirect-uri { overflow-wrap: anywhere; user-select: text; }
   @media (max-width: 480px) {
     .agent-schedule .segmented { display: flex; width: 100%; flex-wrap: nowrap; }
     .agent-schedule .segmented button { flex: 1 1 auto; min-width: 0; justify-content: center; padding: 0 6px; gap: 4px; font-size: var(--text-xs); }

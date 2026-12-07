@@ -19,6 +19,11 @@ export interface OAuthFixtureOptions {
   authMethods?: string[];
   /** Clients registered ahead of time: id to secret, empty for a public client. */
   clients?: Record<string, string>;
+  /**
+   * Tools of the MCP endpoint beside its own: a result to answer, a raw
+   * response, or undefined to fall through. `scope`: the token's.
+   */
+  tools?: (name: string, args: Record<string, unknown>, scope: string) => unknown;
 }
 
 interface Grant { client: string; scope: string; access: string; refresh: string; expiresAt: number }
@@ -177,9 +182,14 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
           return new Response('sign in', { status: 401, headers: { 'www-authenticate': `Bearer resource_metadata="${resourceMetadata}", scope="notes:read"` } });
         }
         if (request.method !== 'POST') return new Response(null, { status: 405 });
-        const message = await request.json() as { id?: number; method: string; params?: { name?: string; protocolVersion?: string } };
+        const message = await request.json() as { id?: number; method: string; params?: { name?: string; protocolVersion?: string; arguments?: Record<string, unknown> } };
         if (message.id === undefined) return new Response(null, { status: 202 });
         const answer = (result: unknown) => json({ jsonrpc: '2.0', id: message.id, result });
+        if (message.method === 'tools/call' && options.tools !== undefined) {
+          const out = await options.tools(message.params?.name ?? '', message.params?.arguments ?? {}, grant.scope);
+          if (out instanceof Response) return out;
+          if (out !== undefined) return answer(out);
+        }
         if (message.method === 'initialize') return answer({ protocolVersion: message.params?.protocolVersion ?? '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'oauth-fixture', version: '1' } });
         if (message.method === 'tools/list') return answer({ tools: [{ name: 'whoami', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }, { name: 'write_note', inputSchema: { type: 'object' } }] });
         if (message.method === 'tools/call' && message.params?.name === 'whoami') return answer({ content: [{ type: 'text', text: `You called with ${authorization}` }] });

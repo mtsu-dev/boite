@@ -30,7 +30,8 @@ const contactsOff = when('network.contacts', core => core.policy.networkOff('con
 const browserOff = when('agentBrowser', core => core.policy.agentBrowserOff());
 const desktopOff = when('agentDesktop', core => core.policy.agentDesktopOff());
 const pullRequestsOff = when('pullRequests', core => core.policy.pullRequestsOff());
-const mailOff = when('mailTriggers', core => core.policy.mailTriggersOff());
+/** A Mail trigger reads through the Gmail connector, an MCP server: either key closes it. */
+const mailOff: Rule = core => core.policy.mailTriggersOff() ? ['mailTriggers'] : core.policy.values.mcp === false ? ['mcp', 'the Gmail connector'] : null;
 const dictationOff = when('dictation', core => core.policy.dictation() === 'off');
 const pushOff = when('network.push', core => core.policy.networkOff('push'));
 const pluginsOff = when('plugins.install', core => core.policy.pluginInstallsOff());

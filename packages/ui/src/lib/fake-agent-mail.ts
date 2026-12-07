@@ -4,12 +4,10 @@ import {
 } from '@boite/contracts';
 import { RpcFailure } from './client';
 
-/** The address a fake sign-in connects: a demo one, never a real mailbox. */
-export const FAKE_MAIL_ADDRESS = 'contact@example.com';
 /** How long a Go on a plan card covers its steps, as the core's `MAIL_PLAN_GO_MS`. */
 const GO_MS = 7 * 86_400_000;
 
-interface Plan { questionId: string; agentId: string; plan: AgentMailPlan; spent: Set<'client' | 'trigger'> }
+interface Plan { questionId: string; agentId: string; plan: AgentMailPlan; spent: Set<'client' | 'access' | 'trigger'> }
 
 const refuse = (message: string, data?: Record<string, unknown>): never => {
   throw new RpcFailure({ code: RpcErrorCode.Refused, message, ...(data ? { data } : {}) });
@@ -20,8 +18,9 @@ const sameTriage = (a: AgentMailTriage | undefined, b: AgentMailTriage | undefin
 
 /**
  * A mochi's mailboxes on the in-memory core, as `packages/core/src/agents/mail/mailboxes.ts`
- * keeps them: records only, no client or token, and the plans its cards asked,
- * whose Go covers a client and one Mail trigger once. The RPC methods that draw
+ * keeps them: records linked to the Gmail connector of MCP Servers, no client or
+ * token, and the plans its cards asked, whose Go covers a client, the access
+ * and one Mail trigger once. The RPC methods that draw
  * cards are in `fake-client/agent-mail.ts`.
  */
 export class FakeAgentMailboxes {
@@ -52,15 +51,16 @@ export class FakeAgentMailboxes {
   create(agent: AgentProfile): AgentMailbox {
     if (this.list(agent.id).length >= AGENT_MAILBOXES_MAX) refuse(`mailbox: a mochi holds at most ${AGENT_MAILBOXES_MAX} mailboxes; disconnect one it no longer reads`, { field: 'mailboxId' });
     const now = Date.now();
-    const box: AgentMailbox = { id: `fake-mailbox-${++this.#sequence}`, revision: 1, createdAt: now, updatedAt: now, agentId: agent.id, provider: 'google', address: null, status: 'waiting', hasClient: false, connectedAt: null };
+    const box: AgentMailbox = { id: `fake-mailbox-${++this.#sequence}`, revision: 1, createdAt: now, updatedAt: now, agentId: agent.id, provider: 'google', serverId: null, connector: null, status: 'waiting', hasClient: false, connectedAt: null };
     this.#boxes.set(box.id, box);
     this.changed();
     return structuredClone(box);
   }
 
-  update(id: string, change: Partial<Pick<AgentMailbox, 'address' | 'status' | 'hasClient' | 'connectedAt' | 'setAside'>>): AgentMailbox {
+  update(id: string, change: Partial<Pick<AgentMailbox, 'serverId' | 'connector' | 'status' | 'hasClient' | 'connectedAt' | 'setAside' | 'withheld'>>): AgentMailbox {
     const box = this.get(id);
-    const next = { ...box, ...change, revision: box.revision + 1, updatedAt: Date.now() };
+    const next: AgentMailbox = { ...box, ...change, revision: box.revision + 1, updatedAt: Date.now() };
+    for (const key of Object.keys(change) as (keyof typeof change)[]) if (change[key] === undefined) delete next[key];
     this.#boxes.set(id, next);
     this.changed();
     return structuredClone(next);
@@ -125,7 +125,7 @@ export class FakeAgentMailboxes {
     this.update(mailboxId, { setAside: list.filter(item => !dropped.has(item)) });
   }
 
-  spendClient(plan: Plan): void { plan.spent.add('client'); }
+  spend(plan: Plan, part: 'client' | 'access'): void { plan.spent.add(part); }
 
   /** The enabled Mail triggers that read the mailbox. */
   readers(triggers: AgentTrigger[], mailboxId: string): AgentTrigger[] {

@@ -117,7 +117,7 @@ export class FakeAgents {
     this.demoMailed.add(mailboxId);
     setTimeout(() => {
       const mail: AgentMailItem = {
-        id: 'demo-mail-1', from: 'Ana Ruiz <ana@example.com>', to: [box.address ?? 'you@example.com'], subject: 'Quote for a new website',
+        id: 'demo-mail-1', from: 'Ana Ruiz <ana@example.com>', to: ['you@example.com'], subject: 'Quote for a new website',
         date: new Date().toISOString(), text: 'Hello, could you send me a quote for a five-page website by Friday? Thanks, Ana', attachments: ['brief.pdf'], link: 'https://mail.google.com/',
       };
       for (const trigger of this.mail.readers(this.triggers.list(), mailboxId)) {

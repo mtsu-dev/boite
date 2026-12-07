@@ -1,12 +1,13 @@
-import { RpcErrorCode, type AgentSelection, type QuestionRequest } from '../../packages/contracts/src/index.ts';
+import { GMAIL_MCP_SCOPE, RpcErrorCode, type AgentSelection, type QuestionRequest } from '../../packages/contracts/src/index.ts';
 import type { ContractEnv, Scenario } from './scenarios.ts';
 
 /*
  * A mochi's Mail trigger set up from its own conversation, the same on the
  * real core and the in-memory client (docs/internals/mochis.md, Mail
- * trigger): the plan card, the client the owner pastes, the access card and
- * the sign-in page Connect opens. No provider is reached: the real core only
- * builds the page's address, and nobody signs in on it.
+ * trigger): the plan card, the client the owner pastes into the Gmail
+ * connector, the access card and the sign-in page Connect opens. No provider
+ * is reached: the real core's connector points at a local fake Gmail MCP
+ * server, and nobody signs in on the page.
  */
 
 function check(condition: boolean, message: string): asserts condition {
@@ -57,7 +58,7 @@ export const MOCHI_MAIL_SCENARIOS: Record<string, Scenario> = {
     await refused(env.call('agents.mail.plan', { threadId, ...TRIGGER, filter: 'everything' as never }), RpcErrorCode.InvalidParams);
 
     const planned = await env.call('agents.mail.plan', { threadId, ...TRIGGER, cooldownSeconds: 120 });
-    check(planned.client === 'create' && planned.mailbox.status === 'waiting' && planned.mailbox.hasClient === false && planned.mailbox.address === null, 'a first plan creates the client and makes a waiting mailbox');
+    check(planned.client === 'create' && planned.mailbox.status === 'waiting' && planned.mailbox.hasClient === false && planned.mailbox.serverId === null && planned.mailbox.connector === null, 'a first plan creates the client and makes a waiting mailbox, linked to no connector yet');
     const card = await pending(env, threadId, planned.questionId);
     check(card?.decision?.mail?.mailboxId === planned.mailbox.id && card.decision.mail.trigger.name === TRIGGER.name && card.decision.mail.trigger.cooldownSeconds === 120, 'the card carries the plan it was composed from');
     check(card.decision.lines.length === 6 && card.decision.lines.some(line => line.includes('gmail.readonly')), 'the core writes its lines, the read-only scope among them');
@@ -77,9 +78,12 @@ export const MOCHI_MAIL_SCENARIOS: Record<string, Scenario> = {
     await refused(env.call('agents.mail.access', { threadId, mailboxId }), RpcErrorCode.Refused, 'mailboxId');
     await refused(env.call('agents.mail.client', { mailboxId, client: { clientId: 'not-a-client', clientSecret: CLIENT.clientSecret } }), RpcErrorCode.InvalidParams);
     const kept = await env.call('agents.mail.client', { mailboxId, client: CLIENT });
-    check(kept.mailbox.hasClient === true && !JSON.stringify(kept).includes(CLIENT.clientSecret), 'the client is kept, and no answer quotes its secret');
+    check(kept.mailbox.hasClient === true && kept.mailbox.connector === 'Gmail' && !JSON.stringify(kept).includes(CLIENT.clientSecret), 'the client goes to the Gmail connector, and no answer quotes its secret');
+    const connector = (await env.call('mcp.list', {})).servers.find(server => server.id === kept.mailbox.serverId);
+    check(connector !== undefined && connector.enabled === false && connector.oauth?.scope === GMAIL_MCP_SCOPE, 'the Gmail connector is in MCP Servers, off for conversations, read-only');
 
     const { questionId } = await env.call('agents.mail.access', { threadId, mailboxId });
+    check(questionId !== undefined, 'with the connector not signed in, access takes a card');
     const card = await pending(env, threadId, questionId);
     check(card?.mailAccess?.mailboxId === mailboxId && card.allowText === false && card.options.map(option => option.id).join(',') === 'later', 'the access card names its mailbox and offers Not now');
     await refused(env.call('agents.mail.access', { threadId, mailboxId }), RpcErrorCode.Refused, 'mailboxId');
@@ -94,9 +98,11 @@ export const MOCHI_MAIL_SCENARIOS: Record<string, Scenario> = {
     check((await pending(env, threadId, questionId)) === undefined, 'Not now closes the card');
 
     const started = await env.call('agents.mail.connect', { mailboxId });
-    check(started.mailbox.id === mailboxId && started.url.startsWith('https://') && !started.url.includes(CLIENT.clientSecret), 'Connect answers the provider\'s page, which carries no secret');
+    check(started.mailbox.id === mailboxId && started.url !== undefined && new URL(started.url).searchParams.get('scope') === GMAIL_MCP_SCOPE && !started.url.includes(CLIENT.clientSecret), 'Connect answers the sign-in page, for the read-only scope alone and with no secret');
     const stopped = await env.call('agents.mail.disconnect', { mailboxId });
-    check(stopped.mailbox.status === 'waiting' && stopped.mailbox.hasClient === true, 'Disconnect leaves the mailbox waiting, its client kept');
+    check(stopped.mailbox.status === 'waiting' && stopped.mailbox.serverId === null && stopped.mailbox.connector === null, 'Disconnect leaves the mailbox waiting and unlinked');
+    check((await env.call('mcp.list', {})).servers.some(server => server.id === connector.id), 'the connector stays in MCP Servers');
+    await env.call('mcp.oauth.disconnect', { id: connector.id });
   },
   'a mochi lists the models it may sort its mail with, small families first, and its plan card names the sort': async (env) => {
     const { agentId, threadId } = await mochi(env, 'Mail sorter');
