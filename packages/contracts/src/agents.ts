@@ -332,6 +332,40 @@ export interface AgentQueuedMove {
   at: number;
 }
 /**
+ * What a move of a mochi would take and leave (`agents.move.preview`), for the
+ * confirmation the owner reads before the click. Nothing is written.
+ */
+export interface AgentMovePreview {
+  /**
+   * Its brain folder, which goes whole and byte for byte to a machine with
+   * `features.botMoveBrain`: every file, counted by kind. `files` and `bytes`
+   * count all of them; `notebooks` the notebooks of `notebooks/`, `skills` the
+   * skills of `skills/`, `openItems` the items of its open list, `runs` the
+   * checkpoints of routines run apart, `others` any other file.
+   */
+  brain: { files: number; bytes: number; notebooks: number; skills: number; openItems: number; runs: number; others: number };
+  /**
+   * True when the brain holds only `AGENTS.md`, `MEMORY.md` and
+   * `memories-archive.md`: a machine without `features.botMoveBrain` takes it
+   * whole too. False: such a machine refuses it.
+   */
+  plain: boolean;
+  /**
+   * What does not go with it, by kind; zero or false when it has none.
+   * `triggers` and `mailboxes` are removed on this machine (the mailboxes'
+   * access revoked); `connectors` are the connector choices of this machine,
+   * the target's own apply there; `decisions` the decision cards it kept;
+   * `threads` the threads on its desk (started, followed or entrusted here);
+   * `grants` the account grants that name it; `picture` its imported picture
+   * when too large to travel; `merged` the names of the mochis it was made of
+   * while its merge may still be undone here, which the move ends;
+   * `messages` the messages of its conversation older than the excerpts that go.
+   */
+  left: { triggers: number; mailboxes: number; connectors: number; decisions: number; threads: number; grants: number; picture: boolean; merged: string[]; messages: number };
+  /** Why the brain cannot go as it is, naming the file, or null: a file or the whole past the caps, a link, a name the target cannot write. */
+  problem: string | null;
+}
+/**
  * Why a mochi cannot join a merge now (`agents.merge.preview`): a built-in
  * one; one at work, its thread or one below it running or queued; one a
  * question, a decision card or a permission waits on, which archiving would
@@ -362,7 +396,9 @@ export interface AgentMergeCandidate {
  * What refuses a merge as checked, before anything is written: a rights list
  * past `AGENT_RIGHTS_LINES_MAX` lines, more notebooks than a mochi keeps,
  * more skills than its context lists, more routines, triggers, mailboxes or
- * projects than a mochi holds, or brain rules (AGENTS.md) past what a turn reads.
+ * projects than a mochi holds, or brain rules (AGENTS.md) past what a turn
+ * reads even once each one's rules went to its notebook (`rules`, which an
+ * older core also sends for rules that a newer one moves to the notebooks).
  */
 export type AgentMergeProblem =
   | { kind: 'rights'; list: 'alone' | 'ask' | 'never'; lines: number; max: number }
@@ -386,6 +422,16 @@ export interface AgentMergePlan {
   connectors: string[];
   /** Its daily budget: the sum of theirs, or null when one of them had no cap. */
   budgetUsd: number | null;
+  /**
+   * Its brain rules (`AGENTS.md`): `characters` as it would be written, `max`
+   * what a turn reads of it, `shared` the marked blocks and sections several
+   * of them held word for word, kept once. `split`: their rules together pass
+   * `max`, so each one's rules go whole to the notebook of its domain (a
+   * Brain rules section) and `AGENTS.md` keeps Boite's start, the shared
+   * parts and one line per domain saying where its rules are. Absent from an
+   * older core, whose plan has a `rules` problem instead.
+   */
+  rules?: { characters: number; max: number; shared: number; split: boolean };
   /** Empty when the merge may go. */
   problems: AgentMergeProblem[];
 }
@@ -612,7 +658,9 @@ export interface AgentsRpcMethods {
   'agents.builtin.reset': { params: { agentId: string; name?: string; selection?: AgentSelection }; result: AgentProfile };
   /**
    * Moves a bot to another machine of the owner's group (`features.botMove`
-   * there): its profile, brain files, routines, the end of its conversation and
+   * there): its profile, its whole brain folder (`features.botMoveBrain`
+   * there; a machine without it takes a brain of the three files only),
+   * routines, the end of its conversation and
    * the facts waiting for it. The other machine creates it first; then this one
    * archives the old thread with a line naming where it went and removes the
    * bot. `machine` is the target's core id, a prefix of it or its name.
@@ -621,6 +669,14 @@ export interface AgentsRpcMethods {
    * target without a signed-in account. Owner only.
    */
   'agents.move': { params: AgentMoveParams; result: AgentMoveResult };
+  /**
+   * What `agents.move` would take and leave now (`features.botMoveBrain`):
+   * the brain counted by kind, what does not follow, and why the brain cannot
+   * go when it cannot. `machine`, a member as `agents.move` names it, checks
+   * the brain's file names against that machine's system; without it, against
+   * the strictest. Writes nothing. Owner only.
+   */
+  'agents.move.preview': { params: { agentId: string; machine?: string }; result: AgentMovePreview };
   /**
    * `agents.move` once the bot is idle, for a bot at work (`features.botMoveQueue`).
    *
