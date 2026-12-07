@@ -817,8 +817,10 @@ an OAuth client secret ([Mail trigger](mochis.md)). A screenshot there is
 refused, and checked again once taken. Each frame of a take is checked
 against the tab's address as it arrives, and the address once more at
 `recording-stop`: a take that showed the console at any moment stops and is
-thrown away unread, and `recording-stop`, `recording-read` or the next
-`recording-start` fails saying so (`browser/google-guard.ts`).
+thrown away unread. `recording-stop` fails saying so, or the next
+`recording-start` when the agent never stopped that take; the agent never
+gets a recording ID for it, so `recording-read` has nothing to find
+(`browser/google-guard.ts`).
 
 ## Watching it
 
