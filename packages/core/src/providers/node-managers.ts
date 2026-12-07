@@ -136,7 +136,7 @@ interface Manager {
   aside?: Place[];
 }
 
-function realpathOr(path: string): string {
+export function realpathOr(path: string): string {
   try {
     // The system's reading, a link before a `..` followed first (Bun's `realpathSync` drops `link/..` by its text).
     return realpathSync.native(path);
@@ -590,9 +590,11 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
   const real = realpathOr(program);
   // The places Boite added, then the installs a manager the inherited PATH names selects, an asdf `path:` one included.
   const selected = applied.managers.flatMap((manager) => [...manager.places.filter((place) => place.shim !== true), ...(manager.aside ?? [])]);
-  // The install whose `bin` npm wrote the command in first: its `lib/node_modules` may be a link to another install's.
+  // The install whose `bin` npm wrote the command in first, a manager's or one a place names (an asdf `path:`): its
+  // `lib/node_modules` may be a link to another install's, which its real path would name.
   const linked = npmLinkedPath(program);
-  const first = (linked === null ? null : installHolding(applied.roots, linked)) ?? installHolding(applied.roots, real)
+  const holding = (path: string): string | null => installHolding(applied!.roots, path) ?? [...applied!.places, ...selected].find((place) => place.scopes.some((scope) => inside(scope, path)))?.dir ?? null;
+  const first = (linked === null ? null : holding(linked)) ?? installHolding(applied.roots, real)
     ?? [...applied.places, ...selected].find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir
     ?? null;
   if (first === null) return null;

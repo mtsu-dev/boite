@@ -13,6 +13,7 @@ import { resolveCommand } from '../src/providers/resolve.ts';
 import { forgetWhich } from '../src/providers/which.ts';
 import { AptPackages } from '../src/providers/termux.ts';
 import { inside, readVersion } from '../src/providers/updates.ts';
+import { assertOneCopy } from '../src/providers/update-program.ts';
 import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { compareVersions } from '../src/providers/install-latest.ts';
 import type { ServerUpdatePlatform } from '../src/server-update/types.ts';
@@ -829,13 +830,21 @@ describe('harness updates', () => {
   }, 30000);
 
   /** Asks an update while a turn holds the agent, then moves PATH as a reload would: the update must not run. */
-  async function movedWhileWaiting(after: (first: string, second: string, saved: string) => string, said: string): Promise<void> {
+  async function movedWhileWaiting(after: (first: string, second: string, saved: string) => string, said: string, shared = false): Promise<void> {
     const saved = process.env['PATH'] ?? '';
     let first = '', second = '';
     try {
       const { client, state } = await start('command', 'update-gated', undefined, (dataDir) => {
-        first = dirname(npmLayout(dataDir).link);
-        second = dirname(npmLayout(join(dataDir, 'other')).link);
+        const layout = npmLayout(dataDir);
+        first = dirname(layout.link);
+        // `shared`: the second prefix's `lib/node_modules` is a link to the first's, so both run one program.
+        if (shared) {
+          const other = join(dataDir, 'other', 'npm');
+          for (const dir of ['bin', 'lib']) mkdirSync(join(other, dir), { recursive: true });
+          symlinkSync(join(layout.prefix, 'lib', 'node_modules'), join(other, 'lib', 'node_modules'));
+          symlinkSync('../lib/node_modules/@boite-test/fake-agent/bin/agent', join(other, 'bin', 'fake-agent'));
+          second = join(other, 'bin');
+        } else second = dirname(npmLayout(join(dataDir, 'other')).link);
         process.env['PATH'] = [first, saved].join(delimiter);
         return { kind: 'path', value: 'fake-agent' };
       });
@@ -862,6 +871,20 @@ describe('harness updates', () => {
     // A reload made another install the one that runs, as a Node manager's new default does.
     await movedWhileWaiting((first, second, saved) => [second, first, saved].join(delimiter), 'the update was asked for: check again');
   }, 30000);
+
+  test('an update that waited on a turn does not run when another prefix sharing its lib/node_modules now holds the agent', async () => {
+    // One program, two prefixes: npm would write the links of the prefix asked for, not the one that now runs.
+    await movedWhileWaiting((first, second, saved) => [second, first, saved].join(delimiter), 'the update was asked for: check again', true);
+  }, 30000);
+
+  test('a relative or empty PATH entry decides a launcher\'s copy only between the launcher\'s folder and the copy\'s', () => {
+    const launched = { shown: '/opt/early/fake-agent', found: '/opt/npm/bin/fake-agent' };
+    expect(() => assertOneCopy('Fake', launched, ['', '/opt/early', '/opt/npm/bin'].join(delimiter))).not.toThrow();
+    expect(() => assertOneCopy('Fake', launched, ['/opt/early', '/opt/npm/bin', ''].join(delimiter))).not.toThrow();
+    expect(() => assertOneCopy('Fake', launched, ['/opt/early', 'tools', '/opt/npm/bin'].join(delimiter))).toThrow(/relative or empty entry/);
+    expect(() => assertOneCopy('Fake', launched, ['/opt/early', ''].join(delimiter))).toThrow(/relative or empty entry/);
+    expect(() => assertOneCopy('Fake', { shown: launched.found, found: launched.found }, ['/opt/npm/bin', 'tools'].join(delimiter))).not.toThrow();
+  });
 
   test('an update that waited on a turn does not run when the agent is no longer found', async () => {
     // The new default Node holds no copy of the agent.
@@ -940,7 +963,7 @@ describe('harness updates', () => {
       ].join('\n'));
       harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
       expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0', pending: true });
-      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || ((release.linkedModules === true || release.heldReload === true) && list[0]?.state === 'idle' && list[0]?.current === '1.1.0'), 30000);
+      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || (list[0]?.state === 'idle' && list[0]?.current === '1.1.0'), 30000);
       // A reload under way has put another copy first on PATH, and will put the old PATH back when it fails.
       let reopen = (): void => {};
       if (release.heldReload === true) {
@@ -1076,6 +1099,26 @@ describe('harness updates', () => {
     expect(kept.update).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
     expect(kept.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
     expect(kept.prefixes).toEqual([prefix]);
+  }, 60000);
+
+  test.skipIf(process.platform === 'win32')('a reload that starts during npm and then fails does not make the check after npm read the copy its PATH put first', async () => {
+    const held = await npmChangedDuring(({ other, saved }) => {
+      let open = false;
+      let go!: () => void;
+      const gate = new Promise<void>((resolve) => { go = resolve; });
+      harness!.core.providers.attachPublished(() => gate, () => open);
+      const kept = process.env['PATH'];
+      process.env['PATH'] = [other, saved].join(delimiter);
+      return async () => {
+        await Bun.sleep(1500);
+        process.env['PATH'] = kept;
+        forgetWhich();
+        open = true;
+        go();
+      };
+    }, false);
+    expect(held.update).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
+    expect(held.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('an agent behind a launcher is not updated while a relative or empty PATH entry decides which copy that launcher runs', async () => {

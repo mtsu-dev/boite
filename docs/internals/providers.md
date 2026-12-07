@@ -830,7 +830,10 @@ manager's own files at core startup, without starting a shell, and:
   `spawnChild` and the login terminal). A script agent's `#!/usr/bin/env node`
   and the `node` or `npm` its commands call are then its own Node's, not an
   older system Node or another manager's: with nvm and fnm both set up, fnm's
-  Codex runs fnm's Node and nvm's Claude nvm's. A program under a Volta root
+  Codex runs fnm's Node and nvm's Claude nvm's. The install is the one whose
+  `bin` npm wrote the command in, read from that link: a `lib/node_modules`
+  that is a link to another install's (an asdf `path:` one to an nvm
+  version's) still runs its own Node. A program under a Volta root
   runs with Volta's shims first. Everything else keeps the PATH it is given:
   Boite's own commands, and the commands of a native agent (Claude's native
   install, OpenCode 2, Muse, Antigravity), whose `node` stays the first one on

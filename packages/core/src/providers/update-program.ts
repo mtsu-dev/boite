@@ -1,9 +1,10 @@
 // Where the program an update replaces sits, who may write there, and what its updater runs under.
 import { realpathSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { delimiter, isAbsolute, sep } from 'node:path';
+import { delimiter, dirname, isAbsolute, sep } from 'node:path';
 import { currentOs } from '../paths.ts';
 import { npmInstallOf, unwritableDir } from './npm.ts';
+import { realpathOr } from './node-managers.ts';
 
 /** True when the path sits under that directory, a sibling sharing its first letters left out. */
 export function inside(dir: string, path: string): boolean {
@@ -30,12 +31,27 @@ export function programAt(found: string, shown: string): { program: string; foun
 }
 
 /**
+ * Whether `now` is still the copy an update was asked for: the same route and
+ * program, and the same npm prefix read from the link PATH reaches, since two
+ * prefixes can share one `lib/node_modules` and so one program.
+ */
+export function sameCopy(asked: { route: string; program: string; found: string }, now: { route: string; program: string; found: string }): boolean {
+  return now.route === asked.route && now.program === asked.program && npmInstallOf(now.found)?.prefix === npmInstallOf(asked.found)?.prefix;
+}
+
+/**
  * Throws when the copy behind a launcher depends on the folder it starts in:
- * a relative or empty entry on the core's PATH is read from each child's own
- * directory, so a session in a project and the update could reach two copies.
+ * a launcher runs the first copy after its own folder on PATH, and a relative
+ * or empty entry there is read from each child's own directory, so a session
+ * in a project and the update could reach two copies. Only the entries
+ * between the launcher's folder and the copy's decide what it runs.
  */
 export function assertOneCopy(name: string, target: { shown: string; found: string }, PATH = process.env['PATH'] ?? ''): void {
-  if (target.shown === target.found || PATH.split(delimiter).every((entry) => isAbsolute(entry))) return;
+  const entries = PATH.split(delimiter);
+  const holds = (entry: string, dir: string): boolean => isAbsolute(entry) && (entry === dir || realpathOr(entry) === realpathOr(dir));
+  const from = entries.findIndex((entry) => holds(entry, dirname(target.shown)));
+  const to = entries.findIndex((entry, at) => at > from && holds(entry, dirname(target.found)));
+  if (target.shown === target.found || entries.slice(from + 1, to === -1 ? undefined : to).every((entry) => isAbsolute(entry))) return;
   throw new Error(
     `${name} starts through ${target.shown}, and the core's PATH holds a relative or empty entry, so the copy it runs depends on the folder it starts in. ` +
       'Boite does not update it: take that entry out of the core\'s PATH.',

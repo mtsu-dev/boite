@@ -109,6 +109,8 @@ export interface PutBack {
   settled: () => Promise<void>;
   /** The agent's profile, resolved again after the install to find the program it now runs. */
   profile: OsProfile;
+  /** Runs `read` with no provider reload under way: a reload applies its PATH before its reads settle, and puts the old one back when it fails. */
+  betweenReloads: <T>(read: () => T) => Promise<Awaited<T>>;
 }
 
 /** Reads of the version after an install before the release counts as broken: the first start of a fresh program can be slow. */
@@ -134,12 +136,10 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
     let reason = '';
     for (let tries = 0; tries < START_TRIES; tries++) {
       // The install may have moved or removed what PATH and the version cache knew.
-      forgetWhich();
-      recheckVersions();
-      let now = resolveCommand(io.profile, false, true);
+      let now = await io.betweenReloads(() => { forgetWhich(); recheckVersions(); return resolveCommand(io.profile, false, true); });
       // A candidate that names a major resolves once a program has answered.
       const error = now === null ? await io.starts().then(() => null, messageOf) : null;
-      now ??= resolveCommand(io.profile, false, true);
+      now ??= await io.betweenReloads(() => resolveCommand(io.profile, false, true));
       // What answers must be the copy npm installed, wherever the release moved it in its package, not another one on
       // PATH; that copy is the one started, so a reload meanwhile cannot credit it with another's answer.
       if (now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)))) {
@@ -169,7 +169,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   if (reason === null) return said;
   // Another copy answers while the one npm installed starts by its own path: something else (a reload following a
   // Node manager's new default) moved the agent, and the release is fine: nothing to put back or skip.
-  const now = resolveCommand(io.profile, false, true);
+  const now = await io.betweenReloads(() => resolveCommand(io.profile, false, true));
   const elsewhere = now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)));
   if (elsewhere && (await installedRuns())) {
     throw new Error(`\`${npm.label}\` installed into ${npm.install.prefix}, where it starts, but ${name} now runs from another copy: check again`);

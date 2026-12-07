@@ -91,6 +91,25 @@ describe.skipIf(!posix)('Node version managers', () => {
     }
   });
 
+  test('an agent in an asdf `path:` install whose lib/node_modules is a link to an nvm version\'s runs with the `path:` install\'s Node', () => {
+    const own = prefix(join(home, 'opt/node'));
+    const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    file(join(home, '.nvm/alias/default'), '22\n');
+    file(join(home, '.asdf/shims/node'), '#!/bin/sh\n', 0o755);
+    rmSync(join(dirname(own), 'lib/node_modules'), { recursive: true });
+    symlinkSync(join(dirname(v22), 'lib/node_modules'), join(dirname(own), 'lib/node_modules'));
+    file(join(home, '.tool-versions'), `nodejs path:${dirname(own)}\n`);
+    process.env['PATH'] = DESKTOP_PATH;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    try {
+      expect(npmInstallOf(join(own, 'codex'))?.prefix).toBe(dirname(own));
+      expect(nodeManagerLaunchPath(join(own, 'codex'), process.env['PATH'])?.split(':')[0]).toBe(own);
+      expect(nodeManagerLaunchPath(join(v22, 'codex'), process.env['PATH'])?.split(':')[0]).toBe(v22);
+    } finally {
+      stop();
+    }
+  });
+
   test('nothing is added for a home without a manager, and a launch reads nothing more', () => {
     expect(dirs()).toEqual([]);
     const saved = process.env['PATH'];
