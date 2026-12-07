@@ -26,8 +26,15 @@ export const SCREENCAST_SETTLE_MS = 200;
 /** This many pictures within the window, while the viewer scrolls, is motion. */
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
-/** The JPEG quality of the half-size pictures sent in motion, at most. */
+/** The JPEG quality of the smaller pictures sent in motion, at most. */
 const SCREENCAST_MOTION_QUALITY = 50;
+/** Pictures in motion are no narrower than this: a page shown in a panel scrolls as sharp as it rests. */
+export const SCREENCAST_MOTION_MIN_WIDTH = 960;
+
+/** The scale of the pictures sent while the viewer scrolls: half, never under `SCREENCAST_MOTION_MIN_WIDTH`, and whole (no motion) for a picture no wider. */
+export function motionScale(maxWidth: number): number {
+  return maxWidth <= SCREENCAST_MOTION_MIN_WIDTH ? 1 : Math.max(0.5, SCREENCAST_MOTION_MIN_WIDTH / maxWidth);
+}
 /** Pictures and messages that may wait for a viewer's socket; a picture past it is dropped, and acknowledged. */
 export const VIEWER_OUTPUT_LIMIT = 64;
 /** The JPEG quality of a page at rest when the viewer names none. */
@@ -127,9 +134,9 @@ export class PushStream {
     const arrivedAt = Date.now();
     this.#recentFrames.push(arrivedAt);
     while (this.#recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) this.#recentFrames.shift();
-    if (!this.#motion && this.#recentFrames.length >= SCREENCAST_MOTION_FRAMES && arrivedAt - this.scrolledAt < SCREENCAST_MOTION_WINDOW_MS) {
+    if (!this.#motion && this.#recentFrames.length >= SCREENCAST_MOTION_FRAMES && arrivedAt - this.scrolledAt < SCREENCAST_MOTION_WINDOW_MS && motionScale(this.#options.maxWidth) < 1) {
       this.#motion = true;
-      void this.#startScreencast(0.5);
+      void this.#startScreencast(motionScale(this.#options.maxWidth));
     } else if (this.#motion && arrivedAt - this.scrolledAt > SCREENCAST_SETTLE_MS) {
       this.#motion = false;
       this.#recentFrames.length = 0;

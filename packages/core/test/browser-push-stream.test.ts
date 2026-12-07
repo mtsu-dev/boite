@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { StreamCdp } from '../src/browser/frames.ts';
 import {
-  PushStream, SCREENCAST_ACK_PACE_MS, SCREENCAST_DRIVEN_MS, SCREENCAST_DRIVEN_PACE_MS, SCREENCAST_SETTLE_MS, StreamWire, VIEWER_OUTPUT_LIMIT, type Picture,
+  motionScale, PushStream, SCREENCAST_ACK_PACE_MS, SCREENCAST_DRIVEN_MS, SCREENCAST_DRIVEN_PACE_MS, SCREENCAST_MOTION_MIN_WIDTH, SCREENCAST_SETTLE_MS, StreamWire, VIEWER_OUTPUT_LIMIT, type Picture,
 } from '../src/browser/push-stream.ts';
 import { jpegWidth } from '../src/browser/shrink.ts';
 
@@ -67,9 +67,9 @@ test('a stream opens with a still, hands on each picture and acknowledges it no 
   expect(taken).toHaveLength(3);
 });
 
-test('pictures come at half size and lighter while the viewer scrolls, and a full still follows once the page rests', async () => {
+test('wide pictures come at half size and lighter while the viewer scrolls, and a full still follows once the page rests', async () => {
   const chromium = fakeCdp(), taken: Picture[] = [];
-  const stream = new PushStream(chromium.cdp, 'target', { maxWidth: 1000, quality: 70 }, run => run());
+  const stream = new PushStream(chromium.cdp, 'target', { maxWidth: 2000, quality: 70 }, run => run());
   stream.attach(picture => { taken.push(picture); picture.ack(); });
   await stream.start();
   // A burst nobody scrolled for (an animation) stays whole.
@@ -81,17 +81,33 @@ test('pictures come at half size and lighter while the viewer scrolls, and a ful
   stream.scrolledAt = Date.now();
   for (let i = 0; i < 5; i++) { chromium.draw(); await Bun.sleep(20); }
   await settle();
-  expect(chromium.of('Page.startScreencast').at(-1)!.params).toEqual({ format: 'jpeg', quality: 50, maxWidth: 500, maxHeight: 2160 });
+  expect(chromium.of('Page.startScreencast').at(-1)!.params).toEqual({ format: 'jpeg', quality: 50, maxWidth: 1000, maxHeight: 2160 });
   expect(taken.length).toBe(before + 5);
   // Nothing more is drawn: the screencast goes back to full size and the page is shown whole.
   await Bun.sleep(SCREENCAST_SETTLE_MS + 80);
-  expect(chromium.of('Page.startScreencast').at(-1)!.params).toEqual({ format: 'jpeg', quality: 70, maxWidth: 1000, maxHeight: 4320 });
+  expect(chromium.of('Page.startScreencast').at(-1)!.params).toEqual({ format: 'jpeg', quality: 70, maxWidth: 2000, maxHeight: 4320 });
   expect(text(taken.at(-1)!)).toBe('still');
   expect(chromium.of('Page.captureScreenshot').at(-1)!.params).toEqual({ format: 'jpeg', quality: 70 });
   // Another width asked by the viewer restarts the screencast at it.
   stream.resize(640);
   await settle();
   expect(chromium.of('Page.startScreencast').at(-1)!.params).toMatchObject({ maxWidth: 640 });
+  stream.close();
+});
+
+test('a page shown no wider than a panel scrolls in whole pictures', async () => {
+  expect(motionScale(SCREENCAST_MOTION_MIN_WIDTH)).toBe(1);
+  expect(motionScale(SCREENCAST_MOTION_MIN_WIDTH * 1.5)).toBeCloseTo(2 / 3);
+  expect(motionScale(3840)).toBe(0.5);
+  const chromium = fakeCdp(), taken: Picture[] = [];
+  const stream = new PushStream(chromium.cdp, 'target', { maxWidth: SCREENCAST_MOTION_MIN_WIDTH, quality: 70 }, run => run());
+  stream.attach(picture => { taken.push(picture); picture.ack(); });
+  await stream.start();
+  stream.scrolledAt = Date.now();
+  for (let i = 0; i < 5; i++) { chromium.draw(); await Bun.sleep(20); }
+  await Bun.sleep(SCREENCAST_SETTLE_MS + 80);
+  expect(chromium.of('Page.startScreencast').map(one => one.params)).toEqual([{ format: 'jpeg', quality: 70, maxWidth: SCREENCAST_MOTION_MIN_WIDTH, maxHeight: 4320 }]);
+  expect(taken.slice(0, 6).map(text)).toEqual(['still', 'picture', 'picture', 'picture', 'picture', 'picture']);
   stream.close();
 });
 
