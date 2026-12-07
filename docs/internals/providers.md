@@ -834,7 +834,12 @@ manager's own files at core startup, without starting a shell, and:
   `bin` npm wrote the command in, read from that link: a `lib/node_modules`
   that is a link to another install's (an asdf `path:` one to an nvm
   version's) still runs its own Node, and a command of the install linked to
-  (`/usr/local`'s, when no manager owns it) keeps its PATH. A program under a Volta root
+  (`/usr/local`'s, when no manager owns it) keeps its PATH. A link whose text
+  goes up through a linked folder (`A/alias/../bin/pi`, `alias` a link into
+  another install) names the install the system reaches. An install's own
+  `node`, which starts a package with no command link (an `npm` candidate),
+  gets that install's `bin` first, an asdf `path:` one included, so Pi's
+  `node` and `npm` are that install's. A program under a Volta root
   runs with Volta's shims first. Everything else keeps the PATH it is given:
   Boite's own commands, and the commands of a native agent (Claude's native
   install, OpenCode 2, Muse, Antigravity), whose `node` stays the first one on

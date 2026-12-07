@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 
 /**
  * Agent CLIs published on npm (Claude Code, Codex, OpenCode, Pi) are often
@@ -547,6 +547,22 @@ export function refreshNodeManagers(): void {
 }
 
 /**
+ * A link's `text`, read in folder `dir`, walked as the system walks it: a `..`
+ * leaves the real path of what precedes it (`A/alias/..` is the parent of the
+ * folder `alias` links to); every other part stays as written, since the path
+ * through a prefix's `lib/node_modules`, linked or not, is what names that prefix.
+ */
+function linkTarget(dir: string, text: string): string {
+  const root = isAbsolute(text) ? parse(text).root : '';
+  let path = root === '' ? dir : root;
+  for (const part of text.slice(root.length).split(/[\\/]+/)) {
+    if (part === '' || part === '.') continue;
+    path = part === '..' ? dirname(realpathOr(path)) : join(path, part);
+  }
+  return path;
+}
+
+/**
  * The first path along `program`'s chain of links inside a `lib/node_modules`, each
  * link read by its text from its folder's real path, as the system follows it;
  * null when none does, or when that path is not `program`.
@@ -557,7 +573,7 @@ export function npmLinkedPath(program: string): string | null {
   for (let hops = 0; hops < 40; hops++) {
     if (path.includes(marker)) return realpathOr(path) === realpathOr(program) ? path : null;
     try {
-      path = resolve(realpathOr(dirname(path)), readlinkSync(path));
+      path = linkTarget(realpathOr(dirname(path)), readlinkSync(path));
     } catch {
       return null;
     }
@@ -610,7 +626,9 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
   const bin = linked === null ? '' : join(linked.slice(0, linked.indexOf(`${sep}lib${sep}node_modules${sep}`)), 'bin');
   const first = linked !== null
     ? installHolding(applied.roots, linked) ?? places.find((place) => place.dir === bin || realpathOr(place.dir) === realpathOr(bin))?.dir ?? null
-    : installHolding(applied.roots, real) ?? places.find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real)))?.dir ?? null;
+    // A place's own `node` is its Node, which an `npm` candidate with no command link starts its package's script with.
+    : installHolding(applied.roots, real) ?? places.find((place) => place.scopes.some((scope) => inside(scope, program) || inside(scope, real))
+      || (basename(program) === 'node' && [place.dir, realpathOr(place.dir)].some((dir) => dir === dirname(program) || dir === realpathOr(dirname(program)))))?.dir ?? null;
   if (first === null) return null;
   // Added in front, never moved: a launcher (the BoiteOS one) runs the first copy after its own folder, which must stay there.
   // The rest is kept as written, an empty entry (the current directory on POSIX, all of an empty PATH) included.

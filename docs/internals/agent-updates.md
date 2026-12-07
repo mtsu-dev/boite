@@ -99,7 +99,7 @@ cannot set `PATH`, like every environment a descriptor gives
 ([providers](providers.md)): the updater and the check that the new release
 starts reach the copy sessions run. An npm install is read from the path PATH
 reaches, its links followed as the system does (a link's text from its folder's
-real path): the prefix is the one whose `bin` npm wrote the command in, so a
+real path, a `..` in it from the real path of what precedes it): the prefix is the one whose `bin` npm wrote the command in, so a
 prefix whose `lib/node_modules` is a link to another disk, or to another
 prefix's, is still updated by npm into that prefix. An update that waited
 runs only while the agent is still that copy: the same program and the npm
@@ -108,8 +108,9 @@ prefix read when it was asked, since two prefixes sharing one
 then built from the path that reaches that copy now. For the same reason the
 check after npm, and its fallback to the copy npm installed started by its own
 path, count only the prefix npm installed into, not another one sharing its
-package. An update picks its copy, and the check after
-npm reads which copy answers, with no provider reload under way: a reload applies its PATH before its reads
+package. An update picks its copy, the check after
+npm reads which copy answers, and the reading once the update is done starts
+and names the copy that runs, with no provider reload under way: a reload applies its PATH before its reads
 settle, and puts the old one back when it fails. An agent that starts through a
 launcher is not updated while the core's PATH holds a relative or empty entry
 between the launcher's folder and the copy's: each process reads it from its

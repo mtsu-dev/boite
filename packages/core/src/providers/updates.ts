@@ -600,9 +600,8 @@ export class HarnessUpdates {
       ran = true;
       if (target.route !== 'managed') forgetReleaseCatalogs(this.#core, id);
       // An updater may have moved the program on PATH.
-      forgetWhich();
-      recheckVersions();
-      const read = await this.#read(target, INSTALL_LATEST_MAX_AGE_MS);
+      // What runs now (an updater may have moved it on PATH), started and named with no reload under way: one that fails puts back what it moved.
+      const [read, after] = await this.#core.providers.betweenReloads(() => { forgetWhich(); recheckVersions(); return Promise.all([this.#read(target, INSTALL_LATEST_MAX_AGE_MS), this.#targetOf(id)]); });
       if (this.#closed || this.#core.stopping) return;
       const stuck = target.route === 'self' && before.current !== null && read.current === before.current && this.#newer({ ...before, ...read });
       const reason = stuck ? stuckReason(said) : undefined;
@@ -617,7 +616,7 @@ export class HarnessUpdates {
         ...(stuck ? { failedPhase: 'install' as const } : {}),
         message: stuck ? `${target.descriptor.name} ran its updater and still reports ${read.current}${reason === undefined ? '' : `: ${reason}`}` : null,
         checkedAt: Date.now(),
-        program: this.#targetOf(id)?.program ?? target.program,
+        program: after?.program ?? target.program,
       });
       forgetWhich();
       recheckVersions();

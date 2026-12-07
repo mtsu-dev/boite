@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
@@ -122,6 +122,47 @@ describe.skipIf(!posix)('Node version managers', () => {
     try {
       expect(nodeManagerLaunchPath(join(local, 'codex'), process.env['PATH'])).toBeNull();
       expect(nodeManagerLaunchPath(join(own, 'codex'), process.env['PATH'])?.split(':')[0]).toBe(own);
+    } finally {
+      stop();
+    }
+  });
+
+  test('a user\'s link whose text goes up through a linked folder names the prefix the system reaches, not the one its text names', () => {
+    const v20 = prefix(join(home, '.nvm/versions/node/v20.1.0'));
+    const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    file(join(home, '.nvm/alias/default'), '20\n');
+    // v22 runs v20's packages, and v20's `alias` is a link to v22's `lib`: `v20/alias/../bin` is v22's `bin`.
+    rmSync(join(dirname(v22), 'lib/node_modules'), { recursive: true });
+    symlinkSync(join(dirname(v20), 'lib/node_modules'), join(dirname(v22), 'lib/node_modules'));
+    symlinkSync(join(dirname(v22), 'lib'), join(dirname(v20), 'alias'));
+    const own = join(home, 'bin');
+    mkdirSync(own, { recursive: true });
+    symlinkSync(`${dirname(v20)}/alias/../bin/codex`, join(own, 'codex'));
+    expect(readlinkSync(join(own, 'codex'))).toContain('/alias/../');
+    process.env['PATH'] = `${own}:${DESKTOP_PATH}`;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      expect(npmInstallOf(join(own, 'codex'))?.prefix).toBe(dirname(v22));
+      expect(ownNodeLaunch(join(own, 'codex'), process.env)[1]?.['PATH']?.split(':')[0]).toBe(v22);
+    } finally {
+      stop();
+    }
+  });
+
+  test('Pi installed with no command link in an asdf `path:` install starts with that install\'s Node first on its PATH', () => {
+    const own = prefix(join(home, 'opt/node'));
+    rmSync(join(own, 'pi'));
+    file(join(home, '.asdf/shims/node'), '#!/bin/sh\n', 0o755);
+    file(join(home, '.tool-versions'), `nodejs path:${dirname(own)}\n`);
+    process.env['PATH'] = DESKTOP_PATH;
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      const pi = resolveCommand(shippedLinux('pi'), true, true);
+      expect(pi?.executable).toBe(join(own, 'node'));
+      // What Pi's own commands run (`node`, `npm`) is that install's.
+      expect(ownNodeLaunch(pi!.executable, process.env)[1]?.['PATH']?.split(':')[0]).toBe(own);
     } finally {
       stop();
     }

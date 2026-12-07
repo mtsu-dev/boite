@@ -1171,6 +1171,35 @@ describe('harness updates', () => {
     expect(held.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
   }, 60000);
 
+  test.skipIf(process.platform === 'win32')('a reload that starts while the copy npm installed answers, and then fails, does not make the reading after the update run the copy its PATH put first', async () => {
+    const held = await npmChangedDuring(({ other, saved }) => {
+      const procs = harness!.core.procs;
+      const spawnPiped = procs.spawnPiped.bind(procs);
+      // The first version read after npm is the check that validates the copy installed: the reload starts as it runs.
+      procs.spawnPiped = ((...args: Parameters<typeof procs.spawnPiped>) => {
+        const spawned = spawnPiped(...args);
+        if (args[0] === 'update:update-fake' && args[2].includes('--version')) {
+          procs.spawnPiped = spawnPiped;
+          let open = false;
+          let go!: () => void;
+          const gate = new Promise<void>((resolve) => { go = resolve; });
+          harness!.core.providers.attachPublished(() => gate, () => open);
+          const kept = process.env['PATH'];
+          process.env['PATH'] = [other, saved].join(delimiter);
+          forgetWhich();
+          // The copy it puts first is another release, which reports 1.0.0.
+          rmSync(join(other, 'fake-agent'));
+          writeFileSync(join(other, 'fake-agent'), '#!/bin/sh\necho 1.0.0\n');
+          chmodSync(join(other, 'fake-agent'), 0o755);
+          setTimeout(() => { process.env['PATH'] = kept; forgetWhich(); open = true; go(); }, 1500);
+        }
+        return spawned;
+      }) as typeof procs.spawnPiped;
+    }, false);
+    expect(held.update).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
+    expect(held.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
+  }, 60000);
+
   test.skipIf(process.platform === 'win32')('the check after npm does not take another prefix sharing the package\'s lib/node_modules for the copy npm installed', async () => {
     // A reload that succeeds puts the other prefix first during npm: same files, its own Node, not the copy updated.
     const moved = await npmChangedDuring(({ first, other, saved }) => { process.env['PATH'] = [other, first, saved].join(delimiter); }, false, { sharedOther: true });
