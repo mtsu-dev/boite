@@ -19,7 +19,7 @@ import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, upToDate } from './install-
 import { logUpdate } from './install-log.ts';
 import { capture, failureSummary, stuckReason } from './update-output.ts';
 import { NPM_REGISTRY, replaceStandalone, STANDALONE_IDLE_MS, STANDALONE_WAIT_MS, standaloneRelease, type StandaloneRelease } from './update-standalone.ts';
-import { assertNpmWritable, assertOneCopy, inside, programAt, readingNow, sameCopy, startOf, updaterEnv, whoRuns } from './update-program.ts';
+import { assertNpmWritable, assertOneCopy, goneDuring, inside, programAt, readingHere, readingNow, sameCopy, startOf, updaterEnv, whoRuns } from './update-program.ts';
 
 export { inside, readVersion };
 
@@ -414,10 +414,9 @@ export class HarnessUpdates {
   }
 
   async #runCheck(): Promise<HarnessUpdate[]> {
-    const targets = this.#core.providers
-      .list()
-      .loaded.map((summary) => this.#targetOf(summary.id))
-      .filter((target): target is Target => target !== null);
+    // Named, read and recorded with no reload under way: one that fails puts back a PATH its provisional copy never ran under.
+    const targets = await this.#core.providers.betweenReloads(() => this.#core.providers.list().loaded.map((summary) => this.#targetOf(summary.id))
+      .filter((target): target is Target => target !== null));
     for (const id of [...this.#entries.keys()]) {
       // An update under way may have the program gone for a moment: its row stays.
       if (!targets.some((target) => target.descriptor.id === id) && this.#entries.get(id)?.state !== 'updating') this.#entries.delete(id);
@@ -438,27 +437,28 @@ export class HarnessUpdates {
     this.#emit();
     const queue = [...targets];
     const readNext = async (): Promise<void> => {
-      for (let target = queue.shift(); target !== undefined; target = queue.shift()) {
-        const id = target.descriptor.id;
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        const id = next.descriptor.id;
         if (this.#entries.get(id)?.state === 'updating') continue;
-        try {
-          const read = await this.#read(target);
-          if (this.#entries.get(id)?.state === 'updating') continue;
-          this.#entries.set(id, { route: target.route, ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program });
-        } catch (error) {
+        const landed = await readingHere(this.#core.providers, () => this.#targetOf(id), (at) => this.#read(at).then((read) => ({ read }), (error: unknown) => ({ error })));
+        // The row goes out only while that copy still runs; another reading comes with the next check.
+        await this.#core.providers.betweenReloads(() => {
           const previous = this.#entries.get(id);
-          if (previous?.state === 'updating') continue;
+          if (previous?.state === 'updating') return;
+          if (landed === null || this.#targetOf(id)?.program !== landed[1].program) return void this.#entries.delete(id);
+          const [outcome, target] = landed;
+          if ('read' in outcome) return void this.#entries.set(id, { route: target.route, ...outcome.read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program });
           this.#entries.set(id, {
             route: target.route,
             current: previous?.current ?? null,
             latest: previous?.latest ?? null,
             state: 'failed',
             failedPhase: 'check',
-            message: error instanceof Error ? error.message : String(error),
+            message: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
             checkedAt: Date.now(),
             program: target.program,
           });
-        }
+        });
       }
     };
     await Promise.all(Array.from({ length: Math.min(CHECK_PARALLEL, queue.length) }, readNext));
@@ -602,7 +602,7 @@ export class HarnessUpdates {
       // What runs now (an updater may have moved it, a reload replaced the agent), read and named as one ({@link readingNow}),
       // nothing started when no copy runs any more (turned off, removed); another copy's reading goes in with no failure.
       const landed = await readingNow(this.#core.providers, this.versionTimeoutMs, () => this.#targetOf(id), (at) => this.#read(at, INSTALL_LATEST_MAX_AGE_MS));
-      if (landed === null) throw new Error(`${target.descriptor.name} ${this.#core.providers.summary(id)?.enabled === false ? 'was turned off' : 'went away'} during its update, so its version was not read: check again`);
+      if (landed === null) throw new Error(goneDuring(target.descriptor.name, this.#core.providers.summary(id)?.enabled));
       const [read, after] = landed;
       if (this.#closed || this.#core.stopping) return;
       const same = after !== null && sameCopy(target, after);
@@ -641,7 +641,7 @@ export class HarnessUpdates {
     const install = (via: NpmUpdate): Promise<string> => runNpmUpdate(via, () => this.#run(target, via.args, this.updateTimeoutMs, via), () => this.#core.procs.waitForExit(updateThreadId(id), undefined, { native: true, stops: true }));
     return installKeepingStart(npm, before.current, target.descriptor.name, {
       starts: (command) => this.#current(target, command),
-      profile: target.profile, install, betweenReloads: (read) => this.#core.providers.betweenReloads(read),
+      profile: target.profile, install, betweenReloads: (read) => this.#core.providers.betweenReloads(read), gone: () => (this.#core.providers.summary(id)?.enabled !== true ? goneDuring(target.descriptor.name, this.#core.providers.summary(id)?.enabled) : null),
       broken: () => this.#skipBroken(id, npm.version), settled: () => this.#settleUndone(id),
     });
   }

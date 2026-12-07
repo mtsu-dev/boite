@@ -586,18 +586,19 @@ export function npmLinkedPath(program: string): string | null {
  * The `bin` of the Node install that holds `path` under a manager's root, as
  * each lays its versions out: nvm `versions/node/<v>`, fnm
  * `node-versions/<v>/installation`, mise `installs/node/<v>`, asdf
- * `installs/nodejs/<v>`. Any version counts, the default or not, when its
- * `bin` holds a `node`.
+ * `installs/nodejs/<v>`, Volta `tools/image/node/<v>`. Any version counts,
+ * the default or not, when its `bin` holds a `node`.
  */
 function installHolding(roots: readonly string[], path: string): string | null {
   for (const root of roots) {
     if (!inside(root, path)) continue;
     const parts = relative(root, path).split(sep);
-    const layout = (parts[0] === 'versions' && parts[1] === 'node')
+    const depth = (parts[0] === 'versions' && parts[1] === 'node')
       || (parts[0] === 'node-versions' && parts[2] === 'installation')
-      || (parts[0] === 'installs' && (parts[1] === 'node' || parts[1] === 'nodejs'));
-    if (!layout || parts.length <= 3) continue;
-    const bin = join(root, ...parts.slice(0, 3), 'bin');
+      || (parts[0] === 'installs' && (parts[1] === 'node' || parts[1] === 'nodejs')) ? 3
+      : parts[0] === 'tools' && parts[1] === 'image' && parts[2] === 'node' ? 4 : 0;
+    if (depth === 0 || parts.length <= depth) continue;
+    const bin = join(root, ...parts.slice(0, depth), 'bin');
     try {
       if (statSync(join(bin, 'node')).isFile()) return bin;
     } catch {
@@ -622,13 +623,11 @@ export function nodeManagerLaunchPath(program: string, PATH: string | undefined)
   const places = [...applied.places, ...selected];
   // A command npm linked names its install, the prefix whose `bin` holds it, and nothing else does: its `lib/node_modules`
   // may be a link to another install's (an asdf `path:` one to an nvm version's, or to `/usr/local`'s), which its real
-  // path would name instead. An install no manager lays out that a manager's root holds (a Volta command linked to a
-  // Node under `tools/image`) runs that manager's shims.
+  // path would name instead.
   const linked = npmLinkedPath(program);
   const bin = linked === null ? '' : join(linked.slice(0, linked.indexOf(`${sep}lib${sep}node_modules${sep}`)), 'bin');
   const first = linked !== null
-    ? installHolding(applied.roots, linked) ?? places.find((place) => place.dir === bin || realpathOr(place.dir) === realpathOr(bin))?.dir
-      ?? places.find((place) => place.shim === true && place.scopes.some((scope) => inside(scope, linked)))?.dir ?? null
+    ? installHolding(applied.roots, linked) ?? places.find((place) => place.dir === bin || realpathOr(place.dir) === realpathOr(bin))?.dir ?? null
     // An install's own `node` is its Node, which an `npm` candidate with no command link starts its package's script with,
     // even a link to another install's Node (an asdf `path:` one or an nvm version to another): that `bin`'s `npm` is
     // the install's, a place or one a manager lays out, read by the path asked for before its real path.

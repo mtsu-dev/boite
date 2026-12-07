@@ -111,6 +111,8 @@ export interface PutBack {
   profile: OsProfile;
   /** Runs `read` with no provider reload under way: a reload applies its PATH before its reads settle, and puts the old one back when it fails. */
   betweenReloads: <T>(read: () => T) => Promise<Awaited<T>>;
+  /** Why the agent may no longer run (turned off or removed while npm ran), read between reloads; null while it is on. */
+  gone: () => string | null;
 }
 
 /** Reads of the version after an install before the release counts as broken: the first start of a fresh program can be slow. */
@@ -139,6 +141,9 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   };
   // That copy started in the same call: a reload between could make the launcher PATH resolves run another copy.
   const probe = (fresh: boolean) => io.betweenReloads(() => {
+    // An agent turned off meanwhile is started by nothing, the check and a put-back included.
+    const gone = io.gone();
+    if (gone !== null) throw new Error(gone);
     // The install may have moved or removed what PATH and the version cache knew.
     if (fresh) {
       forgetWhich();

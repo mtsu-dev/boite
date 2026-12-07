@@ -347,18 +347,20 @@ describe.skipIf(!posix)('Node version managers', () => {
     expect(dirs({ VOLTA_HOME: moved })).toEqual([join(moved, 'bin')]);
   });
 
-  test('a Volta command that is a link to the command npm linked in a Node Volta holds starts with Volta\'s shims first', () => {
-    const image = prefix(join(home, '.volta/tools/image/node/22.11.0'));
+  test('a Volta command that is a link to the command npm linked in one of Volta\'s Nodes starts with that Node first, whatever Volta\'s node selects', () => {
+    const image20 = prefix(join(home, '.volta/tools/image/node/20.1.0'));
+    const image22 = prefix(join(home, '.volta/tools/image/node/22.11.0'));
     const shims = join(home, '.volta/bin');
     mkdirSync(shims, { recursive: true });
-    for (const bin of ['opencode', 'codex', 'node']) symlinkSync(join(image, bin), join(shims, bin));
+    for (const bin of ['opencode', 'codex']) symlinkSync(join(image20, bin), join(shims, bin));
+    symlinkSync(join(image22, 'node'), join(shims, 'node'));
     process.env['PATH'] = DESKTOP_PATH;
     const stop = useNodeManagers(process.env, home, 'linux');
     forgetWhich();
     try {
-      // Its `#!/usr/bin/env node` then finds Volta's Node, not the system's.
-      expect(nodeManagerLaunchPath(join(shims, 'opencode'), DESKTOP_PATH)?.split(':')[0]).toBe(shims);
-      expect(ownNodeLaunch(join(shims, 'codex'), process.env)[1]?.['PATH']?.split(':')[0]).toBe(shims);
+      // Its `#!/usr/bin/env node` then finds the Node npm installed it with, the one its updates run.
+      expect(nodeManagerLaunchPath(join(shims, 'opencode'), DESKTOP_PATH)?.split(':')[0]).toBe(image20);
+      expect(ownNodeLaunch(join(shims, 'codex'), process.env)[1]?.['PATH']?.split(':')[0]).toBe(image20);
     } finally {
       stop();
     }

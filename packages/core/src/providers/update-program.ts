@@ -31,12 +31,35 @@ export function programIdentity(program: string): string {
 
 /**
  * {@link programIdentity} of `found`, beside `found` itself, the `shown` PATH
- * resolves, and the npm prefix the link PATH reaches names, read now: a link
- * repointed later to another prefix sharing one `lib/node_modules` keeps
- * `found` and `program`, not `prefix`.
+ * resolves, and the real path of the npm prefix the link PATH reaches names,
+ * read now: a link repointed later to another prefix sharing one
+ * `lib/node_modules` keeps `found` and `program`, not `prefix`, nor does a
+ * prefix named through a link of its own (`npm_config_prefix=~/active`) that
+ * now leads to another prefix.
  */
 export function programAt(found: string, shown: string): { program: string; found: string; shown: string; prefix: string | null } {
-  return { program: programIdentity(found), found, shown, prefix: npmInstallOf(found)?.prefix ?? null };
+  const prefix = npmInstallOf(found)?.prefix;
+  return { program: programIdentity(found), found, shown, prefix: prefix === undefined ? null : realpathOr(prefix) };
+}
+
+/** Why an update stops at a reading: the agent no longer runs here (turned off, its descriptor or program gone), so nothing starts it. */
+export function goneDuring(name: string, enabled: boolean | undefined): string {
+  return `${name} ${enabled === false ? 'was turned off' : 'went away'} during its update, so its version was not read: check again`;
+}
+
+/**
+ * `read` of the copy `targetOf` names now, both in one call with no reload
+ * under way, so a reload cannot put another copy between naming it and
+ * starting it (`read` starts the program before it awaits anything). Null
+ * when the agent has no copy that runs.
+ */
+export function readingHere<T, R>(
+  providers: { betweenReloads: <W>(write: () => W) => Promise<Awaited<W>> }, targetOf: () => T | null, read: (target: T) => Promise<R>,
+): Promise<[R, T] | null> {
+  return providers.betweenReloads(() => {
+    const target = targetOf();
+    return target === null ? null : read(target).then((value): [R, T] => [value, target]);
+  });
 }
 
 /**
@@ -51,15 +74,13 @@ export async function readingNow<T, R>(
   providers: { betweenReloads: <W>(write: () => W) => Promise<Awaited<W>>; settle: (waitMs: number) => Promise<void> },
   waitMs: number, targetOf: () => T | null, read: (target: T) => Promise<R>,
 ): Promise<[R, T] | null> {
-  const reading = (fresh: boolean): Promise<[R, T] | null> => providers.betweenReloads(() => {
+  const reading = (fresh: boolean): Promise<[R, T] | null> => readingHere(providers, () => {
     if (fresh) {
       forgetWhich();
       recheckVersions();
     }
-    const target = targetOf();
-    // `read` starts the program before it awaits anything: no reload can come between naming the copy and starting it.
-    return target === null ? null : read(target).then((value): [R, T] => [value, target]);
-  });
+    return targetOf();
+  }, read);
   return (await reading(true)) ?? (await providers.settle(waitMs).then(() => reading(false)));
 }
 

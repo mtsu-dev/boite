@@ -103,7 +103,8 @@ real path, a `..` in it from the real path of what precedes it): the prefix is t
 prefix whose `lib/node_modules` is a link to another disk, or to another
 prefix's, is still updated by npm into that prefix. An update that waited
 runs only while the agent is still that copy: the same program and the npm
-prefix read when it was asked, since two prefixes sharing one
+prefix read when it was asked, by its real path (a prefix named through a
+link, such as npm's configured `~/active`, may lead elsewhere since), since two prefixes sharing one
 `lib/node_modules` run one program, each with its own Node; the update is
 then built from the path that reaches that copy now. For the same reason the
 check after npm, and its fallback to the copy npm installed started by its own
@@ -117,7 +118,10 @@ back when it fails. When that reading is another copy than the one updated (a
 reload replaced the agent), the row takes its version with no failure: the
 updater did not run on it. When no copy runs any more (the agent was
 turned off or removed during the update), nothing is started to read it: the
-update ends failed, naming why, and asks to check again. An agent that starts through a
+update ends failed, naming why, and asks to check again; the check after npm
+starts nothing either once the agent is gone. A version check (`refresh`)
+names, reads and records each copy with no reload under way too, and drops a
+row whose copy changed meanwhile. An agent that starts through a
 launcher is not updated while the core's PATH holds a relative or empty entry
 between the launcher's folder and the copy's: each process reads it from its
 own folder, so a session in a project and the update could reach two copies;

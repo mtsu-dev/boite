@@ -844,9 +844,10 @@ manager's own files at core startup, without starting a shell, and:
   that is not the default included, even when
   that `node` is a link to another install's Node, so Pi's `node` and `npm`
   are that install's. On Linux and macOS a `\` in a link's text is part of a
-  folder's name, never a separator. A program under a Volta root,
-  or a command linked to one npm linked in a Node Volta holds, runs with
-  Volta's shims first. Everything else keeps the PATH it is given:
+  folder's name, never a separator. A command linked to one npm linked in a Node
+  Volta holds (`tools/image/node/<v>`) runs with that Node's `bin` first,
+  whatever Volta's own `node` selects; any other program under a Volta root
+  runs with Volta's shims first. Everything else keeps the PATH it is given:
   Boite's own commands, and the commands of a native agent (Claude's native
   install, OpenCode 2, Muse, Antigravity), whose `node` stays the first one on
   the inherited PATH.

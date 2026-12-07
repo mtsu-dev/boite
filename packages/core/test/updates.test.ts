@@ -840,7 +840,7 @@ describe('harness updates', () => {
 
   /** Asks an update while a turn holds the agent, then moves PATH as a reload would: the update must not run. */
   /** `said` null: the update goes on, by npm, which records the prefix it was given. */
-  async function movedWhileWaiting(after: (first: string, second: string, saved: string) => string, said: string | null, shared = false, homeLink = false): Promise<void> {
+  async function movedWhileWaiting(after: (first: string, second: string, saved: string) => string, said: string | null, shared = false, homeLink = false, candidate?: (dataDir: string, first: string) => Candidate): Promise<void> {
     const saved = process.env['PATH'] ?? '';
     let first = '', second = '';
     try {
@@ -855,7 +855,7 @@ describe('harness updates', () => {
           symlinkSync(layout.link, join(dataDir, 'home-bin', 'fake-agent'));
         }
         process.env['PATH'] = [...(homeLink ? [join(dataDir, 'home-bin')] : []), first, saved].join(delimiter);
-        return { kind: 'path', value: 'fake-agent' };
+        return candidate?.(dataDir, first) ?? { kind: 'path', value: 'fake-agent' };
       });
       const prefixes = join(harness!.dataDir, 'npm-prefixes.txt');
       const cli = join(harness!.dataDir, 'npm-cli.js');
@@ -916,6 +916,47 @@ describe('harness updates', () => {
       symlinkSync(join(second, 'fake-agent'), link);
       return [first, dirname(link), saved].join(delimiter);
     }, null, true, true);
+  }, 30000);
+
+  test('an update that waited on a turn does not run when the prefix, named through a link of its own, now leads to another prefix sharing its lib/node_modules', async () => {
+    // Pi's package with no command link, under npm's configured prefix `active`, a link: its path and real path stay the same.
+    let active = '';
+    await movedWhileWaiting((first, second, saved) => {
+      rmSync(active);
+      symlinkSync(dirname(second), active);
+      return [first, saved].join(delimiter);
+    }, 'the update was asked for: check again', true, false, (dataDir, first) => {
+      active = join(dataDir, 'active');
+      symlinkSync(dirname(first), active);
+      return { kind: 'file', value: join(active, 'lib', 'node_modules', '@boite-test', 'fake-agent', 'bin', 'agent') };
+    });
+  }, 30000);
+
+  test.skipIf(process.platform === 'win32')('a check asked during a reload that will fail reads and records the copy PATH holds once it is put back', async () => {
+    const saved = process.env['PATH'] ?? '';
+    let own = '', other = '';
+    try {
+      const { client } = await start('npm', 'update', undefined, (dataDir) => {
+        own = dirname(npmLayout(dataDir).link);
+        // The copy the reload puts first, another release.
+        other = join(dataDir, 'other-bin');
+        mkdirSync(other, { recursive: true });
+        writeFileSync(join(other, 'fake-agent'), '#!/bin/sh\necho 2.0.0\n');
+        chmodSync(join(other, 'fake-agent'), 0o755);
+        process.env['PATH'] = [own, saved].join(delimiter);
+        return { kind: 'path', value: 'fake-agent' };
+      });
+      let open = false;
+      let go!: () => void;
+      const gate = new Promise<void>((resolve) => { go = resolve; });
+      harness!.core.providers.attachPublished(() => gate, () => open);
+      process.env['PATH'] = [other, own, saved].join(delimiter);
+      forgetWhich();
+      setTimeout(() => { process.env['PATH'] = [own, saved].join(delimiter); forgetWhich(); open = true; go(); }, 1500);
+      expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0', state: 'idle' });
+    } finally {
+      process.env['PATH'] = saved;
+    }
   }, 30000);
 
   test('a relative or empty PATH entry decides a launcher\'s copy only between the launcher\'s folder and the copy\'s', () => {
@@ -1288,12 +1329,21 @@ describe('harness updates', () => {
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('an agent turned off during npm is not started again to read its version', async () => {
+    let started = 0;
     const off = await npmChangedDuring(async () => {
       const client = await harness!.connect();
       await client.call('providers.setEnabled', { providerId: 'update-fake', enabled: false });
+      // From here on, nothing starts the agent: not the check after npm, not the reading once the update ends.
+      const procs = harness!.core.procs;
+      const spawnPiped = procs.spawnPiped.bind(procs);
+      procs.spawnPiped = ((...args: Parameters<typeof procs.spawnPiped>) => {
+        if (args[0] === 'update:update-fake' && !args[1].endsWith('npm-cli.js') && !args[2].some((arg) => arg.endsWith('npm-cli.js'))) started += 1;
+        return spawnPiped(...args);
+      }) as typeof procs.spawnPiped;
     }, false);
     expect(off.update.state).toBe('failed');
     expect(off.update.message).toContain('Fake updating agent was turned off during its update, so its version was not read');
+    expect(started).toBe(0);
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('the check after npm does not take another prefix sharing the package\'s lib/node_modules for the copy npm installed', async () => {
