@@ -23,7 +23,13 @@ export function checkCandidate(value: unknown, file: string, field: string): Exe
     reject(file, `${field}.value`, `${NPM_ROOT} only at the start of a file candidate, followed by a separator`, `${candidateValue} places ${NPM_ROOT} where it cannot expand`);
   }
   const candidate: ExecutableCandidate = { kind: kind as ExecutableCandidate['kind'], value: candidateValue };
-  if (obj['updateEnv'] !== undefined) candidate.updateEnv = checkStringMap(obj['updateEnv'], file, `${field}.updateEnv`);
+  if (obj['updateEnv'] !== undefined) {
+    candidate.updateEnv = checkStringMap(obj['updateEnv'], file, `${field}.updateEnv`);
+    // What a skipped launcher sets for the updater, never where programs are found: the update, the check that the
+    // release starts and every session must reach the same copy, the one PATH resolves for turns.
+    const path = Object.keys(candidate.updateEnv).find((key) => key.toUpperCase() === 'PATH');
+    if (path !== undefined) reject(file, `${field}.updateEnv.${path}`, 'variables other than PATH', 'updateEnv cannot set PATH: the update must reach the copy sessions run');
+  }
   if (obj['major'] !== undefined) {
     // An npm candidate is already one package, and its program is `node`: there is no version to ask it.
     if (kind === 'npm') reject(file, `${field}.major`, 'a path or file candidate', 'an npm candidate names its package and takes no major');

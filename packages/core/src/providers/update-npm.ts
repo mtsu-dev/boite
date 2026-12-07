@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import type { OsProfile } from '@boite/contracts';
 import { binNames, npmCommandIn, npmInstallOf, npmParked, npmReplacedPaths, restoreNpmParked, type NpmCommand, type NpmInstall } from './npm.ts';
 import { recheckVersions } from './versions.ts';
 import { forgetWhich } from './which.ts';
-import { filePaths, programBehindWrappers, resolveCommand, systemPath, type ResolvedCommand } from './resolve.ts';
+import { filePaths, programBehindWrappers, resolveCommand, type ResolvedCommand } from './resolve.ts';
 
 /** `npm install -g` of an agent's package at the version the registry named, run in place of the agent's own updater. */
 export interface NpmUpdate {
@@ -111,18 +111,6 @@ export interface PutBack {
   profile: OsProfile;
 }
 
-/**
- * The copy a launcher in front of `command` runs when the probe starts it by
- * its path: with the PATH the candidate's `updateEnv` gives it, read from the
- * launcher's own folder on (a launcher runs the first copy after it).
- */
-function probedProgram(command: ResolvedCommand): string {
-  const entries = (command.updateEnv['PATH'] ?? process.env['PATH'] ?? '').split(delimiter);
-  const folder = systemPath(dirname(command.shown));
-  const at = entries.findIndex((entry) => isAbsolute(entry) && (entry === dirname(command.shown) || systemPath(entry) === folder));
-  return programBehindWrappers(command.shown, entries.slice(Math.max(at, 0)).join(delimiter));
-}
-
 /** Reads of the version after an install before the release counts as broken: the first start of a fresh program can be slow. */
 const START_TRIES = 2;
 
@@ -154,7 +142,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
       now ??= resolveCommand(io.profile, false, true);
       // What answers must be the copy npm installed, wherever the release moved it in its package, not another one on
       // PATH; that copy is the one started, so a reload meanwhile cannot credit it with another's answer.
-      if (now === null || !installedBy(npm.install, realpathOr(probedProgram(now)))) {
+      if (now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)))) {
         reason = error ?? `the program that answers is not in ${npm.install.packageDir}`;
         continue;
       }
@@ -182,7 +170,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   // Another copy answers while the one npm installed starts by its own path: something else (a reload following a
   // Node manager's new default) moved the agent, and the release is fine: nothing to put back or skip.
   const now = resolveCommand(io.profile, false, true);
-  const elsewhere = now === null || !installedBy(npm.install, realpathOr(probedProgram(now)));
+  const elsewhere = now === null || !installedBy(npm.install, realpathOr(programBehindWrappers(now.shown)));
   if (elsewhere && (await installedRuns())) {
     throw new Error(`\`${npm.label}\` installed into ${npm.install.prefix}, where it starts, but ${name} now runs from another copy: check again`);
   }

@@ -94,7 +94,12 @@ from that candidate. It stands in for a launcher Boite skips: Codex's npm
 package starts its binary through a Node script that sets
 `CODEX_MANAGED_BY_NPM`, and `codex update` refuses with `Could not detect the
 Codex installation method` without it. The Windows descriptor runs that binary
-directly, so its two npm candidates set the variable themselves. On Linux and
+directly, so its two npm candidates set the variable themselves. `updateEnv`
+cannot set `PATH`: the descriptor is rejected, since the updater and the
+check that the new release starts must reach the copy sessions run. An npm
+install is read from the path PATH reaches, before links are followed, so a
+prefix whose `lib/node_modules` is a link to another disk is still updated by
+npm into that prefix. On Linux and
 macOS sessions and probes run the binary directly when PATH reaches the
 launcher itself, but the updater still runs the launcher: it names the package
 manager that owns the install (npm, Bun, pnpm or Vite+) and the package root,

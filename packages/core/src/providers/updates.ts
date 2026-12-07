@@ -19,7 +19,7 @@ import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, upToDate } from './install-
 import { logUpdate } from './install-log.ts';
 import { capture, failureSummary, stuckReason } from './update-output.ts';
 import { NPM_REGISTRY, replaceStandalone, STANDALONE_IDLE_MS, STANDALONE_WAIT_MS, standaloneRelease, type StandaloneRelease } from './update-standalone.ts';
-import { assertNpmWritable, inside, programIdentity, updaterEnv, whoRuns } from './update-program.ts';
+import { assertNpmWritable, inside, programAt, updaterEnv, whoRuns } from './update-program.ts';
 
 export { inside, readVersion };
 
@@ -81,6 +81,8 @@ interface Target {
   route: HarnessUpdate['route'];
   /** The copy the route runs now, links followed: on the self route, the one behind a wrapper first on PATH. */
   program: string;
+  /** `program` as PATH reaches it, links kept: the link npm wrote names its prefix when `lib/node_modules` is itself a link. */
+  found: string;
 }
 
 /**
@@ -401,9 +403,9 @@ export class HarnessUpdates {
       this.#core.providers.installs.installedVersion(providerId) !== null &&
       command !== null &&
       inside(managedDir, resolve(command.executable));
-    if (runsManaged && profile.install !== undefined) return { descriptor, profile, route: 'managed', program: programIdentity(command.shown) };
+    if (runsManaged && profile.install !== undefined) return { descriptor, profile, route: 'managed', ...programAt(command.shown) };
     // A download in flight belongs to the install card, not to this list.
-    if (profile.update !== undefined && command !== null) return { descriptor, profile, route: 'self', program: programIdentity(programBehindWrappers(command.shown)) };
+    if (profile.update !== undefined && command !== null) return { descriptor, profile, route: 'self', ...programAt(programBehindWrappers(command.shown)) };
     return null;
   }
 
@@ -584,11 +586,11 @@ export class HarnessUpdates {
       else if (pkg !== null) said = await this.#apt.upgrade(pkg, target.program, this.versionTimeoutMs, this.updateTimeoutMs, (...run) => this.#run(target, ...run));
       else {
         const spec = target.profile.update as ProviderSelfUpdate;
-        const standalone = standaloneRelease(target.program, target.profile);
+        const standalone = standaloneRelease(target.found, target.profile);
         if (standalone !== null) said = await this.#runStandalone(target, before, standalone);
         else {
-          assertNpmWritable(target.descriptor.name, target.program);
-          const npm = npmUpdate(target.program, spec.latestNpm, before.latest, this.npmCli());
+          assertNpmWritable(target.descriptor.name, target.found);
+          const npm = npmUpdate(target.found, spec.latestNpm, before.latest, this.npmCli());
           said = npm === null ? await this.#run(target, spec.args, this.updateTimeoutMs) : await this.#runNpm(target, before, npm);
         }
       }

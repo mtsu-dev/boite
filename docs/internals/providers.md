@@ -916,9 +916,8 @@ An update that waited on a turn does not run when a reload meanwhile made
 another copy the one that runs, or left none: it fails asking to check again.
 The check after npm starts only the copy it resolved in the installed
 package, so a reload during that check cannot credit it with another copy's
-answer; a launcher in front is followed with the PATH the candidate's
-`updateEnv` gives the check, the one it runs with, from the launcher's own
-folder on (a launcher runs the first copy after it). When another copy answers after npm (a reload during it followed a new
+answer. The update, that check and sessions find the agent on the same PATH,
+the core's: a candidate's `updateEnv` cannot set PATH. When another copy answers after npm (a reload during it followed a new
 default), or none does, what npm wrote is started as each of the profile's
 candidates reaches it in that prefix, with the candidate's arguments and
 environment: a `path` candidate by `<prefix>/bin/<name>` (one the manifest

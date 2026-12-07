@@ -287,6 +287,11 @@ test('a descriptor accepts version, status and SQLite login metadata and rejects
     field: 'profiles.linux.executable[0].major',
     message: 'an npm candidate names its package and takes no major',
   });
+  // The updater's environment never moves where programs are found: the update would reach another copy than sessions.
+  expect(rejection(descriptor({ profiles: { linux: os([{ kind: 'path', value: 'lab', updateEnv: { LAB_MANAGED: '1', Path: '/elsewhere' } }]) } }))).toEqual({
+    field: 'profiles.linux.executable[0].updateEnv.Path',
+    message: 'updateEnv cannot set PATH: the update must reach the copy sessions run',
+  });
   expect(rejection(descriptor({ auth: { kind: 'oauth-cli', sqlite: { file: 'login.db', tables: ['a; drop'] } } })).field).toBe('auth.sqlite.tables[0]');
   expect(rejection(descriptor({ auth: { kind: 'oauth-cli', sqlite: { file: '../login.db', tables: ['credential'] } } })).field).toBe('auth.sqlite.file');
   expect(rejection(descriptor({ auth: { kind: 'oauth-cli', sqlite: { file: 'login.db', tables: [] } } })).field).toBe('auth.sqlite.tables');

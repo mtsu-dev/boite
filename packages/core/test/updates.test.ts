@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,7 @@ afterEach(async () => {
 });
 
 /** A candidate of the fixture's profile. */
-type Candidate = { kind: 'path' | 'file' | 'npm'; value: string; major?: number; updateEnv?: Record<string, string> };
+type Candidate = { kind: 'path' | 'file' | 'npm'; value: string; major?: number };
 
 /** A user descriptor whose updater is the fixture, reading its newest version the way `source` says. */
 function writeDescriptor(
@@ -872,7 +872,7 @@ describe('harness updates', () => {
    * An npm update held until `during` has changed where the agent resolves, as a reload does; `broken` makes the
    * release installed under the first prefix not start. Returns the failed row and the npm calls.
    */
-  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; launcher?: boolean; launcherAfter?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[] }> {
+  async function npmChangedDuring(during: (at: { first: string; other: string; early: string; saved: string }) => void | (() => Promise<void>), broken: boolean, release: { prints?: string; major?: number; moves?: boolean; helperOnly?: boolean; unlinks?: boolean; noBinLinks?: boolean; npmCandidate?: boolean; fileCandidate?: boolean; linkedModules?: boolean } = {}): Promise<{ update: HarnessUpdate; calls: string[]; prefixes: string[] }> {
     const saved = process.env['PATH'] ?? '';
     let layout!: ReturnType<typeof npmLayout>;
     let other = '', early = '';
@@ -887,11 +887,11 @@ describe('harness updates', () => {
         const own: Candidate = { kind: 'path', value: 'fake-agent', ...(release.major === undefined ? {} : { major: release.major }) };
         // Pi's profile also runs the script the package declares, with no link needed.
         // An ACP profile may name the package's file outright, behind a command only another copy provides.
-        // A launcher first on PATH runs the next copy; the update's environment gives it a PATH where that is another one.
-        // Or a PATH where another copy comes before the launcher, which still runs the first copy after its own folder.
-        if (release.launcher === true || release.launcherAfter === true) {
-          writeFileSync(join(early, 'fake-agent'), '#!/bin/sh\nself=$(dirname "$0")\nIFS=:\nfor d in $PATH; do [ "$d" = "$self" ] && continue; [ -x "$d/fake-agent" ] && exec "$d/fake-agent" "$@"; done\nexit 127\n', { mode: 0o755 });
-          return { ...own, updateEnv: { PATH: (release.launcherAfter === true ? [other, early, dirname(layout.link), saved] : [early, other, saved]).join(delimiter) } };
+        // The prefix's `lib/node_modules` a link to another disk: only the link npm wrote names the prefix.
+        if (release.linkedModules === true) {
+          const modules = join(layout.prefix, 'lib', 'node_modules');
+          renameSync(modules, join(dataDir, 'srv-modules'));
+          symlinkSync(join(dataDir, 'srv-modules'), modules);
         }
         if (release.fileCandidate === true) return [{ kind: 'path', value: 'other-agent' }, { kind: 'file', value: join(layout.scope, 'fake-agent', 'bin', 'agent') }];
         return release.npmCandidate === true ? [own, { kind: 'npm', value: '@boite-test/fake-agent#fake-agent' }] : own;
@@ -900,12 +900,14 @@ describe('harness updates', () => {
       const moved = join(layout.scope, 'fake-agent', 'dist', 'agent');
       const script = readFileSync(program, 'utf8');
       const calls = join(harness!.dataDir, 'npm-calls.txt');
+      const prefixes = join(harness!.dataDir, 'npm-prefixes.txt');
       const gate = join(harness!.dataDir, 'npm-go');
       const cli = join(harness!.dataDir, 'npm-cli.js');
       // npm installs into the first prefix and holds until the test has moved things; 1.0.0 is the release put back.
       writeFileSync(cli, [
         "const { appendFileSync, chmodSync, existsSync, writeFileSync } = require('node:fs');",
         `appendFileSync(${JSON.stringify(calls)}, process.argv.at(-1) + '\\n');`,
+        `appendFileSync(${JSON.stringify(prefixes)}, String(process.env.npm_config_prefix) + '\\n');`,
         "const version = process.argv.at(-1).split('@').at(-1);",
         `if (version === '1.1.0') while (!existsSync(${JSON.stringify(gate)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`,
         `writeFileSync(${JSON.stringify(state)}, version === '1.1.0' ? ${JSON.stringify(release.prints ?? '1.1.0')} : version);`,
@@ -938,7 +940,7 @@ describe('harness updates', () => {
       ].join('\n'));
       harness!.core.updates.npmCli = () => ({ executable: process.execPath, script: cli });
       expect(only(await client.call('providers.updates', { refresh: true }))).toMatchObject({ current: '1.0.0', latest: '1.1.0', pending: true });
-      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || (release.launcherAfter === true && list[0]?.state === 'idle' && list[0]?.current === '1.1.0'), 30000);
+      const failed = client.next('providers.updatesChanged', (list) => list[0]?.state === 'failed' || (release.linkedModules === true && list[0]?.state === 'idle' && list[0]?.current === '1.1.0'), 30000);
       await client.call('providers.update', { providerId: 'update-fake' });
       await waitFor(() => existsSync(calls));
       const later = during({ first: dirname(layout.link), other, early, saved });
@@ -947,7 +949,7 @@ describe('harness updates', () => {
       await later?.();
       const update = only(await failed);
       await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0);
-      return { update, calls: readFileSync(calls, 'utf8').trim().split('\n') };
+      return { update, calls: readFileSync(calls, 'utf8').trim().split('\n'), prefixes: readFileSync(prefixes, 'utf8').trim().split('\n') };
     } finally {
       process.env['PATH'] = saved;
     }
@@ -1050,17 +1052,12 @@ describe('harness updates', () => {
     expect(answered).toBe(false);
   }, 60000);
 
-  test.skipIf(process.platform === 'win32')('a broken release is put back though the launcher in front, run with the update\'s PATH, reaches another copy that answers', async () => {
-    const broken = await npmChangedDuring(() => {}, true, { launcher: true });
-    expect(broken.update.message).toMatch(/left Fake updating agent unable to start .*; Boite put back 1\.0\.0/);
-    expect(broken.update.skipped).toBe('1.1.0');
-    expect(broken.calls).toEqual(['@boite-test/fake-agent@1.1.0', '@boite-test/fake-agent@1.0.0']);
-  }, 60000);
-
-  test.skipIf(process.platform === 'win32')('a release that starts is kept when the update\'s PATH puts another copy before the launcher, which runs the one updated', async () => {
-    const kept = await npmChangedDuring(() => {}, false, { launcherAfter: true });
+  test.skipIf(process.platform === 'win32')('an npm prefix whose lib/node_modules is a link to another disk is updated by npm into that prefix', async () => {
+    let prefix = '';
+    const kept = await npmChangedDuring(({ first }) => { prefix = dirname(first); }, false, { linkedModules: true });
     expect(kept.update).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
     expect(kept.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
+    expect(kept.prefixes).toEqual([prefix]);
   }, 60000);
 
   test.skipIf(process.platform === 'win32')('a release that does not start is put back and skipped even when a reload changed PATH meanwhile', async () => {

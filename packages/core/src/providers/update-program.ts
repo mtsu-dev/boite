@@ -24,6 +24,11 @@ export function programIdentity(program: string): string {
   }
 }
 
+/** {@link programIdentity} of `found`, beside `found` itself: the path PATH reaches keeps the link npm wrote, which names its prefix. */
+export function programAt(found: string): { program: string; found: string } {
+  return { program: programIdentity(found), found };
+}
+
 /** The account the core runs as, for a message about what it may write. */
 export function whoRuns(): string {
   try {
