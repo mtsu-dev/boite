@@ -4,6 +4,7 @@ import type { AgentRights } from './agent-rights.ts';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
 import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
+import type { AgentMailbox, AgentMailFilter, AgentMailItem, AgentMailTriage } from './agent-mail';
 
 /**
  * A persistent agent is a thread with an identity. Its conversation is its own
@@ -192,11 +193,15 @@ export type AgentTriggerPrEvent = typeof AGENT_TRIGGER_PR_EVENTS[number];
 export type AgentTriggerSource =
   | { kind: 'webhook' }
   | { kind: 'file'; projectId: string; patterns: string[]; debounceMs: number }
-  | { kind: 'pr'; projectId: string; events: AgentTriggerPrEvent[] };
+  | { kind: 'pr'; projectId: string; events: AgentTriggerPrEvent[] }
+  /** New mail in one of the mochi's mailboxes (agent-mail.ts); `triage`: a model of its own reads each mail first. */
+  | { kind: 'mail'; mailboxId: string; filter: AgentMailFilter; triage?: AgentMailTriage };
 export type AgentTriggerEvent =
   | { kind: 'webhook'; summary: string; eventName?: string }
   | { kind: 'file'; paths: string[]; more?: number }
-  | { kind: 'pr'; events: AgentTriggerPrEvent[]; url: string; additional?: { events: AgentTriggerPrEvent[]; url: string }[] };
+  | { kind: 'pr'; events: AgentTriggerPrEvent[]; url: string; additional?: { events: AgentTriggerPrEvent[]; url: string }[] }
+  /** more: mails past the first ones, which the next wake brings. */
+  | { kind: 'mail'; mails: AgentMailItem[]; more?: number };
 export interface AgentTriggerConfig {
   agentId: string;
   name: string;
@@ -326,6 +331,96 @@ export interface AgentQueuedMove {
   /** When it was asked. */
   at: number;
 }
+/**
+ * Why a mochi cannot join a merge now (`agents.merge.preview`): a built-in
+ * one; one at work, its thread or one below it running or queued; one a
+ * question, a decision card or a permission waits on, which archiving would
+ * drop; one moving to another machine or waiting to; one in a team another
+ * machine holds, which cannot change with the rest.
+ */
+export const AGENT_MERGE_BLOCKS = ['builtin', 'busy', 'waiting', 'moving', 'team-elsewhere'] as const;
+export type AgentMergeBlock = typeof AGENT_MERGE_BLOCKS[number];
+/** Permission modes from the strictest: a merged mochi runs in the strictest of theirs. */
+export const PERMISSION_MODE_STRICTNESS: Readonly<Record<PermissionMode, number>> = { plan: 0, dontAsk: 1, default: 2, acceptEdits: 3, bypassPermissions: 4, yolo: 5 };
+export function strictestPermissionMode(modes: readonly PermissionMode[]): PermissionMode {
+  const rank = (mode: PermissionMode) => PERMISSION_MODE_STRICTNESS[mode] ?? PERMISSION_MODE_STRICTNESS.default;
+  return modes.reduce((best, mode) => rank(mode) < rank(best) ? mode : best, modes[0] ?? 'default');
+}
+/** A mochi of this machine as the merge screen lists it. */
+export interface AgentMergeCandidate {
+  agentId: string;
+  name: string;
+  domain: string;
+  avatar: string;
+  status: 'active' | 'paused';
+  /** Characters of its MEMORY.md and notebooks. */
+  memory: number;
+  /** Why it cannot be checked now; null when it can. */
+  blocked: AgentMergeBlock | null;
+}
+/**
+ * What refuses a merge as checked, before anything is written: a rights list
+ * past `AGENT_RIGHTS_LINES_MAX` lines, more notebooks than a mochi keeps,
+ * more skills than its context lists, more routines, triggers, mailboxes or
+ * projects than a mochi holds, or brain rules (AGENTS.md) past what a turn reads.
+ */
+export type AgentMergeProblem =
+  | { kind: 'rights'; list: 'alone' | 'ask' | 'never'; lines: number; max: number }
+  | { kind: 'notebooks' | 'skills' | 'routines' | 'triggers' | 'mailboxes' | 'projects'; count: number; max: number }
+  | { kind: 'rules'; characters: number; max: number };
+/** The merge of the checked mochis, as it would go now. */
+export interface AgentMergePlan {
+  /** The checked mochis, `into` first. */
+  agentIds: string[];
+  /** The mochi whose face, route, account and ways of writing the merged one takes: the one whose menu opened the screen. */
+  into: string;
+  /** The notebooks of the merged mochi: one per old mochi, named after it, then each one's own, prefixed with its name where two share one. */
+  notebooks: { name: string; from: string; characters: number }[];
+  projects: number;
+  routines: number;
+  /** Triggers that follow, each with its address and secret unchanged. */
+  triggers: number;
+  /** Threads its desk takes over: those the old mochis started, follow or were entrusted. */
+  threads: number;
+  /** Names of the connectors linked to one of them, which the merged mochi keeps. */
+  connectors: string[];
+  /** Its daily budget: the sum of theirs, or null when one of them had no cap. */
+  budgetUsd: number | null;
+  /** Empty when the merge may go. */
+  problems: AgentMergeProblem[];
+}
+export interface AgentMergePreview {
+  /** Every unarchived mochi of this machine, in the sidebar's order. */
+  candidates: AgentMergeCandidate[];
+  /** The plan for the checked mochis; null with fewer than two that may join. */
+  plan: AgentMergePlan | null;
+}
+export interface AgentMergeParams {
+  /** Two or more mochis of this machine. */
+  agentIds: string[];
+  /** One of them: see `AgentMergePlan.into`. */
+  into: string;
+  /** The merged mochi's name. */
+  name: string;
+  requestId?: string;
+}
+export interface AgentMergeResult {
+  agentId: string;
+  threadId: string;
+  name: string;
+  /** The names of the mochis it took over, `into` first. */
+  from: string[];
+}
+/** Why `agents.merge.undo` refuses now: an old mochi was deleted or restored by hand, the merged one was merged again, or it is at work or waits on the user. */
+export const AGENT_MERGE_UNDO_BLOCKS = ['gone', 'restored', 'merged-again', 'busy', 'team-full'] as const;
+export type AgentMergeUndoBlock = typeof AGENT_MERGE_UNDO_BLOCKS[number];
+/** On a merged mochi's status until its merge is undone. */
+export interface AgentMergeInfo {
+  at: number;
+  from: { agentId: string; name: string }[];
+  /** Why it cannot be undone now; null when it can. */
+  undo: AgentMergeUndoBlock | null;
+}
 /** The bots Boite ships. One of each per core at most. */
 export const AGENT_BUILTINS = ['contacts'] as const;
 export type AgentBuiltin = typeof AGENT_BUILTINS[number];
@@ -428,6 +523,8 @@ export interface AgentStatus {
   passes?: { threadId: string; routineId: string; startedAt: number }[];
   /** The move waiting for its turn to end (`agents.move.queue`); null or missing when none waits. */
   leaving?: AgentQueuedMove | null;
+  /** The mochis it was merged from, while `agents.merge.undo` may put them back; missing otherwise. */
+  merged?: AgentMergeInfo | null;
 }
 export interface AgentsSnapshot {
   revision: number;
@@ -436,6 +533,8 @@ export interface AgentsSnapshot {
   routines: AgentRoutine[];
   /** Absent when connected to a core predating event triggers. */
   triggers?: AgentTrigger[];
+  /** Absent when connected to a core predating Mail triggers. */
+  mailboxes?: AgentMailbox[];
   status: AgentStatus[];
   /** Every agent's desk, open threads first, then the newest settled ones. */
   watches: AgentWatch[];
@@ -543,6 +642,28 @@ export interface AgentsRpcMethods {
   'agents.move.queue': { params: AgentMoveParams; result: AgentQueuedMove };
   /** Drops the move `agents.move.queue` keeps for this bot: false when none waits, or once it started. Owner only. */
   'agents.move.cancel': { params: { agentId: string }; result: { cancelled: boolean } };
+  /**
+   * The merge screen: every unarchived mochi of this machine with why one
+   * cannot join, and what merging `agentIds` would give, refusals included.
+   * Writes nothing. `into` defaults to the first of `agentIds`. Owner only.
+   */
+  'agents.merge.preview': { params: { agentIds: string[]; into?: string }; result: AgentMergePreview };
+  /**
+   * Merges two or more mochis of this machine into a new one, all or nothing
+   * (`docs/internals/mochis.md`, Merging mochis): a short map for memory, one
+   * notebook per old mochi, their notebooks, open items, skills, projects,
+   * routines, triggers, desk, connectors and teams; the strictest of their
+   * rights. The old ones are archived with everything they held, for
+   * `agents.merge.undo`. Refused for a blocked mochi (`AgentMergeBlock`) or a
+   * plan with problems. Owner only.
+   */
+  'agents.merge': { params: AgentMergeParams; result: AgentMergeResult };
+  /**
+   * Puts the merged mochis back as they were (status, triggers, entrusted
+   * threads, teams) and archives the merged one with its brain and
+   * conversation. Refused with `AgentMergeUndoBlock` as `reason`. Owner only.
+   */
+  'agents.merge.undo': { params: { agentId: string; requestId?: string }; result: { agentIds: string[] } };
   /** The agent's thread, created again if it was lost. */
   'agents.open': { params: { agentId: string }; result: { threadId: string } };
   'agents.runtime.get': { params: { agentId: string }; result: AgentRuntimeConfig };
@@ -634,9 +755,14 @@ export interface AgentsRpcMethods {
    * (`boite mochi checkpoints`), the owner or a paired device.
    */
   'agents.checkpoints': { params: { threadId?: string; agentId?: string; routineId?: string }; result: AgentCheckpoint[] };
-  'agents.trigger.save': { params: { id?: string; expectedRevision?: number; value: AgentTriggerConfig }; result: { trigger: AgentTrigger; secret?: string } };
-  'agents.trigger.remove': { params: { triggerId: string }; result: { removed: true } };
-  'agents.trigger.test': { params: { triggerId: string; requestId: string }; result: { outcome: NonNullable<AgentTrigger['lastOutcome']>; turnId: string | null } };
+  /**
+   * The owner's, or a mochi's on its own triggers from its own conversation
+   * (`threadId`): never a webhook's secret, and a Mail trigger it creates or
+   * points at another mailbox only as a Go on its plan card names it.
+   */
+  'agents.trigger.save': { params: { id?: string; expectedRevision?: number; value: AgentTriggerConfig; threadId?: string }; result: { trigger: AgentTrigger; secret?: string } };
+  'agents.trigger.remove': { params: { triggerId: string; threadId?: string }; result: { removed: true } };
+  'agents.trigger.test': { params: { triggerId: string; requestId: string; threadId?: string }; result: { outcome: NonNullable<AgentTrigger['lastOutcome']>; turnId: string | null } };
   'agents.trigger.rotateSecret': { params: { triggerId: string }; result: { trigger: AgentTrigger; secret: string } };
   /**
    * An event from outside Boite (a CI job, a script) for a bot, named by id or

@@ -1,5 +1,14 @@
 import type { McpPreset } from './mcp';
 
+/**
+ * Google's Gmail MCP server. Boite asks it for read-only access and nothing
+ * more (`GMAIL_MCP_SCOPE`), whatever the server's settings or a refusal ask
+ * for (core/src/mcp/oauth.ts): Google refuses its tools that send, delete or
+ * label. Mail triggers read the mailbox through it (agent-mail.ts).
+ */
+export const GMAIL_MCP_URL = 'https://gmailmcp.googleapis.com/mcp/v1';
+export const GMAIL_MCP_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+
 export const MCP_PRESETS: McpPreset[] = [
   {
     id: 'filesystem', name: 'Filesystem', description: 'Read and edit files inside a directory you choose.',
@@ -61,5 +70,11 @@ export const MCP_PRESETS: McpPreset[] = [
     id: 'supabase', name: 'Supabase', description: 'Manage Supabase projects, databases and edge functions.',
     docsUrl: 'https://supabase.com/docs/guides/getting-started/mcp',
     transport: 'http', url: 'https://mcp.supabase.com/mcp', oauth: {}, fields: [],
+  },
+  // Gmail: Google's official remote server. Google takes no registration: the owner brings their own OAuth client (checked 2026-12-06).
+  {
+    id: 'gmail', name: 'Gmail', description: 'Search and read mail in Gmail, read-only.',
+    docsUrl: 'https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server',
+    transport: 'http', url: GMAIL_MCP_URL, oauth: { scope: GMAIL_MCP_SCOPE }, fields: [],
   },
 ];

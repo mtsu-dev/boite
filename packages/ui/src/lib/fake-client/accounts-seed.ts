@@ -248,6 +248,8 @@ export function seedAccounts() {
   // The core's `summarize`: every summary says whether it is on, and an
   // experimental one is off until the user turns it on.
   for (const provider of providers) provider.enabled = provider.experimental !== true;
+  // The core's `descriptorRevision`: no descriptor here changes but by `providers.addLocal`'s new one.
+  for (const provider of providers) provider.descriptorRevision = `${provider.id}-1`;
   const accounts: Account[] = [
     {
       id: 'a-echo',

@@ -1,0 +1,61 @@
+import type { AgentBrain, AgentProfile, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentWatch, Thread, Turn } from '@boite/contracts';
+import type { FakeAgents } from './fake-agents';
+
+/** What the fake core around the agents does for them: their threads and the turns started there. */
+export interface AgentRunner {
+  /** Whether this core may start or reset a Contacts mochi. */
+  assertContacts?: () => void;
+  /** Makes the agent's own thread, projectless, and returns its id. */
+  create: (agent: AgentProfile, sessionId: string) => string;
+  /** Starts a wake on the agent's thread: a turn the core opens by itself, labelled in the conversation. */
+  wake: (threadId: string, prompt: string, operation: 'routine' | 'event', label: string) => Turn;
+  thread?: (threadId: string) => Thread | undefined;
+  /** A quiet wake leaves nothing unread in its thread. */
+  settle?: (threadId: string) => void;
+  /** A question or a permission waits on the user in that thread. */
+  waiting?: (threadId: string) => boolean;
+  /** The oldest question waiting in that thread, as a desk card answers it. */
+  question?: (threadId: string) => AgentWatch['question'];
+  /** Starts the thread's goal, or removes it with `null`. */
+  goal?: (threadId: string, objective: string | null) => void;
+  /** Whether a folder on this core already holds files: a brain never moves into one, it takes the next name. */
+  occupied?: (path: string) => boolean;
+  /** Validate new choices against the host catalog while retaining previously approved choices. */
+  checkRoute?: (value: AgentSelection, previous?: Pick<AgentSelection, 'providerId' | 'accountId' | 'model' | 'effort'>) => void;
+  /** Moves the agent's thread to its new route, as the core does after a save that changes it; settles once the thread is there. */
+  move?: (threadId: string, selection: AgentSelection) => Promise<void>;
+  /** Archives a thread, as a built-in bot's reset does to its old one. */
+  archive?: (threadId: string) => void;
+  /** Brings an archived thread back, as an undone merge does to its mochis' own threads. */
+  restore?: (threadId: string) => void;
+  /** Names of the connectors linked to one of these mochis, and the merged one's choices for them (the core's McpRegistry.linkedTo and gatherChoices). */
+  connectors?: (agentIds: readonly string[]) => string[];
+  gatherConnectors?: (agentId: string, from: readonly string[]) => void;
+  /** The route a new thread takes on this core: a built-in bot created with none named runs there. */
+  defaultRoute?: () => AgentSelection | null;
+  /** Another member of this core's group named by core id, a prefix of it or its name, as `agents.move` finds it. */
+  member?: (machine: string) => FakeMember | { refused: string };
+  /** This core's name in its group, as a moved bot's note says where it came from. */
+  selfName?: () => string;
+  /** Why this live built-in bot may not be archived, or null: a copy the group does not use goes (the core's `ContactBotHome.retire`). */
+  spare?: (agent: AgentProfile) => string | null;
+  /** Why the agent's route cannot run on this core (its provider is turned off), as the core's status says it; null when it can. */
+  problem?: (agent: AgentProfile, thread: Thread | undefined) => string | null;
+  project?: (projectId: string) => boolean;
+}
+
+/** A member of the group as a move sees it: its name, whether it takes bots, and its agents. */
+export interface FakeMember { coreId: string; name: string; botMove: boolean; agents: FakeAgents | undefined }
+
+/** What a move carries from one fake core to another. */
+export interface BotParcel {
+  profile: AgentProfile;
+  brain: AgentBrain | undefined;
+  routines: AgentRoutine[];
+  config: AgentRuntimeConfig | undefined;
+  from: string;
+  /** The move's `requestId`: the target answers it again with the thread it made the first time. */
+  requestId: string;
+  /** The imported picture the profile wears, as a `data:` URL, as the core's `bot.move` carries it. */
+  picture?: string;
+}

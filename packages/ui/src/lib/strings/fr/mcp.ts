@@ -75,6 +75,7 @@ export const fr: Translation = {
       sentry: 'Examiner les erreurs et retrouver les événements Sentry associés.',
       stripe: 'Consulter les paiements, les clients et les abonnements Stripe.',
       supabase: 'Gérer les projets, les bases de données et les fonctions Supabase.',
+      gmail: 'Rechercher et lire les mails dans Gmail, en lecture seule.',
     },
     signIn: {
       notConnected: 'Pas encore connecté',

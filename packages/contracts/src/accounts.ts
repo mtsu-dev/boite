@@ -256,6 +256,13 @@ export interface Account {
   status: AccountStatus;
   identity: string | null;
   createdAt: Timestamp;
+  /**
+   * Opaque, never stored in the row: a new random name each time a sign-in may
+   * have changed the login, absent while none did. It tells nothing of the
+   * login; a client that missed `accounts.updated` sees by it that the model
+   * lists it holds for the account are gone in the core.
+   */
+  loginRevision?: string;
 }
 
 /** A provider's logged-in login, the default location first. */

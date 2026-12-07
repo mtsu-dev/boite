@@ -227,9 +227,12 @@ test('local files are embedded, and a remote address or a missing file is a prob
 
 test('a page of many small style blocks is read in one pass', () => {
   // 32,000 blocks, 864 KB: one pass takes tens of milliseconds, a copy of the page per block takes seconds.
-  const started = performance.now();
-  const built = buildView('<style>a{color:red}</style>'.repeat(32_000), join(harness.dataDir, 'views'), harness.dataDir);
-  expect(performance.now() - started).toBeLessThan(1_000);
+  // Counted in this thread's CPU time: a shared runner that holds the thread off the CPU stretches the wall clock, not the work.
+  const page = '<style>a{color:red}</style>'.repeat(32_000);
+  const started = process.threadCpuUsage();
+  const built = buildView(page, join(harness.dataDir, 'views'), harness.dataDir);
+  const spent = process.threadCpuUsage(started);
+  expect((spent.user + spent.system) / 1000).toBeLessThan(1_000);
   expect(built.problems).toEqual([]);
 });
 

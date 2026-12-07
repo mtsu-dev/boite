@@ -4,8 +4,9 @@ import type { CoreClient } from '../client.ts';
 import { targetOf } from '../control-cli.ts';
 import { notebookCommand } from './notebook-cli.ts';
 import { openCommand } from './open-cli.ts';
+import { triggerCommand } from './trigger-cli.ts';
 
-const BOT_ACTIONS = 'memory, remember, recall, open, tidy, routines, checkpoints, triggers, schedule, unschedule, watch, unwatch or new-session';
+const BOT_ACTIONS = 'memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, untrigger, trigger-test, mail, schedule, unschedule, watch, unwatch or new-session';
 
 
 /** `boite mochi ...` (`boite agent` before) from a bot's own thread. Authentication stays in the existing boite CLI. */
@@ -29,6 +30,9 @@ export async function botCommand(client: CoreClient, threadId: string, args: str
   // The open list and the nightly tidy's notes (open-cli.ts).
   const open = await openCommand(client, threadId, action, rest);
   if (open !== undefined) return open;
+  // Its own triggers and mailboxes (trigger-cli.ts).
+  const triggers = await triggerCommand(client, threadId, snapshot, action, rest);
+  if (triggers !== undefined) return triggers;
   switch (action) {
     case 'remember': {
       // --replace "<start of a line>" and --section "<heading>", anywhere among the words of the fact.

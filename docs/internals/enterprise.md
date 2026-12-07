@@ -64,6 +64,7 @@ Windows registry policies are not read yet; the file is the only source.
 | `network.push` | `false` | Web Push subscriptions are refused and nothing is sent to subscriptions kept from before. |
 | `pullRequests` | `false` | Boite runs no `gh` command: pull request discovery, linking, watching and the merged-PR question stop. |
 | `modelPrices` | `false` | The core never fetches public model prices from models.dev. The usage page prices with the rates the core already has: the last fetched table, else the one shipped with the build. |
+| `mailTriggers` | `false` | No mailbox is connected and none is read: a mochi's Mail trigger plan, client hand-over and access card, and the owner's Connect, are refused, and the Mail trigger reads stop. Connected mailboxes and their mails wait for the key to lift. Mail triggers read through the Gmail server of MCP Servers, so `mcp: false` closes them the same way, and also stops that server's sign-in, renewals and revocations. The Gmail server itself stays under the `mcp` key. |
 
 `true` on a boolean key, or a missing key, leaves the choice to the user. A
 setting a key locks reads back with the locked value, and an attempt to change
@@ -99,7 +100,8 @@ Local models only, nothing leaves the machine but what the user opens:
   "agentBrowser": false,
   "agentDesktop": false,
   "network": { "lan": false, "tailscaleServe": false, "groups": false, "contacts": false, "push": false },
-  "pullRequests": false
+  "pullRequests": false,
+  "mailTriggers": false
 }
 ```
 

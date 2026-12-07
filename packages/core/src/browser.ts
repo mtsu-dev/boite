@@ -60,6 +60,8 @@ import { BrowserDownloads } from './browser/downloads.ts';
 import { BrowserRecipes } from './browser/recipes.ts';
 import { historyChallenge, settleChallenge } from './browser/challenge.ts';
 import { networkCapture, networkCalls, networkDetail, NETWORK_BUFFERS, NO_NETWORK_BUFFERS, watchNetwork } from './browser/network.ts';
+import { consolePage, dropWithheldRecording, refuseConsolePicture, stopRecording, throwWithoutGoogleClient, withoutGoogleClient } from './browser/google-guard.ts';
+import { BROWSER_STEP_MS, RECORDING_ACT_MS } from './browser/steps.ts';
 
 /** The process scope of the agent browser's own processes, in the trace and the registry. */
 export const BROWSER_SCOPE = 'system:browser';
@@ -77,24 +79,6 @@ const DOWNLOAD_BEGIN_MS = 2000;
 const SCREEN_TURN_MS = 5000;
 const HISTORY_MAX = 100;
 const TAB_ID = /^browser:[a-zA-Z0-9:-]{1,100}$/;
-/**
- * What each step of a queued command may take before the command fails and
- * the conversation's next command runs; the work itself goes on unwatched.
- * `start`: a browser gets 60 s to answer its start (`START_TIMEOUT_MS` in
- * `browser/engines.ts`), then up to 30 s to restore its cookies.
- * `attach`: a few DevTools calls, each failing after 30 s (`browser/cdp.ts`).
- * `wake`: three sleep steps of 5 s, after a freeze of three more (`browser/sleep.ts`).
- * `act`: twice a DevTools call's 30 s, which covers a navigation (30 s, then 10 s
- * for the DOM), an evaluate (30 s and 5 s) and the longest wait an agent asks (15 s).
- */
-const BROWSER_STEP_MS: Readonly<Record<BrowserCommandStep, number>> = { start: 90_000, attach: 60_000, wake: 30_000, act: 60_000 };
-/**
- * A recording runs between its commands, under no bound; its own commands
- * evaluate in the recorder's page with 60 s each (`browser/recorder.ts`), and a
- * stop waits for the encoder. They get what the agent's CLI still waits (120 s),
- * less a margin, so the agent hears which step failed.
- */
-const RECORDING_ACT_MS = 110_000;
 /** Commands that only report state: they answer at once, never behind the conversation's queue. */
 const READS: ReadonlySet<BrowserAction['kind']> = new Set(['status', 'profiles', 'downloads', 'recipes', 'recipe-get']);
 const DISCARDED_RECORDING_ERROR = "the recording was discarded because the agent's turn ended while it was running: stop it with recording-stop in the turn that started it";
@@ -457,6 +441,16 @@ export class AgentBrowser {
    * finishes, since it may be changing the page.
    */
   command(params: RpcParams<'browser.command'>, signal?: AbortSignal): Promise<BrowserReply> {
+    // What Google's console shows of an OAuth client never reaches an agent (browser/google-guard.ts).
+    return this.#queued(params, signal).then(withoutGoogleClient, throwWithoutGoogleClient);
+  }
+
+  /** A finished download of the conversation, read by the core itself and deleted (agents/mail/mailboxes.ts). */
+  takeDownload(threadId: ThreadId, downloadId: string, maxBytes: number): Uint8Array {
+    return this.#downloads.take(threadId, downloadId, maxBytes);
+  }
+
+  #queued(params: RpcParams<'browser.command'>, signal?: AbortSignal): Promise<BrowserReply> {
     const { threadId, action } = params;
     this.#require(threadId);
     const problem = browserActionError(action);
@@ -731,13 +725,16 @@ export class AgentBrowser {
         await setAppearance(tab, action.colorScheme);
         this.#remote.stale(tab); return done();
       case 'screenshot': {
+        refuseConsolePicture(tab.url);
         // The core's own browser draws at `RENDER_SCALE`: its picture is given at the page's size (`shrink.ts`).
         // A page that cannot shrink it gets Chromium's own scaled capture; the desktop app's webview is left as its display draws it.
         const shrunk = tab.engine.hosted ? null : await this.#screen(tab, () => shrunkScreenshot((method, params) => this.#send(tab, method, params))).catch(() => null);
-        if (shrunk) return { tabId: tab.id, screenshot: { mime: 'image/png', base64: shrunk } };
+        // The page may have moved to the console while it was taken: the picture is checked against where the tab is now.
+        if (shrunk) { refuseConsolePicture(tab.url); return { tabId: tab.id, screenshot: { mime: 'image/png', base64: shrunk } }; }
         const clip = tab.engine.hosted ? null : await this.#evaluate(tab, '({x:scrollX,y:scrollY,width:innerWidth,height:innerHeight,scale:1/(devicePixelRatio||1)})', 5000).catch(() => null) as Record<string, number> | null;
         const shot = await this.#screen(tab, () => this.#send(tab, 'Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, ...(clip ? { clip } : {}) }), clip !== null) as { data?: string };
         if (typeof shot.data !== 'string') throw refused('the browser did not return a PNG screenshot');
+        refuseConsolePicture(tab.url);
         return { tabId: tab.id, screenshot: { mime: 'image/png', base64: shot.data } };
       }
       case 'diagnostics': return done(this.#diagnostics(tab, action.clear));
@@ -761,10 +758,12 @@ export class AgentBrowser {
         if (tab.network) { tab.network = null; await this.#send(tab, 'Network.enable', NO_NETWORK_BUFFERS); }
         return done({ capturing: false });
       case 'recording-start': {
+        refuseConsolePicture(tab.url);
+        await dropWithheldRecording(tab);
         if (tab.recorder?.running) throw refused('a browser recording is already running in this tab');
         if (tab.recorder?.result) throw refused('download or discard the previous recording first');
         tab.discarded = false;
-        const recorder = new TabRecorder(tab.engine.cdp, tab.sessionId, this.#machine);
+        const recorder = new TabRecorder(tab.engine.cdp, tab.sessionId, this.#machine, () => consolePage(tab.url));
         tab.recorder = recorder;
         try { await this.#screen(tab, () => recorder.start(action.frameRate ?? DEFAULT_BROWSER_RECORDING_FRAME_RATE, action.codec ?? DEFAULT_BROWSER_RECORDING_CODEC)); }
         catch (error) { if (tab.recorder === recorder) tab.recorder = null; throw refused(error instanceof Error ? error.message : String(error)); }
@@ -772,7 +771,7 @@ export class AgentBrowser {
       }
       case 'recording-stop': {
         if (!tab.recorder) throw refused('no browser recording has started in this tab');
-        return { tabId: tab.id, recording: await tab.recorder.stop() };
+        return { tabId: tab.id, recording: await stopRecording(tab, tab.recorder) };
       }
       case 'recording-read': {
         if (!tab.recorder?.holds(action.recordingId)) throw refused('recording not found in this browser tab');

@@ -31,7 +31,7 @@ export function watchBrowserBounds(node: HTMLElement, send: (rect: SurfaceRect |
       return box.width > 0 && box.height > 0 && win.getComputedStyle(overlay).visibility !== 'hidden'
         && box.left < rect.right && box.right > rect.left && box.top < rect.bottom && box.bottom > rect.top;
     });
-    const key = `${rect.x},${rect.y},${rect.width},${rect.height},${currentZoom()},${covered}`;
+    const key = `${rect.x},${rect.y},${rect.width},${rect.height},${currentZoom()},${win.devicePixelRatio},${covered}`;
     if (key !== last) {
       last = key;
       send({ x: rect.x, y: rect.y, width: rect.width, height: rect.height }, covered);
@@ -51,6 +51,19 @@ export function watchBrowserBounds(node: HTMLElement, send: (rect: SurfaceRect |
       last = '';
     } else schedule();
   }
+  // A screen of another density or a new text size can leave the layout as it
+  // was: only the pixel ratio changes, and the page is placed by it.
+  let density: MediaQueryList | null = null;
+  function followDensity(): void {
+    density?.removeEventListener('change', densityChanged);
+    density = typeof win.matchMedia === 'function' ? win.matchMedia(`(resolution: ${win.devicePixelRatio}dppx)`) : null;
+    density?.addEventListener('change', densityChanged);
+  }
+  function densityChanged(): void {
+    followDensity();
+    schedule();
+  }
+  followDensity();
   const resize = new ResizeObserver(schedule);
   for (let parent: HTMLElement | null = node; parent; parent = parent.parentElement) resize.observe(parent);
   // Class and style changes cover sidebar folding, panel dragging and overlay placement.
@@ -73,6 +86,7 @@ export function watchBrowserBounds(node: HTMLElement, send: (rect: SurfaceRect |
     resize.disconnect();
     mutations.disconnect();
     offZoom();
+    density?.removeEventListener('change', densityChanged);
     win.removeEventListener('resize', schedule);
     doc.removeEventListener('scroll', schedule, true);
     doc.removeEventListener('transitionrun', schedule, true);

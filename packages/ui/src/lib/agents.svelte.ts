@@ -1,5 +1,5 @@
 import { errorText } from './errors';
-import { RpcErrorCode, type AgentProfile, type AgentStatus, type AgentsSnapshot, type RpcParams, type RpcResult, type AgentsRpcMethods, type ThreadSummary } from '@boite/contracts';
+import { RpcErrorCode, type AgentProfile, type AgentStatus, type AgentsSnapshot, type RpcParams, type RpcResult, type AgentMailRpcMethods, type AgentsRpcMethods, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure } from './rpc-error';
 import type { Store } from './store.svelte';
 import { fill, strings } from './strings';
@@ -335,7 +335,7 @@ export class AgentsView {
       }
     } catch (error) { if (!this.disposed) this.loadError = errorText(error); }
   }
-  async call<M extends keyof AgentsRpcMethods>(method: M, params: RpcParams<M>): Promise<RpcResult<M> | null> {
+  async call<M extends keyof AgentsRpcMethods | keyof AgentMailRpcMethods>(method: M, params: RpcParams<M>): Promise<RpcResult<M> | null> {
     if (this.pending || this.disposed) return null;
     this.pending = true; this.error = '';
     try {

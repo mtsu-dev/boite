@@ -604,8 +604,77 @@ reads no commands from Muse's session protocol.
   `providers.updated` follows. Whoever must know what is installed right now
   waits for it, five seconds at most: `providers.list`, `providers.reload`,
   the turns a restart hands over, and the version read after an update, whose
-  updater has just rewritten the program. A program that could not be run is
-  passed over for the candidate behind it and asked again a minute later. A
+  updater has just rewritten the program. A `providers.list` answer that shows
+  a change no client has heard of yet sends `providers.updated` first.
+  Reloads run one after the other, and each announces its change only once
+  the default accounts of what it loaded are stored; a reload that cannot
+  store them fails, announces nothing and puts back the providers last
+  announced. The default accounts of one reload are stored with their first
+  status in one journal transaction, all or none, and announced only once all
+  are stored; text still waiting to be streamed into the journal is written
+  before that transaction, so its rollback cannot drop it. Turning a provider
+  on or off takes its turn in the same queue. Adding or removing a local command
+  writes or deletes its descriptor in the same turn of that queue, so no other
+  reload reads the file before its own; a failed add deletes the file again,
+  and a removal moves the file aside (`<id>.json.removing`, which the loader
+  skips) and renames it back when its reload fails, so the provider and its
+  file return together. The decision that a removal stands is a journal
+  setting (`provider-removed:<id>.json`) written as the last step of the
+  transaction that stores the reload's default accounts, before any client
+  hears of them or of the removal: when that transaction fails, at its commit
+  included, the reload fails, its new default accounts and the setting with
+  it, and the provider stays. The file set aside is deleted only once the
+  transaction committed, then the setting; a file the disk keeps (held open on
+  Windows) stays with its setting until the next start. A removal first clears
+  what an earlier one of the same file left. Before the first load, and at the
+  start of each turn of the queue, when no removal runs, the core deletes a
+  set-aside file whose setting is there or whose `<id>.json` is back, and puts
+  back one with no setting: its removal never finished, and it may be the only
+  copy of a provider the clients still list. A setting whose file is gone goes
+  too. What it cannot settle is logged and the start or the turn goes on. An
+  account's status is judged on the providers the clients were last told of,
+  and `accounts.check` waits until no reload runs or waits, so a check during
+  a removal that then fails neither stores nor answers an error; a check made
+  inside a reload (a sign-in ending then) reads the setup before it, and the
+  account's next check reads the new one. A fresh check (`refresh`) waits,
+  once the agent answered, until no reload runs or waits, and asks again under
+  the setup then loaded when a reload changed or put back its provider; it
+  stores nothing before, and in that same step, with no reload able to begin
+  in between. It also asks again when the gateway started serving its agent
+  or the agent was turned off meanwhile, and so answers as those do. A
+  sign-in refusal a turn recorded since the check began is newer than its
+  answer: the check leaves it in place. The check that ends a sign-in reads
+  the new login, so only a refusal recorded after the agent answered stays
+  over it. The end of a sign-in looks its provider up, and chooses that check,
+  once no reload runs or waits: a removal waiting on a reload that fails does
+  not fail the sign-in. A start or a queue turn judges removal records only
+  on the names it read: a folder it cannot read or reach (a folder above it
+  that cannot be crossed included), or a file it cannot reach, keeps its
+  record; only a folder that is not there counts as empty.
+  Adding
+  an account waits until no reload runs or waits, so a provider a failing
+  reload takes back does not keep an account added meanwhile. Default accounts made outside a reload (a
+  gateway turned on, a Muse pool found) and the account checks that go with
+  them wait until no reload runs or waits; a gateway change clears the sign-in
+  refusals of the accounts it serves at once, judged on the descriptors the
+  clients were last told of (a running reload's may yet be undone); once a
+  reload that passed made the gateway, as it then stands, serve another
+  account, that account's refusal from before the change goes too. A refusal the agent records after
+  the change stays, and a model read waiting behind another in its account does
+  too before it looks at the provider. A default account whose files cannot be prepared (a
+  full disk) is stored all the same, with a warning in the log. A
+  removal checks for running turns in that turn too, so a turn started while
+  it waited keeps its agent. A `providers.list` that overlaps a reload does
+  not wait for it: it answers the list last announced. A `providers.probe`
+  waits until no reload runs or waits, once when asked and again when its read
+  starts, after any version read it waited on, so it reads under the setup the
+  clients were last told of; a read that a reload's new descriptor overtakes
+  before it answers is neither published nor saved. An install that ends while
+  a reload runs or waits leaves the default accounts to that reload's strict
+  announce, tells the clients once the queue is empty, and only then reports
+  the release installed; until that report the install counts as running, so an
+  uninstall is refused. A program
+  that could not be run is passed over for the candidate behind it and asked again a minute later. A
   provider that is turned off is listed from what is already known and its
   program is never asked; turning it on asks it. A launcher script that
   stays the same while the program behind it changes is covered by one check
@@ -1147,7 +1216,8 @@ and the refusal is returned.
 
 The provider's details offer Remove provider. `providers.removeLocal` refuses a
 shipped provider and a provider with a turn running, releases its warm
-processes and deletes the file. Accounts and threads stay, and come back when
+processes and removes the file; when the reload after it fails, the file
+comes back and the provider stays. Accounts and threads stay, and come back when
 the same name is added again. Both methods are the owner's; there is no edit,
 only remove and add.
 

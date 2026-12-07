@@ -58,7 +58,10 @@
 
   let provider = $derived(choice ? store.providerOf(choice.providerId) : null);
   let selectedModel = $derived(store.modelOf(choice));
-  const loading = $derived(!provider && store.startupListPainted && !store.booted && store.connection !== 'closed');
+  // Drawn from the saved copy while the machine has not answered yet: the chip shows the model it kept, and a pick,
+  // which the machine applies, waits for it.
+  const waiting = $derived(store.startupListPainted && !store.booted && store.connection !== 'closed');
+  const loading = $derived(!provider && waiting);
   // The model's name, or its agent's while the agent picks the model itself;
   // the login only when the agent has several to tell apart.
   let label = $derived.by(() => {
@@ -74,7 +77,8 @@
 
   /** Opens the popover once its chunk is there (a slash command, a removed account's chip); a read-only chip says why instead. */
   export async function reveal() {
-    if (loading) return;
+    // The shortcut does what a click does on the faded chip: nothing until the machine answers, a moment after.
+    if (waiting) return;
     if (readonly) { note.show(); return; }
     if (!popover.open) toggle();
     await parts.ModelPickerMenu.load().catch(() => undefined);
@@ -122,7 +126,7 @@
     aria-label={actionLabel ?? [label, accountLabel].filter(Boolean).join(', ')}
     title={actionLabel ?? (hint || (locked ? strings.composer.lockedHint : strings.composer.picker))}
     data-testid={actionLabel ? 'recovery-model-picker' : 'composer-picker'}
-    disabled={disabled || loading}
+    disabled={disabled || waiting}
     bind:this={trigger}
     data-preload-view="model"
     onclick={toggle}

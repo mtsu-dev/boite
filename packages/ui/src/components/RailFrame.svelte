@@ -261,10 +261,8 @@
   /* Scrolled: the head reads as an opaque edge the rows pass under, so no sliced card title shows through the
      3 px fade; the top fade as deep as the foot's. */
   .scroll.scrolled { --mask-top: var(--fade); }
-  /* The project list settles on a boundary (Sidebar.svelte names them), close by only, so a long fling still ends
-     where it was thrown; a drag's own auto-scroll is never pulled back to one. */
-  .scroll[data-project-list] { scroll-snap-type: y proximity; }
-  :global(:is(html.thread-dragging, html.project-dragging)) .scroll { scroll-snap-type: none; }
+  /* No scroll snapping: the list stays where the user leaves it. Proximity snapping pulled a list stopped short of a
+     card onto it, back over what the user had just scrolled to (Sidebar.svelte's open Mochis category, one tall block). */
   .scroll > :global(*) { flex-shrink: 0; }
   .scroll-end { display: block; height: 1px; margin-top: -1px; pointer-events: none; }
 

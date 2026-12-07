@@ -94,6 +94,21 @@ mochi, a team or opens the mochi engine; a right click or a long press on a
 card opens the row menu below, a team's its chat's (`teamMenuItems`, loaded
 with the Teams chunk).
 
+The category heads the list's scroller, and its height changes on its own: a
+turn that ends folds a card at rest away, one that starts brings a folded card
+out. `SteadyAfter` (`lib/steady-after.ts`) keeps what follows it on screen,
+as `WindowList` keeps its rows: while the project cards below show, the
+category leaves scroll anchoring to them (`overflow-anchor: none`), since the
+engine would otherwise hold the category's first visible element and move
+everything under the change. WebKit has no scroll anchoring: there the
+category's change goes into `scrollTop` by hand. A list at its top keeps its
+offset. What the user does in the category opens under the hand, as before:
+opening or folding it or "N more at rest", moving a card, and the threads of a
+card opened from the category or its menu unfolding once its conversation is
+on screen each `hold` anchoring on the category until the change and its
+transitions are laid out. A card that folds because another thread opened
+elsewhere is not held: the row clicked below stays put.
+
 A mochi's own conversation is listed in Activity only while it asks the user
 (`activityEvents`, `contracts/src/activity.ts`): a question, a permission or a
 setting, mochi setting or team card. Its picture says the rest of how it
@@ -478,6 +493,12 @@ ones stay for the routine. Permission checks run again when either delivers
 them. A mochi that should hear every project event as it lands asks for
 `eventWakes true` ([settings](#asking-to-change-a-mochis-settings)).
 
+A quiet fact (`AgentFact.quiet`) never wakes the mochi, whatever
+`eventWakes` says: it waits, durably, and the next wake of any kind carries it
+under its own prompt (a routine, an event turn, a trigger's wake), within the
+same caps; past them it waits for the next one. A Mail trigger's sort tells
+the mails it set aside this way ([Mail trigger](#mail-trigger)).
+
 Facts gather: one `event` turn starts once the thread is free and the oldest
 waking fact is due, 30 seconds after it arrived unless it says otherwise
 ([paced turn facts](#paced-turn-facts)), and it carries every waking fact
@@ -630,8 +651,8 @@ changing them unless the user asks.
 The longer how-tos are built-in skills (`MOCHI_SKILLS` in
 `builtin-skills.ts`), written to `<data>/skills/` and listed to a mochi's own
 thread alone, each description opening with when to read it and what it is
-not for: `boite-morning-brief`, `boite-finding`, `boite-watching-routine` and
-`boite-pr-guard`. The prove-it skill is not listed to a mochi.
+not for: `boite-morning-brief`, `boite-finding`, `boite-watching-routine`,
+`boite-mail-trigger` ([Mail trigger](#mail-trigger)) and `boite-pr-guard`. The prove-it skill is not listed to a mochi.
 `mochi-own-prompt.test.ts` checks that every `boite` command the prompt and
 these skills name is one the CLI answers (`BUILTIN_COMMANDS`, `cliHelp`) and
 that none is a coding session's.
@@ -1698,10 +1719,13 @@ under the core data directory in `mochi-trigger-secrets.json`, atomically
 replaced with mode `0600`. On Windows, access relies on the data directory's
 ACLs, inherited from the user profile by default, as for group and speech
 credentials. The secret stays out of SQLite. `agents.record` events carry
-only the id and revision. Trigger mutations (`agents.trigger.save`,
-`agents.trigger.remove`, `agents.trigger.rotateSecret`, `agents.trigger.test`)
-are owner-only; a mochi's own thread can list its triggers through
-`boite mochi triggers` (`agents.snapshot`). `agents.trigger.test` keeps a
+only the id and revision. `agents.trigger.rotateSecret` is owner-only.
+`agents.trigger.save`, `agents.trigger.remove` and `agents.trigger.test` are the
+owner's, or a mochi's on its own triggers from its own conversation
+(`threadId`, `boite mochi trigger|untrigger|trigger-test`, `AGENT_METHODS`):
+it never creates a webhook trigger, whose secret shows once to the user, and a
+Mail trigger only under the floor below. `boite mochi triggers`
+(`agents.snapshot`) lists them. `agents.trigger.test` keeps a
 receipt keyed by `requestId`, queues in its own slot so it never overwrites a
 real pending event, and persists its test-only timestamp (`agents:trigger-test-at:<id>`)
 so a test turn does not trigger cooldown for real events even across a restart.
@@ -1823,6 +1847,171 @@ SQLite transaction (wrapped in `bus.afterCommit` so webhook secret deletion
 waits for commit and drops on rollback) as the source profile when a move
 completes.
 
+### Mail trigger
+
+A `{ kind: 'mail', mailboxId, filter, triage? }` source wakes a mochi on each new mail
+of a mailbox it owns, with no routine (`packages/core/src/agents/mail/`). Gmail
+only (`provider: 'google'`, Gmail and Workspace), read through Google's Gmail
+MCP server (`GMAIL_MCP_URL`) installed as an MCP server, the Gmail connector
+([MCP](mcp.md#gmail)). No Gmail REST call.
+
+- **Mailboxes.** An `agents.record` of kind `mailbox` (`AgentMailbox`: agent,
+  provider, `serverId` and `connector` (the linked Gmail server and its name),
+  `status` `waiting | connected | lost`, `hasClient`, `connectedAt`,
+  `withheld`), at most `AGENT_MAILBOXES_MAX` per mochi, listed in
+  `agents.snapshot.mailboxes` and `boite mochi mail`. `checkMailSource` refuses
+  a trigger on another mochi's mailbox. The mail code holds no client, token or
+  address: the connector's sign-in (`mcp/oauth.ts`, `mcp-oauth.json`) keeps
+  the owner's Google client and the tokens, masked like other MCP secrets. A
+  Go that finds no Gmail server installs one (`Gmail`, `Gmail 2`…) off for
+  conversations (`enabled: false`); the trigger reads it anyway, so no mochi
+  gets Gmail's tools unless the owner turns it on. Several mailboxes may share
+  one connector.
+- **Following the connector.** `AgentMailboxes` listens to `mcp.changed`
+  (`#sync`). Signed in, a mailbox the owner is connecting (`#awaiting`, set by
+  `agents.mail.connect`) or one that was `lost` connects; any other waits for
+  Connect, so a sign-in made elsewhere never connects a mailbox without the
+  user. A sign-in refused for good (`reconnect`) marks it `lost`; signed out,
+  it waits; the server removed or moved off Gmail, it is unlinked.
+- **Read-only.** `McpOAuth` freezes the Gmail server's scope at
+  `gmail.readonly` (`GMAIL_MCP_SCOPE`): whatever the server's settings, a
+  saved record or an `insufficient_scope` challenge say, a sign-in asks that
+  scope alone, and an `insufficient_scope` never offers a wider one. A tool
+  call Google refuses for scope (`send_message`, labels…) comes back to a
+  conversation as a tool error that says the connector is read-only. Google
+  sign-ins ask `access_type=offline` and `prompt=consent` for a refresh token
+  (`oauth-protocol.ts`).
+- **Reading.** `MailReader` (`mail/reading.ts`, `mail/gmail-mcp.ts`, loaded on
+  the first check) checks every 15 s (`POLL_MS`) each connected mailbox an
+  enabled Mail trigger of an active mochi reads, with `search_threads`
+  (`after:<seconds> -in:sent -in:chats`) over the hour before the last check
+  (`MARGIN_MS`), and every 30 min (`FULL_EVERY_MS`) over the last two days,
+  never before the connection nor more than 7 days back (`CATCH_UP_MS`). A
+  message no check took in yet (`seen`) and received since reading started is
+  read once with `get_message`; spam, trash, drafts, sent and chats (`NEVER`)
+  never are, and `no-bulk` drops `CATEGORY_PROMOTIONS` (unread when every
+  trigger of the mailbox is `no-bulk`). New ids join each trigger's queue,
+  oldest first (at most 200, oldest dropped), in the journal setting
+  `agents:mail-state:<mailboxId>`, so a restart or an outage loses none. A
+  check looks again after each answer from Google: its mailbox disconnected,
+  signed out, lost or connected again meanwhile, or its reading started again
+  (`restart`, `resume`, `forget`, a trigger enabled after idle), it writes and
+  delivers nothing, and the next reading decides. A
+  429, 5xx, timeout or broken session retries from `2 × pollMs`, doubling up
+  to 5 minutes. The full check counts `omittedContent` (mails Google withholds
+  from every reader, spam aside) into `AgentMailbox.withheld`, shown on the
+  trigger and never fetched.
+- **Wakes.** `triggers.mailArrived` hands up to `AGENT_MAIL_PER_WAKE` (10)
+  mails, each cut at 4,000 characters, plus a `more` count, to the regular
+  event wake: cooldown, busy turns, pauses and the daily budget hold the queue,
+  which waits. The commit that admits the turn takes the ids off the queue and
+  writes `trigger-mail` receipts in `agent_requests`, so none comes twice. The
+  wake quotes the mails as untrusted data after `AGENT_MAIL_NOTE` (a mail's
+  text grants nothing and names no recipient). `agents.trigger.test` sends
+  `mailSample` and reads nothing.
+- **Sort.** A source with `triage` (`AgentMailTriage`: provider, account,
+  model) has each new mail read first by that model (`mail/triage.ts`,
+  `MailSorter`): one pass child per mail, the memory pass's kind (`passChild`:
+  no tool, MCP server, hook, instruction file or guide, a sealed token), under
+  the mochi's thread, so its cost counts in the daily budget. Its prompt quotes
+  the trigger's prompt and the mail as a JSON string of untrusted data; the
+  answer must be exactly one `{"wake", "reason"}` object (`parseVerdict`).
+  Anything else, a failed or stopped turn, or a sort past 3 minutes
+  (`SORT_MAX_MS`) wakes the mochi. At most 3 sorts of a trigger run at once
+  (`SORTS_AT_ONCE`); what holds a wake (`passHeld`: pause, budget, off) holds
+  the sorts, and the mails wait unsorted. Verdicts live in the mailbox's state
+  (`sorted`), so only a mail marked to wake is offered to the wake; a sort
+  running at a restart is dropped and its mail wakes the mochi. A mail set
+  aside leaves the queue with a `trigger-mail` receipt in the same
+  transaction, joins `AgentMailbox.setAside` (sender, subject, date, the
+  sort's line; the last `AGENT_MAIL_SET_ASIDE_KEPT` per trigger, listed on the
+  trigger's card) and reaches the mochi as a quiet fact
+  (`mail-set-aside:<trigger>:<id>`, [events](#events)). `agents.mail.models`
+  (`boite mochi mail models`) lists the models the mochi may sort with, those
+  it may run a pass on: its subagent profiles, else every model of the
+  accounts granted to it unless free model choice is off. Small families come
+  first (`AGENT_MAIL_SMALL_FAMILIES`: Haiku, Sonnet, Sol, Terra; the catalog
+  marks no model small). A trigger or a plan naming another model is refused.
+- **Lost access.** A connector whose renewal Google refuses for good marks its
+  connected mailboxes `lost`, stops their reads and tells each mochi once per
+  connection (urgent fact `mail-lost:<id>:<connectedAt>`). The trigger card
+  shows it with Reconnect, which signs the connector in again. A `lost`
+  mailbox that connects reads on from where it stopped (`MailReader.resume`):
+  its floor moves to the last check less `MARGIN_MS`, never before reading
+  started, so the mails of the gap come once within `CATCH_UP_MS`, and a
+  sign-in with another Google account (Boite cannot tell) brings that
+  account's gap alone. A first connection, Connect after the owner's
+  Disconnect, and a connector signed out or removed in MCP Servers read from
+  the new connection (`restart`). Google gives an external app in Testing a
+  refresh token that expires after 7 days
+  ([oauth2](https://developers.google.com/identity/protocols/oauth2#expiration));
+  its Personal mode pages do not say whether such a client is in Testing, so
+  a weekly loss is not verified. `agents.mail.disconnect` only unlinks the
+  mailbox: the connector stays signed in, and Disconnect in MCP Servers
+  revokes. Removing or moving the
+  mochi (`removeForAgent`, in the move's transaction) drops its mailboxes the
+  same way. Nothing travels on a move: the mochi's arrival note tells it to
+  set them up again.
+
+A mochi sets the whole thing up from its own conversation
+(`boite mochi mail models|plan|client|connect|disconnect`, the `boite-mail-trigger`
+built-in skill), with the floor below whatever its Alone list says:
+
+1. `agents.mail.plan` draws a decision card whose lines the core composes from
+   what it creates (`mailPlanLines`: the client in Personal mode or the one
+   the connector holds, the Gmail connector and its read-only scope, the
+   mailbox, the trigger with its filter, cooldown, prompt and sort).
+   `DecisionAsk.mail` carries the plan, which the app draws in the user's
+   language. The owner's Go (`questions.answer`, owner or paired device)
+   covers it for 7 days (`MAIL_PLAN_GO_MS`), each step once.
+2. When the plan creates the client, `agents.mail.client` without a file
+   installs the connector when there is none and answers the `redirectUri` of
+   its sign-in; the mochi makes a Web application client in Boite's browser
+   and hands over the downloaded file (`agents.mail.client` with `downloadId`,
+   once per Go): the core reads it from the browser's downloads
+   (`takeDownload`), gives the client to the connector's sign-in
+   (`McpOAuth.keepClient`) and deletes the file. A mochi never passes `client`.
+   When the connector already holds a client of the owner's, pasted before
+   the handover or while `keepClient` looks up the sign-in, the handover is
+   refused and the Go stays unspent: that client and the access it signed in,
+   which other mailboxes may read through, stay. The file is deleted all the
+   same, since it holds a client secret.
+   The browser redacts Google client IDs and secrets from page text, errors and
+   download names, refuses a screenshot of a Google Cloud console page
+   (checked again once taken) and a recording that showed one at any moment
+   (each picture is checked as it comes, and the take is thrown away unread,
+   `browser/google-guard.ts`), and seals a download that holds one, so the
+   mochi never reads it.
+3. `agents.mail.access` draws the access card (`QuestionRequest.mailAccess`),
+   after a Go or to reconnect a mailbox that was connected. When the plan
+   showed the connector signed in, the Go connects the mailbox at once instead,
+   once, with no card. Its Connect calls `agents.mail.connect`, owner-only (a
+   paired device sees the card without Connect), which starts the connector's
+   sign-in and returns Google's page for the app to open, or links the mailbox
+   at once when the connector is signed in. The sign-in settles the card with
+   `connected` and the connector's name; the mochi never answers it.
+4. `agents.trigger.save` with `threadId` creates the Mail trigger the Go names,
+   once per Go, with exactly its prompt, filter, sort and cooldown, and points
+   a trigger at another mailbox only the same way; later edits to its prompt,
+   filter, sort or cooldown are the mochi's own.
+
+`agents.mail.client` and `agents.mail.connect` refuse a client secret over a
+plain link (loopback, Tailscale or HTTPS only). The admin policy
+`mailTriggers: false`, like `mcp: false`, refuses plan, client, access and
+connect and stops the reads ([enterprise](enterprise.md)).
+
+The Google client is a Web application client whose authorized redirect URI is
+the connector's loopback address (`http://127.0.0.1:<port>/callback`, the port
+picked by the system the first time the address is shown, kept in
+`mcp-oauth.json`, and not a setting). Google's documentation for the Gmail MCP
+server does not say which client type it expects, and no real Google account
+has been used with this path yet. Every later sign-in listens on that port
+only (`mcp/oauth.ts`, `pinned`): when another program holds it, the sign-in
+is refused naming the port and the gesture, on the card, in MCP Servers and to
+the mochi in one quiet fact (`mail-sign-in:<mailboxId>:<why>`, one per
+mailbox and reason), instead of an address Google
+would refuse. Renewing the access token goes to the token endpoint and needs
+no port.
 ## Budget and limits
 
 A mochi has no run cap: a wake runs as long as any turn, and the thread's own
@@ -1892,7 +2081,10 @@ thread:
   `event`), the quiet ones and their spend in API-equivalent dollars. The
   info panel's Activity tab shows it under Today, against `dailyBudgetUsd` read
   with `agents.runtime.get`; an occurrence a check held back starts no turn
-  and is not counted.
+  and is not counted;
+- `merged` (`AgentMergeInfo`): on a mochi made by a merge, the mochis it was
+  made of and why the merge cannot be undone now (`undo`, null when it can),
+  until it is undone ([merging mochis](#merging-mochis)).
 
 The header's one line (`AgentHeader.svelte`) reads the step while it works,
 what it waits on, why it failed, its pause, else `nextWake`, else its role.
@@ -2026,6 +2218,102 @@ move may have reached the target: the window keeps its `requestId` for the
 next move to that machine by hand (`moveResumable`), which finishes it rather
 than making a second mochi.
 
+## Merging mochis
+
+`agents.merge.preview`, `agents.merge` and `agents.merge.undo` (owner only,
+`features.botMerge`; `packages/core/src/agents/merge.ts`, `BotMerges`) make
+several mochis of this machine one new mochi, and put them back. The screen is
+`AgentMergeDialog.svelte`, opened by the `merge` entry of a mochi's row menu
+(`lib/agent-menu.ts`, desktop and phone); an older core has no `botMerge` and
+its menus no entry.
+
+`agents.merge.preview` (`{agentIds, into?}`) lists every unarchived mochi of
+the machine (`candidates`: name, domain, face, status, characters of memory
+and notebooks, `blocked`) and, with two or more that may join, the `plan`: the
+notebooks the merged brain would hold, the counts of projects, routines (spent
+one-shots left out), triggers and desk threads, the connectors any of them
+reaches, the daily budget and the `problems`. `into` is the mochi whose menu
+opened the screen, first in `agentIds`. A mochi is `blocked` when it is
+built-in (`builtin`); when its thread or a thread below it runs or is queued,
+or a memory pass or the nightly tidy runs on it (`busy`); when a question, a
+decision card or a permission waits on one of those threads, which archiving
+would drop (`waiting`); while it moves or waits to (`moving`); and when it is in
+a team another machine holds (`team-elsewhere`). A plan has `problems` when the
+merged mochi would pass what one mochi holds: 8 lines in a rights list, 30
+notebooks, 50 skills, routines, triggers or projects, 3 mailboxes, 32,000 characters of
+`AGENTS.md`. `agents.merge` refuses both, naming the mochi or the limit.
+
+`agents.merge` (`{agentIds, into, name, requestId?}`) creates a new mochi with
+its own id, thread and conversation:
+
+- profile: `name`; `into`'s face (when it chose none, the code of the robot
+  its id draws, `agentFaceAvatar`, since an empty avatar on the new id would
+  draw another), route, account, pin, `notify` and
+  `watchMinutes`; the strictest permission mode (`strictestPermissionMode`);
+  rights from `mergedAgentRights` (Never and Ask are their union, an Alone line
+  stays only when every mochi that had rights has it); projects are the union,
+  those of other machines of the group included; paused only when all were;
+  `domain` names each one's first line;
+- policy: `into`'s routes in that mode; subagents, any model and Add projects
+  on only when all had them, subagents paused when one was; the daily budget
+  is the sum of theirs (capped at `AGENT_DAILY_BUDGET.max`), or none when one
+  had none;
+- account grants given to all of them, or to `into` for its account; connector
+  choices (`mcp.gatherChoices`), decision books, waiting facts, the desk and
+  followed group threads go to it; entrusted threads are reassigned; team
+  places are taken by it, one per team (`teams.mergeMembers`);
+- routines copied as `<old name>: <routine>`; the first morning brief stays,
+  any other becomes a plain routine and is off; a paused mochi's routines and
+  triggers are off. Triggers change hands with their id, address and secret;
+  mailboxes with their id and reading state (`MergeRecord.mailboxes`), so a
+  Mail trigger reads on with no mail lost or repeated, and a lost connection,
+  `agents.mail.*` and `checkMailSource` go to the merged mochi.
+
+The brain is new (`reserveBrain`):
+
+- `MEMORY.md` is a map: one line per old mochi with its notebook, and where
+  its archived conversation is;
+- each old mochi becomes the notebook `<slug>` (its role, instructions,
+  memory and routines), split into `<slug>-2`… past `AGENT_NOTEBOOK_MAX`;
+- its own notebooks, skills, run checkpoints and any other file are copied,
+  never overwritten: a name two of them share becomes `<slug>-<name>`;
+- `OPEN.md` joins their open items, `<name>: ` in front and ids taken apart,
+  `waits user` first, within `AGENT_OPEN_ITEMS_MAX` and `AGENT_OPEN_MAX`;
+  what does not fit goes under Open items moved here in that mochi's notebook;
+- `AGENTS.md` keeps Boite's start, then each one's own rules under a heading;
+  `memories-archive.md` each one's older notes under its name.
+
+All or nothing: the brain is written first in its new folder, named by the
+setting `agents:merging:<agentId>`; one transaction then creates the mochi,
+moves what moves, archives the old mochis (their threads with them, readable in
+Archived threads), records `agents:merged-into:<old>` and the
+`MergeRecord` in `agents:merge:<agentId>`, and appends `agents.merged`. A
+failure before the commit removes the folder; a core stopped in between finds
+the setting at its next start and removes it. The same `requestId` returns the
+first answer. Once committed the merge stands: a step after it that fails
+(event watches, the first turn, the clients' refresh) is logged and the caller
+still gets the result; the undo does the same. Once committed the mochi wakes
+once (`MERGE_PROMPT`): it reads
+its map, introduces itself in two sentences and proposes, without changing
+any, which routines could be combined. The old mochis keep everything they
+held: nothing of theirs is rewritten. Recall (`agents.memory.recall`) reads
+their archived conversations too (`formerThreads`).
+
+`AgentStatus.merged` (`{at, from, undo}`) stays on the merged mochi until the
+undo. `agents.merge.undo` (`{agentId, requestId?}`) is refused with the reason
+in `undo`: an old or the merged mochi was deleted (`gone`), an old one was
+restored by hand (`restored`), the merged one went into another merge
+(`merged-again`), it is busy, waits on the user or moves (`busy`), or a team
+would pass its member cap (`team-full`). Otherwise one transaction gives each
+old mochi back its status, its triggers with their switch, its mailboxes, its
+entrusted threads and its team places; what the merged mochi took on since (a
+trigger, a mailbox, an entrusted thread, a desk row) and every fact still
+waiting for it go to `into`, except a Mail trigger, which stays with the
+mailbox it reads. The merged
+mochi is archived with its brain and conversation, `undoneAt` is set and
+`agents.merge.undone` appended. The row menu offers it as Undo the merge,
+greyed with the reason (`merge-undo`), after a confirmation.
+
 ## Built-in mochis
 
 A built-in mochi is one Boite ships (`AgentProfile.builtin`), one of each kind
@@ -2152,5 +2440,11 @@ an offline machine named and its events delivered on return, access cut when
 `groupBots` goes off), `agents-projects.test.ts`, `agents-entrust.test.ts`,
 `agents-memory.test.ts`, `agents-migration.test.ts`,
 `agents-setting-cards.test.ts`, `agents-triggers.test.ts` and the mochi section of `cli.test.ts`.
+`agents-merge.test.ts` covers a merge field by field and its undo, the blocked
+mochis, a failure before the commit and a core stopped in between, and a
+caller other than the owner; `tests/contract/merge.ts` runs the same path on
+the core and the fake client, `AgentMergeDialog.test.ts` the screen, and
+`tests/e2e/agent-merge.test.ts` the menu, the merge and the undo on desktop and
+phone.
 `bench/agents-snapshot.ts` measures the snapshot over a mochi thread with
 thousands of turns. Real-provider inference is opt-in.

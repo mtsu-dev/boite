@@ -8,7 +8,7 @@
   import { hasConversation } from '../../lib/agent-new-session';
   import { botLeaving, leavingLine } from '../../lib/agent-move-flow';
   import { railBotState, type RailBotState } from '../../lib/app-rail';
-  import { agentRows, liveActivity, previewOf, waitingOn, type ActivityKind, type AgentMood, type AgentRowData, type AgentsView } from '../../lib/agents.svelte';
+  import { agentRows, liveActivity, previewOf, statusOf, waitingOn, type ActivityKind, type AgentMood, type AgentRowData, type AgentsView } from '../../lib/agents.svelte';
   import { contextMenu } from '../../lib/context-menu.svelte';
   import { experimentOn } from '../../lib/experiments.svelte';
   import type { AgentPane } from '../../lib/store/layout.svelte';
@@ -153,7 +153,7 @@
   /** The row's menu, answered through the bot's own machine; the toast it may raise is the page's. */
   function menu(event: MouseEvent, machine: Machine, owner: AgentsView, id: string) {
     const agent = owner.snapshot?.profiles.find(p => p.id === id);
-    const items = agent ? agentMenuItems(owner.store, agent, { open: owner === view && active === id, phone: phone.current, leaving: botLeaving(owner, id) !== null, conversation: hasConversation(owner, id) }) : [];
+    const items = agent ? agentMenuItems(owner.store, agent, { open: owner === view && active === id, phone: phone.current, leaving: botLeaving(owner, id) !== null, conversation: hasConversation(owner, id), merged: statusOf(owner.snapshot, id)?.merged ?? null }) : [];
     if (!agent || !items.length) return;
     contextMenu.open(event, items, action => pickAgentAction(owner, agent, action, {
       open: () => onopen(machine, id),

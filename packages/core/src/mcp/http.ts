@@ -170,6 +170,16 @@ export function readMcpEvents(body: ReadableStream<Uint8Array>): ReadableStream<
   }));
 }
 
+/** The id of a single `tools/call` request, or undefined for anything else. */
+function toolCallId(body: string | undefined): string | number | undefined {
+  if (body === undefined) return undefined;
+  try {
+    const message = JSON.parse(body) as { method?: unknown; id?: unknown } | null;
+    if (message === null || typeof message !== 'object' || Array.isArray(message) || message.method !== 'tools/call') return undefined;
+    return typeof message.id === 'string' || typeof message.id === 'number' ? message.id : undefined;
+  } catch { return undefined; }
+}
+
 function upstreamError(status: number): Response {
   return new Response(`The upstream MCP server returned HTTP ${status}`, { status });
 }
@@ -253,6 +263,12 @@ export class HttpMcpProxy {
         if (session === undefined) observe = message => { opened.protocol = initializedProtocol(message) ?? opened.protocol; };
       }
       if (!response.ok) {
+        // A read-only server refused a tool: the caller reads why as the tool's error, rather than a status it may retry.
+        const call = response.status === 403 && method === 'POST' && this.server.readOnly !== undefined ? toolCallId(body) : undefined;
+        if (call !== undefined) {
+          await response.body?.cancel().catch(() => undefined);
+          return Response.json({ jsonrpc: '2.0', id: call, result: { content: [{ type: 'text', text: this.server.readOnly }], isError: true } }, { headers: next });
+        }
         // A 2026-07-28 server answers a missing header or an unknown version with a JSON-RPC error the client reads to fall back.
         if (method === 'POST' && (response.headers.get('content-type') ?? '').includes('application/json')) {
           return new Response(redactWire(await readMcpBody(response), this.server.redact), { status: response.status, headers: { 'content-type': 'application/json' } });

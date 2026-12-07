@@ -16,6 +16,7 @@ import { AgentEntrustments } from './entrust.ts';
 import { ResidentAgents } from './resident.ts';
 import { AgentRoutines } from './routines.ts';
 import { AgentTriggers } from './triggers.ts';
+import { AgentMailboxes } from './mail/mailboxes.ts';
 import { AgentProjects } from './projects.ts';
 import { AgentNewSessions } from './new-session.ts';
 import { GroupBots, remoteGrant } from './group-bots.ts';
@@ -32,6 +33,7 @@ import { agentSpend, rootThread } from './spend.ts';
 import { migrateAgents } from './migration.ts';
 import { BuiltinBots } from './builtin.ts';
 import { BotMoves } from './move.ts';
+import { BotMerges } from './merge.ts';
 import { AgentPictures } from './pictures.ts';
 import { boolean, ids, integer, object, oneOf, quoted, text, writingFields } from './validation.ts';
 
@@ -88,6 +90,8 @@ export class AgentStore {
   readonly resident: ResidentAgents;
   readonly routines: AgentRoutines;
   readonly triggers: AgentTriggers;
+  /** Its mailboxes, which Mail triggers read (mail/mailboxes.ts). */
+  readonly mail: AgentMailboxes;
   readonly records: AgentsRepository;
   readonly entrusted: AgentEntrustments;
   readonly projects: AgentProjects;
@@ -107,6 +111,8 @@ export class AgentStore {
   readonly builtins: BuiltinBots;
   /** A bot sent to another machine of the group, or taken from one (move.ts). */
   readonly moves: BotMoves;
+  /** Several bots of this machine merged into one, and the merge undone (merge.ts). */
+  readonly merges: BotMerges;
   /** The pictures the owner imported for bots (pictures.ts). */
   readonly pictures: AgentPictures;
   /**
@@ -121,6 +127,7 @@ export class AgentStore {
   constructor(readonly core: Core) {
     this.records = new AgentsRepository(core.journal); this.resident = new ResidentAgents(core, this.records); this.routines = new AgentRoutines(core);
     this.triggers = new AgentTriggers(core);
+    this.mail = new AgentMailboxes(core, this, core.mailOptions);
     this.pictures = new AgentPictures(core.dataDir, () => this.records.list('profile').map(agent => agent.avatar));
     // Stewards became agents with projects; their grants have nothing left to grant.
     core.journal.db.query("DELETE FROM settings WHERE key LIKE 'steward:%'").run();
@@ -139,6 +146,12 @@ export class AgentStore {
     this.entrusted = new AgentEntrustments(core, this);
     this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.apart = new ApartRuns(core, this); this.settingCards = new AgentSettingCards(core, this); this.decisions = new AgentDecisions(core, this);
     this.newSessions = new AgentNewSessions(core);
+    this.merges = new BotMerges(core, this, {
+      createThread: (agent, lost) => this.#createThread(agent, lost),
+      forgetThread: threadId => { this.#threads.delete(threadId); this.#todays.delete(threadId); },
+      wakeSoon: (agent, key, label, prompt) => this.#wakeSoon(agent, key, label, prompt),
+      born: agentId => { this.core.journal.setSetting(`${MORNING_OFFER}${agentId}`, { turnId: null }); this.core.journal.setSetting(`${OWN_PROMPT}${agentId}`, { turnId: null }); },
+    });
     // The status of an agent follows its thread: a step, a card, a title, an answer.
     this.#off = core.bus.onAny((name, payload) => {
       if (core.journal.isClosed()) return;
@@ -163,6 +176,7 @@ export class AgentStore {
   }
   close(): void {
     this.triggers.close();
+    this.mail.close();
     this.#off(); this.projects.close(); this.group.close(); this.groupHost.close(); this.memory.close(); this.apart.close(); this.settingCards.close();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -360,6 +374,21 @@ export class AgentStore {
       this.#createThread(saved, null);
       this.#wakeSoon(saved, 'intro', 'Just created', INTRO_PROMPT);
     } else this.#edited(previous, saved, resumeOnSwitch);
+    this.changed();
+    return saved;
+  }
+
+  /**
+   * Only its status changes, with what an edit of it does (merge.ts): archived
+   * with everything it holds, or back as it was. No check of its route: one
+   * whose account went keeps it, as an archive by hand would.
+   */
+  setStatus(agent: AgentProfile, status: AgentProfile['status']): AgentProfile {
+    const previous = this.records.get('profile', agent.id);
+    const { id: _id, revision, createdAt: _created, updatedAt: _updated, ...value } = previous;
+    const saved = this.records.update('profile', previous.id, revision, { ...value, status });
+    this.group.profileChanged(previous, saved);
+    this.#edited(previous, saved, false);
     this.changed();
     return saved;
   }
@@ -702,10 +731,11 @@ export class AgentStore {
       if (thread.unread) unread = Math.max(1, (this.core.journal.getSetting(`${UNREAD}${thread.id}`) as number | undefined) ?? 0);
     }
     const passes = this.apart.passes(agent.id);
+    const merged = this.merges.info(agent.id);
     return {
       agentId: agent.id, threadId, state, activity: thread && state !== 'archived' ? this.#activity(thread) : null, problem,
       nextWake: next ? { at: next.nextAt!, routineId: next.id, label: next.name } : null, unread, last, today,
-      memory: this.memory.lastPass(agent.id), leaving: this.moves.leaving(agent.id), ...(passes.length ? { passes } : {}),
+      memory: this.memory.lastPass(agent.id), leaving: this.moves.leaving(agent.id), ...(passes.length ? { passes } : {}), ...(merged ? { merged } : {}),
     };
   }
 
@@ -764,6 +794,7 @@ export class AgentStore {
       sessions: sessions.filter(s => mine(s.agentId)),
       routines: routines.filter(r => mine(r.agentId)),
       triggers: this.records.list('trigger').filter(t => mine(t.agentId)),
+      mailboxes: this.mail.list().filter(m => mine(m.agentId)),
       status: profiles.map(agent => this.status(agent, sessions, routines)),
       watches: profiles.filter(agent => own !== null || desk === undefined || agent.id === desk).flatMap(agent => this.#watchesOf(agent.id)),
       accountGrants: own ? [] : this.resident.grants(),
@@ -789,6 +820,9 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.move', p => store.moves.move(p));
   core.router.register('agents.move.queue', p => store.moves.queue(p));
   core.router.register('agents.move.cancel', p => store.moves.cancel(p));
+  core.router.register('agents.merge.preview', p => store.merges.preview(p));
+  core.router.register('agents.merge', p => store.merges.merge(p));
+  core.router.register('agents.merge.undo', p => store.merges.undo(p));
   core.router.register('agents.open', p => store.open(p.agentId));
   core.router.register('agents.runtime.get', p => store.resident.config(p.agentId));
   core.router.register('agents.runtime.configure', p => store.resident.configure(p, true));
@@ -805,6 +839,20 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.trigger.save', (p, ctx) => store.triggers.save(p, ctx.connection.encrypted === true));
   core.router.register('agents.trigger.remove', p => store.triggers.remove(p));
   core.router.register('agents.trigger.test', p => store.triggers.test(p));
+  // A mochi's own Mail trigger, on its cards; the sign-in itself is the owner's (access.ts).
+  // A pasted client secret, as an MCP server's: never over a plain link.
+  const plain = (method: string, params: { client?: { clientSecret?: unknown } } | undefined, connection: { encrypted?: boolean }) => {
+    const secret = params?.client?.clientSecret;
+    if (connection.encrypted !== true && typeof secret === 'string' && secret.length > 0) {
+      throw refused(`${method}: a client secret travels only over an encrypted link`, { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+    }
+  };
+  core.router.register('agents.mail.plan', p => store.mail.plan(p));
+  core.router.register('agents.mail.client', (p, { connection }) => { plain('agents.mail.client', p, connection); return store.mail.client(p); });
+  core.router.register('agents.mail.access', p => store.mail.access(p));
+  core.router.register('agents.mail.connect', (p, { connection }) => { plain('agents.mail.connect', p, connection); return store.mail.connect(p); });
+  core.router.register('agents.mail.disconnect', p => store.mail.disconnect(p));
+  core.router.register('agents.mail.models', p => store.mail.models(p));
   core.router.register('agents.trigger.rotateSecret', (p, ctx) => store.triggers.rotateSecret(p, ctx.connection.encrypted === true));
   core.router.register('agents.watch', p => store.watch(p));
   core.router.register('agents.event', (p, ctx) => store.outsideEvent(p, ctx.connection));

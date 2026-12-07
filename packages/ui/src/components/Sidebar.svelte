@@ -519,11 +519,11 @@
   @container scroll-state(stuck: top) {
     .head::after { height: var(--scroll-edge); background: linear-gradient(var(--color-surface), color-mix(in oklab, var(--color-surface) 45%, transparent) 50%, transparent); }
   }
-  /* Where the list comes to rest (RailFrame snaps it): a card's top, its head whole, or a row's top right under the
-     stuck head (38 px, pinned 3 px over the scroll box's edge), never a row sliced by the head. Both offsets undo
-     the box's scroll padding (`--fade-top` + 4 px). */
-  .project { scroll-snap-align: start; scroll-margin-top: 4px; }
-  .project :global(:is([data-testid=thread-row], [data-testid=draft-row])) { scroll-snap-align: start; scroll-margin-top: calc(38px - 2 * var(--fade-top, 0px) - 4px); }
+  /* Where a card or row brought into view lands (a row reached from the keyboard, a followed card): a card's top, its
+     head whole, or a row's top right under the stuck head (38 px, pinned 3 px over the scroll box's edge), never a row
+     sliced by the head. Both offsets undo the box's scroll padding (`--fade-top` + 4 px). */
+  .project { scroll-margin-top: 4px; }
+  .project :global(:is([data-testid=thread-row], [data-testid=draft-row])) { scroll-margin-top: calc(38px - 2 * var(--fade-top, 0px) - 4px); }
   .project.drop .head::after { display: none; }
   /* Sized by its content, so the counters beside it give way first (their spare word, ProjectThreadCounters.svelte). */
   .toggle {

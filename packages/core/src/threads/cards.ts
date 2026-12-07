@@ -2,6 +2,7 @@ import { permissionAutoDecision } from '@boite/contracts';
 import {
   answerAttachmentError,
   decisionAnswerText,
+  mailAccessAnswerText,
   type Attachment,
   type Message,
   type MessageId,
@@ -177,12 +178,13 @@ export class ThreadCards {
     pending.resolve(null);
   }
 
-  /** Cards only the owner answers, from the app or a paired device: the Contacts bot's (`contacts/bot.ts`), and every decision card (agents/decisions.ts). */
+  /** Cards only the owner answers, from the app or a paired device: the Contacts bot's (`contacts/bot.ts`), every decision card (agents/decisions.ts) and a mochi's mailbox access card (agents/mail/mailboxes.ts). */
   readonly ownerOnly = new Set<RequestId>();
   #ownerAnswers(questionId: RequestId, by: string): void {
     if (by === 'user') return;
     if (this.ownerOnly.has(questionId)) throw refused('only the owner answers this card', { questionId });
     if (this.questions.get(questionId)?.request.decision !== undefined) throw refused(`only the owner answers a decision card; ${by} cannot`, { questionId, by });
+    if (this.questions.get(questionId)?.request.mailAccess !== undefined) throw refused(`only the owner answers a mailbox access card; ${by} cannot`, { questionId, by });
   }
 
   answerQuestion(params: {
@@ -487,6 +489,7 @@ export class ThreadCards {
       ...(ask.team === undefined ? {} : { team: ask.team }),
       ...(ask.open === undefined ? {} : { open: ask.open }),
       ...(ask.decision === undefined ? {} : { decision: ask.decision }),
+      ...(ask.mailAccess === undefined ? {} : { mailAccess: ask.mailAccess }),
       createdAt: Date.now(),
     };
     let resolve: (answer: QuestionAnswer | null) => void = () => undefined;
@@ -608,6 +611,7 @@ const ASK_INSTRUCTIONS = '\n\nBoite: to ask the user something without stopping,
 function answerTextOf(request: QuestionRequest, answer: QuestionAnswer): string {
   if (request.setting !== undefined) return settingAnswerText(request.setting, answer);
   if (request.decision !== undefined) return decisionAnswerText(request.id, answer);
+  if (request.mailAccess !== undefined) return mailAccessAnswerText(answer);
   const labels = answer.optionIds.map(id => request.options.find(option => option.id === id)?.label ?? id);
   return [labels.join(', '), answerText(answer)].filter(line => line.length > 0).join('\n');
 }

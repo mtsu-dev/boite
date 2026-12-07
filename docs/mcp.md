@@ -10,8 +10,8 @@ Only the owner opens this page; a paired device does not have it.
 2. Enter any directory or credentials the form requests. For HTTP servers,
    paste the token directly when adding or editing: the Settings form adds the
    expected authorization scheme (`Bearer `) when none is present, and keeps
-   any scheme you include explicitly. Linear, Notion, Sentry, Stripe and
-   Supabase ask for no token: you connect them after saving (see
+   any scheme you include explicitly. Gmail, Linear, Notion, Sentry, Stripe
+   and Supabase ask for no token: you connect them after saving (see
    [Connect a server that signs in](#connect-a-server-that-signs-in)). Use
    **Documentation** for the server's setup instructions.
 3. Choose **All projects** or **Selected projects**, then **Save**.
@@ -50,6 +50,14 @@ paste it in the field under **Open the sign-in page**, then choose **Finish**.
 If the server does not let Boite register itself, the row asks for a client
 ID: create an OAuth app in the server's settings with the redirect address the
 row shows, then enter its client ID, and its secret if it has one.
+
+Gmail is one of them: Google registers no app, so you create your own Google
+client ([Create your own Google client](mail-trigger.md#create-your-own-google-client))
+and enter its client ID and secret. Boite asks Gmail for read-only access and
+nothing more: the tools that send, reply, draft, label, delete or move a mail
+are refused, and no **Reconnect** offers more access. A
+[Mail trigger](mail-trigger.md) reads the mailbox through this server even
+when it is off for every mochi.
 
 A server that signs in reaches your agents only once connected. When the
 access expires or the server withdraws it, the row says so: choose

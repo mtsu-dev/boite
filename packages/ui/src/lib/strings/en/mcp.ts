@@ -73,6 +73,7 @@ export const strings = {
       sentry: 'Investigate errors and find related Sentry events.',
       stripe: 'Look up payments, customers, and subscriptions in Stripe.',
       supabase: 'Manage Supabase projects, databases, and edge functions.',
+      gmail: 'Search and read mail in Gmail, read-only.',
     },
     /** A server that signs in with OAuth: its connection, in Settings and in a mochi's connectors. */
     signIn: {

@@ -30,7 +30,8 @@ test('MCP settings follow fake-core changes, render test tools and keep saved cr
   store.showSettings('mcp');
   flushSync();
   await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
-  expect(document.querySelectorAll('[data-testid=mcp-catalog] .preset')).toHaveLength(11);
+  expect(document.querySelectorAll('[data-testid=mcp-catalog] .preset')).toHaveLength(12);
+  expect(document.querySelector('[aria-label="Add Gmail"]')).not.toBeNull();
   click('[aria-label="Add GitHub"]');
   await waitFor(() => !!document.querySelector(form));
   const secret = document.querySelector<HTMLInputElement>(form + ' input[type=password]')!;

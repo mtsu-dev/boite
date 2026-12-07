@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AgentDraft, AgentProfile, AgentRoutine, AgentSession, AgentTrigger } from '@boite/contracts';
+import type { AgentDraft, AgentMailbox, AgentProfile, AgentRoutine, AgentSession, AgentTrigger } from '@boite/contracts';
 import { invalidParams, notFound, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Journal } from '../journal.ts';
@@ -16,10 +16,12 @@ export interface AgentEntities {
   trigger: AgentTrigger;
   profile: AgentProfile;
   session: AgentSession;
+  /** A mochi's mailbox (mail/mailboxes.ts); its client and tokens stay out of the journal. */
+  mailbox: AgentMailbox;
 }
 export type AgentEntityKind = keyof AgentEntities;
 
-const KINDS: ReadonlySet<string> = new Set<AgentEntityKind>(['routine', 'trigger', 'profile', 'session']);
+const KINDS: ReadonlySet<string> = new Set<AgentEntityKind>(['routine', 'trigger', 'profile', 'session', 'mailbox']);
 function checkKind(kind: string): void {
   if (!KINDS.has(kind)) throw new Error(`unknown agent record kind ${kind}`);
 }
@@ -146,16 +148,32 @@ export class AgentsRepository {
     this.journal.db.query(PRUNE_RECORD_EVENTS).run(cutoff);
   }
 
+  /**
+   * The answer `command` already gave this request, or null: a caller whose
+   * checks a first success changes (`agents/merge.ts`) answers it before them.
+   */
+  held<T>(actor: string, requestId: string, payload: unknown): T | null {
+    return this.#held<T>(actor, requestId, this.#fingerprint(requestId, payload))?.result ?? null;
+  }
+
+  #fingerprint(requestId: string, payload: unknown): string {
+    if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(requestId)) throw invalidParams('requestId: expected 8 to 128 letters, numbers, underscores or hyphens');
+    return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  }
+
+  #held<T>(actor: string, requestId: string, fingerprint: string): { result: T } | null {
+    const held = this.journal.db.query('SELECT fingerprint, result FROM agent_requests WHERE actor = ? AND request_id = ?').get(actor, requestId) as { fingerprint: string; result: string } | null;
+    if (!held) return null;
+    if (held.fingerprint !== fingerprint) throw refused(`requestId ${requestId} was already used with different input`);
+    return { result: JSON.parse(held.result) as T };
+  }
+
   /** Receipt and effects share a transaction, including after a lost RPC response. */
   command<T>(actor: string, requestId: string, payload: unknown, execute: () => T): T {
-    if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(requestId)) throw invalidParams('requestId: expected 8 to 128 letters, numbers, underscores or hyphens');
-    const fingerprint = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    const fingerprint = this.#fingerprint(requestId, payload);
     return this.transaction(() => {
-      const held = this.journal.db.query('SELECT fingerprint, result FROM agent_requests WHERE actor = ? AND request_id = ?').get(actor, requestId) as { fingerprint: string; result: string } | null;
-      if (held) {
-        if (held.fingerprint !== fingerprint) throw refused(`requestId ${requestId} was already used with different input`);
-        return JSON.parse(held.result) as T;
-      }
+      const held = this.#held<T>(actor, requestId, fingerprint);
+      if (held) return held.result;
       const result = execute();
       if (result instanceof Promise) throw new Error('agent command transactions must be synchronous');
       const now = Date.now();

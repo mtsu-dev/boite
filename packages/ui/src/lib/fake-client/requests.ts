@@ -1,5 +1,5 @@
 /** Permission requests and questions: asked by a turn, answered by the user. */
-import { RpcErrorCode, DECISION_OPTIONS, decisionAnswerText, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn } from '@boite/contracts';
+import { RpcErrorCode, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import { checkAnswer, checkAsk } from './checks';
@@ -113,6 +113,7 @@ export function settleQuestion(
       ...(request.team === undefined ? {} : { team: request.team }),
       ...(request.open === undefined ? {} : { open: request.open }),
       ...(request.decision === undefined ? {} : { decision: request.decision }),
+      ...(request.mailAccess === undefined ? {} : { mailAccess: request.mailAccess }),
       answer
     }
   });
@@ -213,12 +214,13 @@ export function requestSetting(ctx: FakeContext, thread: Thread, turn: Turn, par
   return { questionId: askSetting(ctx, thread, turn, checked.reason, checked.options, checked.setting), setting: checked.setting };
 }
 
-function drawAsync(
+/** A card asked without stopping, as the core's `ThreadCards.drawAsync`; `agent-mail.ts` draws its plan and access cards with it. */
+export function drawAsync(
   ctx: FakeContext,
   thread: Thread,
   turn: Turn,
   running: Message | null,
-  asked: { text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; team?: TeamAsk; open?: { url: string }; decision?: DecisionAsk }
+  asked: { text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; team?: TeamAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk }
 ): string {
   const questionId = `qst-${++ctx.seq}`;
   const text = asked.text;
@@ -244,6 +246,10 @@ function drawAsync(
       settledDecision(ctx, request, answer);
       if (asked.decision) {
         holdAnswer(ctx, thread, `> ${text}\n\n${decisionAnswerText(questionId, answer)}`);
+        return;
+      }
+      if (asked.mailAccess) {
+        holdAnswer(ctx, thread, `> ${text}\n\n${mailAccessAnswerText(answer)}`);
         return;
       }
       if (asked.setting) {

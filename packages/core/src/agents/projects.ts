@@ -225,6 +225,10 @@ export class AgentProjects {
     this.#desk = null;
     this.#store.changed();
   }
+  /** A desk as saved, every follow with its origin (`agents/merge.ts` gathers several into one). */
+  saved(agentId: string): Readonly<Record<string, Follow>> { return this.#saved(agentId); }
+  /** A whole desk written at once: the merged mochi's, inside the merge's write. */
+  setSaved(agentId: string, follows: Record<string, Follow>): void { this.#write(agentId, follows); }
 
   /** The threads of a desk in one read: a desk holds up to `WATCHES_MAX` open ones and the settled ones of the last day. */
   #threadsOf(ids: Iterable<ThreadId>): Map<ThreadId, ThreadSummary> {

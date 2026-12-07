@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Bot, ChevronDown, ChevronLeft, ChevronRight, KeyRound, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
+  import { Bot, ChevronDown, ChevronLeft, ChevronRight, KeyRound, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
   import type { MessagePart, QuestionRequest, SecretRequest, ThreadSummary } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
@@ -17,6 +17,7 @@
   import AgentSettingCard from './AgentSettingCardLoader.svelte';
   import BotRequestCard from './BotRequestCard.svelte';
   import DecisionCard from './DecisionCard.svelte';
+  import MailAccessCard from './MailAccessCard.svelte';
   import SubagentQuestions from './SubagentQuestions.svelte';
 
   /*
@@ -64,7 +65,7 @@
   });
   /** A plain question draws its own head (`QuestionCard`): the fold sits in it, the pager on its own row over it. */
   // A build without the Teams has no team card (lib/teams-entry.ts): a request a Nightly left is a plain question there, so it can still be answered or refused.
-  const plain = (question: Asked) => !question.secret && !question.setting && !question.agentSetting && !question.decision && !(question.team && lazyTeamCard && experimentOn('teams'));
+  const plain = (question: Asked) => !question.secret && !question.setting && !question.agentSetting && !question.decision && !question.mailAccess && !(question.team && lazyTeamCard && experimentOn('teams'));
   // A card's "Answer in writing" brings that question up.
   $effect(() => {
     const chosen = repliesOf(store).chosen;
@@ -163,11 +164,11 @@
       {/if}
       {#if !plain(shown)}
       <div class="activity-row question-row">
-        {#if shown.secret}<KeyRound size={16} />{:else if shown.setting?.kind === 'bot'}<Bot size={16} />{:else if shown.setting}<Settings2 size={16} />{:else if shown.agentSetting}<Bot size={16} />{:else if shown.decision}<Scale size={16} />{:else if shown.team}<Users size={16} />{:else}<MessageCircleQuestionMark size={16} />{/if}
+        {#if shown.secret}<KeyRound size={16} />{:else if shown.setting?.kind === 'bot'}<Bot size={16} />{:else if shown.setting}<Settings2 size={16} />{:else if shown.agentSetting}<Bot size={16} />{:else if shown.decision}<Scale size={16} />{:else if shown.mailAccess}<Mail size={16} />{:else if shown.team}<Users size={16} />{:else}<MessageCircleQuestionMark size={16} />{/if}
         <button type="button" class="ghost objective question-toggle" aria-expanded={questionOpen}
           title={foldTitle(shown.id)} data-testid="activity-question-toggle"
           onclick={() => toggleQuestion(shown!.id)}>
-          <span class="question-line ui-label">{shown.secret ? shown.secret.name : questionOpen ? (shown.setting ? settingHeading(shown.setting) : shown.agentSetting ? fill(strings.agentSettingRequest.heading, { name: shown.agentSetting.agentName }) : shown.decision ? strings.decisions.heading : shown.team ? teamHeading(shown.team) : strings.chat.questionAsyncHeading) : shown.text}</span>
+          <span class="question-line ui-label">{shown.secret ? shown.secret.name : questionOpen ? (shown.setting ? settingHeading(shown.setting) : shown.agentSetting ? fill(strings.agentSettingRequest.heading, { name: shown.agentSetting.agentName }) : shown.decision ? strings.decisions.heading : shown.mailAccess ? strings.mailAccess.heading : shown.team ? teamHeading(shown.team) : strings.chat.questionAsyncHeading) : shown.text}</span>
           <ChevronDown size={16} class={questionOpen ? 'turned' : ''} />
         </button>
         {#if shown.secret}
@@ -197,6 +198,9 @@
             respond={(optionId) => store.answerQuestion(question.threadId, question.id, [optionId])} />
           {:else if question.decision}
           <DecisionCard {store} threadId={question.threadId} questionId={question.id} text={question.text} decision={question.decision} answer={null} pending docked
+            respond={(optionId) => store.answerQuestion(question.threadId, question.id, [optionId])} />
+          {:else if question.mailAccess}
+          <MailAccessCard {store} ask={question.mailAccess} answer={null} pending docked
             respond={(optionId) => store.answerQuestion(question.threadId, question.id, [optionId])} />
           {:else if question.team && lazyTeamCard && experimentOn('teams')}
           {@const team = question.team}

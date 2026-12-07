@@ -627,14 +627,15 @@
     /* The bottom bar owns the home indicator's inset. */
     .mobile-list.tabbed { padding-bottom: 24px; }
     /* The foot's fade (app.css `.scroll-edges`, the shared depth): the ground over the rows while more lies below,
-       gone at the end, where the padding leaves the last row whole above the tab bar. A scroll that ends near a row
-       settles with that row whole under its card's stuck heading (`--heading`). */
-    .mobile-list { --scroll-edge-top: 8px; --scroll-edge-bottom: 24px; --heading: 44px; scroll-padding-block: calc(var(--scroll-edge) + 8px); scroll-snap-type: y proximity; }
+       gone at the end, where the padding leaves the last row whole above the tab bar. The list never snaps: it stays
+       where the finger leaves it, which proximity snapping did not, pulling it onto the nearest card or row. */
+    .mobile-list { --scroll-edge-top: 8px; --scroll-edge-bottom: 24px; --heading: 44px; scroll-padding-block: calc(var(--scroll-edge) + 8px); }
     /* The foot fades over the bottom padding while rows pass it; at rest it ends on the top of the row the tabs would
        slice (`--cut`, set by the script), so a row is whole or gone. A mask on the box, which does not scroll. */
     .mobile-list { --fade: var(--scroll-edge); mask-image: linear-gradient(to bottom, black calc(100% - var(--fade) - var(--cut)), rgb(0 0 0 / 0.55) calc(100% - var(--fade) / 2 - var(--cut)), transparent calc(100% - var(--cut))); transition: --cut var(--motion-duration) var(--motion-curve); }
-    .project-group { scroll-snap-align: start; scroll-margin-top: calc(var(--scroll-edge-top) - var(--scroll-edge) - 8px); }
-    .project-group :global([data-testid=mobile-row]) { scroll-snap-align: start; scroll-margin-top: calc(var(--heading) - var(--scroll-edge) - 8px); }
+    /* A card brought into view shows its heading; a row lands whole under its card's stuck heading (`--heading`). */
+    .project-group { scroll-margin-top: calc(var(--scroll-edge-top) - var(--scroll-edge) - 8px); }
+    .project-group :global([data-testid=mobile-row]) { scroll-margin-top: calc(var(--heading) - var(--scroll-edge) - 8px); }
     p { font-size: var(--text-sm); }
     /* One frame: a quiet surface, no border and no banded header inside it. */
     /* Clipped to its corners without being a scroll box, so its heading can stick to the list's scroll. */

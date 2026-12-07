@@ -516,9 +516,151 @@ creates a new request.
 
 The last thread list is encrypted on the device alongside the recent pages.
 It holds projects, thread summaries, expanded groups and the open thread, and
-uses up to 2 MiB per list and 4 MiB across lists. The saved credential selects
+uses up to 2 MiB per list and 4 MiB across lists. It also keeps the machine's
+providers and accounts, and the models the open thread's account listed
+(`StartupList.agents`). Within the budget the open thread and its parents
+come first, then those agents, whole or not at all, then the other rows, so a
+long list does not crowd them out. The composer's chips (the model, its effort, the
+permission) read them before hello, so the row under the field is drawn whole
+and does not change when the machine's lists come. The model and effort chips
+stay disabled until the first connection settles (`booted`), since the machine
+applies a pick. The saved credential selects
 the list before hello. The core's identity and principal are checked when it
-answers, and live rows replace the cached data in place.
+answers, and live rows replace the cached data in place. The agents stay the
+copy's until `providers.list` and `accounts.list` answer, and a purge in that
+window takes them off with the rest of the copy. An account the machine sends
+alone before its list (`accounts.updated`) is its own; the copy's other
+accounts stay the copy's. The kept model list stays out
+of the names remembered across accounts and of the models cache until the
+machine sends its own (`Models.showKept`), so a purge leaves none of it. It
+stays the copy's after the agents are listed, until that account's own list
+comes (`Models.keeps`): a purge before then still takes it, a client attached
+under the copy (`Store.attach` with the copy kept) keeps it, and it is written
+back only into the copy's own scope. It goes as soon as the machine's
+account list no longer names that account, even if its providers never list.
+A switch to another machine clears the last one's providers and accounts, so
+they are neither drawn for it nor written into its copy; the same machine at a
+new port keeps them. Whatever path attached the client (a switch, a machine
+paired again at its address), the copy keeps only providers and accounts that
+client sent, or the copy's own; a hello that names another core or principal
+than the last hello (the same client reaching another core at the address)
+drops what the last one sent, its lists even if only one came and its model
+lists, before anything draws them; each list still the copy's own stays,
+checked against that hello on its own. While the providers or accounts on screen are the copy's, nothing is written
+from them outside the copy: the plain models cache waits for the machine's
+lists, and the copy's agents go back only into the copy's own scope. The
+machine's providers are in whether they come as the answer to its list or as
+its `providers.updated` event first, which outdates that answer: the event
+counts as that list's arrival for the read-back below. That
+cache is read back once the machine has sent both its providers and its
+accounts, and only if both match the ones it was written under and it was
+written for the same core and principal, never against
+rows still the copy's. No write of that cache goes out on a connection before
+it was read back, whatever asked for one (an answer, a purge of the copy, the
+page leaving): its lists go under this session's own first, so the disk never
+holds this session's lists alone. A write asked before the client sent both
+lists of a load (the first, or a reload after the link came back) goes under
+the ones that load brings, cache or not, so the next launch can read it; one
+asked after keeps the lists of its moment, and one still waiting when a reload
+starts goes then, before a list of that reload joins it. A reload whose lists
+changed an account, or a provider's descriptor, switch or policy (not where it
+was found or how its install goes), drops that one's model lists as the event
+the client missed while the link was down would have, except a list the machine
+answered during that reload. Each list counts against the rows it last came
+with, or that a live drop of their lists met (`accounts.updated`,
+`accounts.removed`, `providers.updated`), a row a live event brought
+before its list ever came included: a reload cut off before its accounts came
+compares them on the next one, and a list answered on the cut-off one counts
+as old there. A live `providers.updated` drops at once the lists of each agent
+whose setup it changed from the row on screen, as the core's
+`providers.catalogsDropped` that follows does, so a list answered under the old
+setup, even during a reload, is never read back or written under the new one
+when the link drops between the two events; an agent with no row on screen yet
+(the first list, before the copy is drawn) loses nothing. When that event is
+the load's first providers list, a list that came since the load began came
+under the setup the core had then: it goes from memory unless the event shows
+its agent's setup as the rows held say (a version read after a restart finds
+the agent again), and every such list goes when no row is held, while the
+cache, read back against the lists themselves, keeps its own; one that came before a
+`providers.list` answer stays, since a change in between comes as that event
+first: the core announces a changed setup before any `providers.list` answer
+shows it, even one that answers while a reload still waits on version reads.
+The subscription proxy, which no row shows, counts like a row: the core drops
+every list when it changes, so the cache keeps an opaque name of it (a 64-bit
+digest of its settings, never the gateway's address) beside the rows and is
+read back only under the same one, the read-back waits for the load's settings
+as well as its lists and runs once per load, and a load whose settings name
+another proxy than the one the lists in memory came under drops those lists,
+except the ones answered on that load. A live `settings.updated` that changes
+the proxy sends the write held under the old one, then drops every agent's
+lists and reads, an account's the load has not listed yet and a first read
+still running included; one that comes before the client ever read settings,
+or before this load read them (the core may have left the last proxy and come
+back to it while the link was down), is no known change: the lists that load answered go from memory, under a proxy
+the client cannot know, the cache keeps its own, and the load compares the
+proxy itself. The startup copy names the
+proxy its model list was answered under, and the first settings of a load that
+name another take that list off with the scales it lent. A list is written into
+the copy only under the proxy this load's settings name: one answered after a
+reconnect and before its settings waits for them. A live change of an
+agent or account first sends the write held under the old rows, so a list
+answered under the new ones never joins it. The first load
+compares against the startup copy's rows, so the copy's model list of an agent
+or account changed while the app was closed goes too. A descriptor change the
+row does not show (its launch, environment or model sources) shows in
+`descriptorRevision`, a digest keyed with a random value the core keeps in its
+data folder (`descriptor-revision.key`), so paired devices learn nothing of
+the descriptor's content; a provider row that carries it compares by it, its
+switch and its policy alone. An account row likewise carries
+`loginRevision`, the random name the core gives each sign-in that may have
+changed the login, never stored in the row: a sign-in that leaves its status
+and identity as they were still changes the row a reload compares, and one
+that fails keeps the name, since the login stays as it was. A copy or
+a cache written under a core without these fields misses once after that core
+is updated. A key the core cannot save is
+logged, since each start then makes another. A core without that field
+leaves such a change to the next look, which answers the new list. So does an update that ran while the
+link was down: it leaves the descriptor as it was. A write the last connection still held for
+its own read-back is dropped when the store attaches to the next one, and the list of an account the machine has not answered yet (the
+one the copy still shows) stays in it; a purge of the copy before that answer
+shows the cache's list for that account instead. A catalog the machine dropped on this
+connection does not come back from it, and leaves the disk with that read, so
+the next launch does not bring it back either. A machine without the
+`catalogDrops` feature drops every list on any `providers.updated`, the
+cache's with them: that drop comes before the event counts the providers in. The composer asks the machine for
+model lists only once it answers, not from the copy's agents before hello, and
+its first look at the copy's model list does not force a fresh read: the
+machine answers with the catalog its agent holds. When an ACP agent's general
+list names no scale for a model the list on screen showed one for (OpenCode
+names it only once a session is on the model, and a restarted core has
+forgotten every session but the current one), the chip keeps that scale until
+the model's own read answers, whether it came from the copy, the plain models
+cache or an earlier answer: the same general list delivered again (the core
+sends it as an event and as an answer) keeps it. That scale is drawn over the
+machine's list (`Models.lends`), never put in it. A scale only the copy showed
+is written back with the list only into the copy's own scope, never into the
+plain models cache, and a copy that showed the list stays tracked for a purge,
+which takes it off, until then. A scale an earlier answer of the machine named,
+or the plain cache names too, is written with the list into both the copy and
+the plain cache, and a purge leaves it: it is the machine's, and a list read
+back from that cache carries it into the remembered names like any scale the
+machine named. Either way, a model read that fails or never comes before the app
+closes leaves the next launch the same chip. A send on a lent level still waits
+for the model's own read before it trusts the level. Only the model in use is
+read on its own, so a lent scale on another model of that list
+stays until the user picks it, and after a forced reread of the list the model
+in use keeps its lent scale until the next send or a change of model asks its
+own read; a changed account or a dropped catalog ends every scale lent to
+it. An account label shared with the
+machines (an old per-device favorite, a model starred) comes only from the
+machine's own account rows, never from the copy's. A copy whose agents do not
+read as providers, accounts and models (each provider with its names, protocol
+and capabilities, each account with its provider, label and identity, each
+model's effort a list of levels, its aliases and speeds rows, the providers'
+own models included) opens without them. The
+agents are written only whole: a catalog too large for what the open thread
+leaves is left out, and a model list that arrives after a write is written
+again.
 
 Until that hello, the list's core id and principal stand in for the live ones
 (`StartupListState.identity`): `DeviceSnapshots` reads (`mayHold`, `read`, never

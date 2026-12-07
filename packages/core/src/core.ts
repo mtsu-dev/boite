@@ -11,6 +11,7 @@ import type { Channel, CoreInfo, CoreLogContext, ThreadId, UiRevealTarget } from
 import { CORE_VERSION } from './version.ts';
 import { AccountStore } from './accounts.ts';
 import { AgentStore } from './agents/store.ts';
+import type { MailOptions } from './agents/mail/mailboxes.ts';
 import { AgentRuntime } from './agents/runtime.ts';
 import { AgentTokens } from './agent.ts';
 import { FileTickets } from './workdir.ts';
@@ -30,6 +31,7 @@ import { ProcRegistry } from './procs.ts';
 import { attachResourceLog } from './resource-log.ts';
 import { ProjectStore } from './projects.ts';
 import { PROVIDER_SWITCHES, ProviderRegistry } from './providers/loader.ts';
+import { settleRemovals } from './providers/removals.ts';
 import { Router } from './router.ts';
 import { Scheduler } from './scheduler.ts';
 import { SessionStore } from './sessions.ts';
@@ -134,6 +136,8 @@ export interface CoreOptions {
   policyFile?: string;
   /** The version this core is, instead of its package's; tests name a Release to read what it holds off (`experiments.ts` in contracts). */
   version?: string;
+  /** Tests point Google's addresses at a local server and shorten the poll (`agents/mail/mailboxes.ts`). */
+  mail?: MailOptions;
 }
 
 /**
@@ -196,6 +200,7 @@ export class Core {
   readonly providers: ProviderRegistry;
   readonly accounts: AccountStore;
   readonly workforce: AgentStore;
+  readonly mailOptions: MailOptions;
   readonly agentRuntime: AgentRuntime;
   readonly projects: ProjectStore;
   readonly procs: ProcRegistry;
@@ -436,7 +441,9 @@ export class Core {
       (moved) => this.bus.emit('client.desktopExperiments', moved),
       this.version,
     );
-    this.providers = new ProviderRegistry(this.dataDir);
+    // A removal the last core stopped in the middle of settles before the first load reads the folder.
+    settleRemovals(join(this.dataDir, 'providers'), this.journal, (level, message) => this.log(level, message));
+    this.providers = new ProviderRegistry(this.dataDir, message => this.logs.warn(message, { source: 'providers', event: 'provider.revision-key-failed' }));
     this.providers.loadSwitches(this.journal.getSetting(PROVIDER_SWITCHES));
     this.providers.policyBlock = (id) => {
       const key = this.policy.providerBlock(id);
@@ -501,6 +508,7 @@ export class Core {
     this.logs.mask = text => this.secrets.maskAll(text);
     this.procs.mask = (threadId, text) => this.secrets.mask(threadId, text);
 
+    this.mailOptions = options.mail ?? {};
     this.workforce = new AgentStore(this);
     this.teams = teamStore(this);
     this.council = councilStore(this);
@@ -571,6 +579,7 @@ export class Core {
     this.worktreeCleanup.start();
     this.pullRequestWatches.start();
     this.workforce.triggers.start();
+    this.workforce.mail.start();
     this.delegation.retirements.sweep();
     this.logs.record('info', `Core ${this.version} started in ${Date.now() - this.startedAt} ms, ${process.platform} ${process.arch}, Bun ${process.versions.bun ?? 'unknown'}`, {
       source: 'core', event: 'core.started', durationMs: Date.now() - this.startedAt,
@@ -616,7 +625,7 @@ export class Core {
       version: this.version,
       ...(this.bundleHash ? { bundleHash: this.bundleHash } : {}),
       protocolVersion: PROTOCOL_VERSION,
-      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, threadMachineMove: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
+      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMerge: true, threadMachineMove: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
       coreId: this.coordination.card().coreId,
       hostname: machineName(),
       os: currentOs(),

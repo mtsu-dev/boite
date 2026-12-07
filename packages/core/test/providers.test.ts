@@ -1,5 +1,7 @@
 import { currentOs, homePath } from '../src/paths.ts';
-import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { ProviderRegistry } from '../src/providers/loader.ts';
 import type { Account } from '@boite/contracts';
 import { assertDriverRunnable } from '../src/drivers/index.ts';
 import { resolveCommand } from '../src/providers/resolve.ts';
@@ -338,6 +340,215 @@ describe('providers', () => {
     writeUserDescriptor('changed.json', body);
     await client.call('providers.reload', {});
     await waitFor(() => broadcasts.length === settled + 1);
+  });
+
+  test('a descriptor change the rest of the summary does not show changes its revision, and a reload of the same file does not', async () => {
+    writeUserDescriptor('mine.json', validDescriptor());
+    harness.core.providers.load();
+    const before = harness.core.providers.summary('mine')!;
+    expect(before.descriptorRevision).toEqual(expect.any(String));
+    harness.core.providers.load();
+    expect(harness.core.providers.summary('mine')!.descriptorRevision).toBe(before.descriptorRevision);
+    const body = validDescriptor();
+    (body.profiles as Record<string, Record<string, unknown>>)[currentOs()]!.launch = { args: ['--other'] };
+    writeUserDescriptor('mine.json', body);
+    harness.core.providers.load();
+    const after = harness.core.providers.summary('mine')!;
+    const { descriptorRevision: _before, ...shown } = before, { descriptorRevision: _after, ...now } = after;
+    expect(now).toEqual(shown);
+    expect(after.descriptorRevision).not.toBe(before.descriptorRevision);
+  });
+
+  test('a list that waits on version reads while a reload changes a descriptor reaches each client after the change is announced', async () => {
+    writeUserDescriptor('mine.json', validDescriptor());
+    const reloader = await harness.connect();
+    await reloader.call('providers.reload', {});
+    const lister = await harness.connect();
+    const heard: string[] = [];
+    lister.on('providers.updated', (result) => { heard.push(`updated ${result.loaded.find((item) => item.id === 'mine')?.descriptorRevision}`); });
+    // The first list waits on a read until its gate opens; the reload waits on the reads the new descriptor starts, which end later.
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    const listed = lister.call('providers.list', {}).then((result) => { heard.push(`listed ${result.loaded.find((item) => item.id === 'mine')?.descriptorRevision}`); });
+    await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 1);
+    const old = harness.core.providers.summary('mine')!.descriptorRevision;
+    const body = validDescriptor();
+    (body.profiles as Record<string, Record<string, unknown>>)[currentOs()]!.launch = { args: ['--other'] };
+    writeUserDescriptor('mine.json', body);
+    const reloaded = reloader.call('providers.reload', {});
+    await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 2);
+    const revision = harness.core.providers.summary('mine')!.descriptorRevision;
+    gates[0]!();
+    await Bun.sleep(50);
+    gates[1]!();
+    await Promise.all([listed, reloaded]);
+    await waitFor(() => heard.includes(`updated ${revision}`));
+    // A client that read the new setup before hearing of it would keep model lists the change dropped: the list answers
+    // the setup last announced, and the reload announces its own.
+    expect(heard).toEqual([`listed ${old}`, `updated ${revision}`]);
+  });
+
+  test('a reload whose default accounts cannot be stored fails and announces nothing, and a list overlapping it answers without its provider', async () => {
+    const client = await harness.connect();
+    const heard: string[] = [];
+    client.on('providers.updated', (result) => { if (result.loaded.some((item) => item.id === 'mine')) heard.push('updated mine'); });
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    const listed = client.call('providers.list', {}).then((result) => { heard.push(`listed ${result.loaded.some((item) => item.id === 'mine') ? 'mine' : 'without'}`); });
+    await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 1);
+    writeUserDescriptor('mine.json', validDescriptor());
+    // The journal refuses the default account's write once.
+    const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+    let failed = false;
+    harness.core.accounts.ensureDefaults = () => {
+      if (failed) return ensureDefaults();
+      failed = true;
+      throw new Error('the journal refused the write');
+    };
+    const reloaded = client.call('providers.reload', {}).then(() => { heard.push('reloaded'); }, () => { heard.push('reload failed'); });
+    await waitFor(() => (harness.core.providers.settle as unknown as { mock: { calls: unknown[] } }).mock.calls.length === 2);
+    // The list's reads end first: it must not publish the new provider while the reload has not stored its account.
+    gates[0]!();
+    await Bun.sleep(50);
+    gates[1]!();
+    await Promise.all([listed, reloaded]);
+    expect(failed).toBe(true);
+    await Bun.sleep(50);
+    expect(heard).toEqual(['listed without', 'reload failed']);
+  });
+
+  test('a reload that fails keeps the setup last announced, and a switch asked during it waits for it and shows that setup', async () => {
+    const client = await harness.connect();
+    const heard: string[] = [];
+    client.on('providers.updated', (result) => { heard.push(result.loaded.some((item) => item.id === 'mine') ? 'updated mine' : 'updated without'); });
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    writeUserDescriptor('mine.json', validDescriptor());
+    const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+    let failed = false;
+    harness.core.accounts.ensureDefaults = () => {
+      if (failed || harness.core.providers.get('mine') === undefined) return ensureDefaults();
+      failed = true;
+      throw new Error('the journal refused the write');
+    };
+    const reloaded = client.call('providers.reload', {}).then(() => { heard.push('reloaded'); }, () => { heard.push('reload failed'); });
+    await waitFor(() => gates.length === 1);
+    const switched = client.call('providers.setEnabled', { providerId: 'echo', enabled: false }).then((result) => {
+      heard.push(result.loaded.some((item) => item.id === 'mine') ? 'switched mine' : 'switched without');
+    });
+    await Bun.sleep(50);
+    gates[0]!();
+    await Promise.all([reloaded, switched]);
+    // The switch announces after the failed reload: its list, and its answer, hold the setup last announced.
+    expect(heard.filter((entry) => entry.includes('mine'))).toEqual([]);
+    expect(heard).toEqual(expect.arrayContaining(['reload failed', 'updated without', 'switched without']));
+    // A model read finds the setup the clients were told of, not the one the failed reload loaded.
+    expect(harness.core.providers.get('mine')).toBeUndefined();
+  });
+
+  test('two reloads in a row each store the default accounts of what they loaded, and a list during them answers at once', async () => {
+    const client = await harness.connect();
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    // The journal refuses the default account of the second provider, once.
+    const ensureDefaults = harness.core.accounts.ensureDefaults.bind(harness.core.accounts);
+    let refused = false;
+    harness.core.accounts.ensureDefaults = () => {
+      if (!refused && harness.core.providers.list().loaded.some((item) => item.id === 'other')) {
+        refused = true;
+        throw new Error('the journal refused the write');
+      }
+      return ensureDefaults();
+    };
+    writeUserDescriptor('mine.json', validDescriptor());
+    const order: string[] = [];
+    const first = client.call('providers.reload', {}).then(() => { order.push('first ok'); }, () => { order.push('first failed'); });
+    await waitFor(() => gates.length === 1);
+    writeUserDescriptor('other.json', { ...validDescriptor(), id: 'other', name: 'Other' });
+    const second = client.call('providers.reload', {}).then(() => { order.push('second ok'); }, () => { order.push('second failed'); });
+    // A list while they run answers with what was last announced, after its own reads only.
+    const listed = client.call('providers.list', {}).then(() => { order.push('listed'); });
+    await Bun.sleep(50);
+    for (let opened = 0; opened < 3; opened++) {
+      await waitFor(() => gates.length > opened);
+      gates[opened]!();
+      await Bun.sleep(20);
+    }
+    await Promise.all([first, second, listed]);
+    expect(order).toEqual(['first ok', 'listed', 'second failed']);
+  });
+
+  test('a model read asked while a reload runs answers under the setup that reload announces', async () => {
+    const client = await harness.connect();
+    const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo')!;
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    const order: string[] = [];
+    client.on('providers.updated', () => { order.push('updated'); });
+    writeUserDescriptor('mine.json', validDescriptor());
+    const reloaded = client.call('providers.reload', {}).then(() => { order.push('reloaded'); });
+    await waitFor(() => gates.length === 1);
+    const probed = client.call('providers.probe', { providerId: 'echo', accountId: account.id }).then(() => { order.push('probed'); });
+    await Bun.sleep(200);
+    gates[0]!();
+    await Promise.all([reloaded, probed]);
+    expect(order).toEqual(['updated', 'reloaded', 'probed']);
+  });
+
+  test('a model read that waited on one reload while another joined the queue answers after the later one too', async () => {
+    const client = await harness.connect();
+    const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo')!;
+    const gates: (() => void)[] = [];
+    spyOn(harness.core.providers, 'settle').mockImplementation(() => new Promise<void>((resolve) => { gates.push(resolve); }));
+    const order: string[] = [];
+    writeUserDescriptor('mine.json', validDescriptor());
+    const first = client.call('providers.reload', {}).then(() => { order.push('first reloaded'); });
+    await waitFor(() => gates.length === 1);
+    const probed = client.call('providers.probe', { providerId: 'echo', accountId: account.id }).then(() => { order.push('probed'); });
+    await Bun.sleep(50);
+    const second = client.call('providers.reload', {}).then(() => { order.push('second reloaded'); });
+    await Bun.sleep(50);
+    gates[0]!();
+    await waitFor(() => gates.length === 2);
+    // The second reload replaced the registry and waits on its reads: a read answered now would show a setup not announced.
+    await Bun.sleep(300);
+    gates[1]!();
+    await Promise.all([first, probed, second]);
+    expect(order).toEqual(['first reloaded', 'second reloaded', 'probed']);
+  });
+
+  test('a revision is keyed to its installation: it holds over a restart, and the same descriptor elsewhere gives another', () => {
+    writeUserDescriptor('mine.json', validDescriptor());
+    harness.core.providers.load();
+    const revision = harness.core.providers.summary('mine')!.descriptorRevision;
+    // A restart reads the same key; another installation, holding the same descriptor, has its own.
+    expect(new ProviderRegistry(harness.dataDir).summary('mine')!.descriptorRevision).toBe(revision);
+    const other = mkdtempSync(join(tmpdir(), 'boite-revision-'));
+    try {
+      mkdirSync(join(other, 'providers'));
+      writeFileSync(join(other, 'providers', 'mine.json'), JSON.stringify(validDescriptor()), 'utf8');
+      const elsewhere = new ProviderRegistry(other).summary('mine')!.descriptorRevision;
+      expect(elsewhere).toEqual(expect.any(String));
+      expect(elsewhere).not.toBe(revision);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  test('a revision key that cannot be saved is told, and still serves the run', () => {
+    const other = mkdtempSync(join(tmpdir(), 'boite-revision-'));
+    try {
+      // A folder where the key goes: nothing can be written there.
+      mkdirSync(join(other, 'descriptor-revision.key'));
+      const warnings: string[] = [];
+      const registry = new ProviderRegistry(other, message => warnings.push(message));
+      const revision = registry.list().loaded[0]!.descriptorRevision;
+      expect(revision).toEqual(expect.any(String));
+      expect(registry.list().loaded[0]!.descriptorRevision).toBe(revision);
+      expect(warnings).toEqual([expect.stringContaining('descriptor revision key could not be saved')]);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
   });
 
   test('an unsupported executable resolver is rejected at its field', () => {

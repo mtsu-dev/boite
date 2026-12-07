@@ -361,13 +361,22 @@ export class Accounts {
     try {
       const { loaded, rejected } = await client.call('providers.setEnabled', { providerId, enabled });
       if (!this.ctx.currentClient(client, generation)) return false;
-      this.providers = loaded;
-      this.rejectedProviders = rejected;
+      this.takeProviders(loaded, rejected);
       return true;
     } catch (error) {
       if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);
       return false;
     }
+  }
+
+  /**
+   * The machine's agents, however they came (`providers.list`, its `providers.updated` event or an owner's change):
+   * what waited for the machine's own agents rather than the copy's goes now (`StartupList.agentsLoaded`).
+   */
+  takeProviders(loaded: ProviderSummary[], rejected: ProviderRejected[]): void {
+    this.providers = loaded;
+    this.rejectedProviders = rejected;
+    this.ctx.connection.startup.agentsLoaded('providers');
   }
 
   /**
@@ -380,10 +389,7 @@ export class Accounts {
     const generation = this.ctx.clientGeneration;
     try {
       const { providerId, loaded, rejected } = await client.call('providers.addLocal', command);
-      if (this.ctx.currentClient(client, generation)) {
-        this.providers = loaded;
-        this.rejectedProviders = rejected;
-      }
+      if (this.ctx.currentClient(client, generation)) this.takeProviders(loaded, rejected);
       return { ok: true, providerId };
     } catch (error) {
       const data = error instanceof RpcFailure ? error.data : null;

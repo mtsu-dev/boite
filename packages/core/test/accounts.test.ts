@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -220,6 +220,316 @@ describe('accounts', () => {
     expect(harness.core.providers.installs.leaseCount(providerId)).toBe(0);
   });
 
+  test('a fresh check that a reload overtakes with a new setup answers for that setup, not the one it started under', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const gate = join(harness.dataDir, 'old-setup-may-answer');
+    const old = join(harness.dataDir, 'old-auth-status.ts');
+    const next = join(harness.dataDir, 'new-auth-status.ts');
+    writeFileSync(old, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: true, email: 'old@example.com' }));`);
+    writeFileSync(next, `console.log(JSON.stringify({ loggedIn: true, email: 'new@example.com' }));`);
+    for (const profile of Object.values(descriptor.profiles)) {
+      if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [old] }; }
+    }
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const checked = client.call('accounts.check', { accountId: account.id, refresh: true });
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    // What a reload that passed leaves: the registry holds a new descriptor whose program answers for another login.
+    const changed = structuredClone(descriptor);
+    for (const profile of Object.values(changed.profiles)) if (profile) profile.launch = { args: [next] };
+    const entries = (harness.core.providers as unknown as { entries: Map<string, { descriptor: typeof descriptor }> }).entries;
+    entries.set(providerId, { ...entries.get(providerId)!, descriptor: changed });
+    writeFileSync(gate, '');
+    expect(await checked).toMatchObject({ status: 'ok', identity: 'new@example.com' });
+    expect(harness.core.accounts.list().find((entry) => entry.id === account.id)?.identity).toBe('new@example.com');
+  });
+
+  test('a fresh check that ends while a reload that then fails holds a new setup answers for the setup that stays', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const providers = harness.core.providers;
+    const descriptor = providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const gate = join(harness.dataDir, 'old-setup-may-answer');
+    const old = join(harness.dataDir, 'old-auth-status.ts');
+    const next = join(harness.dataDir, 'new-auth-status.ts');
+    writeFileSync(old, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: true, email: 'old@example.com' }));`);
+    writeFileSync(next, `console.log(JSON.stringify({ loggedIn: true, email: 'new@example.com' }));`);
+    for (const profile of Object.values(descriptor.profiles)) {
+      if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [old] }; }
+    }
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const checked = client.call('accounts.check', { accountId: account.id, refresh: true });
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    // A reload reads a setup whose program answers for another login, then holds until its version reads fail.
+    const load = providers.load.bind(providers);
+    const settle = providers.settle.bind(providers);
+    let armed = false;
+    let fail: ((error: Error) => void) | undefined;
+    spyOn(providers, 'settle').mockImplementation(() => {
+      if (!armed) return settle();
+      armed = false;
+      return new Promise<void>((_, reject) => { fail = reject; });
+    });
+    spyOn(providers, 'load').mockImplementation(() => {
+      armed = true;
+      const loaded = load();
+      const read = providers.require(providerId);
+      read.protocol = 'claude-sdk';
+      for (const profile of Object.values(read.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [next] }; }
+      return loaded;
+    });
+    const reloaded = client.call('providers.reload', {}).then(() => 'passed', () => 'failed');
+    await waitFor(() => fail !== undefined);
+    // The check fails the reload only once it waits on it, or once it answered without waiting.
+    const between = spyOn(providers, 'betweenReloads');
+    let settled = false;
+    void checked.finally(() => { settled = true; });
+    writeFileSync(gate, '');
+    await waitFor(() => between.mock.calls.length > 0 || settled);
+    fail!(new Error('the version read failed'));
+    expect(await reloaded).toBe('failed');
+    expect(await checked).toMatchObject({ status: 'ok', identity: 'old@example.com' });
+    expect(harness.core.accounts.list().find((entry) => entry.id === account.id)?.identity).toBe('old@example.com');
+  });
+
+  test('a fresh check is judged and stored in the step that waited for no reload, so none can start in between', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const providers = harness.core.providers;
+    const descriptor = providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const script = join(harness.dataDir, 'claude-auth-status.ts');
+    writeFileSync(script, `console.log(JSON.stringify({ loggedIn: true, email: 'work@example.com' }));`);
+    for (const profile of Object.values(descriptor.profiles)) {
+      if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    }
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    // Whether a write runs inside a step `betweenReloads` gave: past its synchronous part, a reload may already have begun.
+    let inside = false;
+    const between = providers.betweenReloads.bind(providers);
+    spyOn(providers, 'betweenReloads').mockImplementation(<T,>(write: () => T) => between(() => {
+      inside = true;
+      try { return write(); } finally { inside = false; }
+    }));
+    const stored: boolean[] = [];
+    const put = harness.core.journal.putAccount.bind(harness.core.journal);
+    spyOn(harness.core.journal, 'putAccount').mockImplementation((next) => {
+      if (next.id === account.id) stored.push(inside);
+      return put(next);
+    });
+    expect(await client.call('accounts.check', { accountId: account.id, refresh: true })).toMatchObject({ status: 'ok', identity: 'work@example.com' });
+    expect(stored).toEqual([true]);
+  });
+
+  test('a fresh check whose answer waits on a reload keeps a sign-in refusal the agent recorded meanwhile', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const providers = harness.core.providers;
+    const gate = join(harness.dataDir, 'check-may-answer');
+    const script = join(harness.dataDir, 'gated-auth-status.ts');
+    writeFileSync(script, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: true, email: 'work@example.com' }));`);
+    const asClaude = (descriptor: ReturnType<typeof providers.require>): void => {
+      descriptor.protocol = 'claude-sdk';
+      for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    };
+    asClaude(providers.require(providerId));
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const checked = client.call('accounts.check', { accountId: account.id, refresh: true });
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    // A reload that reads the same setup holds, so the agent's answer waits for it.
+    const load = providers.load.bind(providers);
+    const settle = providers.settle.bind(providers);
+    let armed = false;
+    let pass: (() => void) | undefined;
+    spyOn(providers, 'settle').mockImplementation(() => {
+      if (!armed) return settle();
+      armed = false;
+      return new Promise<void>((resolve) => { pass = resolve; });
+    });
+    spyOn(providers, 'load').mockImplementation(() => { armed = true; const loaded = load(); asClaude(providers.require(providerId)); return loaded; });
+    const reloaded = client.call('providers.reload', {});
+    await waitFor(() => pass !== undefined);
+    writeFileSync(gate, '');
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) === 0);
+    harness.core.accounts.authenticationFailed(account.id);
+    pass!();
+    await reloaded;
+    expect((await checked).status).toBe('unauthenticated');
+    expect(harness.core.journal.getSetting(`account-auth-rejected:${account.id}`)).toBe(true);
+  });
+
+  test('a fresh check overtaken by the gateway starting to serve its agent answers as the gateway does', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const gate = join(harness.dataDir, 'check-may-answer');
+    const script = join(harness.dataDir, 'gated-auth-status.ts');
+    writeFileSync(script, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: false }));`);
+    for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const checked = client.call('accounts.check', { accountId: account.id, refresh: true });
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    await client.call('settings.set', { subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'http://127.0.0.1:9/v1', dashboardUrl: 'http://127.0.0.1:9/admin/#quotas' } });
+    await waitFor(() => harness.core.accounts.require(account.id).status === 'ok');
+    writeFileSync(gate, '');
+    expect((await checked).status).toBe('ok');
+    expect(harness.core.accounts.require(account.id).status).toBe('ok');
+  });
+
+  test('the check that ends a sign-in is newer than a refusal a turn recorded while it ran', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const gate = join(harness.dataDir, 'check-may-answer');
+    const script = join(harness.dataDir, 'gated-auth-status.ts');
+    writeFileSync(script, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: true, email: 'work@example.com' }));`);
+    for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const signedIn = harness.core.accounts.verify(account.id, true);
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    // A turn started on the credentials from before the sign-in is refused meanwhile.
+    harness.core.accounts.authenticationFailed(account.id);
+    writeFileSync(gate, '');
+    expect(await signedIn).toMatchObject({ status: 'ok', identity: 'work@example.com' });
+    expect(harness.core.journal.getSetting(`account-auth-rejected:${account.id}`)).not.toBe(true);
+  });
+
+  test('the check that ends a sign-in keeps a refusal recorded after the agent answered', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const providers = harness.core.providers;
+    const gate = join(harness.dataDir, 'check-may-answer');
+    const script = join(harness.dataDir, 'gated-auth-status.ts');
+    writeFileSync(script, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);\nconsole.log(JSON.stringify({ loggedIn: true, email: 'work@example.com' }));`);
+    const asClaude = (descriptor: ReturnType<typeof providers.require>): void => {
+      descriptor.protocol = 'claude-sdk';
+      for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    };
+    asClaude(providers.require(providerId));
+    const account = await client.call('accounts.add', { providerId, label: 'Claude check' });
+    const signedIn = harness.core.accounts.verify(account.id, true);
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) > 0);
+    // A reload that reads the same setup holds, so the agent's answer waits for it.
+    const load = providers.load.bind(providers);
+    const settle = providers.settle.bind(providers);
+    let armed = false;
+    let pass: (() => void) | undefined;
+    spyOn(providers, 'settle').mockImplementation(() => {
+      if (!armed) return settle();
+      armed = false;
+      return new Promise<void>((resolve) => { pass = resolve; });
+    });
+    spyOn(providers, 'load').mockImplementation(() => { armed = true; const loaded = load(); asClaude(providers.require(providerId)); return loaded; });
+    const reloaded = client.call('providers.reload', {});
+    await waitFor(() => pass !== undefined);
+    const between = spyOn(providers, 'betweenReloads');
+    writeFileSync(gate, '');
+    // Once the check waits on the reload, the agent has answered.
+    await waitFor(() => between.mock.calls.length > 0);
+    // A turn on the new login is refused after that answer: that is the newer word.
+    harness.core.accounts.authenticationFailed(account.id);
+    pass!();
+    await reloaded;
+    expect((await signedIn).status).toBe('unauthenticated');
+    expect(harness.core.journal.getSetting(`account-auth-rejected:${account.id}`)).toBe(true);
+  });
+
+  test('a Codex check that ends a sign-in keeps a refusal recorded once Codex answered, while its process still closes', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'codex-appserver';
+    const answered = join(harness.dataDir, 'codex-answered');
+    const gate = join(harness.dataDir, 'codex-may-close');
+    const server = join(harness.dataDir, 'slow-close-codex.ts');
+    // Answers `account/read`; once its input closes it still waits on a gate before it exits.
+    writeFileSync(server, `import { existsSync } from 'node:fs';
+const out = (payload: unknown) => process.stdout.write(JSON.stringify(payload) + '\\n');
+const decoder = new TextDecoder();
+let buffer = '';
+for await (const chunk of Bun.stdin.stream()) {
+  buffer += decoder.decode(chunk, { stream: true });
+  for (let at = buffer.indexOf('\\n'); at >= 0; at = buffer.indexOf('\\n')) {
+    const message = JSON.parse(buffer.slice(0, at));
+    buffer = buffer.slice(at + 1);
+    if (message.method === 'initialize') out({ id: message.id, result: {} });
+    if (message.method === 'account/read') out({ id: message.id, result: { account: { type: 'chatgpt', email: 'work@example.com' }, requiresOpenaiAuth: true } });
+  }
+}
+while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
+`);
+    for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [server] }; }
+    const account = await client.call('accounts.add', { providerId, label: 'Codex check' });
+    // The stop the reader asks once it has its answer is noted, not sent: no signal reaches a child alike on every system.
+    const spawnChild = harness.core.procs.spawnChild.bind(harness.core.procs);
+    spyOn(harness.core.procs, 'spawnChild').mockImplementation((owner, command, args, options) => {
+      const child = spawnChild(owner, command, args, options);
+      if (owner === `check:${account.id}`) child.kill = (() => { writeFileSync(answered, ''); return true; }) as typeof child.kill;
+      return child;
+    });
+    const signedIn = harness.core.accounts.verify(account.id, true);
+    // Codex answered and was told to stop; it has not closed yet.
+    await waitFor(() => existsSync(answered));
+    expect(harness.core.procs.liveCount(`check:${account.id}`)).toBeGreaterThan(0);
+    harness.core.accounts.authenticationFailed(account.id);
+    writeFileSync(gate, '');
+    expect((await signedIn).status).toBe('unauthenticated');
+    expect(harness.core.journal.getSetting(`account-auth-rejected:${account.id}`)).toBe(true);
+  });
+
+  test('a sign-in that ends while a removal of its provider waits on a reload that fails still checks and succeeds', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const providers = harness.core.providers;
+    const descriptor = providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const status = join(harness.dataDir, 'auth-status.ts');
+    writeFileSync(status, `console.log(JSON.stringify({ loggedIn: true, email: 'work@example.com' }));`);
+    for (const profile of Object.values(descriptor.profiles)) if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [status] }; }
+    const gate = join(harness.dataDir, 'login-may-end');
+    const login = join(harness.dataDir, 'gated-login.ts');
+    writeFileSync(login, `while (!(await Bun.file(${JSON.stringify(gate)}).exists())) await Bun.sleep(10);`);
+    descriptor.login = { command: [process.execPath, login] };
+    const account = await client.call('accounts.add', { providerId, label: 'Claude sign-in' });
+    const finished = client.next('account.login', event => event.accountId === account.id && event.state !== 'running', 10000);
+    await client.call('accounts.login', { accountId: account.id });
+    // A reload that no longer finds the provider's file, as a removal does, holds; the file is back for the restore.
+    const file = join(harness.dataDir, 'providers', 'echo-auth.json');
+    const kept = readFileSync(file, 'utf8');
+    const load = providers.load.bind(providers);
+    const settle = providers.settle.bind(providers);
+    let armed = false;
+    let fail: ((error: Error) => void) | undefined;
+    spyOn(providers, 'settle').mockImplementation(() => {
+      if (!armed) return settle();
+      armed = false;
+      return new Promise<void>((_, reject) => { fail = reject; });
+    });
+    spyOn(providers, 'load').mockImplementation(() => {
+      armed = true;
+      rmSync(file);
+      try { return load(); } finally { writeFileSync(file, kept); }
+    });
+    const reloaded = client.call('providers.reload', {}).then(() => 'passed', () => 'failed');
+    await waitFor(() => fail !== undefined);
+    expect(providers.get(providerId)).toBeUndefined();
+    // The reload fails only once the sign-in's end waits on it, or once it ended without waiting.
+    const between = spyOn(providers, 'betweenReloads');
+    let settled = false;
+    void finished.finally(() => { settled = true; });
+    writeFileSync(gate, '');
+    await waitFor(() => between.mock.calls.length > 0 || settled);
+    fail!(new Error('the version read failed'));
+    expect(await reloaded).toBe('failed');
+    expect(await finished).toMatchObject({ state: 'done' });
+    expect(harness.core.accounts.require(account.id)).toMatchObject({ status: 'ok', identity: 'work@example.com' });
+  });
+
   test('a fresh Claude check reads the CLI login and email instead of trusting a session file', async () => {
     const client = await harness.connect();
     const providerId = await addLoginProvider(harness, client);
@@ -241,6 +551,16 @@ describe('accounts', () => {
     expect((await client.call('accounts.check', { accountId: account.id })).status).toBe('ok');
     expect(harness.core.procs.liveCount(`check:${account.id}`)).toBe(0);
     expect(harness.core.providers.installs.leaseCount(providerId)).toBe(0);
+  });
+
+  test('an account the journal refuses leaves no directory behind', async () => {
+    const client = await harness.connect();
+    const accounts = join(harness.dataDir, 'accounts');
+    const before = existsSync(accounts) ? readdirSync(accounts).sort() : [];
+    const refuse = spyOn(harness.core.journal, 'putAccount').mockImplementation(() => { throw new Error('the journal refused the write'); });
+    expect(await thrown(client.call('accounts.add', { providerId: 'echo', label: 'Refused' }))).toThrow('Something went wrong');
+    refuse.mockRestore();
+    expect(existsSync(accounts) ? readdirSync(accounts).sort() : []).toEqual(before);
   });
 
   test('renaming preserves the account and broadcasts the trimmed label', async () => {
@@ -630,6 +950,33 @@ describe('accounts', () => {
     expect(accountLoginRevision(harness.core, account.id)).toBe(signedIn);
     await client.call('accounts.remove', { accountId: account.id });
     expect(accountLoginRevision(harness.core, account.id)).toBeNull();
+  });
+
+  test('a sign-in that leaves the row as it was still shows in the row every client reads, so one that missed its event sees it', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const script = join(harness.dataDir, 'quick-login.ts');
+    writeFileSync(script, 'process.exit(0);');
+    harness.core.providers.require(providerId).login = { command: [process.execPath, script] };
+    const account = await client.call('accounts.add', { providerId, label: 'Signed in' });
+    writeFileSync(join(account.isolationDir!, '.credentials.json'), '{}');
+    const before = await client.call('accounts.check', { accountId: account.id });
+    expect(before).toMatchObject({ status: 'ok' });
+    expect(before.loginRevision).toBeUndefined();
+    const updated = client.next('accounts.updated', event => event.id === account.id, 5000);
+    const finished = client.next('account.login', event => event.accountId === account.id && event.state === 'done', 5000);
+    await client.call('accounts.login', { accountId: account.id });
+    await finished;
+    const event = await updated;
+    const listed = (await client.call('accounts.list', {})).find(row => row.id === account.id)!;
+    // The same status and identity: the revision alone says another login may have signed in.
+    expect({ ...listed, loginRevision: undefined }).toEqual({ ...before, loginRevision: undefined });
+    expect(listed.loginRevision).toEqual(expect.any(String));
+    expect(event.loginRevision).toBe(listed.loginRevision);
+    expect((await client.call('accounts.check', { accountId: account.id })).loginRevision).toBe(listed.loginRevision);
+    expect((await client.call('accounts.rename', { accountId: account.id, label: 'Renamed' })).loginRevision).toBe(listed.loginRevision);
+    // Never in the stored row: the journal keeps the account as it was.
+    expect(harness.core.journal.getAccount(account.id)).not.toHaveProperty('loginRevision');
   });
 
   test('a running login can be listed and cancelled', async () => {

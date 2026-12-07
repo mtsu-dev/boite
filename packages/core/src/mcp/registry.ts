@@ -9,8 +9,12 @@ import type { StdioServer } from './lazy.ts';
 import { McpOAuth, type McpSignIn } from './oauth.ts';
 import { mcpToolsOf, probeMcp } from './probe.ts';
 
-/** `oauth`: the server signs in, and the proxy asks it for the token of each request. */
-export interface HttpServer { url: string; headers: Record<string, string>; hasSecretHeaders: boolean; oauth?: McpSignIn }
+/**
+ * `oauth`: the server signs in, and the proxy asks it for the token of each
+ * request. `readOnly`: its scope is frozen (oauth.ts), and a refused call
+ * answers this text as the tool's error.
+ */
+export interface HttpServer { url: string; headers: Record<string, string>; hasSecretHeaders: boolean; oauth?: McpSignIn; readOnly?: string }
 export type ManagedServer = { id: string; redact: (text: string) => string } & (StdioServer | HttpServer);
 
 type Credentials = { env: Record<string, string>; headers: Record<string, string> };
@@ -122,6 +126,27 @@ export class McpRegistry {
   connectors(agentId: unknown): { connectors: McpConnector[] } {
     const agent = this.#agent(agentId);
     return { connectors: this.#servers().map(server => this.#connector(server, agent)) };
+  }
+
+  /** The servers one of these mochis' projectless threads gets, by its choice or the scope, whatever their own switch: the connectors linked to them. */
+  linkedTo(agentIds: readonly string[]): McpServer[] {
+    return this.#servers().filter(server => agentIds.some(agentId => mcpServerReaches({ ...server, enabled: true }, null, agentId)));
+  }
+
+  /**
+   * A mochi made of others (`agents/merge.ts`) gets every connector linked to
+   * one of them, and the others stay off: a choice of its own where the scope
+   * would say otherwise. Theirs stay. Written with the write around it; its
+   * clients hear of it once that commits.
+   */
+  gatherChoices(agentId: string, from: readonly string[]): void {
+    const records = this.core.workforce.records;
+    const linked = new Set(this.linkedTo(from).map(server => server.id));
+    const servers = this.#servers();
+    const next = servers.map(server => mcpWithAgentChoice(server, agentId, linked.has(server.id), other => other === agentId || records.find('profile', other) !== null));
+    if (JSON.stringify(next) === JSON.stringify(servers)) return;
+    this.core.journal.setSetting(SERVERS_KEY, next);
+    this.core.bus.whenCommitted(() => this.core.bus.emit('mcp.changed', {}));
   }
 
   /**
@@ -281,6 +306,7 @@ export class McpRegistry {
         ...base, url: server.url!, headers: { ...server.headers, ...secretHeaders },
         hasSecretHeaders: Object.keys(secretHeaders).length > 0 || signsIn,
         ...(signsIn ? { oauth: this.oauth.signIn(server.id) } : {}),
+        ...(signsIn && this.oauth.readOnlyRefusal(server) !== undefined ? { readOnly: this.oauth.readOnlyRefusal(server) } : {}),
       };
     }
     return { ...base, command: server.command!, args: server.args!, env: { ...server.env, ...secretEnv } };

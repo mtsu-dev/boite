@@ -1,10 +1,14 @@
-import { AGENT_TRIGGER_PR_EVENTS, type AgentTriggerConfig, type AgentTriggerSource } from '@boite/contracts';
+import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailTriage, type AgentTriggerConfig, type AgentTriggerSource } from '@boite/contracts';
 import { invalidParams } from '../errors.ts';
 import { boolean, ids, integer, object, oneOf, text } from './validation.ts';
 
 function sourceOf(value: AgentTriggerSource): AgentTriggerSource {
   object(value, 'source');
   if (value.kind === 'webhook') return { kind: 'webhook' };
+  if (value.kind === 'mail') {
+    const source = { kind: 'mail' as const, mailboxId: text(value.mailboxId, 'source.mailboxId', 160), filter: oneOf(value.filter, 'source.filter', AGENT_MAIL_FILTERS) };
+    return value.triage === undefined || value.triage === null ? source : { ...source, triage: mailTriage(value.triage, 'source.triage') };
+  }
   const projectId = text(value.projectId, 'source.projectId', 160);
   if (value.kind === 'file') {
     const patterns = ids(value.patterns, 'source.patterns', 20);
@@ -23,7 +27,13 @@ function sourceOf(value: AgentTriggerSource): AgentTriggerSource {
     if (!events.length) throw invalidParams('source.events: expected at least one pull request event');
     return { kind: 'pr', projectId, events };
   }
-  throw invalidParams('source.kind: expected webhook, file or pr');
+  throw invalidParams('source.kind: expected webhook, file, pr or mail');
+}
+
+/** A Mail trigger's sort, its shape only: whether the mochi may run that model is checked with the mochi (mail/mailboxes.ts). */
+export function mailTriage(value: AgentMailTriage, field: string): AgentMailTriage {
+  object(value, field);
+  return { providerId: text(value.providerId, `${field}.providerId`, 100), accountId: text(value.accountId, `${field}.accountId`, 160), model: text(value.model, `${field}.model`, 256) };
 }
 
 export function triggerConfig(value: AgentTriggerConfig): AgentTriggerConfig {

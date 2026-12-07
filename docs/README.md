@@ -41,6 +41,7 @@ the feature is for.
 - [Workflows](workflows.md): plans of delegated steps.
 - [The council](council.md): several models review one request.
 - [Mochis](mochis.md): persistent agents with memory and routines.
+- [Mail triggers](mail-trigger.md): wake a mochi on each new mail, and create your own Google client.
 - [Coordination](coordination.md): messages between agents.
 - [The brain](brain.md): instructions and skills shared by every agent.
 - [Plugins](plugins.md): add features to Boite.

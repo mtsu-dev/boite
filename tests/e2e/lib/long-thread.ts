@@ -142,7 +142,14 @@ export function seedLongThread(dataDir: string, threadId: string): { messages: n
  * seeded, and the core started again on the same data directory. `seed`
  * writes another long thread than `seedLongThread`.
  */
-export async function startCoreWithLongThread(options: StartCoreOptions = {}, projectPath?: string, seed: (dataDir: string, threadId: string) => { messages: number; bytes: number } = seedLongThread): Promise<{ core: RunningCore; long: string; short: string; messages: number; bytes: number }> {
+/**
+ * The agent the long conversation runs on: Echo by default. `prepare` writes what the core needs to know the agent
+ * (a descriptor in its data directory) before the conversation is created.
+ */
+export interface LongThreadAgent { providerId: string; model?: string; effort?: string; prepare?: (dataDir: string) => void }
+
+export async function startCoreWithLongThread(options: StartCoreOptions = {}, projectPath?: string, seed: (dataDir: string, threadId: string) => { messages: number; bytes: number } = seedLongThread,
+  agent: LongThreadAgent = { providerId: 'echo' }): Promise<{ core: RunningCore; long: string; short: string; messages: number; bytes: number }> {
   const first = await startCore(options);
   let long: string;
   let short: string;
@@ -150,11 +157,18 @@ export async function startCoreWithLongThread(options: StartCoreOptions = {}, pr
     const client = await connect(first.url, first.token, { client: { name: 'fixture', version: '0' }, timeoutMs: 30_000 });
     try {
       const project = await client.call('projects.add', { path: projectPath ?? first.dataDir, name: 'bench' });
-      const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo');
-      if (account === undefined) throw new Error('the core has no echo account');
-      long = (await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'A long conversation' })).id;
+      if (agent.prepare) {
+        agent.prepare(first.dataDir);
+        await client.call('providers.reload', {});
+      }
+      const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === agent.providerId);
+      if (account === undefined) throw new Error(`the core has no ${agent.providerId} account`);
+      long = (await client.call('threads.create', { projectId: project.id, providerId: agent.providerId, accountId: account.id, title: 'A long conversation',
+        ...(agent.model ? { model: agent.model } : {}), ...(agent.effort ? { effort: agent.effort } : {}) })).id;
+      const echo = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo');
+      if (echo === undefined) throw new Error('the core has no echo account');
       // Opened before each measured open, so the click always switches threads.
-      short = (await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'A short one' })).id;
+      short = (await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: echo.id, title: 'A short one' })).id;
     } finally {
       client.close();
     }

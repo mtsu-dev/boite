@@ -25,6 +25,7 @@
   import { projectThreadView } from '../lib/project-threads.svelte';
   import { asksCount, deskInHand, DESK_UNDER_MOCHI, mochiGroup, mochiLine, moveInGroup, orderMochis, restingLabel, type MochiEntry } from '../lib/sidebar-mochis';
   import { deskRollup, deskThreads, holdsOpen, type DeskThread } from '../lib/mochi-desk';
+  import { SteadyAfter } from '../lib/steady-after';
   import FoldHeader from './FoldHeader.svelte';
   import FoldMore from './FoldMore.svelte';
   import MochiCard from './MochiCard.svelte';
@@ -68,9 +69,11 @@
     scroller: (root) => root.closest<HTMLElement>('.scroll')
   });
   const entries = $derived(reorder.sort<MochiEntry>([
-    ...teams.map(team => ({ key: `${team.machine.id}:team:${team.team.id}`, kind: 'team' as const, team, state: teamState(team) })),
-    ...bots.map(bot => ({ key: `${bot.machine.id}:bot:${bot.row.profile.id}`, kind: 'bot' as const, bot, state: botState(bot) }))
+    ...teams.map(team => ({ key: teamKey(team), kind: 'team' as const, team, state: teamState(team) })),
+    ...bots.map(bot => ({ key: botKey(bot.machine, bot.row.profile.id), kind: 'bot' as const, bot, state: botState(bot) }))
   ], entry => entry.key));
+  function botKey(machine: Machine, id: string): string { return `${machine.id}:bot:${id}`; }
+  function teamKey({ machine, team }: TeamRow): string { return `${machine.id}:team:${team.id}`; }
 
   /** The threads each mochi still handles, from its machine's desks (read while the category is open), each on the machine that holds it. */
   const desks = $derived(new Map(entries.map(entry => [entry.key, deskOf(entry)])));
@@ -113,6 +116,30 @@
     return directory.agentOfThread(thread.id)?.id ?? directory.ownerOf(thread)?.id ?? null;
   });
   const openTeam = $derived(store.page === 'agents' ? store.openThread?.teamId ?? null : null);
+
+  /**
+   * The category heads the project cards: a card that folds away or comes out as a turn ends or starts leaves them
+   * where they are on screen (lib/steady-after.ts). What the user does in it opens under the hand, as before: opening
+   * or folding the category or the cards at rest, moving a card, and the threads of a card opened from here unfolding
+   * once its conversation is on screen. A pre effect runs as it is made: it comes after every value it reads.
+   */
+  const steady = new SteadyAfter(root => root.closest<HTMLElement>('.scroll'));
+  /** The card opened from here, until its conversation is on screen or the Mochis page is left. */
+  let opening: string | null = null;
+  let asked: { open: boolean; resting: boolean; unfolded: string | null; order: readonly string[]; dragging: string | null } | null = null;
+  $effect.pre(() => {
+    const now = { open, resting: restingOpen, unfolded, order: reorder.draft ?? railOrder.current, dragging: reorder.dragging };
+    const away = store.page !== 'agents';
+    untrack(() => {
+      const was = asked;
+      asked = now;
+      if (away) opening = null;
+      if (!was) return;
+      const opened = opening !== null && now.unfolded !== was.unfolded;
+      if (now.unfolded === opening) opening = null;
+      if (opened || now.open !== was.open || now.resting !== was.resting || now.order !== was.order || now.dragging !== was.dragging) steady.hold();
+    });
+  });
 
   function threadOf(machine: Machine, threadId: string | null | undefined) {
     return threadId ? machine.store.threads.find(entry => entry.id === threadId) ?? null : null;
@@ -160,13 +187,14 @@
   }
 
   function openEntry(entry: MochiEntry) {
-    if (entry.kind === 'bot') workspace.showAgents(entry.bot.machine.store, entry.bot.row.profile.id);
+    if (entry.kind === 'bot') { opening = entry.key; workspace.showAgents(entry.bot.machine.store, entry.bot.row.profile.id); }
     else openTeamChat(entry.team);
   }
   /** A team's chat, in place of any form the Mochis page shows; with `edit` its edit dialog over it. */
-  function openTeamChat({ machine, team }: TeamRow, edit = false) {
-    workspace.showAgents(machine.store);
-    showTeam(machine.store, team, edit);
+  function openTeamChat(row: TeamRow, edit = false) {
+    opening = teamKey(row);
+    workspace.showAgents(row.machine.store);
+    showTeam(row.machine.store, row.team, edit);
   }
 
   /** The keyboard moves a card within the group it is drawn in, so the eye sees every move. */
@@ -194,7 +222,7 @@
     if (entry.kind === 'team') { teamMenu(event, entry.team); return; }
     const { machine, row } = entry.bot;
     const agent = row.profile;
-    const items = agentMenuItems(machine.store, agent, { open: machine.store === store && openBot === agent.id, leaving: !!row.status?.leaving });
+    const items = agentMenuItems(machine.store, agent, { open: machine.store === store && openBot === agent.id, leaving: !!row.status?.leaving, merged: row.status?.merged ?? null });
     contextMenu.open(event, items, action => void pickBot(machine, agent, action));
   }
   /**
@@ -203,7 +231,7 @@
    * name field: Rename opens its settings.
    */
   async function pickBot(machine: Machine, agent: AgentProfile, action: string) {
-    const show = (pane?: AgentPane) => workspace.showAgents(machine.store, agent.id, pane);
+    const show = (pane?: AgentPane) => { opening = botKey(machine, agent.id); workspace.showAgents(machine.store, agent.id, pane); };
     if (action === 'open') return show();
     if (action === 'edit' || action === 'rename') return show('settings');
     const owner = AgentsView.of(machine.store);
@@ -298,7 +326,7 @@
     onkeydown={(event) => keys(event, entry)} onpointerdown={(event) => reorder.start(event, entry.key)} />
 {/snippet}
 
-<div class="sidebar-mochis" data-testid="sidebar-mochis">
+<div class="sidebar-mochis" data-testid="sidebar-mochis" use:steady.track>
   {#if botsOn}
     <section class="category" class:reordering={reorder.dragging !== null} aria-label={labels.heading} data-testid="sidebar-mochis-category">
       <div class="category-head">
@@ -327,8 +355,7 @@
 </div>
 
 <style>
-  /* The list snaps to its rows (RailFrame.svelte, Sidebar.svelte): the head is one too, or a list brought back to its top snaps down to the first project and hides it. */
-  .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0; scroll-snap-align: start; }
+  .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0; }
   /* Above the project cards, set apart from them as the working projects are (ProjectCardsSection.svelte). */
   .category { margin-bottom: 10px; border-bottom: 1px solid var(--color-border); }
   .category-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }

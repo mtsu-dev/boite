@@ -1,4 +1,5 @@
 import { Store, store } from './store.svelte';
+import { inbox } from './inbox.svelte';
 import { handOver, type Box } from './store/drafts.svelte';
 import { showDeviceNotices, type AgentPane } from './store/layout.svelte';
 import { threadActive, type AgentAddress, type GroupCore } from '@boite/contracts';
@@ -596,7 +597,7 @@ export class Workspace {
     await this.select(target, undefined, projectId, box ? { box } : {});
   }
 
-  /** A named draft, a project's fresh draft, or the machine's last visit when no destination is given. */
+  /** A named draft, a project's fresh draft, or the machine's last visit when no destination is given. A destination leaves Activity, even for the thread already open behind it, whose id ActivityList.svelte sees unchanged. */
   async select(target: Store, threadId?: string, projectId?: string | null, options: { fresh?: boolean; draftId?: string; box?: Box; match?: { messageId: string; query: string } } = {}): Promise<void> {
     this.selecting += 1;
     try {
@@ -610,6 +611,7 @@ export class Workspace {
     ++this.#generation;
     this.#moveTo(target);
     target.visible = true;
+    if (threadId || projectId !== undefined || options.draftId !== undefined) inbox.open = false;
     if (threadId) await (options.match ? target.open(threadId, true, options) : target.open(threadId));
     else if (projectId !== undefined || options.draftId !== undefined) target.startDraft(projectId, options);
     else {
