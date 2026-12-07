@@ -1,7 +1,8 @@
 /*
  * What Google's console shows of an OAuth client never reaches an agent through
  * its browser: every client ID and secret in a reply's texts is replaced, and a
- * picture of a console page is refused, as it could show the secret. The
+ * picture of a console page is refused, as it could show the secret: a
+ * screenshot taken there, and a recording that showed one at any moment. The
  * mochi hands the downloaded client file to the core instead
  * (agents/mail/mailboxes.ts, docs/internals/mochis.md, Mail trigger).
  */
@@ -9,6 +10,7 @@ import { refused } from '../errors.ts';
 import { googleConsoleHost, holdsGoogleClient, redactGoogleClient } from '../agents/mail/google-text.ts';
 
 const CONSOLE_PICTURE = 'screenshots and recordings of Google Cloud console pages are off, as they can show an OAuth client secret; read the page with browser snapshot';
+const CONSOLE_RECORDING = 'the recording was thrown away: its tab showed a Google Cloud console page while it ran, and pictures of the console are off, as they can show an OAuth client secret; record again away from the console, and read the console with browser snapshot';
 
 /** A reply with every Google OAuth client ID and secret in its texts replaced. */
 export function withoutGoogleClient<T>(value: T): T {
@@ -31,4 +33,14 @@ export function throwWithoutGoogleClient(error: unknown): never {
 /** A screenshot or a recording of a Google Cloud console page is refused. */
 export function refuseConsolePicture(url: string): void {
   if (googleConsoleHost(url)) throw refused(CONSOLE_PICTURE);
+}
+
+/** Whether the page is one no picture may show: a recording that shows it is thrown away (`TabRecorder.withhold`). */
+export function consolePage(url: string): boolean {
+  return googleConsoleHost(url);
+}
+
+/** A recording that showed a console page, thrown away, is refused. */
+export function refuseConsoleRecording(): never {
+  throw refused(CONSOLE_RECORDING);
 }

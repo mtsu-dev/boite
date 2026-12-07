@@ -23,6 +23,7 @@ import {
   type BrowserAction,
   type BrowserBlockingCommand,
   type BrowserCommandStep,
+  type BrowserRecording,
   type BrowserReply,
   type RemoteBrowserFrame,
   type RemoteBrowserUnchanged,
@@ -60,7 +61,7 @@ import { BrowserDownloads } from './browser/downloads.ts';
 import { BrowserRecipes } from './browser/recipes.ts';
 import { historyChallenge, settleChallenge } from './browser/challenge.ts';
 import { networkCapture, networkCalls, networkDetail, NETWORK_BUFFERS, NO_NETWORK_BUFFERS, watchNetwork } from './browser/network.ts';
-import { refuseConsolePicture, throwWithoutGoogleClient, withoutGoogleClient } from './browser/google-guard.ts';
+import { consolePage, refuseConsolePicture, refuseConsoleRecording, throwWithoutGoogleClient, withoutGoogleClient } from './browser/google-guard.ts';
 import { BROWSER_STEP_MS, RECORDING_ACT_MS } from './browser/steps.ts';
 
 /** The process scope of the agent browser's own processes, in the trace and the registry. */
@@ -729,10 +730,12 @@ export class AgentBrowser {
         // The core's own browser draws at `RENDER_SCALE`: its picture is given at the page's size (`shrink.ts`).
         // A page that cannot shrink it gets Chromium's own scaled capture; the desktop app's webview is left as its display draws it.
         const shrunk = tab.engine.hosted ? null : await this.#screen(tab, () => shrunkScreenshot((method, params) => this.#send(tab, method, params))).catch(() => null);
-        if (shrunk) return { tabId: tab.id, screenshot: { mime: 'image/png', base64: shrunk } };
+        // The page may have moved to the console while it was taken: the picture is checked against where the tab is now.
+        if (shrunk) { refuseConsolePicture(tab.url); return { tabId: tab.id, screenshot: { mime: 'image/png', base64: shrunk } }; }
         const clip = tab.engine.hosted ? null : await this.#evaluate(tab, '({x:scrollX,y:scrollY,width:innerWidth,height:innerHeight,scale:1/(devicePixelRatio||1)})', 5000).catch(() => null) as Record<string, number> | null;
         const shot = await this.#screen(tab, () => this.#send(tab, 'Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, ...(clip ? { clip } : {}) }), clip !== null) as { data?: string };
         if (typeof shot.data !== 'string') throw refused('the browser did not return a PNG screenshot');
+        refuseConsolePicture(tab.url);
         return { tabId: tab.id, screenshot: { mime: 'image/png', base64: shot.data } };
       }
       case 'diagnostics': return done(this.#diagnostics(tab, action.clear));
@@ -757,18 +760,29 @@ export class AgentBrowser {
         return done({ capturing: false });
       case 'recording-start': {
         refuseConsolePicture(tab.url);
+        // A take that showed the console is told of once, then gone.
+        if (tab.recorder?.withheld) { const withheld = tab.recorder; tab.recorder = null; await withheld.dispose(); refuseConsoleRecording(); }
         if (tab.recorder?.running) throw refused('a browser recording is already running in this tab');
         if (tab.recorder?.result) throw refused('download or discard the previous recording first');
         tab.discarded = false;
-        const recorder = new TabRecorder(tab.engine.cdp, tab.sessionId, this.#machine);
+        const recorder = new TabRecorder(tab.engine.cdp, tab.sessionId, this.#machine, () => consolePage(tab.url));
         tab.recorder = recorder;
         try { await this.#screen(tab, () => recorder.start(action.frameRate ?? DEFAULT_BROWSER_RECORDING_FRAME_RATE, action.codec ?? DEFAULT_BROWSER_RECORDING_CODEC)); }
         catch (error) { if (tab.recorder === recorder) tab.recorder = null; throw refused(error instanceof Error ? error.message : String(error)); }
         return done();
       }
       case 'recording-stop': {
-        if (!tab.recorder) throw refused('no browser recording has started in this tab');
-        return { tabId: tab.id, recording: await tab.recorder.stop() };
+        const recorder = tab.recorder;
+        if (!recorder) throw refused('no browser recording has started in this tab');
+        // Every picture is checked as it comes (`TabRecorder`); a take that ends on the console goes too.
+        if (consolePage(tab.url)) recorder.withhold();
+        let recording: BrowserRecording | null = null;
+        try { if (!recorder.withheld) recording = await recorder.stop(); }
+        catch (error) { if (!recorder.withheld) throw error; }
+        if (recording && !recorder.withheld) return { tabId: tab.id, recording };
+        if (tab.recorder === recorder) tab.recorder = null;
+        await recorder.dispose();
+        refuseConsoleRecording();
       }
       case 'recording-read': {
         if (!tab.recorder?.holds(action.recordingId)) throw refused('recording not found in this browser tab');

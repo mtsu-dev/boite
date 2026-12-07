@@ -121,11 +121,28 @@ export class TabRecorder {
   #result: BrowserRecording | null = null;
   #finish: Promise<BrowserRecording> | null = null;
   #disposed = false;
+  #withheld = false;
+  /** Rejects once the take is withheld: a `stop` under way ends then, whatever the page does. */
+  #withholding = Promise.withResolvers<never>();
 
-  constructor(private cdp: Cdp, private pageSession: string, private machine: string) {}
+  /** `forbidden`: whether the page shows, right now, what no recording may keep; checked at every picture. */
+  constructor(private cdp: Cdp, private pageSession: string, private machine: string, private forbidden: () => boolean = () => false) {
+    this.#withholding.promise.catch(() => {});
+  }
 
-  get running(): boolean { return this.#finish !== null && this.#result === null; }
-  get result(): BrowserRecording | null { return this.#result; }
+  get running(): boolean { return this.#finish !== null && this.#result === null && !this.#withheld; }
+  get result(): BrowserRecording | null { return this.#withheld ? null : this.#result; }
+  /** Whether the take showed what no recording may keep: it stopped then, and nothing of it is read. */
+  get withheld(): boolean { return this.#withheld; }
+
+  /** The take stops and goes, unread: the page showed what no recording may keep. */
+  withhold(): void {
+    if (this.#withheld || !this.#finish) return;
+    this.#withheld = true;
+    this.#pending = null;
+    this.#withholding.reject(new Error('the recording was withheld'));
+    void this.dispose();
+  }
 
   async #evaluate<T>(expression: string, timeoutMs = 60_000): Promise<T> {
     if (!this.#helper) throw new Error('the recording page is gone');
@@ -168,6 +185,7 @@ export class TabRecorder {
       this.#finish.then(result => { this.#result = result; void this.#stopFrames(); }, () => { void this.#stopFrames(); });
       this.#offFrames = this.cdp.on('Page.screencastFrame', (params, sessionId) => {
         if (sessionId !== this.pageSession) return;
+        if (this.forbidden()) { this.withhold(); return; }
         const screencast = Number(params.sessionId);
         if (screencast > this.#screencast) { this.#screencast = screencast; this.#unacked = 0; }
         if (screencast === this.#screencast) this.#unacked++;
@@ -195,7 +213,7 @@ export class TabRecorder {
     if (this.#forwarding) return;
     this.#forwarding = true;
     void (async () => {
-      while (this.#pending && !this.#disposed && this.#helper) {
+      while (this.#pending && !this.#disposed && !this.#withheld && this.#helper) {
         const early = this.#lastForward + this.#interval - performance.now();
         if (early > 0) { await new Promise(resolve => setTimeout(resolve, early)); continue; }
         const next = this.#pending; this.#pending = null;
@@ -246,12 +264,13 @@ export class TabRecorder {
 
   async stop(): Promise<BrowserRecording> {
     if (!this.#finish) throw new Error('no browser recording has started');
+    if (this.#withheld) throw new Error('the recording was withheld');
     if (!this.#result) await this.#evaluate('__boiteRecorder.stop()').catch(() => {});
-    return this.#finish;
+    return Promise.race([this.#finish, this.#withholding.promise]);
   }
 
   async read(id: string, offset: number, maxBytes: number): Promise<{ base64: string; nextOffset: number; done: boolean }> {
-    const result = this.#result;
+    const result = this.result;
     if (!result || result.id !== id) throw new Error('recording not found in this browser tab');
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > result.bytes) throw new Error('recording offset is outside the file');
     const chunk = await this.#evaluate<{ base64: string; size: number }>(`__boiteRecorder.read(${offset}, ${Math.min(maxBytes, BROWSER_RECORDING_CHUNK_BYTES)})`);
@@ -260,7 +279,7 @@ export class TabRecorder {
   }
 
   /** Whether `id` names this recorder's finished video. */
-  holds(id: string): boolean { return this.#result?.id === id; }
+  holds(id: string): boolean { return this.result?.id === id; }
 
   async dispose(): Promise<void> {
     if (this.#disposed) return;

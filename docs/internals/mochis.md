@@ -1977,8 +1977,11 @@ built-in skill), with the floor below whatever its Alone list says:
    which other mailboxes may read through, stay. The file is deleted all the
    same, since it holds a client secret.
    The browser redacts Google client IDs and secrets from page text, errors and
-   download names, refuses pictures of Google Cloud console pages, and seals a
-   download that holds one, so the mochi never reads it.
+   download names, refuses a screenshot of a Google Cloud console page
+   (checked again once taken) and a recording that showed one at any moment
+   (each picture is checked as it comes, and the take is thrown away unread,
+   `browser/google-guard.ts`), and seals a download that holds one, so the
+   mochi never reads it.
 3. `agents.mail.access` draws the access card (`QuestionRequest.mailAccess`),
    after a Go or to reconnect a mailbox that was connected. When the plan
    showed the connector signed in, the Go connects the mailbox at once instead,
