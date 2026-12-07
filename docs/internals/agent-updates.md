@@ -112,7 +112,9 @@ once npm runs; a profile's file that led into that prefix before npm and
 reaches the package through another prefix since is checked as the same file
 in that prefix (the file it reached in the package is read before npm, a link
 of the user's to it or to a folder of the package included, and kept as the
-package names it, `bin/cli` even when `bin` links to a folder a release replaces), and a file that never led there is not. For the same reason the
+package names it, `bin/cli` even when `bin` links to a folder a release replaces;
+the program that answers after npm is looked up by the agent's setup of that
+moment, so a reload naming the same copy otherwise puts nothing back), and a file that never led there is not. For the same reason the
 check after npm, and its fallback to the copy npm installed started by its own
 path, count only the prefix npm installed into, not another one sharing its
 package. An updater, and npm's first install, starts in the same step that

@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { threadActive } from '@boite/contracts';
+import { chmodSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -26,13 +27,16 @@ afterEach(async () => {
 function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<void> = Promise.resolve()) {
   const paths: string[] = [];
   const prepared: string[] = [];
+  // The program each warm-up's descriptor names.
+  const preparedAs: string[] = [];
   const released: string[] = [];
   // How many releases each turn's start came after.
   const releasedBefore: number[] = [];
   restoreDriver = setDriver('echo', {
     protocol: 'echo',
-    async prepare() {
+    async prepare(ctx) {
       prepared.push(process.env['PATH'] ?? '');
+      preparedAs.push(JSON.stringify(ctx.provider.profiles[osKey]?.executable ?? null));
       await warming;
     },
     startTurn(ctx: TurnContext) {
@@ -48,7 +52,7 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
     },
     releaseThread(threadId) { released.push(threadId); },
   });
-  return { paths, prepared, released, releasedBefore };
+  return { paths, prepared, preparedAs, released, releasedBefore };
 }
 
 /** A reload held with another folder first on PATH; `end` puts the PATH back and publishes. */
@@ -60,6 +64,19 @@ function heldReload(dataDir: string): { end: () => void } {
   process.env['PATH'] = [join(dataDir, 'other-bin'), saved].join(delimiter);
   forgetWhich();
   return { end: () => { process.env['PATH'] = saved; forgetWhich(); open = true; go(); } };
+}
+
+const osKey = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux';
+
+/** Every load from now on names echo's program as `executable`, as a descriptor the user edited would. */
+function echoNames(executable: () => { kind: 'file'; value: string }[]): void {
+  const providers = harness!.core.providers;
+  const load = providers.load.bind(providers);
+  spyOn(providers, 'load').mockImplementation(() => {
+    const loaded = load();
+    providers.require('echo').profiles[osKey]!.executable = executable();
+    return loaded;
+  });
 }
 
 const turnsDone = (threadId: string) => harness!.core.journal.listTurns(threadId).every((turn) => turn.status !== 'running' && turn.status !== 'queued');
@@ -212,6 +229,43 @@ test('a reload that succeeds and names another program for an agent lets its idl
   await connected.call('providers.reload', {});
   expect(process.env['PATH']).toBe(saved);
   expect(seen.released).toContain(threadId);
+}, 30000);
+
+test('a reload that succeeds lets go of the warm agent whose program\'s link the user repointed before that reload began', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const copy = (name: string): string => { const at = join(harness!.dataDir, name); writeFileSync(at, '#!/bin/sh\n'); chmodSync(at, 0o755); return at; };
+  const [first, second] = [copy('first'), copy('second')];
+  const alias = join(harness.dataDir, 'alias');
+  symlinkSync(first, alias);
+  echoNames(() => [{ kind: 'file', value: alias }]);
+  await connected.call('providers.reload', {});
+  const seen = recording();
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => harness!.core.journal.listTurns(threadId).some((turn) => turn.status === 'done'), 10000);
+  // The same path, the same PATH, another copy behind it.
+  rmSync(alias);
+  symlinkSync(second, alias);
+  await connected.call('providers.reload', {});
+  expect(seen.released).toContain(threadId);
+}, 30000);
+
+test('a warm-up that waited through a reload naming another program starts from the descriptor that reload published', async () => {
+  harness = await startTestCore();
+  harness.core.threads.focus.dwellMs = 0;
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const seen = recording();
+  let open!: () => void;
+  spyOn(harness.core.sharedAccess.execution, 'prepare').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+  await connected.call('threads.focus', { threadId });
+  await waitFor(() => open !== undefined, 10000);
+  echoNames(() => [{ kind: 'file', value: process.execPath }]);
+  await connected.call('providers.reload', {});
+  open();
+  await waitFor(() => seen.preparedAs.length === 1, 10000);
+  expect(JSON.parse(seen.preparedAs[0]!)).toEqual([{ kind: 'file', value: process.execPath }]);
 }, 30000);
 
 test('a turn under way when a reload succeeds and moves the PATH lets its warm agent go once it ends', async () => {

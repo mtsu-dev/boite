@@ -1404,6 +1404,19 @@ describe('harness updates', () => {
     expect(fine.update.skipped ?? null).toBeNull();
   }, 60000);
 
+  test.skipIf(process.platform === 'win32')('a release that starts is kept when a reload during npm names the same copy outright and the link the update was asked through is gone', async () => {
+    const fine = await npmChangedDuring(() => {
+      const descriptor = harness!.core.providers.require('update-fake');
+      const script = join(harness!.dataDir, 'active', 'lib', 'node_modules', '@boite-test', 'fake-agent', 'bin', 'agent');
+      const profile = { ...descriptor.profiles.linux!, executable: [{ kind: 'file' as const, value: script }] };
+      Object.assign(descriptor, { profiles: { windows: profile, linux: profile, macos: profile } });
+      rmSync(join(harness!.dataDir, 'cli'));
+    }, false, { active: true, activeAlias: true });
+    expect(fine.calls).toEqual(['@boite-test/fake-agent@1.1.0']);
+    expect(fine.update).toMatchObject({ state: 'idle', current: '1.1.0', message: null });
+    expect(fine.update.skipped ?? null).toBeNull();
+  }, 60000);
+
   test.skipIf(process.platform === 'win32')('a release that starts is kept when the profile names its file through a link of the user\'s to a prefix link that now leads to another', async () => {
     let first = '';
     const fine = await npmChangedDuring(({ other }) => {

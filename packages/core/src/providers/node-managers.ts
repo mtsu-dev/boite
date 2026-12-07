@@ -547,39 +547,46 @@ export function refreshNodeManagers(): void {
 }
 
 /**
- * A link's `text`, read in folder `dir`, walked as the system walks it: a `..`
- * leaves the real path of what precedes it (`A/alias/..` is the parent of the
- * folder `alias` links to); every other part stays as written, since the path
- * through a prefix's `lib/node_modules`, linked or not, is what names that prefix.
+ * Reads `path` one name at a time as the system does, each link on the way (a
+ * folder's included) replaced by what its text names, and returns the first
+ * `found(at, rest)` that is not null: `at` a folder with no link left in it,
+ * `rest` the names still to read, as written. Null once the path is read whole,
+ * or past 400 steps (a loop of links).
  */
-export function linkTarget(dir: string, text: string): string {
-  const root = isAbsolute(text) ? parse(text).root : '';
-  let path = root === '' ? dir : root;
+export function alongLinks<T>(path: string, found: (at: string, rest: readonly string[]) => T | null): T | null {
   // A `\` separates only on Windows: on POSIX it is a character of a folder's name.
-  for (const part of text.slice(root.length).split(sep === '\\' ? /[\\/]+/ : '/')) {
-    if (part === '' || part === '.') continue;
-    path = part === '..' ? dirname(realpathOr(path)) : join(path, part);
+  const names = (text: string): string[] => text.split(sep === '\\' ? /[\\/]+/ : '/').filter((name) => name !== '' && name !== '.');
+  let at = parse(path).root, rest = names(path.slice(at.length));
+  for (let steps = 0; steps < 400; steps++) {
+    const hit = found(at, rest);
+    if (hit !== null || rest.length === 0) return hit;
+    const [name, ...after] = rest as [string, ...string[]];
+    rest = after;
+    if (name === '..') { at = dirname(at); continue; }
+    let text: string;
+    try {
+      text = readlinkSync(join(at, name));
+    } catch {
+      at = join(at, name);
+      continue;
+    }
+    const from = isAbsolute(text) ? parse(text).root : '';
+    if (from !== '') at = from;
+    rest = [...names(text.slice(from.length)), ...rest];
   }
-  return path;
+  return null;
 }
 
 /**
- * The first path along `program`'s chain of links inside a `lib/node_modules`, each
- * link read by its text from its folder's real path, as the system follows it;
- * null when none does, or when that path is not `program`.
+ * The first path along `program`'s links inside a `lib/node_modules`, a link to
+ * a folder included, read as the system follows them; null when none does, or
+ * when that path is not `program`. The rest stays as written, since the path
+ * through a prefix's `lib/node_modules`, linked or not, is what names that prefix.
  */
 export function npmLinkedPath(program: string): string | null {
   const marker = `${sep}lib${sep}node_modules${sep}`;
-  let path = program;
-  for (let hops = 0; hops < 40; hops++) {
-    if (path.includes(marker)) return realpathOr(path) === realpathOr(program) ? path : null;
-    try {
-      path = linkTarget(realpathOr(dirname(path)), readlinkSync(path));
-    } catch {
-      return null;
-    }
-  }
-  return null;
+  const path = alongLinks(program, (at, rest) => { const here = join(at, ...rest); return here.includes(marker) ? here : null; });
+  return path !== null && realpathOr(path) === realpathOr(program) ? path : null;
 }
 
 /**

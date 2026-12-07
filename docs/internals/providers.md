@@ -706,7 +706,9 @@ reads no commands from Muse's session protocol.
   launcher's own `vendor/`), found again when the link moves to another
   install even while the old one stays. The binary is named under the prefix
   the command was found in, so a Node version whose `lib/node_modules` is a
-  link to another version's still runs Codex's tools with its own Node. The updater still runs the launcher, which tells
+  link to another version's still runs Codex's tools with its own Node, and an
+  agent named through a link of the user's to a folder of that version's package
+  runs and updates as that version too. The updater still runs the launcher, which tells
   `codex update` which package manager owns the install. The launcher is a
   Node process that otherwise stays up beside each Codex process. A wrapper script in front of it, which may set limits of its
   own, is still what runs (`packages/core/src/providers/codex-launcher.ts`).
@@ -947,8 +949,10 @@ delegation of an earlier turn still runs in is kept, on the copy it started
 with, since letting it go would end that work. A failed reload whose managers
 read the same places as before puts nothing back and lets nothing go. A
 reload that succeeds and changes the PATH (a manager's default moved), or the
-program an agent is found as, lets that agent's warm processes go the same way,
-so a conversation's next turn runs the copy the agent list shows.
+program an agent is found as or what its path leads to since the last setup
+announced (a link repointed), lets that agent's warm processes go the same way,
+so a conversation's next turn runs the copy the agent list shows; a warm-up
+that waited through it starts from the setup it published.
 An npm update writes into the prefix of the copy that runs, with the `npm` and
 `node` of that prefix when it holds them on Linux and macOS ([agent updates](agent-updates.md)).
 An update that waited on a turn does not run when a reload meanwhile made

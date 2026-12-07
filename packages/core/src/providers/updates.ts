@@ -640,7 +640,7 @@ export class HarnessUpdates {
     const install = (via: NpmUpdate): Promise<string> => runNpmUpdate(via, () => this.#run(target, via.args, this.updateTimeoutMs, via, via === npm), () => this.#core.procs.waitForExit(updateThreadId(id), undefined, { native: true, stops: true }));
     return installKeepingStart(npm, before.current, target.descriptor.name, {
       starts: (command) => this.#current(target, command),
-      profile: target.profile, install, betweenReloads: (read) => this.#core.providers.betweenReloads(read), gone: () => (this.#core.providers.summary(id)?.enabled !== true ? goneDuring(target.descriptor.name, this.#core.providers.summary(id)?.enabled) : null),
+      profile: target.profile, now: () => { const now = this.#core.providers.get(id); return (now && profileFor(now)) ?? target.profile; }, install, betweenReloads: (read) => this.#core.providers.betweenReloads(read), gone: () => (this.#core.providers.summary(id)?.enabled !== true ? goneDuring(target.descriptor.name, this.#core.providers.summary(id)?.enabled) : null),
       broken: () => this.#skipBroken(id, npm.version), settled: () => this.#settleUndone(id),
     });
   }

@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import type { OsProfile } from '@boite/contracts';
+import { alongLinks } from './node-managers.ts';
 import { binNames, npmCommandIn, npmInstallOf, npmParked, npmReplacedPaths, restoreNpmParked, type NpmCommand, type NpmInstall } from './npm.ts';
 import { recheckVersions } from './versions.ts';
 import { forgetWhich } from './which.ts';
@@ -111,8 +112,10 @@ export interface PutBack {
   broken: () => unknown;
   /** Called after a confirmed break, put back or not. */
   settled: () => Promise<void>;
-  /** The agent's profile, resolved again after the install to find the program it now runs. */
+  /** The agent's profile when the update was asked: which of its files led into the package before npm. */
   profile: OsProfile;
+  /** Its profile as published now (a reload may have named its copy otherwise), resolved after the install to find the program it runs. */
+  now: () => OsProfile;
   /** Runs `read` with no provider reload under way: a reload applies its PATH before its reads settle, and puts the old one back when it fails. */
   betweenReloads: <T>(read: () => T) => Promise<Awaited<T>>;
   /** Why the agent may no longer run (turned off or removed while npm ran), read between reloads; null while it is on. */
@@ -145,7 +148,7 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   let answered = '';
   // What PATH resolves, and it again when it is the copy npm installed, read together with no reload under way.
   const answering = (): { now: ResolvedCommand | null; ours: ResolvedCommand | null } => {
-    const now = resolveCommand(io.profile, false, true);
+    const now = resolveCommand(io.now(), false, true);
     return { now, ours: now !== null && installedHere(npm.install, programBehindWrappers(now.shown)) ? now : null };
   };
   // An agent turned off meanwhile is started by nothing, and nothing is skipped or put back for it: checked with no
@@ -189,7 +192,8 @@ export async function installKeepingStart(npm: NpmUpdate, fallback: string | nul
   };
   // The copy npm wrote, started by its own path whatever PATH answers now, and only when its version fits the profile.
   const installedRuns = async (): Promise<boolean> => {
-    for (const entry of installedEntries(npm.install, io.profile, reached)) {
+    // By the profile published now, then by the one asked for: the copy written stays the one in npm's prefix.
+    for (const entry of [...installedEntries(npm.install, io.now(), reached), ...installedEntries(npm.install, io.profile, reached)]) {
       const version = await on(() => io.starts(entry.command).catch(() => null));
       if (version === null || !entry.fits(version)) continue;
       answered = version;
@@ -285,27 +289,7 @@ function candidatePaths(install: NpmInstall, value: string, profile: OsProfile):
  */
 function placeInPackage(install: NpmInstall, path: string): string | null {
   const root = realpathOr(install.packageDir);
-  // A `\` separates only on Windows: on POSIX it is a character of a folder's name.
-  const names = (text: string): string[] => text.split(sep === '\\' ? /[\\/]+/ : '/').filter((name) => name !== '' && name !== '.');
-  // `at` holds no link: each name is added once read, or replaced by what its link names.
-  let at = parse(path).root, rest = names(path.slice(at.length));
-  for (let steps = 0; rest.length > 0 && steps < 400; steps++) {
-    if (realpathOr(at) === root && !rest.includes('..')) return join(...rest);
-    const [name, ...after] = rest as [string, ...string[]];
-    rest = after;
-    if (name === '..') { at = dirname(at); continue; }
-    let text: string;
-    try {
-      text = readlinkSync(join(at, name));
-    } catch {
-      at = join(at, name);
-      continue;
-    }
-    const from = isAbsolute(text) ? parse(text).root : '';
-    if (from !== '') at = from;
-    rest = [...names(text.slice(from.length)), ...rest];
-  }
-  return null;
+  return alongLinks(path, (at, rest) => (rest.length > 0 && !rest.includes('..') && realpathOr(at) === root ? join(...rest) : null));
 }
 
 /** The file `inside` of `install`'s package when `path` now reaches a package of the same name elsewhere, else null. */

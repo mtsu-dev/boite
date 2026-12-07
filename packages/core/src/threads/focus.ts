@@ -222,9 +222,10 @@ export class ThreadFocus {
   }
 
   private async prepare(threadId: ThreadId): Promise<void> {
-    // Warmed under the setup the clients were told of; a reload that puts its PATH back meanwhile leaves nothing warm of it.
+    // Warmed under the setup the clients were told of; a reload that moves the agent's copy meanwhile (its PATH put back,
+    // or another copy named) leaves nothing warm of the old one.
     while (!this.#core.providers.isPublished()) await this.#core.providers.published();
-    const putBack = this.#core.providers.pathsPutBack();
+    const moved = this.#core.providers.copiesMoved();
     const thread = this.#core.threads.require(threadId);
     const provider = this.#core.providers.require(thread.providerId);
     const driver = getDriver(provider.protocol);
@@ -240,12 +241,16 @@ export class ThreadFocus {
     if (threadActive(latest.status)) return;
     const protection = this.#core.sharedAccess.execution.prepare(threadId);
     if (protection) await protection;
+    // Started from the descriptor published now: a reload during those waits may have named another copy.
+    while (!this.#core.providers.isPublished()) await this.#core.providers.published();
     const ready = this.#core.threads.require(threadId);
     if (ready.selectionVersion !== latest.selectionVersion || ready.sessionGeneration !== latest.sessionGeneration || ready.archived || threadActive(ready.status)) return;
+    const current = this.#core.providers.get(ready.providerId);
+    if (current?.protocol !== provider.protocol) return;
     try {
-      await driver.prepare(this.#core.threads.contexts.makeSessionContext(ready, provider, account));
+      await driver.prepare(this.#core.threads.contexts.makeSessionContext(ready, current, account));
     } finally {
-      if (this.#core.providers.pathsPutBack() !== putBack) {
+      if (this.#core.providers.copiesMoved() !== moved) {
         const now = this.#core.journal.getThread(threadId);
         if (now?.status !== undefined && threadActive(now.status)) this.#stale.add(threadId);
         else releaseMoved(threadId);
