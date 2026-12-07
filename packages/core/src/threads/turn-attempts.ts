@@ -314,7 +314,8 @@ export class TurnAttempts {
       try {
         if (state.quota) await this.#launchQuota(state);
         // Launched from the descriptor published now: after a reload during the waits above, the context is built again from it and an agent warmed on the old copy goes.
-        for (let now = await publishedProvider(this.#core.providers, provider, signal); now !== provider; now = await publishedProvider(this.#core.providers, provider, signal)) {
+        for (let now = publishedProvider(this.#core.providers, provider, signal); now !== provider; now = publishedProvider(this.#core.providers, provider, signal)) {
+          if (now instanceof Promise && (now = await now) === provider) break;
           releaseMoved(threadId); provider = now; prepared = prepare();
           if (prepared.ready) await abortable(prepared.ready, signal);
         }
