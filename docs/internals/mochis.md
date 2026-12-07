@@ -1971,6 +1971,11 @@ built-in skill), with the floor below whatever its Alone list says:
    once per Go): the core reads it from the browser's downloads
    (`takeDownload`), gives the client to the connector's sign-in
    (`McpOAuth.keepClient`) and deletes the file. A mochi never passes `client`.
+   When the connector already holds a client of the owner's, pasted before
+   the handover or while `keepClient` looks up the sign-in, the handover is
+   refused and the Go stays unspent: that client and the access it signed in,
+   which other mailboxes may read through, stay. The file is deleted all the
+   same, since it holds a client secret.
    The browser redacts Google client IDs and secrets from page text, errors and
    download names, refuses pictures of Google Cloud console pages, and seals a
    download that holds one, so the mochi never reads it.
@@ -2000,7 +2005,8 @@ server does not say which client type it expects, and no real Google account
 has been used with this path yet. Every later sign-in listens on that port
 only (`mcp/oauth.ts`, `pinned`): when another program holds it, the sign-in
 is refused naming the port and the gesture, on the card, in MCP Servers and to
-the mochi in one quiet fact (`mail-sign-in:`), instead of an address Google
+the mochi in one quiet fact (`mail-sign-in:<mailboxId>:<why>`, one per
+mailbox and reason), instead of an address Google
 would refuse. Renewing the access token goes to the token endpoint and needs
 no port.
 ## Budget and limits

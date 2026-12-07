@@ -131,11 +131,13 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
         }
         const server = connectorFor(box) ?? gmail().install();
         box = link(box, server);
+        const holds = `the Gmail connector "${server.name}" already holds a client; ask for access with boite mochi mail connect ${box.id}`;
         if (params.downloadId === undefined) {
-          if (gmail().hasClient(server.id)) throw refused(`the Gmail connector "${server.name}" already holds a client; ask for access with boite mochi mail connect ${box.id}`, { field: 'mailboxId' });
+          if (gmail().hasClient(server.id)) throw refused(holds, { field: 'mailboxId' });
           return { mailbox: box, redirectUri: gmail().redirectUri };
         }
         if (typeof params.downloadId !== 'string' || !params.downloadId.trim()) throw refused('downloadId: expected the id of the file the browser downloaded', { field: 'downloadId' });
+        if (gmail().hasClient(server.id)) throw refused(`${holds}; the download was deleted`, { field: 'mailboxId' });
         gmail().keepClient(server.id);
         mail.spend(go, 'client');
         return { mailbox: link(mail.get(box.id), server) };

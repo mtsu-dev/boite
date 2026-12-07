@@ -161,9 +161,11 @@ export class McpOAuth {
    * Keeps a client the owner registered, for the server's next sign-in,
    * without starting one: a Mail trigger's plan hands over the one Google's
    * console made (agents/mail/mailboxes.ts). Tokens a former client of the
-   * same authorization server got are revoked, as they belong to it.
+   * same authorization server got are revoked, as they belong to it. With
+   * `unlessHeld`, a server that holds a client of the owner's by the time its
+   * sign-in is known keeps it, and that error is thrown.
    */
-  async keepClient(id: unknown, given: unknown): Promise<McpAuthStatus> {
+  async keepClient(id: unknown, given: unknown, unlessHeld?: Error): Promise<McpAuthStatus> {
     if (this.core.policy.values.mcp === false) throw this.core.policy.refusal('mcp');
     const server = this.#oauthServer(id);
     const user = userClient(given);
@@ -175,6 +177,7 @@ export class McpOAuth {
     const authMethod = protocol.preferredAuthMethod(found.authServer, user.secret !== undefined);
     if (authMethod === null) throw unavailable(`The sign-in of ${server.name} takes no client secret Boite can send`, { id: server.id });
     const issuer = found.authServer.issuer;
+    if (unlessHeld !== undefined && this.hasOwnClient(this.#oauthServer(server.id))) throw unlessHeld;
     const before = this.#record(server);
     if (before?.tokens !== undefined && before.issuer === issuer && before.clients[issuer]?.clientId !== user.id) await this.disconnect(server.id);
     const record = this.#record(server) ?? { url: server.url!, clients: {} };

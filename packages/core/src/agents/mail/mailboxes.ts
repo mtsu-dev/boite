@@ -216,10 +216,9 @@ export class AgentMailboxes {
     covering();
     const server = this.#connectorFor(mailbox) ?? this.#install();
     mailbox = this.#link(mailbox, server);
+    const holds = `the Gmail connector "${server.name}" already holds a client; ask for access with boite mochi mail connect ${mailbox.id}`;
     if (params.downloadId === undefined) {
-      if (this.#core.mcp.oauth.hasOwnClient(server)) {
-        throw refused(`the Gmail connector "${server.name}" already holds a client; ask for access with boite mochi mail connect ${mailbox.id}`, { field: 'mailboxId' });
-      }
+      if (this.#core.mcp.oauth.hasOwnClient(server)) throw refused(holds, { field: 'mailboxId' });
       const status = await this.#core.mcp.oauth.start(server.id);
       if (status.needsClient !== true || status.redirectUri === undefined) {
         // A sign-in page opened after all: opening it is the owner's, never the mochi's.
@@ -229,12 +228,20 @@ export class AgentMailboxes {
       return { mailbox, redirectUri: status.redirectUri };
     }
     const downloadId = text(params.downloadId, 'downloadId', 200);
+    // Taken, the file is deleted, whatever comes next: it holds a client secret.
     const bytes = this.#core.browser.takeDownload(thread.id, downloadId, CLIENT_FILE_MAX);
+    // The client the connector holds stays, with the access it signed in, which other mailboxes may read through.
+    const held = refused(`${holds}; the download was deleted`, { field: 'mailboxId' });
     let client: GoogleClient;
-    try { client = googleClientFile(bytes); }
-    catch (error) { throw refused(`downloadId: ${messageOf(error)}; the download was deleted`, { field: 'downloadId' }); }
-    finally { bytes.fill(0); }
-    await this.#keepClient(server, client);
+    try {
+      if (this.#core.mcp.oauth.hasOwnClient(server)) throw held;
+      client = googleClientFile(bytes);
+    } catch (error) {
+      if (error === held) throw held;
+      throw refused(`downloadId: ${messageOf(error)}; the download was deleted`, { field: 'downloadId' });
+    } finally { bytes.fill(0); }
+    // A client the owner pastes while the connector's sign-in is looked up stays too.
+    await this.#core.mcp.oauth.keepClient(server.id, { id: client.clientId, secret: client.clientSecret }, held);
     this.#store.decisions.spendMail(agent.id, covering().id, 'client');
     return { mailbox: this.#link(this.#records.get('mailbox', mailbox.id), server) };
   }

@@ -535,6 +535,69 @@ test('a mochi sets up its Mail trigger on two cards: the plan card names the con
   await waitFor(() => delivered(threadId).includes('First real mail') && settled(h, threadId), 10_000);
 });
 
+test('a client file the mochi hands over never replaces the client the Gmail connector holds: refused, its Go unspent, the download deleted', async () => {
+  const { agent, threadId } = await makeAgent(h, owner);
+  expect((await cli(['mochi', 'mail', 'plan', JSON.stringify({ name: 'Inbox', prompt: PROMPT, filter: 'all' })], threadId)).code).toBe(0);
+  const card = h.core.threads.listQuestions(threadId)[0]!;
+  const mailboxId = card.decision!.mail!.mailboxId;
+  expect(card.decision!.mail!.client).toBe('create');
+  await owner.call('questions.answer', { threadId, questionId: card.id, optionIds: ['go'] });
+  await waitFor(() => (driver.prompts.get(threadId) ?? []).some(prompt => prompt.includes(`Go (${card.id})`)) && settled(h, threadId));
+  const asked = await cli(['mochi', 'mail', 'client', mailboxId], threadId);
+  expect(asked.code).toBe(0);
+  const redirect = /http:\/\/127\.0\.0\.1:\d+\/callback/.exec(asked.out)![0];
+  // Meanwhile the owner pastes their client on another mochi's Mail trigger, on the same connector, and signs its mailbox in.
+  const other = await makeAgent(h, owner, { name: 'Bob' });
+  const box = await connectMailbox(other.agent.id);
+  expect(box.serverId).toBe(mailbox(mailboxId).serverId);
+  const tokens = gmail.issued.length;
+  const takes = spyOn(h.core.browser, 'takeDownload');
+  const file = new TextEncoder().encode(JSON.stringify({ web: { client_id: '999999999999-otherclient000001.apps.googleusercontent.com', client_secret: 'GOCSPX-otherclientsecret01', redirect_uris: [redirect] } }));
+  takes.mockImplementation(() => file.slice());
+  try {
+    const handed = await cli(['mochi', 'mail', 'client', mailboxId, 'dl-000000000001'], threadId);
+    expect(handed.code).not.toBe(0);
+    expect(handed.err).toContain('the Gmail connector "Gmail" already holds a client');
+    expect(handed.err).toContain('the download was deleted');
+    // The file holds a secret: it goes all the same, read by nobody.
+    expect(takes).toHaveBeenCalledWith(threadId, 'dl-000000000001', expect.any(Number));
+  } finally { takes.mockRestore(); }
+  // The owner's client and its access stay: the other mailbox reads on, and the Go still covers the client.
+  expect((await owner.call('mcp.oauth.status', { id: box.serverId! })).state).toBe('connected');
+  expect(mailbox(box.id).status).toBe('connected');
+  expect(gmail.revoked).toEqual([]);
+  expect(gmail.issued.length).toBe(tokens);
+  expect(h.core.workforce.decisions.mailGo(agent.id, mailboxId, 7 * DAY)?.mailSpent ?? []).not.toContain('client');
+});
+
+test('a client the owner pastes while the mochi\'s handover looks up the connector\'s sign-in stays: the handover is refused, its Go unspent', async () => {
+  const { agent, threadId } = await makeAgent(h, owner);
+  expect((await cli(['mochi', 'mail', 'plan', JSON.stringify({ name: 'Inbox', prompt: PROMPT, filter: 'all' })], threadId)).code).toBe(0);
+  const card = h.core.threads.listQuestions(threadId)[0]!;
+  const mailboxId = card.decision!.mail!.mailboxId;
+  await owner.call('questions.answer', { threadId, questionId: card.id, optionIds: ['go'] });
+  await waitFor(() => (driver.prompts.get(threadId) ?? []).some(prompt => prompt.includes(`Go (${card.id})`)) && settled(h, threadId));
+  const asked = await cli(['mochi', 'mail', 'client', mailboxId], threadId);
+  const redirect = /http:\/\/127\.0\.0\.1:\d+\/callback/.exec(asked.out)![0];
+  const takes = spyOn(h.core.browser, 'takeDownload');
+  const file = new TextEncoder().encode(JSON.stringify({ web: { client_id: '999999999999-otherclient000001.apps.googleusercontent.com', client_secret: 'GOCSPX-otherclientsecret01', redirect_uris: [redirect] } }));
+  takes.mockImplementation(() => file.slice());
+  const lookup = gmail.holdMetadata();
+  try {
+    const handing = cli(['mochi', 'mail', 'client', mailboxId, 'dl-000000000001'], threadId);
+    await waitFor(() => lookup.held());
+    await owner.call('agents.mail.client', { mailboxId, client: TEST_CLIENT });
+    lookup.release();
+    const handed = await handing;
+    expect(handed.code).not.toBe(0);
+    expect(handed.err).toContain('the Gmail connector "Gmail" already holds a client');
+    expect(handed.err).toContain('the download was deleted');
+  } finally { lookup.release(); takes.mockRestore(); }
+  const { url } = await owner.call('agents.mail.connect', { mailboxId });
+  expect(new URL(url!).searchParams.get('client_id')).toBe(TEST_CLIENT.clientId);
+  expect(h.core.workforce.decisions.mailGo(agent.id, mailboxId, 7 * DAY)?.mailSpent ?? []).not.toContain('client');
+});
+
 test('with the Gmail connector already signed in, the plan card is the only card: its Go connects the mailbox, once', async () => {
   const first = await makeAgent(h, owner);
   await connectMailbox(first.agent.id);

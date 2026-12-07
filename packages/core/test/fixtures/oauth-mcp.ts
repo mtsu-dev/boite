@@ -46,6 +46,8 @@ export interface OAuthFixture {
   expireAccess(): void;
   /** Every grant is withdrawn: a refresh answers invalid_grant. */
   revokeGrants(): void;
+  /** The next read of the protected resource metadata, and only that one, waits for `release`; `held` tells whether it came. */
+  holdMetadata(): { held: () => boolean; release: () => void };
   /** Plays the user who consents: the address the browser is sent back to. */
   authorize(url: string): Promise<string>;
   stop(): Promise<void>;
@@ -59,6 +61,7 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
   const grants: Grant[] = [];
   const expiries = options.expiresIn ?? [3600];
   let issuedCount = 0;
+  let metadataHold: { held: boolean; done: Promise<void> } | null = null;
   const state = {
     requests: [] as string[],
     registrations: [] as Record<string, unknown>[],
@@ -90,6 +93,8 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
       const resourceMetadata = `${origin}/.well-known/oauth-protected-resource/mcp`;
       state.requests.push(`${request.method} ${url.pathname}`);
       if (url.pathname === '/.well-known/oauth-protected-resource/mcp') {
+        const gate = metadataHold;
+        if (gate !== null) { metadataHold = null; gate.held = true; await gate.done; }
         return json({ resource: mcpUrl, authorization_servers: [issuer], scopes_supported: ['notes:read'] });
       }
       if (url.pathname === '/.well-known/oauth-authorization-server/as') {
@@ -213,6 +218,12 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
     current: () => grants.at(-1),
     expireAccess: () => { for (const grant of grants) grant.expiresAt = 0; },
     revokeGrants: () => { grants.splice(0); },
+    holdMetadata: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const gate = { held: false, done: promise };
+      metadataHold = gate;
+      return { held: () => gate.held, release: () => { if (metadataHold === gate) metadataHold = null; resolve(); } };
+    },
     authorize: async url => {
       const response = await fetch(url, { redirect: 'manual' });
       if (response.status !== 302) throw new Error(`authorize answered ${response.status}: ${await response.text()}`);
