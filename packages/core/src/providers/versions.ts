@@ -24,6 +24,8 @@
  */
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { realpathOr } from './node-managers.ts';
+import { npmInstallOf } from './npm.ts';
 
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/;
 /** A program that could not be asked is asked again after this long, not at every resolution. */
@@ -46,7 +48,12 @@ interface Stamp {
 
 /** The file a reading or a failure was taken from, and the copies a wrapper may start behind it. */
 interface FileMark extends Stamp {
-  behind?: (Stamp & { path: string })[];
+  behind?: (Stamp & { path: string; prefix?: string | null })[];
+  /**
+   * The real path of the npm prefix the path reaches, which names the Node it runs with: two versions sharing one
+   * `lib/node_modules` reach one file through either `bin`. Absent in a reading an older core kept.
+   */
+  prefix?: string | null;
 }
 
 interface Reading extends FileMark {
@@ -57,10 +64,15 @@ function stampOf(stat: Stamp): Stamp {
   return { mtimeMs: stat.mtimeMs, size: stat.size, ctimeMs: stat.ctimeMs, ino: stat.ino };
 }
 
-/** The program and the copies behind its wrapper as they stand now. Throws when one cannot be read. */
+function prefixOf(path: string): string | null {
+  const prefix = npmInstallOf(path)?.prefix;
+  return prefix === undefined ? null : realpathOr(prefix);
+}
+
+/** The program and the copies behind its wrapper as they stand now, each with its npm prefix. Throws when one cannot be read. */
 function markAt(program: string, behind: readonly string[] | undefined): FileMark {
-  const mark: FileMark = stampOf(statSync(program));
-  if (behind !== undefined && behind.length > 0) mark.behind = behind.map(path => ({ path, ...stampOf(statSync(path)) }));
+  const mark: FileMark = { ...stampOf(statSync(program)), prefix: prefixOf(program) };
+  if (behind !== undefined && behind.length > 0) mark.behind = behind.map(path => ({ path, ...stampOf(statSync(path)), prefix: prefixOf(path) }));
   return mark;
 }
 
@@ -69,10 +81,11 @@ function sameStamp(a: Stamp, b: Stamp): boolean {
 }
 
 function sameFile(mark: FileMark, stat: FileMark): boolean {
-  if (!sameStamp(mark, stat)) return false;
+  const samePrefix = (a: { prefix?: string | null }, b: { prefix?: string | null }): boolean => (a.prefix ?? null) === (b.prefix ?? null);
+  if (!sameStamp(mark, stat) || !samePrefix(mark, stat)) return false;
   const before = mark.behind ?? [];
   const now = stat.behind ?? [];
-  return before.length === now.length && before.every((copy, at) => copy.path === now[at]!.path && sameStamp(copy, now[at]!));
+  return before.length === now.length && before.every((copy, at) => copy.path === now[at]!.path && sameStamp(copy, now[at]!) && samePrefix(copy, now[at]!));
 }
 
 /** What a core lends this module: a way to run a program, a place to keep the readings, and its ear. */

@@ -1,6 +1,7 @@
 import { ranModel, type Account, type MessageId, type ProviderDescriptor, type ProviderId, type RpcEvents, type ThreadId, type ThreadRetry, type ThreadSummary, type Turn, type TurnId, type Usage } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { assertDriverRunnable, releaseThread } from '../drivers/index.ts';
+import { assertDriverRunnable, releaseMoved, releaseThread } from '../drivers/index.ts';
+import { publishedProvider } from './published-provider.ts';
 import type { Driver, PiCatalog, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
 import type { Resume } from '../providers/update-resume.ts';
 import type { ThreadStore } from '../threads.ts';
@@ -42,19 +43,11 @@ export interface TurnAttemptTarget {
   readonly driver: Driver;
 }
 
-/**
- * How long a stopped turn may take to settle. Past `ms` the core ends the
- * thread's processes, which is what makes the ACP, pi and Codex sessions see
- * their agent gone; past `ms + forceMs` it settles the turn itself. Mutable so
- * a test can shorten it.
- */
+/** How long a stopped turn may take to settle. Past `ms` the core ends the thread's processes, which is what makes the ACP, pi and Codex sessions see their agent gone; past `ms + forceMs` it settles the turn itself. Mutable so a test can shorten it. */
 export const STOP_DEADLINE = { ms: 10_000, forceMs: 2_000 };
 export const STOP_DEADLINE_ERROR = 'The agent did not stop in time; its processes were ended.';
 
-/**
- * How long a turn the provider refused at capacity waits before each new try:
- * three tries, after 30 s, 2 min and 5 min. Mutable so a test can shorten it.
- */
+/** How long a turn the provider refused at capacity waits before each new try: three tries, after 30 s, 2 min and 5 min. Mutable so a test can shorten it. */
 export const CAPACITY_RETRY = { delaysMs: [30_000, 120_000, 300_000] };
 /** What a try after capacity sends when the attempt before it had already written something. */
 export const CAPACITY_CONTINUE_PROMPT = RESUME_TEXT.capacity.prompt;
@@ -234,7 +227,8 @@ export class TurnAttempts {
 
   async run(queued: Turn, state: TurnAttemptState, target: TurnAttemptTarget, permissions: LivePermissions): Promise<TurnResult> {
     const { threadId, turnId } = state;
-    const { provider, driver } = target;
+    let { provider } = target;
+    const { driver } = target;
     const accountId = target.account.id;
     const { signal } = state.stop;
     signal.throwIfAborted();
@@ -307,17 +301,23 @@ export class TurnAttempts {
       // for the work it lost, which the context reads into the prompt. A Stop still ends the wait.
       const exiting = driver.exiting?.(threadId);
       if (exiting) { if (state.quota) state.quota.waited = true; await abortable(exiting, signal); }
-      const prepared = this.threads.contexts.prepareContext(
+      const prepare = () => this.threads.contexts.prepareContext(
         state.thread, provider, this.#core.accounts.require(accountId), state.running,
         resume !== undefined || continuing ? { memory: '', deferred: '', letters: '' } : carried,
         resume, signal, { deferInterruptedInput: !continuing && (!resumed || beforeDispatch), interrupted },
       );
+      let prepared = prepare();
       // History images are prepared first: a quota resume is still queued while they are.
       if (prepared.ready) { if (state.quota) state.quota.waited = true; await abortable(prepared.ready, signal); }
       signal.throwIfAborted();
       let account: Account;
       try {
         if (state.quota) await this.#launchQuota(state);
+        // Launched from the descriptor published now: after a reload during the waits above, the context is built again from it and an agent warmed on the old copy goes.
+        for (let now = await publishedProvider(this.#core.providers, provider, signal); now !== provider; now = await publishedProvider(this.#core.providers, provider, signal)) {
+          releaseMoved(threadId); provider = now; prepared = prepare();
+          if (prepared.ready) await abortable(prepared.ready, signal);
+        }
         // Check and record the route in the same step that builds the context and starts the driver.
         account = this.#core.accounts.require(accountId);
         const launchable = () => { assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account); this.#assertShared(threadId); this.threads.limitResumes.noteLaunch(state.running); };
@@ -334,10 +334,8 @@ export class TurnAttempts {
       // Whether this attempt writes anything but an error: the agent's session then holds work a new try must not repeat.
       let wrote = false;
       const sink = context.emit;
-      // Closed once the core stops awaiting this attempt (its result, the stop
-      // deadline's forced one, or its failure): output a wedged driver writes
-      // after that belongs to no turn the journal still holds open, so it
-      // reaches no message.
+      // Closed once the core stops awaiting this attempt (its result, the stop deadline's forced one, or its failure): output a
+      // wedged driver writes after that belongs to no turn the journal still holds open, so it reaches no message.
       let listening = true;
       let attemptDispatched = false;
       const inputReady = context.inputReady;

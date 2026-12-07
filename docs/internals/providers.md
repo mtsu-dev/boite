@@ -674,7 +674,9 @@ reads no commands from Muse's session protocol.
   announce, tells the clients once the queue is empty, and only then reports
   the release installed; until that report the install counts as running, so an
   uninstall is refused. A program
-  that could not be run is passed over for the candidate behind it and asked again a minute later. A
+  that could not be run is passed over for the candidate behind it and asked again a minute later,
+  or at once when the npm prefix it or the program behind it reaches changes
+  (a manager's link moved to another Node version sharing its packages). A
   provider that is turned off is listed from what is already known and its
   program is never asked; turning it on asks it. A launcher script that
   stays the same while the program behind it changes is covered by one check
@@ -843,11 +845,14 @@ manager's own files at core startup, without starting a shell, and:
   version's) still runs its own Node, and a command of the install linked to
   (`/usr/local`'s, when no manager owns it) keeps its PATH. A link whose text
   goes up through a linked folder (`A/alias/../bin/pi`, `alias` a link into
-  another install) names the install the system reaches. With a manager's root
+  another install) names the install the system reaches, and one going up
+  inside the package (`pkg/bin/../cli.js`, through a linked folder of the
+  package too) keeps the install it is under. With a manager's root
   a link (`~/.nvm` to another disk), a command or package script named through
   that link still runs the Node of the version it sits in, and so does Pi
   started by that version's `node` when that `node` is a link to another
-  version's. An install's own
+  version's, and so does Pi when both its `node` and its `npm` link to another
+  version that holds the same package. An install's own
   `node`, which starts a package with no command link (an `npm` candidate),
   gets that install's `bin` first, an asdf `path:` one or an nvm version
   that is not the default included, even when
@@ -941,6 +946,9 @@ puts the previous PATH back with the previous list. A turn, the warm-up of a
 viewed conversation and a sign-in start their agent once no reload runs or
 waits, under the PATH the clients were told of (a Codex sign-in that waited
 starts nothing once its agent was turned off meanwhile, and Cancel ends it at once); Stop ends a turn still waiting.
+A turn that waited, for its protection, a checkpoint or its context, through a
+reload starts from the setup that reload published, and fails asking to send
+it again when the agent was replaced by another protocol.
 When a reload fails and puts its PATH back, idle warm agents go at once, and
 one a turn started or reused before that goes when the turn ends, so the next
 turn starts the copy that PATH finds; a turn sent meanwhile lets its warm agent

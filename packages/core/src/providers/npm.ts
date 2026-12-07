@@ -49,11 +49,16 @@ export function globalRoots(binHint: string | null): string[] {
   const prefix = env['npm_config_prefix'] ?? env['NPM_CONFIG_PREFIX'];
   if (prefix) add(prefixRoot(prefix));
   if (windows) add(join(env['APPDATA'] || join(home, 'AppData', 'Roaming'), 'npm', 'node_modules'));
-  // The shims sit in the prefix itself on Windows and in `<prefix>/bin` elsewhere.
+  // The shims sit in the prefix itself on Windows and in `<prefix>/bin` elsewhere. A Node install a manager selected
+  // names its own packages by the `bin` folder PATH holds, before what its entries link to (another version's `node`).
+  const managed = windows ? [] : nodeManagerNpmRoots();
   for (const name of [binHint, 'npm', 'node']) {
     if (name === null) continue;
     const found = which(name);
     if (found === null) continue;
+    // Read as the managers' roots are: the real path of that `bin` folder, not of the entry in it.
+    const selected = join(dirname(realpathOr(dirname(found))), 'lib', 'node_modules');
+    if (managed.includes(selected)) add(selected);
     const dir = dirname(windows ? found : realpathOr(found));
     add(windows ? join(dir, 'node_modules') : join(dir, '..', 'lib', 'node_modules'));
   }
@@ -67,7 +72,7 @@ export function globalRoots(binHint: string | null): string[] {
     add('/usr/lib/node_modules');
   }
   // Last, the Node installs the managers selected: a copy on PATH or a prefix named above comes first.
-  for (const root of nodeManagerNpmRoots()) add(root);
+  for (const root of windows ? nodeManagerNpmRoots() : managed) add(root);
   return roots;
 }
 

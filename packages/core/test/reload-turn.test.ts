@@ -29,6 +29,8 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
   const prepared: string[] = [];
   // The program each warm-up's descriptor names.
   const preparedAs: string[] = [];
+  // The program each turn's descriptor names.
+  const startedAs: string[] = [];
   const released: string[] = [];
   // How many releases each turn's start came after.
   const releasedBefore: number[] = [];
@@ -41,6 +43,7 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
     },
     startTurn(ctx: TurnContext) {
       paths.push(process.env['PATH'] ?? '');
+      startedAs.push(JSON.stringify(ctx.provider.profiles[osKey]?.executable ?? null));
       releasedBefore.push(released.length);
       const done = hold.then((): TurnResult => {
         const message = ctx.emit.startMessage('assistant');
@@ -52,7 +55,7 @@ function recording(hold: Promise<void> = Promise.resolve(), warming: Promise<voi
     },
     releaseThread(threadId) { released.push(threadId); },
   });
-  return { paths, prepared, preparedAs, released, releasedBefore };
+  return { paths, prepared, preparedAs, startedAs, released, releasedBefore };
 }
 
 /** A reload held with another folder first on PATH; `end` puts the PATH back and publishes. */
@@ -299,6 +302,22 @@ test('a warm-up that waited through a reload naming another program starts from 
   // Warmed on the copy published, so it stays warm.
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(seen.released.length).toBe(releases);
+}, 30000);
+
+test('a turn that waited for its protection through a reload naming another program starts from the descriptor that reload published', async () => {
+  harness = await startTestCore();
+  connected = await harness.connect();
+  const { threadId } = await echoThread(harness, connected);
+  const seen = recording();
+  let open!: () => void;
+  spyOn(harness.core.sharedAccess.execution, 'prepare').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+  await connected.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => open !== undefined, 10000);
+  echoNames(() => [{ kind: 'file', value: process.execPath }]);
+  await connected.call('providers.reload', {});
+  open();
+  await waitFor(() => turnsDone(threadId) && seen.startedAs.length === 1, 10000);
+  expect(JSON.parse(seen.startedAs[0]!)).toEqual([{ kind: 'file', value: process.execPath }]);
 }, 30000);
 
 test('a warm-up that waited while its agent was turned off starts nothing', async () => {

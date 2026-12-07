@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
@@ -204,6 +204,42 @@ test.skipIf(process.platform === 'win32')('a wrapper first on PATH is asked agai
   } finally {
     process.env['PATH'] = path;
   }
+});
+
+test.skipIf(process.platform === 'win32')('a program that could not run under one Node version is asked again at once when its link moves to another sharing its packages', async () => {
+  // v20's `lib/node_modules` is v22's: both `bin/agent` links reach one file, which only runs under v22 here.
+  const version = (name: string): string => join(dir, 'nvm', name);
+  const pkg = join(version('v22'), 'lib', 'node_modules', 'agent');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'cli.js'), '#!/bin/sh\necho "agent 2.0.0"\n', { mode: 0o755 });
+  mkdirSync(join(version('v20'), 'lib'), { recursive: true });
+  symlinkSync(join(version('v22'), 'lib', 'node_modules'), join(version('v20'), 'lib', 'node_modules'));
+  for (const name of ['v20', 'v22']) {
+    mkdirSync(join(version(name), 'bin'), { recursive: true });
+    symlinkSync('../lib/node_modules/agent/cli.js', join(version(name), 'bin', 'agent'));
+  }
+  const alias = join(dir, 'alias');
+  symlinkSync(join(version('v20'), 'bin', 'agent'), alias);
+  const asked: string[] = [];
+  leave = attachVersions({
+    file: join(dir, 'executable-versions.json'),
+    changed: () => {},
+    run: async (path) => {
+      asked.push(path);
+      if (asked.length === 1) throw new Error('the program did not start under v20');
+      return 'agent 2.0.0';
+    },
+  });
+  const gated = profile({ kind: 'file', value: alias, major: 2 });
+  expect(resolveCommand(gated)).toBeNull();
+  await versionsSettled();
+  expect(resolveCommand(gated)).toBeNull();
+  rmSync(alias);
+  symlinkSync(join(version('v22'), 'bin', 'agent'), alias);
+  resolveCommand(gated);
+  await versionsSettled();
+  expect(resolveCommand(gated)?.executable).toBe(alias);
+  expect(asked).toEqual([alias, alias]);
 });
 
 test.skipIf(process.platform === 'win32')('a program that cannot be run is passed over for the candidate behind it', async () => {

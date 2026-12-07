@@ -582,13 +582,26 @@ export function alongLinks<T>(path: string, found: (at: string, rest: readonly s
  * a folder included, read as the system follows them; null when none does, or
  * when that path is not `program`. It is met once the folder the system has
  * reached (no link left in it) holds the `lib/node_modules` the rest goes down
- * through: the rest stays as written, since that path, its `lib` or
- * `node_modules` a link or not, is what names the prefix; a `..` still to come
- * would leave it.
+ * through without coming back out: that path, its `lib` or `node_modules` a
+ * link or not, is what names the prefix. The rest stays as written, its `..`
+ * read by name; when a link inside the package makes that name another file,
+ * the file the system reaches is named under that `lib/node_modules` instead.
  */
 export function npmLinkedPath(program: string): string | null {
-  const path = alongLinks(program, (at, rest) => (rest.length > 2 && rest[0] === 'lib' && rest[1] === 'node_modules' && !rest.includes('..') ? join(at, ...rest) : null));
-  return path !== null && realpathOr(path) === realpathOr(program) ? path : null;
+  const real = realpathOr(program);
+  return alongLinks(program, (at, rest) => {
+    if (rest.length < 3 || rest[0] !== 'lib' || rest[1] !== 'node_modules') return null;
+    const modules = join(at, 'lib', 'node_modules'), inner: string[] = [];
+    for (const name of rest.slice(2)) {
+      if (name !== '..') inner.push(name);
+      else if (inner.pop() === undefined) return null;
+    }
+    if (inner.length === 0) return null;
+    const named = join(modules, ...inner);
+    if (realpathOr(named) === real) return named;
+    const within = relative(realpathOr(modules), real);
+    return within !== '' && within.split(sep)[0] !== '..' && !isAbsolute(within) ? join(modules, within) : null;
+  });
 }
 
 /**

@@ -91,6 +91,17 @@ describe.skipIf(!posix)('Node version managers', () => {
       symlinkSync(join(dirname(v20), 'lib/node_modules/@openai/codex'), join(home, 'cli-pkg'));
       expect(npmInstallOf(join(home, 'cli-pkg', 'cli.js'))?.prefix).toBe(dirname(v20));
       expect(nodeManagerLaunchPath(join(home, 'cli-pkg', 'cli.js'), process.env['PATH'])?.split(':')[0]).toBe(v20);
+      // A way up that stays inside v20's package: through a plain folder, then through a link of the package's own.
+      const pkg = join(dirname(v20), 'lib/node_modules/@openai/codex');
+      mkdirSync(join(pkg, 'bin', 'sub'), { recursive: true });
+      file(join(pkg, 'bin', 'run.js'), '#!/usr/bin/env node\n', 0o755);
+      symlinkSync('bin/sub', join(pkg, 'deep'));
+      symlinkSync(`${pkg}/bin/../cli.js`, join(home, 'cli-up'));
+      symlinkSync(`${pkg}/deep/../run.js`, join(home, 'cli-deep'));
+      for (const name of ['cli-up', 'cli-deep']) {
+        expect(npmInstallOf(join(home, name))?.prefix).toBe(dirname(v20));
+        expect(nodeManagerLaunchPath(join(home, name), process.env['PATH'])?.split(':')[0]).toBe(v20);
+      }
     } finally {
       stop();
     }
@@ -221,6 +232,31 @@ describe.skipIf(!posix)('Node version managers', () => {
     } finally {
       stop();
       delete process.env['npm_config_prefix'];
+    }
+  });
+
+  test('Pi in the default nvm version and another one, the default\'s node and npm links to the other\'s, runs the default\'s package', () => {
+    const v20 = prefix(join(home, '.nvm/versions/node/v20.1.0'));
+    const v22 = prefix(join(home, '.nvm/versions/node/v22.11.0'));
+    file(join(home, '.nvm/alias/default'), '20\n');
+    // Pi in both versions, with no command link; v20's `node` and `npm` are v22's.
+    rmSync(join(v20, 'pi'));
+    rmSync(join(v22, 'pi'));
+    file(join(v22, 'npm'), '#!/bin/sh\nexit 0\n', 0o755);
+    rmSync(join(v20, 'node'));
+    symlinkSync(join(v22, 'node'), join(v20, 'node'));
+    symlinkSync(join(v22, 'npm'), join(v20, 'npm'));
+    // No other Node on PATH (this machine's own aside): the default's `node` and `npm` are the ones found.
+    process.env['PATH'] = join(home, 'no-node');
+    const stop = useNodeManagers(process.env, home, 'linux');
+    forgetWhich();
+    try {
+      const pi = resolveCommand(shippedLinux('pi'), true, true);
+      expect(pi?.executable).toBe(join(v20, 'node'));
+      expect(pi?.prefix[0]?.startsWith(join(dirname(v20), 'lib', 'node_modules'))).toBe(true);
+      expect(ownNodeLaunch(pi!.executable, process.env)[1]?.['PATH']?.split(':')[0]).toBe(v20);
+    } finally {
+      stop();
     }
   });
 

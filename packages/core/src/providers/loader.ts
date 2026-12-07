@@ -785,8 +785,8 @@ export function registerProviderMethods(core: Core): void {
   void core.providers.settle().then(() => {
     settledOnce = true;
     if (core.stopping || core.journal.isClosed()) return;
-    known ??= copies();
-    // An unhandled rejection here would stop the core: logging must not break startup.
+    // An unhandled rejection here would stop the core: neither reading the programs nor logging may break startup.
+    try { known ??= copies(); } catch { /* the first reload compares with the programs as it starts */ }
     try {
       const first = core.providers.list();
       logDetection(first.loaded, first.rejected.length);
