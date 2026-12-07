@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { AgentProfile, AgentRuntimeConfig, ModelInfo } from '@boite/contracts';
+import { scripted } from './agent-fixture.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let h: TestCore;
@@ -47,8 +48,14 @@ test('runtime settings keep approved models and effort after the provider replac
   const currentModels = provider.models;
   provider.models = approvedModels;
   const threadId = h.core.workforce.sessionOf(agent.id)!.threadId;
-  await client.call('turns.start', { threadId, prompt: 'Hello' });
-  await waitFor(() => h.core.journal.listTurns(threadId).some(turn => turn.status === 'done'));
+  // Echo would stream the whole mochi context back, 16 characters per timer: over 5 s on a Windows runner.
+  const driver = scripted(() => ({ text: 'Hello' }));
+  try {
+    await client.call('turns.start', { threadId, prompt: 'Hello' });
+    await waitFor(() => h.core.journal.listTurns(threadId).some(turn => turn.status === 'done'));
+  } finally {
+    driver.restore();
+  }
   provider.models = currentModels;
   config.defaultRoute = { ...agent.selection, permissionMode: 'yolo' };
   agent = await save(config);
