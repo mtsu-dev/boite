@@ -54,7 +54,7 @@ real('an element keeps its ref from one snapshot to the next, and a repeated sna
 
   // A removed element's ref is refused as stale, and its number is not given again.
   await evaluate('document.querySelector("#row-3").remove()');
-  expect(await thrown(command({ kind: 'click', selector: '@e10' }))).toThrow('ref @e10 is stale because the page changed; take a new snapshot');
+  expect(await thrown(command({ kind: 'click', selector: '@e10' }))).toThrow('ref @e10 is stale because the page changed: its button "Open 3" is no longer on it; take a new snapshot');
   await command({ kind: 'click', selector: '@e2' });
   expect(await tree()).toBe(diff(204, '+ - link "Item 102" [ref=e207]', '+ - button "Open 102" [ref=e208]', '- - link "Item 3" [ref=e9]', '- - button "Open 3" [ref=e10]'));
 
@@ -69,6 +69,79 @@ real('an element keeps its ref from one snapshot to the next, and a repeated sna
   expect(await tree()).toBe(first);
   expect(await tree()).toBe('no change since your last snapshot of this page, 204 lines unchanged; snapshot --full prints everything');
 }, 150_000);
+
+real('select picks in a list a page builds, a click out of reach says why, and a ref follows its element when the page draws it again', async () => {
+  const { agent, threadId } = browserFixture;
+  const command = async (action: BrowserAction) => (await agent.call('browser.command', { threadId, action })).value as Record<string, unknown>;
+  const refOf = (text: string, line: string) => /\[ref=(e\d+)\]/.exec(text.split('\n').find(entry => entry.includes(line)) ?? '')?.[1];
+  await command({ kind: 'open', url: url('/lists') });
+  const text = String((await command({ kind: 'snapshot', interactive: true })).text);
+  expect(text).toContain('- combobox "Pick a fruit" [ref=');
+  expect(text).toContain('- listbox "Sizes" [ref=');
+
+  // A combobox is clicked open, waited for, and its option clicked natively; its name matches with any spaces.
+  expect(await command({ kind: 'select', selector: '#fruit', values: ['cherry pie'] })).toMatchObject({ value: ['Cherry pie'] });
+  expect(await evaluate('document.querySelector("#fruit").textContent')).toBe('Cherry\u00a0pie');
+  expect(await thrown(command({ kind: 'select', selector: '#fruit', values: ['Banana'] }))).toThrow('option "Banana" is disabled; nothing was selected');
+  // The list it left open is read as it is, with no second click to close it.
+  expect(await thrown(command({ kind: 'select', selector: '#fruit', values: ['Mango'] }))).toThrow('no option "Mango"; options are ["Apple","Banana","Cherry pie"]');
+  expect(await command({ kind: 'select', selector: '#fruit', values: ['a'] })).toMatchObject({ value: ['Apple'] });
+  expect(await thrown(command({ kind: 'select', selector: '#fruit', values: ['Apple', 'Cherry pie'] }))).toThrow('this combobox takes one value; nothing was selected');
+  // A combobox the page ties to no list is never matched with a list on screen, which may be another control's.
+  expect(await thrown(command({ kind: 'select', selector: '#loose', values: ['Pear'] }))).toThrow('#loose ties no list to itself (no aria-controls or aria-owns)');
+  // A search combobox already open with no options is reported as it stands: a click would close it.
+  expect(await thrown(command({ kind: 'select', selector: '#search', values: ['Pear'] }))).toThrow('#search is open with no options');
+  expect(await evaluate("document.getElementById('search').getAttribute('aria-expanded')")).toBe('true');
+  expect(await evaluate('document.title')).toBe('Lists');
+  // Every value is checked before the first click: an unknown one leaves the list as it was.
+  expect(await thrown(command({ kind: 'select', selector: '[aria-label=Sizes]', values: ['Small', 'Huge'] }))).toThrow('no option "Huge"; options are ["Small","Large"]; nothing was selected');
+  expect(await evaluate('document.querySelectorAll("[aria-label=Sizes] [aria-selected=true]").length')).toBe(0);
+  // Every option is searched, past the 25 an error lists.
+  expect(await command({ kind: 'select', selector: '[aria-label=Many]', values: ['Item 230'] })).toMatchObject({ value: ['Item 230'] });
+  expect(await thrown(command({ kind: 'select', selector: '[aria-label=Many]', values: ['Item 231'] }))).toThrow('"Item 25"] and 205 more');
+  // A listbox on the page takes several values when it says so.
+  expect(await command({ kind: 'select', selector: '[aria-label=Sizes]', values: ['Small', 'Large'] })).toMatchObject({ value: ['Small', 'Large'] });
+  expect(await evaluate('[...document.querySelectorAll("[aria-label=Sizes] [aria-selected=true]")].map(o => o.textContent).join()')).toBe('Small,Large');
+  expect(await thrown(command({ kind: 'select', selector: '#redraw', values: ['x'] }))).toThrow('select needs a <select>, a combobox or a listbox, and this is a button');
+
+  // A click that cannot reach its element says what keeps it out, and nothing is clicked.
+  expect(await thrown(command({ kind: 'click', selector: '#hidden-parent button' }))).toThrow('element is not visible: display: none on div#hidden-parent');
+  expect(await thrown(command({ kind: 'click', selector: 'button[style]' }))).toThrow('element is not visible: visibility: hidden on it');
+  expect(await thrown(command({ kind: 'click', selector: 'details button' }))).toThrow('a closed <details>; click its summary to open it');
+  expect(await thrown(command({ kind: 'click', selector: 'fieldset button' }))).toThrow('element is disabled: it is in fieldset Locked, a disabled fieldset; nothing was clicked');
+  expect(await thrown(command({ kind: 'click', selector: 'a[href="#main"]' }))).toThrow('element is outside the viewport');
+  expect(await thrown(command({ kind: 'click', selector: '#clip button' }))).toThrow('#clip button is covered by its container div#clip Clipped, which clips it out of view there');
+  expect(await thrown(command({ kind: 'click', selector: 'button[aria-disabled]' }))).toThrow('element is disabled: it has aria-disabled="true"');
+  expect(await evaluate('document.title')).toBe('Lists');
+  // aria-disabled is the page's word, not the browser's: forced, the click reaches it.
+  await command({ kind: 'click', selector: 'button[aria-disabled]', force: true });
+  expect(await evaluate('document.title')).toBe('soft clicked');
+
+  // A button drawn again is the same button: its ref follows it, and the action says so.
+  const save = refOf(text, 'button "Save"'), edit = refOf(text, 'button "Edit"');
+  await command({ kind: 'click', selector: '#redraw' });
+  expect(await command({ kind: 'click', selector: `@${save}` })).toMatchObject({ note: `the page replaced @${save}; the command went to the button "Save" that took its place` });
+  expect(await evaluate('document.title')).toBe('saved');
+  // The button it named, put back, gets a ref of its own.
+  await evaluate('document.body.append(window.first), true');
+  const after = String((await command({ kind: 'snapshot', interactive: true })).text);
+  expect(after.split('\n').filter(line => line.includes(`[ref=${save}]`))).toHaveLength(1);
+  expect(after.split('\n').filter(line => line.includes('button "Save"'))).toHaveLength(2);
+  // Two of them would be a guess: nothing is clicked.
+  await command({ kind: 'click', selector: '#double' });
+  expect(await thrown(command({ kind: 'click', selector: `@${edit}` }))).toThrow(`ref @${edit} is stale because the page changed: its button "Edit" left the page, and 2 elements now have that role and name; take a new snapshot`);
+
+  // A page too large to search whole never proves a single twin.
+  const lone = refOf(String((await command({ kind: 'snapshot', interactive: true })).text), 'button "Redraw"');
+  await evaluate('document.body.prepend(...Array.from({ length: 20001 }, () => document.createElement("i"))), redraw.replaceWith(redraw.cloneNode(true)), true');
+  expect(await thrown(command({ kind: 'click', selector: `@${lone}` }))).toThrow('the page is too large to tell whether one element took its place');
+
+  // Another page numbers its refs from e1 again: one read on this page never reaches an element there,
+  // even once that page has given out refs of its own (here, to name what covers a button).
+  await command({ kind: 'open', url: url('/shop'), reuse: true });
+  expect(await thrown(command({ kind: 'click', selector: '#hidden-under' }))).toThrow(/is covered by div#cover Cover \[ref=e\d+\]/);
+  expect(await thrown(command({ kind: 'click', selector: `@${save}` }))).toThrow(`ref @${save} belongs to an earlier page, ${url('/lists')}; take a new snapshot of this one`);
+}, 60_000);
 
 real('each action prints the page it leaves: div buttons get refs, a click waits for its fetch, typing sends keys and a cover names its controls', async () => {
   const { agent, threadId, harness } = browserFixture;

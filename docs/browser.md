@@ -17,6 +17,9 @@ or a phone, and you can click, type and sign in there yourself.
   step to look.
 - Close a cookie banner or a dialog that covers a button before clicking the
   button, the way a person would.
+- Pick options in the menus sites draw themselves, not only in plain lists.
+- Tell you why a button cannot be clicked: hidden, greyed out, off the screen
+  or covered, instead of clicking something else.
 - Get past a site's bot check, such as Cloudflare's "Just a moment" page,
   the way you would: it waits for the check and ticks its box once. It
   solves no puzzle and pays no service; when a check stays, the agent tells

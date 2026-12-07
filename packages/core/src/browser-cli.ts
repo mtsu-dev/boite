@@ -19,10 +19,11 @@ A bot check met by open, back, forward or reload (Cloudflare, Turnstile, reCAPTC
 waited for and its box clicked once; a note says how it ended. A puzzle or press-and-hold is
 yours to try (screenshot, click); else ask the user to take over in the panel.
 
-Targets: @e3 (a ref; an element keeps it while it stays on the page), a CSS selector matching one
-element, or text=Sign in. The words after the target of fill, type and select, a dialog's answer
-and eval's code are taken as typed: put -q and --json before the target there. --tab <id>, or a
-last word browser:<id>, names the tab.
+Targets: @e3 (a ref; an element keeps it while it stays on the page, and when the page draws it
+again with a role and name nothing else has), a CSS selector matching one element, or
+text=Sign in. The words after the target of fill, type and select, a dialog's answer and eval's
+code are taken as typed: put -q and --json before the target there. --tab <id>, or a last word
+browser:<id>, names the tab.
 
 Pages
   open <url> [--profile <name>]   go to url in the current tab, or open one (--profile: a new tab in
@@ -42,12 +43,15 @@ Actions
   click <target> [--force]        also dblclick, hover, focus, check, uncheck. Something drawn over
                                   the target (a cookie banner, a dialog) refuses the click and is
                                   named with its controls' refs: deal with it first, or --force
-                                  clicks through the DOM, which a page can tell from a person's
+                                  clicks through the DOM, which a page can tell from a person's.
+                                  A hidden, disabled or off-screen target is refused with the
+                                  reason; --force still reaches one the page marks aria-disabled
     [--button right|middle]       click and dblclick: right opens the page's context menu, middle
     [--modifiers shift,control]   fires auxclick (also back, forward); alt, control, meta, shift
                                   are held during the click. dblclick is two clicks, then dblclick
   fill <target> <text>            replace a field's text; type <target> <text> adds to it
-  select <target> <value...>      options of a <select> by value or label
+  select <target> <value...>      options by value or label of a <select>, or of a combobox (opened
+                                  and its option clicked) or listbox a page builds itself
   press <key>                     Enter, Tab, Escape, Control+a, ArrowDown, F5...
   scroll up|down|left|right [px] [--selector <css>]   scrollintoview <target>
   wait <target|ms>                or --text <t>, --url <glob>, --fn <js>, --load domcontentloaded|load|
