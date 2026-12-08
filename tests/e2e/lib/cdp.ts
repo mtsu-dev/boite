@@ -79,10 +79,13 @@ const settleScript = (budgetMs: number, stopWhenHidden: boolean) => `new Promise
   requestAnimationFrame(frame);
   // The last paint can be suppressed even after the fonts and animations finish.
   const deadline = setTimeout(() => done(settled()), ${Math.max(0, Math.round(budgetMs))});
-  ${stopWhenHidden ? `document.addEventListener('visibilitychange', () => {
+  ${stopWhenHidden ? `const hidden = () => {
     if (document.visibilityState !== 'hidden' || !live) return;
     live = false; clearTimeout(deadline); quit.abort(); resolve(['${SETTLE_HIDDEN}', ...report()]);
-  }, { signal: quit.signal });` : ''}
+  };
+  document.addEventListener('visibilitychange', hidden, { signal: quit.signal });
+  // The page may have turned hidden after the caller's check, before this listener.
+  hidden();` : ''}
 })`;
 export const SETTLE_ANIMATIONS = settleScript(SETTLE_MS, false);
 const POLL_MS = 100;
@@ -816,6 +819,8 @@ ${await this.#historyReport()}`);
       // The page gives up first, so the frame pump never outlives the call.
       running = await this.evaluate<string[] | null>(settleScript(end - performance.now(), launched));
       if (running?.[0] !== SETTLE_HIDDEN || performance.now() >= end) break;
+      // A page that stays hidden is asked again each poll, not in a busy loop.
+      await Bun.sleep(Math.min(POLL_MS, Math.max(0, end - performance.now())));
     }
     if (running) {
       const [clock, ...unfinished] = running[0] === SETTLE_HIDDEN ? running.slice(1) : running;
