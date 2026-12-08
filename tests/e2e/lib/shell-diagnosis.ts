@@ -75,7 +75,8 @@ export function withShellState(error: unknown, shell: { dataDir: string; pid: nu
   try {
     report = closeReport(shell, Date.now(), page, corePid);
   } catch (diagnosisError) {
-    report = `The shell diagnosis failed: ${errorText(diagnosisError)}`;
+    // Its name only: a system message can carry a path.
+    report = `The shell diagnosis failed (${diagnosisError instanceof Error ? diagnosisError.name : typeof diagnosisError})`;
   }
   // bun test prints the cause after it, with its own code frame and stack.
   return new Error(`${errorText(error)}\n${report}`, { cause: error });
@@ -106,8 +107,16 @@ function closeReport(shell: { dataDir: string; pid: number; child?: Subprocess }
 function closeRecords(dataDir: string): string {
   const path = join(dataDir, 'logs', 'shell.0.ndjson');
   if (!existsSync(path)) return '  (none: the shell never started its log)';
+  let tail: string;
+  try {
+    tail = readTail(path);
+  } catch (error) {
+    // The error code only (EACCES, EBUSY): its message names the absolute path.
+    const code = (error as NodeJS.ErrnoException).code;
+    return `  (unreadable${typeof code === 'string' && /^E[A-Z]+$/.test(code) ? `: ${code}` : ''})`;
+  }
   const lines: string[] = [];
-  for (const line of readTail(path).split('\n')) {
+  for (const line of tail.split('\n')) {
     let record: { at?: unknown; level?: unknown; event?: unknown; data?: Record<string, unknown> };
     try {
       record = JSON.parse(line);
