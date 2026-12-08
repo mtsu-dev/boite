@@ -21,71 +21,97 @@ const TARGETS_CHARS = 4_000;
 /** The Chromium net log a test shell's WebView2 writes under `<dataDir>/logs`. */
 const NET_LOG = 'webview-net.json';
 
-/** Events of a shell's log that say how it closed: the window, the quit, the exit, a panic, WebView2, its main thread, its core. */
-const CLOSE_EVENTS = /^shell\.(window\.close-requested|quit|exit|panic|webview\.(process-failed|restart)|main-thread\.|core\.(exited|kill-child))/;
-/** The newest of those records a closing failure prints. */
+/**
+ * The shell log events that say how a shell closed, each with the only data
+ * fields a closing failure prints: never a record's message, a path, a
+ * process description or a core's output (`stderrTail`).
+ */
+const CLOSE_EVENTS: Record<string, string[]> = {
+  'shell.window.close-requested': ['behavior', 'closeToTray'],
+  'shell.exit-requested': [],
+  'shell.quit-requested': ['confirm'],
+  'shell.quit-confirm-timeout': [],
+  'shell.quit-confirm-failed': [],
+  'shell.quit': [],
+  'shell.exit': ['uptimeMs'],
+  'shell.panic': [],
+  'shell.webview.process-failed': ['kind', 'kindCode', 'reason', 'exitCode'],
+  'shell.webview.restart': [],
+  'shell.main-thread.blocked': ['blockedMs'],
+  'shell.main-thread.still-blocked': ['blockedMs'],
+  'shell.core.exited': ['pid', 'exitCode'],
+  'shell.core.kill-child': ['pid', 'resident'],
+};
+/** The newest of those records a closing failure prints, and the characters of each value. */
 const CLOSE_RECORDS = 20;
-/** How long a closing failure waits for a shell that may be exiting, for its exit code. */
-const EXIT_GRACE_MS = 5_000;
-
-/** Each shell `trackShell` was handed, by pid, with when it exited. */
-const tracked = new Map<number, { child: Subprocess; exitedAt: number | null }>();
-
-/** Keeps a spawned shell's handle, so a failure can report its exit code; returns its pid. */
-export function trackShell(child: Subprocess): number {
-  const entry = { child, exitedAt: null as number | null };
-  tracked.set(child.pid, entry);
-  void child.exited.then(() => { entry.exitedAt = Date.now(); }, () => undefined);
-  return child.pid;
-}
+const CLOSE_VALUE_CHARS = 40;
 
 /**
  * A test that lost its shell page (`the browser is closed`, a closed devtools
- * socket) has no word on the shell itself. This returns an error with the
- * test's failure as its cause and first line, then the shell's state and exit
- * code (waiting up to `EXIT_GRACE_MS` for one that is exiting), when the
- * devtools socket closed, whether the core runs, the newest close and exit
- * records of the shell's log and, on Windows, its process tree. Times are
- * UTC, as in the log. A diagnosis step that fails adds a line and never
- * replaces the failure.
+ * socket) has no word on the shell itself. This returns at once, with nothing
+ * awaited, an error whose cause and first line are the test's failure, then
+ * what is known already: the shell's exit code or that it still runs, when
+ * the devtools socket closed, whether the core runs, and the newest close and
+ * exit records of the shell's log, their allowed fields only (`CLOSE_EVENTS`).
+ * Times are UTC, as in the log. A step that fails adds a line and never
+ * replaces the failure. No process tree: listing it takes a PowerShell call
+ * of seconds, which a failure near the test's deadline cannot wait for.
  */
-export async function withShellState(error: unknown, shell: { dataDir: string; pid: number }, page?: BrowserPage, corePid?: number): Promise<Error> {
-  const failedAt = Date.now();
-  const report = await closeReport(shell, failedAt, page, corePid).catch((diagnosisError: unknown) => `The shell diagnosis failed: ${errorText(diagnosisError)}`);
+export function withShellState(error: unknown, shell: { dataDir: string; pid: number; child?: Subprocess }, page?: BrowserPage, corePid?: number): Error {
+  let report: string;
+  try {
+    report = closeReport(shell, Date.now(), page, corePid);
+  } catch (diagnosisError) {
+    report = `The shell diagnosis failed: ${errorText(diagnosisError)}`;
+  }
   // bun test prints the cause after it, with its own code frame and stack.
   return new Error(`${errorText(error)}\n${report}`, { cause: error });
 }
 
-async function closeReport(shell: { dataDir: string; pid: number }, failedAt: number, page?: BrowserPage, corePid?: number): Promise<string> {
+function closeReport(shell: { dataDir: string; pid: number; child?: Subprocess }, failedAt: number, page?: BrowserPage, corePid?: number): string {
   const clock = (at: number) => new Date(at).toISOString().slice(11, 23);
-  const entry = tracked.get(shell.pid);
-  if (entry !== undefined && entry.child.exitCode === null && entry.child.signalCode === null) {
-    await Promise.race([entry.child.exited.catch(() => undefined), Bun.sleep(EXIT_GRACE_MS)]);
-  }
+  const child = shell.child?.pid === shell.pid ? shell.child : undefined;
   let state: string;
-  if (entry === undefined) state = `${running(shell.pid) ? 'running' : 'gone'}, exit code unknown (not spawned through trackShell)`;
-  else if (entry.child.exitCode === null && entry.child.signalCode === null) state = `still running ${Date.now() - failedAt} ms after the failure`;
-  else {
-    const code = entry.child.exitCode;
+  if (child === undefined) state = `${running(shell.pid) ? 'running' : 'gone'}, exit code unknown (no handle)`;
+  else if (child.exitCode !== null) {
+    const code = child.exitCode;
     // Windows reports a crash as an NTSTATUS, readable in hexadecimal.
-    const shown = code === null ? `signal ${entry.child.signalCode}` : `code ${code}${(code >>> 0) > 0xffff ? ` (0x${(code >>> 0).toString(16).toUpperCase()})` : ''}`;
-    state = `exited with ${shown}${entry.exitedAt === null ? '' : ` at ${clock(entry.exitedAt)}, ${entry.exitedAt <= failedAt ? `${failedAt - entry.exitedAt} ms before` : `${entry.exitedAt - failedAt} ms after`} the failure`}`;
-  }
+    state = `exited with code ${code}${(code >>> 0) > 0xffff ? ` (0x${(code >>> 0).toString(16).toUpperCase()})` : ''}`;
+  } else if (child.signalCode !== null) state = `exited with signal ${child.signalCode}`;
+  else state = 'not exited when the failure was caught';
   const socket = page?.socketClosed;
-  const records = shellRecords(shell.dataDir);
-  const closing = typeof records === 'string'
-    ? records
-    : records.filter(record => CLOSE_EVENTS.test(record.event)).slice(-CLOSE_RECORDS).map(record => record.text).join('\n') || '  (none)';
-  const listing = running(shell.pid) ? await processTree(shell.pid).catch((treeError: unknown) => `(could not list it: ${errorText(treeError)})`) : '(not running)';
   return [
     `Failure caught at ${clock(failedAt)}`,
     `Shell ${shell.pid}: ${state}`,
-    `Devtools socket: ${page === undefined ? 'no page' : socket === null || socket === undefined ? 'open' : `closed ${socket.code} ${JSON.stringify(socket.reason)} at ${clock(socket.at)}`}`,
+    `Devtools socket: ${page === undefined ? 'no page' : socket === null || socket === undefined ? 'open' : `closed ${socket.code} at ${clock(socket.at)}`}`,
     ...(corePid === undefined ? [] : [`Core ${corePid}: ${running(corePid) ? 'running' : 'gone'}`]),
     `Shell ${shell.pid} close and exit records (newest ${CLOSE_RECORDS} of ${join(shell.dataDir, 'logs', 'shell.0.ndjson')}):`,
-    closing,
-    `Shell ${shell.pid} process tree: ${listing}`,
+    closeRecords(shell.dataDir),
   ].join('\n');
+}
+
+function closeRecords(dataDir: string): string {
+  const path = join(dataDir, 'logs', 'shell.0.ndjson');
+  if (!existsSync(path)) return '  (none: the shell never started its log)';
+  const lines: string[] = [];
+  for (const line of readTail(path).split('\n')) {
+    let record: { at?: unknown; level?: unknown; event?: unknown; data?: Record<string, unknown> };
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const fields = typeof record.event === 'string' ? CLOSE_EVENTS[record.event] : undefined;
+    if (fields === undefined) continue;
+    const at = typeof record.at === 'number' ? new Date(record.at).toISOString().slice(11, 23) : '?';
+    const level = typeof record.level === 'string' ? record.level.slice(0, 8) : '?';
+    const data = fields.flatMap((field) => {
+      const value = record.data?.[field];
+      return ['string', 'number', 'boolean'].includes(typeof value) ? [`${field}=${String(value).slice(0, CLOSE_VALUE_CHARS)}`] : [];
+    });
+    lines.push(`  ${at} ${level} ${record.event}${data.length === 0 ? '' : ` ${data.join(' ')}`}`);
+  }
+  return lines.slice(-CLOSE_RECORDS).join('\n') || '  (none)';
 }
 
 /** A hidden shell a test drives: its debugging port, data directory and pid. */

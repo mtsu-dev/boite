@@ -36,21 +36,26 @@ const CALL_TIMEOUT_MS = 20_000;
 
 /** Unfinished animations and fonts a `SETTLE_ANIMATIONS` failure names before it counts the rest. */
 const SETTLE_REPORT_ITEMS = 12;
+/** Characters of each name a `SETTLE_ANIMATIONS` failure prints. */
+const SETTLE_NAME_CHARS = 40;
 /**
  * In-page wait for drawn finite animations and fonts. Returns any unfinished work at the deadline.
  * Its first entry then says whether the page drew: the callbacks of its own
  * frame loop, which it counts without requesting a frame more, the first and
  * last of their timestamps, and `document.timeline.currentTime` read after
  * the deadline. Each animation after it carries its `currentTime` and end
- * time. Names only: animation, property, first class and font, no page text.
+ * time. Names only, each cut to `SETTLE_NAME_CHARS`: CSS animation or
+ * transition property, first class and font, never an animation's free `id`
+ * or page text.
  */
 export const SETTLE_ANIMATIONS = `new Promise((resolve) => {
   let live = true, fonts = false, frames = 0, firstFrame = null, lastFrame = null;
   const started = performance.now();
+  const name = (value) => String(value).slice(0, ${SETTLE_NAME_CHARS});
   const ms = (value) => value === null || value === undefined ? String(value) : Math.round(Number(value)) + ' ms';
   const clock = () => 'settle loop: ' + frames + ' requestAnimationFrame callbacks in ' + ms(performance.now() - started) + ' of setTimeout time, their timestamps ' + (frames === 0 ? 'none' : ms(firstFrame) + ' to ' + ms(lastFrame)) + ', document.timeline.currentTime now ' + ms(document.timeline.currentTime);
   const unfinished = () => watched.filter(pending)
-    .map((a) => (a.animationName ?? a.transitionProperty ?? a.id) + ' on .' + String(a.effect?.target?.className ?? '?').split(' ')[0] + ' ' + a.playState + (a.pending ? ' pending' : '') + ' at ' + ms(a.currentTime) + ' of ' + ms(a.effect?.getComputedTiming().endTime)).concat(fonts ? [] : [...document.fonts].filter((f) => f.status === 'loading').map((f) => 'font ' + f.family + ' ' + f.weight + ' loading').concat(['document.fonts ' + document.fonts.status]));
+    .map((a) => name(a.animationName ?? a.transitionProperty ?? 'animation') + ' on .' + name(String(a.effect?.target?.className ?? '?').split(' ')[0]) + ' ' + a.playState + (a.pending ? ' pending' : '') + ' at ' + ms(a.currentTime) + ' of ' + ms(a.effect?.getComputedTiming().endTime)).concat(fonts ? [] : [...document.fonts].filter((f) => f.status === 'loading').map((f) => 'font ' + name(f.family) + ' ' + name(f.weight) + ' loading').concat(['document.fonts ' + document.fonts.status]));
   const report = () => { const items = unfinished(); return [clock(), ...items.slice(0, ${SETTLE_REPORT_ITEMS})].concat(items.length > ${SETTLE_REPORT_ITEMS} ? ['and ' + (items.length - ${SETTLE_REPORT_ITEMS}) + ' more'] : []); };
   const done = (ok) => { if (!live) return; live = false; clearTimeout(deadline); resolve(ok ? null : report()); };
   const drawn = (a) => !(a.effect instanceof KeyframeEffect) || a.effect.target?.checkVisibility?.({ contentVisibilityAuto: true }) !== false;
@@ -169,8 +174,8 @@ interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
-  /** The method and the start of its expression, which a closed socket names. */
-  what: string;
+  /** The devtools method, which a closed socket names: never its parameters. */
+  method: string;
 }
 
 interface InFlight {
@@ -385,7 +390,7 @@ export class BrowserPage {
       this.#socketClosed = { code, reason, at: Date.now() };
       for (const pending of this.#pending.values()) {
         clearTimeout(pending.timer);
-        pending.reject(new Error(`the devtools socket closed (${code} ${reason}), the browser exited or was killed (bun test kills every process a file started when one of its tests or hooks times out), during ${pending.what}`));
+        pending.reject(new Error(`the devtools socket closed (${code} ${reason}), the browser exited or was killed (bun test kills every process a file started when one of its tests or hooks times out), during ${pending.method}`));
       }
       this.#pending.clear();
     });
@@ -619,14 +624,14 @@ export class BrowserPage {
       return Promise.reject(new Error(`the devtools socket closed before ${method}: the browser exited or was killed. bun test kills every process a file started when one of its tests or hooks times out, so look for the file's first failure`));
     }
     const id = this.#nextId++;
-    // Name the expression: every hung evaluate otherwise reports the same line of this file.
-    const expression = typeof params.expression === 'string' ? `: ${params.expression.replace(/\s+/g, ' ').slice(0, 160)}` : '';
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
-        reject(new Error(`${method} timed out${expression}`));
+        // Name the expression: every hung evaluate otherwise reports the same line of this file.
+        const what = typeof params.expression === 'string' ? `: ${params.expression.replace(/\s+/g, ' ').slice(0, 160)}` : '';
+        reject(new Error(`${method} timed out${what}`));
       }, timeoutMs);
-      this.#pending.set(id, { resolve, reject, timer, what: `${method}${expression}` });
+      this.#pending.set(id, { resolve, reject, timer, method });
       this.#socket.send(JSON.stringify({ id, method, params }));
     });
   }
