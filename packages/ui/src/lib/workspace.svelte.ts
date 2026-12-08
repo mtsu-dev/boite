@@ -303,9 +303,11 @@ export class Workspace {
     if (isThisPC(machine) && localDefault(machine.label)) machine.label = strings.machines.local; // A default saved in another language, or an older one, speaks the app's now.
   }
 
-  /** As `restoreProfile` at start, once a language is picked while the app runs. */
+  /** As `restoreProfile` at start, once a language is picked while the app runs. A name the owner typed, or one another machine holds, stays. */
   relabelDefaults(): void {
-    for (const machine of this.machines) if (isThisPC(machine) && localDefault(machine.label)) machine.label = strings.machines.local;
+    const saved = readEnvironments(), local = strings.machines.local;
+    const free = (machine: Machine) => !this.machines.some(other => other !== machine && other.label.trim().toLowerCase() === local.toLowerCase());
+    for (const m of this.machines) if (isThisPC(m) && localDefault(m.label) && free(m) && !typedName(m, saved.find(e => e.url === m.id))) m.label = local;
   }
 
   /**

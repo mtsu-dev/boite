@@ -47,6 +47,16 @@ test('this computer\'s default name follows a language picked while the app runs
     expect(app.machines.map((machine) => machine.label)).toEqual(['Cet ordinateur', 'Studio']);
     await setLocaleSetting('en');
     expect(app.machines.map((machine) => machine.label)).toEqual(['This computer', 'Studio']);
+    // Another machine already under the default name: this one keeps its own, so the two stay apart.
+    app.machines = [app.machines[0]!, { id: 'http://127.0.0.1:41001', label: 'Cet ordinateur', store: a }];
+    await setLocaleSetting('fr');
+    expect(app.machines.map((machine) => machine.label)).toEqual(['This computer', 'Cet ordinateur']);
+    // A default name the owner typed is theirs.
+    upsertEnvironment({ url: a.endpointUrl, token: 'fake', paired: true, label: 'This computer', named: true });
+    app.machines = [app.machines[0]!];
+    await setLocaleSetting('en');
+    await setLocaleSetting('fr');
+    expect(app.machines[0]?.label).toBe('This computer');
   } finally {
     await setLocaleSetting('en');
     app.machines = before;
