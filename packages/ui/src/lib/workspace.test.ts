@@ -1,5 +1,5 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
-import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace } from './workspace.svelte';
+import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace, workspace as app } from './workspace.svelte';
 import { reveal } from './reveal';
 import { primaryMachine } from './workspace-boot';
 import { Store, store as primary } from './store.svelte';
@@ -12,7 +12,7 @@ import * as draftJournal from './draft-journal';
 import { PROTOCOL_VERSION, RpcErrorCode, type RpcMethodName } from '@boite/contracts';
 import { MemorySnapshotDb, setThreadSnapshots, ThreadSnapshots } from './thread-snapshots';
 import { GroupLinks } from './group-links.svelte';
-import { onLocaleSwitch, setLocaleSetting } from './i18n.svelte';
+import { setLocaleSetting } from './i18n.svelte';
 
 let workspace: Workspace | undefined;
 afterEach(() => {
@@ -37,25 +37,20 @@ test('old local labels become This computer while custom names stay intact', asy
 });
 
 test('this computer\'s default name follows a language picked while the app runs', async () => {
-  const { w, a } = await setup();
+  const { a } = await setup();
   a.localCore = false;
   a.endpointUrl = 'http://127.0.0.1:41000';
-  const local = { id: a.endpointUrl, label: 'This computer', store: a };
-  const named = { id: 'http://127.0.0.1:41001', label: 'Studio', store: a };
-  w.machines = [local, named];
-  const switched = vi.fn();
-  const stop = onLocaleSwitch(switched);
+  const before = app.machines;
+  app.machines = [{ id: a.endpointUrl, label: 'This computer', store: a }, { id: 'http://127.0.0.1:41001', label: 'Studio', store: a }];
   try {
     await setLocaleSetting('fr');
-    expect(switched).toHaveBeenCalledOnce();
-    w.relabelDefaults();
-    expect(w.machines.map((machine) => machine.label)).toEqual(['Cet ordinateur', 'Studio']);
-  } finally {
-    stop();
+    expect(app.machines.map((machine) => machine.label)).toEqual(['Cet ordinateur', 'Studio']);
     await setLocaleSetting('en');
+    expect(app.machines.map((machine) => machine.label)).toEqual(['This computer', 'Studio']);
+  } finally {
+    await setLocaleSetting('en');
+    app.machines = before;
   }
-  w.relabelDefaults();
-  expect(w.machines[0]?.label).toBe('This computer');
 });
 
 test('"This computer" is never what a device that reaches another machine calls it: the machine says its own name', () => {
