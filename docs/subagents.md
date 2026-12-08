@@ -88,7 +88,8 @@ before anything else it is told. A child with a mode shows a badge in its
 header and on its row. Tap or focus its icon in the header to see what was
 left out and what the agent could only leave out in part.
 
-Claude and OpenCode leave out everything a mode asks. pi keeps your
+Claude leaves out everything a mode asks. OpenCode keeps your `AGENTS.md`
+files and the instructions its config names. pi keeps your
 `SYSTEM.md` and any extension its launch arguments name. Codex keeps your
 global `AGENTS.md` and, in Light, keeps its shell and file tools but drops its
 optional ones such as web search and image generation. OpenCode 2 keeps every

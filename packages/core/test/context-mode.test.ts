@@ -40,11 +40,13 @@ test('each provider starts a preset with what it can leave out and records what 
   // A part the request names itself and the provider leaves out only in part is refused, naming what stays.
   expect(() => checkContext(codex, { drop: ['instructions'] })).toThrow('context.instructions: Codex keeps the global AGENTS.md of its CODEX_HOME; on it, drop only guides, mcp, hooks');
   expect(() => checkContext(codex, { preset: 'light', drop: ['instructions'] })).toThrow('context.instructions');
-  expect(checkContext(opencode, 'light')).toEqual({ label: 'light', ...base, instructions: false, mcp: false, hooks: true, tools: [...OPENCODE_LIGHT_TOOLS] });
+  // OpenCode's AGENTS.md files have no switch of their own: dropping them would drop the project's servers and plugins too.
+  expect(checkContext(opencode, 'light')).toEqual({ label: 'light', ...base, instructions: false, mcp: false, hooks: true, tools: [...OPENCODE_LIGHT_TOOLS], partly: ['instructions'] });
+  expect(() => checkContext(opencode, { drop: ['instructions'] })).toThrow('context.instructions: OpenCode keeps its AGENTS.md files and the instructions its config names; on it, drop only guides, mcp, hooks');
   // Keeping one of edit, write and apply_patch keeps the three: OpenCode asks one permission for them.
   expect(checkContext(opencode, { preset: 'neutral', tools: ['read', 'write'] })?.tools).toEqual(['read', 'write', 'edit', 'apply_patch']);
   expect(() => checkContext(opencode, { tools: ['Read'] })).toThrow('context.tools: Read is not a OpenCode tool; expected some of bash, read');
-  expect(checkContext(opencode2, 'light')).toEqual({ label: 'light', ...base, instructions: false, mcp: false, hooks: true, tools: null });
+  expect(checkContext(opencode2, 'light')).toEqual({ label: 'light', ...base, instructions: false, mcp: false, hooks: true, tools: null, partly: ['instructions'] });
   expect(() => checkContext(opencode2, { tools: ['read'] })).toThrow('context.tools');
   // Antigravity always reads its workspace rules and runs its hooks; Boite's MCP servers go, its mcp_config.json stays.
   expect(checkContext(antigravity, 'light')).toEqual({ label: 'light', ...base, instructions: true, mcp: false, hooks: true, tools: [...ANTIGRAVITY_LIGHT_TOOLS], partly: ['mcp'] });

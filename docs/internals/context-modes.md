@@ -83,8 +83,8 @@ provider, and `resolveContextFor` applies it.
 | --- | --- | --- | --- | --- |
 | Claude | all | all | all | any list |
 | pi | part: `SYSTEM.md` stays | all | all, or part when its launch arguments name an `--extension` | any list |
-| OpenCode 1 | all | all | all | any list of its own names |
-| OpenCode 2 | all | all | all | none: every tool stays |
+| OpenCode 1 | part: AGENTS.md and config `instructions` stay | all | all | any list of its own names |
+| OpenCode 2 | part: AGENTS.md and config `instructions` stay | all | all | none: every tool stays |
 | Codex | part: the global `AGENTS.md` stays | all | all | `light`: its optional tools go, no list |
 | Antigravity | none | part: its own `mcp_config.json` stays | none | any list of its own names |
 | Others (Grok, Hermes, Vibe, Muse) | none | none | none | none |
@@ -108,32 +108,29 @@ How each one does it:
   `.pi/SYSTEM.md`), and loads an extension the launch arguments of any of
   its profiles name even under `--no-extensions`: both read as `partly`.
 - **OpenCode** (`drivers/acp/opencode-context.ts`). OpenCode 1.19.3 reads
-  config from its global folder, the file `OPENCODE_CONFIG` names, each
+  config from `$XDG_CONFIG_HOME/opencode` (OpenCode 2's profile points
+  `XDG_CONFIG_HOME` at its own home), the file `OPENCODE_CONFIG` names, each
   `opencode.json(c)` from the folder up to the repository root and each
   `.opencode` folder on that way, `~/.opencode`, the folder
   `OPENCODE_CONFIG_DIR` names, the inline config (JSONC) and last
-  `OPENCODE_PERMISSION`, and appends every config's `instructions` to the
-  others'. Instructions through `OPENCODE_DISABLE_PROJECT_CONFIG` (the
-  project configs, `.opencode` folders and AGENTS.md files),
-  `OPENCODE_DISABLE_CLAUDE_CODE`, `OPENCODE_DISABLE_EXTERNAL_SKILLS` and
-  shadows of what loads with no switch: `XDG_CONFIG_HOME` (the global
-  `AGENTS.md`, skills and config), the `OPENCODE_CONFIG` file, the
-  `OPENCODE_CONFIG_DIR` folder and, when it gives instructions or skills,
-  `~/.opencode` through `OPENCODE_TEST_HOME`, the only variable that moves
-  it. A shadow links every entry, so other programs the agent runs keep
-  their config, but instructions and skills, and copies each config without
-  its `instructions`, its relative `{file:}` references made absolute. The
-  inline config loses its own. MCP servers go off by name in
-  `OPENCODE_CONFIG_CONTENT`, each one a loading config names, beside the
-  definition it gave (version 1 `enabled: false`, version 2
-  `servers.<name>.disabled`; OpenCode 2 drops an entry without one). Hooks
-  run as plugins: version 1 `OPENCODE_PURE` and
-  `OPENCODE_DISABLE_DEFAULT_PLUGINS`, version 2 `plugins: ["-*"]`. Tools,
-  version 1 only: a `deny` permission for each built-in left out, which
-  removes its schema from the model request (`PermissionNext.disabled`).
-  OpenCode takes the last rule that matches a tool, a merge keeps a key
-  where it first came, and an agent's own rules come after the config's, so
-  each denial is a key of its own (`webfetch*`) added last to the inline
+  `OPENCODE_PERMISSION`. The mode leaves every config where it is.
+  Instructions only in part: `OPENCODE_DISABLE_CLAUDE_CODE` and
+  `OPENCODE_DISABLE_EXTERNAL_SKILLS`. The AGENTS.md files and each config's
+  `instructions` stay, hence `partly`: the only switch for the project's,
+  `OPENCODE_DISABLE_PROJECT_CONFIG`, drops the whole project config, its
+  servers, plugins and models with it, and moving the global config home
+  breaks under a sandbox whose `/tmp` the core does not share. MCP servers go
+  off by name in `OPENCODE_CONFIG_CONTENT`, each one a config names in the
+  syntax of the version: version 1 `mcp.<name>` gets `enabled: false`,
+  version 2 `mcp.servers.<name>` gets `disabled` beside its definition, since
+  OpenCode 2 drops an entry without one. Hooks run as plugins: version 1
+  `OPENCODE_PURE` and `OPENCODE_DISABLE_DEFAULT_PLUGINS`, version 2
+  `plugins: ["-*"]`. Tools, version 1 only: a `deny` permission for each
+  built-in left out, which removes its schema from the model request
+  (`PermissionNext.disabled`). OpenCode takes the last rule that matches a
+  tool, a merge keeps a key where it first came, and an agent's own rules come
+  after the config's, so each denial takes a key no config holds
+  (`webfetch*`, or `webfetch**` when one does), added last to the inline
   config, to `OPENCODE_PERMISSION` and to each agent a config or a markdown
   agent file names. Its `edit` permission covers `write` and `apply_patch`,
   so keeping one keeps the three. Version 2 still sends a denied tool's

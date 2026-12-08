@@ -243,9 +243,11 @@ export function contextAbility(provider: Omit<ContextProvider, 'name'>): Context
   }
   // The global $CODEX_HOME/AGENTS.md has no switch; no tool allowlist either, only optional features.
   if (provider.protocol === 'codex-appserver') return { instructions: 'some', mcp: 'all', hooks: 'all', tools: 'optional', keeps: { instructions: 'the global AGENTS.md of its CODEX_HOME' } };
-  if (provider.id === 'opencode') return { ...ALL, light: OPENCODE_LIGHT_TOOLS, names: OPENCODE_TOOLS, together: [['edit', 'write', 'apply_patch']] };
+  // OpenCode's only switch for its AGENTS.md files also drops the project config, its servers and plugins with them.
+  const openCodeKeeps = { instructions: 'its AGENTS.md files and the instructions its config names' };
+  if (provider.id === 'opencode') return { ...ALL, instructions: 'some', light: OPENCODE_LIGHT_TOOLS, names: OPENCODE_TOOLS, together: [['edit', 'write', 'apply_patch']], keeps: openCodeKeeps };
   // OpenCode 2 denies a tool when it is called, but still sends its schema.
-  if (provider.id === 'opencode-v2') return { instructions: 'all', mcp: 'all', hooks: 'all', tools: 'none' };
+  if (provider.id === 'opencode-v2') return { instructions: 'some', mcp: 'all', hooks: 'all', tools: 'none', keeps: openCodeKeeps };
   // Workspace rules and hooks always load; the user's mcp_config.json too, Boite's own servers do not.
   if (provider.quirks?.includes('antigravity')) return { instructions: 'none', mcp: 'some', hooks: 'none', tools: 'subset', light: ANTIGRAVITY_LIGHT_TOOLS, names: ANTIGRAVITY_TOOLS,
     keeps: { mcp: 'the servers of its mcp_config.json' } };
