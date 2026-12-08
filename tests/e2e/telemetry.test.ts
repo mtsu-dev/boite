@@ -62,9 +62,15 @@ test('owner controls consent on desktop and phone; captures both layouts', async
   expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice-text"]').textContent`)).toContain('sauf pour le refus');
   await page.click(`${card} [data-testid="telemetry-choice-notice"]`);
   await page.waitFor(`!document.querySelector('[data-testid="telemetry-choice-notice-text"]')`);
-  expect(await page.evaluate(`Array.from(document.querySelectorAll('${card} input')).map(x => x.checked)`)).toEqual([true, false]);
+  // Skipping the tour is not a pick: both switches stay off and the card says nothing is sent.
+  expect(await page.evaluate(`Array.from(document.querySelectorAll('${card} input')).map(x => x.checked)`)).toEqual([false, false]);
+  expect(await page.evaluate(`document.querySelector('${card} [data-testid="telemetry-undecided"]')?.textContent`)).toContain("Rien n'est envoyé tant que vous n'avez pas choisi");
+  await page.evaluate(`document.querySelector('${card}').scrollIntoView(); document.fonts.ready`);
+  await page.settleAnimations();
+  await page.screenshot(join(import.meta.dir, '.artifacts/telemetry-undecided-desktop.png'));
   await page.click(`${card} input`);
-  await page.waitFor(`!document.querySelector('${card} input').checked`);
+  await page.waitFor(`document.querySelector('${card} input').checked`);
+  expect(await page.evaluate(`!!document.querySelector('${card} [data-testid="telemetry-undecided"]')`)).toBe(false);
   await page.evaluate(`document.querySelectorAll('${card} input')[1].click()`);
   await page.waitFor(`document.querySelectorAll('${card} input')[1].checked`);
   await page.evaluate(`document.querySelector('${card}').scrollIntoView(); document.fonts.ready`);

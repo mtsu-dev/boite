@@ -9,7 +9,6 @@ export const fr: Translation = {
       question: 'Marché conclu ?',
       video: 'Mème Trade Offer',
       basic: 'NON ! Juste les compteurs de base',
-      basicDefault: '(par défaut)',
       basicHint: 'Des compteurs anonymes, aucun profil.',
       deal: 'MARCHÉ CONCLU',
       dealHint: 'Aussi les modèles et réglages utilisés. Merci !',

@@ -265,9 +265,10 @@ export class FakeContext {
   brain: BrainStatus = { config: { path: null, enabled: false }, entries: [], problems: [], git: null, lastSync: null };
   /** Each agent's own hooks and the runs that did not pass (`hooks.ts`). */
   hooks: HooksStatus = seedHooks();
-  telemetry: TelemetryState = { mode: 'basic', configured: true, pendingDeletion: false };
+  /** A fresh host: nothing is sent until the owner picks, as on the real core. */
+  telemetry: TelemetryState = { mode: 'off', configured: true, pendingDeletion: false, undecided: true };
   /** The user's analytics choice, before the policy's ceiling is applied. */
-  telemetryMode: TelemetryState['mode'] = 'basic';
+  telemetryMode: TelemetryState['mode'] = 'off';
   /** The admin policy, as `policy.get` answers it: none, as on most machines, unless `?policy=` names a fixture (`policy.ts`). */
   policy: PolicyState;
   projects: Project[] = [];

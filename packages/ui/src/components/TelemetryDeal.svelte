@@ -128,7 +128,7 @@
           <span class="hint">{strings.onboarding.privacy.dealHint}</span>
         </button>
         <button class="row no" class:refused={refusing} disabled={busy || refusing || !consent || ceiling === 'off'} data-testid="onboarding-telemetry-basic" onclick={() => void enough()}>
-          <span class="label">{strings.onboarding.privacy.basic}<small>{strings.onboarding.privacy.basicDefault}</small></span>
+          <span class="label">{strings.onboarding.privacy.basic}</span>
           <span class="hint">{strings.onboarding.privacy.basicHint}</span>
         </button>
       </div>
@@ -162,12 +162,11 @@
   .row:hover:not(:disabled) { transform: translateY(-1px); border-color: color-mix(in srgb, var(--color-foreground) 45%, var(--color-border)); }
   .row:disabled { opacity: .5; cursor: not-allowed; }
   .label { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: var(--text-base); font-weight: 700; }
-  .label small { font-size: var(--text-xs); font-weight: 500; color: var(--color-muted-foreground); }
   .hint { font-size: var(--text-sm); line-height: 1.5; text-wrap: pretty; color: var(--color-muted-foreground); }
   .no:hover:not(:disabled), .no:hover:not(:disabled) .hint { color: var(--color-danger); }
   .no:hover:not(:disabled) { background: color-mix(in srgb, var(--color-danger) 14%, var(--color-surface-2)); border-color: color-mix(in srgb, var(--color-danger) 55%, var(--color-border)); }
   .no.refused, .no.refused:disabled { opacity: 1; color: var(--color-on-danger); background: var(--color-danger); border-color: var(--color-danger); box-shadow: 0 10px 28px color-mix(in srgb, var(--color-danger) 35%, transparent); }
-  .no.refused .hint, .no.refused small { color: inherit; }
+  .no.refused .hint { color: inherit; }
   .yes { border-color: color-mix(in srgb, var(--color-foreground) 65%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-foreground) 18%, transparent), 0 6px 22px color-mix(in srgb, var(--color-foreground) 8%, transparent); }
   .yes .label { letter-spacing: .04em; }
   .yes:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--color-foreground); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-foreground) 45%, transparent), 0 14px 32px color-mix(in srgb, var(--color-foreground) 16%, transparent); }

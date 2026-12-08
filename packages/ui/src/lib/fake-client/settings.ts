@@ -48,6 +48,7 @@ export function settingsMethods(ctx: FakeContext) {
       if (countChoice !== undefined && typeof countChoice !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'countChoice: expected a boolean' });
       if (ctx.telemetryMode === 'enhanced' && mode !== 'enhanced') ctx.telemetry.pendingDeletion = true;
       ctx.telemetryMode = mode;
+      delete ctx.telemetry.undecided;
       applyPolicy(ctx);
       return { ...ctx.telemetry };
     },
