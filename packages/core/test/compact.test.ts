@@ -279,7 +279,7 @@ describe('automatic compaction', () => {
     } finally { restore(); client.close(); }
   }, 20_000);
 
-  test('a mochi idle until its cache lapses compacts from 60 000 tokens without the cache-expiry moment, never during a turn', async () => {
+  test('a mochi idle until its cache lapses compacts from its floor without the cache-expiry moment, never during a turn', async () => {
     // 155 cold wakes of the real mochis wrote 103 000 tokens each into the cache, 156 $ over six weeks (C5).
     let reading = 0;
     const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {

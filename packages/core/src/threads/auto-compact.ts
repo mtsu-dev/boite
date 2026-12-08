@@ -25,7 +25,7 @@ export const CACHE_KEEPALIVE = { marginMs: 120_000, retryMs: 5_000 };
  * A mochi left idle until its prompt cache is about to lapse compacts at the
  * `cache-expiry` moment even when the owner did not pick it, so its next wake
  * writes the summary into the cache instead of the whole conversation, from
- * the same floor as that moment (`cacheExpiryMinTokens`, 60 000 tokens unless
+ * the same floor as that moment (`cacheExpiryMinTokens`, 100 000 tokens unless
  * the mochis' rule names another).
  * `minCacheMs`: the shortest cache lifetime it waits for; a 5 minute cache
  * would compact after every short pause, which costs more than it saves.

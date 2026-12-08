@@ -56,8 +56,8 @@ run(`a mochi's cold wake, ${VARIANT}`, async () => {
         await Bun.sleep(2_000);
       }
     })();
-    // The policy of the real mochis on 2026-11-15. `plain` turns the cold wake's compaction off, as before it existed.
-    const floor = VARIANT === 'plain' ? { cacheExpiryMinTokens: AUTO_COMPACT_TOKENS.max } : {};
+    // The policy of the real mochis on 2026-11-15, whose floor was 60 000. `plain` turns the cold wake's compaction off, as before it existed.
+    const floor = { cacheExpiryMinTokens: VARIANT === 'plain' ? AUTO_COMPACT_TOKENS.max : 60_000 };
     const policy = { autoCompact: { tokens: 160_000, moments: [] as AutoCompactMoment[], ...floor }, backgroundCompaction: true };
     await owner.call('settings.set', { autoCompact: policy.autoCompact, backgroundCompaction: true, compactionByType: { bot: policy } });
     const account = (await owner.call('accounts.list', {})).find(entry => entry.providerId === 'claude');

@@ -296,8 +296,7 @@ cache and postpone compaction again.
 `AutoCompact.cacheExpiryMinTokens`: below it the summary saves less than it
 costs, and a conversation nobody reopens pays for a summary nobody reads. A
 rule that names no floor takes its type's default, `CACHE_EXPIRY_MIN_TOKENS`
-(`packages/contracts/src/settings.ts`): 100 000 tokens for a conversation or a
-subagent, 60 000 for a mochi. Null compacts at any size. A thread whose agent
+(`packages/contracts/src/settings.ts`): 100 000 tokens for every type. Null compacts at any size. A thread whose agent
 reported no context size is not taken as a large one. The card shows the floor
 under Context size while the moment is on, and always on the mochis' card. The
 2026-11-15 trial left 21 545 tokens after a compaction (below), so a
@@ -366,7 +365,7 @@ three conditions:
 
 | Condition | Value | Why |
 |---|---|---|
-| The `cache-expiry` floor (`cacheExpiryMinTokens`) | 60 000 unless the rule names another | below it the summary saves too little to pay for itself |
+| The `cache-expiry` floor (`cacheExpiryMinTokens`) | 100 000 unless the rule names another | below it the summary saves too little to pay for itself |
 | `COLD_WAKE.minCacheMs` (`threads/auto-compact.ts`, no setting) | 1 hour | a 5 minute cache would compact after every short pause |
 
 The thread's effective rule must exist: `autoCompact` set to off, for every
@@ -401,8 +400,12 @@ hour idle, 2026-10-04 to 2026-11-15, Opus prices) gives:
 The estimate prices the compaction as one cache read of the conversation plus
 the summary as output, and the wake as the same turn with the removed tokens no
 longer written; it stays below the trial because a real wake does more work
-than one event. 60 000 keeps most of the gain of 40 000 while leaving the
-smaller contexts, where a fixed summary weighs most, alone. A wake within the
+than one event. 60 000 kept most of the gain of 40 000 while leaving the
+smaller contexts, where a fixed summary weighs most, alone, and was the floor
+until 2026-12-08. The default is now 100 000, as for conversations: a mochi
+whose own instructions weigh tens of thousands of tokens keeps most of them
+after a compaction, so under that size a summary after every wake would remove
+little. The owner can set 60 000 on the mochis' rule. A wake within the
 hour opens before the timer fires and disarms it; what a compacted mochi loses
 is the detail its summary drops.
 

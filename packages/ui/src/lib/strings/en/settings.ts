@@ -125,7 +125,7 @@ export const strings = {
     autoCompactThresholdOff: 'Off: no token limit. The turn-end and background moments can compact at any size; cache expiry keeps its smallest context below.',
     autoCompactUnit: 'tokens',
     autoCompactFloor: 'Smallest context compacted before the cache expires',
-    autoCompactFloorHint: 'Below this size, compacting before the prompt cache expires costs more than it saves, and a conversation you never reopen pays for a summary nobody reads. Defaults: 100k for conversations and subagents, 60k for mochis, whose cold wake uses it even without the moment.',
+    autoCompactFloorHint: 'Below this size, compacting before the prompt cache expires costs more than it saves, and a conversation you never reopen pays for a summary nobody reads. Default: 100k. A mochi\'s cold wake uses it even without the moment.',
     autoCompactFloorAny: 'Any size',
     projects: 'Projects',
     /** The language the UI speaks, on this device. `system` follows the machine. */

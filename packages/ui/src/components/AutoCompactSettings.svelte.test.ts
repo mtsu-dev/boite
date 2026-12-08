@@ -293,9 +293,9 @@ test('the cache-expiry floor shows each type\'s default, saves a typed size or a
   expect(document.querySelector('[data-testid="auto-compact-floor"]')).toBeNull();
 });
 
-test('the mochis\' card shows their 60k floor even without the moment, since their cold wake uses it', async () => {
+test('the mochis\' card shows their 100k floor even without the moment, since their cold wake uses it', async () => {
   render({ tokens: null, moments: ['cache-expiry'] }, 'bot', { bot: { autoCompact: { tokens: 160_000, moments: [] }, backgroundCompaction: true } });
-  expect(input('auto-compact-floor-tokens').value).toBe('60000');
+  expect(input('auto-compact-floor-tokens').value).toBe('100000');
 });
 
 test('emptying the floor field keeps it as an invalid draft instead of choosing any size', async () => {

@@ -124,7 +124,7 @@ export const fr: Translation = {
     autoCompactThresholdOff: "Désactivé : aucune limite de jetons. Les moments de fin de tour et d'arrière-plan peuvent compacter quelle que soit la taille ; l'expiration du cache garde son plus petit contexte ci-dessous.",
     autoCompactUnit: 'jetons',
     autoCompactFloor: "Plus petit contexte compacté avant l'expiration du cache",
-    autoCompactFloorHint: "En dessous de cette taille, compacter avant l'expiration du cache de prompt coûte plus qu'il ne rapporte, et une conversation jamais rouverte paie un résumé que personne ne lit. Par défaut : 100k pour les conversations et les sous-agents, 60k pour les mochis, dont le réveil à froid l'utilise même sans ce moment.",
+    autoCompactFloorHint: "En dessous de cette taille, compacter avant l'expiration du cache de prompt coûte plus qu'il ne rapporte, et une conversation jamais rouverte paie un résumé que personne ne lit. Par défaut : 100k. Le réveil à froid d'un mochi l'utilise même sans ce moment.",
     autoCompactFloorAny: 'Toute taille',
     projects: 'Projets',
     language: 'Langue',
