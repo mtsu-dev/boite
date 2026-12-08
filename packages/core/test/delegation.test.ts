@@ -342,10 +342,12 @@ test('the parent learns dynamic workflows and coordination within a compact prom
   // Then 96 for the line that has a conversation put itself in Done once its last PR merged, which saves Boite's question a turn (5567 measured on Linux 2026-11-21).
   // Then 83 for the `![caption](file)` line that places an attached file under the paragraph it illustrates, which an agent
   // that never hears of it leaves at the end of the turn (5617 measured on Linux 2026-12-03).
+  // Then 38 for the Done line naming the threads that never close themselves (no PR, a reply that waits on the user),
+  // after an audit thread put itself in Done before the user read its report (5655 measured on Linux 2026-12-08).
   // Then 131 for when `--context light` fits: a parent that never hears of it starts every read-only child with the
-  // user's whole setup (5748 measured on Linux 2026-12-08).
+  // user's whole setup (5786 measured on Linux 2026-12-08).
   expect(prompt).toContain(OWN_DONE);
-  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5749 : 5715);
+  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5787 : 5753);
   runs.get(threadId)!.finish();
   await waitFor(() => h.core.threads.require(threadId).status === 'idle');
   await owner.call('turns.start', { threadId, prompt: 'Continue' });

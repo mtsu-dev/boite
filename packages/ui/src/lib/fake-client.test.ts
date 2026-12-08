@@ -1741,6 +1741,10 @@ test('fake agent.done puts its own thread in Done when the turn ends, refuses a 
   expect(await client.call('agent.done', { threadId })).toEqual({ threadId, when: 'turn-end' });
   // Done never lands over a turn at work: the answer that asked is written first.
   expect(await client.call('threads.get', { threadId })).toMatchObject({ archived: false, status: 'running' });
+  // The user has not read the answer yet: the thread stays listed until they do.
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId })).agentDoneAt).toEqual(expect.any(Number)));
+  expect(await client.call('threads.get', { threadId })).toMatchObject({ archived: false, unread: true });
+  await client.call('threads.markRead', { threadId });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId })).archived).toBe(true));
   const done = await client.call('threads.get', { threadId });
   expect(done.turns.find(row => row.id === turn.id)?.status).toBe('done');
@@ -1770,6 +1774,14 @@ test('fake agent.done puts its own thread in Done when the turn ends, refuses a 
   expect(kept.archived).toBe(false);
   expect(kept.messages.filter(message => message.role === 'system').flatMap(message => message.parts)).toContainEqual({ type: 'text',
     text: 'The agent asked to put this thread in Done; it stays open: threadId: background work is still running; expected an idle conversation family' });
+
+  // Opening the thread reads its answer: the held Done lands as it does on a mark as read.
+  const { id: openedId } = await newThread(client);
+  const answered = await client.call('turns.start', { threadId: openedId, prompt: 'Report.' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: openedId })).turns.find(row => row.id === answered.id)?.status).toBe('done'));
+  expect(await client.call('agent.done', { threadId: openedId })).toEqual({ threadId: openedId, when: 'read' });
+  await client.call('threads.get', { threadId: openedId, open: { markRead: true } });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: openedId })).archived).toBe(true));
 
   // A sub-thread goes with its parent.
   const { id: rootId } = await newThread(client);
