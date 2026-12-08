@@ -1,5 +1,5 @@
 import { ContextRequestError, resolveContextFor } from '@boite/contracts';
-import type { ProviderDescriptor, ThreadContextMode } from '@boite/contracts';
+import type { ThreadContextMode } from '@boite/contracts';
 import { invalidParams } from './errors.ts';
 
 /** Set in the environment of a conversation with a context mode, to its label, so the user's hooks can stay quiet. */
@@ -12,7 +12,7 @@ export const CONTEXT_GUIDES_ENV = 'BOITE_GUIDES';
  * whole setup. Refuses, with the field, what the request or the provider
  * cannot honour.
  */
-export function checkContext(provider: Pick<ProviderDescriptor, 'protocol' | 'name'>, request: unknown): ThreadContextMode | null {
+export function checkContext(provider: Parameters<typeof resolveContextFor>[0], request: unknown): ThreadContextMode | null {
   try {
     return resolveContextFor(provider, request);
   } catch (error) {

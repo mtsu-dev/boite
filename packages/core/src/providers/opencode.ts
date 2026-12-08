@@ -43,7 +43,7 @@ export function openCodeServerReachable(executable: string, shim = BOITEOS_AGENT
  * one that is not a JSON object is left unchanged, since OpenCode refuses it
  * either way.
  */
-function editInlineConfig(env: Record<string, string>, edit: (config: Record<string, unknown>) => Record<string, unknown>): Record<string, string> {
+export function editInlineConfig(env: Record<string, string>, edit: (config: Record<string, unknown>) => Record<string, unknown>): Record<string, string> {
   let config: unknown;
   try {
     config = JSON.parse(env['OPENCODE_CONFIG_CONTENT'] ?? '{}');

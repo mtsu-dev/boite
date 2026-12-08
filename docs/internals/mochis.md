@@ -922,9 +922,12 @@ authenticates no method (`AgentTokens.seal`). Claude drops every tool and runs
 it in `dontAsk`. A driver that cannot drop them all runs it in its most
 restricted mode, `plan`: Codex starts with a read-only sandbox (no writes, no
 network), approvals `never`, no MCP server, plugin, app, hook, project
-instructions or web search; pi with `--no-tools`, `--no-extensions`,
+instructions, skills or optional tool (web search, browser, image generation
+among them); pi with `--no-tools`, `--no-mcp`, `--no-extensions`,
 `--no-context-files`, `--no-skills` and `--no-prompt-templates`; ACP agents
-in their plan mode with no MCP server Boite passes; Muse in its plan posture
+in their plan mode with no MCP server Boite passes, OpenCode also without its
+instructions, plugins and built-in tools and Antigravity without its built-in
+tools ([context modes](context-modes.md)); Muse in its plan posture
 (no write, no shell, unmatched approvals denied). Whatever tool such a thread
 still asks for is denied without a card. The pass reads MEMORY.md and the
 exchange as JSON strings. It keeps the old

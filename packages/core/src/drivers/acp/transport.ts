@@ -4,11 +4,12 @@ import type { SessionNotification } from '@agentclientprotocol/sdk/unstable';
 import { unavailable } from '../../errors.ts';
 import type { SpawnedChild } from '../../procs.ts';
 import type { McpRegistration } from '../../mcp/lazy.ts';
-import { OPENCODE_V2, openCodeServerReachable, withOpenCodeCompactionBuffer, withOpenCodeMcp } from '../../providers/opencode.ts';
+import { isOpenCode, OPENCODE_V2, openCodeServerReachable, withOpenCodeCompactionBuffer, withOpenCodeMcp } from '../../providers/opencode.ts';
 import { agentEnv, profileFor, resolveLaunch } from '../../providers/resolve.ts';
 import { grokLaunchArgs } from '../grok.ts';
 import { launchTemp } from '../launch-temp.ts';
 import type { SessionContext } from '../types.ts';
+import { openCodeContext } from './opencode-context.ts';
 import { OpenCodeConnection } from './opencode-connection.ts';
 import { wantedCompactionBuffer, type CompactionCaches } from './opencode-compaction.ts';
 import { protectedAcp } from './protected.ts';
@@ -58,13 +59,21 @@ export function spawnTransport(
   // model's window; until then it keeps its own ceiling.
   const buffer = native ? wantedCompactionBuffer(memory, ctx) : null;
   const accountEnv = withOpenCodeCompactionBuffer(native ? withOpenCodeMcp(ctx.accountEnv, mcp) : ctx.accountEnv, buffer);
-  const env: Record<string, string | undefined> = { ...agentEnv(ctx.provider, temp === null ? accountEnv : { ...accountEnv, ...temp.env }), ...protection?.env, ...(password === null ? {} : { OPENCODE_PASSWORD: password }) };
+  const launchEnv: Record<string, string | undefined> = { ...agentEnv(ctx.provider, temp === null ? accountEnv : { ...accountEnv, ...temp.env }), ...protection?.env, ...(password === null ? {} : { OPENCODE_PASSWORD: password }) };
+  // Protected execution has its own shadow configuration, which leaves out all of it already.
+  const context = protection === null && isOpenCode(ctx.provider.id) ? openCodeContext(ctx.provider.id, ctx.thread.contextMode, launchEnv, ctx.thread.cwd) : null;
+  const env: Record<string, string | undefined> = context?.env ?? launchEnv;
   try {
     child = ctx.spawnChild(launch.executable, native ? nativeArgs : args, { cwd: protection?.cwd ?? ctx.thread.cwd, env });
   } catch (error) {
     void temp?.dispose();
+    context?.dispose();
     try { protection?.close(Promise.resolve()); } catch { /* preserve spawn error */ }
     throw error;
+  }
+  if (context !== null) {
+    child.once('close', context.dispose);
+    child.once('error', context.dispose);
   }
   // The directory the agent unpacked into goes with its last process.
   if (temp !== null) {
@@ -120,6 +129,6 @@ export async function initializeTransport(ctx: SessionContext, sdk: Sdk, connect
     event: 'driver.initialized', data: { agent: agentName, version: agentVersion, protocol, loadSession: canLoad },
   });
 
-  return { meta: acpSessionMeta(ctx.provider, init), canLoad, canDelete: canDeleteSessions(init), canMcpHttp: init.agentCapabilities?.mcpCapabilities?.http === true,
+  return { meta: acpSessionMeta(ctx.provider, init, ctx.thread.contextMode), canLoad, canDelete: canDeleteSessions(init), canMcpHttp: init.agentCapabilities?.mcpCapabilities?.http === true,
     imagesSupported: init.agentCapabilities?.promptCapabilities?.image === true };
 }

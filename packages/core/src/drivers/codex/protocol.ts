@@ -48,15 +48,34 @@ export const THREAD_CONFIG = {
 export const NO_PLUGINS = ['--config', 'features.plugins=false', '--config', 'features.apps=false'] as const;
 
 /**
- * What a thread in a context mode leaves out on the command line: Codex cannot
- * drop its shell, so a thread with no tool (`TOOL_FREE_CONTEXT`) also loses web
- * search, and its `plan` mode keeps the sandbox read-only with no network. MCP
- * servers go off by name at `thread/start` (`threadConfig`).
+ * Codex's optional tools, which `light` turns off as a block: Codex keeps no
+ * list of tools by name, only these features. Its shell, `apply_patch` and the
+ * checklist stay. (`features.shell_tool=false` would drop the shell too, which
+ * protected execution does; a context mode keeps it.)
+ */
+export const NO_OPTIONAL_TOOLS = ['--config', 'web_search="disabled"', ...[
+  'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'image_generation', 'view_image', 'memories',
+].flatMap(feature => ['--config', `features.${feature}=false`])] as const;
+
+/**
+ * Codex's skills catalog, which goes with the instructions: the user's, the
+ * host's and the bundled ones. Codex 0.174.0 reads all three keys.
+ */
+export const NO_SKILLS = ['--config', 'skills.include_instructions=false', '--config', 'skills.bundled.enabled=false',
+  '--config', 'features.skip_host_skill_discovery=true'] as const;
+
+/**
+ * What a thread in a context mode leaves out on the command line. MCP servers
+ * go off by name at `thread/start` (`threadConfig`), plugins and apps here.
+ * Instructions: every folder's AGENTS.md and the skills catalog. The user's
+ * global `$CODEX_HOME/AGENTS.md` has no switch, so `instructions` is in the
+ * mode's `partly`. A thread with no tool (`TOOL_FREE_CONTEXT`) or `light`'s
+ * tools (`partly` names `tools`) loses the optional tools; for no tool at all,
+ * its `plan` mode keeps the sandbox read-only with no network.
  *
  * `mochi`: a mochi's own turn, which runs none of the user's hooks and reads no
- * AGENTS.md of a folder. Codex has no setting that drops the user's global
- * `$CODEX_HOME/AGENTS.md` or skills apart from its plugins and MCP servers, so
- * those still reach it (docs/internals/mochis.md#its-brain-and-nothing-else).
+ * AGENTS.md of a folder. The user's global `$CODEX_HOME/AGENTS.md` and skills
+ * still reach it (docs/internals/mochis.md#its-brain-and-nothing-else).
  */
 export function contextArgs(mode: ThreadContextMode | null | undefined, mochi = false): string[] {
   if (!mode && !mochi) return [];
@@ -64,7 +83,8 @@ export function contextArgs(mode: ThreadContextMode | null | undefined, mochi = 
     ...(mode?.hooks !== false && !mochi ? [] : ['--config', 'features.hooks=false']),
     ...(!mode || mode.mcp ? [] : NO_PLUGINS),
     ...(mode?.instructions !== false && !mochi ? [] : ['--config', 'project_doc_max_bytes=0']),
-    ...(mode?.tools?.length === 0 ? ['--config', 'web_search="disabled"'] : []),
+    ...(mode?.instructions === false ? NO_SKILLS : []),
+    ...(mode?.tools?.length === 0 || mode?.partly?.includes('tools') ? NO_OPTIONAL_TOOLS : []),
   ];
 }
 

@@ -1,7 +1,8 @@
 <script lang="ts">
   // A conversation that started without part of the user's setup says so
   // wherever it is named: the chat header and the Subagents list. The label is
-  // the preset; the tooltip lists what it left out, its tools and its rules.
+  // the preset; the tooltip lists what it left out, in full or in part, its
+  // tools and its rules.
   import { Feather, Scale, SlidersHorizontal } from '@lucide/svelte';
   import { contextDropped, type ThreadContextMode } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
@@ -10,10 +11,13 @@
 
   const Icon = $derived(mode.label === 'light' ? Feather : mode.label === 'neutral' ? Scale : SlidersHorizontal);
   const label = $derived(requested ? fill(strings.workflow.contextRequested, { label: strings.contextMode[mode.label] }) : strings.contextMode[mode.label]);
+  // Parts the agent left out only in part, such as Codex's global AGENTS.md that has no switch.
+  const partlyDropped = $derived((mode.partly ?? []).filter(part => part !== 'tools'));
   const detail = $derived([
     fill(strings.contextMode.heading, { label }),
     ...(contextDropped(mode).length ? [fill(strings.contextMode.without, { parts: contextDropped(mode).map(part => strings.contextMode[part]).join(', ') })] : []),
-    ...(mode.tools ? [fill(strings.contextMode.tools, { tools: mode.tools.join(', ') })] : []),
+    ...(partlyDropped.length ? [fill(strings.contextMode.partly, { parts: partlyDropped.map(part => strings.contextMode[part]).join(', ') })] : []),
+    ...(mode.tools ? [fill(strings.contextMode.tools, { tools: mode.tools.join(', ') })] : mode.partly?.includes('tools') ? [strings.contextMode.optionalTools] : []),
     ...(mode.rules ? [fill(strings.contextMode.withRules, { rules: mode.rules.length > 280 ? `${mode.rules.slice(0, 277)}...` : mode.rules })] : []),
   ].join('\n'));
 </script>
