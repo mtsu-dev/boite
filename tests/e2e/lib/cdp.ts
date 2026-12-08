@@ -48,7 +48,10 @@ const SETTLE_NAME_CHARS = 40;
  * transition property, first class and font, never an animation's free `id`
  * or page text.
  */
-export const SETTLE_ANIMATIONS = `new Promise((resolve) => {
+const SETTLE_MS = CALL_TIMEOUT_MS - 5_000;
+/** First entry of a settle that stopped because its page turned hidden; the rest is its report then. */
+const SETTLE_HIDDEN = 'page turned hidden';
+const settleScript = (budgetMs: number, stopWhenHidden: boolean) => `new Promise((resolve) => {
   let live = true, fonts = false, frames = 0, firstFrame = null, lastFrame = null;
   const started = performance.now();
   const name = (value) => String(value).slice(0, ${SETTLE_NAME_CHARS});
@@ -57,7 +60,8 @@ export const SETTLE_ANIMATIONS = `new Promise((resolve) => {
   const unfinished = () => watched.filter(pending)
     .map((a) => name(a.animationName ?? a.transitionProperty ?? 'animation') + ' on .' + name(String(a.effect?.target?.className ?? '?').split(' ')[0]) + ' ' + a.playState + (a.pending ? ' pending' : '') + ' at ' + ms(a.currentTime) + ' of ' + ms(a.effect?.getComputedTiming().endTime)).concat(fonts ? [] : [...document.fonts].filter((f) => f.status === 'loading').map((f) => 'font ' + name(f.family) + ' ' + name(f.weight) + ' loading').concat(['document.fonts ' + document.fonts.status]));
   const report = () => { const items = unfinished(); return [clock(), ...items.slice(0, ${SETTLE_REPORT_ITEMS})].concat(items.length > ${SETTLE_REPORT_ITEMS} ? ['and ' + (items.length - ${SETTLE_REPORT_ITEMS}) + ' more'] : []); };
-  const done = (ok) => { if (!live) return; live = false; clearTimeout(deadline); resolve(ok ? null : report()); };
+  const quit = new AbortController();
+  const done = (ok) => { if (!live) return; live = false; clearTimeout(deadline); quit.abort(); resolve(ok ? null : report()); };
   const drawn = (a) => !(a.effect instanceof KeyframeEffect) || a.effect.target?.checkVisibility?.({ contentVisibilityAuto: true }) !== false;
   const watched = document.getAnimations().filter((a) => a.timeline === document.timeline && a.effect?.getTiming().iterations !== Infinity && drawn(a));
   const pending = (a) => {
@@ -74,8 +78,13 @@ export const SETTLE_ANIMATIONS = `new Promise((resolve) => {
   };
   requestAnimationFrame(frame);
   // The last paint can be suppressed even after the fonts and animations finish.
-  const deadline = setTimeout(() => done(settled()), ${CALL_TIMEOUT_MS - 5_000});
+  const deadline = setTimeout(() => done(settled()), ${Math.max(0, Math.round(budgetMs))});
+  ${stopWhenHidden ? `document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden' || !live) return;
+    live = false; clearTimeout(deadline); quit.abort(); resolve(['${SETTLE_HIDDEN}', ...report()]);
+  }, { signal: quit.signal });` : ''}
 })`;
+export const SETTLE_ANIMATIONS = settleScript(SETTLE_MS, false);
 const POLL_MS = 100;
 /** Distinct debugging-port answers a failed wait reports. */
 const MAX_POLL_ANSWERS = 12;
@@ -796,19 +805,28 @@ ${await this.#historyReport()}`);
     // A hidden page draws no frame, so nothing it animates can finish. Chrome
     // on the Windows runner hides a page it launched by itself: about 100 ms
     // after drag events over the phone layout, in 13 of 50 runs, until
-    // `Page.bringToFront` (2026-12-08). A page someone else launched, such as
-    // the hidden test shell, stays as its launcher left it.
-    if (this.#proc !== null && await this.evaluate<string>('document.visibilityState') === 'hidden') {
-      await this.send('Page.bringToFront', {});
+    // `Page.bringToFront` (2026-12-08), before or during the wait. A launched
+    // page is shown again each time, within the one deadline. A page someone
+    // else launched, such as the hidden test shell, stays as its launcher left it.
+    const launched = this.#proc !== null;
+    const end = performance.now() + SETTLE_MS;
+    let running: string[] | null;
+    for (;;) {
+      if (launched) await this.#show();
+      // The page gives up first, so the frame pump never outlives the call.
+      running = await this.evaluate<string[] | null>(settleScript(end - performance.now(), launched));
+      if (running?.[0] !== SETTLE_HIDDEN || performance.now() >= end) break;
     }
-    // The page gives up first, so the frame pump never outlives the call.
-    const running = await this.evaluate<string[] | null>(SETTLE_ANIMATIONS);
     if (running) {
-      const [clock, ...unfinished] = running;
-      throw new Error(`animations still running ${(CALL_TIMEOUT_MS - 5_000) / 1000} s after settleAnimations(): ${unfinished.join(', ')}
-${clock}
+      const [clock, ...unfinished] = running[0] === SETTLE_HIDDEN ? running.slice(1) : running;
+      throw new Error(`animations still running ${SETTLE_MS / 1000} s after settleAnimations(): ${unfinished.join(', ')}
+${running[0] === SETTLE_HIDDEN ? `${SETTLE_HIDDEN} at the deadline, ` : ''}${clock}
 In flight: ${JSON.stringify(this.#inFlight())}`);
     }
+  }
+
+  async #show(): Promise<void> {
+    if (await this.evaluate<string>('document.visibilityState') === 'hidden') await this.send('Page.bringToFront', {});
   }
 
   async screenshot(path: string): Promise<void> {
