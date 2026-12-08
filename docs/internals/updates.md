@@ -302,11 +302,25 @@ rate limit holds automatic checks for the time it names (`Retry-After`, else
 names none, always between one minute and one hour. The card shows the wait,
 and the log gets one `shell.update.limited` warning per refusal instead of an
 error. Check for updates and a channel change always ask GitHub
-(`apps/shell/src-tauri/src/update_throttle.rs`). A release found is announced at once and downloads only when asked:
+(`apps/shell/src-tauri/src/update_throttle.rs`). A check reads the channel's
+tag from its `desktop-feed-<channel>` branch on `raw.githubusercontent.com`,
+which counts against no API quota, then asks the API for that release's notes.
+When the API refuses that one call for its rate limit, the check reads the
+release's `latest.json` from its download URL instead and offers the release
+without notes (#1390). A release found is announced at once and downloads only when asked:
 an automatic download first held the announcement back for as long as the
 download took. Install and restart downloads it after the confirmation and
 installs as soon as it is verified. A ready update is kept until installation
 or a channel change, without downloading the same version every six hours.
+The verified package stays on disk with its manifest beside it
+(`verified-update.bin` and `verified-update.json` in the shell's data
+directory). When a check fails, after a restart included, the shell reads that
+manifest back with the updater's `restore_update`, which requires the package
+signature to name the manifest's version, verifies the package again and
+offers it as ready if it is still an update on the checked channel; the log
+gets one `shell.update.restored` warning. A failed check that finds none shows
+its error with a Download it manually link: the page of the release found, else
+`releases/latest` on Release and the releases list on Nightly.
 
 No request has a total deadline, because an installer on a slow link may take
 minutes. Each one gets 15 seconds to connect and fails after 30 seconds without

@@ -217,6 +217,26 @@ test("failed checks and retryable installs keep their error look while another m
   expect(one<HTMLButtonElement>('updates-run-all')!.disabled).toBe(false);
 });
 
+test('an update error links to a manual download: the release found, else the newest of the channel', async () => {
+  const limited = 'GitHub is limiting release lookups from this network: the next automatic check waits 25 min';
+  const { updater, publish } = await app({ ...nightly('error'), error: limited });
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  flushSync();
+  const link = () => one<HTMLAnchorElement>('app-update-manual');
+  expect(one('app-update-status')!.textContent).toContain(limited);
+  // Nightly builds are prereleases, which releases/latest skips.
+  expect([link()!.href, link()!.textContent, link()!.target]).toEqual(['https://github.com/mtsu-dev/boite/releases', strings.appUpdate.manualDownload, '_blank']);
+  publish({ ...nightly('error'), channel: 'stable', error: limited });
+  expect(link()!.href).toBe('https://github.com/mtsu-dev/boite/releases/latest');
+  publish({ ...nightly('ready', '2.0.0-nightly.20261022.2'), error: 'installer could not start' });
+  expect(link()!.href).toBe('https://github.com/mtsu-dev/boite/releases/tag/v2.0.0-nightly.20261022.2');
+  expect(one('app-update-changelog')).toBeNull();
+  // No error, no manual download: the changelog of the release found.
+  publish(nightly('available', '2.0.0-nightly.20261022.2'));
+  expect(link()).toBeNull();
+  expect(one('app-update-changelog')).not.toBeNull();
+});
+
 test('a browser has no app updater: it shows the version of the machine it is on and no channel', async () => {
   await machine('builder', false);
   view = mount(UpdatesCard, { target: document.body, props: { native: false } });

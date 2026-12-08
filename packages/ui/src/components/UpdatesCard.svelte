@@ -18,6 +18,8 @@
    * is listed under it and goes with the same button.
    */
 
+  const RELEASES = 'https://github.com/mtsu-dev/boite/releases';
+
   /** The desktop app's updater; `native` is false in a browser, which has none. */
   let { updater = appUpdater, native = showAppUpdateUi() }: { updater?: AppUpdater; native?: boolean } = $props();
 
@@ -29,6 +31,12 @@
   /** In a browser, Boite is the machine the page shows. */
   const current = $derived(supported ? app!.currentVersion : workspace.active.core?.version ?? '');
   const found = $derived(supported && app!.version && ['available', 'downloading', 'ready', 'waiting', 'installing', 'error'].includes(app!.phase) ? app!.version : null);
+  /**
+   * Where to get Boite by hand when the updater fails: the release it found,
+   * else the channel's newest (Nightly builds are prereleases, which
+   * `releases/latest` skips).
+   */
+  const manualDownload = $derived(found ? `${RELEASES}/tag/v${encodeURIComponent(found)}` : app?.channel === 'nightly' ? RELEASES : `${RELEASES}/latest`);
   const progress = $derived(app?.phase === 'downloading' && app.total ? Math.min(100, (app.received / app.total) * 100) : null);
   /** What the other machines would update, and this computer's agents. */
   const others = $derived(updateEverything.plan.flatMap((machine) => machine.parts
@@ -134,7 +142,8 @@
       <span>{status()}</span>
       {#if appPolicy === 'off'}<PolicyLock store={local!} keys={['updates.app']} />{/if}
       {#if supported && updater.lastCheckedAt !== null && app!.phase !== 'checking'}<span class="subtle">{fill(strings.appUpdate.lastChecked, { time: time(updater.lastCheckedAt) })}</span>{/if}
-      {#if found}<a class="changelog" href={`https://github.com/mtsu-dev/boite/releases/tag/v${encodeURIComponent(found)}`} target="_blank" rel="noopener noreferrer" data-testid="app-update-changelog"><span class="ui-label">{strings.appUpdate.changelog}</span><ExternalLink size={12} /></a>{/if}
+      {#if appError && supported}<a class="changelog" href={manualDownload} target="_blank" rel="noopener noreferrer" data-testid="app-update-manual"><span class="ui-label">{strings.appUpdate.manualDownload}</span><ExternalLink size={12} /></a>
+      {:else if found}<a class="changelog" href={`${RELEASES}/tag/v${encodeURIComponent(found)}`} target="_blank" rel="noopener noreferrer" data-testid="app-update-changelog"><span class="ui-label">{strings.appUpdate.changelog}</span><ExternalLink size={12} /></a>{/if}
     </p>
     <div class="actions">
       <button type="button" class="small" data-testid="updates-check-all" disabled={checking || app?.phase === 'checking' || (!connected && !supported)} aria-busy={checking || app?.phase === 'checking'} onclick={() => void check()}>

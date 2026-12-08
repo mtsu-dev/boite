@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 // fill the data volume or be read into an unbounded allocation.
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 
-fn header(update: &Update) -> String {
+pub(super) fn header(update: &Update) -> String {
     use std::fmt::Write as _;
     let mut header = format!("{}\n", update.version);
     for byte in Sha256::digest(update.signature.as_bytes()) {
@@ -54,7 +54,30 @@ pub(super) fn remove_installed(path: &Path, version: &str) {
         let mut line = String::new();
         BufReader::new(file).take(256).read_line(&mut line).is_ok() && line == format!("{version}\n")
     });
-    if installed { let _ = std::fs::remove_file(path); }
+    if installed {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(manifest_path(path));
+    }
+}
+
+/// The signed manifest of the cached package sits beside it, so a check that
+/// cannot reach GitHub can still offer the package after a restart (#1390).
+fn manifest_path(path: &Path) -> std::path::PathBuf { path.with_extension("json") }
+
+/// Keeps the manifest of the package cached at `path`.
+pub(super) async fn remember(path: &Path, update: &Update) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&update.raw_json).map_err(|error| error.to_string())?;
+    tokio::fs::write(manifest_path(path), bytes).await
+        .map_err(|error| format!("Cannot keep the manifest of the verified update: {error}"))
+}
+
+/// The manifest `remember` kept. It is not trusted: the updater reads it with
+/// `restore_update`, which requires the package signature to name its version,
+/// and `load` verifies the package against it.
+pub(super) fn manifest(path: &Path) -> Option<serde_json::Value> {
+    let bytes = std::fs::read(manifest_path(path)).ok()?;
+    if bytes.len() > 64 * 1024 { return None; }
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn strong_etag(value: &str) -> Option<&str> {
@@ -146,6 +169,7 @@ pub(super) async fn download(path: &Path, update: &Update, mut progress: impl Fn
     };
     tokio::fs::rename(&temporary, path).await.map_err(|error| format!("Cannot cache verified update: {error}"))?;
     let _ = tokio::fs::remove_file(&tag_path).await;
+    remember(path, update).await?;
     Ok(verified)
 }
 
