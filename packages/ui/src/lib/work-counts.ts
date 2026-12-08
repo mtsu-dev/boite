@@ -84,11 +84,12 @@ export function subagentsWorkingIn(store: Pick<Store, 'projects' | 'threads'>): 
   const archived = new Set(store.projects.filter(project => project.archived).map(project => project.id));
   const byId = new Map(store.threads.map(thread => [thread.id, thread]));
   // Up the parents to the root conversation: a bot or an incognito one anywhere above keeps the helper off the count.
+  // incognitoParent carries it when the parent is not loaded here, so a private title never reaches the foot's list.
   const hidden = (thread: ThreadSummary) => {
     const seen = new Set<string>();
     for (let at: ThreadSummary | undefined = thread; at && !seen.has(at.id); at = at.parentThreadId ? byId.get(at.parentThreadId) : undefined) {
       seen.add(at.id);
-      if (at.incognito || at.parentIsBot || (at !== thread && at.agentSessionId)) return true;
+      if (at.incognito || at.incognitoParent || at.parentIsBot || (at !== thread && at.agentSessionId)) return true;
     }
     return false;
   };
