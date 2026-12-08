@@ -23,6 +23,7 @@ import {
   opens
 } from './endpoint';
 import { fill, strings } from './strings';
+import { onLocaleSwitch } from './i18n.svelte';
 import { threadAddress } from './chat-links';
 import { openThreadLink } from './workspace-thread-links';
 import { onReveal, reveal } from './reveal';
@@ -31,7 +32,7 @@ import { GroupLinks } from './group-links.svelte';
 import { limitsMachine, setNotificationCore, setPushHomeClient } from './notify';
 import { pictureSources } from './agent-pictures.svelte';
 import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview, visibleMachines } from './workspace-boot';
-import { machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
+import { localDefault, machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
 import { desktopShell, mobileApp } from './shell-platform';
 
 export { machineIcons, type MachineIconName } from './machine-names';
@@ -61,15 +62,6 @@ export function isThisPC(machine: Machine): boolean {
  */
 export function machineName(machine: Machine): string {
   return localDefault(machine.label) && machine.store.core?.hostname ? machine.store.core.hostname : machine.label;
-}
-
-/**
- * The default name of this computer, as saved in any language the app spoke
- * then (English, French), or by an older version. The French one is written
- * out rather than read: its catalogue loads only once the app speaks French.
- */
-function localDefault(label: string): boolean {
-  return label === strings.machines.local || ['This computer', 'Cet ordinateur', 'This PC', 'Ce PC', 'My computer'].includes(label);
 }
 
 /** A machine in a list of machines: this computer by its name and "(you)", once it has a name of its own. */
@@ -309,6 +301,11 @@ export class Workspace {
     if (name) machine.label = name;
     if (saved?.icon && machineIcons.includes(saved.icon)) machine.icon = saved.icon;
     if (isThisPC(machine) && localDefault(machine.label)) machine.label = strings.machines.local; // A default saved in another language, or an older one, speaks the app's now.
+  }
+
+  /** As `restoreProfile` at start, once a language is picked while the app runs. */
+  relabelDefaults(): void {
+    for (const machine of this.machines) if (isThisPC(machine) && localDefault(machine.label)) machine.label = strings.machines.local;
   }
 
   /**
@@ -885,6 +882,7 @@ export class Workspace {
 }
 
 export const workspace = new Workspace();
+onLocaleSwitch(() => workspace.relabelDefaults());
 // A bot's imported picture comes from the machine on screen first, then the others of the group.
 pictureSources(() => [workspace.active, ...workspace.machines.map(machine => machine.store)]);
 showDeviceNotices(() => workspace.active); // The device's notifications switch speaks on the machine on screen.
