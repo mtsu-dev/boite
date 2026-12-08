@@ -1,9 +1,12 @@
 # Analytics
 
 Boite can report usage counts through a Cloudflare Worker to PostHog EU.
-Basic counters are enabled on new hosts. Enhanced analytics start disabled and
-are offered in the onboarding tour. Skipping the tour leaves enhanced mode
-disabled. The host preserves any saved choice, including Off.
+A new host sends nothing until its owner picks a mode in the onboarding tour or
+in Settings: `telemetry.json` does not exist yet, `telemetry.state` reports
+`mode: "off"` with `undecided: true`, and no event is queued. Skipping the tour
+is not a pick. The first pick, Off included, writes `telemetry.json`; Basic or
+Enhanced then counts `first_run`, `app_launched` and `ping`. A host that already
+has `telemetry.json` keeps its saved mode, including Off.
 The tour's privacy step has three answers: the "DEAL" row turns on enhanced
 mode, the "NO! Just the basic counters" row under it keeps the counters, and the
 small "turn usage analytics off" button under both rows saves Off. Each one
@@ -44,7 +47,7 @@ The tour and privacy settings disclose that Basic and Enhanced choices are
 counted anonymously and that Off sends nothing, not even the choice. Only an explicit selection from a UI
 showing this notice sets `countChoice: true` on `telemetry.configure`. Starting
 the host, loading saved preferences, skipping the tour and older clients do not
-report a choice. A fresh host's default Basic mode is not a response.
+report a choice. A fresh host that never picked has nothing to report.
 Keeping a saved Off mode when replaying the tour's Basic row reports nothing.
 Builds without a configured relay never create a choice receipt.
 

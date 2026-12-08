@@ -87,8 +87,10 @@ test('the OS version comes from fixed system fields and the relay bounds its sha
 });
 
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
-function fixture(respond: (path: string, body: any) => Promise<Response> = async () => Response.json({ ok: true })) {
+/** A host whose owner already picked Anonymous counters, unless `fresh` asks for one that never chose. */
+function fixture(respond: (path: string, body: any) => Promise<Response> = async () => Response.json({ ok: true }), fresh = false) {
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-telemetry-'));
+  if (!fresh) writeFileSync(join(dataDir, 'telemetry.json'), JSON.stringify({ mode: 'basic', anonymousId: crypto.randomUUID(), installId: null, forget: [], firstRun: false, pingDay: '' }));
   const bus = new Bus();
   const requests: { path: string; body: any }[] = [];
   const host = { dataDir, bus, version: '2.0.0-beta.1', startedAt: Date.now() } as Core;
@@ -121,7 +123,44 @@ test('an update pings again the same day so the new version is counted', async (
   expect(pings()).toEqual(['2.0.0-beta.1', '2.0.0']);
 });
 
-test('fresh hosts use basic counters and an explicit opt-out persists across restarts', async () => {
+test('a fresh host sends nothing until its owner picks, then counts from that choice', async () => {
+  const f = fixture(undefined, true);
+  expect(f.telemetry.state()).toEqual({ mode: 'off', configured: true, pendingDeletion: false, undecided: true });
+  f.telemetry.track('project_added');
+  f.bus.emit('thread.created', { providerId: 'claude' } as any);
+  await f.telemetry.flush();
+  await f.telemetry.close();
+  expect(f.requests).toEqual([]);
+  // A restart before any choice still sends nothing and writes no consent.
+  const again = new Telemetry(f.host, 'https://relay.example', f.send);
+  await again.flush();
+  await again.close();
+  expect(f.requests).toEqual([]);
+  expect(readdirSync(f.dataDir)).not.toContain('telemetry.json');
+  // The choice itself starts the counters, first run included.
+  const chosen = new Telemetry(f.host, 'https://relay.example', f.send);
+  try {
+    expect((await chosen.configure('basic', true)).undecided).toBeUndefined();
+    await chosen.flush();
+    expect(f.requests.filter(r => r.path === '/track').flatMap(r => r.body.events).map((event: any) => event.name)).toEqual(['first_run', 'app_launched', 'ping']);
+  } finally { await chosen.close(); }
+});
+
+test('Off picked on a fresh host is saved, so nothing is sent before or after it', async () => {
+  const f = fixture(undefined, true);
+  expect((await f.telemetry.configure('off', true))).toEqual({ mode: 'off', configured: true, pendingDeletion: false });
+  f.telemetry.track('project_added');
+  await f.telemetry.flush();
+  await f.telemetry.close();
+  const restarted = new Telemetry(f.host, 'https://relay.example', f.send);
+  try {
+    expect(restarted.state()).toEqual({ mode: 'off', configured: true, pendingDeletion: false });
+    await restarted.flush();
+  } finally { await restarted.close(); }
+  expect(f.requests).toEqual([]);
+});
+
+test('a chosen basic mode counts and an explicit opt-out persists across restarts', async () => {
   const { telemetry, requests, host, send } = fixture();
   expect(telemetry.state().mode).toBe('basic');
   await telemetry.flush();

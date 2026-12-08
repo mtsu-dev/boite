@@ -140,6 +140,8 @@ export class Telemetry {
   #closing = false;
   #unsubscribe: () => void;
   #mutation: Promise<unknown> = Promise.resolve();
+  /** No saved consent yet: the owner has not picked a mode, so nothing is sent. */
+  #undecided: boolean;
 
   // Literal `process.env` reads, so that Bun can inline the release flag.
   constructor(core: Core, endpoint = relayFor(process.env.BOITE_RELEASE_TELEMETRY === '1', process.env.BOITE_TELEMETRY_URL), send: typeof fetch = fetch) {
@@ -157,8 +159,10 @@ export class Telemetry {
       this.#endpoint = endpoint.replace(/\/$/, '');
     }
     this.#file = join(core.dataDir, 'telemetry.json');
-    this.#consent = { mode: 'basic', anonymousId: crypto.randomUUID(), installId: null, forget: [], firstRun: false, pingDay: '' };
-    if (existsSync(this.#file)) {
+    // A host whose owner never picked sends nothing, the default included, and writes no consent.
+    this.#consent = { mode: 'off', anonymousId: crypto.randomUUID(), installId: null, forget: [], firstRun: false, pingDay: '' };
+    this.#undecided = !existsSync(this.#file);
+    if (!this.#undecided) {
       try {
         const saved = JSON.parse(readFileSync(this.#file, 'utf8')) as Consent;
         if (!MODES.includes(saved.mode) || !UUID.test(saved.anonymousId) ||
@@ -227,7 +231,9 @@ export class Telemetry {
   }
 
   state(): TelemetryState {
-    return { mode: this.#mode, configured: !!this.#endpoint, pendingDeletion: this.#consent.forget.length > 0 };
+    const state: TelemetryState = { mode: this.#mode, configured: !!this.#endpoint, pendingDeletion: this.#consent.forget.length > 0 };
+    if (this.#undecided) state.undecided = true;
+    return state;
   }
 
   configure(mode: TelemetryState['mode'], countChoice = false): Promise<TelemetryState> {
@@ -241,7 +247,8 @@ export class Telemetry {
       const reporting = countChoice && !!this.#endpoint && mode !== 'off';
       // Leaving Off is a new choice, even when an older core kept the last receipt.
       const report = reporting && (old.mode === 'off' || old.choice?.mode !== mode);
-      if (!changed && !report) return this.state();
+      // A first pick is saved even when it is Off, so the host stops waiting for one.
+      if (!changed && !report && !this.#undecided) return this.state();
       const updated: Consent = { ...old, mode, forget: [...old.forget] };
       if (changed) {
         if (old.mode === 'enhanced' && old.installId) updated.forget.push(old.installId);
@@ -256,6 +263,7 @@ export class Telemetry {
       // Never wait for the network: stale responses check the receipt UUID.
       this.#save(updated);
       this.#consent = updated;
+      this.#undecided = false;
       if (changed) {
         this.#revision++;
         this.#queue = [];

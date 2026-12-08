@@ -1,7 +1,7 @@
 export const strings = {
   telemetry: {
     heading: 'Privacy and analytics',
-    description: 'Basic counters are on by default. Enhanced analytics are optional. No messages, project names, paths, account details or recordings are collected.',
+    description: 'Nothing is sent until you choose. Enhanced analytics are optional. No messages, project names, paths, account details or recordings are collected.',
     choiceNotice: 'Your choice is counted anonymously (except turning analytics off).',
     basic: 'Anonymous counters',
     basicHint: 'Count active installations, launches, conversations and turn outcomes. Usage identifiers change daily; a separate identifier counts active installations only.',

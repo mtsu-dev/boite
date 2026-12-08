@@ -55,8 +55,8 @@ modes:
 | Mode | What is sent |
 | --- | --- |
 | Off | Nothing, not even the choice of Off. |
-| Anonymous counters (the default in published builds) | Active installations under a hashed random ID, and launches, conversations and turn outcomes under IDs that change every day. No profile. |
-| Enhanced analytics (off by default) | Also the public models you pick, reasoning level, speed, permission modes, durations and token volumes, under a stable random ID. Private models count as "other". |
+| Anonymous counters | Active installations under a hashed random ID, and launches, conversations and turn outcomes under IDs that change every day. No profile. |
+| Enhanced analytics | Also the public models you pick, reasoning level, speed, permission modes, durations and token volumes, under a stable random ID. Private models count as "other". |
 
 Every event carries the app version, the system and its version, and the
 processor type. Boite never sends prompts, answers, reasoning, tool arguments,
@@ -64,7 +64,9 @@ file contents, project names, paths, account details, error messages,
 screenshots or recordings. The relay sees your IP address to find the
 country, build the daily IDs and limit requests; it does not forward it.
 
-Your first choice is on the tour's last screen. Picking Anonymous counters or
+Boite sends nothing until you choose, whatever mode is suggested. Your first
+choice is on the tour's last screen; closing the tour without choosing keeps
+everything off until you pick in Settings. Picking Anonymous counters or
 Enhanced analytics counts that choice anonymously, without an installation ID.
 Picking Off sends nothing, not even the choice.
 

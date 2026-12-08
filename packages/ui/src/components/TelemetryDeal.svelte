@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { HatGlasses } from '@lucide/svelte';
   import { lockedBy } from '../lib/policy';
   import type { TelemetryState } from '@boite/contracts';
   import type { Snippet } from 'svelte';
@@ -63,17 +64,17 @@
     finally { busy = false; }
   }
 
-  /** The saved mode of the client connected now, read again when it changed since. */
-  async function savedMode(): Promise<TelemetryState['mode'] | null> {
+  /** The saved consent of the client connected now, read again when it changed since. */
+  async function saved(): Promise<TelemetryState | null> {
     const client = store.client;
     if (!client) return null;
-    if (consent && consentFrom === client) return consent.mode;
+    if (consent && consentFrom === client) return consent;
     busy = true; error = '';
     try {
       const value = await store.telemetryState();
       if (store.client !== client) return null;
       consent = value; consentFrom = client;
-      return value.mode;
+      return value;
     } catch (reason) { if (store.client === client) error = String(reason); return null; }
     finally { busy = false; }
   }
@@ -81,10 +82,11 @@
   async function enough() {
     // Until the saved mode is known, "enough" could write basic over an opt-out.
     if (busy || refusing || !consent) return;
-    const saved = await savedMode();
-    if (!saved) return;
-    // A replay never turns counters back on after a saved opt-out.
-    if (!await choose(saved === 'off' ? 'off' : 'basic', saved !== 'off')) return;
+    const current = await saved();
+    if (!current) return;
+    // A replay never turns counters back on after a saved opt-out; a host that never chose reads off but has none.
+    const optedOut = current.mode === 'off' && !current.undecided;
+    if (!await choose(optedOut ? 'off' : 'basic', !optedOut)) return;
     if (reduced) { onchosen(); return; }
     // The clip swaps at the size the first one had, so the rows do not jump.
     const box = clip?.getBoundingClientRect();
@@ -133,7 +135,7 @@
       {#if ceiling !== null}<p class="note managed" data-testid="onboarding-telemetry-managed">{strings.policy.managed}<PolicyLock {store} keys={['analytics']} /></p>{/if}
       <div class="out">
         <p class="note">{strings.onboarding.privacy.optOut}</p>
-        <button class="small off" disabled={busy || refusing} data-testid="onboarding-telemetry-off" onclick={() => void off()}><span class="ui-label">{strings.onboarding.privacy.offLabel}</span></button>
+        <button class="small off" disabled={busy || refusing} data-testid="onboarding-telemetry-off" onclick={() => void off()}><HatGlasses aria-hidden="true" /><span class="ui-label">{strings.onboarding.privacy.offLabel}</span></button>
       </div>
       {#if consent?.configured !== false}
         <p class="fine" data-testid="telemetry-choice-notice">{strings.telemetry.choiceNotice}</p>

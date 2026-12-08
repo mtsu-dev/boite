@@ -32,6 +32,8 @@ export interface TelemetryState {
   mode: 'off' | 'basic' | 'enhanced';
   configured: boolean;
   pendingDeletion: boolean;
+  /** True until the owner picks a mode: nothing is sent meanwhile and `mode` reads off. Older cores omit it. */
+  undecided?: boolean;
 }
 
 export const DEFAULT_THREAD_DONE_RETENTION_DAYS = 3;

@@ -312,6 +312,26 @@ test('under reduced motion refusing closes at once, and a replay keeps a saved o
   } finally { delete document.documentElement.dataset.motion; }
 });
 
+test('a host that never chose reads off, and its NON row still picks the basic counters', async () => {
+  const client = store.client!;
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'telemetry.state') return { mode: 'off', configured: true, pendingDeletion: false, undecided: true };
+    return call(method as never, params);
+  }) as typeof client.call);
+  await open();
+  await click('onboarding-dot-privacy');
+  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
+  await answer('onboarding-telemetry-basic');
+  expect(client.call).toHaveBeenCalledWith('telemetry.configure', { mode: 'basic', countChoice: true });
+});
+
+test('the Off button starts with the anonymous mark', async () => {
+  await open();
+  await click('onboarding-dot-privacy');
+  expect(query('[data-testid=onboarding-telemetry-off] svg.lucide-hat-glasses')).not.toBeNull();
+});
+
 test('refusing waits for the saved mode, so an unread opt-out is never overwritten', async () => {
   const client = store.client!;
   const call = client.call.bind(client);
