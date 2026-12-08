@@ -107,6 +107,8 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
   }
 
   thread.status = 'running';
+  // As the core's lifecycle: new work takes back the Done its agent asked for while it was unread.
+  thread.agentDoneAt = null;
   if (thread.recovery) {
     thread.recovery = null;
     thread.retry = null;

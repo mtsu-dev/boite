@@ -82,6 +82,8 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
     progress: busy ? core.threads?.progress?.get(thread.id) ?? null : null,
     backgroundWork: tasks.length === 0 ? null : { kinds: tasks.map(task => task.kind), since: Math.min(...tasks.map(task => task.startedAt)) },
     backgroundWait: wait,
+    // Null, not absent, once cleared, as above.
+    agentDoneAt: thread.archived ? null : thread.agentDoneAt ?? null,
     ...(wait?.state === 'interrupted' ? { interruptionReadAt: thread.interruptionReadAt ?? null } : {}),
     // An archived row, put away or done, has no move to apply.
     pendingMove: thread.archived ? null : core.threads?.moves?.pendingOf(thread.id) ?? null,

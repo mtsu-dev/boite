@@ -67,9 +67,9 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 - The bottom bar holds Threads, Activity, Contacts when it is on, and Mochis.
   The + for a new conversation sits in the thread list's header.
-- Mark all as read, above Activity's list, clears failures, stops and
-  finished work. Clearing a stop leaves unread replies in its conversation.
-  Questions and permissions stay until you answer them.
+- Mark all as read, above Activity's list, clears failures and sends the
+  threads their agent finished to Done. Questions and permissions stay until
+  you answer them.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.
 - Slide a row left for Pin and Archive. In a conversation, tap the three dots
