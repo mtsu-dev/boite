@@ -59,6 +59,7 @@ export class KeptTerminal {
   #exit: (code: number | null) => void;
   #done = false;
   #onData: ((bytes: Uint8Array, replay: boolean) => void) | null = null;
+  readonly #replayed = Promise.withResolvers<void>();
   /** How many of its bytes this core has, once a replay said where they end. */
   #received: number | null = null;
   readonly #send: (frame: ToKeeper) => void;
@@ -73,6 +74,9 @@ export class KeptTerminal {
   }
 
   get running(): boolean { return !this.#done; }
+
+  /** Settles once a replay reached `onData`, on this connection or the next one, or once it ended. */
+  get replayed(): Promise<void> { return this.#replayed.promise; }
 
   /**
    * Its output. Set before `attach`: the first frame is what the keeper kept
@@ -109,12 +113,14 @@ export class KeptTerminal {
     if (replay && at !== undefined) this.#received = at;
     else if (this.#received !== null) this.#received += bytes.length;
     this.#onData?.(bytes, replay);
+    if (replay) this.#replayed.resolve();
   }
 
   /** @internal */
   ended(code: number | null): void {
     if (this.#done) return;
     this.#done = true;
+    this.#replayed.resolve();
     this.#exit(code);
   }
 }
@@ -259,17 +265,6 @@ export class KeeperClient {
       this.#listing.set(req, resolve);
       this.#send({ op: 'list', req });
     });
-  }
-
-  /**
-   * Settles once the keeper answered a request sent after every frame before
-   * it, or after five seconds: it answers in order, so the replays `attach`
-   * asked for are in by then.
-   */
-  async caughtUp(): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([this.list(), new Promise<void>((resolve) => { timer = setTimeout(resolve, ANSWER_MS); })]);
-    clearTimeout(timer);
   }
 
   /** The core stops: the socket goes, the processes stay with the keeper. */

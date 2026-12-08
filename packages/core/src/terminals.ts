@@ -37,6 +37,8 @@ const PROMPT_QUIET_MS = 250;
 /** A shell that never goes quiet still gets the command. */
 const PROMPT_TIMEOUT_MS = 5000;
 const CLOSE_TIMEOUT_MS = 5000;
+/** How long the restore waits, for all its shells together, for what the keeper kept of each. */
+const KEPT_REPLAY_MS = 5000;
 
 /**
  * What the emulator needs to know about ConPTY: the third number of `10.0.26100`.
@@ -613,6 +615,7 @@ export class TerminalStore {
       newest.set(tag.id, info);
     }
     let restored = 0;
+    const replays: Promise<void>[] = [];
     for (const info of newest.values()) {
       const tag = terminalTag(info.tag)!;
       const thread = tag.threadId === null ? null : this.#core.journal.getThread(tag.threadId as ThreadId);
@@ -622,6 +625,7 @@ export class TerminalStore {
       const output = this.#output(tag.id, options, { shell: { exe: tag.exe, args: tag.args, kind: tag.shell.kind }, integrated: tag.shell.integrated }, tag.shell);
       try {
         this.#adopt(output, options, adoptKeptTerminal(this.#core.procs, tag.id as ThreadId, kept, tag.exe, tag.args));
+        replays.push(kept.replayed);
         restored++;
       } catch (error) {
         this.#core.log('warn', `the kept shell ${tag.id} could not be taken back: ${messageOf(error)}`);
@@ -629,7 +633,9 @@ export class TerminalStore {
       }
     }
     // `ready` then means the sessions hold what the shells printed meanwhile.
-    if (restored > 0) await keeper.caughtUp();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all(replays), new Promise<void>((resolve) => { timer = setTimeout(resolve, KEPT_REPLAY_MS); })]);
+    clearTimeout(timer);
     keeper.detachWhenIdle();
     if (restored > 0) this.#core.logs.info(`Took back ${restored} shells the keeper held`, { source: 'terminals', event: 'terminal.restored', data: { count: restored } });
   }

@@ -138,10 +138,11 @@ describe.skipIf(!keeperEnabled({ BOITE_KEEPER: '1' }))('keeper', () => {
   test('a core is ready once the shells it took back hold what they printed', async () => {
     const h = await startTestCore({ onShutdown: () => undefined });
     let core: Core | null = null;
+    let id = '';
     try {
       const client = await h.connect();
       const { threadId } = await echoThread(h, client);
-      const id = threadTerminalId(threadId);
+      id = threadTerminalId(threadId);
       const out = watch(client, id);
       await client.call('terminals.open', { threadId, cols: 80, rows: 24 });
       const pidFile = join(h.dataDir, 'shell.pid');
@@ -158,6 +159,8 @@ describe.skipIf(!keeperEnabled({ BOITE_KEEPER: '1' }))('keeper', () => {
       const state = await core.terminals.openThreadKept(threadId, 100, 30);
       expect(state.output).toContain('kept-7');
     } finally {
+      // The shell goes first: its keeper, holding nothing, then exits and takes its socket with it.
+      await core?.terminals.close(id);
       await core?.close();
       delete process.env.BOITE_DATA_DIR;
       await removeDir(h.dataDir);
