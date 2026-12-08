@@ -505,8 +505,8 @@ export class ThreadStore {
   markRead(threadId: ThreadId, interruptionAt?: number, messages = interruptionAt === undefined): ThreadSummary {
     const thread = this.require(threadId);
     const acknowledge = interruptionAt !== undefined && unreadInterruptionAt(this.#withLoad(thread)) === interruptionAt;
-    if (!acknowledge && !(messages && thread.unread)) return thread;
     if (messages && thread.agentDoneAt != null) this.agentDone.read(threadId);
+    if (!acknowledge && !(messages && thread.unread)) return thread;
     return this.#save({ ...thread, unread: !messages && thread.unread,
       ...(acknowledge ? { interruptionReadAt: interruptionAt } : {}) }, 'thread.read');
   }

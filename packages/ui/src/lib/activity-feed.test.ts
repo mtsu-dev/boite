@@ -71,6 +71,9 @@ test('a sub-agent that failed under a parent still at work, or put away, is the 
     thread('child', { status: 'error', unread: true, parentThreadId: 'parent' as ThreadSummary['parentThreadId'] }),
     // Its parent is in Done or deleted, so out of the list: the failure went with the parent's work.
     thread('orphan', { status: 'error', unread: true, parentThreadId: 'gone' as ThreadSummary['parentThreadId'] }),
+    // Its parent is still held, but in Done: the same as gone, for a list given every thread (the core's) or only the listed ones.
+    thread('put-away', { archived: true }),
+    thread('left', { status: 'error', unread: true, parentThreadId: 'put-away' as ThreadSummary['parentThreadId'] }),
     thread('bot', { status: 'error', unread: true })
   ];
   const machine = { id: 'local', store: { pendingQuestions: [], pendingPermissions: [], subagents: () => null } };
@@ -78,6 +81,7 @@ test('a sub-agent that failed under a parent still at work, or put away, is the 
   expect(feed.map(row => [row.thread.id, row.reason, row.place])).toEqual([['bot', 'Scout', 'Scout']]);
   // A project's head counts the same row, and knows it is a failure, so it wears the failure's mark.
   expect(storeNeeds(machine.store, threads)).toEqual({ count: 1, failed: 1 });
+  expect(stateInbox(threads, [], [], () => null).map(row => row.threadId)).toEqual(['bot']);
 });
 
 test('a remote permission appears in Activity on the subagent that can answer it', () => {

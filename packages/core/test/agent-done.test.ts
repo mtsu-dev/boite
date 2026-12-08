@@ -146,6 +146,13 @@ describe('agent.done', () => {
     expect(h.core.threads.require(threadId)).toMatchObject({ archived: false, unread: false });
   });
 
+  test('a held Done whose answer is already read, as after a crash between the read and the archive, lands on the next read', async () => {
+    const { threadId } = await echoThread(h, client);
+    h.core.journal.putThread({ ...h.core.journal.getThread(threadId)!, unread: false, agentDoneAt: Date.now() });
+    await client.call('threads.markRead', { threadId });
+    await waitFor(() => h.core.threads.require(threadId).archived);
+  });
+
   test('on an idle thread it puts the thread in Done at once', async () => {
     holdingEcho();
     const { threadId } = await echoThread(h, client);

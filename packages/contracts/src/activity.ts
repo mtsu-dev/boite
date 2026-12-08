@@ -237,7 +237,8 @@ export function activityEvents<E extends ActivitySource<{ id: string; store: Row
   const entries = all.filter(entry => feedThread(entry.thread) && (!entry.thread.agentSessionId || hasOwnAsk(entry.machine.store, entry.thread.id)));
   const key = (entry: E, id = entry.thread.id) => `${entry.machine.id}\n${id}`;
   const byKey = new Map(entries.map(entry => [key(entry), entry]));
-  const live = new Set(all.map(entry => key(entry)));
+  // A parent Activity cannot list (in Done, say) counts as gone, whether or not the caller filtered it out.
+  const live = new Set(all.filter(entry => feedThread(entry.thread)).map(entry => key(entry)));
   const parentOf = (entry: E) => entry.thread.parentThreadId ? byKey.get(key(entry, entry.thread.parentThreadId)) : undefined;
   const listedKind = (entry: E) => activityListedState(entry.thread, rowAsks(entry.machine.store, entry.thread.id));
   const children = new Map<string, E[]>();
