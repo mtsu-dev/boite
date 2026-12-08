@@ -47,8 +47,9 @@ report a choice. A fresh host's default Basic mode is not a response.
 Keeping a saved Off mode when replaying the tour's Basic row reports nothing.
 Builds without a configured relay never create a choice receipt.
 
-The host never creates an Off receipt: `countChoice` is ignored for Off, and
-choosing Off drops any unsent Basic or Enhanced receipt. A pending Off receipt
+The UI never asks to count Off, so an older core reports nothing either, and
+the host ignores `countChoice` for Off. Choosing Off drops the last Basic or
+Enhanced receipt, sent or not, so leaving Off counts the next choice again. A pending Off receipt
 saved by an older build is deleted without being sent. The relay acknowledges
 an Off receipt from an older host with `accepted: 0` so it stops retrying, and
 records nothing.

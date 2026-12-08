@@ -411,7 +411,13 @@ test('explicit Basic and Enhanced choices count once, including unchanged basic,
   await f.telemetry.flush();
   // Only the deletion the user asked for by leaving Enhanced reaches the relay.
   expect(f.requests).toEqual([{ path: '/forget', body: { install_id: installId } }]);
-  expect(JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8')).choice).toMatchObject({ mode: 'enhanced', pending: false });
+  expect(JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8')).choice).toBeUndefined();
+  // Leaving Off is a new explicit choice, even back to the last mode counted.
+  await f.telemetry.configure('enhanced', true);
+  await f.telemetry.flush();
+  expect(f.requests.filter(r => r.path === '/consent').map(r => r.body.mode)).toEqual(['enhanced']);
+  await f.telemetry.configure('off', true);
+  await f.telemetry.flush();
   f.requests.length = 0;
   f.telemetry.track('project_added');
   await f.telemetry.flush();

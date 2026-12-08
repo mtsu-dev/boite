@@ -262,14 +262,14 @@ test('losing owner access on the last screen keeps the step and count valid', as
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe("Let's Boite");
 });
 
-test.each(['basic', 'enhanced', 'off'] as const)('the disclosed %s choice passes countChoice; the core never counts Off', async mode => {
+test.each(['basic', 'enhanced', 'off'] as const)('the disclosed %s choice asks for its anonymous count, except Off', async mode => {
   await open();
   await click('onboarding-dot-privacy');
   await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
   const call = vi.spyOn(store.client!, 'call');
   expect(query('[data-testid=telemetry-choice-notice]').textContent).toContain('without an installation ID');
   await answer(`onboarding-telemetry-${mode}`);
-  expect(call).toHaveBeenCalledWith('telemetry.configure', { mode, countChoice: true });
+  expect(call).toHaveBeenCalledWith('telemetry.configure', { mode, countChoice: mode !== 'off' });
 });
 
 test('refusing the deal keeps basic counters, turns the row red and closes after the clip', async () => {

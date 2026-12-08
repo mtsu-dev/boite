@@ -247,7 +247,8 @@ export class Telemetry {
         // An opt-in never revives an identity queued for deletion.
         updated.installId = mode === 'enhanced' ? crypto.randomUUID() : null;
         // A selection without reporting supersedes any still-unsent choice.
-        if (!reporting && old.choice?.pending) delete updated.choice;
+        // Off forgets the last receipt too, so leaving Off counts the next choice again.
+        if (mode === 'off' || (!reporting && old.choice?.pending)) delete updated.choice;
       }
       if (report) updated.choice = { mode, uuid: crypto.randomUUID(), pending: true };
       // Consent, choice and deletion ledger share one durable atomic write.
