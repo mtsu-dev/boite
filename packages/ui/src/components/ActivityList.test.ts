@@ -20,12 +20,12 @@ afterEach(async () => {
 test('Mark all as read empties Activity of failures and news on the core, and leaves what asks the user', async () => {
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
-  // The seed's two idle threads become a failure and a finish; t-scheduler waits on a question and t-bench on a permission.
+  // The seed's two idle threads become a failure and a thread its agent put toward Done; t-scheduler waits on a question and t-bench on a permission.
   const byId = (id: string) => store.threads.find(thread => thread.id === id)!;
   const [failed, done, asks, allow] = [byId('t-trace'), byId('t-descriptors'), byId('t-scheduler'), byId('t-bench')];
   store.threads = store.threads.map(thread =>
     thread.id === failed.id ? { ...thread, status: 'error', unread: true }
-      : thread.id === done.id ? { ...thread, status: 'idle', unread: true, backgroundWork: null, backgroundWait: null }
+      : thread.id === done.id ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null }
         : thread);
   const call = vi.spyOn(client, 'call');
   workspace.machines = [{ id: 'local', label: 'Local', store }];

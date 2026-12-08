@@ -40,8 +40,9 @@ export function spawnedLines(spawned: AgentSpawn, machine: string | undefined, p
 }
 
 /** What an agent's own `thread done` prints. */
-function doneLine(done: { when: 'turn-end' | 'done' }): string {
-  return done.when === 'turn-end' ? 'This thread goes to Done when this turn ends; the user can restore it.' : 'This thread is in Done; the user can restore it.';
+function doneLine(done: { when: 'turn-end' | 'read' | 'done' }): string {
+  if (done.when === 'turn-end') return 'This thread goes to Done when this turn ends, or once the user has read your answer if they have not yet; the user can restore it.';
+  return done.when === 'read' ? 'This thread goes to Done once the user has read your answer; the user can restore it.' : 'This thread is in Done; the user can restore it.';
 }
 
 /** `<machine>/<thread-id>` names a thread of another machine of the group; a bare id is one here. */

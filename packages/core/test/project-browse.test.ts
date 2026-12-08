@@ -18,6 +18,10 @@ test('folder browsing names only directories, navigates parents and refuses inva
     { name: 'alpha', path: join(root, 'alpha') }, { name: 'with spaces', path: join(root, 'with spaces') }
   ] });
   expect((await client.call('projects.browse', { path: join(root, 'alpha') })).directories).toEqual([]);
+  // A home's dot folders come after the folders a person names.
+  for (const name of ['.cache', '.config', 'robot-arm', 'Documents']) mkdirSync(join(root, 'alpha', name));
+  expect((await client.call('projects.browse', { path: join(root, 'alpha') })).directories.map((entry) => entry.name))
+    .toEqual(['Documents', 'robot-arm', '.cache', '.config']);
   expect(await thrown(client.call('projects.browse', { path: 'relative' }))).toThrow('absolute directory path');
   expect(await thrown(client.call('projects.browse', { path: join(root, 'file.txt') }))).toThrow('projects.browse.path');
   expect(await thrown(client.call('projects.browse', { path: join(root, 'missing') }))).toThrow('missing');

@@ -173,6 +173,10 @@ export class FakeClient implements ObservableClient {
       const at = Date.now() - 3_600_000;
       Object.assign(ctx.thread('t-trace'), { unread: false, archived: true, doneAt: at, archivedAt: at, archiveReason: { type: 'plugin', pluginId: 'bureau', pluginName: 'Bureau', archivedAt: at } });
     }
+    if (options.activityDemo) {
+      Object.assign(ctx.thread('t-trace'), { status: 'error', unread: true });
+      Object.assign(ctx.thread('t-descriptors'), { agentDoneAt: Date.now() - 120_000 });
+    }
     if (options.uninstalled) {
       ctx.providers = ctx.providers.filter(provider => provider.id !== 'echo').map(provider => ({
         ...provider, available: false, executable: null,

@@ -104,6 +104,7 @@ client. Development fixtures spend no provider tokens:
 | `?fake=1&machines=1&spare=1` | A second machine, Builder, in the group Home; each runs its own Contacts mochi and this window's machine is the Mochis machine, so Builder's is a copy its menu archives ([mochis](mochis.md#built-in-mochis)) |
 | `?fake=1&folderGone=1&open=recent` | The opened thread's worktree folder and branch are gone: its turn failed and the recovery card replaces the composer ([a thread whose folder is gone](#a-thread-whose-folder-is-gone)) |
 | `?fake=1&pluginArchive=1` | "Finish the trace tab" is done, marked by the plugin Bureau through `threads.archive`, permission `threads.write` ([plugins](plugins.md#permissions)) |
+| `?fake=1&activity=1` | Activity holds a failure, "Review the descriptor loader" put toward Done by its agent and not read yet, a question and a permission |
 | `?fake=1&uninstalled=1` | No connected provider |
 | `?fake=1&policy=managed` | An admin policy that locks every key a control shows; `broken` adds problems, `closed` fails closed ([enterprise](enterprise.md)) |
 | `?fake=1&os=linux` | A Linux core: the Windows-only switches and the CPU cap are greyed out; `macos` also reads no agent CPU |
@@ -623,7 +624,8 @@ versions, but the core no longer archives anything: once every pull request of
 a root conversation is merged or closed, `MergedPrAsk` (`merged-pr-ask.ts`)
 starts one turn that asks its agent whether the conversation is done. The
 agent answers with `boite thread done` (`agent.done`, which applies when that
-turn ends) or keeps it open. An agent often still has something to say after a
+turn ends, or once the user read the answer when they have not yet) or keeps it
+open. An agent often still has something to say after a
 merge, so the decision stays with it.
 
 The question needs a clean linked worktree and a uniquely identified, merged,

@@ -24,7 +24,7 @@ afterEach(async () => {
   document.body.innerHTML = '';
 });
 
-/** A machine over the fake core, its seed's two idle threads a failure and a finish not read yet. */
+/** A machine over the fake core, its seed's two idle threads a failure and a thread its agent put toward Done, neither read yet. */
 async function machine(id: string): Promise<Store> {
   const store = new Store();
   store.machineId = id;
@@ -32,7 +32,7 @@ async function machine(id: string): Promise<Store> {
   await store.connect();
   store.threads = store.threads.map(thread =>
     thread.id === 't-trace' ? { ...thread, status: 'error', unread: true }
-      : thread.id === 't-descriptors' ? { ...thread, status: 'idle', unread: true, backgroundWork: null, backgroundWait: null }
+      : thread.id === 't-descriptors' ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null }
         : thread);
   stores.push(store);
   return store;
