@@ -107,3 +107,50 @@ export function workCountLabel(threads: number, helpers: number): string | null 
     helpers ? helpers === 1 ? t.subagentsOne : fill(t.subagentsMany, { count: String(helpers) }) : null
   ].filter(Boolean).join(', ') || null;
 }
+
+/** One conversation the foot's At work list offers: a thread at work, or the parent of subagents at work. */
+export interface WorkRow<M> {
+  machine: M;
+  thread: ThreadSummary;
+  /** Its subagents at work, nested ones counted under the conversation they serve. */
+  helpers: number;
+  /** Whether the thread itself is mid-turn, not only waiting on its subagents. */
+  working: boolean;
+}
+
+/**
+ * The conversations behind threadsAtWork and subagentsAtWork, one row each: every thread at work, and the conversation
+ * each subagent at work serves (its nearest ancestor that is not itself a subagent), with how many of them it has. The
+ * desktop list's foot lists them so its counts lead somewhere.
+ */
+export function workRows<M>(machines: readonly { machine: M; store: Pick<Store, 'projects' | 'threads' | 'threadsOf' | 'subagents' | 'pendingQuestions' | 'pendingPermissions'> }[]): WorkRow<M>[] {
+  const rows: WorkRow<M>[] = [];
+  for (const { machine, store } of machines) {
+    const byId = new Map(store.threads.map(thread => [thread.id, thread]));
+    const listed = new Map<string, WorkRow<M>>();
+    for (const thread of threadsWorkingIn(store)) {
+      const row = { machine, thread, helpers: 0, working: true };
+      listed.set(thread.id, row);
+      rows.push(row);
+    }
+    for (const helper of subagentsWorkingIn(store)) {
+      let root = helper;
+      const seen = new Set<string>();
+      while (root.parentThreadId && !seen.has(root.id)) {
+        seen.add(root.id);
+        const parent = byId.get(root.parentThreadId);
+        if (!parent) break;
+        root = parent;
+      }
+      if (root === helper) continue;
+      let row = listed.get(root.id);
+      if (!row) {
+        row = { machine, thread: root, helpers: 0, working: false };
+        listed.set(root.id, row);
+        rows.push(row);
+      }
+      row.helpers++;
+    }
+  }
+  return rows;
+}
