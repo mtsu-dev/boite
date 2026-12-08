@@ -43,8 +43,8 @@ const SETTLE_NAME_CHARS = 40;
  * Its first entry then says whether the page drew: the callbacks of its own
  * frame loop, which it counts without requesting a frame more, the first and
  * last of their timestamps, and `document.timeline.currentTime` and the
- * page's visibility read after the deadline. Each animation after it carries its `currentTime` and end
- * time. Names only, each cut to `SETTLE_NAME_CHARS`: CSS animation or
+ * page's visibility read after the deadline. Each animation after it carries
+ * its `currentTime` and end time. Names only, each cut to `SETTLE_NAME_CHARS`: CSS animation or
  * transition property, first class and font, never an animation's free `id`
  * or page text.
  */

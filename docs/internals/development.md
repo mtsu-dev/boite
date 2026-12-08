@@ -1342,6 +1342,9 @@ from `tests/e2e/lib/cdp.ts`, which leaves out animations inside a folded
 promise stays pending. It also leaves out scroll-linked animations
 (`animation-timeline: scroll()`), which never finish: a test that waits on
 `document.getAnimations()` itself keeps only `a.timeline === document.timeline`.
+A launched page that reads `hidden` is brought to front first: Chrome on the
+Windows runner hides one after drag events at phone width, and a hidden page
+draws no frame.
 
 For text beside icons, put `ui-label` on the text leaf inside the flex or grid
 row. The shared rule in `app.css` centres the font's cap height and alphabetic
