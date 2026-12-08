@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { resolveContextFor, TOOL_FREE_CONTEXT, type ThreadContextMode } from '@boite/contracts';
 import { openCodeContext } from '../src/drivers/acp/opencode-context.ts';
 import { antigravitySessionMeta } from '../src/drivers/antigravity.ts';
-import { contextArgs as codexArgs } from '../src/drivers/codex/protocol.ts';
+import { contextArgs as codexArgs, overUserEnables } from '../src/drivers/codex/protocol.ts';
 import { contextArgs as piArgs } from '../src/drivers/pi/mapping.ts';
 
 const pi = { protocol: 'pi', name: 'pi' };
@@ -39,6 +39,10 @@ test('codex: light adds the skills and optional-tool switches, neutral turns hoo
   expect(neutral).toContain('skills.include_instructions=false');
   expect(neutral).not.toContain('features.browser_use=false');
   expect(codexArgs(mode(codex, { drop: ['hooks'] }))).toEqual(['--config', 'features.hooks=false']);
+  // codex 0.174.0 applies --enable after every --config whatever their order; only --disable beats it.
+  expect(overUserEnables(['--enable', 'image_generation', '--enable=plugins', '--enable', 'goals', 'app-server', ...light])).toEqual(
+    ['--enable', 'image_generation', '--enable=plugins', '--enable', 'goals', 'app-server', ...light, '--disable', 'image_generation', '--disable', 'plugins']);
+  expect(overUserEnables(['app-server', ...light])).toEqual(['app-server', ...light]);
   // A mochi keeps its skills, as before.
   expect(codexArgs(null, true)).toEqual(['--config', 'features.hooks=false', '--config', 'project_doc_max_bytes=0']);
 });
@@ -49,7 +53,10 @@ test('antigravity: a tool list goes as enabledTools beside the workflow switch',
   expect(antigravitySessionMeta('1.5.2', mode(antigravity, 'neutral'))).toEqual({ antigravity: { disabledTools: ['run_workflow'] } });
   expect(antigravitySessionMeta('1.5.2', mode(antigravity, { tools: ['view_file'] }))?.antigravity.enabledTools).toEqual(['view_file']);
   expect(antigravitySessionMeta('1.5.2', TOOL_FREE_CONTEXT)?.antigravity.enabledTools).toEqual([]);
-  expect(antigravitySessionMeta('1.4.1', mode(antigravity, 'light'))).toBeUndefined();
+  expect(antigravitySessionMeta('1.4.1', mode(antigravity, 'neutral'))).toBeUndefined();
+  // An older agent would take the thread without the list and start with every tool.
+  expect(() => antigravitySessionMeta('1.4.1', mode(antigravity, 'light'))).toThrow('context.tools: Antigravity 1.4.1 cannot start with only some of its tools; that needs 1.4.2 or later');
+  expect(() => antigravitySessionMeta(null, TOOL_FREE_CONTEXT)).toThrow('context.tools: Antigravity of an unknown version');
 });
 
 function userConfig(): { home: string; config: string; project: string } {
@@ -96,7 +103,8 @@ test('opencode 1 and 2: neutral turns plugins off their own way and keeps every 
   one.dispose();
   const two = openCodeContext('opencode-v2', mode(opencode2, 'light'), { HOME: home }, project)!;
   expect(two.env['OPENCODE_PURE']).toBeUndefined();
-  expect(JSON.parse(two.env['OPENCODE_CONFIG_CONTENT']!)).toEqual({ mcp: { servers: { ssh: { disabled: true } } } });
+  // OpenCode 2 drops an entry without its definition, so the definition comes along.
+  expect(JSON.parse(two.env['OPENCODE_CONFIG_CONTENT']!)).toEqual({ mcp: { servers: { ssh: { type: 'local', command: ['ssh-mcp'], disabled: true } } } });
   two.dispose();
   const twoNeutral = openCodeContext('opencode-v2', mode(opencode2, 'neutral'), { HOME: home }, project)!;
   expect(JSON.parse(twoNeutral.env['OPENCODE_CONFIG_CONTENT']!).plugins).toEqual(['-*']);
@@ -106,4 +114,37 @@ test('opencode 1 and 2: neutral turns plugins off their own way and keeps every 
   expect(mcpOnly.env['XDG_CONFIG_HOME']).toBeUndefined();
   expect(JSON.parse(mcpOnly.env['OPENCODE_CONFIG_CONTENT']!)).toEqual({ mcp: { ssh: { enabled: false }, db: { enabled: false } } });
   expect(openCodeContext('opencode', null, { HOME: home }, project)).toBeNull();
+});
+
+test('opencode 1: a mode composes with the config the user names through OPENCODE_CONFIG, OPENCODE_CONFIG_DIR, the inline config and OPENCODE_PERMISSION', () => {
+  const { home, project } = userConfig();
+  const extra = join(home, 'extra.json');
+  writeFileSync(extra, JSON.stringify({ instructions: ['extra.md'], mcp: { fromFile: { type: 'local', command: ['a'] } }, model: 'c/d' }));
+  const dir = join(home, 'config-dir');
+  mkdirSync(join(dir, 'agents'), { recursive: true });
+  writeFileSync(join(dir, 'opencode.json'), JSON.stringify({ instructions: ['dir.md'], mcp: { fromDir: { type: 'local', command: ['b'] } } }));
+  const env = { HOME: home, OPENCODE_CONFIG: extra, OPENCODE_CONFIG_DIR: dir, OPENCODE_PERMISSION: '{"webfetch":"allow","bash":"ask"}',
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({ instructions: ['inline.md'], mcp: { inline: { type: 'local', command: ['c'] } } }) };
+  const context = openCodeContext('opencode', mode(opencode, 'light'), env, project)!;
+  const next = context.env;
+  // The explicit config and folder are shadowed without their instructions; the rest of them stays.
+  expect(next['OPENCODE_CONFIG']).not.toBe(extra);
+  expect(JSON.parse(readFileSync(next['OPENCODE_CONFIG']!, 'utf8'))).toEqual({ mcp: { fromFile: { type: 'local', command: ['a'] } }, model: 'c/d' });
+  expect(next['OPENCODE_CONFIG_DIR']).not.toBe(dir);
+  expect(JSON.parse(readFileSync(join(next['OPENCODE_CONFIG_DIR']!, 'opencode.json'), 'utf8')).instructions).toBeUndefined();
+  expect(lstatSync(join(next['OPENCODE_CONFIG_DIR']!, 'agents')).isSymbolicLink()).toBe(true);
+  const inline = JSON.parse(next['OPENCODE_CONFIG_CONTENT']!);
+  expect(inline.instructions).toBeUndefined();
+  expect(Object.keys(inline.mcp).sort()).toEqual(['fromDir', 'fromFile', 'inline', 'ssh']);
+  for (const server of Object.values(inline.mcp)) expect(server).toMatchObject({ enabled: false });
+  // OPENCODE_PERMISSION merges last, so the tools left out are denied there too.
+  expect(JSON.parse(next['OPENCODE_PERMISSION']!)).toMatchObject({ webfetch: 'deny', bash: 'ask', task: 'deny' });
+  context.dispose();
+  expect(existsSync(next['OPENCODE_CONFIG']!)).toBe(false);
+  // Keeping the instructions keeps the user's paths as they are.
+  const mcpOnly = openCodeContext('opencode', mode(opencode, { drop: ['mcp'] }), env, project)!;
+  expect(mcpOnly.env['OPENCODE_CONFIG']).toBe(extra);
+  expect(mcpOnly.env['OPENCODE_CONFIG_DIR']).toBe(dir);
+  expect(mcpOnly.env['OPENCODE_PERMISSION']).toBe(env.OPENCODE_PERMISSION);
+  mcpOnly.dispose();
 });

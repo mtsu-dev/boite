@@ -85,10 +85,11 @@ that must not know your house rules. Ask the agent for the mode you want.
 
 A child can also get rules of its own, up to 4,000 characters, that come
 before anything else it is told. A child with a mode shows a badge in its
-header and on its row; its tooltip lists what was left out and what the agent
-could only leave out in part.
+header and on its row. Tap or focus its icon in the header to see what was
+left out and what the agent could only leave out in part.
 
-Claude, pi and OpenCode leave out everything a mode asks. Codex keeps your
+Claude and OpenCode leave out everything a mode asks. pi keeps your
+`SYSTEM.md` and any extension its launch arguments name. Codex keeps your
 global `AGENTS.md` and, in Light, keeps its shell and file tools but drops its
 optional ones such as web search and image generation. OpenCode 2 keeps every
 tool. Antigravity keeps its workspace rules, its hooks and its own MCP servers,

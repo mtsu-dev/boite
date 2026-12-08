@@ -1,11 +1,14 @@
 <script lang="ts">
   // A conversation that started without part of the user's setup says so
   // wherever it is named: the chat header and the Subagents list. The label is
-  // the preset; the tooltip lists what it left out, in full or in part, its
-  // tools and its rules.
+  // the preset; its tip lists what it left out, in full or in part, its tools
+  // and its rules. In the header the mark opens it on hover, focus or a tap;
+  // a list row is itself a button, so there it stays the row's tooltip and the
+  // thread's header has the rest.
   import { Feather, Scale, SlidersHorizontal } from '@lucide/svelte';
   import { contextDropped, type ThreadContextMode } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
+  import InfoTip from './InfoTip.svelte';
 
   let { mode, compact = false, requested = false, testid = 'context-mode' }: { mode: ThreadContextMode; compact?: boolean; requested?: boolean; testid?: string } = $props();
 
@@ -22,8 +25,8 @@
   ].join('\n'));
 </script>
 
-<span class="ui-chip context-mode" class:compact data-testid={testid} data-mode={mode.label} title={detail} aria-label={detail}>
-  <Icon size={compact ? 11 : 13} strokeWidth={1.75} />
+<span class="ui-chip context-mode" class:compact data-testid={testid} data-mode={mode.label} title={compact ? detail : undefined} aria-label={compact ? detail : undefined}>
+  {#if compact}<Icon size={11} strokeWidth={1.75} />{:else}<InfoTip icon={Icon} topic={label} text={detail} lines testid="{testid}-detail" />{/if}
   <span class="label ui-label">{label}{#if mode.rules}<span class="rules">{` + ${strings.contextMode.rules}`}</span>{/if}</span>
 </span>
 

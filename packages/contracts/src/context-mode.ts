@@ -189,6 +189,17 @@ export interface ContextAbility {
   names?: readonly string[];
   /** Tools the agent allows or denies together: keeping one keeps them all. */
   together?: readonly (readonly string[])[];
+  /** What stays of a part it leaves out only in part (`some`), named in a refusal. */
+  keeps?: Partial<Record<Exclude<ContextPart, 'guides'>, string>>;
+}
+
+/** A provider as `contextAbility` reads it: its launch arguments can bring parts back. */
+export interface ContextProvider {
+  protocol: string;
+  name: string;
+  id?: string;
+  quirks?: readonly string[];
+  launch?: { args?: readonly string[] };
 }
 
 /** pi's built-in tools, by its own names, and what `light` keeps of them. */
@@ -218,16 +229,22 @@ const NOTHING: ContextAbility = { instructions: 'none', mcp: 'none', hooks: 'non
  * id and quirk; any other ACP agent, Muse among the rest, takes guides and
  * rules alone.
  */
-export function contextAbility(provider: { protocol: string; id?: string; quirks?: readonly string[] }): ContextAbility {
+export function contextAbility(provider: Omit<ContextProvider, 'name'>): ContextAbility {
   if (provider.protocol === 'claude-sdk' || provider.protocol === 'echo') return ALL;
-  if (provider.protocol === 'pi') return { ...ALL, light: PI_LIGHT_TOOLS };
+  // pi has no switch for its SYSTEM.md, and loads an extension named on its command line even under --no-extensions.
+  if (provider.protocol === 'pi') {
+    const extensions = (provider.launch?.args ?? []).some(arg => arg === '-e' || arg === '--extension' || arg.startsWith('--extension='));
+    return { ...ALL, instructions: 'some', ...(extensions ? { hooks: 'some' } : {}), light: PI_LIGHT_TOOLS,
+      keeps: { instructions: 'its SYSTEM.md', hooks: 'the extensions its launch arguments name' } };
+  }
   // The global $CODEX_HOME/AGENTS.md has no switch; no tool allowlist either, only optional features.
-  if (provider.protocol === 'codex-appserver') return { instructions: 'some', mcp: 'all', hooks: 'all', tools: 'optional' };
+  if (provider.protocol === 'codex-appserver') return { instructions: 'some', mcp: 'all', hooks: 'all', tools: 'optional', keeps: { instructions: 'the global AGENTS.md of its CODEX_HOME' } };
   if (provider.id === 'opencode') return { ...ALL, light: OPENCODE_LIGHT_TOOLS, names: OPENCODE_TOOLS, together: [['edit', 'write', 'apply_patch']] };
   // OpenCode 2 denies a tool when it is called, but still sends its schema.
   if (provider.id === 'opencode-v2') return { instructions: 'all', mcp: 'all', hooks: 'all', tools: 'none' };
   // Workspace rules and hooks always load; the user's mcp_config.json too, Boite's own servers do not.
-  if (provider.quirks?.includes('antigravity')) return { instructions: 'none', mcp: 'some', hooks: 'none', tools: 'subset', light: ANTIGRAVITY_LIGHT_TOOLS, names: ANTIGRAVITY_TOOLS };
+  if (provider.quirks?.includes('antigravity')) return { instructions: 'none', mcp: 'some', hooks: 'none', tools: 'subset', light: ANTIGRAVITY_LIGHT_TOOLS, names: ANTIGRAVITY_TOOLS,
+    keeps: { mcp: 'the servers of its mcp_config.json' } };
   return NOTHING;
 }
 
@@ -243,9 +260,9 @@ const PART_TEXT: Record<Exclude<ContextPart, 'guides'>, string> = { instructions
  * leave out, and the mode records what really stayed: a part it cannot drop
  * reads kept, one it drops in part is listed in `partly`, and `light`'s tools
  * are the agent's own names. A part or tool list the request names itself and
- * the provider cannot honour is refused with its field.
+ * the provider cannot honour in full is refused with its field.
  */
-export function resolveContextFor(provider: { protocol: string; name: string; id?: string; quirks?: readonly string[] }, request: unknown): ThreadContextMode | null {
+export function resolveContextFor(provider: ContextProvider, request: unknown): ThreadContextMode | null {
   const mode = resolveContext(request);
   if (mode === null) return null;
   const raw = (typeof request === 'string' ? { preset: request } : request) as Record<string, unknown>;
@@ -255,6 +272,7 @@ export function resolveContextFor(provider: { protocol: string; name: string; id
   const result: ThreadContextMode = { ...mode };
   for (const part of ['instructions', 'mcp', 'hooks'] as const) {
     if (mode[part] || ability[part] === 'all') continue;
+    if (ability[part] === 'some' && asked.has(part)) throw new ContextRequestError(part, `${provider.name} keeps ${ability.keeps?.[part] ?? `part of its ${PART_TEXT[part]}`}; on it, drop only ${dropsOn(ability).join(', ')}`);
     if (ability[part] === 'some') { partly.push(part); continue; }
     if (asked.has(part)) throw new ContextRequestError(part, `${provider.name} always starts with its own ${PART_TEXT[part]}; on it, drop only ${dropsOn(ability).join(', ')}`);
     result[part] = true;
@@ -276,8 +294,22 @@ export function resolveContextFor(provider: { protocol: string; name: string; id
   return result;
 }
 
+/**
+ * `mode`, recorded on `from`, another provider, as `provider` honours it: a
+ * preset becomes that provider's preset, a custom mode keeps its parts and
+ * rules, each one the provider cannot drop read as kept. A tool list names
+ * the other agent's tools, so it is refused.
+ */
+export function resolveContextOn(provider: ContextProvider, mode: ThreadContextMode | null | undefined, from: string): ThreadContextMode | null {
+  if (!mode) return null;
+  const rules = mode.rules === null ? {} : { rules: mode.rules };
+  if (mode.label !== 'custom') return resolveContextFor(provider, { preset: mode.label, ...rules });
+  if (mode.tools !== null) throw new ContextRequestError('tools', `this thread's tool list names ${from}'s tools; start a new thread for ${provider.name}`);
+  return resolveContextFor(provider, { preset: 'neutral', keep: CONTEXT_PARTS.filter(part => mode[part] && !(part !== 'guides' && mode.partly?.includes(part))), ...rules });
+}
+
 function dropsOn(ability: ContextAbility): string[] {
-  return ['guides', ...(['instructions', 'mcp', 'hooks'] as const).filter(part => ability[part] !== 'none')];
+  return ['guides', ...(['instructions', 'mcp', 'hooks'] as const).filter(part => ability[part] === 'all')];
 }
 
 function withTogether(tools: string[], ability: ContextAbility): string[] {

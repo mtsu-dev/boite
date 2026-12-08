@@ -48,11 +48,16 @@ export const ANTIGRAVITY_CLIENT_INFO = { name: 'zed', version: '0.0.0' } as cons
  * A context mode's tool list (Antigravity's own names, `light` resolves to
  * `ANTIGRAVITY_LIGHT_TOOLS`) goes as `enabledTools`, which keeps those
  * built-ins alone; an empty one keeps none. Leaving out `invoke_subagent`
- * also drops the browser subagent and its MCP server.
+ * also drops the browser subagent and its MCP server. An older or unnamed
+ * release takes no `_meta`, and would start with every tool, so a list there
+ * refuses the session instead.
  */
 export function antigravitySessionMeta(version: string | null, mode?: ThreadContextMode | null): { antigravity: { disabledTools: string[]; enabledTools?: string[] } } | undefined {
-  if (version === null || !/^\d+\.\d+\.\d+/.test(version) || compareVersions(version, '1.4.2') < 0) return undefined;
   const tools = mode?.tools;
+  if (version === null || !/^\d+\.\d+\.\d+/.test(version) || compareVersions(version, '1.4.2') < 0) {
+    if (tools) throw new Error(`context.tools: Antigravity ${version === null ? 'of an unknown version' : version} cannot start with only some of its tools; that needs 1.4.2 or later`);
+    return undefined;
+  }
   return { antigravity: { disabledTools: ['run_workflow'], ...(tools ? { enabledTools: tools.filter(tool => tool !== 'run_workflow') } : {}) } };
 }
 

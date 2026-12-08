@@ -22,6 +22,7 @@ import {
   MODE_POLICY,
   LIVE_TURN_SETTINGS,
   NO_NATIVE_SUBAGENTS,
+  overUserEnables,
   PERMISSIONS_TOOL_NAME, readOnlyEnv,
   STDERR_MAX,
 } from './protocol.ts';
@@ -444,6 +445,7 @@ export class CodexSession {
     const context = contextArgs(ctx.thread.contextMode, !!ctx.mochi);
     args = [...args, ...context, ...NO_NATIVE_SUBAGENTS, ...LIVE_TURN_SETTINGS];
     if (ctx.protectedExecution) {ctx.protectedExecution.check(); args = [...args, ...PROTECTED_CODEX_ARGS];}
+    args = overUserEnables(args);
     const child = ctx.spawnChild(executable, args, {
       startup: true,
       cwd: ctx.thread.cwd,

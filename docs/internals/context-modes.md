@@ -7,11 +7,16 @@ A context mode starts it without some of that, and can give it rules of its
 own. It suits a small worker that only needs its brief, a review that must not
 know the house rules, or a benchmark that compares models on equal footing.
 
-The mode is fixed when the conversation is created. A conversation with one
-shows a badge in its header and on its row in the Subagents tab: the preset's
-name, `+ rules` when it has rules, and a tooltip listing what it left out, its
-tools and the start of its rules. A phone shows the badge's icon alone in the
-header. `boite delegate list` adds `context=<label>` to the child's route.
+The mode is fixed when the conversation is created. Moving it to an account
+of another provider resolves it again on that provider (`resolveContextOn`): a
+preset becomes that provider's preset, a custom mode keeps its parts and rules,
+and a custom tool list, which names the previous agent's tools, refuses the
+move. A conversation with a mode shows a badge in its header and on its row in
+the Subagents tab: the preset's name, `+ rules` when it has rules, and a tip
+listing what it left out, in full or in part, its tools and the start of its
+rules. In the header the badge's icon opens the tip on hover, keyboard focus or
+a tap (`InfoTip`); the row, itself a button, keeps it as a tooltip. A phone
+shows the badge's icon alone in the header. `boite delegate list` adds `context=<label>` to the child's route.
 
 ## Presets
 
@@ -68,14 +73,16 @@ provider, and `resolveContextFor` applies it.
   leave out reads kept in the thread's mode; a part it leaves out only in part
   is listed in the mode's `partly`, and the badge's tooltip says "Started with
   part of". `light`'s tools become the agent's own names.
-- A part named in `drop`, or a `tools` list, that the provider cannot honour is
-  refused with its field, for example `context.hooks: Antigravity always starts
-  with its own hooks; on it, drop only guides, mcp`.
+- A part named in `drop`, or a `tools` list, that the provider cannot honour
+  in full is refused with its field and what stays, for example `context.hooks:
+  Antigravity always starts with its own hooks; on it, drop only guides` or
+  `context.instructions: Codex keeps the global AGENTS.md of its CODEX_HOME; on
+  it, drop only guides, mcp, hooks`. A preset still drops such a part in part.
 
 | Provider | Instruction files | MCP servers | Hooks | Tools |
 | --- | --- | --- | --- | --- |
 | Claude | all | all | all | any list |
-| pi | all | all | all | any list |
+| pi | part: `SYSTEM.md` stays | all | all, or part when its launch arguments name an `--extension` | any list |
 | OpenCode 1 | all | all | all | any list of its own names |
 | OpenCode 2 | all | all | all | none: every tool stays |
 | Codex | part: the global `AGENTS.md` stays | all | all | `light`: its optional tools go, no list |
@@ -96,20 +103,29 @@ How each one does it:
   extensions. Hooks through `--no-extensions`; Boite's own `--extension`
   modules still load. Tools through `--tools`; `light` keeps `bash, powershell,
   read, write, edit, find, grep`. A third-party MCP bridge installed as an
-  extension goes only with hooks, and a project's `.pi/SYSTEM.md` still loads.
+  extension goes only with hooks. pi has no switch for `SYSTEM.md`, which
+  replaces its system prompt (the agent folder's, or a trusted project's
+  `.pi/SYSTEM.md`), and loads an extension its launch arguments name even under
+  `--no-extensions`: both read as `partly`.
 - **OpenCode** (`drivers/acp/opencode-context.ts`): instructions through
   `OPENCODE_DISABLE_PROJECT_CONFIG`, `OPENCODE_DISABLE_CLAUDE_CODE`,
   `OPENCODE_DISABLE_EXTERNAL_SKILLS` and a shadow `XDG_CONFIG_HOME`: OpenCode
   reads its global `AGENTS.md` from there with no switch. The shadow links
   every entry of the real one, so other programs the agent runs keep their
   config, but the global `AGENTS.md` and skills, and copies the config files
-  without their `instructions`. MCP servers go off by name in
-  `OPENCODE_CONFIG_CONTENT`, each one the global or project config names
-  (version 1 `enabled: false`, version 2 `servers.<name>.disabled`). Hooks run
+  without their `instructions`. OpenCode appends every config's
+  `instructions` to the others', so the file `OPENCODE_CONFIG` names and the
+  folder `OPENCODE_CONFIG_DIR` names get the same shadow, and the inline
+  config loses its own; a `{file:}` path relative to a shadowed config no
+  longer resolves. MCP servers go off by name in `OPENCODE_CONFIG_CONTENT`,
+  each one those configs, the inline one or, when it still loads, the
+  project's names (version 1 `enabled: false`, version 2
+  `servers.<name>.disabled`). Hooks run
   as plugins: version 1 `OPENCODE_PURE` and `OPENCODE_DISABLE_DEFAULT_PLUGINS`,
   version 2 `plugins: ["-*"]`. Tools, version 1 only: a `deny` permission for
   each built-in left out, which removes its schema from the model request
-  (`PermissionNext.disabled`, 1.19.3). Its `edit` permission covers `write` and
+  (`PermissionNext.disabled`, 1.19.3), also written into the user's
+  `OPENCODE_PERMISSION`, which OpenCode merges after every config. Its `edit` permission covers `write` and
   `apply_patch`, so keeping one keeps the three. Version 2 still sends a denied
   tool's schema to the model, so it keeps every tool. Protected execution has
   its own shadow configuration and ignores the mode.
@@ -119,7 +135,11 @@ How each one does it:
   `features.skip_host_skill_discovery=true`). The user's global
   `$CODEX_HOME/AGENTS.md` has no switch and stays, hence `partly`. MCP servers
   go off by name at `thread/start` and plugins and apps on the command line.
-  Hooks through `features.hooks=false`. Codex keeps no tool list by name: `light`
+  Hooks through `features.hooks=false`. Codex 0.174.0 applies a launch
+  argument's `--enable` after every `--config`, so a feature the user enables
+  there and the mode turns off also gets `--disable` (`overUserEnables`), only
+  then, since `--disable` of a feature an older Codex does not know stops it.
+  Codex keeps no tool list by name: `light`
   turns off its optional tools as a block (`NO_OPTIONAL_TOOLS`: web search,
   browser use, computer use, the in-app browser, image generation, `view_image`
   and memories) and keeps its shell, `apply_patch` and the checklist; the mode
@@ -127,7 +147,8 @@ How each one does it:
   refused.
 - **Antigravity** (`antigravitySessionMeta` in `drivers/antigravity.ts`): a
   tool list goes as `_meta.antigravity.enabledTools` on `session/new` and
-  `session/load`, from 1.4.2; `light` keeps `run_command, view_file,
+  `session/load`, from 1.4.2; an older or unnamed release refuses the session
+  rather than start with every tool. `light` keeps `run_command, view_file,
   create_file, edit_file, find_file, search_directory, list_directory`, and
   leaving out `invoke_subagent` also drops the browser subagent and its MCP
   server. The agent always reads the workspace's `AGENTS.md`, `.agents/rules/`

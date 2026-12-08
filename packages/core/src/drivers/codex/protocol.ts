@@ -88,6 +88,23 @@ export function contextArgs(mode: ThreadContextMode | null | undefined, mochi = 
   ];
 }
 
+/**
+ * `args` with a `--disable` for each feature it turns off with `--config
+ * features.<name>=false` that the user's launch arguments `--enable`: codex
+ * 0.174.0 applies `--enable` after every `--config`, whatever their order, and
+ * only `--disable` beats it. Added only then, since `--disable` of a feature an
+ * older codex does not know stops it at launch.
+ */
+export function overUserEnables(args: readonly string[]): string[] {
+  const enabled = new Set<string>();
+  args.forEach((arg, at) => {
+    if (arg === '--enable' && args[at + 1] !== undefined) enabled.add(args[at + 1]!);
+    else if (arg.startsWith('--enable=')) enabled.add(arg.slice('--enable='.length));
+  });
+  const off = [...enabled].filter(feature => args.includes(`features.${feature}=false`));
+  return [...args, ...off.flatMap(feature => ['--disable', feature])];
+}
+
 export const STDERR_MAX = 400;
 
 /**

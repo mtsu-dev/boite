@@ -1,4 +1,4 @@
-import { ContextRequestError, resolveContextFor } from '@boite/contracts';
+import { ContextRequestError, resolveContextFor, resolveContextOn } from '@boite/contracts';
 import type { ThreadContextMode } from '@boite/contracts';
 import { invalidParams } from './errors.ts';
 
@@ -13,8 +13,17 @@ export const CONTEXT_GUIDES_ENV = 'BOITE_GUIDES';
  * cannot honour.
  */
 export function checkContext(provider: Parameters<typeof resolveContextFor>[0], request: unknown): ThreadContextMode | null {
+  return byField(() => resolveContextFor(provider, request));
+}
+
+/** `resolveContextOn`, refused by field: a thread's mode on the provider it moves to. */
+export function checkContextOn(provider: Parameters<typeof resolveContextFor>[0], mode: ThreadContextMode | null | undefined, from: string): ThreadContextMode | null {
+  return byField(() => resolveContextOn(provider, mode, from));
+}
+
+function byField<T>(resolve: () => T): T {
   try {
-    return resolveContextFor(provider, request);
+    return resolve();
   } catch (error) {
     if (error instanceof ContextRequestError) throw invalidParams(error.message, { field: `context.${error.field}` });
     throw error;
