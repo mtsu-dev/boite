@@ -96,8 +96,12 @@ and offers the first build of that channel that can read it.
 - Another Windows PC of your group can be updated from here, but only while
   Boite is open there, even hidden in the tray. Otherwise its row reads Boite
   is not open on, followed by the machine's name.
-- A failed check or download shows in the card with a retry. When GitHub
-  limits requests from your network, the card shows how long it waits.
+- A failed check or download shows in the card with a retry and a Download
+  it manually link to the release on GitHub. When GitHub limits requests from
+  your network and no downloaded update can be offered instead, the card shows
+  how long it waits.
+- An update already downloaded stays ready to install after a restart, even
+  when the next check fails.
 
 ## How agents are updated
 
