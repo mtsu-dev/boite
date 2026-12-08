@@ -261,6 +261,17 @@ export class KeeperClient {
     });
   }
 
+  /**
+   * Settles once the keeper answered a request sent after every frame before
+   * it, or after five seconds: it answers in order, so the replays `attach`
+   * asked for are in by then.
+   */
+  async caughtUp(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.list(), new Promise<void>((resolve) => { timer = setTimeout(resolve, ANSWER_MS); })]);
+    clearTimeout(timer);
+  }
+
   /** The core stops: the socket goes, the processes stay with the keeper. */
   close(): void {
     this.#closed = true;

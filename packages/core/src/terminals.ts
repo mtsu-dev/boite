@@ -628,6 +628,8 @@ export class TerminalStore {
         kept.release();
       }
     }
+    // `ready` then means the sessions hold what the shells printed meanwhile.
+    if (restored > 0) await keeper.caughtUp();
     keeper.detachWhenIdle();
     if (restored > 0) this.#core.logs.info(`Took back ${restored} shells the keeper held`, { source: 'terminals', event: 'terminal.restored', data: { count: restored } });
   }
