@@ -1,6 +1,8 @@
 import type { Database } from 'bun:sqlite';
-import { DEFAULT_DELEGATION_CONFIG, type AgentLetter } from '@boite/contracts';
+import { DEFAULT_DELEGATION_CONFIG, type AgentLetter, type ThreadSummary } from '@boite/contracts';
+import type { Core } from '../core.ts';
 import type { Journal } from '../journal.ts';
+import { AUTO_COMPACT } from '../threads/auto-compact.ts';
 
 export const INCOMPLETE_PROVIDER_DELIVERY = 'Provider turn did not complete; not retried automatically';
 
@@ -51,4 +53,51 @@ export function sweepPendingMail(
     if (config.enabled && !config.paused) recipients.add(row.recipient_id);
   }
   return { pending: rows.length, recipients };
+}
+
+/** `maxMs`: how long the oldest result an idle parent holds waits at most. Mutable for tests. */
+export const RESULT_HOLD = { maxMs: 5 * 60_000 };
+/** The status line of a held result. */
+export const HELD_RESULT = 'Held until the other subagents finish, 5 min at most';
+/** The child states that still owe their parent a result. */
+const WORKING = new Set<ThreadSummary['status']>(['queued', 'running', 'waiting']);
+
+/**
+ * Until when an idle parent's results wait for a sibling at work, or null to
+ * deliver them now: never past the oldest one's cap, nor the minute before the
+ * parent's prompt cache lapses (the margin automatic compaction keeps). Read
+ * from the letters' `createdAt`, so a restarted core holds them as long.
+ */
+export function resultHoldUntil(parent: ThreadSummary, letters: AgentLetter[], now = Date.now()): number | null {
+  const oldest = Math.min(...letters.map(letter => letter.createdAt));
+  let until = oldest + RESULT_HOLD.maxMs;
+  const cache = parent.promptCache ?? null;
+  const lapse = cache === null ? null : cache.at + cache.ttlSeconds * 1000;
+  // A cache already cold when the first result came has nothing left to save.
+  if (lapse !== null && lapse > oldest) until = Math.min(until, lapse - AUTO_COMPACT.cacheMarginMs);
+  return until > now ? until : null;
+}
+
+/**
+ * Whether an idle parent's waiting letters are all results that wait for a
+ * sibling still at work, so children finishing minutes apart open one parent
+ * turn (`docs/internals/delegation.md#results-for-an-idle-parent`). Their
+ * senders do not count; a stopped, paused or failed child is not at work, one
+ * whose worktree settles is. `held` marks each letter with why once.
+ */
+export function holdResults(core: Core, parent: ThreadSummary, waiting: AgentLetter[], held: (letter: AgentLetter, why: string) => void): boolean {
+  const delegation = core.delegation;
+  if (parent.status !== 'idle' || parent.parentThreadId || delegation.remote.parentOf(parent.id)) return false;
+  if (waiting.length === 0 || waiting.some(letter => letter.origin !== 'result')) return false;
+  const senders = new Set(waiting.map(letter => letter.from.threadId));
+  const rows = core.journal.db.query('SELECT thread_id FROM delegated_agents WHERE root_id = ?').all(parent.id) as { thread_id: string }[];
+  const working = rows.some(({ thread_id: id }) => {
+    if (senders.has(id) || delegation.childStopped(id)) return false;
+    const child = core.journal.getThread(id);
+    return child !== null && !child.archived && (WORKING.has(child.status) || delegation.worktrees.isSettling(id));
+  }) || delegation.remote.members(parent.id).some(agent => !senders.has(agent.thread.id) && !agent.thread.archived && WORKING.has(agent.thread.status));
+  if (!working || resultHoldUntil(parent, waiting) === null) return false;
+  // The delegation tick looks again each second while mail waits, so the cap needs no timer of its own.
+  for (const letter of waiting) if (letter.error !== HELD_RESULT) held(letter, HELD_RESULT);
+  return true;
 }

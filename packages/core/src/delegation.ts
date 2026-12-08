@@ -25,7 +25,7 @@ import { RemoteDelegation } from './delegation/remote.ts';
 import { childBusy, childQuestions, childSnapshot, localMember, teamState } from './delegation/members.ts';
 import { sentBack } from './workflows/follow-up.ts';
 import type { Connection } from './router.ts';
-import { delegationLetters, INCOMPLETE_PROVIDER_DELIVERY, pendingMail, stoppedQueuedLetter, sweepPendingMail } from './delegation/pending-mail.ts';
+import { delegationLetters, holdResults, INCOMPLETE_PROVIDER_DELIVERY, pendingMail, stoppedQueuedLetter, sweepPendingMail } from './delegation/pending-mail.ts';
 import { composerOwnsFollowUp } from './threads/stopped-input.ts';
 import { stageComposerResult, clearComposerResult, composerResultSuppressed, stageChildStop, stopUnscheduled } from './delegation/composer-results.ts';
 import { DeadlineTimer } from './timers.ts';
@@ -470,10 +470,10 @@ export class Delegation {
         : this.#core.journal.getThread(letter.from.threadId)?.parentThreadId === threadId ? 'your subagent' : undefined;
     };
   }
-  #inbox(threadId: string): AgentLetter[] {
+  #inbox(threadId: string, limit = 4): AgentLetter[] {
     const root = this.#root(threadId), config = this.config(root.id);
     if (this.#closed || root.archived || !config.enabled || config.paused || this.#stopped.has(threadId)) return [];
-    return delegationLetters(this.#core.journal.db, threadId, 'received').filter(letter => letter.expiresAt > Date.now() && !this.retirements.silent(letter.from.threadId)).slice(0, 4);
+    return delegationLetters(this.#core.journal.db, threadId, 'received').filter(letter => letter.expiresAt > Date.now() && !this.retirements.silent(letter.from.threadId)).slice(0, limit);
   }
   take(threadId: string, turnId: string): string | null {
     if (this.#delivering.has(threadId)) return null;
@@ -511,8 +511,8 @@ export class Delegation {
     // A cache keepalive in the way stops, and its `turn.finished` brings the result back here (`threads/cache-keepalive.ts`).
     if ((thread.status === 'queued' || thread.status === 'running') && this.#inbox(threadId).length > 0 && this.#core.threads.cacheKeepalive.yieldTo(threadId)) return;
     if (['queued', 'waiting'].includes(thread.status) || (thread.status === 'error' && ((!thread.parentThreadId && !this.remote.parentOf(threadId)) || this.#stopped.has(threadId)))) return;
-    const letters = this.#inbox(threadId);
-    if (!letters.length) return;
+    const waiting = this.#inbox(threadId, Infinity), letters = waiting.slice(0, 4);
+    if (!letters.length || holdResults(this.#core, thread, waiting, (letter, why) => this.#update(letter, 'received', why))) return;
     const delivery = Symbol();
     this.#delivering.set(threadId, delivery);
     const release = () => { if (this.#delivering.get(threadId) === delivery) this.#delivering.delete(threadId); };

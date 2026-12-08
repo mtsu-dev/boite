@@ -166,6 +166,7 @@
       {:else}
         {@const letter = item.entry.letter}
         {@const failed = FAILED.includes(letter.status)}
+        {@const said = letter.error ? `${strings.coordination.status[letter.status]}. ${letter.error}` : strings.coordination.status[letter.status]}
         <div class="msg" class:right={item.right} class:first={item.first} class:last={item.last} class:resident={letter.origin === 'resident'}
           class:flash={flash === letter.id} class:failed
           data-testid="agent-discussion-message" data-letter-id={letter.id} data-direction={item.entry.direction}>
@@ -185,11 +186,11 @@
                 <!-- The reason opens on a tap: a phone has no hover title. -->
                 <details class="state bad">
                   <summary data-testid="agent-letter-status" data-status={letter.status}>{strings.coordination.bubbleStatus[letter.status]}</summary>
-                  <p>{letter.error ? `${strings.coordination.status[letter.status]}. ${letter.error}` : strings.coordination.status[letter.status]}</p>
+                  <p>{said}</p>
                 </details>
               {:else if item.entry.direction === 'outgoing'}
-                <span class="state" data-testid="agent-letter-status" data-status={letter.status} title={strings.coordination.status[letter.status]}
-                  aria-label={strings.coordination.status[letter.status]}>
+                <!-- Why a letter still waits, such as a result held for its siblings, rides in its error. -->
+                <span class="state" data-testid="agent-letter-status" data-status={letter.status} title={said} aria-label={said}>
                   {#if letter.status === 'received' || letter.status === 'delivered'}<CheckCheck size={14} strokeWidth={1.75} aria-hidden="true" />{:else}{strings.coordination.bubbleStatus[letter.status]}{/if}
                 </span>
               {/if}

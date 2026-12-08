@@ -56,7 +56,10 @@ disable provider-native subagents.
 `--context light|neutral`, `--keep`, `--drop`, `--tools` and `--rules` or
 `--rules-file` start a child without part of the user's setup, with rules of
 its own; the child's row and header then carry a badge. A small Haiku chore
-fits `light`, a neutral review `neutral`. [Context modes](context-modes.md)
+fits `light`, a neutral review `neutral`. The parent's guide tells it to pick
+`light` for a bounded read, search or review that needs only its brief and
+file and shell tools, and to keep the default when the child must follow the
+user's instructions or needs MCP servers. [Context modes](context-modes.md)
 lists the presets, the fields and what each provider honours.
 
 ## Native provider subagents
@@ -192,6 +195,37 @@ The final text of a child turn returns to the parent automatically, capped at
 cut, so nothing past it is lost. Tool output and reasoning stay in the child conversation.
 There is no model call to summarize the result. Send another brief to an
 existing child to reuse its session.
+
+### Results for an idle parent
+
+Every parent turn rereads the whole context, so results that come minutes apart
+should not each open one. A child's result (`origin: 'result'`) to an idle
+parent waits while another of its children is still at work: `queued`,
+`running` or `waiting`, or settling its worktree, here or on another machine of
+the group as that machine last reported it. A stopped, paused or failed child
+is not at work, and the children that sent the waiting results do not count.
+The results go in one turn when:
+
+- the last child at work finishes;
+- 5 minutes passed since the oldest one came (`RESULT_HOLD.maxMs`);
+- the parent's prompt cache (`promptCache.at + ttlSeconds`) would lapse
+  sooner, minus the minute automatic compaction keeps before it
+  (`AUTO_COMPACT.cacheMarginMs`), so the wake still reads a warm cache; a cache
+  already cold when the first result came does not shorten the wait;
+- other mail comes for the parent (a question, a child's message, the user's
+  steering), which delivers at once and carries the waiting results in the
+  same prompt;
+- the parent starts a turn for another reason, which takes them, or a running
+  parent's next tool boundary, as before.
+
+A waiting result stays `received`, its `error` reading "Held until the other
+subagents finish, 5 min at most", which the letter's status mark reads in its
+tooltip and label (`AgentDiscussion.svelte`). The
+hold keeps no state in memory: `#deliver` reads it again from the letters'
+`createdAt` and the children's rows at each delivery tick, so a restarted core
+holds them for the same time and delivers each once. The rule is `holdResults`
+in `delegation/pending-mail.ts`; a child whose parent is on another machine sends
+its result there, where the same rule applies.
 
 ## Controls and usage
 

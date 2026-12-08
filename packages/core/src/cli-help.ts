@@ -163,6 +163,8 @@ ${BOT_HELP}
                                  --worktree from your HEAD or the mochi's project).
                                  Use --context light|neutral, --keep|--drop <parts>,
                                  --tools <Tool,...>, --rules <text>|--rules-file <path>.
+                                 light: a bounded read, search or review that needs only
+                                 its brief and file/shell tools, not the user's rules or MCP.
                                  Use --drop guides for self-contained briefs. Mochis use
                                  --project <p> for entrusted projects. --machine <name>
                                  runs in the matching or named project on a group machine.
