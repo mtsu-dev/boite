@@ -64,9 +64,10 @@ file contents, project names, paths, account details, error messages,
 screenshots or recordings. The relay sees your IP address to find the
 country, build the daily IDs and limit requests; it does not forward it.
 
-Boite sends nothing until you choose, whatever mode is suggested. Your first
-choice is on the tour's last screen; closing the tour without choosing keeps
-everything off until you pick in Settings. Picking Anonymous counters or
+On a new installation, Boite sends nothing until you choose. Your first choice
+is on the tour's last screen; closing the tour without choosing keeps
+everything off until you pick in Settings. An update keeps the mode you already
+had. Picking Anonymous counters or
 Enhanced analytics counts that choice anonymously, without an installation ID.
 Picking Off sends nothing, not even the choice.
 
