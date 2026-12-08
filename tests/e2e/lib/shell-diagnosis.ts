@@ -21,30 +21,43 @@ const TARGETS_CHARS = 4_000;
 /** The Chromium net log a test shell's WebView2 writes under `<dataDir>/logs`. */
 const NET_LOG = 'webview-net.json';
 
+/** What a closing failure accepts in a field: an integer, a boolean, or one of the values the shell writes. */
+type CloseField = 'integer' | 'boolean' | readonly string[];
+const WEBVIEW_KINDS = ['browser-process-exited', 'render-process-exited', 'render-process-unresponsive', 'frame-render-process-exited', 'gpu-process-exited', 'utility-process-exited', 'sandbox-helper-process-exited', 'ppapi-plugin-process-exited', 'ppapi-broker-process-exited', 'unknown-process-exited'];
+const WEBVIEW_REASONS = ['unresponsive', 'terminated', 'crashed', 'launch-failed', 'out-of-memory', 'profile-deleted', 'unexpected'];
 /**
  * The shell log events that say how a shell closed, each with the only data
- * fields a closing failure prints: never a record's message, a path, a
- * process description or a core's output (`stderrTail`).
+ * fields a closing failure prints and what each may hold, as the shell writes
+ * them (`apps/shell/src-tauri/src`: `lib.rs`, `tray.rs`, `watchdog.rs`,
+ * `local_core`, `platform/windows_watch.rs`). Anything else, a record's
+ * message, a path, a process description or a core's output, never prints.
  */
-const CLOSE_EVENTS: Record<string, string[]> = {
-  'shell.window.close-requested': ['behavior', 'closeToTray'],
-  'shell.exit-requested': [],
-  'shell.quit-requested': ['confirm'],
-  'shell.quit-confirm-timeout': [],
-  'shell.quit-confirm-failed': [],
-  'shell.quit': [],
-  'shell.exit': ['uptimeMs'],
-  'shell.panic': [],
-  'shell.webview.process-failed': ['kind', 'kindCode', 'reason', 'exitCode'],
-  'shell.webview.restart': [],
-  'shell.main-thread.blocked': ['blockedMs'],
-  'shell.main-thread.still-blocked': ['blockedMs'],
-  'shell.core.exited': ['pid', 'exitCode'],
-  'shell.core.kill-child': ['pid', 'resident'],
+const CLOSE_EVENTS: Record<string, Record<string, CloseField>> = {
+  'shell.window.close-requested': { behavior: ['hide', 'quit'], closeToTray: 'boolean' },
+  'shell.exit-requested': {},
+  'shell.quit-requested': { confirm: 'boolean' },
+  'shell.quit-confirm-timeout': {},
+  'shell.quit-confirm-failed': {},
+  'shell.quit': {},
+  'shell.exit': { uptimeMs: 'integer' },
+  'shell.panic': {},
+  'shell.webview.process-failed': { kind: WEBVIEW_KINDS, kindCode: 'integer', reason: WEBVIEW_REASONS, exitCode: 'integer' },
+  'shell.webview.restart': {},
+  'shell.main-thread.blocked': { blockedMs: 'integer' },
+  'shell.main-thread.still-blocked': { blockedMs: 'integer' },
+  'shell.core.exited': { pid: 'integer', exitCode: 'integer' },
+  'shell.core.kill-child': { pid: 'integer', resident: 'boolean' },
 };
-/** The newest of those records a closing failure prints, and the characters of each value. */
+const LEVELS = ['debug', 'info', 'warn', 'error'];
+/** The newest of those records a closing failure prints. */
 const CLOSE_RECORDS = 20;
-const CLOSE_VALUE_CHARS = 40;
+
+/** The value as the report prints it, or `?` when it is not what the shell writes there. */
+function closeValue(value: unknown, field: CloseField): string {
+  if (field === 'integer') return Number.isSafeInteger(value) ? String(value) : '?';
+  if (field === 'boolean') return typeof value === 'boolean' ? String(value) : '?';
+  return typeof value === 'string' && field.includes(value) ? value : '?';
+}
 
 /**
  * A test that lost its shell page (`the browser is closed`, a closed devtools
@@ -52,7 +65,7 @@ const CLOSE_VALUE_CHARS = 40;
  * awaited, an error whose cause and first line are the test's failure, then
  * what is known already: the shell's exit code or that it still runs, when
  * the devtools socket closed, whether the core runs, and the newest close and
- * exit records of the shell's log, their allowed fields only (`CLOSE_EVENTS`).
+ * exit records of the shell's log, their checked fields only (`CLOSE_EVENTS`).
  * Times are UTC, as in the log. A step that fails adds a line and never
  * replaces the failure. No process tree: listing it takes a PowerShell call
  * of seconds, which a failure near the test's deadline cannot wait for.
@@ -85,7 +98,7 @@ function closeReport(shell: { dataDir: string; pid: number; child?: Subprocess }
     `Shell ${shell.pid}: ${state}`,
     `Devtools socket: ${page === undefined ? 'no page' : socket === null || socket === undefined ? 'open' : `closed ${socket.code} at ${clock(socket.at)}`}`,
     ...(corePid === undefined ? [] : [`Core ${corePid}: ${running(corePid) ? 'running' : 'gone'}`]),
-    `Shell ${shell.pid} close and exit records (newest ${CLOSE_RECORDS} of ${join(shell.dataDir, 'logs', 'shell.0.ndjson')}):`,
+    `Shell ${shell.pid} close and exit records (newest ${CLOSE_RECORDS} of logs/shell.0.ndjson in its data directory):`,
     closeRecords(shell.dataDir),
   ].join('\n');
 }
@@ -101,14 +114,12 @@ function closeRecords(dataDir: string): string {
     } catch {
       continue;
     }
-    const fields = typeof record.event === 'string' ? CLOSE_EVENTS[record.event] : undefined;
-    if (fields === undefined) continue;
-    const at = typeof record.at === 'number' ? new Date(record.at).toISOString().slice(11, 23) : '?';
-    const level = typeof record.level === 'string' ? record.level.slice(0, 8) : '?';
-    const data = fields.flatMap((field) => {
-      const value = record.data?.[field];
-      return ['string', 'number', 'boolean'].includes(typeof value) ? [`${field}=${String(value).slice(0, CLOSE_VALUE_CHARS)}`] : [];
-    });
+    if (typeof record.event !== 'string' || !Object.hasOwn(CLOSE_EVENTS, record.event)) continue;
+    const fields = CLOSE_EVENTS[record.event]!;
+    // Milliseconds since 1970 that a Date can print.
+    const at = Number.isSafeInteger(record.at) && Math.abs(record.at as number) <= 8.64e15 ? new Date(record.at as number).toISOString().slice(11, 23) : '?';
+    const level = typeof record.level === 'string' && LEVELS.includes(record.level) ? record.level : '?';
+    const data = Object.entries(fields).flatMap(([field, kind]) => record.data?.[field] === undefined ? [] : [`${field}=${closeValue(record.data[field], kind)}`]);
     lines.push(`  ${at} ${level} ${record.event}${data.length === 0 ? '' : ` ${data.join(' ')}`}`);
   }
   return lines.slice(-CLOSE_RECORDS).join('\n') || '  (none)';
