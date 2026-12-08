@@ -423,7 +423,7 @@ export interface SettingsRpcMethods {
   };
 
   'telemetry.state': { params: Record<string, never>; result: TelemetryState };
-  /** countChoice reports this explicit selection anonymously, including off. Missing: no choice report. */
+  /** countChoice reports this explicit Basic or Enhanced selection anonymously; Off is never reported. Missing: no choice report. */
   'telemetry.configure': { params: { mode: TelemetryState['mode']; countChoice?: boolean }; result: TelemetryState };
   'telemetry.export': { params: Record<string, never>; result: Record<string, unknown> };
   'telemetry.retryForget': { params: Record<string, never>; result: TelemetryState };

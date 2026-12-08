@@ -12,7 +12,8 @@ per location, not as a monthly billing ceiling.
 
 `POST /consent` accepts only a choice (`basic`, `enhanced` or `off`) and a random
 receipt UUID. It records an anonymous `consent_choice` without an installation
-ID or a person profile, even for refusals. Distinct `receipt_id` counts prevent
+ID or a person profile. An `off` receipt from an older host is acknowledged with
+`accepted: 0` and never recorded. Distinct `receipt_id` counts prevent
 retried requests from inflating the dashboard. Existing preferences are never
 reported automatically; the UI must disclose this count before a selection.
 

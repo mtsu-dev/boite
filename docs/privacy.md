@@ -54,7 +54,7 @@ modes:
 
 | Mode | What is sent |
 | --- | --- |
-| Off | No usage data. Only the choice of Off itself is counted, as described below. |
+| Off | Nothing, not even the choice of Off. |
 | Anonymous counters (the default in published builds) | Active installations under a hashed random ID, and launches, conversations and turn outcomes under IDs that change every day. No profile. |
 | Enhanced analytics (off by default) | Also the public models you pick, reasoning level, speed, permission modes, durations and token volumes, under a stable random ID. Private models count as "other". |
 
@@ -64,8 +64,9 @@ file contents, project names, paths, account details, error messages,
 screenshots or recordings. The relay sees your IP address to find the
 country, build the daily IDs and limit requests; it does not forward it.
 
-Your first choice is on the tour's last screen. Your choice of mode is
-counted anonymously, without an installation ID, even when you pick Off.
+Your first choice is on the tour's last screen. Picking Anonymous counters or
+Enhanced analytics counts that choice anonymously, without an installation ID.
+Picking Off sends nothing, not even the choice.
 
 ### Turn analytics off
 

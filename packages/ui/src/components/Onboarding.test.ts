@@ -262,7 +262,7 @@ test('losing owner access on the last screen keeps the step and count valid', as
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe("Let's Boite");
 });
 
-test.each(['basic', 'enhanced', 'off'] as const)('the disclosed %s choice requests its anonymous count', async mode => {
+test.each(['basic', 'enhanced', 'off'] as const)('the disclosed %s choice passes countChoice; the core never counts Off', async mode => {
   await open();
   await click('onboarding-dot-privacy');
   await new Promise(resolve => setTimeout(resolve, 0)); flushSync();

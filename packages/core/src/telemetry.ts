@@ -237,7 +237,8 @@ export class Telemetry {
       const old = this.#consent;
       const changed = mode !== old.mode;
       // No relay means no consent notice and no choice to report later.
-      const reporting = countChoice && !!this.#endpoint;
+      // Off leaves no trace: not even the refusal is counted.
+      const reporting = countChoice && !!this.#endpoint && mode !== 'off';
       const report = reporting && old.choice?.mode !== mode;
       if (!changed && !report) return this.state();
       const updated: Consent = { ...old, mode, forget: [...old.forget] };
@@ -374,6 +375,13 @@ export class Telemetry {
   async #reportChoice(): Promise<void> {
     const choice = this.#consent.choice;
     if (!choice?.pending) return;
+    // An Off receipt saved by an older build is dropped unsent.
+    if (choice.mode === 'off') {
+      const { choice: _dropped, ...updated } = this.#consent;
+      this.#save(updated);
+      this.#consent = updated;
+      return;
+    }
     await this.#post('consent', { mode: choice.mode, receipt_id: choice.uuid });
     if (this.#consent.choice?.uuid !== choice.uuid) return;
     const updated = { ...this.#consent, choice: { ...choice, pending: false } };
