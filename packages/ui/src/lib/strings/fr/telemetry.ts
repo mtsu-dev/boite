@@ -4,7 +4,7 @@ export const fr: Translation = {
   "telemetry": {
     "heading": "Confidentialité et statistiques",
     "description": "Les compteurs de base sont activés par défaut. Les statistiques améliorées restent facultatives. Aucun message, nom de projet, chemin, compte ou enregistrement n'est collecté.",
-    "choiceNotice": "Votre choix est compté anonymement, sans identifiant d'installation. Si vous désactivez les statistiques, rien n'est envoyé, pas même ce choix.",
+    "choiceNotice": "Votre choix est compté anonymement (sauf pour le refus).",
     "basic": "Compteurs anonymes",
     "basicHint": "Compter les installations actives, lancements, fils et résultats des tours. Les identifiants d'usage changent chaque jour ; un identifiant distinct compte uniquement les installations.",
     "enhanced": "Statistiques améliorées",

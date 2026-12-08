@@ -121,21 +121,23 @@
     <div class="offer">
       <p class="question">{strings.onboarding.privacy.question}<InfoTip topic={strings.onboarding.privacy.doc} text={strings.onboarding.privacy.details} testid="onboarding-telemetry-details" /></p>
       <div class="rows">
-        <button class="row no" class:refused={refusing} disabled={busy || refusing || !consent || ceiling === 'off'} data-testid="onboarding-telemetry-basic" onclick={() => void enough()}>
-          <span class="label">{strings.onboarding.privacy.basic}<small>{strings.onboarding.privacy.basicDefault}</small></span>
-          <span class="hint">{strings.onboarding.privacy.basicHint}</span>
-        </button>
         <button class="row yes" disabled={busy || refusing || ceiling !== null} data-testid="onboarding-telemetry-enhanced" onclick={() => void deal()}>
           <span class="label">{strings.onboarding.privacy.deal}</span>
           <span class="hint">{strings.onboarding.privacy.dealHint}</span>
         </button>
+        <button class="row no" class:refused={refusing} disabled={busy || refusing || !consent || ceiling === 'off'} data-testid="onboarding-telemetry-basic" onclick={() => void enough()}>
+          <span class="label">{strings.onboarding.privacy.basic}<small>{strings.onboarding.privacy.basicDefault}</small></span>
+          <span class="hint">{strings.onboarding.privacy.basicHint}</span>
+        </button>
+      </div>
+      {#if ceiling !== null}<p class="note managed" data-testid="onboarding-telemetry-managed">{strings.policy.managed}<PolicyLock {store} keys={['analytics']} /></p>{/if}
+      <div class="out">
+        <p class="note">{strings.onboarding.privacy.optOut}</p>
+        <button class="small off" disabled={busy || refusing} data-testid="onboarding-telemetry-off" onclick={() => void off()}><span class="ui-label">{strings.onboarding.privacy.offLabel}</span></button>
       </div>
       {#if consent?.configured !== false}
         <p class="fine" data-testid="telemetry-choice-notice">{strings.telemetry.choiceNotice}</p>
       {/if}
-      {#if ceiling !== null}<p class="note managed" data-testid="onboarding-telemetry-managed">{strings.policy.managed}<PolicyLock {store} keys={['analytics']} /></p>{/if}
-      <p class="note">{strings.onboarding.privacy.optOut}
-        <button class="link" disabled={busy || refusing} data-testid="onboarding-telemetry-off" onclick={() => void off()}><span class="ui-label">{strings.onboarding.privacy.offLabel}</span></button></p>
       <button class="link doc" disabled={refusing} onclick={() => void openExternal(DOC_URL)}><span class="ui-label">{strings.onboarding.privacy.doc}</span></button>
       {#if error}<p role="alert">{error}</p>{/if}
     </div>
@@ -170,13 +172,17 @@
   /* What the choice itself sends: shown, never hidden behind the tip, at the size of fine print. */
   .fine { color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.5; text-align: center; text-wrap: pretty; }
   .note { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; text-align: center; }
+  /* The way out: a small button under its line, never a third row. */
+  .out { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .off { color: var(--color-muted-foreground); }
+  .off:hover:not(:disabled) { color: var(--color-foreground); }
   .link { align-self: center; height: auto; padding: 0; border: 0; background: transparent; color: var(--color-muted-foreground); font-size: var(--text-sm); text-decoration: underline; cursor: pointer; }
   .link:hover:not(:disabled) { color: var(--color-foreground); }
   [role=alert] { color: var(--color-danger); overflow-wrap: anywhere; }
   /*
    * Wide: two columns. The meme, at the size it was made, with the sentence
-   * that explains it as its caption; beside it the title, the question, the two
-   * offers stacked and the way out, all on one left edge.
+   * that explains it as its caption; beside it the title, the question, the deal
+   * above the basic counters, the way out and what the choice sends, all on one left edge.
    */
   @container (min-width: 520px) {
     .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 24px; row-gap: 12px; align-items: start; }
@@ -187,13 +193,14 @@
     .question { justify-content: flex-start; }
     .fine, .note { text-align: left; }
     .link { align-self: flex-start; }
+    .out { align-items: flex-start; }
   }
   @keyframes swap { from { opacity: 0; transform: scale(.96); } }
   /* A short window shrinks the clip, never the line that says what is counted. */
   @media (max-height: 640px) { .clip { max-height: 16vh; } .row { padding: 8px 14px; } }
   @media (max-height: 520px) { .clip { display: none; } }
   /* A finger needs the full touch target, the opt-out included, not the 20 px line of text it sits on. */
-  @media (max-width: 720px) { .link { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-target); padding: 0 8px; vertical-align: middle; } }
+  @media (max-width: 720px) { .off { min-height: var(--touch-target); } .link { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-target); padding: 0 8px; vertical-align: middle; } }
   @media (prefers-reduced-motion: reduce) { .clip { animation: none; } .row:hover:not(:disabled) { transform: none; } }
   :global(html[data-motion="reduced"]) .clip { animation: none; }
 </style>

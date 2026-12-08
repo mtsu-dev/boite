@@ -267,7 +267,7 @@ test.each(['basic', 'enhanced', 'off'] as const)('the disclosed %s choice asks f
   await click('onboarding-dot-privacy');
   await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
   const call = vi.spyOn(store.client!, 'call');
-  expect(query('[data-testid=telemetry-choice-notice]').textContent).toContain('without an installation ID');
+  expect(query('[data-testid=telemetry-choice-notice]').textContent).toContain('counted anonymously (except turning analytics off)');
   await answer(`onboarding-telemetry-${mode}`);
   expect(call).toHaveBeenCalledWith('telemetry.configure', { mode, countChoice: mode !== 'off' });
 });
@@ -285,7 +285,7 @@ test('refusing the deal keeps basic counters, turns the row red and closes after
   expect(document.querySelector('[data-testid=onboarding]')).not.toBeNull();
 });
 
-test('the note under the rows turns everything off in one click and closes the tour', async () => {
+test('the small button under the rows turns everything off in one click and closes the tour', async () => {
   await open();
   await click('onboarding-dot-privacy');
   await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
