@@ -152,6 +152,8 @@ export function readBrain(root: string, folder: string, os: Os | null, who: stri
       if (stat.isDirectory()) {
         if (depth >= BRAIN_DEPTH_MAX) cannot(who, path, `it is more than ${BRAIN_DEPTH_MAX} folders deep; move it out of ${folder}`);
         folders.push(path);
+        // The other machine takes as many folders as files (`readManifest`), empty ones included.
+        if (folders.length > BRAIN_FILES_MAX) cannot(who, path, `the brain holds more than the ${BRAIN_FILES_MAX} folders a move carries; move some out of ${folder}`, { max: BRAIN_FILES_MAX });
         walk(full, path, depth + 1);
         continue;
       }
@@ -243,10 +245,10 @@ export function readManifest(data: Buffer, os: Os): BrainManifest {
     if (seen.has(path)) refuse(path, 'it is listed as a file and as a folder');
     folders.push(path);
   }
-  // A file a path goes through as if it were a folder.
-  for (const file of files) {
-    const names = file.path.split('/');
-    for (let end = 1; end < names.length; end += 1) if (seen.has(names.slice(0, end).join('/'))) refuse(file.path, `${names.slice(0, end).join('/')} is a file, not a folder`);
+  // A file a path goes through as if it were a folder: another file's, or a folder's, which an empty folder has alone.
+  for (const path of [...folders, ...files.map(file => file.path)]) {
+    const names = path.split('/');
+    for (let end = 1; end < names.length; end += 1) if (seen.has(names.slice(0, end).join('/'))) refuse(path, `${names.slice(0, end).join('/')} is a file, not a folder`);
   }
   const clash = brainClash([...folders, ...files.map(file => file.path)], os);
   if (clash !== null) refuse(clash[1], `${clash[0]} differs from it only by case, and this machine would write both to one file; rename one of them on the machine it comes from`);
@@ -292,6 +294,11 @@ export function tooLong(folder: string, files: readonly { path: string }[]): { p
 }
 export { WINDOWS_FULL_PATH_MAX };
 
+/** The refusal of a file whose bytes are not the size its manifest lists, which the caps and the counts read. */
+export function wrongSize(file: BrainFile, length: number): Error {
+  return refused(`bot.move.brain: ${file.path}: it is ${length} bytes, not the ${file.size} its manifest lists; nothing of the brain was written`, { field: 'brain', path: file.path, bytes: length, expected: file.size });
+}
+
 /**
  * Writes the brain of `manifest` at `path` (under the brains' `root`): every
  * folder and file in `temp`, a new folder beside it, each file read back and
@@ -308,8 +315,10 @@ export function placeBrain(root: string, path: string, temp: string, manifest: B
     for (const folder of manifest.folders) makeFolder(root, join(temp, ...folder.split('/')));
     for (const file of manifest.files) {
       const full = join(temp, ...file.path.split('/'));
+      const data = blob(file.sha);
+      if (data.length !== file.size) throw wrongSize(file, data.length);
       makeFolder(root, dirname(full));
-      createBrainFile(root, full, blob(file.sha));
+      createBrainFile(root, full, data);
     }
     // What lies on disk is what left the other machine.
     for (const file of manifest.files) {
@@ -382,6 +391,11 @@ export class BrainStaging {
   /** Whether the blob is staged whole (checked again when read, `blob`). */
   has(source: string, requestId: string, sha: string): boolean {
     return existsSync(join(this.#folder(source, requestId), sha));
+  }
+
+  /** The size of a blob staged whole, or null when it is not. */
+  size(source: string, requestId: string, sha: string): number | null {
+    try { return statSync(join(this.#folder(source, requestId), sha)).size; } catch { return null; }
   }
 
   /**

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { MAX_BODY } from '../src/coordination-wire.ts';
 import {
-  BRAIN_DEPTH_MAX, BRAIN_FILE_MAX, BRAIN_PATH_MAX, BRAIN_TOTAL_MAX, BrainStaging, PIECE_BYTES, WINDOWS_FULL_PATH_MAX,
+  BRAIN_DEPTH_MAX, BRAIN_FILE_MAX, BRAIN_FILES_MAX, BRAIN_PATH_MAX, BRAIN_TOTAL_MAX, BrainStaging, PIECE_BYTES, WINDOWS_FULL_PATH_MAX,
   brainClash, brainCounts, brainPathProblem, packPieces, piecesPayload, placeBrain, readBrain, readManifest, readPieces, sha256, tooLong,
 } from '../src/agents/move-brain.ts';
 import { removeDir } from './harness.ts';
@@ -106,6 +106,9 @@ test('a manifest is checked for this machine before anything is written, and a r
     expect(refusal(() => readManifest(manifest([['a.md', 1, sha], ['a.md', 1, sha]]), os))).toContain('a.md: it is listed twice');
     expect(refusal(() => readManifest(manifest([['a', 1, sha], ['a/b.md', 1, sha]]), os))).toContain('a/b.md: a is a file, not a folder');
     expect(refusal(() => readManifest(manifest([['a', 1, sha]], ['a']), os))).toContain('a: it is listed as a file and as a folder');
+    // A folder under a file is refused the same, by name: no system writes it.
+    expect(refusal(() => readManifest(manifest([['a', 1, sha]], ['a/b']), os))).toContain('a/b: a is a file, not a folder');
+    expect(refusal(() => readManifest(manifest([['a/b', 1, sha]], ['a/b/c/d']), os))).toContain('a/b/c/d: a/b is a file, not a folder');
     expect(refusal(() => readManifest(manifest([['big.bin', BRAIN_FILE_MAX + 1, sha]]), os))).toContain(`big.bin: expected a size up to ${BRAIN_FILE_MAX} bytes`);
     expect(refusal(() => readManifest(manifest([['a.md', 1, 'not-a-print']]), os))).toContain('a.md: expected a SHA-256 print');
     expect(refusal(() => readManifest(manifest(Array.from({ length: 5 }, (_, index) => [`part-${index}.bin`, BRAIN_FILE_MAX, sha])), os))).toContain('a move carries');
@@ -166,6 +169,11 @@ test('a brain past the caps is refused before it travels: the file too large by 
   put(join(named, 'notebooks', 'aux.md'), '# aux\n');
   expect(refusal(() => readBrain(root, named, 'windows', 'Named'))).toContain('notebooks/aux.md in Named\'s brain: aux.md is a device name Windows keeps; rename it in');
   expect(readBrain(root, named, 'linux', 'Named').manifest.files.map(file => file.path)).toEqual(['notebooks/aux.md']);
+
+  // More folders than the other machine takes, empty ones included: refused here, naming one, not there once sent.
+  const hollow = join(root, 'hollow', 'brain');
+  for (let index = 0; index <= BRAIN_FILES_MAX; index += 1) mkdirSync(join(hollow, 'runs', `r${index}`), { recursive: true });
+  expect(refusal(() => readBrain(root, hollow, 'linux', 'Hollow'))).toContain(`in Hollow's brain: the brain holds more than the ${BRAIN_FILES_MAX} folders a move carries; move some out of`);
 });
 
 test('a full path Windows tools cannot open is found before anything is written', () => {
@@ -265,8 +273,13 @@ test('a brain is placed whole or not at all: each file checked against its print
   expect(aside).toHaveLength(1);
   expect(readdirSync(join(root, 'agt_profile_ada', aside[0]!))).toEqual(['MEMORY.md']);
 
-  // Bytes that do not make their print: the temporary folder goes, the brain stays as it was.
+  // Bytes that do not make their print, at the sizes listed: the temporary folder goes, the brain stays as it was.
   const other = join(root, 'agt_profile_bob', 'brain');
-  expect(refusal(() => placeBrain(root, other, join(root, 'agt_profile_bob', '.brain.2.tmp'), manifest, () => Buffer.from('something else')))).toContain('AGENTS.md did not write as it came; nothing of the brain was kept');
+  expect(refusal(() => placeBrain(root, other, join(root, 'agt_profile_bob', '.brain.2.tmp'), manifest, sha => Buffer.alloc(blobs.get(sha)!.length, 'x')))).toContain('AGENTS.md did not write as it came; nothing of the brain was kept');
+  expect(readdirSync(join(root, 'agt_profile_bob'))).toEqual([]);
+
+  // Bytes that make their print but not the size the manifest lists, which the caps and counts read: refused by name the same.
+  const short = { ...manifest, files: [manifest.files[0]!, { ...manifest.files[1]!, size: 20 }] };
+  expect(refusal(() => placeBrain(root, other, join(root, 'agt_profile_bob', '.brain.3.tmp'), short, sha => blobs.get(sha)!))).toContain('assets/logo.bin: it is 2000 bytes, not the 20 its manifest lists; nothing of the brain was written');
   expect(readdirSync(join(root, 'agt_profile_bob'))).toEqual([]);
 });

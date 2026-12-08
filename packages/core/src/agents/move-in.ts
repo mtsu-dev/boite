@@ -18,7 +18,7 @@ import { rewriteBrainFile } from './brain-files.ts';
 import { defaultAccount, BUILTIN_TEXT } from './builtin.ts';
 import { remoteGrant } from './group-bots.ts';
 import {
-  BrainStaging, brainCounts, brainEntryPrint, hostOs, makeBrainFolder, placeBrain, readManifest, readPieces, removeBrainEntry, tooLong, WINDOWS_FULL_PATH_MAX, writeBrainEntry,
+  BrainStaging, brainCounts, brainEntryPrint, hostOs, makeBrainFolder, placeBrain, readManifest, readPieces, removeBrainEntry, tooLong, WINDOWS_FULL_PATH_MAX, writeBrainEntry, wrongSize,
   type BrainManifest,
 } from './move-brain.ts';
 import {
@@ -110,17 +110,26 @@ export class BotArrivals {
 
   /**
    * The manifest a request names, checked for this machine, or the blobs it
-   * still lacks: the manifest first, then the files `need` keeps.
+   * still lacks: the manifest first, then each file not `held` at that print
+   * (path to print, as the request wrote them here). Each file is the size
+   * the manifest lists, which the caps and counts read: measured once staged,
+   * or as `sizes` (print to size) knows it once written.
    */
-  #tree(peer: CoordinationPeer, requestId: string, tree: MovedTree, need: (file: BrainManifest['files'][number]) => boolean): { manifest: BrainManifest } | Missing {
+  #tree(peer: CoordinationPeer, requestId: string, tree: MovedTree, held: Readonly<Record<string, string>>, sizes: Readonly<Record<string, number>>): { manifest: BrainManifest } | Missing {
     const data = this.#staging.blob(peer.coreId, requestId, tree.manifest);
     if (data === null) return { missing: [tree.manifest] };
     const manifest = readManifest(data, this.os);
     if (manifest.files.length !== tree.files || manifest.files.reduce((sum, file) => sum + file.size, 0) !== tree.bytes) {
       throw refused('bot.move.brain: its manifest does not list the files the move counts; move the mochi again', { field: 'brain.manifest' });
     }
+    const need = (file: BrainManifest['files'][number]) => held[file.path] !== file.sha;
     const missing = [...new Set(manifest.files.filter(need).map(file => file.sha))].filter(sha => !this.#staging.has(peer.coreId, requestId, sha));
-    return missing.length > 0 ? { missing } : { manifest };
+    if (missing.length > 0) return { missing };
+    for (const file of manifest.files) {
+      const size = need(file) ? this.#staging.size(peer.coreId, requestId, file.sha) : sizes[file.sha];
+      if (size !== null && size !== undefined && size !== file.size) throw wrongSize(file, size);
+    }
+    return { manifest };
   }
 
   /** A staged blob, checked again; refused when it changed since it was staged. */
@@ -137,7 +146,9 @@ export class BotArrivals {
     const temp = join(dirname(path), `.${basename(path)}.${randomBytes(4).toString('hex')}.tmp`);
     try {
       if (this.os === 'windows') {
-        const long = tooLong(temp, manifest.files) ?? tooLong(path, manifest.files);
+        // An empty folder too, which no file's path names.
+        const entries = [...manifest.files, ...manifest.folders.map(folder => ({ path: folder }))];
+        const long = tooLong(temp, entries) ?? tooLong(path, entries);
         if (long !== null) {
           throw refused(`bot.move.brain: ${long.path} would be ${long.length} characters long under ${path} on ${here}, past the ${WINDOWS_FULL_PATH_MAX} Windows tools read; shorten its name on the machine it comes from, or choose a shorter folder for the brains here`, {
             field: 'brain', path: long.path, max: WINDOWS_FULL_PATH_MAX,
@@ -166,7 +177,7 @@ export class BotArrivals {
     const selection = this.#route(moved.selection, moved.name, here);
     let manifest: BrainManifest | null = null;
     if (payload.tree !== undefined) {
-      const staged = this.#tree(peer, payload.requestId, payload.tree, () => true);
+      const staged = this.#tree(peer, payload.requestId, payload.tree, {}, {});
       if ('missing' in staged) return staged;
       manifest = staged.manifest;
     }
@@ -195,6 +206,7 @@ export class BotArrivals {
     this.#brain(profile.id, payload.brain, applied);
     if (manifest !== null) {
       applied.files = Object.fromEntries(manifest.files.map(file => [file.path, file.sha]));
+      applied.sizes = Object.fromEntries(manifest.files.map(file => [file.sha, file.size]));
       applied.manifest = payload.tree!.manifest;
     }
     const now = Date.now();
@@ -232,7 +244,7 @@ export class BotArrivals {
     const saved = this.#core.journal.getSetting(partsKey) as Partial<Applied> | undefined;
     const applied: Applied = { profile: '', route: '', settings: '', routines: '', brain: {}, facts: {}, ...saved };
     if (payload.tree !== undefined && applied.manifest !== payload.tree.manifest) {
-      const tree = this.#tree(peer, payload.requestId, payload.tree, file => (applied.files ?? {})[file.path] !== file.sha);
+      const tree = this.#tree(peer, payload.requestId, payload.tree, applied.files ?? {}, applied.sizes ?? {});
       if ('missing' in tree) return tree;
       try { this.#rewriteTree(peer, payload.requestId, done.agentId, tree.manifest, applied); }
       finally { this.#core.journal.setSetting(partsKey, applied); }
@@ -256,11 +268,12 @@ export class BotArrivals {
     const before = applied.files ?? {};
     const changed = manifest.files.filter(file => before[file.path] !== file.sha);
     if (this.os === 'windows') {
-      const long = tooLong(brain, changed);
+      const long = tooLong(brain, [...changed, ...manifest.folders.map(folder => ({ path: folder }))]);
       if (long !== null) throw refused(`bot.move.brain: ${long.path} would be ${long.length} characters long under ${brain}, past the ${WINDOWS_FULL_PATH_MAX} Windows tools read; shorten its name on the machine it comes from`, { field: 'brain', path: long.path, max: WINDOWS_FULL_PATH_MAX });
     }
     const files = { ...before };
     applied.files = files;
+    applied.sizes = Object.fromEntries(manifest.files.map(file => [file.sha, file.size]));
     for (const folder of manifest.folders) makeBrainFolder(root, brain, folder);
     for (const file of changed) {
       const data = this.#blob(peer, requestId, file.sha);

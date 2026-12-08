@@ -42,9 +42,10 @@ export interface MovedFact { key: string; text: string; written: number }
  * What the target applied for one request: a print of each part, and the
  * version of each fact it filed, by key. `brain` prints the files a `v: 1`
  * request carried; `files` the print of each file of a whole brain, by path,
- * and `manifest` the print of the manifest it holds all of.
+ * `sizes` the size each of those prints was checked at, and `manifest` the
+ * print of the manifest it holds all of.
  */
-export interface Applied { profile: string; route: string; settings: string; routines: string; brain: Record<string, string>; facts: Record<string, number>; files?: Record<string, string>; manifest?: string }
+export interface Applied { profile: string; route: string; settings: string; routines: string; brain: Record<string, string>; facts: Record<string, number>; files?: Record<string, string>; sizes?: Record<string, number>; manifest?: string }
 /** The whole brain a `v: 2` request names: its manifest's print, staged on the target before (`bot.move.files`), and what it counts. */
 export interface MovedTree { manifest: string; files: number; bytes: number }
 /** What stays on the machine it leaves, for its arrival note. */

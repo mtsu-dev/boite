@@ -571,12 +571,14 @@ test('the target refuses a brain it cannot write, naming the file, and writes no
   // The rules of a Windows machine, whatever system runs this test.
   pc.core.workforce.moves.os = 'windows';
   const rules = Buffer.from('# Ada\n');
-  const craft = async (requestId: string, files: [string, Buffer][]) => {
-    const manifest = Buffer.from(JSON.stringify({ v: 1, files: files.map(([path, data]) => [path, data.length, sha256(data)]), folders: [] }));
+  // Each file with its bytes, and the size its manifest lists when that is not their length.
+  const tree = async (requestId: string, files: [string, Buffer, number?][], folders: string[]) => {
+    const manifest = Buffer.from(JSON.stringify({ v: 1, files: files.map(([path, data, size]) => [path, size ?? data.length, sha256(data)]), folders }));
     const blobs = [manifest, ...new Set(files.map(([, data]) => data))];
     await request(pcPeer, 'bot.move.files', piecesPayload(requestId, blobs.map(data => ({ sha: sha256(data), size: data.length, offset: 0, data }))));
-    return thrown(request(pcPeer, 'bot.move', { ...sent!, requestId, tree: { manifest: sha256(manifest), files: files.length, bytes: files.reduce((sum, [, data]) => sum + data.length, 0) } }));
+    return { manifest: sha256(manifest), files: files.length, bytes: files.reduce((sum, [, data, size]) => sum + (size ?? data.length), 0) };
   };
+  const craft = async (requestId: string, files: [string, Buffer, number?][], folders: string[] = []) => thrown(request(pcPeer, 'bot.move', { ...sent!, requestId, tree: await tree(requestId, files, folders) }));
   expect(await craft('outside', [['AGENTS.md', rules], ['../outside.md', rules]])).toThrow('../outside.md: it holds .., which leaves its folder');
   expect(await craft('absolute', [['AGENTS.md', rules], ['/etc/outside.md', rules]])).toThrow('/etc/outside.md: it is not relative to the brain');
   expect(await craft('drive', [['AGENTS.md', rules], ['C:/outside.md', rules]])).toThrow('C:/outside.md: it is not relative to the brain');
@@ -587,6 +589,11 @@ test('the target refuses a brain it cannot write, naming the file, and writes no
   expect(await craft('long', [['AGENTS.md', rules], [`${'n'.repeat(200)}/${'m'.repeat(60)}.md`, rules]])).toThrow('longer than the 240 characters a moved path may be');
   // A path within that cap, but past what Windows tools open once under this machine's brain folder.
   expect(await craft('deep', [['AGENTS.md', rules], [`${'n'.repeat(110)}/${'m'.repeat(110)}.md`, rules]])).toThrow(`${'n'.repeat(110)}/${'m'.repeat(110)}.md`);
+  // The same for an empty folder, which no file names; a folder under a file; a file longer than its manifest says.
+  const deep = `${'n'.repeat(110)}/${'m'.repeat(110)}`;
+  expect(await craft('deep-folder', [['AGENTS.md', rules]], [deep])).toThrow(`${deep} would be`);
+  expect(await craft('under', [['AGENTS.md', rules], ['notes', rules]], ['notes/old'])).toThrow('notes/old: notes is a file, not a folder');
+  expect(await craft('sizes', [['AGENTS.md', rules, 1]])).toThrow('AGENTS.md: it is 6 bytes, not the 1 its manifest lists');
   // Nothing of them here: no mochi, no brain folder, nothing staged.
   expect(pc.core.workforce.records.find('profile', agent.id)).toBeNull();
   expect(existsSync(join(pc.dataDir, 'agent-workspaces', agent.id))).toBe(false);
@@ -595,6 +602,19 @@ test('the target refuses a brain it cannot write, naming the file, and writes no
   pc.core.workforce.moves.os = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
   await owner.call('agents.move', { agentId: agent.id, machine: pcId, requestId: 'probe' });
   expect(pc.core.workforce.records.find('profile', agent.id)).not.toBeNull();
+
+  // The same request again with a newer brain it cannot take, as after an answer lost: refused by name, nothing of it written.
+  pc.core.workforce.moves.os = 'windows';
+  const there = brainOf(pc, agent.id);
+  const held = prints(there);
+  const own = readFileSync(join(there, 'AGENTS.md'));
+  const update = async (files: [string, Buffer, number?][], folders: string[] = []) => (await request(pcPeer, 'bot.move', { ...sent!, requestId: 'probe', tree: await tree('probe', files, folders) }) as { refused?: string }).refused;
+  expect(await update([['AGENTS.md', own]], [deep])).toContain(`${deep} would be`);
+  expect(await update([['AGENTS.md', Buffer.from('# Ada, later\n'), 2]])).toContain('AGENTS.md: it is 13 bytes, not the 2 its manifest lists');
+  // A file this machine wrote already counts at the size it was written at.
+  expect(await update([['AGENTS.md', own, own.length + 1]])).toContain(`AGENTS.md: it is ${own.length} bytes, not the ${own.length + 1} its manifest lists`);
+  expect(prints(there)).toEqual(held);
+  expect(existsSync(join(there, 'n'.repeat(110)))).toBe(false);
 }, 60_000);
 
 test('a target older than the whole brain takes a brain of only memory and rules as before; any other brain is refused with "update Boite on" that machine', async () => {
