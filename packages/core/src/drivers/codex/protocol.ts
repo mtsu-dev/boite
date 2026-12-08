@@ -89,20 +89,22 @@ export function contextArgs(mode: ThreadContextMode | null | undefined, mochi = 
 }
 
 /**
- * `args` with a `--disable` for each feature it turns off with `--config
- * features.<name>=false` that the user's launch arguments `--enable`: codex
- * 0.174.0 applies `--enable` after every `--config`, whatever their order, and
- * only `--disable` beats it. Added only then, since `--disable` of a feature an
- * older codex does not know stops it at launch.
+ * `user`, the launch arguments of the user's profile, then `ours`, Boite's
+ * own, with a `--disable` for each feature `ours` turns off with `--config
+ * features.<name>=false` that `user` turns on with `--enable`: codex 0.174.0
+ * applies `--enable` after every `--config`, whatever their order, and only
+ * `--disable` beats it. A feature the user's own arguments both turn off and
+ * on stays as codex settles it. Added only then, since `--disable` of a
+ * feature an older codex does not know stops it at launch.
  */
-export function overUserEnables(args: readonly string[]): string[] {
+export function overUserEnables(user: readonly string[], ours: readonly string[]): string[] {
   const enabled = new Set<string>();
-  args.forEach((arg, at) => {
-    if (arg === '--enable' && args[at + 1] !== undefined) enabled.add(args[at + 1]!);
+  user.forEach((arg, at) => {
+    if (arg === '--enable' && user[at + 1] !== undefined) enabled.add(user[at + 1]!);
     else if (arg.startsWith('--enable=')) enabled.add(arg.slice('--enable='.length));
   });
-  const off = [...enabled].filter(feature => args.includes(`features.${feature}=false`));
-  return [...args, ...off.flatMap(feature => ['--disable', feature])];
+  const off = [...enabled].filter(feature => ours.includes(`features.${feature}=false`));
+  return [...user, ...ours, ...off.flatMap(feature => ['--disable', feature])];
 }
 
 export const STDERR_MAX = 400;

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { TOOL_FREE_CONTEXT } from '@boite/contracts';
-import type { FileAttachment, ImageAttachment, MessagePart, ModelInfo, RpcEvents, RpcParams, Settings } from '@boite/contracts';
+import type { ContextPreset, ContextRequest, FileAttachment, ImageAttachment, MessagePart, ModelInfo, RpcEvents, RpcParams, Settings } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import type { SharedAccess } from '../src/contacts/access-policy.ts';
 import { forgetProbes, getDriver, holdModels, probedModelsOf } from '../src/drivers/index.ts';
@@ -1107,6 +1107,20 @@ test('a pi profile option whose value spells a model flag keeps it in a title, a
   await settle(() => harness!.core.threads.require(threadId).titleSource === 'agent');
   const title = JSON.parse(fakeLog().split('\n').find(line => line.startsWith('one-shot [') && line.includes('--no-tools'))!.slice('one-shot '.length)) as string[];
   expect(title.slice(title.indexOf('--name'), title.indexOf('--name') + 3)).toEqual(['--name', '--model', '--offline']);
+});
+
+test('pi refuses to start a thread without hooks when its profile names an extension pi loads anyway', async () => {
+  const client = await startCore();
+  const { projectId, accountId } = await piAccount(client);
+  const create = (context: ContextPreset | ContextRequest) => client.call('threads.create', { projectId, providerId: 'pi-fake', accountId, model: 'anthropic/claude-sonnet-5', context });
+  const descriptorFile = join(harness!.dataDir, 'providers', 'pi-fake.json');
+  const descriptor = JSON.parse(readFileSync(descriptorFile, 'utf8')) as { profiles: Record<string, { launch: { args: string[] } }> };
+  for (const profile of Object.values(descriptor.profiles)) profile.launch.args.push('--extension', './rules.ts');
+  writeFileSync(descriptorFile, JSON.stringify(descriptor));
+  expect((await client.call('providers.reload', {})).rejected).toEqual([]);
+  expect(await thrown(create({ drop: ['hooks'] }))).toThrow('context.hooks: Fake pi keeps the extensions its launch arguments name');
+  const { id: threadId } = await create('neutral');
+  expect((await client.call('threads.get', { threadId })).contextMode?.partly).toEqual(['instructions', 'hooks']);
 });
 
 test('pi titles a new thread with a tool-free request on its chosen model', async () => {

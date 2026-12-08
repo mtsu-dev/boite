@@ -82,9 +82,14 @@ test('an agent starts a light child with rules through the CLI, and the list and
   expect(await page.text('[data-testid=thread-header] [data-testid=delegation-back-parent]')).toBe('Benchmark the parser');
   expect(await page.text('[data-testid=thread-title]')).toBe('Light-count');
   expect(await page.evaluate('document.querySelector("[data-testid=thread-context-mode]").dataset.mode')).toBe('light');
-  expect(await page.evaluate('document.querySelector("[data-testid=thread-context-mode]").title')).toContain(`Its rules: ${RULES}`);
+  // The header badge's detail opens from its icon, by click, tap or keyboard, rather than a hover title.
+  await page.click('[data-testid=thread-context-mode-detail]');
+  await page.waitFor('!!document.querySelector("[data-testid=thread-context-mode-detail-text]")');
+  expect(await page.text('[data-testid=thread-context-mode-detail-text]')).toContain(`Its rules: ${RULES}`);
   await page.waitFor(settledAnimations);
   await page.screenshot(join(import.meta.dir, '.artifacts/context-mode-thread-desktop.png'));
+  await page.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+  await page.waitFor('!document.querySelector("[data-testid=thread-context-mode-detail-text]")');
   expect(page.errors()).toEqual([]);
 }, 60_000);
 

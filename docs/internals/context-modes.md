@@ -105,30 +105,40 @@ How each one does it:
   read, write, edit, find, grep`. A third-party MCP bridge installed as an
   extension goes only with hooks. pi has no switch for `SYSTEM.md`, which
   replaces its system prompt (the agent folder's, or a trusted project's
-  `.pi/SYSTEM.md`), and loads an extension its launch arguments name even under
-  `--no-extensions`: both read as `partly`.
-- **OpenCode** (`drivers/acp/opencode-context.ts`): instructions through
-  `OPENCODE_DISABLE_PROJECT_CONFIG`, `OPENCODE_DISABLE_CLAUDE_CODE`,
-  `OPENCODE_DISABLE_EXTERNAL_SKILLS` and a shadow `XDG_CONFIG_HOME`: OpenCode
-  reads its global `AGENTS.md` from there with no switch. The shadow links
-  every entry of the real one, so other programs the agent runs keep their
-  config, but the global `AGENTS.md` and skills, and copies the config files
-  without their `instructions`. OpenCode appends every config's
-  `instructions` to the others', so the file `OPENCODE_CONFIG` names and the
-  folder `OPENCODE_CONFIG_DIR` names get the same shadow, and the inline
-  config loses its own; a `{file:}` path relative to a shadowed config no
-  longer resolves. MCP servers go off by name in `OPENCODE_CONFIG_CONTENT`,
-  each one those configs, the inline one or, when it still loads, the
-  project's names (version 1 `enabled: false`, version 2
-  `servers.<name>.disabled`). Hooks run
-  as plugins: version 1 `OPENCODE_PURE` and `OPENCODE_DISABLE_DEFAULT_PLUGINS`,
-  version 2 `plugins: ["-*"]`. Tools, version 1 only: a `deny` permission for
-  each built-in left out, which removes its schema from the model request
-  (`PermissionNext.disabled`, 1.19.3), also written into the user's
-  `OPENCODE_PERMISSION`, which OpenCode merges after every config. Its `edit` permission covers `write` and
-  `apply_patch`, so keeping one keeps the three. Version 2 still sends a denied
-  tool's schema to the model, so it keeps every tool. Protected execution has
-  its own shadow configuration and ignores the mode.
+  `.pi/SYSTEM.md`), and loads an extension the launch arguments of any of
+  its profiles name even under `--no-extensions`: both read as `partly`.
+- **OpenCode** (`drivers/acp/opencode-context.ts`). OpenCode 1.19.3 reads
+  config from its global folder, the file `OPENCODE_CONFIG` names, each
+  `opencode.json(c)` from the folder up to the repository root and each
+  `.opencode` folder on that way, `~/.opencode`, the folder
+  `OPENCODE_CONFIG_DIR` names, the inline config (JSONC) and last
+  `OPENCODE_PERMISSION`, and appends every config's `instructions` to the
+  others'. Instructions through `OPENCODE_DISABLE_PROJECT_CONFIG` (the
+  project configs, `.opencode` folders and AGENTS.md files),
+  `OPENCODE_DISABLE_CLAUDE_CODE`, `OPENCODE_DISABLE_EXTERNAL_SKILLS` and
+  shadows of what loads with no switch: `XDG_CONFIG_HOME` (the global
+  `AGENTS.md`, skills and config), the `OPENCODE_CONFIG` file, the
+  `OPENCODE_CONFIG_DIR` folder and, when it gives instructions or skills,
+  `~/.opencode` through `OPENCODE_TEST_HOME`, the only variable that moves
+  it. A shadow links every entry, so other programs the agent runs keep
+  their config, but instructions and skills, and copies each config without
+  its `instructions`, its relative `{file:}` references made absolute. The
+  inline config loses its own. MCP servers go off by name in
+  `OPENCODE_CONFIG_CONTENT`, each one a loading config names, beside the
+  definition it gave (version 1 `enabled: false`, version 2
+  `servers.<name>.disabled`; OpenCode 2 drops an entry without one). Hooks
+  run as plugins: version 1 `OPENCODE_PURE` and
+  `OPENCODE_DISABLE_DEFAULT_PLUGINS`, version 2 `plugins: ["-*"]`. Tools,
+  version 1 only: a `deny` permission for each built-in left out, which
+  removes its schema from the model request (`PermissionNext.disabled`).
+  OpenCode takes the last rule that matches a tool, a merge keeps a key
+  where it first came, and an agent's own rules come after the config's, so
+  each denial is a key of its own (`webfetch*`) added last to the inline
+  config, to `OPENCODE_PERMISSION` and to each agent a config or a markdown
+  agent file names. Its `edit` permission covers `write` and `apply_patch`,
+  so keeping one keeps the three. Version 2 still sends a denied tool's
+  schema to the model, so it keeps every tool. Protected execution has its
+  own shadow configuration and ignores the mode.
 - **Codex** (`contextArgs` in `drivers/codex/protocol.ts`): instructions through
   `project_doc_max_bytes=0` and the skills switches
   (`skills.include_instructions=false`, `skills.bundled.enabled=false`,
@@ -137,8 +147,10 @@ How each one does it:
   go off by name at `thread/start` and plugins and apps on the command line.
   Hooks through `features.hooks=false`. Codex 0.174.0 applies a launch
   argument's `--enable` after every `--config`, so a feature the user enables
-  there and the mode turns off also gets `--disable` (`overUserEnables`), only
-  then, since `--disable` of a feature an older Codex does not know stops it.
+  there and Boite's own arguments turn off also gets `--disable`
+  (`overUserEnables`), only then, since `--disable` of a feature an older
+  Codex does not know stops it. A feature the user's own arguments both turn
+  off and on stays as Codex settles it.
   Codex keeps no tool list by name: `light`
   turns off its optional tools as a block (`NO_OPTIONAL_TOOLS`: web search,
   browser use, computer use, the in-app browser, image generation, `view_image`

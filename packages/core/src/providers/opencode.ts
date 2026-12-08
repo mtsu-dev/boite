@@ -38,15 +38,16 @@ export function openCodeServerReachable(executable: string, shim = BOITEOS_AGENT
 }
 
 /**
- * `env` with OpenCode 2's inline configuration (`OPENCODE_CONFIG_CONTENT`)
- * passed through `edit`. Everything else the configuration carries is kept;
+ * `env` with OpenCode's inline configuration (`OPENCODE_CONFIG_CONTENT`)
+ * passed through `edit`, written back as JSON. Everything else the configuration carries is kept;
  * one that is not a JSON object is left unchanged, since OpenCode refuses it
  * either way.
  */
 export function editInlineConfig(env: Record<string, string>, edit: (config: Record<string, unknown>) => Record<string, unknown>): Record<string, string> {
   let config: unknown;
   try {
-    config = JSON.parse(env['OPENCODE_CONFIG_CONTENT'] ?? '{}');
+    // OpenCode reads it as JSONC: comments and trailing commas.
+    config = Bun.JSON5.parse(env['OPENCODE_CONFIG_CONTENT'] ?? '{}');
   } catch {
     return env;
   }

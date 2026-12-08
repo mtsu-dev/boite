@@ -193,13 +193,16 @@ export interface ContextAbility {
   keeps?: Partial<Record<Exclude<ContextPart, 'guides'>, string>>;
 }
 
-/** A provider as `contextAbility` reads it: its launch arguments can bring parts back. */
+/**
+ * A provider as `contextAbility` reads it: the launch arguments of its
+ * profiles, one per system, can bring parts back.
+ */
 export interface ContextProvider {
   protocol: string;
   name: string;
   id?: string;
   quirks?: readonly string[];
-  launch?: { args?: readonly string[] };
+  profiles?: Partial<Record<string, { launch?: { args?: readonly string[] } }>>;
 }
 
 /** pi's built-in tools, by its own names, and what `light` keeps of them. */
@@ -233,7 +236,8 @@ export function contextAbility(provider: Omit<ContextProvider, 'name'>): Context
   if (provider.protocol === 'claude-sdk' || provider.protocol === 'echo') return ALL;
   // pi has no switch for its SYSTEM.md, and loads an extension named on its command line even under --no-extensions.
   if (provider.protocol === 'pi') {
-    const extensions = (provider.launch?.args ?? []).some(arg => arg === '-e' || arg === '--extension' || arg.startsWith('--extension='));
+    const args = Object.values(provider.profiles ?? {}).flatMap(profile => profile?.launch?.args ?? []);
+    const extensions = args.some(arg => arg === '-e' || arg === '--extension' || arg.startsWith('--extension='));
     return { ...ALL, instructions: 'some', ...(extensions ? { hooks: 'some' } : {}), light: PI_LIGHT_TOOLS,
       keeps: { instructions: 'its SYSTEM.md', hooks: 'the extensions its launch arguments name' } };
   }

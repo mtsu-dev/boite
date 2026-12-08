@@ -27,7 +27,8 @@ test('each provider starts a preset with what it can leave out and records what 
   // pi has no switch for its SYSTEM.md, and loads the extensions its launch arguments name even under --no-extensions.
   expect(checkContext(pi, 'light')).toEqual({ label: 'light', ...base, instructions: false, mcp: false, hooks: true, tools: [...PI_LIGHT_TOOLS], partly: ['instructions'] });
   expect(checkContext(pi, 'neutral')).toEqual({ label: 'neutral', ...base, instructions: false, mcp: false, hooks: false, tools: null, partly: ['instructions'] });
-  const piWithExtension = { ...pi, launch: { args: ['--extension', './rules.ts'] } };
+  // A descriptor carries its launch arguments in each system's profile.
+  const piWithExtension = { ...pi, profiles: { linux: { launch: { args: ['--extension', './rules.ts'] } } } };
   expect(checkContext(piWithExtension, 'neutral')?.partly).toEqual(['instructions', 'hooks']);
   expect(checkContext(pi, { drop: ['hooks'] })).toMatchObject({ hooks: false });
   expect(() => checkContext(piWithExtension, { drop: ['hooks'] })).toThrow('context.hooks: pi keeps the extensions its launch arguments name; on it, drop only guides, mcp');
