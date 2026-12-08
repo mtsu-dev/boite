@@ -25,7 +25,7 @@ import { RemoteDelegation } from './delegation/remote.ts';
 import { childBusy, childQuestions, childSnapshot, localMember, teamState } from './delegation/members.ts';
 import { sentBack } from './workflows/follow-up.ts';
 import type { Connection } from './router.ts';
-import { delegationLetters, holdResults, INCOMPLETE_PROVIDER_DELIVERY, pendingMail, stoppedQueuedLetter, sweepPendingMail } from './delegation/pending-mail.ts';
+import { delegationLetters, holdResults, INCOMPLETE_PROVIDER_DELIVERY, mailBatch, pendingMail, stoppedQueuedLetter, sweepPendingMail } from './delegation/pending-mail.ts';
 import { composerOwnsFollowUp } from './threads/stopped-input.ts';
 import { stageComposerResult, clearComposerResult, composerResultSuppressed, stageChildStop, stopUnscheduled } from './delegation/composer-results.ts';
 import { DeadlineTimer } from './timers.ts';
@@ -511,7 +511,7 @@ export class Delegation {
     // A cache keepalive in the way stops, and its `turn.finished` brings the result back here (`threads/cache-keepalive.ts`).
     if ((thread.status === 'queued' || thread.status === 'running') && this.#inbox(threadId).length > 0 && this.#core.threads.cacheKeepalive.yieldTo(threadId)) return;
     if (['queued', 'waiting'].includes(thread.status) || (thread.status === 'error' && ((!thread.parentThreadId && !this.remote.parentOf(threadId)) || this.#stopped.has(threadId)))) return;
-    const waiting = this.#inbox(threadId, Infinity), letters = waiting.slice(0, 4);
+    const waiting = this.#inbox(threadId, Infinity), letters = mailBatch(waiting);
     if (!letters.length || holdResults(this.#core, thread, waiting, (letter, why) => this.#update(letter, 'received', why))) return;
     const delivery = Symbol();
     this.#delivering.set(threadId, delivery);

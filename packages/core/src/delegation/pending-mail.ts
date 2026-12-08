@@ -55,6 +55,17 @@ export function sweepPendingMail(
   return { pending: rows.length, recipients };
 }
 
+/**
+ * The letters one prompt carries, in order, at most `cap`: other mail first,
+ * then the newest letter, then the oldest results, so the question, message or
+ * last result that ends a hold is in the batch it sends.
+ */
+export function mailBatch(letters: AgentLetter[], cap = 4): AgentLetter[] {
+  if (letters.length <= cap) return letters;
+  const taken = new Set([...new Set([...letters.filter(letter => letter.origin !== 'result'), letters.at(-1)!, ...letters])].slice(0, cap));
+  return letters.filter(letter => taken.has(letter));
+}
+
 /** `maxMs`: how long the oldest result an idle parent holds waits at most. Mutable for tests. */
 export const RESULT_HOLD = { maxMs: 5 * 60_000 };
 /** The status line of a held result. */
@@ -95,7 +106,8 @@ export function holdResults(core: Core, parent: ThreadSummary, waiting: AgentLet
     if (senders.has(id) || delegation.childStopped(id)) return false;
     const child = core.journal.getThread(id);
     return child !== null && !child.archived && (WORKING.has(child.status) || delegation.worktrees.isSettling(id));
-  }) || delegation.remote.members(parent.id).some(agent => !senders.has(agent.thread.id) && !agent.thread.archived && WORKING.has(agent.thread.status));
+    // A child elsewhere reports its worktree `active` until it settles after its turn, when its result follows.
+  }) || delegation.remote.members(parent.id).some(agent => !senders.has(agent.thread.id) && !agent.thread.archived && (WORKING.has(agent.thread.status) || agent.worktree?.state === 'active'));
   if (!working || resultHoldUntil(parent, waiting) === null) return false;
   // The delegation tick looks again each second while mail waits, so the cap needs no timer of its own.
   for (const letter of waiting) if (letter.error !== HELD_RESULT) held(letter, HELD_RESULT);

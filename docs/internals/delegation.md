@@ -202,7 +202,8 @@ Every parent turn rereads the whole context, so results that come minutes apart
 should not each open one. A child's result (`origin: 'result'`) to an idle
 parent waits while another of its children is still at work: `queued`,
 `running` or `waiting`, or settling its worktree, here or on another machine of
-the group as that machine last reported it. A stopped, paused or failed child
+the group as that machine last reported it (a worktree still `active` after
+its turn). A stopped, paused or failed child
 is not at work, and the children that sent the waiting results do not count.
 The results go in one turn when:
 
@@ -218,12 +219,20 @@ The results go in one turn when:
 - the parent starts a turn for another reason, which takes them, or a running
   parent's next tool boundary, as before.
 
+A prompt still carries four letters at most (`mailBatch`): other mail first,
+then the newest letter, so the one that ended the hold, then the oldest
+results; the rest go when that turn ends.
+
 A waiting result stays `received`, its `error` reading "Held until the other
 subagents finish, 5 min at most", which the letter's status mark reads in its
 tooltip and label (`AgentDiscussion.svelte`). The
 hold keeps no state in memory: `#deliver` reads it again from the letters'
-`createdAt` and the children's rows at each delivery tick, so a restarted core
-holds them for the same time and delivers each once. The rule is `holdResults`
+`createdAt` and the children's rows at each delivery tick, so nothing is lost
+or delivered twice across a restart. After a restart handoff (an update) the
+children go on and the hold resumes where it was, the cap still counted from
+`createdAt`. After a crash the team is paused (`restart`) and its results wait
+with it until the owner or the parent resumes the team; the hold is then read
+again, so results older than the cap go at once. The rule is `holdResults`
 in `delegation/pending-mail.ts`; a child whose parent is on another machine sends
 its result there, where the same rule applies.
 
