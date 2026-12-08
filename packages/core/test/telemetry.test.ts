@@ -456,6 +456,18 @@ test('startup, legacy callers, saved off and inert builds never invent a choice'
   } finally { await enabled.close(); }
 });
 
+test('leaving an Off saved by an older core counts the choice even when it kept that mode\'s receipt', async () => {
+  const f = fixture();
+  await f.telemetry.configure('off');
+  await f.telemetry.close();
+  const file = join(f.dataDir, 'telemetry.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), choice: { mode: 'basic', uuid: crypto.randomUUID(), pending: false } }));
+  f.requests.length = 0;
+  const restarted = new Telemetry(f.host, 'https://relay.example', f.send);
+  try { await restarted.configure('basic', true); await restarted.flush(); } finally { await restarted.close(); }
+  expect(f.requests.filter(r => r.path === '/consent').map(r => r.body.mode)).toEqual(['basic']);
+});
+
 test('an Off receipt left unsent by an older build is dropped, never sent', async () => {
   const f = fixture();
   await f.telemetry.configure('off');

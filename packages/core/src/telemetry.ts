@@ -239,7 +239,8 @@ export class Telemetry {
       // No relay means no consent notice and no choice to report later.
       // Off leaves no trace: not even the refusal is counted.
       const reporting = countChoice && !!this.#endpoint && mode !== 'off';
-      const report = reporting && old.choice?.mode !== mode;
+      // Leaving Off is a new choice, even when an older core kept the last receipt.
+      const report = reporting && (old.mode === 'off' || old.choice?.mode !== mode);
       if (!changed && !report) return this.state();
       const updated: Consent = { ...old, mode, forget: [...old.forget] };
       if (changed) {
