@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { clickAddProject } from './lib/views.ts';
-import { describeShell, TAURI_READY, waitForShellPage, type ShellUnderTest } from './lib/shell-diagnosis.ts';
+import { describeShell, TAURI_READY, trackShell, waitForShellPage, withShellState, type ShellUnderTest } from './lib/shell-diagnosis.ts';
 import { freshDataDir, killProcessTree, removeDirectory, startCore } from './lib/core.ts';
 import { shellProvenanceProblem } from '../../apps/shell/scripts/shell-artifact.ts';
 import { shellTarget } from '../../apps/shell/scripts/targets.ts';
@@ -259,7 +259,7 @@ function spawnHiddenShell(ownDataDir: string, debugPort?: number, resident = fal
     // Keep the hidden WebView responsive, as BrowserPage.launch does for Chrome.
     env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${debugPort} --remote-allow-origins=* --mute-audio --use-angle=d3d11 --lang=en-US --accept-lang=en-US --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding`;
   }
-  return Bun.spawn({ cmd: [EXE], env, stdout: 'ignore', stderr: 'ignore', windowsHide: true }).pid;
+  return trackShell(Bun.spawn({ cmd: [EXE], env, stdout: 'ignore', stderr: 'ignore', windowsHide: true }));
 }
 
 /**
@@ -359,6 +359,10 @@ shellTest('a resident core finishes agent work after shell exit, is adopted, and
     expect(await client.call('core.shutdown', {})).toEqual({ ok: true });
     await waitUntil(() => !pidAlive(found!.pid), RESIDENT_SHUTDOWN_TIMEOUT_MS);
     expect(pidAlive(found.pid)).toBe(false);
+  } catch (error) {
+    // A WebView2 lost near the close (1006, "the browser is closed") said nothing of the shell: its state, exit code and close records follow the failure.
+    if (shellPid === 0) throw error;
+    throw await withShellState(error, { dataDir: ownDataDir, pid: shellPid }, ownPage, found?.pid);
   } finally {
     client?.close(); await ownPage?.close();
     if (shellPid) killProcessTree(shellPid);
