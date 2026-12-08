@@ -8,7 +8,7 @@ import type {
 import { RpcFailure } from './client';
 import { FakeAgentMailboxes } from './fake-agent-mail';
 import { FakeAgentMerges } from './fake-agent-merge';
-import { fakeMovePreview } from './fake-agent-move';
+import { fakeMovePreview, fakePlain } from './fake-agent-move';
 import { FakeAgentPictures } from './fake-agent-pictures';
 import type { AgentRunner, BotParcel } from './fake-agent-runner';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
@@ -417,6 +417,7 @@ export class FakeAgents {
     if ('refused' in found) this.refuse(found.refused);
     if (agent.status === 'archived') this.refuse(`agents.move: ${agent.name} is archived; restore it before moving it`);
     if (!found.botMove || !found.agents) this.refuse(`agents.move: update Boite on ${found.name}; it cannot take a mochi from another machine yet`);
+    if (!found.botMoveBrain && !fakePlain(this.notebooks.list(agent.id).notebooks.length, this.openItems.file(agent.id))) this.refuse(`agents.move: update Boite on ${found.name} to move ${agent.name} there: its brain holds more than its memory and rules (notebooks, skills, its open list or other files), which that version would leave behind; the mochi stays here`);
     // Every thread the move archives must be idle, not only the first.
     const busy = this.busyThread(agent.id);
     if (busy) {
@@ -440,9 +441,9 @@ export class FakeAgents {
       this.sessions.delete(id);
     }
     for (const [id, routine] of [...this.routines]) if (routine.agentId === agent.id) this.routines.delete(id);
-    this.triggers.removeForAgent(agent.id);
-    this.mail.removeForAgent(agent.id);
-    // As the core: nothing of the bot stays on the machine it left, its desk included.
+    for (const store of [this.triggers, this.mail]) store.removeForAgent(agent.id);
+    // As the core, which moves its brain folder out: nothing of the bot stays on the machine it left, its notebooks, open list and desk included.
+    for (const store of [this.notebooks, this.openItems]) store.forget(agent.id);
     this.watches = this.watches.filter(watch => watch.agentId !== agent.id);
     this.entrusted = this.entrusted.filter(entry => entry.agentId !== agent.id);
     for (const map of [this.profiles, this.brains, this.configs, this.problems, this.unread, this.spend, this.passes, this.placed, this.queued]) map.delete(agent.id);
@@ -466,7 +467,7 @@ export class FakeAgents {
       triggers: this.triggers.list().filter(trigger => trigger.agentId === agent.id).length, mailboxes: this.mail.list(agent.id).length,
       connectors: this.runner?.connectors?.([agent.id]).length ?? 0,
       threads: new Set([...this.watches.filter(watch => watch.agentId === agent.id).map(watch => watch.threadId), ...this.entrusted.filter(entry => entry.agentId === agent.id).map(entry => entry.threadId)]).size,
-      grants: this.grants.filter(grant => grant.agentIds?.includes(agent.id) === true).length, merge: this.merges.info(agent.id),
+      grants: this.grants.filter(grant => grant.agentIds?.includes(agent.id) === true).length, merge: this.merges.info(agent.id), problem: agent.status === 'archived' ? `agents.move: ${agent.name} is archived; restore it before moving it` : null,
     });
   }
 

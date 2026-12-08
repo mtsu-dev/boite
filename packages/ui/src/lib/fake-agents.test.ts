@@ -3,6 +3,8 @@ import { AGENT_MEMORY_MAX, nextAgentOccurrence, type AgentProfile, type AgentRou
 import { test } from '../test/fake-client';
 import { deskState } from './agent-desk';
 import { FakeAgents } from './fake-agents';
+import type { FakeNotebooks } from './fake-client/notebooks';
+import type { FakeOpenItems } from './fake-client/open-items';
 
 const selection = { providerId: 'echo', accountId: 'a-echo', model: null, effort: null, permissionMode: 'default' as const };
 const promptOf = (messages: Message[], turnId: string) => messages.find(m => m.turnId === turnId && m.role !== 'assistant')?.parts.find(p => p.type === 'text');
@@ -274,6 +276,28 @@ test('an agent\'s own thread reads only its own agent', () => {
   agents.seedAgent({ name: 'Two', domain: '', instructions: '', avatar: '', selection, status: 'active' }, 2);
   expect(agents.snapshot(one.threadId).profiles.map(p => p.name)).toEqual(['One']);
   expect(agents.snapshot().profiles.map(p => p.name)).toEqual(['One', 'Two']);
+});
+
+test('a mochi that moves leaves nothing of its brain on the machine it left, its notebooks and open list included, as the core moves the folder out', () => {
+  const noWake = () => { throw new Error('no wakes here'); };
+  const there = new FakeAgents(() => {}, { create: (agent: AgentProfile) => `t-there-${agent.name}`, wake: noWake });
+  const here = new FakeAgents(() => {}, { create: (agent: AgentProfile) => `t-${agent.name}`, wake: noWake, archive: () => {}, member: () => ({ coreId: 'core-there', name: 'There', botMove: true, botMoveBrain: true, agents: there }) });
+  const { agent } = here.seedAgent({ name: 'Mira', domain: '', instructions: '', avatar: '', selection, status: 'paused' }, 1);
+  here.call('agents.notebook.note', { agentId: agent.id, name: 'sources', text: 'Primary sources first.' });
+  here.call('agents.open.add', { agentId: agent.id, text: 'Check the second edition.' });
+  const done = here.call('agents.open.add', { agentId: agent.id, text: 'Order the first edition.' }) as { item: { id: string } };
+  here.call('agents.open.close', { agentId: agent.id, id: done.item.id });
+  here.call('agents.move', { agentId: agent.id, machine: 'core-there' });
+  // Where the fake keeps them, read without the profile it no longer has.
+  const left = here as unknown as { notebooks: FakeNotebooks; openItems: FakeOpenItems };
+  expect(left.notebooks.recall(agent.id, { query: 'sources' }).hits).toEqual([]);
+  expect(left.openItems.file(agent.id)).toBeUndefined();
+  expect(left.openItems.archived(agent.id)).toEqual([]);
+  // All of it went.
+  const went = there as unknown as { notebooks: FakeNotebooks; openItems: FakeOpenItems };
+  expect(went.notebooks.recall(agent.id, { query: 'sources' }).hits.map(hit => hit.where)).toEqual(['sources', 'sources']);
+  expect(went.openItems.file(agent.id)).toContain('Check the second edition.');
+  expect(went.openItems.archived(agent.id).join('\n')).toContain('Order the first edition.');
 });
 
 test('the fake core holds an agent to 50 routines, an 80-character name and a 4,000-character prompt, and narrows the desk', async ({ ready }) => {

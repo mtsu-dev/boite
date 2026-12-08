@@ -4,6 +4,7 @@ import { moveBot } from './agent-move-flow';
 import { AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
 import { FakeClient } from './fake-client';
+import { fakeCore } from './fake-client/coordination';
 import { bytes } from './format';
 import { RpcFailure } from './rpc-error';
 import { Store, store as primary } from './store.svelte';
@@ -141,6 +142,15 @@ test('a brain that cannot go as it is, or that a target taking only memory and r
   expect(confirm.current).toBeNull();
   expect(second.store.error).toBe(fill(move.brainProblem, { name: 'Mira', problem }));
   expect(first.store.error).toBeNull();
+
+  // Asked all the same, the fake core refuses as the core does a target without the whole brain: nothing moves.
+  const features = fakeCore('core-second')!.core.features!;
+  features.botMoveBrain = false;
+  try {
+    await expect(first.client.call('agents.move', { agentId: mochi.id, machine: 'core-second' })).rejects.toThrow('agents.move: update Boite on Second to move Mira there: its brain holds more than its memory and rules');
+  } finally { features.botMoveBrain = true; }
+  expect((await first.client.call('agents.notebooks.list', { agentId: mochi.id })).notebooks.map(book => book.name)).toEqual(['sources']);
+  await expect(second.client.call('agents.notebooks.list', { agentId: mochi.id })).rejects.toThrow('unknown agent');
 });
 
 test('a machine that cannot count the move, or a count that fails, shows the dialog it showed before', async () => {

@@ -49,6 +49,13 @@ export const MOVE_PREVIEW_SCENARIOS: Record<string, Scenario> = {
       try {
         await refused(agent.call('agents.move.preview', { agentId }), RpcErrorCode.Refused);
       } finally { agent.disconnect(); }
+
+      // Archived, it cannot go: the preview says why and counts nothing.
+      const now = (await env.call('agents.snapshot', {})).profiles.find(profile => profile.id === agentId)!;
+      await env.call('agents.profile.save', { id: agentId, expectedRevision: now.revision, value: { ...now, status: 'archived' } });
+      const archived = await env.call('agents.move.preview', { agentId });
+      check(archived.problem === `agents.move: ${now.name} is archived; restore it before moving it`, `an archived mochi's preview: ${archived.problem}`);
+      check(archived.plain === true && archived.brain.files === 0 && archived.brain.bytes === 0, `an archived mochi's brain: ${JSON.stringify(archived.brain)}`);
     } finally {
       if (made) {
         const agent = (await env.call('agents.snapshot', {})).profiles.find(profile => profile.id === made!.id);

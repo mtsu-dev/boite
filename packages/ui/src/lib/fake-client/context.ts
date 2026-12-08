@@ -540,7 +540,7 @@ export class FakeContext {
           return { refused: `agents.move.machine: no machine ${machine} in this group; ${names.length === 0 ? 'it has no other machine' : `the others are ${names.join(', ')}`}` };
         }
         const member = fakeCore(core.coreId);
-        return { coreId: core.coreId, name: core.name, botMove: member?.core.features?.botMove === true, agents: member?.agents };
+        return { coreId: core.coreId, name: core.name, botMove: member?.core.features?.botMove === true, botMoveBrain: member?.core.features?.botMoveBrain === true, agents: member?.agents };
       },
       selfName: () => this.identity.name,
       // As the core's `ContactBotHome.retire`: the group's own Contacts bot stays; a copy beside it goes.

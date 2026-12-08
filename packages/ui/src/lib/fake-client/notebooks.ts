@@ -83,6 +83,9 @@ export class FakeNotebooks {
     this.#book(agentId).set(this.#name(name), { text, updatedAt: Date.now() });
   }
 
+  /** Every notebook of a mochi that left this machine, as its brain folder leaves with it. */
+  forget(agentId: string): void { this.#books.delete(agentId); }
+
   get(agentId: string, params: Pick<RpcParams<'agents.notebook.get'>, 'name'>): AgentNotebookText {
     const name = this.#name(params.name);
     const page = this.#book(agentId).get(name);

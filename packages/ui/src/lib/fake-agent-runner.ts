@@ -45,7 +45,7 @@ export interface AgentRunner {
 }
 
 /** A member of the group as a move sees it: its name, whether it takes bots, and its agents. */
-export interface FakeMember { coreId: string; name: string; botMove: boolean; agents: FakeAgents | undefined }
+export interface FakeMember { coreId: string; name: string; botMove: boolean; botMoveBrain: boolean; agents: FakeAgents | undefined }
 
 /** What a move carries from one fake core to another. */
 export interface BotParcel {

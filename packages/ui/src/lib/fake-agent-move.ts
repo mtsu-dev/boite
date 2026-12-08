@@ -17,6 +17,8 @@ export interface FakeMoveSource {
   threads: number;
   grants: number;
   merge: AgentMergeInfo | null;
+  /** Why it cannot move now (archived), as the core's preview says it; its brain is then not counted. */
+  problem: string | null;
 }
 
 /**
@@ -25,7 +27,7 @@ export interface FakeMoveSource {
  * notebooks and its open list) and what stays here. The fake keeps no
  * skill, run checkpoint, other file, decision book or conversation excerpt,
  * and no file past a cap or with a name a system refuses: those count zero,
- * and `problem` is null.
+ * and `problem` says only that an archived mochi does not move.
  */
 export function fakeMovePreview(source: FakeMoveSource): AgentMovePreview {
   const encoder = new TextEncoder();
@@ -33,13 +35,21 @@ export function fakeMovePreview(source: FakeMoveSource): AgentMovePreview {
   const texts = [brain.instructions, brain.memory, ...(archived.length ? [archived.join('\n')] : []), ...books, ...(open === undefined ? [] : [open])];
   // A merge whose undo waits only for the mochi to be free may still be undone here: the move ends that.
   const undoable = merge !== null && (merge.undo === null || merge.undo === 'busy' || merge.undo === 'team-full');
+  const counted = source.problem === null;
   return {
-    brain: { files: texts.length, bytes: texts.reduce((sum, text) => sum + encoder.encode(text).length, 0), notebooks: books.length, skills: 0, openItems: source.openItems, runs: 0, others: 0 },
-    plain: books.length === 0 && open === undefined,
+    brain: counted
+      ? { files: texts.length, bytes: texts.reduce((sum, text) => sum + encoder.encode(text).length, 0), notebooks: books.length, skills: 0, openItems: source.openItems, runs: 0, others: 0 }
+      : { files: 0, bytes: 0, notebooks: 0, skills: 0, openItems: 0, runs: 0, others: 0 },
+    plain: !counted || fakePlain(books.length, open),
     left: {
       triggers: source.triggers, mailboxes: source.mailboxes, connectors: source.connectors, decisions: 0, threads: source.threads, grants: source.grants,
       picture: false, merged: undoable ? merge.from.map(old => old.name) : [], messages: 0,
     },
-    problem: null,
+    problem: source.problem,
   };
+}
+
+/** Whether a fake brain holds only memory and rules, which a target without `features.botMoveBrain` takes whole (the core's `plainBrain`). */
+export function fakePlain(notebooks: number, open: string | undefined): boolean {
+  return notebooks === 0 && open === undefined;
 }
