@@ -13,9 +13,20 @@ const REPOSITORY = 'https://github.com/mtsu-dev/boite';
  * owner, and GitHub redirects the old addresses.
  */
 const OWNERS = [REPOSITORY, 'https://github.com/beboite/boite'];
-const API = 'https://api.github.com/repos/mtsu-dev/boite/releases?per_page=100';
-/** Pages of the listing read before giving up, as the desktop's fallback: a run of nightlies can push a Release off page one. */
-const PAGES = 10;
+const RELEASES = 'https://api.github.com/repos/mtsu-dev/boite/releases';
+/**
+ * The newest tag of each channel, `{"tag":"v…"}`, which scripts/ci/desktop-feed.ts
+ * moves once a release is published with its latest.json; the desktop reads it too.
+ */
+const FEED = 'https://raw.githubusercontent.com/mtsu-dev/boite/refs/heads/desktop-feed-';
+/**
+ * Releases per page of the listing, read only when the feed is missing. Each
+ * release lists its 26 assets, about 50 KB: a page of 100 passed the 4 MB cap
+ * on 2026-12-07, so a page of 20 stays near 1 MB.
+ */
+const PAGE_SIZE = 20;
+/** Pages of the listing read before giving up: a run of nightlies can push a Release off page one. */
+const PAGES = 50;
 const MAX_ARCHIVE_BYTES = 160 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 400 * 1024 * 1024;
 /** Compressed bytes inflated per step: each step holds the event loop for a few milliseconds. */
@@ -64,28 +75,53 @@ export function offerVersion(current: string, next: string, channel: 'stable' | 
   return nightly(current) === (channel === 'nightly') ? Bun.semver.order(next, current) > 0 : next !== current;
 }
 
-async function json(url: string, signal: AbortSignal): Promise<unknown> {
+/** A JSON answer of at most 4 MB; `orNull` reads a 404 as null. */
+async function json(url: string, signal: AbortSignal, orNull = false): Promise<unknown> {
   const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), headers: { accept: 'application/json' } });
+  if (response.status === 404 && orNull) return null;
   if (!response.ok) throw new Error(`Update server answered HTTP ${response.status}`);
   const text = await response.text();
   if (text.length > 4 * 1024 * 1024) throw new Error('Update metadata exceeds 4 MB');
   return JSON.parse(text);
 }
 
+type Listed = { tag_name: string; published_at: string };
+
+const channelTag = (tag: unknown, nightly: boolean): tag is string => typeof tag === 'string'
+  && tag.startsWith('v') && VERSION.test(tag.slice(1)) && tag.includes('-nightly.') === nightly;
+
+/**
+ * The release the channel's feed names, as the desktop finds it: two small
+ * answers instead of the listing; null when the feed is missing, for releases
+ * published before it.
+ */
+async function fromFeed(nightly: boolean, signal: AbortSignal): Promise<Listed | null> {
+  const feed = await json(`${FEED}${nightly ? 'nightly' : 'stable'}/latest.json`, signal, true) as { tag?: unknown } | null;
+  if (feed === null) return null;
+  if (!channelTag(feed.tag, nightly)) throw new Error(`Update feed tag must be a ${nightly ? 'nightly' : 'stable'} version tag, got ${JSON.stringify(feed.tag)}`);
+  const release = await json(`${RELEASES}/tags/${feed.tag}`, signal) as { tag_name?: unknown; draft?: unknown; published_at?: unknown };
+  if (release.tag_name !== feed.tag || release.draft !== false || typeof release.published_at !== 'string') {
+    throw new Error(`Update feed tag ${feed.tag} must name a published release`);
+  }
+  return { tag_name: feed.tag, published_at: release.published_at };
+}
+
+/** The newest release of the channel from GitHub's listing, newest first: the first page holding one holds the newest. */
+async function fromListing(nightly: boolean, signal: AbortSignal): Promise<Listed | undefined> {
+  for (let page = 1; page <= PAGES; page++) {
+    const releases = await json(`${RELEASES}?per_page=${PAGE_SIZE}&page=${page}`, signal);
+    if (!Array.isArray(releases)) throw new Error('Update release list must be an array');
+    const candidates = releases.filter(release => release && !release.draft && channelTag(release.tag_name, nightly));
+    candidates.sort((a, b) => Bun.semver.order(b.tag_name.slice(1), a.tag_name.slice(1)));
+    if (candidates[0] || releases.length < PAGE_SIZE) return candidates[0];
+  }
+  return undefined;
+}
+
 /** The newest immutable release tag of `channel`, with the same stable/nightly split as the desktop. */
 export async function findServerOffer(current: string, channel: 'stable' | 'nightly', arch: string, signal: AbortSignal): Promise<ServerOffer | null> {
   const nightly = channel === 'nightly';
-  let release: { tag_name: string; published_at: string } | undefined;
-  // The listing is newest first: the first page holding a build of the channel holds its newest.
-  for (let page = 1; page <= PAGES && !release; page++) {
-    const releases = await json(`${API}&page=${page}`, signal);
-    if (!Array.isArray(releases)) throw new Error('Update release list must be an array');
-    const candidates = releases.filter(release => release && !release.draft && typeof release.tag_name === 'string'
-      && release.tag_name.startsWith('v') && VERSION.test(release.tag_name.slice(1)) && release.tag_name.includes('-nightly.') === nightly);
-    candidates.sort((a, b) => Bun.semver.order(b.tag_name.slice(1), a.tag_name.slice(1)));
-    release = candidates[0];
-    if (releases.length < 100) break;
-  }
+  const release = await fromFeed(nightly, signal) ?? await fromListing(nightly, signal);
   if (!release || !offerVersion(current, release.tag_name.slice(1), channel)) return null;
   const version: string = release.tag_name.slice(1);
   const manifest = await json(`${REPOSITORY}/releases/download/v${version}/latest.json`, signal) as {
