@@ -172,7 +172,7 @@ test('a sibling on another machine still settling its worktree after its turn ke
     worktree: { branch: 'boite/remote-child', path: '/elsewhere', base: 'abc', state },
   }) as unknown as DelegatedAgent;
   const core = (agent: DelegatedAgent) => ({
-    journal: { db: { query: () => ({ all: () => [] }) }, getThread: () => null },
+    journal: { db: { query: () => ({ all: () => [], get: () => null }) }, getThread: () => null },
     delegation: { remote: { parentOf: () => undefined, members: () => [agent] }, childStopped: () => false, worktrees: { isSettling: () => false } },
   }) as unknown as Core;
   const held: string[] = [];
@@ -180,4 +180,34 @@ test('a sibling on another machine still settling its worktree after its turn ke
   expect(holdResults(core(remote('active')), parent, [result], (letter, why) => held.push(why))).toBe(true);
   expect(held).toEqual([HELD_RESULT]);
   expect(holdResults(core(remote('kept')), parent, [result], () => {})).toBe(false);
+});
+
+test('a question behind 100 held results still wakes the idle parent at once', async () => {
+  const s = await setup();
+  try {
+    for (let i = 0; i < 100; i++) s.h.core.delegation.send({ threadId: s.firstId, toThreadId: s.threadId, requestId: `result:burst:${i}`, text: `RESULT-${i}` }, 'result');
+    await waitFor(() => s.results().filter(letter => letter.error === HELD_RESULT).length === 100);
+    void s.turns.get(s.secondId)!.ctx.askQuestion({ text: 'URGENT-101', options: [], allowText: true, multiple: false });
+    // Before: the inbox read the 100 oldest letters only, all held results, and the question waited behind them.
+    await waitFor(() => s.wakes().length === 1);
+    expect(s.wakes()[0]).toContain('URGENT-101');
+  } finally { await s.stop(); }
+});
+
+test('results a prompt left over go in the next turn while their sibling still works', async () => {
+  const s = await setup(5);
+  try {
+    for (const [at, id] of s.ids.slice(0, 4).entries()) {
+      s.turns.get(id)!.finish(`RESULT-${at}`);
+      await waitFor(() => s.results().filter(letter => letter.error === HELD_RESULT).length === at + 1);
+    }
+    void s.turns.get(s.ids[4]!)!.ctx.askQuestion({ text: 'Tabs or spaces?', options: [], allowText: true, multiple: false });
+    await waitFor(() => s.wakes().length === 1);
+    expect(s.wakes()[0]).not.toContain('RESULT-3');
+    await s.client.call('delegation.send', { threadId: s.threadId, toThreadId: s.ids[4]!, requestId: 'answer', text: 'Use tabs.' });
+    s.turns.get(s.threadId)!.finish('Asked.');
+    // Before: the leftover result was held again while the child that asked went on working.
+    await waitFor(() => s.wakes().length === 2);
+    expect(s.wakes()[1]).toContain('RESULT-3');
+  } finally { await s.stop(); }
 });

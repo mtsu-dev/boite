@@ -25,7 +25,7 @@ import { RemoteDelegation } from './delegation/remote.ts';
 import { childBusy, childQuestions, childSnapshot, localMember, teamState } from './delegation/members.ts';
 import { sentBack } from './workflows/follow-up.ts';
 import type { Connection } from './router.ts';
-import { delegationLetters, holdResults, INCOMPLETE_PROVIDER_DELIVERY, mailBatch, pendingMail, stoppedQueuedLetter, sweepPendingMail } from './delegation/pending-mail.ts';
+import { delegationLetters, holdResults, inboxLetters, INCOMPLETE_PROVIDER_DELIVERY, mailBatch, pendingMail, stoppedQueuedLetter, sweepPendingMail } from './delegation/pending-mail.ts';
 import { composerOwnsFollowUp } from './threads/stopped-input.ts';
 import { stageComposerResult, clearComposerResult, composerResultSuppressed, stageChildStop, stopUnscheduled } from './delegation/composer-results.ts';
 import { DeadlineTimer } from './timers.ts';
@@ -473,7 +473,7 @@ export class Delegation {
   #inbox(threadId: string, limit = 4): AgentLetter[] {
     const root = this.#root(threadId), config = this.config(root.id);
     if (this.#closed || root.archived || !config.enabled || config.paused || this.#stopped.has(threadId)) return [];
-    return delegationLetters(this.#core.journal.db, threadId, 'received').filter(letter => letter.expiresAt > Date.now() && !this.retirements.silent(letter.from.threadId)).slice(0, limit);
+    return mailBatch(inboxLetters(this.#core.journal.db, threadId).filter(letter => letter.expiresAt > Date.now() && !this.retirements.silent(letter.from.threadId)), limit);
   }
   take(threadId: string, turnId: string): string | null {
     if (this.#delivering.has(threadId)) return null;

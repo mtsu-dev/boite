@@ -26,6 +26,23 @@ export function delegationLetters(db: Database, threadId: string, status: AgentL
   return rows.map(row => JSON.parse(row.data) as AgentLetter);
 }
 
+/**
+ * A recipient's received letters, oldest first: the page `delegationLetters`
+ * reads, plus beyond it the mail that ends a result hold (any letter but a
+ * result, and the newest one), so 100 held results never hide a question.
+ */
+export function inboxLetters(db: Database, threadId: string): AgentLetter[] {
+  const page = delegationLetters(db, threadId, 'received');
+  if (page.length < 100) return page;
+  const rows = db.query(`SELECT data FROM (SELECT data FROM delegation_messages WHERE recipient_id = ?1 AND status = 'received'
+    AND request_id NOT GLOB 'result:*' ORDER BY created_at, rowid LIMIT 100)
+    UNION ALL SELECT data FROM (SELECT data FROM delegation_messages WHERE recipient_id = ?1 AND status = 'received' ORDER BY created_at DESC, rowid DESC LIMIT 1)`)
+    .all(threadId) as { data: string }[];
+  const letters = new Map(page.map(letter => [letter.id, letter]));
+  for (const row of rows) { const letter = JSON.parse(row.data) as AgentLetter; if (!letters.has(letter.id)) letters.set(letter.id, letter); }
+  return [...letters.values()].sort((a, b) => a.createdAt - b.createdAt);
+}
+
 /** Ordinary letters must still expire while paused; results wait without being materialized. */
 export function pendingMail(db: Database): { root_id: string; recipient_id: string; data: string | null }[] {
   return db.query(`SELECT m.root_id, m.recipient_id, CASE WHEN m.request_id GLOB 'result:*' THEN NULL ELSE m.data END AS data
@@ -100,6 +117,9 @@ export function holdResults(core: Core, parent: ThreadSummary, waiting: AgentLet
   const delegation = core.delegation;
   if (parent.status !== 'idle' || parent.parentThreadId || delegation.remote.parentOf(parent.id)) return false;
   if (waiting.length === 0 || waiting.some(letter => letter.origin !== 'result')) return false;
+  // A result older than a letter already sent was left over by a full prompt: it goes in the next turn, held no more.
+  const oldest = Math.min(...waiting.map(letter => letter.createdAt));
+  if (core.journal.db.query(`SELECT 1 FROM delegation_messages WHERE recipient_id = ? AND status IN ('delivered', 'uncertain') AND created_at > ? LIMIT 1`).get(parent.id, oldest)) return false;
   const senders = new Set(waiting.map(letter => letter.from.threadId));
   const rows = core.journal.db.query('SELECT thread_id FROM delegated_agents WHERE root_id = ?').all(parent.id) as { thread_id: string }[];
   const working = rows.some(({ thread_id: id }) => {
