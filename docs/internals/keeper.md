@@ -82,8 +82,10 @@ it takes the shell back, masked as any output is.
    with the history as one `replay` frame, then live output in order.
 3. Anything else it held is released: a shell of a thread gone since, one that
    exited while no core was attached, an older one under the same id.
-4. `terminals.list` and `terminals.open` wait for that step, so a client that
-   connects first sees the shell, not an empty tab.
+4. `terminals.list` and `terminals.open` wait for that step and for each
+   shell's replay, or its end, 5 s at most for all of them; a replay the
+   keeper sends after a lost connection counts. A client that connects first
+   sees the shell with what it printed, not an empty tab.
 
 A core with the keeper on connects at startup, once the shells are
 restored, starting a keeper if none listens, and stays attached while it
