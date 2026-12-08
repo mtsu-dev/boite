@@ -45,3 +45,34 @@ test('browser waits for asynchronous conditions and the requested navigation', a
     server.stop(true);
   }
 }, 30_000);
+
+test('settleAnimations shows a launched page hidden while it waits and still settles before its deadline', async () => {
+  const page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width: 800, height: 600 } });
+  let other: string | undefined;
+  try {
+    await page.evaluate(`(() => {
+      window.visibilityLog = [];
+      window.frameRequests = 0;
+      document.addEventListener('visibilitychange', () => visibilityLog.push(document.visibilityState));
+      const request = requestAnimationFrame;
+      window.requestAnimationFrame = (callback) => { frameRequests += 1; return request(callback); };
+      const box = document.createElement('div');
+      box.style.cssText = 'width: 40px; height: 40px; background: black';
+      document.body.append(box);
+      box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1_000 });
+    })()`);
+    const started = performance.now();
+    const settled = page.settleAnimations();
+    await page.waitFor('frameRequests > 0');
+    // A foreground tab hides the page as the Windows runner's Chrome does after drag events.
+    ({ targetId: other } = await page.send('Target.createTarget', { url: 'about:blank', background: false }) as { targetId: string });
+    await page.waitFor(`document.visibilityState === 'hidden'`);
+    await settled;
+    expect(performance.now() - started).toBeLessThan(8_000);
+    expect(await page.evaluate('[visibilityLog, document.visibilityState, document.getAnimations().length]'))
+      .toEqual([['hidden', 'visible'], 'visible', 0]);
+  } finally {
+    if (other !== undefined) await page.send('Target.closeTarget', { targetId: other });
+    await page.close();
+  }
+}, 30_000);
