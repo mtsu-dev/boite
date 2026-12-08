@@ -9,6 +9,7 @@ import { unavailable } from '../src/errors.ts';
 import { sharedPermissionSupport } from '../src/contacts/compute-policy.ts';
 import { thrown } from './settle.ts';
 import { waitForComputeJob } from './shared-compute-fixture.ts';
+import { settled } from './agent-fixture.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnResult } from '../src/drivers/types.ts';
 
@@ -222,6 +223,9 @@ test('a send refuses remote permission disabled during its association lookup wi
     const local = await a.client.call('threads.create', {projectId: a.ref.projectId, providerId: 'echo', accountId: a.accountId, title: 'Local recipient'});
     const letter = await a.h.core.coordination.send({threadId: a.threadId, to: {coreId: a.coreId, threadId: local.id}, text: 'Local permission is unchanged', requestId: 'local-only'});
     expect(a.h.core.coordination.get(local.id).messages.some(message => message.id === letter.id)).toBe(true);
+    // The letter wakes the local thread, whose turn checkpoints the project with Git. On Windows the core's stop
+    // terminates those processes without waiting for them to exit, and a live one keeps the data folder busy.
+    await waitFor(() => settled(a.h, local.id) && a.h.core.procs.liveCount(local.id) === 0);
   } finally {lookup.mockRestore();}
 }, 30000);
 test('start and duplicate requests acknowledge a durable queued job while host admission is held', async () => {
