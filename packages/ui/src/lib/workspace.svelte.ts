@@ -32,7 +32,7 @@ import { GroupLinks } from './group-links.svelte';
 import { limitsMachine, setNotificationCore, setPushHomeClient } from './notify';
 import { pictureSources } from './agent-pictures.svelte';
 import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview, visibleMachines } from './workspace-boot';
-import { localDefault, machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
+import { distinctLabel, localDefault, machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
 import { desktopShell, mobileApp } from './shell-platform';
 
 export { machineIcons, type MachineIconName } from './machine-names';
@@ -136,6 +136,8 @@ export class Workspace {
   /** The latest notification tap waiting for the machine its thread is on. */
   #memberTap = 0;
   #lifecycle = 0;
+  /** Who named a machine this session, for when the browser keeps no storage: the owner, or the app with its default. */
+  #origin = new Map<string, 'typed' | 'default'>();
 
   machinesOr(store: Store): Machine[] {
     return visibleMachines(this, store);
@@ -303,26 +305,17 @@ export class Workspace {
     if (isThisPC(machine) && localDefault(machine.label)) machine.label = strings.machines.local; // A default saved in another language, or an older one, speaks the app's now.
   }
 
-  /** As `restoreProfile` at start, once a language is picked while the app runs. A name the owner typed, or one another machine holds, stays. */
+  /** As `restoreProfile` at start, once a language is picked while the app runs. A name the owner typed stays; one another machine holds gets this one's address beside it. */
   relabelDefaults(): void {
-    const saved = readEnvironments(), local = strings.machines.local;
-    const free = (machine: Machine) => !this.machines.some(other => other !== machine && other.label.trim().toLowerCase() === local.toLowerCase());
-    for (const m of this.machines) if (isThisPC(m) && localDefault(m.label) && free(m) && !typedName(m, saved.find(e => e.url === m.id))) m.label = local;
+    const saved = readEnvironments();
+    for (const m of this.machines) if (isThisPC(m) && (localDefault(m.label) || this.#origin.get(m.id) === 'default') && this.#origin.get(m.id) !== 'typed' && !typedName(m, saved.find(e => e.url === m.id))) {
+      m.label = strings.machines.local;
+      this.#distinct(m);
+      this.#origin.set(m.id, 'default');
+    }
   }
 
-  /**
-   * Two machines under one name cannot be told apart in a list, and a link
-   * named after a machine already listed looked like it reached that one. The
-   * newcomer takes its address beside the name; the one already there keeps its own.
-   */
-  #distinct(machine: Machine): void {
-    const taken = new Set(this.machines.filter(m => m.store !== machine.store).map(m => m.label.trim().toLowerCase()));
-    if (!taken.has(machine.label.trim().toLowerCase())) return;
-    const base = `${machine.label.trim()} (${hostOf(machine.store.endpointUrl ?? machine.id) ?? machine.id})`;
-    let label = base;
-    for (let n = 2; taken.has(label.toLowerCase()); n++) label = `${base} ${n}`;
-    machine.label = label;
-  }
+  #distinct(machine: Machine): void { machine.label = distinctLabel(machine, this.machines, hostOf(machine.store.endpointUrl ?? machine.id) ?? machine.id); }
 
   /** The machine a pairing link reaches, and the listed machine at that address if there is one. */
   linkTarget(link: string): { host: string; machine: Machine | null } | null {
@@ -340,6 +333,7 @@ export class Workspace {
     const named = label.trim() !== machine.label || typedName(machine, saved);
     machine.label = label.trim();
     this.#distinct(machine);
+    if (named) this.#origin.set(machine.id, 'typed');
     machine.icon = icon;
     try { localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...profiles(), [profileKey(machine)]: { label: machine.label, icon, named } })); } catch { /* session only */ }
     if (saved) upsertEnvironment({ ...saved, label: machine.label, ...(named ? { named: true } : {}) });

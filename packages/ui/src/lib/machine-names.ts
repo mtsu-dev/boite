@@ -60,3 +60,17 @@ export function typedName(machine: Machine, saved: StoredEnvironment | undefined
 export function localDefault(label: string): boolean {
   return label === strings.machines.local || ['This computer', 'Cet ordinateur', 'This PC', 'Ce PC', 'My computer'].includes(label);
 }
+
+/**
+ * Two machines under one name cannot be told apart in a list, and a link
+ * named after a machine already listed looked like it reached that one. The
+ * newcomer takes its address beside the name; the one already there keeps its own.
+ */
+export function distinctLabel(machine: Machine, machines: Machine[], address: string): string {
+  const taken = new Set(machines.filter(m => m.store !== machine.store).map(m => m.label.trim().toLowerCase()));
+  if (!taken.has(machine.label.trim().toLowerCase())) return machine.label;
+  const base = `${machine.label.trim()} (${address})`;
+  let label = base;
+  for (let n = 2; taken.has(label.toLowerCase()); n++) label = `${base} ${n}`;
+  return label;
+}

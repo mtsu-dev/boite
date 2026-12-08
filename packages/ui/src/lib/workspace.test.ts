@@ -37,26 +37,37 @@ test('old local labels become This computer while custom names stay intact', asy
 });
 
 test('this computer\'s default name follows a language picked while the app runs', async () => {
-  const { a } = await setup();
+  const { a, b } = await setup();
   a.localCore = false;
   a.endpointUrl = 'http://127.0.0.1:41000';
-  const before = app.machines;
-  app.machines = [{ id: a.endpointUrl, label: 'This computer', store: a }, { id: 'http://127.0.0.1:41001', label: 'Studio', store: a }];
+  b.endpointUrl = 'https://studio.tail.test';
+  const before = app.machines, labels = () => app.machines.map((machine) => machine.label);
+  app.machines = [{ id: a.endpointUrl, label: 'This computer', store: a }, { id: b.endpointUrl, label: 'Studio', store: b }];
   try {
     await setLocaleSetting('fr');
-    expect(app.machines.map((machine) => machine.label)).toEqual(['Cet ordinateur', 'Studio']);
+    expect(labels()).toEqual(['Cet ordinateur', 'Studio']);
     await setLocaleSetting('en');
-    expect(app.machines.map((machine) => machine.label)).toEqual(['This computer', 'Studio']);
-    // Another machine already under the default name: this one keeps its own, so the two stay apart.
-    app.machines = [app.machines[0]!, { id: 'http://127.0.0.1:41001', label: 'Cet ordinateur', store: a }];
+    expect(labels()).toEqual(['This computer', 'Studio']);
+    // Another machine already under the default name: this one speaks the language too, its address beside the name, and comes back after.
+    app.machines = [app.machines[0]!, { id: b.endpointUrl, label: 'Cet ordinateur', store: b }];
     await setLocaleSetting('fr');
-    expect(app.machines.map((machine) => machine.label)).toEqual(['This computer', 'Cet ordinateur']);
+    expect(labels()).toEqual(['Cet ordinateur (127.0.0.1:41000)', 'Cet ordinateur']);
+    await setLocaleSetting('en');
+    expect(labels()).toEqual(['This computer', 'Cet ordinateur']);
     // A default name the owner typed is theirs.
     upsertEnvironment({ url: a.endpointUrl, token: 'fake', paired: true, label: 'This computer', named: true });
     app.machines = [app.machines[0]!];
-    await setLocaleSetting('en');
     await setLocaleSetting('fr');
-    expect(app.machines[0]?.label).toBe('This computer');
+    expect(labels()).toEqual(['This computer']);
+    // Also when the browser keeps no storage: the name typed this session stays.
+    localStorage.clear();
+    await setLocaleSetting('en');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    app.customize(a.endpointUrl, 'Cet ordinateur');
+    vi.restoreAllMocks();
+    await setLocaleSetting('fr');
+    await setLocaleSetting('en');
+    expect(labels()).toEqual(['Cet ordinateur']);
   } finally {
     await setLocaleSetting('en');
     app.machines = before;
