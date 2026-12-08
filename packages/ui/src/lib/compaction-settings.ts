@@ -14,6 +14,9 @@ export function compactionPatch(settings: Partial<Settings> | null | undefined, 
   return target ? { compactionByType: { ...settings?.compactionByType, [target]: { ...compactionPolicy(settings, target), ...patch } } } : patch;
 }
 
+/** A patch, or one built from the policy the previous write left. */
+export type CompactionEdit = Partial<CompactionPolicy> | ((policy: CompactionPolicy) => Partial<CompactionPolicy> | null);
+
 type SettingsOwner = { readonly settings: Partial<Settings> | null | undefined; saveSettings(patch: Partial<Settings>): Promise<boolean> };
 
 /**
@@ -25,8 +28,12 @@ type SettingsOwner = { readonly settings: Partial<Settings> | null | undefined; 
 export class CompactionWrites {
   #last: Promise<unknown> = Promise.resolve();
 
-  save(machine: SettingsOwner, target: CompactionTarget | undefined, patch: Partial<CompactionPolicy>): Promise<boolean> {
-    const sent = this.#last.catch(() => undefined).then(() => machine.saveSettings(compactionPatch(machine.settings, target, patch)));
+  /** A function patch reads the policy as the previous write left it and returns null when nothing changes. */
+  save(machine: SettingsOwner, target: CompactionTarget | undefined, patch: CompactionEdit): Promise<boolean> {
+    const sent = this.#last.catch(() => undefined).then(() => {
+      const resolved = typeof patch === 'function' ? patch(compactionPolicy(machine.settings, target)) : patch;
+      return resolved ? machine.saveSettings(compactionPatch(machine.settings, target, resolved)) : true;
+    });
     this.#last = sent;
     return sent;
   }

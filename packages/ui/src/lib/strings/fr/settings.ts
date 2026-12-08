@@ -121,7 +121,7 @@ export const fr: Translation = {
     autoCompactTurnEndHint: "Deux secondes après une réponse qui n'a rien laissé en cours. Un message envoyé juste après attend la compaction. Avec une limite de jetons, à partir de 85 % de celle-ci.",
     autoCompactThreshold: 'Limite de jetons',
     autoCompactThresholdHint: "Compacte dès cette limite atteinte, quels que soient les moments sélectionnés : au prochain point sûr entre outils natifs si le protocole le permet, sinon entre deux tours. Les moments de fin de tour et d'arrière-plan compactent à partir de 85 % de cette limite (au moins 64 000 jetons) ; l'expiration du cache reste indépendante.",
-    autoCompactThresholdOff: "Désactivé : aucune limite de jetons. Les moments d'inactivité sélectionnés peuvent compacter quelle que soit la taille.",
+    autoCompactThresholdOff: "Désactivé : aucune limite de jetons. Les moments de fin de tour et d'arrière-plan peuvent compacter quelle que soit la taille ; l'expiration du cache garde son plus petit contexte ci-dessous.",
     autoCompactUnit: 'jetons',
     autoCompactFloor: "Plus petit contexte compacté avant l'expiration du cache",
     autoCompactFloorHint: "En dessous de cette taille, compacter avant l'expiration du cache de prompt coûte plus qu'il ne rapporte, et une conversation jamais rouverte paie un résumé que personne ne lit. Par défaut : 100k pour les conversations et les sous-agents, 60k pour les mochis, dont le réveil à froid l'utilise même sans ce moment.",
