@@ -39,6 +39,7 @@ describeWindows('job memory notifications', () => {
   let notices: Parameters<ProcessEventSink['memoryLimit']>[];
   let started: Set<number>;
   let memoryEvents: MemoryEvent[];
+  let exits: Promise<number>[];
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), 'boite-memory-'));
@@ -52,6 +53,7 @@ describeWindows('job memory notifications', () => {
       if (name === 'resources.memory') memoryEvents.push(payload as MemoryEvent);
     });
     started = new Set();
+    exits = [];
     procs = new ProcRegistry(journal, bus, {
       ...processPlatform,
       retain(events, guards) {
@@ -73,6 +75,8 @@ describeWindows('job memory notifications', () => {
 
   afterEach(async () => {
     await procs.killAll();
+    // TerminateJobObject returns before the processes end, and a live process's working directory cannot be removed.
+    await Promise.all(exits);
     await procs.close();
     journal.close();
     if (previousDataDir === undefined) delete process.env.BOITE_DATA_DIR;
@@ -84,6 +88,7 @@ describeWindows('job memory notifications', () => {
     const logs: string[] = [];
     bus.onAny((name, event) => { if (name === 'core.log') logs.push((event as { message: string }).message); });
     const child = procs.spawnPiped('limited', process.execPath, ['-e', ALLOCATOR], { cwd: directory });
+    exits.push(child.exited);
     const output = new Response(child.proc.stdout).text();
     await waitFor(() => started.has(child.record.pid), 5000);
     child.proc.stdin.write('40\n');
@@ -104,6 +109,7 @@ describeWindows('job memory notifications', () => {
     setProcessLimits({ agentCpuCapPercent: 75, budgetMb: 512, threadMemoryCapMb: 384, memoryReserveMb: 512 });
     for (const id of ['first', 'second']) {
       const child = procs.spawnPiped(id, process.execPath, ['-e', ALLOCATOR], { cwd: directory });
+      exits.push(child.exited);
       await waitFor(() => started.has(child.record.pid), 5000);
       let output = '';
       const reader = child.proc.stdout.getReader();
