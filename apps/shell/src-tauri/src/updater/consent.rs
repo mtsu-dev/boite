@@ -117,9 +117,12 @@ fn settle(directory: &Path, preference: &Path, in_force: Track, version: &str, n
     if first_start(directory, preference) {
         // Nobody else chose this nightly: its owner downloaded and installed it.
         let error = save_channel(directory, preference, Track::Nightly, version, now_ms).err();
-        crate::shell_log::info("updater", "shell.update.consent-installed",
-            format!("{version} starts for the first time on this data directory: installing a nightly is the consent to Nightly"),
-            serde_json::json!({ "version": version }));
+        match &error {
+            None => crate::shell_log::info("updater", "shell.update.consent-installed",
+                format!("{version} starts for the first time on this data directory: installing a nightly is the consent to Nightly"),
+                serde_json::json!({ "version": version })),
+            Some(e) => crate::shell_log::warn("updater", "shell.update.consent-installed", e.clone(), serde_json::json!({ "version": version })),
+        }
         return Settled { channel: Track::Nightly, moved: read_moved(directory), error };
     }
     let error = write_atomic(preference, &serde_json::to_vec(&Track::Stable).unwrap()).err()
@@ -139,12 +142,13 @@ fn settle(directory: &Path, preference: &Path, in_force: Track, version: &str, n
 
 /// The channel an app starts on. Only an app that updates itself moves: Boite
 /// Dev, debug builds and test shells follow no channel. A preference saved by
-/// the move replaces an error reading the old one.
+/// the move replaces an error reading the old one; a consent a first start
+/// could not record is shown.
 pub(super) fn start(supported: bool, directory: &Path, preference: &Path, in_force: Track, version: &str,
     error: &mut Option<String>) -> (Track, Option<Moved>) {
     if !supported { return (in_force, read_moved(directory)); }
     let settled = settle(directory, preference, in_force, version, crate::shell_log::unix_ms());
-    if settled.channel != in_force { *error = settled.error; }
+    if settled.channel != in_force || settled.error.is_some() { *error = settled.error; }
     (settled.channel, settled.moved)
 }
 
@@ -207,6 +211,18 @@ mod tests {
         std::fs::write(d.0.join("journal.db"), []).unwrap();
         let later = settle(&d.0, &preference, Track::Nightly, "2.1.0-nightly.20261209.1", NOW + 86_400_000);
         assert_eq!(later.channel, Track::Nightly);
+    }
+
+    #[test]
+    fn a_first_start_that_cannot_record_the_consent_says_so() {
+        let d = dir("unwritable");
+        // A directory where the consent file goes: the rename onto it fails.
+        std::fs::create_dir_all(d.0.join(CONSENT_FILE).join("x")).unwrap();
+        let preference = d.0.join("update-channel.json");
+        let mut error = None;
+        let (channel, _) = start(true, &d.0, &preference, Track::Nightly, NIGHTLY, &mut error);
+        assert_eq!(channel, Track::Nightly);
+        assert!(error.is_some_and(|e| e.contains(CONSENT_FILE)));
     }
 
     #[test]
