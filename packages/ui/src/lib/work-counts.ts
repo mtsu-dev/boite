@@ -120,7 +120,8 @@ export interface WorkRow<M> {
 
 /**
  * The conversations behind threadsAtWork and subagentsAtWork, one row each: every thread at work, and the conversation
- * each subagent at work serves (its nearest ancestor that is not itself a subagent), with how many of them it has. The
+ * each subagent at work serves (its root ancestor, or the subagent itself when this machine does not hold its parent),
+ * with how many of them it has. The
  * desktop list's foot lists them so its counts lead somewhere.
  */
 export function workRows<M>(machines: readonly { machine: M; store: Pick<Store, 'projects' | 'threads' | 'threadsOf' | 'subagents' | 'pendingQuestions' | 'pendingPermissions'> }[]): WorkRow<M>[] {
@@ -142,7 +143,7 @@ export function workRows<M>(machines: readonly { machine: M; store: Pick<Store, 
         if (!parent) break;
         root = parent;
       }
-      if (root === helper) continue;
+      // A helper whose parent this machine does not hold stands as its own row, so the total matches subagentsAtWork.
       let row = listed.get(root.id);
       if (!row) {
         row = { machine, thread: root, helpers: 0, working: false };

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'vitest';
 import { FakeClient } from './fake-client';
 import { Store } from './store.svelte';
-import { agentsAtWork, subagentsAtWork, threadsAtWork } from './work-counts';
+import { agentsAtWork, subagentsAtWork, threadsAtWork, workRows } from './work-counts';
 
 const stores: Store[] = [];
 afterEach(() => { for (const store of stores.splice(0)) { store.client?.close(); store.detach(); } });
@@ -88,4 +88,17 @@ test("the Threads button's second number counts the subagents at work, a bot's h
   child({ projectId: 'p-boite' });
   store.projects = store.projects.map(entry => entry.id === 'p-boite' ? { ...entry, archived: true } : entry);
   expect(subagentsAtWork([store])).toBe(0);
+});
+
+test("the foot's At work list keeps a subagent whose parent this machine does not hold, so its total matches the phone's", async () => {
+  const store = await ready();
+  const rest = { status: 'idle' as const, openQuestions: 0, backgroundWork: null, backgroundWait: null, unread: false };
+  // t-descriptors runs as the subagent of a conversation this machine has not loaded (deleted, or not yet in the list).
+  store.threads = store.threads.map(thread => thread.id === 't-descriptors'
+    ? { ...thread, ...rest, status: 'running' as const, parentThreadId: 't-missing' }
+    : { ...thread, ...rest });
+  expect(subagentsAtWork([store])).toBe(1);
+  const rows = workRows([{ machine: 'local', store }]);
+  expect(rows.map(row => [row.thread.id, row.helpers, row.working])).toEqual([['t-descriptors', 1, false]]);
+  expect(rows.reduce((sum, row) => sum + row.helpers, 0)).toBe(subagentsAtWork([store]));
 });
