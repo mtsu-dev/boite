@@ -68,7 +68,12 @@ export function applyWaitingDone(ctx: FakeContext, threadId: ThreadId): void {
 export function markThreadRead(ctx: FakeContext, thread: Thread): void {
   thread.unread = false;
   ctx.touch(thread);
-  if (thread.archived || thread.agentDoneAt == null) return;
+  readAgentDone(ctx, thread);
+}
+
+/** The thread's answer is read: a Done its agent asked for lands now. */
+export function readAgentDone(ctx: FakeContext, thread: Thread): void {
+  if (thread.archived || thread.unread || thread.agentDoneAt == null) return;
   attempt(ctx, thread, () => apply(ctx, thread), () => { thread.agentDoneAt = null; ctx.touch(thread); });
 }
 

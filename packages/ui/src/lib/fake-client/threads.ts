@@ -4,7 +4,7 @@ import { startAutoGoal, startsAutoGoal } from './activity';
 import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
 import { trustContactMail } from './contact-hold';
 import { dismissMergedPr } from './merged-pr-archive';
-import { agentDoneMethods, markThreadRead } from './agent-done';
+import { agentDoneMethods, markThreadRead, readAgentDone } from './agent-done';
 import { assertIdleFamily } from './completion';
 import { DEFAULT_THREAD_DONE_RETENTION_DAYS, DEFAULT_THREAD_DELETION_RETENTION_DAYS, attachmentError, imageAttachmentBlocker, previewReferencesError, MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES, RpcErrorCode, type AgentProfile, type AgentWhere, type Attachment, type Message, type MessageId, type MoveEnd, type PreviewReference, type RpcParams, type Thread } from '@boite/contracts';
 import { steerUser } from './user-steering';
@@ -406,6 +406,7 @@ export function threadMethods(ctx: FakeContext) {
         thread.unread = snapshot.unread = false;
         if (interruptionAt !== undefined) thread.interruptionReadAt = snapshot.interruptionReadAt = interruptionAt;
         ctx.touch(thread);
+        readAgentDone(ctx, thread);
       }
       const opened = params.open.requests === false ? {} : {
         permissions: [...ctx.pendingPermissions.values()].map(item => item.request).filter(item => item.threadId === thread.id).sort((a, b) => a.createdAt - b.createdAt),

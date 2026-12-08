@@ -139,6 +139,18 @@ test('Mark all as read clears every failure and agent\'s Done, never a decision;
   expect(after.map(row => [row.thread.id, row.kind]).sort()).toEqual([['asks', 'question'], ['push', 'permission']]);
 });
 
+test('a parent brought in by its failed sub-agent is that failure\'s row: Mark all as read leaves its own finished turn unread', () => {
+  const threads = [
+    thread('parent', { unread: true, updatedAt: NOW - 1_000 }),
+    thread('child', { status: 'error', unread: true, parentThreadId: 'parent' as ThreadSummary['parentThreadId'] })
+  ];
+  const machine = { id: 'local', store: { pendingQuestions: [], pendingPermissions: [], subagents: () => null } };
+  const feed = activityFeed(threads.map(t => ({ machine, thread: t, project: undefined })));
+  expect(feed.map(row => [row.thread.id, row.kind, row.section])).toEqual([['parent', null, 'needs'], ['child', 'failed', 'needs']]);
+  expect(readableThreads(feed)).toEqual(new Map([[machine, [{ threadId: 'child' }]]]));
+  expect(stateInbox(threads, [], [], () => null).map(row => [row.threadId, row.kind])).toEqual([['parent', 'failed'], ['child', 'failed']]);
+});
+
 test('a mochi comes into Activity for its own request only: a permission its sub-agent holds is the sub-agent\'s row', () => {
   const mochi = thread('mochi', { status: 'running', agentSessionId: 'mochi' as ThreadSummary['agentSessionId'] });
   const child = thread('child', { status: 'waiting', parentThreadId: 'mochi' as ThreadSummary['parentThreadId'] });

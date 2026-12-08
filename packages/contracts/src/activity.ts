@@ -207,6 +207,19 @@ export function activityThreadState(thread: ThreadSummary, delegated: Delegated)
 }
 
 /**
+ * The state Activity lists a thread under, or null when it is in Activity only
+ * for its sub-agents' event: a failure until it is read, a finished turn only
+ * when its agent put it toward Done (`agentDoneAt`). A row's kind, and what
+ * "Mark all as read" clears, come from this, never from the raw state.
+ */
+export function activityListedState(thread: ThreadSummary, delegated: Delegated): ThreadState | null {
+  const kind = activityThreadState(thread, delegated);
+  if (kind === null || !LISTED.has(kind)) return null;
+  if (kind === 'error') return thread.unread ? kind : null;
+  return kind === 'done' && thread.agentDoneAt == null ? null : kind;
+}
+
+/**
  * Activity's rows in its order, each one event: the one derivation behind the page, its sections, the rail's badge,
  * the phone's tab, a project's "Needs you" count and `boite state inbox`, so none of them can disagree. It keeps only
  * the threads `feedThread` keeps, whatever `all` holds. A mochi's own conversation (`agentSessionId`) comes in only while it
@@ -226,12 +239,7 @@ export function activityEvents<E extends ActivitySource<{ id: string; store: Row
   const byKey = new Map(entries.map(entry => [key(entry), entry]));
   const live = new Set(all.map(entry => key(entry)));
   const parentOf = (entry: E) => entry.thread.parentThreadId ? byKey.get(key(entry, entry.thread.parentThreadId)) : undefined;
-  const listedKind = (entry: E): ThreadState | null => {
-    const kind = stateOf(entry);
-    if (kind === null || !LISTED.has(kind)) return null;
-    if (kind === 'error') return entry.thread.unread ? kind : null;
-    return kind === 'done' && entry.thread.agentDoneAt == null ? null : kind;
-  };
+  const listedKind = (entry: E) => activityListedState(entry.thread, rowAsks(entry.machine.store, entry.thread.id));
   const children = new Map<string, E[]>();
   const tops = new Map<string, E>();
   for (const entry of entries) {

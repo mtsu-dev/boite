@@ -129,6 +129,23 @@ describe('agent.done', () => {
     expect(stateInbox(h.core.threads.list({}), [], [], () => null).some(row => row.threadId === threadId)).toBe(false);
   });
 
+  test('a restore asked on a thread still open drops the held Done, so the next read leaves it open', async () => {
+    holdingEcho();
+    const { threadId } = await echoThread(h, client);
+    await client.call('turns.start', { threadId, prompt: 'first answer' });
+    await waitFor(() => h.core.threads.require(threadId).status === 'idle' && h.core.threads.require(threadId).unread);
+    const agent = await connect(h.url, h.core.agents.tokenFor(threadId));
+    try {
+      expect(await agent.call('agent.done', { threadId })).toEqual({ threadId, when: 'read' });
+    } finally { agent.close(); }
+    await waitFor(() => h.core.threads.require(threadId).agentDoneAt != null);
+    await client.call('threads.archive', { threadId, archived: false });
+    expect(h.core.threads.require(threadId).agentDoneAt ?? null).toBeNull();
+    await client.call('threads.markRead', { threadId });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(h.core.threads.require(threadId)).toMatchObject({ archived: false, unread: false });
+  });
+
   test('on an idle thread it puts the thread in Done at once', async () => {
     holdingEcho();
     const { threadId } = await echoThread(h, client);

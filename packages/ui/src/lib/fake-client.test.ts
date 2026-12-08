@@ -1775,6 +1775,14 @@ test('fake agent.done puts its own thread in Done when the turn ends, refuses a 
   expect(kept.messages.filter(message => message.role === 'system').flatMap(message => message.parts)).toContainEqual({ type: 'text',
     text: 'The agent asked to put this thread in Done; it stays open: threadId: background work is still running; expected an idle conversation family' });
 
+  // Opening the thread reads its answer: the held Done lands as it does on a mark as read.
+  const { id: openedId } = await newThread(client);
+  const answered = await client.call('turns.start', { threadId: openedId, prompt: 'Report.' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: openedId })).turns.find(row => row.id === answered.id)?.status).toBe('done'));
+  expect(await client.call('agent.done', { threadId: openedId })).toEqual({ threadId: openedId, when: 'read' });
+  await client.call('threads.get', { threadId: openedId, open: { markRead: true } });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: openedId })).archived).toBe(true));
+
   // A sub-thread goes with its parent.
   const { id: rootId } = await newThread(client);
   const run = await client.call('workflows.start', { threadId: rootId, requestId: 'agent_done_child', plan: { name: 'Child', steps: [{ id: 'one', task: 'Look.' }] } });
