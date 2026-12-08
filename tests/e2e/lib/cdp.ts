@@ -42,8 +42,8 @@ const SETTLE_NAME_CHARS = 40;
  * In-page wait for drawn finite animations and fonts. Returns any unfinished work at the deadline.
  * Its first entry then says whether the page drew: the callbacks of its own
  * frame loop, which it counts without requesting a frame more, the first and
- * last of their timestamps, and `document.timeline.currentTime` read after
- * the deadline. Each animation after it carries its `currentTime` and end
+ * last of their timestamps, and `document.timeline.currentTime` and the
+ * page's visibility read after the deadline. Each animation after it carries its `currentTime` and end
  * time. Names only, each cut to `SETTLE_NAME_CHARS`: CSS animation or
  * transition property, first class and font, never an animation's free `id`
  * or page text.
@@ -53,7 +53,7 @@ export const SETTLE_ANIMATIONS = `new Promise((resolve) => {
   const started = performance.now();
   const name = (value) => String(value).slice(0, ${SETTLE_NAME_CHARS});
   const ms = (value) => value === null || value === undefined ? String(value) : Math.round(Number(value)) + ' ms';
-  const clock = () => 'settle loop: ' + frames + ' requestAnimationFrame callbacks in ' + ms(performance.now() - started) + ' of setTimeout time, their timestamps ' + (frames === 0 ? 'none' : ms(firstFrame) + ' to ' + ms(lastFrame)) + ', document.timeline.currentTime now ' + ms(document.timeline.currentTime);
+  const clock = () => 'settle loop: ' + frames + ' requestAnimationFrame callbacks in ' + ms(performance.now() - started) + ' of setTimeout time, their timestamps ' + (frames === 0 ? 'none' : ms(firstFrame) + ' to ' + ms(lastFrame)) + ', document.timeline.currentTime now ' + ms(document.timeline.currentTime) + ', page ' + document.visibilityState;
   const unfinished = () => watched.filter(pending)
     .map((a) => name(a.animationName ?? a.transitionProperty ?? 'animation') + ' on .' + name(String(a.effect?.target?.className ?? '?').split(' ')[0]) + ' ' + a.playState + (a.pending ? ' pending' : '') + ' at ' + ms(a.currentTime) + ' of ' + ms(a.effect?.getComputedTiming().endTime)).concat(fonts ? [] : [...document.fonts].filter((f) => f.status === 'loading').map((f) => 'font ' + name(f.family) + ' ' + name(f.weight) + ' loading').concat(['document.fonts ' + document.fonts.status]));
   const report = () => { const items = unfinished(); return [clock(), ...items.slice(0, ${SETTLE_REPORT_ITEMS})].concat(items.length > ${SETTLE_REPORT_ITEMS} ? ['and ' + (items.length - ${SETTLE_REPORT_ITEMS}) + ' more'] : []); };
@@ -793,6 +793,14 @@ ${await this.#historyReport()}`);
    * drawn, since the page can hide content while an animation runs.
    */
   async settleAnimations(): Promise<void> {
+    // A hidden page draws no frame, so nothing it animates can finish. Chrome
+    // on the Windows runner hides a page it launched by itself: about 100 ms
+    // after drag events over the phone layout, in 13 of 50 runs, until
+    // `Page.bringToFront` (2026-12-08). A page someone else launched, such as
+    // the hidden test shell, stays as its launcher left it.
+    if (this.#proc !== null && await this.evaluate<string>('document.visibilityState') === 'hidden') {
+      await this.send('Page.bringToFront', {});
+    }
     // The page gives up first, so the frame pump never outlives the call.
     const running = await this.evaluate<string[] | null>(SETTLE_ANIMATIONS);
     if (running) {
