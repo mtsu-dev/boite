@@ -67,6 +67,10 @@ its card opens once with that message. Got it, closing the card or starting an
 update from it puts the message away. To stay on Nightly, choose it again in
 Settings, Machines and updates and confirm.
 
+A nightly you download and install on a computer where Boite never ran stays
+on Nightly: installing it counts as your confirmation, on Windows, macOS and
+Linux.
+
 When the Release found cannot read your data yet, the card says so and Boite
 stays on the version it runs: the move finishes with the next Release that can
 read it.
