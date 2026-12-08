@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import {
   AGENT_BUILTINS, AGENT_DAILY_BUDGET, AGENT_NOTIFY, AGENT_PICTURE_MAX_BYTES, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, AGENT_WATCH_MINUTES,
-  checkAgentRights, type AgentBuiltin, type AgentMovePreview, type AgentMoveResult, type AgentNotify, type AgentRights, type AgentSchedule, type AgentSelection,
+  checkAgentRights, MOVE_BRAIN_MAX, type AgentBuiltin, type AgentMovePreview, type AgentMoveResult, type AgentNotify, type AgentRights, type AgentSchedule, type AgentSelection,
 } from '@boite/contracts';
 import { invalidParams } from '../errors.ts';
 import { checkMoveHistory, type MoveHistory } from '../threads/move-history.ts';
@@ -15,14 +15,8 @@ import { BRAIN_FILES_MAX, BRAIN_TOTAL_MAX, isSha, sizeText, type brainCounts } f
 import { checkSchedule } from './routines.ts';
 import { boolean, ids, integer, object, oneOf, text } from './validation.ts';
 
-/** The brain files a target older than `features.botMoveBrain` takes, in this order. */
+/** The brain files a target older than `features.botMoveBrain` takes, in this order, at most `MOVE_BRAIN_MAX` bytes together (contracts). */
 export const MOVED_BRAIN_FILES = ['AGENTS.md', 'MEMORY.md', MEMORY_ARCHIVE] as const;
-/**
- * What those files may weigh together, in UTF-8 bytes, for such a target: it
- * refuses more, and they ride in the `bot.move` payload itself. The whole
- * brain goes in its own requests (`move-brain.ts`, `BRAIN_TOTAL_MAX`).
- */
-export const MOVE_BRAIN_MAX = 96_000;
 /** Facts still waiting for the bot. */
 export const MOVE_FACTS_MAX = 100;
 /**

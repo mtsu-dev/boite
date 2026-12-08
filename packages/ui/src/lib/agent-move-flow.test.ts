@@ -153,6 +153,35 @@ test('a brain that cannot go as it is, or that a target taking only memory and r
   await expect(second.client.call('agents.notebooks.list', { agentId: mochi.id })).rejects.toThrow('unknown agent');
 });
 
+test('a target taking only memory and rules refuses them past 96,000 bytes in UTF-8, characters aside, before anything moves, and takes them at 96,000', async () => {
+  const { first, second, mochi } = await setup();
+  const save = async (memory: string) => {
+    const brain = await first.client.call('agents.brain.get', { agentId: mochi.id });
+    // 'é' weighs two bytes in UTF-8: 64,000 here in 32,000 characters.
+    await first.client.call('agents.brain.save', { agentId: mochi.id, expectedRevision: brain.revision, instructions: 'é'.repeat(32_000), memory });
+  };
+  const features = fakeCore('core-second')!.core.features!;
+  features.botMoveBrain = false;
+  try {
+    // '€' weighs three: 32,001 bytes in 10,667 characters, so 96,001 bytes in 42,667 characters, the byte past the cap in MEMORY.md.
+    const over = '€'.repeat(10_667);
+    await save(over);
+    const folder = (await first.client.call('agents.brain.get', { agentId: mochi.id })).path;
+    await expect(first.client.call('agents.move', { agentId: mochi.id, machine: 'core-second' }))
+      .rejects.toThrow(`agents.move: brain.MEMORY.md: Mira's brain files come to more than the 96000 bytes Second takes; update Boite there, or shorten ${folder}/MEMORY.md first`);
+    expect((await first.client.call('agents.snapshot', {})).profiles.find(profile => profile.id === mochi.id)?.status).toBe('paused');
+    expect((await first.client.call('agents.brain.get', { agentId: mochi.id })).memory).toBe(over);
+    expect((await second.client.call('agents.snapshot', {})).profiles.some(profile => profile.id === mochi.id)).toBe(false);
+
+    // One byte fewer, at the cap: it goes whole.
+    const fits = `${'€'.repeat(10_666)}..`;
+    await save(fits);
+    expect((await first.client.call('agents.move', { agentId: mochi.id, machine: 'core-second' })).machine).toBe('core-second');
+    expect((await second.client.call('agents.brain.get', { agentId: mochi.id })).memory).toBe(fits);
+    await expect(first.client.call('agents.brain.get', { agentId: mochi.id })).rejects.toThrow('unknown agent');
+  } finally { features.botMoveBrain = true; }
+});
+
 test('a machine that cannot count the move, or a count that fails, shows the dialog it showed before', async () => {
   const { first, mochi, view } = await setup();
   const move = strings.agents.move;

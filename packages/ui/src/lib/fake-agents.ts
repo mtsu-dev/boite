@@ -8,7 +8,7 @@ import type {
 import { RpcFailure } from './client';
 import { FakeAgentMailboxes } from './fake-agent-mail';
 import { FakeAgentMerges } from './fake-agent-merge';
-import { fakeMovePreview, fakePlain } from './fake-agent-move';
+import { fakeMovePreview, fakeOlderTargetRefusal } from './fake-agent-move';
 import { FakeAgentPictures } from './fake-agent-pictures';
 import type { AgentRunner, BotParcel } from './fake-agent-runner';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
@@ -417,7 +417,7 @@ export class FakeAgents {
     if ('refused' in found) this.refuse(found.refused);
     if (agent.status === 'archived') this.refuse(`agents.move: ${agent.name} is archived; restore it before moving it`);
     if (!found.botMove || !found.agents) this.refuse(`agents.move: update Boite on ${found.name}; it cannot take a mochi from another machine yet`);
-    if (!found.botMoveBrain && !fakePlain(this.notebooks.list(agent.id).notebooks.length, this.openItems.file(agent.id))) this.refuse(`agents.move: update Boite on ${found.name} to move ${agent.name} there: its brain holds more than its memory and rules (notebooks, skills, its open list or other files), which that version would leave behind; the mochi stays here`);
+    const older = found.botMoveBrain ? null : fakeOlderTargetRefusal(agent.name, this.getBrain(agent.id), this.notebooks.list(agent.id).notebooks.length, this.openItems.file(agent.id), found.name); if (older !== null) this.refuse(older);
     // Every thread the move archives must be idle, not only the first.
     const busy = this.busyThread(agent.id);
     if (busy) {

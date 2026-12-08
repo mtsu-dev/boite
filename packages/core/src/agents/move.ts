@@ -43,7 +43,7 @@
 import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AGENT_OPEN_FILE, type AgentMovePreview, type AgentMoveResult, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSession,
+  AGENT_OPEN_FILE, MOVE_BRAIN_MAX, type AgentMovePreview, type AgentMoveResult, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSession,
   type CoordinationPeer, type Os, type RpcParams, type ThreadSummary,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -56,7 +56,7 @@ import { remoteGrant } from './group-bots.ts';
 import { brainCounts, isSha, packPieces, piecesPayload, plainBrain, readBrain } from './move-brain.ts';
 import { BotArrivals } from './move-in.ts';
 import {
-  MOVE_BRAIN_MAX, MOVE_FACTS_MAX, MOVE_PAYLOAD_MAX, MOVED_BRAIN_FILES, print,
+  MOVE_FACTS_MAX, MOVE_PAYLOAD_MAX, MOVED_BRAIN_FILES, print,
   type BotMovePayload, type Missing, type MovedSettings, type MovedTree, type MoveLeft, type Receipt,
 } from './move-payload.ts';
 import { rootThread } from './spend.ts';

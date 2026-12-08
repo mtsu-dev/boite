@@ -332,6 +332,13 @@ export interface AgentQueuedMove {
   at: number;
 }
 /**
+ * What the brain files a target older than `features.botMoveBrain` takes
+ * (AGENTS.md, MEMORY.md and its archive) may weigh together, in UTF-8 bytes:
+ * they ride in the move's payload itself, and that target refuses more. The
+ * core and the fake client refuse past it before anything moves.
+ */
+export const MOVE_BRAIN_MAX = 96_000;
+/**
  * What a move of a mochi would take and leave (`agents.move.preview`), for the
  * confirmation the owner reads before the click. Nothing is written.
  */

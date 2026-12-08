@@ -1,4 +1,4 @@
-import type { AgentBrain, AgentMergeInfo, AgentMovePreview } from '@boite/contracts';
+import { MOVE_BRAIN_MAX, type AgentBrain, type AgentMergeInfo, type AgentMovePreview } from '@boite/contracts';
 
 /** What the fake `agents.move.preview` reads of one mochi (`fake-agents.ts`). */
 export interface FakeMoveSource {
@@ -52,4 +52,24 @@ export function fakeMovePreview(source: FakeMoveSource): AgentMovePreview {
 /** Whether a fake brain holds only memory and rules, which a target without `features.botMoveBrain` takes whole (the core's `plainBrain`). */
 export function fakePlain(notebooks: number, open: string | undefined): boolean {
   return notebooks === 0 && open === undefined;
+}
+
+/**
+ * Why a target without `features.botMoveBrain` (`machine`) refuses this mochi's
+ * brain, as the core does before anything moves (`agents/move.ts`), or null: a
+ * brain with more than memory and rules, or those past `MOVE_BRAIN_MAX` bytes in
+ * UTF-8, counted file by file in the order the core reads them. The fake keeps
+ * no memory archive.
+ */
+export function fakeOlderTargetRefusal(name: string, brain: AgentBrain, notebooks: number, open: string | undefined, machine: string): string | null {
+  if (!fakePlain(notebooks, open)) {
+    return `agents.move: update Boite on ${machine} to move ${name} there: its brain holds more than its memory and rules (notebooks, skills, its open list or other files), which that version would leave behind; the mochi stays here`;
+  }
+  const encoder = new TextEncoder();
+  let weight = 0;
+  for (const [file, text] of [['AGENTS.md', brain.instructions], ['MEMORY.md', brain.memory]] as const) {
+    weight += encoder.encode(text).length;
+    if (weight > MOVE_BRAIN_MAX) return `agents.move: brain.${file}: ${name}'s brain files come to more than the ${MOVE_BRAIN_MAX} bytes ${machine} takes; update Boite there, or shorten ${brain.path}/${file} first`;
+  }
+  return null;
 }
