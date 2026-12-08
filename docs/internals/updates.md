@@ -299,7 +299,9 @@ answer is under five minutes old reuses that answer, and a check asked while
 one of that channel runs waits for its result. A 403 or 429 that is GitHub's
 rate limit holds automatic checks for the time it names (`Retry-After`, else
 `X-RateLimit-Reset`), or for one minute doubled per refusal in a row when it
-names none, always between one minute and one hour. The card shows the wait,
+names none, always between one minute and one hour. The card shows the wait
+when the refusal blocks the lookup and no cached package can be restored (a
+refused tag lookup after the feed reads the manifest instead, without a wait),
 and the log gets one `shell.update.limited` warning per refusal instead of an
 error. Check for updates and a channel change always ask GitHub
 (`apps/shell/src-tauri/src/update_throttle.rs`). A check reads the channel's
