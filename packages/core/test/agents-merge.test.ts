@@ -533,3 +533,18 @@ test('rules past what AGENTS.md holds: what they share kept once, each one\'s ow
     expect(readFileSync(join(brainOf(h, id), 'AGENTS.md'), 'utf8')).toBe(texts.get(id)!);
   }
 });
+
+test('their rules are counted as the merged AGENTS.md would hold them: one character past what a turn reads sends them to the domain notebooks, not one before', async () => {
+  const { h, owner } = await start();
+  const ada = await mochi(h, owner, 'Ada');
+  const bea = await mochi(h, owner, 'Bea');
+  // The texts the fake client's twin test counts (`AgentMergeDialog.test.ts` in packages/ui): a marked block and a section both hold, then each one's own.
+  const house = '<!-- house -->\n## House\n\nAsk before deleting anything.\n<!-- /house -->';
+  const rules = (name: string, fill: string, length: number) => `${house}\n\n## Sources\n\nCite them.\n\n## ${name}\n\n${fill.repeat(length)}\n`;
+  put(join(brainOf(h, bea.id), 'AGENTS.md'), rules('Bea', 'b', 15_000));
+  for (const [length, characters, split] of [[16_675, 32_001, true], [16_674, 32_000, false]] as const) {
+    put(join(brainOf(h, ada.id), 'AGENTS.md'), rules('Ada', 'a', length));
+    const plan = (await owner.call('agents.merge.preview', { agentIds: [ada.id, bea.id], into: ada.id })).plan!;
+    expect(plan.rules).toEqual({ characters, max: 32_000, shared: 2, split });
+  }
+});

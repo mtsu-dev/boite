@@ -34,7 +34,7 @@ import { dirname, join } from 'node:path';
 import {
   AGENT_DAILY_BUDGET, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOK_NAME_MAX, AGENT_NOTEBOOKS_MAX, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_ITEMS_MAX, AGENT_OPEN_MAX,
   AGENT_OPEN_TEXT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
-  mergedAgentRights, agentFaceAvatar, notebookName, openItemLine, parseOpenItem, spentAgentRoutine, strictestPermissionMode,
+  mergedAgentRights, agentFaceAvatar, notebookName, openItemLine, parseOpenItem, domainRulesLines, mergedRulesFile, rulesTogether, spentAgentRoutine, strictestPermissionMode,
   type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams, type AgentMergePlan, type AgentMergePreview, type AgentMergeProblem,
   type AgentMergeResult, type AgentMergeUndoBlock, type AgentOpenItem, type AgentProfile, type AgentRoutine, type AgentRuntimeConfig, type AgentSession,
   type AgentTrigger, type RpcParams, type RpcResult,
@@ -45,7 +45,6 @@ import { newId } from '../ids.ts';
 import type { TeamMerge } from '../teams/store.ts';
 import { checkBrainPath, createBrainFile, readBrainFile, TEMPORARY_FILE } from './brain-files.ts';
 import { MEMORY_ARCHIVE } from './context.ts';
-import { mergedRules } from './merge-rules.ts';
 import { NOTEBOOKS } from './notebooks.ts';
 import { ARCHIVE_HEADER } from './open-items.ts';
 import { BRAIN_FILES } from './resident.ts';
@@ -404,17 +403,8 @@ export class BotMerges {
     // Brain rules: Boite's start, the parts they share once, then each one's own under its name. Past what a turn
     // reads, each one's own go whole to the notebook of its domain, and AGENTS.md says where: nothing is cut.
     const base = BRAIN_FILES['AGENTS.md']!;
-    const merged = mergedRules(sources, base);
-    const groups = new Map<string, { names: string[]; texts: string[] }>();
-    for (const part of merged.shared) {
-      const key = part.names.join('\n');
-      if (!groups.has(key)) groups.set(key, { names: part.names, texts: [] });
-      groups.get(key)!.texts.push(part.text);
-    }
-    const sharedRules = [...groups.values()].map(group => `\n## Rules ${names(group.names)} shared\n\n${group.texts.join('\n\n')}\n`).join('');
-    const ownRules = sources.filter(source => merged.own.get(source)).map(source => `\n## Rules ${source.agent.name} kept (domain ${source.slug})\n\n${merged.own.get(source)}\n`).join('');
-    const together = base + sharedRules + ownRules;
-    const rulesSplit = together.length > RULES_MAX;
+    // Counted and written by the code the fake client counts and writes them with (`agent-merge-rules.ts` in contracts).
+    const merged = rulesTogether(sources, base, RULES_MAX);
 
     // One notebook per old mochi, split past what a notebook holds.
     const shelf = new Names();
@@ -422,12 +412,11 @@ export class BotMerges {
     const domainParts = new Map<Source, string[]>();
     for (const source of sources) {
       const own = routines.filter(routine => routine.agent === source.agent.name && sources.find(other => other.routines.includes(routine.from)) === source);
-      const rules = rulesSplit ? merged.own.get(source)! : '';
       const body = [
         `${source.agent.name} was merged into ${name} on ${date}. This is what ${source.agent.name} was for, how it worked and what it knew: follow its instructions for this domain.`,
         '', '## Role', '', source.agent.domain.trim() || '(none written)',
         '', '## Instructions', '', source.agent.instructions.trim() || '(none written)',
-        ...(rules ? ['', '## Brain rules', '', `${source.agent.name}'s own rules from its AGENTS.md, whole: follow them when you act in this domain.`, '', rules] : []),
+        ...domainRulesLines(merged, source),
         '', '## Memory', '', source.memory.trim() || '(empty)',
         ...(own.length ? ['', '## Routines', '', ...own.map(routine => `- "${routine.from.name}" is now "${routine.name}" (${scheduleText(routine.from.schedule)})${routine.off === 'paused' ? `, off: ${source.agent.name} was paused` : routine.off === 'morning' ? `, off: ${name} keeps one morning brief` : !routine.from.enabled ? ', off as it was' : ''}`)] : []),
         ...(open.overflow.get(source)!.length ? ['', '## Open items moved here', '', `${name}'s open list had no room for these; they are as ${source.agent.name} wrote them.`, '', ...open.overflow.get(source)!] : []),
@@ -490,11 +479,7 @@ export class BotMerges {
       for (const [from, to] of entries) copies.push({ from: join(source.brain, from), to });
     }
 
-    const rules = !rulesSplit ? together : base + sharedRules + [
-      '', '## Rules of each domain', '',
-      `Their own rules came to ${together.length} characters together, past the ${RULES_MAX} this file may hold, so each one's are whole in the notebook of its domain, section "Brain rules". Read them with \`boite mochi memory --domain <notebook>\` before you act in that domain.`,
-      '', ...sources.filter(source => merged.own.get(source)).map(source => `- ${source.agent.name}'s rules (domain ${source.slug}): notebook ${domainParts.get(source)!.join(', ')}`), '',
-    ].join('\n');
+    const rules = mergedRulesFile(merged, base, RULES_MAX, source => domainParts.get(source)!);
     texts.set('AGENTS.md', rules);
 
     // Older notes: each one's under its name.
@@ -522,7 +507,7 @@ export class BotMerges {
       '',
     ].join('\n'));
 
-    return { texts, copies, notebooks, domains, routines, skills, rules: rules.length, rulesPlan: { characters: together.length, max: RULES_MAX, shared: merged.shared.length, split: rulesSplit } };
+    return { texts, copies, notebooks, domains, routines, skills, rules: rules.length, rulesPlan: { characters: merged.together.length, max: RULES_MAX, shared: merged.shared.length, split: merged.split } };
   }
 
   #plan(sources: readonly Source[], layout: Layout): AgentMergePlan {

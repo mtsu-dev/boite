@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { AGENT_DAILY_BUDGET } from '@boite/contracts';
+import { AGENT_BRAIN_RULES, AGENT_DAILY_BUDGET } from '@boite/contracts';
 import type { AgentAccountGrant, AgentBrain, AgentBrainRoot, AgentProfile, AgentRuntimeConfig, AgentSelection, RpcParams } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
@@ -15,7 +15,7 @@ const BRAIN_ROOT = 'agents:brain-root';
 const BRAIN_DIR = 'agents:brain-dir:';
 /** What a new agent's brain starts with. */
 export const BRAIN_FILES: Readonly<Record<string, string>> = {
-  'AGENTS.md': '# Individual brain\n\nKeep reusable procedures in skills/. Durable facts go to MEMORY.md through boite mochi remember.\n',
+  'AGENTS.md': AGENT_BRAIN_RULES,
   'MEMORY.md': '',
 };
 const inside = (root: string, path: string) => { const rel = relative(root, path); return rel === '' || rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel); };
