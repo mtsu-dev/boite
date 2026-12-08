@@ -136,8 +136,8 @@ export class Workspace {
   /** The latest notification tap waiting for the machine its thread is on. */
   #memberTap = 0;
   #lifecycle = 0;
-  /** Who named a machine this session, for when the browser keeps no storage: the owner, or the app with its default. */
-  #origin = new Map<string, 'typed' | 'default'>();
+  /** Who named a listed machine this session, for when the browser keeps no storage: the owner, or the app with its default. Kept per entry: a machine added again at the same address starts afresh. */
+  #origin = new WeakMap<Machine, 'typed' | 'default'>();
 
   machinesOr(store: Store): Machine[] {
     return visibleMachines(this, store);
@@ -308,10 +308,10 @@ export class Workspace {
   /** As `restoreProfile` at start, once a language is picked while the app runs. A name the owner typed stays; one another machine holds gets this one's address beside it. */
   relabelDefaults(): void {
     const saved = readEnvironments();
-    for (const m of this.machines) if (isThisPC(m) && (localDefault(m.label) || this.#origin.get(m.id) === 'default') && this.#origin.get(m.id) !== 'typed' && !typedName(m, saved.find(e => e.url === m.id))) {
+    for (const m of this.machines) if (isThisPC(m) && (localDefault(m.label) || this.#origin.get(m) === 'default') && this.#origin.get(m) !== 'typed' && !typedName(m, saved.find(e => e.url === m.id))) {
       m.label = strings.machines.local;
       this.#distinct(m);
-      this.#origin.set(m.id, 'default');
+      this.#origin.set(m, 'default');
     }
   }
 
@@ -333,7 +333,7 @@ export class Workspace {
     const named = label.trim() !== machine.label || typedName(machine, saved);
     machine.label = label.trim();
     this.#distinct(machine);
-    if (named) this.#origin.set(machine.id, 'typed');
+    if (named) this.#origin.set(machine, 'typed');
     machine.icon = icon;
     try { localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...profiles(), [profileKey(machine)]: { label: machine.label, icon, named } })); } catch { /* session only */ }
     if (saved) upsertEnvironment({ ...saved, label: machine.label, ...(named ? { named: true } : {}) });
