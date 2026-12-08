@@ -1,8 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
-import type { AutoCompactMoment, Turn, Usage } from '@boite/contracts';
-import { COLD_WAKE } from '../src/threads/auto-compact.ts';
+import { AUTO_COMPACT_TOKENS, type AutoCompactMoment, type Turn, type Usage } from '@boite/contracts';
 import { agentValue } from './agent-fixture.ts';
 import { quietAgent, startTestCore, waitFor } from './harness.ts';
 
@@ -45,7 +44,6 @@ run(`a mochi's cold wake, ${VARIANT}`, async () => {
   const origin = GATEWAY.replace(/\/v1\/?$/, '').replace(/\/$/, '');
   const h = await startTestCore({ settings: { subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: GATEWAY, dashboardUrl: `${origin}/admin/#quotas` } } });
   let denying = true;
-  const { minTokens } = COLD_WAKE;
   try {
     const owner = await h.connect();
     if (KEY.length > 0) await owner.call('subscriptionProxy.configure', { subscriptionProxy: (await owner.call('settings.get', {})).subscriptionProxy!, key: KEY });
@@ -59,8 +57,8 @@ run(`a mochi's cold wake, ${VARIANT}`, async () => {
       }
     })();
     // The policy of the real mochis on 2026-11-15. `plain` turns the cold wake's compaction off, as before it existed.
-    if (VARIANT === 'plain') COLD_WAKE.minTokens = Number.POSITIVE_INFINITY;
-    const policy = { autoCompact: { tokens: 160_000, moments: [] as AutoCompactMoment[] }, backgroundCompaction: true };
+    const floor = VARIANT === 'plain' ? { cacheExpiryMinTokens: AUTO_COMPACT_TOKENS.max } : {};
+    const policy = { autoCompact: { tokens: 160_000, moments: [] as AutoCompactMoment[], ...floor }, backgroundCompaction: true };
     await owner.call('settings.set', { autoCompact: policy.autoCompact, backgroundCompaction: true, compactionByType: { bot: policy } });
     const account = (await owner.call('accounts.list', {})).find(entry => entry.providerId === 'claude');
     expect(account).toBeDefined();
@@ -109,7 +107,6 @@ run(`a mochi's cold wake, ${VARIANT}`, async () => {
     if (VARIANT === 'compact') expect(compaction.length).toBe(1);
   } finally {
     denying = false;
-    COLD_WAKE.minTokens = minTokens;
     await h.stop();
   }
 }, 2 * 3_600_000);

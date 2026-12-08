@@ -1,8 +1,8 @@
 <script lang="ts">
   import SettingField from './SettingField.svelte';
   import { untrack } from 'svelte';
-  import { CircleCheck, Hourglass, Ruler, Timer } from '@lucide/svelte';
-  import { AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, type AutoCompact, type AutoCompactMoment, type CompactionPolicy, type CompactionTarget } from '@boite/contracts';
+  import { CircleCheck, Hourglass, Ruler, Timer, TimerOff } from '@lucide/svelte';
+  import { AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, cacheExpiryMinTokens, type AutoCompact, type AutoCompactMoment, type CompactionPolicy, type CompactionTarget } from '@boite/contracts';
   import { CompactionWrites, compactionPolicy } from '../lib/compaction-settings';
   import { fill, strings } from '../lib/strings';
   import { formatTokens } from '../lib/format';
@@ -28,6 +28,8 @@
   const FIRST: AutoCompact = { tokens: null, moments: ['background', 'cache-expiry'] };
   const FIRST_TOKENS = 200_000;
   const PRESETS = [100_000, 200_000, 400_000, 800_000];
+  /** The cache-expiry floor's choices: any size (null), then sizes from a mochi's default up. */
+  const FLOOR_PRESETS: (number | null)[] = [null, 60_000, 100_000, 200_000];
   /** Idle moments, from cache reuse to one that can make a new message wait. */
   const MOMENTS: { id: AutoCompactMoment; icon: typeof Timer; name: string; hint: string; recommended?: true }[] = [
     { id: 'cache-expiry', icon: Timer, name: strings.settings.autoCompactCacheExpiry, hint: strings.settings.autoCompactCacheExpiryHint, recommended: true },
@@ -92,6 +94,7 @@
   }, () => valid ? null : strings.settings.autosave.invalid);
   export async function flush() {
     await sizeSave.flush();
+    await floorSave.flush();
     await summarySave.flush();
     await queue().idle();
   }
@@ -108,6 +111,36 @@
     if (summary === sent) summaryDirty = false;
   });
   $effect(() => () => void summarySave.flush());
+
+  /**
+   * The smallest context compacted at cache expiry (`AutoCompact.cacheExpiryMinTokens`).
+   * A rule that names none shows its type's default; the common card shows a
+   * conversation's. Saved like the token limit: after a pause, on leaving the field, or at once from a chip.
+   */
+  let floorRule = $derived(rule ? cacheExpiryMinTokens(rule, target ?? 'agent') : null);
+  let floor = $state<number | null | undefined>(null);
+  let floorDirty = $state(false);
+  $effect(() => { const next = floorRule; untrack(() => { if (!floorDirty) floor = next; }); });
+  let floorValid = $derived(floor === null || (typeof floor === 'number' && Number.isInteger(floor) && floor >= AUTO_COMPACT_TOKENS.min && floor <= AUTO_COMPACT_TOKENS.max));
+  /** The mochis' cold wake uses the floor without the moment, so their card always shows it. */
+  let showFloor = $derived(!!rule && (rule.moments.includes('cache-expiry') || target === 'bot'));
+  let floorFor: { store: Store; target?: CompactionTarget } | null = null;
+  const floorSave = new Autosave(async () => {
+    await queue().idle();
+    const destination = floorFor ?? { store, target };
+    const current = compactionPolicy(destination.store.settings, destination.target).autoCompact;
+    if (!current) { floorDirty = false; return; }
+    const sent = floor === undefined ? null : floor;
+    if (current.cacheExpiryMinTokens !== sent) await saved(save({ ...current, cacheExpiryMinTokens: sent }, undefined, destination.store, destination.target));
+    if (floor === sent) floorDirty = false;
+  }, () => floorValid ? null : strings.settings.autosave.invalid);
+  $effect(() => () => void floorSave.flush());
+  function typeFloor(delay: number, value: number | null | undefined = floor) {
+    floor = value;
+    floorDirty = true;
+    floorFor = { store, target };
+    floorSave.change('', delay);
+  }
 
   function typeTokens(delay: number, value = tokens) {
     tokens = value;
@@ -177,6 +210,34 @@
           <input id="{uid}-threshold" aria-labelledby="{uid}-threshold-name" type="checkbox" role="switch" data-testid="auto-compact-threshold"
             checked={rule.tokens !== null} disabled={saving} onchange={(event) => void toggleThreshold(event.currentTarget)} />
         </div>
+        {#if showFloor}
+          <div class="option on" data-testid="auto-compact-floor">
+            <span class="icon"><TimerOff size={18} strokeWidth={1.75} /></span>
+            <span class="words">
+              <span class="name"><label for="{uid}-floor" class="ui-label" id="{uid}-floor-name">{strings.settings.autoCompactFloor}</label><InfoTip topic={strings.settings.autoCompactFloor} text={strings.settings.autoCompactFloorHint} /><SaveStatus save={floorSave} /></span>
+              <span class="size">
+                <span class="presets" role="group" aria-label={strings.settings.autoCompactFloor}>
+                  {#each FLOOR_PRESETS as preset (preset ?? 'any')}
+                    <button type="button" class="ui-chip" class:picked={floor === preset} aria-pressed={floor === preset} data-testid="auto-compact-floor-preset-{preset ?? 'any'}"
+                      onclick={() => typeFloor(0, preset)}><span class="ui-label">{preset === null ? strings.settings.autoCompactFloorAny : formatTokens(preset)}</span></button>
+                  {/each}
+                </span>
+                {#if floor !== null}
+                  <span class="field">
+                    <input id="{uid}-floor" type="number" inputmode="numeric" min={AUTO_COMPACT_TOKENS.min} max={AUTO_COMPACT_TOKENS.max} step="1000"
+                      data-testid="auto-compact-floor-tokens" aria-labelledby="{uid}-floor-name" aria-invalid={!floorValid}
+                      aria-describedby={floorValid ? undefined : `${uid}-floor-error`} bind:value={floor}
+                      oninput={() => typeFloor(TYPING_MS)} onchange={() => void floorSave.flush()} />
+                    <span class="unit ui-label">{strings.settings.autoCompactUnit}</span>
+                  </span>
+                {/if}
+              </span>
+              {#if !floorValid}
+                <span class="field-error" id="{uid}-floor-error" data-testid="auto-compact-floor-error">{fill(strings.settings.numberRange, { min: String(AUTO_COMPACT_TOKENS.min), max: String(AUTO_COMPACT_TOKENS.max) })}</span>
+              {/if}
+            </span>
+          </div>
+        {/if}
       </div>
     {/if}
     <div class="summary">

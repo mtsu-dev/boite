@@ -260,8 +260,8 @@ window, so a changed limit reopens the session between turns. Its summary
 context-control request is local and makes no provider token-count call.
 
 `cache-expiry` is independent of this limit: it can compact a smaller context
-before the cache lapses. A mochi's own thread takes that moment even when it is
-not selected, from 60 000 tokens ([A mochi's cold wake](#a-mochis-cold-wake)). Without a limit, the optional `turn-end` and
+before the cache lapses, from its own floor (below). A mochi's own thread takes that moment even when it is
+not selected, from the same floor ([A mochi's cold wake](#a-mochis-cold-wake)). Without a limit, the optional `turn-end` and
 `background` moments compact at each selected moment. With one, they apply
 once the context nears it, from the size where a
 [background copy](#background-compaction) would start: 85% of the limit and at
@@ -291,6 +291,18 @@ current model and account. It can reduce the context a later prompt sends;
 the timer does not guarantee a cache hit or a lower provider bill. A planned
 compaction takes precedence over a keepalive ping, which would refresh the
 cache and postpone compaction again.
+
+`cache-expiry` leaves a context under its floor alone,
+`AutoCompact.cacheExpiryMinTokens`: below it the summary saves less than it
+costs, and a conversation nobody reopens pays for a summary nobody reads. A
+rule that names no floor takes its type's default, `CACHE_EXPIRY_MIN_TOKENS`
+(`packages/contracts/src/settings.ts`): 100 000 tokens for a conversation or a
+subagent, 60 000 for a mochi. Null compacts at any size. A thread whose agent
+reported no context size is not taken as a large one. The card shows the floor
+under Context size while the moment is on, and always on the mochis' card. The
+2026-11-15 trial left 21 545 tokens after a compaction (below), so a
+conversation of 100 000 that the user reopens still saves most of its prefix,
+and one of 30 000 that nobody reopens no longer pays a summary.
 
 A finished turn arms one timer for its thread, for the token limit or the first
 chosen moment that applies. Any turn that opens before it fires disarms it, and the 2 s leave a
@@ -350,13 +362,12 @@ wake then writes only the summary.
 
 So a mochi's own thread (`agentSessionId`, no `parentThreadId`) compacts at the
 `cache-expiry` moment even when the owner's rule does not select it, under
-three conditions held in `COLD_WAKE` (`threads/auto-compact.ts`), constants with
-no setting:
+three conditions:
 
-| Constant | Value | Why |
+| Condition | Value | Why |
 |---|---|---|
-| `minTokens` | 60 000 | below it the summary saves too little to pay for itself |
-| `minCacheMs` | 1 hour | a 5 minute cache would compact after every short pause |
+| The `cache-expiry` floor (`cacheExpiryMinTokens`) | 60 000 unless the rule names another | below it the summary saves too little to pay for itself |
+| `COLD_WAKE.minCacheMs` (`threads/auto-compact.ts`, no setting) | 1 hour | a 5 minute cache would compact after every short pause |
 
 The thread's effective rule must exist: `autoCompact` set to off, for every
 thread or for `bot` in `compactionByType`, leaves a mochi alone. Everything else

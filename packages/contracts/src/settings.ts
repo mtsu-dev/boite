@@ -17,9 +17,28 @@ export interface CompactionPolicy {
   compactionSummary?: string | null;
 }
 
-/** Children take precedence, including children started by a resident bot. */
+/** Which type's policy a thread follows. Children take precedence, including children started by a resident bot. */
+export function compactionTarget(thread: Pick<ThreadSummary, 'parentThreadId' | 'agentSessionId'>): CompactionTarget {
+  return thread.parentThreadId ? 'subagent' : thread.agentSessionId ? 'bot' : 'agent';
+}
+
+/**
+ * The `cache-expiry` floor each type gets while its rule names none
+ * (`AutoCompact.cacheExpiryMinTokens`). A mochi's 60 000 comes from 155 cold
+ * wakes of the real mochis (`docs/internals/context.md`, "A mochi's cold
+ * wake"). A conversation or a subagent is often never reopened once its
+ * answer is read, so it waits for a context where the summary clearly beats
+ * writing the whole conversation into the cache again.
+ */
+export const CACHE_EXPIRY_MIN_TOKENS: Readonly<Record<CompactionTarget, number>> = { agent: 100_000, subagent: 100_000, bot: 60_000 };
+
+/** The smallest context `cache-expiry` compacts under this rule for this type; null: any size. */
+export function cacheExpiryMinTokens(rule: Pick<AutoCompact, 'cacheExpiryMinTokens'>, target: CompactionTarget): number | null {
+  return rule.cacheExpiryMinTokens === undefined ? CACHE_EXPIRY_MIN_TOKENS[target] : rule.cacheExpiryMinTokens;
+}
+
 export function effectiveCompaction(settings: Pick<Settings, 'autoCompact' | 'backgroundCompaction' | 'compactionByType' | 'compactionSummary'>, thread: Pick<ThreadSummary, 'parentThreadId' | 'agentSessionId'>): CompactionPolicy {
-  const target: CompactionTarget = thread.parentThreadId ? 'subagent' : thread.agentSessionId ? 'bot' : 'agent';
+  const target = compactionTarget(thread);
   return settings.compactionByType?.[target] ?? {
     autoCompact: settings.autoCompact ?? null,
     backgroundCompaction: settings.backgroundCompaction === true,

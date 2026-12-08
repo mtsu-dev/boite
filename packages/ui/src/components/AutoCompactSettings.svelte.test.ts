@@ -273,3 +273,27 @@ test('a size typed while a switch saves goes after it, on the rule that switch l
     vi.useRealTimers();
   }
 });
+
+test('the cache-expiry floor shows each type\'s default, saves a typed size or a chip, and keeps the other fields', async () => {
+  const store = render({ tokens: 200_000, moments: ['cache-expiry'] });
+  expect(input('auto-compact-floor-tokens').value).toBe('100000');
+  const field = input('auto-compact-floor-tokens');
+  field.value = '80000';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(store.saveSettings).toHaveBeenLastCalledWith({ autoCompact: { tokens: 200_000, moments: ['cache-expiry'], cacheExpiryMinTokens: 80_000 } });
+  input('auto-compact-floor-preset-any').click();
+  await settle();
+  expect(store.saveSettings).toHaveBeenLastCalledWith({ autoCompact: { tokens: 200_000, moments: ['cache-expiry'], cacheExpiryMinTokens: null } });
+  expect(input('auto-compact-floor-tokens')).toBeNull();
+  // A moment switched off keeps the floor for when it comes back, and hides it meanwhile.
+  await flip('auto-compact-cache-expiry', false);
+  expect(store.settings.autoCompact).toEqual({ tokens: 200_000, moments: [], cacheExpiryMinTokens: null });
+  expect(document.querySelector('[data-testid="auto-compact-floor"]')).toBeNull();
+});
+
+test('the mochis\' card shows their 60k floor even without the moment, since their cold wake uses it', async () => {
+  render({ tokens: null, moments: ['cache-expiry'] }, 'bot', { bot: { autoCompact: { tokens: 160_000, moments: [] }, backgroundCompaction: true } });
+  expect(input('auto-compact-floor-tokens').value).toBe('60000');
+});

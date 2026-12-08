@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { checkSettingsPatch, DEFAULT_DELEGATION_CONFIG, effectiveCompaction, followedPatch, effectiveSetting, type AutoCompact, type CompactionPolicy } from '@boite/contracts';
+import { CACHE_EXPIRY_MIN_TOKENS, checkSettingsPatch, DEFAULT_DELEGATION_CONFIG, effectiveCompaction, followedPatch, effectiveSetting, type AutoCompact, type CompactionPolicy } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { AUTO_COMPACT, COLD_WAKE } from '../src/threads/auto-compact.ts';
@@ -226,7 +226,7 @@ describe('automatic compaction', () => {
   test('an idle thread compacts just before its prompt cache lapses', async () => {
     const client = await h.connect();
     const { threadId } = await quiet(client);
-    await client.call('settings.set', { autoCompact: { tokens: null, moments: ['cache-expiry'] } });
+    await client.call('settings.set', { autoCompact: { tokens: null, moments: ['cache-expiry'], cacheExpiryMinTokens: null } });
     // Echo's cache lives 300 s: the margin puts the moment 200 ms after the turn.
     AUTO_COMPACT.cacheMarginMs = 300_000 - 200;
     const compacted = client.next('turn.finished', t => t.threadId === threadId && t.execution?.operation === 'compact');
@@ -241,6 +241,43 @@ describe('automatic compaction', () => {
     expect(compaction.queuedAt).toBeGreaterThanOrEqual(hello.finishedAt! + 300_000 - AUTO_COMPACT.cacheMarginMs);
     client.close();
   });
+
+  test('cache expiry leaves a conversation under its floor alone: 100 000 tokens by default, the rule\'s own when it names one', async () => {
+    // A conversation nobody reopens paid for its summary at the cache's last minute, whatever its size.
+    let reading = 0;
+    const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {
+      if (ctx.prompt === '[compact]') return echoDriver.startTurn(ctx);
+      return echoDriver.startTurn({ ...ctx, context: use => ctx.context({ ...use, tokens: reading }) });
+    } });
+    const client = await h.connect();
+    try {
+      const { threadId } = await quiet(client);
+      await client.call('settings.set', { autoCompact: { tokens: null, moments: ['cache-expiry'] } });
+      AUTO_COMPACT.cacheMarginMs = 300_000 - 200;
+      expect(CACHE_EXPIRY_MIN_TOKENS.agent).toBe(100_000);
+      reading = CACHE_EXPIRY_MIN_TOKENS.agent - 1;
+      await turn(client, threadId, 'below the default floor');
+      await pause(500);
+      expect(await compactions(client, threadId)).toEqual([]);
+
+      let compacted = client.next('turn.finished', t => t.threadId === threadId && t.execution?.operation === 'compact');
+      reading = CACHE_EXPIRY_MIN_TOKENS.agent;
+      await turn(client, threadId, 'at the default floor');
+      expect((await compacted).execution?.automatic).toBe(true);
+
+      // The owner's own floor, lower or higher, replaces the default.
+      await client.call('settings.set', { autoCompact: { tokens: null, moments: ['cache-expiry'], cacheExpiryMinTokens: 150_000 } });
+      reading = 120_000;
+      await turn(client, threadId, 'below a raised floor');
+      await pause(500);
+      expect(await compactions(client, threadId)).toHaveLength(1);
+      compacted = client.next('turn.finished', t => t.threadId === threadId && t.execution?.operation === 'compact');
+      await client.call('settings.set', { autoCompact: { tokens: null, moments: ['cache-expiry'], cacheExpiryMinTokens: 5_000 } });
+      reading = 5_000;
+      await turn(client, threadId, 'at a lowered floor');
+      expect((await compacted).status).toBe('done');
+    } finally { restore(); client.close(); }
+  }, 20_000);
 
   test('a mochi idle until its cache lapses compacts from 60 000 tokens without the cache-expiry moment, never during a turn', async () => {
     // 155 cold wakes of the real mochis wrote 103 000 tokens each into the cache, 156 $ over six weeks (C5).
@@ -260,9 +297,9 @@ describe('automatic compaction', () => {
       COLD_WAKE.minCacheMs = 300_000;
       AUTO_COMPACT.cacheMarginMs = 300_000 - 200;
 
-      reading = COLD_WAKE.minTokens - 1;
+      reading = CACHE_EXPIRY_MIN_TOKENS.bot - 1;
       await turn(client, mochi, 'below the threshold');
-      reading = COLD_WAKE.minTokens;
+      reading = CACHE_EXPIRY_MIN_TOKENS.bot;
       await turn(client, conversation, 'not a mochi');
       await pause(500);
       expect(await compactions(client, mochi)).toEqual([]);
@@ -295,7 +332,7 @@ describe('automatic compaction', () => {
     // Read bots lit up again an hour later, when their prompt cache lapsed and the core compacted them.
     const client = await h.connect();
     const { threadId } = await quiet(client);
-    await client.call('settings.set', { autoCompact: { tokens: null, moments: ['cache-expiry'] } });
+    await client.call('settings.set', { autoCompact: { tokens: null, moments: ['cache-expiry'], cacheExpiryMinTokens: null } });
     AUTO_COMPACT.cacheMarginMs = 300_000 - 200;
     const compacted = client.next('turn.finished', t => t.threadId === threadId && t.execution?.operation === 'compact');
     await turn(client, threadId, 'hello');
@@ -419,7 +456,7 @@ describe('automatic compaction', () => {
   test('cache expiry compacts a context below the independent token limit', async () => {
     const client = await h.connect();
     const { threadId } = await quiet(client);
-    await client.call('settings.set', { autoCompact: { tokens: 100_000, moments: ['cache-expiry'] } });
+    await client.call('settings.set', { autoCompact: { tokens: 100_000, moments: ['cache-expiry'], cacheExpiryMinTokens: null } });
     AUTO_COMPACT.cacheMarginMs = 300_000 - 50;
     const compacted = client.next('turn.finished', t => t.threadId === threadId && t.execution?.operation === 'compact');
     await turn(client, threadId, 'short');
@@ -576,6 +613,12 @@ describe('automatic compaction', () => {
       .toEqual({ ok: true, patch: { autoCompact: { tokens: 200_000, moments: [] } } });
     expect(checkSettingsPatch({ autoCompact: { tokens: 200_000, moments: ['cache-expiry', 'turn-end', 'turn-end'] } }))
       .toEqual({ ok: true, patch: { autoCompact: { tokens: 200_000, moments: ['turn-end', 'cache-expiry'] } } });
+    expect(checkSettingsPatch({ autoCompact: { tokens: null, moments: ['cache-expiry'], cacheExpiryMinTokens: 80_000 } }))
+      .toEqual({ ok: true, patch: { autoCompact: { tokens: null, moments: ['cache-expiry'], cacheExpiryMinTokens: 80_000 } } });
+    expect(checkSettingsPatch({ autoCompact: { tokens: null, moments: ['cache-expiry'], cacheExpiryMinTokens: null } }).ok).toBe(true);
+    for (const floor of [999, 1500.5, '100k']) {
+      expect(checkSettingsPatch({ autoCompact: { tokens: null, moments: ['cache-expiry'], cacheExpiryMinTokens: floor as never } })).toMatchObject({ ok: false, field: 'autoCompact' });
+    }
     for (const bad of [{ tokens: 999, moments: ['turn-end'] }, { tokens: 1.5e3 + 0.5, moments: ['turn-end'] }, { tokens: null, moments: [] }, { tokens: null, moments: ['mid-turn'] }, 'on']) {
       expect(checkSettingsPatch({ autoCompact: bad as never })).toMatchObject({ ok: false, field: 'autoCompact' });
     }

@@ -50,11 +50,13 @@ agent keeps its own behaviour.
 | Token limit | Compacts when the context reaches it, from 1,000 to 10,000,000 tokens. |
 | As soon as the agent has finished | Two seconds after an answer that left nothing running. A message sent right after waits. |
 | While the agent waits on background work | After an answer that left a command or a monitor running. |
-| Before the prompt cache expires | One minute before the provider drops the cached conversation. |
+| Before the prompt cache expires | One minute before the provider drops the cached conversation, from its smallest context. |
+| Smallest context compacted before the cache expires | Below it, that moment leaves the conversation alone. 100k by default for conversations and subagents, 60k for mochis; Any size turns the floor off. |
 
 - With a token limit, As soon as the agent has finished and While the agent
   waits on background work wait until 85% of it, and at least 64,000 tokens.
-  Before the prompt cache expires does not depend on the limit.
+  Before the prompt cache expires does not depend on the limit, only on its
+  own smallest context.
 - Compaction defaults by agent type keeps separate settings for
   Conversations, Subagents and Mochis. Each uses Common until you pick Customize
   this type.
