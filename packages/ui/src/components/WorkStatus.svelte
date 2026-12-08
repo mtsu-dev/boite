@@ -56,7 +56,7 @@
     <Menu {items} onpick={pick} {label} variant="ghost" testid="work-status-button" titled={!card} heading={t.atWork} cap={420}>
       <StatusMark tone="running" label={t.atWork} />
       {#if working}<span class="threads" data-testid="work-threads">{tally(working)}</span>{/if}
-      {#if helpers}<span class="helpers" data-testid="work-subagents"><Bot size={12} strokeWidth={2} aria-hidden="true" />{tally(helpers)}</span>{/if}
+      {#if helpers}<span class="helpers" data-testid="work-subagents"><Bot size={11} strokeWidth={2} aria-hidden="true" />{tally(helpers)}</span>{/if}
     </Menu>
     {@render card?.(t.atWork, note)}
   </div>
@@ -70,14 +70,14 @@
     width: auto;
     min-width: var(--foot-btn, 32px);
     height: var(--foot-btn, 32px);
-    padding: 0 8px;
-    gap: 5px;
+    padding: 0 5px;
+    gap: 3px;
     font-size: 12px;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    --mark-size: 10px;
+    --mark-size: 9px;
   }
   .threads { color: var(--color-accent); }
   /* The robot a thread row's subagent chip wears (ThreadState.svelte), so the second number reads as theirs. */
-  .helpers { display: inline-flex; align-items: center; gap: 2px; color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
+  .helpers { display: inline-flex; align-items: center; gap: 1px; margin-left: 2px; color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
 </style>

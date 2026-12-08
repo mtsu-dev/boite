@@ -146,6 +146,7 @@
 <style>
   .sidebar-foot {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
     margin: 0 10px;
@@ -162,6 +163,9 @@
 
   .group { display: flex; align-items: center; gap: 2px; min-width: 0; }
   .grow { flex: 1; min-width: 4px; }
+  /* A narrow list with the At work counts, machines and updates all shown: the right group takes a second line,
+     still against the right edge, rather than running under the left one or past the column. */
+  .group:last-child { margin-left: auto; }
   .slot { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 
   .sidebar-foot :global(button.icon) {
