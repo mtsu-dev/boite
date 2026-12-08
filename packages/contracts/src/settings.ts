@@ -444,6 +444,12 @@ export interface SettingsRpcMethods {
   'settings.get': { params: { stored?: boolean }; result: Settings };
   'settings.set': { params: Partial<Settings>; result: Settings };
   /**
+   * One block of `boiteInstructions` changed on the edits the core holds now,
+   * `text` null putting Boite's default back, so two windows saving different
+   * blocks keep both. Reset all stays `settings.set` with an empty map.
+   */
+  'settings.boiteInstruction': { params: { id: string; text: string | null }; result: Settings };
+  /**
    * The copy from the group's settings home (`Group.settingsHome`): only the
    * synced settings this machine does not keep (`syncOverrides`) at the moment
    * it writes, so a change saved here meanwhile from another window stays.

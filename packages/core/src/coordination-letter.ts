@@ -3,7 +3,7 @@
  * field checks, expiry and the text a provider reads, which says who wrote each
  * letter so none reads as the user.
  */
-import { boiteInstruction, type AgentAddress, type AgentContact, type AgentLetter, type AgentRelation, type BoiteInstructions } from '@boite/contracts';
+import { boiteInstruction, defaultInstruction, type AgentAddress, type AgentContact, type AgentLetter, type AgentRelation, type BoiteInstructions } from '@boite/contracts';
 import { invalidParams, requiredText as text } from './errors.ts';
 
 /** How long a letter waits for delivery before it expires. */
@@ -121,7 +121,9 @@ export function coordinationGuide(paused: boolean, contacts = false, bot: 'self'
   const reach = boiteInstruction(edits, bot === 'self' ? 'coordination.contactsSelf' : bot === 'other' ? 'coordination.contactsAsk' : 'coordination.contactsList');
   const linked = contacts ? [reach, boiteInstruction(edits, 'coordination.contactsLimits')].filter(Boolean).join(' ') : '';
   const guide = boiteInstruction(edits, 'coordination.guide');
-  const line = [guide ? `Boite coordination${paused ? ' (paused by the user)' : ''}: ${guide}` : '', linked].filter(Boolean).join(' ');
+  // An emptied guide still says the user paused coordination: the contact lines alone would read as an open channel.
+  const head = paused ? defaultInstruction('coordination.paused') : 'Boite coordination';
+  const line = [guide ? `${head}: ${guide}` : paused ? `${head}.` : '', linked].filter(Boolean).join(' ');
   return line ? `\n${line}\n` : '';
 }
 

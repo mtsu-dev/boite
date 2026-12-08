@@ -94,9 +94,11 @@ block shows the text agents get now.
 - Save an empty block to leave it out: agents no longer get it.
 - **Reset** puts one block back to Boite's text. **Reset all**, at the top of
   the card, puts every block back after you confirm.
-- Blocks marked **Read-only** are built from live data, such as your skills,
-  the models subagents may use or a file path. They are shown so you can see
-  everything Boite adds, and cannot be edited.
+- Blocks marked **Read-only** are written by Boite itself and cannot be
+  edited. Each shows its whole text; a highlighted part, such as the parent
+  thread or a skill's path, is a value Boite fills in for each conversation.
+  When coordination is paused, the pause notice stays even if you empty the
+  Coordination guide.
 
 A block that is only sent in some cases, such as Automatic goals or Teams,
 says when under its name. Your text replaces Boite's in those same cases.

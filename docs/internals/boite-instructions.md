@@ -18,8 +18,8 @@ condition that already decides whether it is sent, and giving it a label in
 | `every` | Ahead of each normal turn while Short answers is on (`threads/turn-context.ts`) | `every.shortAnswers` |
 | `agent` | The Boite guide, once a session (`agentGuide` in `agent-guide.ts`) | `agent.intro`, `agent.where`, `agent.pr`, `agent.done`, `agent.panel`, `agent.web`, `agent.windows`, `agent.desktop`, `agent.visuals`, `agent.view`, `agent.ask`, `agent.secrets`, `agent.state`, `agent.tasks`, `agent.goals`, `agent.projects`, `agent.skills`; read-only `agent.logs`, `agent.skillList`, `agent.plugins` |
 | `mochi` | A mochi's own prompt (`mochiGuide`), and its context block while the guide is off (`unguidedMochiGuide`) | `mochi.intro`, `mochi.who`, `mochi.talk`, `mochi.alone`, `mochi.memory`, `mochi.wakes`, `mochi.threads`, `mochi.teams`, `mochi.tools`, `mochi.settings` |
-| `delegation` | The subagents guide and reminders (`delegation/guide.ts`) | `delegation.head`, `delegation.off`, `delegation.brief`, `delegation.results`, `delegation.workflow`, `delegation.council`, `delegation.reminderWorkflow`, `delegation.reminderDelegate`; read-only `delegation.spawn`, `delegation.paused`, `delegation.role`, `delegation.reviewer`, `delegation.councilMember`, `delegation.routineApart` |
-| `coordination` | The coordination guide (`coordinationGuide` in `coordination-letter.ts`) | `coordination.guide`, `coordination.contactsList`, `coordination.contactsAsk`, `coordination.contactsSelf`, `coordination.contactsLimits` |
+| `delegation` | The subagents guide and reminders (`delegation/guide.ts`) | `delegation.head`, `delegation.off`, `delegation.brief`, `delegation.results`, `delegation.workflow`, `delegation.council`, `delegation.reminderWorkflow`, `delegation.reminderDelegate`; read-only `delegation.spawn`, `delegation.pausedByOwner`, `delegation.pausedByAgent`, `delegation.pausedByRestart`, `delegation.pausedByStop`, `delegation.role`, `delegation.workflowStep`, `delegation.reviewer`, `delegation.councilMember`, `delegation.routineApart` |
+| `coordination` | The coordination guide (`coordinationGuide` in `coordination-letter.ts`) | `coordination.guide`, `coordination.contactsList`, `coordination.contactsAsk`, `coordination.contactsSelf`, `coordination.contactsLimits`; read-only `coordination.paused` |
 
 A block keeps its condition: `agent.done` only in a top-level conversation,
 `agent.desktop` only on Linux, `agent.ask` while asynchronous questions are on,
@@ -32,18 +32,26 @@ default would have been sent.
 `agent.skills` is the heading of the skill list; the list itself stays
 Boite's. `coordination.guide` is the text after `Boite coordination: ` (or
 `Boite coordination (paused by the user): `), a prefix the core keeps while
-the block has text.
+the block has text. Emptied while coordination is paused, the guide becomes
+`Boite coordination (paused by the user).` alone, before any contacts block.
 
 ### Read-only blocks
 
-A read-only block carries live data, and its `text` is only its shape with
-`<placeholders>`. The core builds it as before and refuses an edit.
+A read-only block's `text` is the whole template the core writes, each
+`{label}` a value it fills for one conversation (`<...>` stays command syntax
+the agent reads as is). The card highlights the labels. The core refuses an
+edit. `test/boite-instructions.test.ts` fills the templates and compares them
+with what `subagentRole`, `stepRole`, `pauseLine` and `subagentGuide` write.
 
 - `agent.logs`: the report-issue skill's name and path.
-- `agent.skillList`, `agent.plugins`: the skills and plugins installed.
-- `delegation.spawn`: the models, profiles and machines the owner allows.
-- `delegation.paused`: who paused subagents and when.
+- `agent.skillList`, `agent.plugins`: one entry per installed skill, plugin
+  command, plugin skill and plugin prompt.
+- `delegation.spawn`: shown with machines and any model allowed; the card's
+  condition names the variants.
+- `delegation.pausedBy*`: the four pause notices (`pauseLine` reads them).
 - `delegation.role`: the parent's id and the child's checkout.
+- `delegation.workflowStep`: a workflow step's role (`stepRole`).
+- `coordination.paused`: the pause notice that heads the coordination guide.
 - `delegation.reviewer`, `delegation.councilMember`, `delegation.routineApart`:
   fixed text, kept read-only because Boite reads those agents' answers itself
   (the reviewer's `VERDICT` line, the collected council answers).
@@ -64,8 +72,10 @@ machine's own core (not synced to a group's settings home).
   `BOITE_INSTRUCTIONS_TOTAL_MAX` (40,000) in all. A refusal names the field,
   for example `boiteInstructions.agent.nope must be the id of an editable
   block, one of ...`. Line endings are stored as `\n`.
-- `settings.set` replaces the whole map: the card sends the map less one id
-  for Reset and `{}` for Reset all.
+- Save and Reset send `settings.boiteInstruction` with one `id` and its
+  `text`, or null to reset. The core applies it to the map it holds at that
+  moment (`withBoiteInstruction`), so two windows saving different blocks
+  keep both. Reset all is `settings.set` with `{}`, which replaces the map.
 
 ## When an edit applies
 

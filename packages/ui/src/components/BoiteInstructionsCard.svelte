@@ -27,12 +27,15 @@
   const byGroup = (group: BoiteInstructionGroup): readonly BoiteInstructionBlock[] => BOITE_INSTRUCTION_BLOCKS.filter(block => block.group === group);
   const edited = (id: string) => Object.hasOwn(edits, id);
   const current = (block: BoiteInstructionBlock) => edited(block.id) ? edits[block.id]! : block.text;
+  /** A read-only template cut into its text and the `{value}` labels the core fills per conversation. */
+  const parts = (text: string) => text.split(/(\{[^}]+\})/).filter(Boolean).map(part => part.startsWith('{') && part.endsWith('}') ? { value: true, text: part.slice(1, -1) } : { value: false, text: part });
 
-  async function save(next: BoiteInstructions): Promise<boolean> {
+  /** One block saved, or reset with null, on the core's current edits; reset all is the whole map. */
+  async function save(change: { id: string; text: string | null } | 'all'): Promise<boolean> {
     busy = true;
     error = '';
     try {
-      return await store.saveSettings({ boiteInstructions: next });
+      return change === 'all' ? await store.saveSettings({ boiteInstructions: {} }) : await store.saveBoiteInstruction(change.id, change.text);
     } catch (cause) {
       error = errorText(cause);
       return false;
@@ -47,13 +50,11 @@
 
   async function keep(block: BoiteInstructionBlock) {
     // The default typed back is no edit: the block follows Boite's text again.
-    const { [block.id]: _old, ...rest } = edits;
-    if (await save(draft === block.text ? rest : { ...rest, [block.id]: draft })) open = null;
+    if (await save({ id: block.id, text: draft === block.text ? null : draft })) open = null;
   }
 
   async function reset(id: string) {
-    const { [id]: _old, ...rest } = edits;
-    if (await save(rest) && open === id) open = null;
+    if (await save({ id, text: null }) && open === id) open = null;
   }
 
   async function resetAll() {
@@ -64,7 +65,7 @@
       cancelLabel: strings.common.cancel,
       danger: true,
     });
-    if (ok && await save({})) open = null;
+    if (ok && await save('all')) open = null;
   }
 </script>
 
@@ -103,6 +104,8 @@
             </div>
           {:else if current(block) === ''}
             <p class="when" data-testid="boite-instruction-left-out">{t.leftOut}</p>
+          {:else if !block.editable}
+            <pre class="text" data-testid="boite-instruction-current">{#each parts(block.text) as part, index (index)}{#if part.value}<span class="value" data-testid="boite-instruction-value">{part.text}</span>{:else}{part.text}{/if}{/each}</pre>
           {:else}
             <pre class="text" data-testid="boite-instruction-current">{current(block)}</pre>
           {/if}
@@ -128,6 +131,7 @@
   .mark { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 1px 8px; border-radius: var(--radius-full); background: var(--color-accent-soft); color: var(--color-accent-ink); font-weight: 500; }
   .mark.muted { color: var(--color-muted-foreground); }
   .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-foreground); max-height: 220px; overflow: auto; }
+  .value { font-family: var(--font-sans); font-style: italic; padding: 0 4px; border-radius: var(--radius-sm); background: var(--color-accent-soft); color: var(--color-accent-ink); }
   textarea { width: 100%; min-height: 120px; resize: vertical; font-family: var(--font-mono); font-size: var(--text-xs); }
   .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
   .length { margin-right: auto; }

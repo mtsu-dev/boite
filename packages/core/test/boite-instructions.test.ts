@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { BOITE_INSTRUCTION_MAX, CHAT_VISUALS, SHORT_ANSWERS } from '@boite/contracts';
+import { BOITE_INSTRUCTION_BLOCKS, BOITE_INSTRUCTION_MAX, CHAT_VISUALS, SHORT_ANSWERS, defaultInstruction } from '@boite/contracts';
+import { coordinationGuide } from '../src/coordination-letter.ts';
+import { subagentGuide, subagentRole } from '../src/delegation/guide.ts';
+import { pauseLine } from '../src/delegation/pauses.ts';
+import { stepRole } from '../src/workflows/prompt.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoDriver } from '../src/drivers/echo.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -67,4 +71,44 @@ test('the setting names the field and what it expects when it refuses an edit', 
   expect((await owner.call('settings.get', {})).boiteInstructions).toBeUndefined();
   // Windows line endings are stored as the agent reads them.
   expect((await owner.call('settings.set', { boiteInstructions: { 'agent.where': 'a\r\nb' } })).boiteInstructions).toEqual({ 'agent.where': 'a\nb' });
+});
+
+test('two clients saving different blocks from the same state keep both; a per-block reset leaves the others', async () => {
+  const first = await h.connect();
+  const second = await h.connect();
+  await first.call('settings.set', { boiteInstructions: { 'agent.web': 'Web my way.' } });
+  await first.call('settings.boiteInstruction', { id: 'agent.intro', text: 'Intro from the desktop.' });
+  await second.call('settings.boiteInstruction', { id: 'agent.where', text: 'Checkout from the phone.' });
+  expect(h.core.settings.get().boiteInstructions).toEqual({ 'agent.web': 'Web my way.', 'agent.intro': 'Intro from the desktop.', 'agent.where': 'Checkout from the phone.' });
+  const reset = await second.call('settings.boiteInstruction', { id: 'agent.intro', text: null });
+  expect(reset.boiteInstructions).toEqual({ 'agent.web': 'Web my way.', 'agent.where': 'Checkout from the phone.' });
+  // Reset all stays one explicit save of the whole map.
+  expect((await first.call('settings.set', { boiteInstructions: {} })).boiteInstructions).toEqual({});
+  expect(await thrown(first.call('settings.boiteInstruction', { id: 'delegation.role', text: 'x' }))).toThrow('boiteInstructions.delegation.role must be the id of an editable block');
+  expect(await thrown(first.call('settings.boiteInstruction', { id: 'agent.intro', text: 3 as never }))).toThrow('text must be a string, or null to reset the block');
+  expect(await thrown(first.call('settings.boiteInstruction', { id: 'agent.intro', text: 'x'.repeat(BOITE_INSTRUCTION_MAX + 1) }))).toThrow(`boiteInstructions.agent.intro must be at most ${BOITE_INSTRUCTION_MAX} characters`);
+});
+
+test('a paused coordination with its guide emptied keeps the pause notice and the contact lines', () => {
+  const emptied = coordinationGuide(true, true, 'none', { 'coordination.guide': '' });
+  expect(emptied).toBe(`\n${defaultInstruction('coordination.paused')}. ${defaultInstruction('coordination.contactsList')} ${defaultInstruction('coordination.contactsLimits')}\n`);
+  expect(coordinationGuide(false, false, 'none', { 'coordination.guide': '' })).toBe('');
+  expect(coordinationGuide(true, false, 'none')).toStartWith(`\n${defaultInstruction('coordination.paused')}: \`boite threads\``);
+});
+
+/** A read-only template with its `{value}` labels filled, as the core writes it for one conversation. */
+const filled = (id: Parameters<typeof defaultInstruction>[0], values: Record<string, string>) =>
+  defaultInstruction(id).replace(/\{([^}]+)\}/g, (_, label: string) => values[label] ?? `{${label}}`);
+
+test('every read-only block shows the full text the core writes, its per-conversation values labelled', () => {
+  expect(filled('delegation.role', { 'parent thread': 'thr_parent', 'worktree path': '/w', branch: 'b' })).toBe(subagentRole('thr_parent', { path: '/w', branch: 'b' }));
+  expect(filled('delegation.workflowStep', { 'step key': 'scan#1', 'run id': 'run_1' })).toBe(stepRole('run_1', 'scan#1', false));
+  for (const [by, id] of [['agent', 'delegation.pausedByAgent'], ['restart', 'delegation.pausedByRestart'], ['stop', 'delegation.pausedByStop'], ['owner', 'delegation.pausedByOwner']] as const) {
+    expect(defaultInstruction(id)).toBe(pauseLine({ by }));
+  }
+  const spawn = subagentGuide({ enabled: true, paused: false, profiles: [] }, true).split('\n').find(line => line.startsWith('- boite delegate spawn'));
+  expect(spawn).toBe(defaultInstruction('delegation.spawn'));
+  expect(filled('agent.plugins', { command: 'notes', usage: '<text>', 'command description': 'Saves a note.', 'skill name': 'notes', 'skill description': 'Takes notes.', 'SKILL.md path': '/p/SKILL.md', 'plugin name': 'Notes', 'plugin prompt': 'Keep notes short.' }))
+    .toBe('Plugin commands, run in your directory like any boite command:\n`boite notes <text>`: Saves a note.\nPlugin skills. Read the named SKILL.md before using one.\nnotes: Takes notes.\nFile: /p/SKILL.md\nFrom the Notes plugin: Keep notes short.');
+  for (const block of BOITE_INSTRUCTION_BLOCKS.filter(b => !b.editable)) expect(block.text).not.toMatch(/^<|<(the|who|what each|its checkout)/);
 });

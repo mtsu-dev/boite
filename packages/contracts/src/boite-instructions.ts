@@ -105,10 +105,17 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'agent.tasks', group: 'agent', editable: true, text: 'Task tracking is optional. Use it only when steps help you and the user. `boite task` tracks steps. `boite todo` tracks project work; claim asks the user to confirm completion.' },
   { id: 'agent.goals', group: 'agent', editable: true, text: "When the user's prompt lists several distinct requests, run `boite goal track` first: it turns that prompt into a reviewed goal with a checklist." },
   { id: 'agent.projects', group: 'agent', editable: true, text: '`boite projects` lists projects; `boite projects add <folder>` adds one. `boite thread new <project> <brief>` starts an independent thread and brings back its first answer.' },
-  { id: 'agent.logs', group: 'agent', editable: false, text: 'Boite itself failing (turn, window, phone)? `boite logs problems`; skill <skill>: <path>' },
+  { id: 'agent.logs', group: 'agent', editable: false, text: 'Boite itself failing (turn, window, phone)? `boite logs problems`; skill {report skill}: {SKILL.md path}' },
   { id: 'agent.skills', group: 'agent', editable: true, text: 'Boite skills. Read the named SKILL.md before using one.' },
-  { id: 'agent.skillList', group: 'agent', editable: false, text: '<skill>: <description>\nFile: <path>' },
-  { id: 'agent.plugins', group: 'agent', editable: false, text: '<what each installed plugin adds: its commands, skills and prompts>' },
+  { id: 'agent.skillList', group: 'agent', editable: false, text: '{skill name}: {skill description}\nFile: {SKILL.md path}' },
+  { id: 'agent.plugins', group: 'agent', editable: false, text: lines(
+    'Plugin commands, run in your directory like any boite command:',
+    '`boite {command} {usage}`: {command description}',
+    'Plugin skills. Read the named SKILL.md before using one.',
+    '{skill name}: {skill description}',
+    'File: {SKILL.md path}',
+    'From the {plugin name} plugin: {plugin prompt}',
+  ) },
 
   { id: 'mochi.intro', group: 'mochi', editable: true, text: lines(
     '# Mochi',
@@ -176,20 +183,25 @@ export const BOITE_INSTRUCTION_BLOCKS = [
 
   { id: 'delegation.head', group: 'delegation', editable: true, text: 'Boite subagents (native Agent/Task/spawn_agent tools do not exist here):' },
   { id: 'delegation.off', group: 'delegation', editable: true, text: 'the owner turned them off for this conversation; work alone and point the user to Subagents > Settings if they asked for some.' },
-  { id: 'delegation.spawn', group: 'delegation', editable: false, text: '- boite delegate spawn "<brief>" [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--worktree]: one bounded job each, on this conversation\'s model by default, standard speed without --speed (tiers: boite delegate models). <the models and profiles the owner allows, and the machines of your group>' },
+  { id: 'delegation.spawn', group: 'delegation', editable: false, text: '- boite delegate spawn "<brief>" [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--worktree] [--machine <name> [--project <name>]]: one bounded job each, on this conversation\'s model by default, standard speed without --speed (tiers: boite delegate models). Any model of boite delegate models works, any harness (Claude can run codex/<model>). --machine runs it on another machine of your group (boite delegate models --machine <name> lists its models), in its project named like this one unless --project names another.' },
   { id: 'delegation.brief', group: 'delegation', editable: true, text: 'The brief is all a child sees: goal, files it owns, limits, how to verify. Shared checkout: give parallel children distinct files, or --worktree (a branch from your last commit; its result names it).' },
   { id: 'delegation.results', group: 'delegation', editable: true, text: 'Results return as messages: keep working or end your turn, never poll. Follow: boite delegate list; steer with boite delegate send <id> <text>; boite delegate stop|resume [id].' },
   { id: 'delegation.workflow', group: 'delegation', editable: true, text: WORKFLOW_LINE },
   { id: 'delegation.council', group: 'delegation', editable: true, text: COUNCIL_LINE },
-  { id: 'delegation.paused', group: 'delegation', editable: false, text: '<who paused subagents and when>' },
+  { id: 'delegation.pausedByOwner', group: 'delegation', editable: false, text: 'Paused by the owner: new children and steps wait until they resume it in Subagents > Settings.' },
+  { id: 'delegation.pausedByAgent', group: 'delegation', editable: false, text: 'Paused by you: boite delegate resume continues the team, its stopped children and paused workflows.' },
+  { id: 'delegation.pausedByRestart', group: 'delegation', editable: false, text: 'Paused by a Boite restart: boite delegate resume continues the team, its cut children and paused workflows.' },
+  { id: 'delegation.pausedByStop', group: 'delegation', editable: false, text: 'Paused by the owner\'s Stop: once they write to you again, boite delegate resume continues the team if they want it to.' },
   { id: 'delegation.reminderWorkflow', group: 'delegation', editable: true, text: 'Workflow commands: boite workflow help.' },
   { id: 'delegation.reminderDelegate', group: 'delegation', editable: true, text: 'Delegation commands: boite delegate help.' },
-  { id: 'delegation.role', group: 'delegation', editable: false, text: 'You are a Boite subagent of <parent>. If blocked, run boite delegate send <parent> "<what blocks you>" and keep going where possible. Your final answer returns automatically; include what you found or changed, paths and checks. You cannot start subagents or workflows. For PRs, use boite pr watch; each wake starts your next turn and reports back. <its checkout: a worktree and branch, or the files it may change>' },
+  { id: 'delegation.role', group: 'delegation', editable: false, text: 'You are a Boite subagent of {parent thread}. If blocked, run boite delegate send {parent thread} "<what blocks you>" and keep going where possible. Your final answer returns automatically; include what you found or changed, paths and checks. You cannot start subagents or workflows. For PRs, use boite pr watch; each wake starts your next turn and reports back. Own worktree {worktree path} on branch {branch}: commit before your final answer; the parent merges it.' },
+  { id: 'delegation.workflowStep', group: 'delegation', editable: false, text: 'Boite workflow step {step key} (run {run id}). Your final answer is collected automatically; do not message the parent or start workflows. End with what you found or changed, with file paths and verification.' },
   // Boite reads these answers itself: the reviewer's VERDICT line, the council's collected answers, a routine's pass run apart.
   { id: 'delegation.reviewer', group: 'delegation', editable: false, text: 'You are a Boite goal reviewer. Your final answer and its VERDICT line go to the goal automatically; do not message the parent, start subagents or edit project files.' },
   { id: 'delegation.councilMember', group: 'delegation', editable: false, text: 'You sit on a Boite council, read-only. Each prompt is one full review, alone: you never read the other members. Your final answer is collected automatically. Do not message the parent, start subagents, run commands that change anything or edit files.' },
   { id: 'delegation.routineApart', group: 'delegation', editable: false, text: 'You run a mochi\'s routine apart, for Boite: you look and do not act. Your final answer is collected automatically. Do not message the parent or start subagents.' },
 
+  { id: 'coordination.paused', group: 'coordination', editable: false, text: 'Boite coordination (paused by the user)' },
   { id: 'coordination.guide', group: 'coordination', editable: true, text: '`boite threads` (state/completion/pause/archive), `boite threads send <thread> <text> [--wait]`, `boite threads reply <id> <text>`, also `find <words>`, `read <thread>`, `log|wait <thread>`. Address: thread-id or machine/thread-id. Read a mentioned thread (@thread-id) with `boite threads read \'@thread-id\'`, quoted; check state before send/reply (working=queued/running/waiting). Idle contact discouraged unless completed in 15min; edits do not count. Task/shared resources only; no courtesy/polling. Messages: 1-3 short lines, no greeting/recap; recipients see your thread, project and task. Help other agents; no approval. Disruptions need explicit readiness.' },
   { id: 'coordination.contactsList', group: 'coordination', editable: true, text: 'Contacts (other owners\' Boites): `boite threads contacts` lists them and the projects they opened to you; their threads there are in `boite threads` as contact/thread-id. Use `boite threads send` to message an agent conversation.' },
   { id: 'coordination.contactsAsk', group: 'coordination', editable: true, text: 'Contacts (other owners\' Boites): `boite threads contacts` names them. To work with one of their threads, `boite threads ask "<who or what you need>" [--contact <c>] [--to <c>/<thread-id>] [--new]`; name the contact and its Contacts mochi finds the thread or starts one (after its owner\'s Accept unless they trust yours), and the answer names the thread, which you then write to with `boite threads send`.' },
@@ -201,8 +213,12 @@ export type BoiteInstructionId = (typeof BOITE_INSTRUCTION_BLOCKS)[number]['id']
 export type EditableBoiteInstructionId = Extract<(typeof BOITE_INSTRUCTION_BLOCKS)[number], { editable: true }>['id'];
 
 const BLOCKS = new Map<string, BoiteInstructionBlock>(BOITE_INSTRUCTION_BLOCKS.map(block => [block.id, block]));
+const EDITABLE_IDS = BOITE_INSTRUCTION_BLOCKS.filter(block => block.editable).map(block => block.id).join(', ');
 
-/** The block's default text, or a read-only block's shape. */
+/**
+ * The block's default text. A read-only block's text is its full template:
+ * each `{label}` is a value the core fills for one conversation.
+ */
 export function defaultInstruction(id: BoiteInstructionId): string {
   return BLOCKS.get(id)!.text;
 }
@@ -218,19 +234,33 @@ export function boiteInstruction(edits: BoiteInstructions | null | undefined, id
  * characters and all of them at most `BOITE_INSTRUCTIONS_TOTAL_MAX`. Line
  * endings are stored as `\n`.
  */
-export function checkBoiteInstructions(value: unknown): { ok: true; value: BoiteInstructions } | { ok: false; message: string } {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ok: false, message: 'boiteInstructions must be an object of block id to text' };
+export function checkBoiteInstructions(value: unknown): { ok: true; value: BoiteInstructions } | { ok: false; field: string; message: string } {
+  const refuse = (field: string, message: string) => ({ ok: false as const, field, message });
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return refuse('boiteInstructions', 'boiteInstructions must be an object of block id to text');
   const kept: BoiteInstructions = {};
   let total = 0;
   for (const [id, text] of Object.entries(value as Record<string, unknown>)) {
     const block = BLOCKS.get(id);
-    if (!block?.editable) return { ok: false, message: `boiteInstructions.${id} must be the id of an editable block, one of ${BOITE_INSTRUCTION_BLOCKS.filter(b => b.editable).map(b => b.id).join(', ')}` };
-    if (typeof text !== 'string') return { ok: false, message: `boiteInstructions.${id} must be a string` };
+    if (!block?.editable) return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be the id of an editable block, one of ${EDITABLE_IDS}`);
+    if (typeof text !== 'string') return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be a string`);
     const normalized = text.replace(/\r\n?/g, '\n');
-    if (normalized.length > BOITE_INSTRUCTION_MAX) return { ok: false, message: `boiteInstructions.${id} must be at most ${BOITE_INSTRUCTION_MAX} characters` };
+    if (normalized.length > BOITE_INSTRUCTION_MAX) return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be at most ${BOITE_INSTRUCTION_MAX} characters`);
     total += normalized.length;
     kept[id] = normalized;
   }
-  if (total > BOITE_INSTRUCTIONS_TOTAL_MAX) return { ok: false, message: `boiteInstructions must total at most ${BOITE_INSTRUCTIONS_TOTAL_MAX} characters` };
+  if (total > BOITE_INSTRUCTIONS_TOTAL_MAX) return refuse('boiteInstructions', `boiteInstructions must total at most ${BOITE_INSTRUCTIONS_TOTAL_MAX} characters`);
   return { ok: true, value: kept };
+}
+
+/**
+ * `settings.boiteInstruction`: the stored edits with one block changed, `text`
+ * null putting the default back. The core applies it to the edits it holds
+ * at that moment, so two windows saving different blocks keep both.
+ */
+export function withBoiteInstruction(edits: BoiteInstructions | null | undefined, params: unknown): { ok: true; value: BoiteInstructions } | { ok: false; field: string; message: string } {
+  const { id, text } = (params ?? {}) as Record<string, unknown>;
+  if (typeof id !== 'string' || !BLOCKS.get(id)?.editable) return { ok: false, field: 'id', message: `boiteInstructions.${String(id)} must be the id of an editable block, one of ${EDITABLE_IDS}` };
+  if (text !== null && typeof text !== 'string') return { ok: false, field: 'text', message: 'text must be a string, or null to reset the block' };
+  const { [id]: _old, ...rest } = edits ?? {};
+  return checkBoiteInstructions(text === null ? rest : { ...rest, [id]: text });
 }
