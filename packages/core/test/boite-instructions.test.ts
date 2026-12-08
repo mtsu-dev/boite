@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { BOITE_INSTRUCTION_BLOCKS, BOITE_INSTRUCTION_MAX, CHAT_VISUALS, SHORT_ANSWERS, defaultInstruction, type BoiteInstructionBlock } from '@boite/contracts';
+import { mochiGuide } from '../src/agent-guide.ts';
 import { coordinationGuide } from '../src/coordination-letter.ts';
 import { subagentGuide, subagentRole } from '../src/delegation/guide.ts';
 import { pauseLine } from '../src/delegation/pauses.ts';
@@ -131,4 +132,10 @@ test('every other form of a read-only block is a fragment the core builds that b
   expect(stepRole('run_1', 'scan#1', true)).toContain(structured!);
   expect(structured).toContain("boite workflow output '<json>'");
   expect(stepRole('run_1', 'scan#1', true, true)).toContain(structuredElsewhere!);
+});
+
+test('a mochi guide with every block emptied and nothing installed is empty, not blank lines', () => {
+  const emptied = Object.fromEntries(BOITE_INSTRUCTION_BLOCKS.filter(block => block.id.startsWith('mochi.') && block.editable).map(block => [block.id, '']));
+  expect(mochiGuide(false, [], [], false, emptied)).toBe('');
+  expect(mochiGuide(false, [], [], false, {})).toEndWith('\n\n');
 });

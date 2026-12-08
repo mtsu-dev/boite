@@ -59,7 +59,8 @@ export function mochiGuide(logAccess = false, skills: readonly ListedSkill[] = [
     ...(logAccess ? [logLine(report)] : []),
     ...pluginLines,
   ].filter(Boolean).join('\n');
-  return sections(...mochiHead(edits, teams), tools, text(edits, 'mochi.settings')) + '\n\n';
+  const body = sections(...mochiHead(edits, teams), tools, text(edits, 'mochi.settings'));
+  return body ? `${body}\n\n` : '';
 }
 
 /**
