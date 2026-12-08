@@ -3,6 +3,7 @@ import { BrowserStreamClose, groupRelayUrl, type RemoteStreamMessage, type Remot
 import { connect } from '../src/client.ts';
 import { startTestCore, waitFor } from './harness.ts';
 import { createBrowserFixture, jpegSize, picture } from './browser/fixture.ts';
+import { renderScale } from '../src/browser/chromium.ts';
 import { thrown } from './settle.ts';
 
 const browserFixture = createBrowserFixture();
@@ -37,8 +38,8 @@ real('a viewer is pushed the page then its pictures on a socket of its own, at t
   await owner.call('threads.subscribe', { threadId });
   expect(await thrown(owner.call('browser.remoteStream', { threadId, tabId, maxWidth: 99 }))).toThrow('maxWidth');
   expect(await thrown(owner.call('browser.remoteStream', { threadId, tabId: 'browser:none' }))).toThrow();
-  // The page is drawn at twice its CSS size: a viewer on a dense screen is sent every pixel of it.
-  expect(await evaluate('devicePixelRatio', tabId)).toBe(2);
+  // On a GPU the page is drawn at twice its CSS size, in software at its size: a viewer on a dense screen is sent every pixel of it.
+  expect(await evaluate('devicePixelRatio', tabId)).toBe(renderScale());
   const css = await evaluate('[innerWidth, innerHeight]', tabId) as [number, number];
 
   const answer = await owner.call('browser.remoteStream', { threadId, tabId, maxWidth: 3840 });
@@ -49,7 +50,7 @@ real('a viewer is pushed the page then its pictures on a socket of its own, at t
   expect(viewer.pages).toHaveLength(1);
   expect(viewer.pages[0]).toMatchObject({ tabId, title: 'Fixture', width: css[0], height: css[1], url: url() });
   expect(viewer.pages[0]).not.toHaveProperty('base64');
-  expect(size(viewer.pictures[0]!.jpeg)).toEqual({ width: css[0] * 2, height: css[1] * 2 });
+  expect(size(viewer.pictures[0]!.jpeg)).toEqual({ width: css[0] * renderScale(), height: css[1] * renderScale() });
   // A ticket opens one socket, and an unknown one none.
   for (const path of [answer.path, '/browser-stream/' + 'a'.repeat(32), '/browser-stream/short']) {
     const again = watch(harness.url + path);

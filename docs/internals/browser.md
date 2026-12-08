@@ -48,13 +48,21 @@ The browser runs with `--headless=new`, muted, without a first-run page, sync
 or background downloads, in a 1280 × 800 window whose page measured
 1280 × 720 on Chrome 153.
 
-Every page is drawn at twice its CSS size (`--force-device-scale-factor=2`),
-on Windows, Linux and macOS alike. That comes from T3 Code's browser
+On a GPU every page is drawn at twice its CSS size
+(`--force-device-scale-factor=2`), on Windows, Linux and macOS alike. That
+comes from T3 Code's browser
 ([pingdotgg/t3code](https://github.com/pingdotgg/t3code), MIT License), whose
 way of sending a page to a viewer Boite follows ([Watching it](#watching-it)):
 a screencast ignores a device scale that DevTools emulates, so only a real
 factor of 2 gives a dense screen sharp frames. A page sees `devicePixelRatio`
-2, as on a laptop with a dense screen. The agent's screenshots stay in CSS
+2, as on a laptop with a dense screen. Where the GPU is off (`renderScale` in
+`browser/chromium.ts`) a page is drawn at its CSS size and sees
+`devicePixelRatio` 1: on the CPU four times the pixels cost about three times
+the processor. Measured on 2026-12-07 with Chrome 158 on Windows held to four
+cores, `--disable-gpu`, an animation acknowledged at once: 42 % of a core at
+418 × 904 against 137 % at a scale of 2, 85 % against 234 % at 1264 × 705. A
+viewer on a dense screen enlarges such a page where it shows it at its own
+size or larger. The agent's screenshots stay in CSS
 pixels: the browser shrinks them itself (`browser/shrink.ts`), and recordings
 keep the page's CSS size.
 
@@ -114,9 +122,9 @@ each tab gets the same user agent and the high-entropy client hints through
 `Emulation.setUserAgentOverride`: the flag alone empties those. The browser
 also runs with `--disable-blink-features=AutomationControlled`, which leaves
 `navigator.webdriver` false, `--test-type`, which hides the warning bar that
-flag adds and that took 56 pixels of the page, and `--screen-info={7680x4320}`:
-a page sees a screen of 1920 × 1080 CSS pixels, as Chrome 157 divides the
-flag's size by the forced scale of 2 twice.
+flag adds and that took 56 pixels of the page, and `--screen-info`: a page
+sees a screen of 1920 × 1080 CSS pixels, as Chrome 157 divides the flag's size
+by the forced scale twice (`{7680x4320}` at a scale of 2, `{1920x1080}` at 1).
 A browser whose identity cannot be read starts as it is, with a warning in the
 log. A page check of `boite view` skips the read.
 
@@ -926,13 +934,22 @@ does not deflate. The viewer answers `{"type":"ack"}` for each picture and
   viewer acknowledged it. Chrome keeps two pictures unacknowledged, so a moving
   page comes at some twenty pictures a second on a link that carries them, and
   at the link's pace on one that does not: one picture is on the wire at a
-  time and only the newest waits behind it.
+  time and only the newest waits behind it. A viewer's input
+  (`browser.remoteInput`) lets Chrome go at once: the pictures it waits on are
+  acknowledged as soon as their viewers have, so the one that shows the input
+  is not held behind them, and for a second after it the pace is 33 ms.
 - While the viewer scrolls (four pictures within 300 ms of a scroll it sent),
-  the pictures come at half the width and quality 50 at most. Once nothing has
-  come for 200 ms the screencast is back at full size and the page is sent
-  whole, as a still at the quality of rest. A change of document or size is
-  followed by a still too. The page shrinks a still wider than the viewer's
-  `maxWidth` in an isolated world; when it cannot, the still goes as captured.
+  a picture wider than 960 pixels comes at the width that brings it to 960,
+  never under half, and at quality 50 at most; a narrower one stays whole.
+  Once nothing has come for 200 ms the screencast is back at full size and the
+  page is sent whole, as a still at the quality of rest. A change of document
+  or size is followed by a still too. The page shrinks a still wider than the
+  viewer's `maxWidth` in an isolated world; when it cannot, the still goes as
+  captured.
+- A picture the same as the one before it is not taken for a burst: Chrome
+  draws one on every screencast of the tab for a still any viewer takes, and
+  two viewers of a page at rest took stills for each other, some eight
+  pictures a second each, for as long as both watched.
 - A viewer whose socket holds more than 8 MiB unsent is disconnected (close
   code 1013) rather than buffered for; pictures that wait for a socket not yet
   open are kept up to 64, the rest dropped and acknowledged.
@@ -1007,7 +1024,9 @@ button once its frames expired, and lets go for a viewer that disconnects
 mid-drag. The
 older `drag` input stays for clients from before. A click without movement
 stays a tap: a second click selects the word, a third the paragraph, and Shift
-with a click extends the selection. Control or Command
+with a click extends the selection. A tap's move, press and release leave
+together: DevTools hands them to the page in order, and the press no longer
+waits some 17 ms for the frame Chromium answers a move after. Control or Command
 with A selects all, with Z or Y undoes and redoes.
 
 A `<select>` opens here, not on the agent's machine. Chrome draws a select's
@@ -1135,11 +1154,16 @@ background page and tap it. Both views get pictures over the stream without
 changing the page size when their own view opens. `browser-remote.test.ts`
 covers the same views on the fake client.
 `browser-push-stream.test.ts` plays Chromium's screencast against the stream:
-the still that opens it, acknowledgements held to the pace, half-size pictures
-only while the viewer scrolls and the still that follows, the queue of 64 and
-the single picture on the wire. `browser-stream.test.ts` opens the socket on a
+the still that opens it, acknowledgements held to the pace and let go at once
+by input, then held to the driven pace for a second, smaller pictures only
+while the viewer scrolls a view wider than 960 pixels and the still that
+follows, whole ones in a narrower view, two viewers of a page at rest that
+take one still each after a burst and none for each other, the queue of 64 and
+the single picture on the wire. `browser-profile-lifecycle.test.ts` checks the
+scale of 2 on a GPU and of 1 without one. `browser-stream.test.ts` opens the socket on a
 real core and browser: a ticket opens one socket and an unknown one none, the
-pictures arrive as binary at the width the viewer shows, a page at rest sends
+pictures arrive as binary at the width the viewer shows and at the browser's
+scale, a page at rest sends
 nothing yet takes input, a held acknowledgement holds the next pictures back,
 the stream ends with the tab, the subscription or the connection,
 `browser.remoteFrame` still answers a client from before the stream beside it,
@@ -1148,6 +1172,14 @@ through that machine's relay. `ws-client.test.ts` checks the binary socket
 that relay opens. In the UI, `RemoteBrowser.test.ts` and `client.test.ts`
 check the canvas, the decode of one picture at a time and the return to
 polling on a core that announces no stream.
+`bench/server-browser.ts` measures the live view of a browser drawn in
+software, as on a server without a GPU, on four cores, from the real UI: the
+delay from a click, key, wheel or drag to the picture that shows it, split by
+step, pictures a second, bytes, processor and memory at each panel size and
+density, through the group's relay, and with `--shapes` the proportions of
+every picture painted across resizes, Display sizes, two viewers, zoom,
+density, scrolling, a new document, a woken tab and a reconnected stream.
+Results: `bench/results/2026-12-07-server-browser.md`.
 The same tests pass on the Linux, Windows and macOS CI jobs. Reading a
 WebView2 profile's cookies in the Windows shell is covered by unit tests of
 the bridge with the shell stubbed, not by a run on Windows.

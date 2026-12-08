@@ -8,8 +8,19 @@ import { cpus } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserUserAgent } from '@boite/contracts';
 
-/** How many device pixels the agent's browser draws per CSS pixel, as T3 Code's does: a screencast ignores an emulated scale, a real one keeps its frames sharp. */
-export const RENDER_SCALE = 2;
+/**
+ * How many device pixels the agent's browser draws per CSS pixel. On a GPU,
+ * two, as T3 Code's does: a screencast ignores an emulated scale, and a real
+ * one keeps its frames sharp on a dense screen. Drawn in software (`gpu` turns
+ * the GPU off), one: a page costs about a third of the processor (2026-12-07,
+ * an animated page of 418 × 904 screencast without pause on 4 cores: 137 % of
+ * a core at 2, 42 % at 1; 1264 × 705: 234 % and 85 %), the agent's
+ * screenshots are given at the page's size either way, and a viewer at a
+ * density of 1 is sent the same pictures. A denser screen shows them softer.
+ */
+export function renderScale(gpu: string[] = gpuArgs()): 1 | 2 {
+  return gpu.includes('--disable-gpu') ? 1 : 2;
+}
 
 export interface ChromiumFound { path: string }
 export interface ChromiumMissing { path: null; reason: string }
@@ -148,11 +159,12 @@ export function gpuArgs(platform = process.platform, env: Record<string, string 
  * `--password-store=basic` and `--use-mock-keychain` keep Chromium from
  * asking the desktop's keyring for a password, which would open a dialog.
  *
- * Every page is drawn at twice its CSS size, on every system, as T3 Code's
- * browser does (https://github.com/pingdotgg/t3code, MIT License), and the
- * frames a viewer is sent follow its method (`push-stream.ts`). A screencast
- * ignores the device scale DevTools emulates, so only a real factor of 2
- * gives sharp frames. `gpu` is where pages and WebGL are drawn (`gpuArgs`):
+ * A page on a GPU is drawn at twice its CSS size, as T3 Code's browser does
+ * (https://github.com/pingdotgg/t3code, MIT License), and the frames a viewer
+ * is sent follow its method (`push-stream.ts`). A screencast ignores the
+ * device scale DevTools emulates, so only a real factor of 2 gives sharp
+ * frames; in software a page is drawn at its size (`renderScale`).
+ * `gpu` is where pages and WebGL are drawn (`gpuArgs`):
  * on the machine's GPU when it has a usable one, on the CPU and without
  * WebGL otherwise.
  *
@@ -162,14 +174,14 @@ export function gpuArgs(platform = process.platform, env: Record<string, string 
  * `AutomationControlled` off leaves `navigator.webdriver` false; `--test-type`
  * keeps Chrome from showing a bar about that flag, which took 56 pixels of the
  * page. The screen is 1920 × 1080 CSS pixels rather than headless Chrome's
- * 800 × 600, smaller than its own window: `--screen-info` is given 7680 × 4320,
- * as Chrome 157 divides it by the forced scale twice (3840 × 2160 gave a page
+ * 800 × 600, smaller than its own window: `--screen-info` is given 7680 × 4320
+ * at a scale of 2, as Chrome 157 divides it by the forced scale twice (3840 × 2160 gave a page
  * a screen of 960 × 540).
  */
 export function chromiumArgs(profileDir: string, platform = process.platform, userAgent?: string, gpu: string[] = gpuArgs(platform)): string[] {
   return [
     ...gpu,
-    `--force-device-scale-factor=${RENDER_SCALE}`,
+    `--force-device-scale-factor=${renderScale(gpu)}`,
     // Every tab of the agent counts as shown: none is throttled for being in the background.
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
@@ -199,7 +211,8 @@ export function chromiumArgs(profileDir: string, platform = process.platform, us
     // which have no popup blocker: the conversation's tab limit is the bound (`#adopt` in `browser.ts`).
     '--disable-popup-blocking',
     '--test-type',
-    '--screen-info={7680x4320}',
+    // 1920 × 1080 CSS pixels: Chrome 157 and 158 divide the size by the forced scale twice.
+    `--screen-info={${1920 * renderScale(gpu) ** 2}x${1080 * renderScale(gpu) ** 2}}`,
     ...(userAgent ? [`--user-agent=${userAgent}`] : []),
     'about:blank',
   ];

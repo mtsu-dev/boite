@@ -78,6 +78,9 @@ conversation and leaves the tabs open.
   included.
 - The preview fits your screen. Use Display to change the shared page size
   to Phone, Tablet or your own dimensions. The agent sees that page size too.
+- On a machine without a graphics card, such as most servers, the agent's
+  browser draws each page at its own size to stay light. On a dense screen,
+  text can look a little softer than on a computer with a graphics card.
 
 Some sites still show a captcha. Solve it in the panel: clicks and drags reach
 the page as you make them. The panel reports when the page is still loading,

@@ -726,7 +726,7 @@ export class AgentBrowser {
         this.#remote.stale(tab); return done();
       case 'screenshot': {
         refuseConsolePicture(tab.url);
-        // The core's own browser draws at `RENDER_SCALE`: its picture is given at the page's size (`shrink.ts`).
+        // The core's own browser draws at `renderScale()`: its picture is given at the page's size (`shrink.ts`).
         // A page that cannot shrink it gets Chromium's own scaled capture; the desktop app's webview is left as its display draws it.
         const shrunk = tab.engine.hosted ? null : await this.#screen(tab, () => shrunkScreenshot((method, params) => this.#send(tab, method, params))).catch(() => null);
         // The page may have moved to the console while it was taken: the picture is checked against where the tab is now.

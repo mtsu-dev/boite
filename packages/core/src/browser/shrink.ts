@@ -1,6 +1,6 @@
 /*
- * The agent's browser draws two device pixels per CSS pixel (`RENDER_SCALE`),
- * so a screenshot comes out twice the page's size. The agent is given it at
+ * On a GPU the agent's browser draws two device pixels per CSS pixel
+ * (`renderScale`), so a screenshot comes out twice the page's size. The agent is given it at
  * the page's size, as before: it reads coordinates off it, and pays for its
  * pixels. The method is T3 Code's (https://github.com/pingdotgg/t3code, MIT
  * License): the page shrinks its own picture in an isolated world, as the core
