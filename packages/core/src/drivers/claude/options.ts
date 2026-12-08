@@ -11,8 +11,25 @@ import { duplicateInstructions } from './instructions.ts';
 import { cliEnv, ONE_SHOT_TITLE, THINKING_DISPLAY_FLAG } from './query.ts';
 import { stepHooks, type StepHost } from './step.ts';
 
-/** Claude Code's own subagent and workflow tools; `Task` is the older name of `Agent`. */
-const NATIVE_SUBAGENT_TOOLS = ['Agent', 'Task', 'Workflow'] as const;
+/**
+ * Claude Code's own tools that duplicate a Boite feature or have no surface in Boite.
+ * Each schema rides on every request of every thread, so each one off saves tokens.
+ * - `Agent` (`Task` is its older name), `Workflow`, and `SendMessage` and `ReportFindings`
+ *   that pair with them: subagents are Boite conversations.
+ * - `EnterWorktree`: Boite creates and tracks a thread's worktree. `ExitWorktree` stays:
+ *   a session that entered a native worktree before resumes inside it and needs it to leave.
+ * - `PushNotification`, `DesignSync`: Boite owns notifications and the UI.
+ */
+const DISALLOWED_NATIVE_TOOLS = [
+  'Agent',
+  'Task',
+  'Workflow',
+  'ReportFindings',
+  'SendMessage',
+  'DesignSync',
+  'EnterWorktree',
+  'PushNotification',
+] as const;
 
 /** What the options take from the session that opens the query. */
 export interface OptionsHost {
@@ -70,8 +87,9 @@ export function cliOptions(ctx: SessionContext, host: OptionsHost, lazyMcp: Reco
     },
     settingSources: ['user', 'project', 'local'],
     // Subagents in Boite are Boite conversations (`boite delegate spawn`), so the user
-    // can follow, steer and stop them; the CLI's own subagent tools never reach the model.
-    disallowedTools: [...NATIVE_SUBAGENT_TOOLS],
+    // can follow, steer and stop them; the CLI's own subagent tools never reach the model,
+    // nor its tools for worktrees, notifications and UI that Boite provides itself.
+    disallowedTools: [...DISALLOWED_NATIVE_TOOLS],
     // A context mode: what the conversation starts without (docs/internals/context-modes.md).
     ...(mode?.tools ? { tools: [...mode.tools] } : {}),
     ...(mode && !mode.mcp ? { strictMcpConfig: true, mcpServers: {} } : {}),

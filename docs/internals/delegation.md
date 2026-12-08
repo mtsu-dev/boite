@@ -71,6 +71,13 @@ user's `settings.json`, which Boite does not rewrite, so a Muse conversation
 keeps its native subagents. Other harnesses keep whatever native agents they
 have.
 
+Claude also starts without the tools that only serve its own subagents
+(`SendMessage`, `ReportFindings`) and without those whose job Boite already does:
+`EnterWorktree` (a thread's worktree), `PushNotification` (notifications) and
+`DesignSync` (the UI). Each disallowed tool leaves the request the CLI sends on
+every model call. `ExitWorktree` stays: a session that entered a native
+worktree before resumes inside it, and that tool is its way out.
+
 Subagents shows native agents' reported names, tasks, models, status and bounded
 results. Active agents contribute to the count above the composer. Ask the main agent to steer
 or stop them: these records are not Boite conversations. Explicit provider IDs
