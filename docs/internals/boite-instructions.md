@@ -1,0 +1,86 @@
+# Boite instructions
+
+What Boite writes into an agent's context, block by block, and the owner's
+edits to it. User guide: [Brain, Boite instructions](../brain.md#boite-instructions).
+
+## Blocks
+
+`packages/contracts/src/boite-instructions.ts` lists every block
+(`BOITE_INSTRUCTION_BLOCKS`): an id, a group, a default text and whether it is
+editable. The core builds prompts from these defaults and the Settings card
+reads the same list, so the two never part. Adding a block means adding it
+there, placing it in the core with `boiteInstruction(edits, id)` under the
+condition that already decides whether it is sent, and giving it a label in
+`lib/strings/<language>/boiteInstructions.ts`.
+
+| Group | Where it is written | Blocks |
+| --- | --- | --- |
+| `every` | Ahead of each normal turn while Short answers is on (`threads/turn-context.ts`) | `every.shortAnswers` |
+| `agent` | The Boite guide, once a session (`agentGuide` in `agent-guide.ts`) | `agent.intro`, `agent.where`, `agent.pr`, `agent.done`, `agent.panel`, `agent.web`, `agent.windows`, `agent.desktop`, `agent.visuals`, `agent.view`, `agent.ask`, `agent.secrets`, `agent.state`, `agent.tasks`, `agent.goals`, `agent.projects`, `agent.skills`; read-only `agent.logs`, `agent.skillList`, `agent.plugins` |
+| `mochi` | A mochi's own prompt (`mochiGuide`), and its context block while the guide is off (`unguidedMochiGuide`) | `mochi.intro`, `mochi.who`, `mochi.talk`, `mochi.alone`, `mochi.memory`, `mochi.wakes`, `mochi.threads`, `mochi.teams`, `mochi.tools`, `mochi.settings` |
+| `delegation` | The subagents guide and reminders (`delegation/guide.ts`) | `delegation.head`, `delegation.off`, `delegation.brief`, `delegation.results`, `delegation.workflow`, `delegation.council`, `delegation.reminderWorkflow`, `delegation.reminderDelegate`; read-only `delegation.spawn`, `delegation.paused`, `delegation.role`, `delegation.reviewer`, `delegation.councilMember`, `delegation.routineApart` |
+| `coordination` | The coordination guide (`coordinationGuide` in `coordination-letter.ts`) | `coordination.guide`, `coordination.contactsList`, `coordination.contactsAsk`, `coordination.contactsSelf`, `coordination.contactsLimits` |
+
+A block keeps its condition: `agent.done` only in a top-level conversation,
+`agent.desktop` only on Linux, `agent.ask` while asynchronous questions are on,
+`agent.goals` while automatic goals are on, `mochi.teams` when the build runs
+Teams, `delegation.off` when subagents are off, the reminders on a request
+that names workflows, subagents or a council, and each contacts block in the
+case `coordinationGuide` picks it. An edit replaces the text only where the
+default would have been sent.
+
+`agent.skills` is the heading of the skill list; the list itself stays
+Boite's. `coordination.guide` is the text after `Boite coordination: ` (or
+`Boite coordination (paused by the user): `), a prefix the core keeps while
+the block has text.
+
+### Read-only blocks
+
+A read-only block carries live data, and its `text` is only its shape with
+`<placeholders>`. The core builds it as before and refuses an edit.
+
+- `agent.logs`: the report-issue skill's name and path.
+- `agent.skillList`, `agent.plugins`: the skills and plugins installed.
+- `delegation.spawn`: the models, profiles and machines the owner allows.
+- `delegation.paused`: who paused subagents and when.
+- `delegation.role`: the parent's id and the child's checkout.
+- `delegation.reviewer`, `delegation.councilMember`, `delegation.routineApart`:
+  fixed text, kept read-only because Boite reads those agents' answers itself
+  (the reviewer's `VERDICT` line, the collected council answers).
+
+Messages between agents (`letterPrompt`, `delegationPrompt`), the note on
+which app sent a prompt and the `boite ask` note for agents without the guide
+are not blocks: they frame data or one message rather than guide the agent.
+
+## The setting
+
+`Settings.boiteInstructions` is an optional map of block id to text, on the
+machine's own core (not synced to a group's settings home).
+
+- A missing map or id keeps the default; an empty string leaves the block out.
+- `checkBoiteInstructions` (shared by the core and `lib/fake-client.ts`
+  through `checkSettingsPatch`) accepts editable ids only, a string each, at
+  most `BOITE_INSTRUCTION_MAX` (4,000) characters per block and
+  `BOITE_INSTRUCTIONS_TOTAL_MAX` (40,000) in all. A refusal names the field,
+  for example `boiteInstructions.agent.nope must be the id of an editable
+  block, one of ...`. Line endings are stored as `\n`.
+- `settings.set` replaces the whole map: the card sends the map less one id
+  for Reset and `{}` for Reset all.
+
+## When an edit applies
+
+The core reads the setting each time it composes a prompt.
+
+- `every.shortAnswers` rides every normal turn, so the next message carries it.
+- The `agent` blocks and a mochi's prompt are sent when a session starts (or
+  in the system prompt of a driver that takes one): new conversations get the
+  edit, open ones at their next fresh session.
+- The `delegation` and `coordination` guides are sent again when their text
+  changes (`threads/coordination-context.ts` compares a hash), so an open
+  conversation gets the edit on its next turn.
+- The Boite guide switch and a context mode without guides still turn the
+  `every` and `agent` blocks off as a whole.
+
+Tests: `packages/core/test/boite-instructions.test.ts` (an echo turn's prompt
+with an edit, an empty block and a reset; refusals),
+`packages/ui/src/components/BoiteInstructionsCard.svelte.test.ts` (the card).

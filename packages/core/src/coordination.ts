@@ -554,7 +554,7 @@ export class Coordination {
     // A member whose bot lives on the group's Bots host asks through it, like the host's own threads.
     const role = bot !== null ? (bot.threadId === threadId ? 'self' : 'other') : this.#core.contacts.hostAsks.relays() ? 'other' : 'none';
     // Contacts held off (`contacts/switch.ts`) leave the guide without them.
-    return coordinationGuide(config.paused, config.remote && !contactsOff(this.#core) && (this.#core.contacts.list().length > 0 || this.#core.contacts.members.relayed().length > 0 || this.#core.group.peers().length > 0), role);
+    return coordinationGuide(config.paused, config.remote && !contactsOff(this.#core) && (this.#core.contacts.list().length > 0 || this.#core.contacts.members.relayed().length > 0 || this.#core.group.peers().length > 0), role, this.#core.settings.get().boiteInstructions);
   }
 
   /** Hook delivery: one batch at a provider's next safe tool boundary. */

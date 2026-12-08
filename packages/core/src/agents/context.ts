@@ -185,7 +185,7 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
     { name: 'Writing to the user', text: writingText(agent) },
     { name: 'Rights', text: rightsText(agent) },
     { name: 'Projects', text: projects },
-    { name: 'Mochi guide', text: guided ? '' : unguidedMochiGuide(mochiSkills(core.dataDir, message => core.log('warn', message))) },
+    { name: 'Mochi guide', text: guided ? '' : unguidedMochiGuide(mochiSkills(core.dataDir, message => core.log('warn', message)), core.settings.get().boiteInstructions) },
   ];
   const fingerprints = Object.fromEntries(sections.map(({ name, text, fingerprint }) => [name, digest(fingerprint ?? text)]));
   return { brainPath: brain.path, memoryPath, memory, sections, fingerprints, hash: digest(JSON.stringify(fingerprints)) };

@@ -1,5 +1,6 @@
 import type { GoalTrackerModel, ModelFavorite, ModelFavorites, Settings, SubscriptionProxy, TitleModel } from './index.ts';
 import { BROWSER_ENGINES, BROWSER_PROFILE_NAME_MAX, BROWSER_PROFILES_MAX, browserProfileIdError, browserProfileNameError, browserUserAgentError, DEFAULT_BROWSER_PROFILE, type BrowserBuiltinProfiles, type BrowserEngine, type BrowserProfile } from './browser';
+import { checkBoiteInstructions } from './boite-instructions';
 import { SYNC_KEY_PATTERN, SYNC_OVERRIDES_MAX } from './settings-sync';
 import { TRANSCRIPT_DAYS_MAX, TRANSCRIPT_MODES, TRANSCRIPT_POLICY_FIELDS, transcriptPolicyValid } from './transcripts';
 import { AGENT_BOT_CREATION, COORDINATION_REACH, type AgentBotCreation, type CoordinationReach } from './settings';
@@ -347,6 +348,10 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   promptSuggestions: bool('promptSuggestions') as FieldRule<'promptSuggestions'>,
   toolSummaries: bool('toolSummaries') as FieldRule<'toolSummaries'>,
   agentLogAccess: bool('agentLogAccess') as FieldRule<'agentLogAccess'>,
+  boiteInstructions: value => {
+    const checked = checkBoiteInstructions(value);
+    return checked.ok ? checked.value : refuse(checked.message);
+  },
   autoResumeLimitedThreads: bool('autoResumeLimitedThreads') as FieldRule<'autoResumeLimitedThreads'>,
   backgroundCompaction: bool('backgroundCompaction') as FieldRule<'backgroundCompaction'>,
   deviceStream: bool('deviceStream') as FieldRule<'deviceStream'>,

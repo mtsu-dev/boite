@@ -1,3 +1,4 @@
+import type { BoiteInstructions } from './boite-instructions';
 import type { BrowserBuiltinProfiles, BrowserProfile } from './browser';
 import type { AccountId, ProviderId, RequestId } from './ids';
 import type { ExperimentId, FinishedExperimentId } from './experiments.ts';
@@ -171,6 +172,12 @@ export interface Settings {
    * from them (`boite logs`, `boite issue`). Missing reads as on.
    */
   agentLogAccess?: boolean;
+  /**
+   * The owner's edits to the text Boite adds to agents (`boite-instructions.ts`):
+   * block id to text, an empty text leaving the block out. A missing id, or a
+   * missing map, keeps the default. Read when a prompt is composed.
+   */
+  boiteInstructions?: BoiteInstructions;
   /**
    * The model that writes every thread's title after its first answer. Null
    * or missing: each thread's own provider on its small model

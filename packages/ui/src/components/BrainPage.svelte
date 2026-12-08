@@ -9,6 +9,7 @@
   import { RpcErrorCode, type BrainConfig, type BrainStatus, type RpcResult } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import HooksCard from './HooksCard.svelte';
+  import BoiteInstructionsCard from './BoiteInstructionsCard.svelte';
   import SyncMark from './SyncMark.svelte';
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
@@ -296,6 +297,8 @@
   {/if}
   <!-- The agents' own hooks are theirs, not the brain folder's: the card shows with or without one. -->
   <HooksCard {store} />
+  <!-- What Boite itself adds, edited block by block: with or without a brain folder. -->
+  <BoiteInstructionsCard {store} />
 </div>
 
 <style>
