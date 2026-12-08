@@ -166,8 +166,12 @@ export function rowAsks(store: RowSource<Delegated | WorkingChildren>, threadId:
   return { count: children?.count ?? 0, since: children && 'since' in children ? children.since : null, asking: (children?.asking ?? 0) + 1 };
 }
 
-/** The states Activity lists: the user's turn and failures (its Needs you), then news. Their order is `statusRank`'s. */
-const LISTED: ReadonlySet<ThreadState> = new Set(['waiting', 'error', 'interrupted', 'done']);
+/**
+ * The states Activity lists: the user's turn and failures (its Needs you), then
+ * the threads their agent put in Done before the user read them. Their order is
+ * `statusRank`'s. A finished turn alone is not news: the thread's row says it.
+ */
+const LISTED: ReadonlySet<ThreadState> = new Set(['waiting', 'error', 'done']);
 
 /** The states of work still going: the parent of a failed sub-agent that is in one of them deals with it. */
 const LIVE: ReadonlySet<ThreadState | null> = new Set(['working', 'delegating', 'monitoring', 'background', 'watching', 'queued']);
@@ -206,10 +210,13 @@ export function activityThreadState(thread: ThreadSummary, delegated: Delegated)
  * Activity's rows in its order, each one event: the one derivation behind the page, its sections, the rail's badge,
  * the phone's tab, a project's "Needs you" count and `boite state inbox`, so none of them can disagree. It keeps only
  * the threads `feedThread` keeps, whatever `all` holds. A mochi's own conversation (`agentSessionId`) comes in only while it
- * asks the user (a question, a permission, a change to approve): its picture says the rest of how it stands. A failure or a stop is
- * news until it is read, as a finish is. A sub-agent hangs under its parent's row only when it asks for the same
+ * asks the user (a question, a permission, a change to approve): its picture says the rest of how it stands. Activity
+ * lists what the user decides (a question, a permission), a failure until it is read, and a thread its agent put in
+ * Done before the user read it (`agentDoneAt`). A finished turn alone, or a helper's stop, is not listed. A sub-agent's
+ * failure belongs to its parent: under it while the parent rests, out of Activity while the parent works or once the
+ * parent left the list (put in Done, deleted). A sub-agent hangs under its parent's row only when it asks for the same
  * thing (a permission beside a permission, a question beside a question); any other event of it is a row of its
- * own, so a permission never shares a row with a stopped helper.
+ * own, so a permission never shares a row with a failed helper.
  */
 export function activityEvents<E extends ActivitySource<{ id: string; store: RowSource<Delegated> }>>(all: readonly E[]): ActivityEvent<E>[] {
   const stateOf = (entry: E) => activityThreadState(entry.thread, rowAsks(entry.machine.store, entry.thread.id));
@@ -217,11 +224,13 @@ export function activityEvents<E extends ActivitySource<{ id: string; store: Row
   const entries = all.filter(entry => feedThread(entry.thread) && (!entry.thread.agentSessionId || hasOwnAsk(entry.machine.store, entry.thread.id)));
   const key = (entry: E, id = entry.thread.id) => `${entry.machine.id}\n${id}`;
   const byKey = new Map(entries.map(entry => [key(entry), entry]));
+  const live = new Set(all.map(entry => key(entry)));
   const parentOf = (entry: E) => entry.thread.parentThreadId ? byKey.get(key(entry, entry.thread.parentThreadId)) : undefined;
   const listedKind = (entry: E): ThreadState | null => {
     const kind = stateOf(entry);
     if (kind === null || !LISTED.has(kind)) return null;
-    return kind === 'error' && !entry.thread.unread ? null : kind;
+    if (kind === 'error') return entry.thread.unread ? kind : null;
+    return kind === 'done' && entry.thread.agentDoneAt == null ? null : kind;
   };
   const children = new Map<string, E[]>();
   const tops = new Map<string, E>();
@@ -229,9 +238,12 @@ export function activityEvents<E extends ActivitySource<{ id: string; store: Row
     const kind = listedKind(entry);
     if (kind === null) continue;
     const parent = parentOf(entry);
+    const orphan = !parent && !!entry.thread.parentThreadId && !live.has(key(entry, entry.thread.parentThreadId));
+    // A sub-agent whose parent is put away or gone: its failure went with the parent's work.
+    if (orphan && kind === 'error') continue;
     if (!parent) { tops.set(key(entry), entry); continue; }
-    // A sub-agent's failure or interruption is the parent's to handle while it still works.
-    if ((kind === 'error' || kind === 'interrupted') && LIVE.has(stateOf(parent))) continue;
+    // A sub-agent's failure is the parent's to handle while it still works.
+    if (kind === 'error' && LIVE.has(stateOf(parent))) continue;
     const parentKey = key(parent);
     const group = children.get(parentKey);
     if (group) group.push(entry);

@@ -5,6 +5,7 @@ import { messageOf, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
 import { assertIdleFamily } from './completion.ts';
+import { saveThread } from './records.ts';
 
 /**
  * `agent.done`: the agent puts its own conversation in Done, usually after
@@ -13,6 +14,11 @@ import { assertIdleFamily } from './completion.ts';
  * lands over a turn at work, so the request waits for that turn's end
  * (`applyWaiting`), then goes through the user's Mark done. Memory only: a
  * restart before the turn ends drops it, and the thread stays open.
+ *
+ * Done never hides an answer the user has not read: while the thread is
+ * unread, the request is kept on the thread (`agentDoneAt`), Activity lists
+ * it, and Done follows the user's read (`read`). A turn that starts meanwhile
+ * takes the request back (`threads/lifecycle.ts`).
  */
 export class AgentDoneRequests {
   readonly #waiting = new Set<ThreadId>();
@@ -39,7 +45,24 @@ export class AgentDoneRequests {
     this.#assertNoInput(threadId);
     this.#waiting.add(threadId);
     setImmediate(() => this.#settle(threadId));
-    return { threadId, when: 'done' };
+    return { threadId, when: thread.unread ? 'read' : 'done' };
+  }
+
+  /**
+   * The user read a thread whose agent asked for Done: it goes there now, on
+   * the next tick so the read's own answer leaves first. Something that holds
+   * it drops the request and keeps the thread open with a line saying why.
+   */
+  read(threadId: ThreadId): void {
+    setImmediate(() => {
+      if (this.#core.journal.isClosed()) return;
+      const thread = this.#core.journal.getThread(threadId);
+      if (!thread || thread.archived || thread.unread || thread.agentDoneAt == null) return;
+      this.#apply(threadId, () => this.#archive(threadId), () => {
+        const held = this.#core.journal.getThread(threadId);
+        if (held && !held.archived) saveThread(this.#core, { ...held, agentDoneAt: null }, 'thread.updated');
+      });
+    });
   }
 
   /**
@@ -67,16 +90,31 @@ export class AgentDoneRequests {
     if (!this.#waiting.delete(threadId) || this.#core.journal.isClosed()) return;
     const thread = this.#core.journal.getThread(threadId);
     if (!thread || thread.archived) return;
+    this.#apply(threadId, () => {
+      // The user has not read the answer yet: the thread waits for that read, listed in Activity.
+      if (thread.unread) saveThread(this.#core, { ...thread, agentDoneAt: Date.now() }, 'thread.updated');
+      else this.#archive(threadId);
+    });
+  }
+
+  /** Runs `step` while nothing holds the thread; otherwise `kept`, a log and a line saying why it stays open. */
+  #apply(threadId: ThreadId, step: () => void, kept = (): void => {}): void {
     try {
       this.#assertNoInput(threadId);
-      // As the user's Mark done otherwise: an idle family only, and the thread lands in the Done list.
-      this.threads.archive(threadId, true, true);
-      this.#line(threadId, 'Put in Done by its agent.');
+      assertIdleFamily(this.#core, threadId, 'explicit');
+      step();
     } catch (error) {
       const reason = messageOf(error);
+      kept();
       this.#core.log('info', `thread ${threadId}: the agent asked for Done, the thread stays open: ${reason}`, { source: 'threads', threadId });
       this.#line(threadId, `The agent asked to put this thread in Done; it stays open: ${reason}`);
     }
+  }
+
+  /** As the user's Mark done: an idle family only, and the thread lands in the Done list. */
+  #archive(threadId: ThreadId): void {
+    this.threads.archive(threadId, true, true);
+    this.#line(threadId, 'Put in Done by its agent.');
   }
 
   /** A waiting request goes with an archived or removed thread. */

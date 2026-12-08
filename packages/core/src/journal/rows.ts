@@ -51,6 +51,7 @@ export interface ThreadRow {
   status: string;
   unread: number;
   interruption_read_at?: number | null;
+  agent_done_at?: number | null;
   archived: number;
   pinned: number;
   session_id: string | null;
@@ -157,6 +158,7 @@ export function toThread(row: ThreadRow): ThreadSummary {
     ...(row.interruption_read_at != null ? { interruptionReadAt: row.interruption_read_at } : {}),
     archived: row.archived !== 0,
     ...(row.done_at != null ? { doneAt: row.done_at } : {}),
+    ...(row.agent_done_at != null ? { agentDoneAt: row.agent_done_at } : {}),
     ...(row.archived !== 0 && row.archived_at != null ? { archivedAt: row.archived_at } : {}),
     pinned: row.pinned !== 0,
     sessionId: row.session_id,

@@ -17,16 +17,39 @@ function line(ctx: FakeContext, thread: Thread, text: string): void {
   ctx.emitToThread(thread.id, 'message.completed', { threadId: thread.id, messageId: message.id, state: 'complete' });
 }
 
-/** As the user's Mark done: an idle family only, and the thread lands in the Done list. */
-function apply(ctx: FakeContext, thread: Thread): Promise<unknown> {
+function assertFree(ctx: FakeContext, thread: Thread): void {
   if (ctx.composer.records.get(JSON.stringify(['inputs', thread.id]))?.value?.input.queued.length) throw refusal('the user wrote a message that waits to be sent', { threadId: thread.id, reason: 'queued-input' });
   // Nobody watches this one land: unsent input on a device keeps the thread open.
   if (ctx.hasProtectedInput(thread.id)) throw refusal('the user has unsent input open on a device', { threadId: thread.id, field: 'threadId', expected: 'a thread without unsent input' });
   assertIdleFamily(ctx, thread.id, true);
+}
+
+/**
+ * As the user's Mark done: an idle family only, and the thread lands in the Done list. An answer the user has not
+ * read holds it: the thread keeps the request (`agentDoneAt`) until that read (`readAgentDone`).
+ */
+function apply(ctx: FakeContext, thread: Thread): Promise<unknown> {
+  assertFree(ctx, thread);
+  if (thread.unread) {
+    thread.agentDoneAt = ctx.now();
+    ctx.touch(thread);
+    return Promise.resolve();
+  }
   // `threads.archive` sets the Done state before its first await, so the line follows it as in the core.
   const archived = ctx.markDone(thread.id);
   line(ctx, thread, 'Put in Done by its agent.');
   return archived;
+}
+
+/** Runs `step`, or keeps the thread open with a line saying why. */
+function attempt(ctx: FakeContext, thread: Thread, step: () => Promise<unknown>, kept = (): void => {}): void {
+  try {
+    void step().catch(() => {});
+  } catch (error) {
+    const reason = error instanceof RpcFailure ? error.message : String(error);
+    kept();
+    line(ctx, thread, `The agent asked to put this thread in Done; it stays open: ${reason}`);
+  }
 }
 
 /**
@@ -38,12 +61,15 @@ export function applyWaitingDone(ctx: FakeContext, threadId: ThreadId): void {
   if (!ctx.waitingDone.delete(threadId)) return;
   const thread = ctx.threads.get(threadId);
   if (!thread || thread.archived) return;
-  try {
-    void apply(ctx, thread).catch(() => {});
-  } catch (error) {
-    const reason = error instanceof RpcFailure ? error.message : String(error);
-    line(ctx, thread, `The agent asked to put this thread in Done; it stays open: ${reason}`);
-  }
+  attempt(ctx, thread, () => apply(ctx, thread));
+}
+
+/** The user read the thread's answer: a Done its agent asked for follows, as on the core; a refusal drops it. */
+export function markThreadRead(ctx: FakeContext, thread: Thread): void {
+  thread.unread = false;
+  ctx.touch(thread);
+  if (thread.archived || thread.agentDoneAt == null) return;
+  attempt(ctx, thread, () => apply(ctx, thread), () => { thread.agentDoneAt = null; ctx.touch(thread); });
 }
 
 export function agentDoneMethods(ctx: FakeContext) {
@@ -58,8 +84,9 @@ export function agentDoneMethods(ctx: FakeContext) {
         ctx.waitingDone.add(threadId);
         return { threadId, when: 'turn-end' };
       }
+      const unread = thread.unread;
       await apply(ctx, thread);
-      return { threadId, when: 'done' };
+      return { threadId, when: unread ? 'read' : 'done' };
     },
   } satisfies Partial<FakeMethods>;
 }

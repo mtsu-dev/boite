@@ -144,6 +144,13 @@ export interface ThreadSummary {
   /** Date marked done, or automatically archived after a PR merge. Cleared on restore or manual archive. */
   doneAt?: Timestamp | null;
   /**
+   * When the thread's own agent asked for Done (`agent.done`) while the user
+   * had not read its last answer: the thread stays listed, Activity shows it,
+   * and it goes to Done once the user reads it. Cleared when a turn starts,
+   * and by any archive or restore. Missing on older cores.
+   */
+  agentDoneAt?: Timestamp | null;
+  /**
    * When the core last archived it, the order Ctrl+Shift+T and the archived
    * list follow on every client. Null once restored; missing on threads
    * archived by an older core, which fall back to `updatedAt`.

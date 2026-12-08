@@ -4,7 +4,7 @@ import { startAutoGoal, startsAutoGoal } from './activity';
 import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
 import { trustContactMail } from './contact-hold';
 import { dismissMergedPr } from './merged-pr-archive';
-import { agentDoneMethods } from './agent-done';
+import { agentDoneMethods, markThreadRead } from './agent-done';
 import { assertIdleFamily } from './completion';
 import { DEFAULT_THREAD_DONE_RETENTION_DAYS, DEFAULT_THREAD_DELETION_RETENTION_DAYS, attachmentError, imageAttachmentBlocker, previewReferencesError, MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES, RpcErrorCode, type AgentProfile, type AgentWhere, type Attachment, type Message, type MessageId, type MoveEnd, type PreviewReference, type RpcParams, type Thread } from '@boite/contracts';
 import { steerUser } from './user-steering';
@@ -564,6 +564,7 @@ export function threadMethods(ctx: FakeContext) {
       thread.archived = params.archived ?? true;
       thread.doneAt = thread.archived && params.onlyIfIdle === true ? thread.doneAt ?? Date.now() : null;
       thread.archivedAt = thread.archived ? (was ? thread.archivedAt ?? null : Date.now()) : null;
+      thread.agentDoneAt = null;
       if (thread.archived) {
         delete thread.archiveReason;
         thread.pullRequestWatches = [];
@@ -666,10 +667,7 @@ export function threadMethods(ctx: FakeContext) {
           thread.interruptionReadAt = params.interruptionAt;
           ctx.touch(thread);
         }
-      } else if (thread.unread) {
-        thread.unread = false;
-        ctx.touch(thread);
-      }
+      } else if (thread.unread) markThreadRead(ctx, thread);
       return { ok: true };
     },
     'threads.trustContactHistory': async (params) => {
