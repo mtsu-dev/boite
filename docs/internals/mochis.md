@@ -2265,6 +2265,13 @@ file against the prints the target applied: a file the source changed replaces
 the target's, a file the source left alone keeps what the target wrote, and a
 file the source removed goes unless the target changed it.
 
+Each file is the size its manifest lists, which the caps and the arrival note
+read: before anything is written, the target measures each staged file and
+refuses one of another size, naming it (`it is <n> bytes, not the <m> its
+manifest lists`). A file it wrote already counts at the size its print was
+checked at, kept with the prints it applied (`sizes`), so the same request
+again cannot list it smaller.
+
 Caps, the same at both ends; the source refuses before any request, naming the
 file, and `agents.move.preview` says the same:
 
@@ -2275,18 +2282,20 @@ file, and `agents.move.preview` says the same:
 - `BRAIN_FILE_MAX`, 1 MiB per file: about thirty full notebooks
   (`AGENT_NOTEBOOK_MAX`). Larger files are logs or data, which belong in a
   project.
-- `BRAIN_FILES_MAX` 2,000 files, `BRAIN_DEPTH_MAX` 12 names deep, and
+- `BRAIN_FILES_MAX` 2,000 files and as many folders, empty ones included,
+  `BRAIN_DEPTH_MAX` 12 names deep, and
   `BRAIN_PATH_MAX` 240 characters per path from the brain's top: a brain is
   notes, not a project tree.
 
 Paths, checked on the target before anything is written and named in the
 refusal (`bot.move.brain: <path> …`): relative, with `/` and no backslash, no
 `.` or `..`, no empty name, no control character, no drive letter on any
-system, and names of at most 255 bytes. When the target runs Windows (`BotMoves.os`, the host's; the source reads
+system, names of at most 255 bytes, and no file or folder under the name of a
+file of the brain. When the target runs Windows (`BotMoves.os`, the host's; the source reads
 it from the group view): no reserved device name (`con`, `aux`, `nul`, `com1`,
 `lpt1` and the others, with or without an extension), no `< > : " | ? *`, no
 final dot or space, no two names that differ only by case, and no full path
-past 259 characters. On macOS, or a system the group view does not name, two
+past 259 characters, an empty folder's included. On macOS, or a system the group view does not name, two
 names that differ only by case or Unicode form are refused too.
 
 A target without `features.botMoveBrain` answers `bot.move.files` with an
@@ -2391,13 +2400,18 @@ The brain is new (`reserveBrain`):
   "Rules <names> shared", then each one's own rules under its name;
   `memories-archive.md` each one's older notes under its name.
 
-Past `RULES_MAX` (32,000 characters together), nothing is cut and nothing is
-refused: each one's own rules go whole to the notebook of its domain, section
+Past `RULES_MAX` (32,000 characters together), nothing is cut: each one's own
+rules go whole to the notebook of its domain, section
 "Brain rules" (split as the notebook is), and `AGENTS.md` keeps Boite's start,
 the shared parts and, under "Rules of each domain", one line per old mochi
 naming its notebooks. The plan says so (`rules`: `characters`, `max`, `shared`,
 `split`), and the screen shows one line only when `split` is set. Under the
-cap, `AGENTS.md` is as before.
+cap, `AGENTS.md` is as before. When the shared parts alone keep `AGENTS.md`
+past the cap, the plan has a `rules` problem and the merge is refused. The
+core and the fake client count and write them with the same code
+(`rulesTogether`, `mergedRulesFile` and `domainRulesLines` in
+`packages/contracts/src/agent-merge-rules.ts`); the fake keeps a domain's
+notebook whole where the core splits it into parts.
 
 All or nothing: the brain is written first in its new folder, named by the
 setting `agents:merging:<agentId>`; one transaction then creates the mochi,

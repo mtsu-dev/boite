@@ -439,7 +439,7 @@ What does not follow:
 - For a merged mochi, the Undo the merge entry: the old mochis stay archived on
   the machine it left.
 
-A brain holds at most 4 MB, 1 MB in one file and 2,000 files. Larger files,
+A brain holds at most 4 MB, 1 MB in one file, 2,000 files and 2,000 folders. Larger files,
 such as logs or data, belong in a project; the window names the largest. A file
 name Windows cannot write, such as `aux.md`, a name ending in a dot or two names
 that differ only by case, is refused when the destination runs Windows. Rename
@@ -467,7 +467,8 @@ merged mochi gets, and how many mochis you will have after.
 - Its rules keep what they share once. When their rules together are too long
   for one mochi, the Rules line says so: each one's rules go whole to the
   notebook of its domain, nothing is cut, and the merged mochi proposes short
-  common rules for you to approve.
+  common rules for you to approve. Only when the rules they share are too long
+  on their own does the merge stop, the reason in red under the plan.
 - It keeps every project, routine, event trigger (same address and secret),
   connected mailbox, thread on their desks and team place. A Mail trigger keeps
   its mailbox and reads on from where it was, so no mail is lost or comes
