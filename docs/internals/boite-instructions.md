@@ -39,18 +39,27 @@ the block has text. Emptied while coordination is paused, the guide becomes
 
 A read-only block's `text` is the whole template the core writes, each
 `{label}` a value it fills for one conversation (`<...>` stays command syntax
-the agent reads as is). The card highlights the labels. The core refuses an
-edit. `test/boite-instructions.test.ts` fills the templates and compares them
-with what `subagentRole`, `stepRole`, `pauseLine` and `subagentGuide` write.
+the agent reads as is). The card highlights the labels. A block with other
+forms lists them in `variants`: each fragment the core puts in or swaps in,
+under a condition the card names. The core refuses an edit.
+
+The spawn line, a subagent's role and a workflow step's role are built in
+contracts (`delegateSpawnLine`, `subagentRoleText`, `workflowStepRoleText`)
+from the same fragments the blocks list; the core calls those builders, so
+the card and the prompt cannot drift. `test/boite-instructions.test.ts`
+fills the templates, checks each variant appears in the matching output and
+compares the pause notices with `pauseLine`.
 
 - `agent.logs`: the report-issue skill's name and path.
 - `agent.skillList`, `agent.plugins`: one entry per installed skill, plugin
   command, plugin skill and plugin prompt.
-- `delegation.spawn`: shown with machines and any model allowed; the card's
-  condition names the variants.
+- `delegation.spawn`: shown for any model and no other machine; variants for
+  a model held to the conversation's, profiles and the group's machines.
 - `delegation.pausedBy*`: the four pause notices (`pauseLine` reads them).
-- `delegation.role`: the parent's id and the child's checkout.
-- `delegation.workflowStep`: a workflow step's role (`stepRole`).
+- `delegation.role`: the parent's id and the child's checkout; variants for a
+  shared checkout and a parent on another machine.
+- `delegation.workflowStep`: a workflow step's role; variants for a step with
+  an output shape, here or on another machine.
 - `coordination.paused`: the pause notice that heads the coordination guide.
 - `delegation.reviewer`, `delegation.councilMember`, `delegation.routineApart`:
   fixed text, kept read-only because Boite reads those agents' answers itself
@@ -76,6 +85,9 @@ machine's own core (not synced to a group's settings home).
   `text`, or null to reset. The core applies it to the map it holds at that
   moment (`withBoiteInstruction`), so two windows saving different blocks
   keep both. Reset all is `settings.set` with `{}`, which replaces the map.
+- The core announces both in `features.boiteInstructions`. The app shows the
+  card only on a core that does: an older core has no `settings.boiteInstruction`,
+  and an editor there would fail every Save.
 
 ## When an edit applies
 

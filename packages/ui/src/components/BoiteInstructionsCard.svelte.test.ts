@@ -98,7 +98,13 @@ test('a read-only block shows its whole template, each per-conversation value la
   setup();
   const role = block('delegation.role');
   expect(role.querySelector('[data-testid="boite-instruction-current"]')!.textContent).toBe(defaultInstruction('delegation.role').replace(/\{([^}]+)\}/g, '$1'));
-  expect([...role.querySelectorAll('[data-testid="boite-instruction-value"]')].map(value => value.textContent)).toEqual(['parent thread', 'parent thread', 'worktree path', 'branch']);
+  expect([...role.querySelectorAll('[data-testid="boite-instruction-current"] [data-testid="boite-instruction-value"]')].map(value => value.textContent)).toEqual(['parent thread', 'parent thread', 'worktree path', 'branch']);
+  // Every other form shows, each under the condition that brings it.
+  const remote = role.querySelector<HTMLElement>('[data-variant="remoteLimits"]')!;
+  expect(remote.textContent).toContain('With its parent on another machine');
+  expect(remote.textContent).toContain('You cannot start subagents or threads.');
+  expect(block('delegation.workflowStep').querySelector('[data-variant="structured"]')!.textContent).toContain("boite workflow output '<json>'");
+  expect(block('delegation.spawn').querySelector('[data-variant="onlyModel"]')!.textContent).toContain('The owner allows only this model.');
   expect(block('agent.plugins').textContent).toContain('Plugin commands, run in your directory like any boite command:');
   for (const id of ['delegation.pausedByOwner', 'delegation.pausedByStop', 'delegation.workflowStep', 'coordination.paused']) expect(block(id).textContent).toContain('Read-only');
   // An editable block's own angle brackets are command syntax, not values.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { BOITE_INSTRUCTION_BLOCKS, BOITE_INSTRUCTION_MAX, CHAT_VISUALS, SHORT_ANSWERS, defaultInstruction } from '@boite/contracts';
+import { BOITE_INSTRUCTION_BLOCKS, BOITE_INSTRUCTION_MAX, CHAT_VISUALS, SHORT_ANSWERS, defaultInstruction, type BoiteInstructionBlock } from '@boite/contracts';
 import { coordinationGuide } from '../src/coordination-letter.ts';
 import { subagentGuide, subagentRole } from '../src/delegation/guide.ts';
 import { pauseLine } from '../src/delegation/pauses.ts';
@@ -106,9 +106,29 @@ test('every read-only block shows the full text the core writes, its per-convers
   for (const [by, id] of [['agent', 'delegation.pausedByAgent'], ['restart', 'delegation.pausedByRestart'], ['stop', 'delegation.pausedByStop'], ['owner', 'delegation.pausedByOwner']] as const) {
     expect(defaultInstruction(id)).toBe(pauseLine({ by }));
   }
-  const spawn = subagentGuide({ enabled: true, paused: false, profiles: [] }, true).split('\n').find(line => line.startsWith('- boite delegate spawn'));
+  const spawn = subagentGuide({ enabled: true, paused: false, profiles: [] }, false).split('\n').find(line => line.startsWith('- boite delegate spawn'));
   expect(spawn).toBe(defaultInstruction('delegation.spawn'));
   expect(filled('agent.plugins', { command: 'notes', usage: '<text>', 'command description': 'Saves a note.', 'skill name': 'notes', 'skill description': 'Takes notes.', 'SKILL.md path': '/p/SKILL.md', 'plugin name': 'Notes', 'plugin prompt': 'Keep notes short.' }))
     .toBe('Plugin commands, run in your directory like any boite command:\n`boite notes <text>`: Saves a note.\nPlugin skills. Read the named SKILL.md before using one.\nnotes: Takes notes.\nFile: /p/SKILL.md\nFrom the Notes plugin: Keep notes short.');
   for (const block of BOITE_INSTRUCTION_BLOCKS.filter(b => !b.editable)) expect(block.text).not.toMatch(/^<|<(the|who|what each|its checkout)/);
+});
+
+test('every other form of a read-only block is a fragment the core builds that block with', () => {
+  const variants = (id: string) => (BOITE_INSTRUCTION_BLOCKS as readonly BoiteInstructionBlock[]).find(block => block.id === id)?.variants?.map(variant => variant.text) ?? [];
+  const [onlyModel, onlyModelProfiles, profiles, machineOption, machines] = variants('delegation.spawn');
+  const spawnLine = (guide: string) => guide.split('\n').find(line => line.startsWith('- boite delegate spawn'))!;
+  expect(spawnLine(subagentGuide({ enabled: true, paused: false, profiles: [], anyModel: false }, false))).toContain(onlyModel!);
+  const limited = spawnLine(subagentGuide({ enabled: true, paused: false, anyModel: false, profiles: [{ id: 'fast', name: 'Fast', providerId: 'claude', accountId: 'a', model: 'haiku', effort: null }] }, true));
+  for (const fragment of [onlyModelProfiles!, profiles!.replace('{profiles}', 'fast=claude/haiku'), machineOption!, machines!]) expect(limited).toContain(fragment);
+
+  const [shared, remote, remoteLimits, stays] = variants('delegation.role');
+  expect(subagentRole('thr_parent', undefined)).toContain(shared!);
+  const elsewhere = subagentRole('thr_parent', { path: '/w', branch: 'b' }, 'studio');
+  for (const fragment of [remote!.replace('{parent thread}', 'thr_parent').replace('{machine}', 'studio'), remoteLimits!, stays!]) expect(elsewhere).toContain(fragment);
+  expect(remoteLimits).toContain('threads');
+
+  const [structured, structuredElsewhere] = variants('delegation.workflowStep');
+  expect(stepRole('run_1', 'scan#1', true)).toContain(structured!);
+  expect(structured).toContain("boite workflow output '<json>'");
+  expect(stepRole('run_1', 'scan#1', true, true)).toContain(structuredElsewhere!);
 });

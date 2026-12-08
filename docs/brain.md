@@ -97,7 +97,9 @@ block shows the text agents get now.
 - Blocks marked **Read-only** are written by Boite itself and cannot be
   edited. Each shows its whole text; a highlighted part, such as the parent
   thread or a skill's path, is a value Boite fills in for each conversation.
-  When coordination is paused, the pause notice stays even if you empty the
+  A block whose text changes with the case, such as a subagent whose parent
+  runs on another machine, lists each other form under the case that brings
+  it. When coordination is paused, the pause notice stays even if you empty the
   Coordination guide.
 
 A block that is only sent in some cases, such as Automatic goals or Teams,

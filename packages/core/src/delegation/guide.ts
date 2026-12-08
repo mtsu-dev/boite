@@ -1,5 +1,5 @@
 /** What an agent reads about its team: the mail Boite hands it and the manual of a parent. */
-import { boiteInstruction, defaultInstruction, type AgentLetter, type BoiteInstructions, type DelegationConfig } from '@boite/contracts';
+import { boiteInstruction, defaultInstruction, delegateSpawnLine, subagentRoleText, type AgentLetter, type BoiteInstructions, type DelegationConfig } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { sessionHoldsGuide } from '../threads/coordination-context.ts';
 import type { TurnOrigin } from '../threads/turn-origin.ts';
@@ -51,7 +51,7 @@ export function subagentGuide(config: DelegationConfig, machines = false, edits?
   if (!config.enabled) return [[head, text('delegation.off')].filter(Boolean).join(' '), text('delegation.workflow'), text('delegation.council')].filter(Boolean).join('\n');
   return [
     head,
-    `- boite delegate spawn "<brief>" [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--worktree]${machines ? ' [--machine <name> [--project <name>]]' : ''}: one bounded job each, on this conversation's model by default, standard speed without --speed (tiers: boite delegate models). ${anyModel(config) ? 'Any model of boite delegate models works, any harness (Claude can run codex/<model>).' : `The owner allows only this model${profiles ? ' and the profiles' : ''}.`}${profiles ? ` --profile: ${profiles}.` : ''}${machines ? ' --machine runs it on another machine of your group (boite delegate models --machine <name> lists its models), in its project named like this one unless --project names another.' : ''}`,
+    delegateSpawnLine(anyModel(config), profiles, machines),
     item(text('delegation.brief')),
     item(text('delegation.results')),
     item(text('delegation.workflow')),
@@ -61,12 +61,8 @@ export function subagentGuide(config: DelegationConfig, machines = false, edits?
 }
 
 /** Kept in a child's opening brief even when its context mode drops guides. */
-export function subagentRole(parentId: string, worktree: { path: string; branch: string } | undefined, machine?: string): string {
-  const checkout = worktree ? `Own worktree ${worktree.path} on branch ${worktree.branch}: commit before your final answer; ${machine ? 'the branch stays on this machine.' : 'the parent merges it.'}` : 'Shared checkout: change only the files your task names.';
-  const parent = machine ? `for parent agent ${parentId} on ${machine}, another machine of the user's` : `of ${parentId}`;
-  const limits = machine ? 'You cannot start subagents or threads. You cannot start workflows.' : 'You cannot start subagents or workflows.';
-  return `You are a Boite subagent ${parent}. If blocked, run boite delegate send ${parentId} "<what blocks you>" and keep going where possible. Your final answer returns automatically; include what you found or changed, paths and checks. ${limits} For PRs, use boite pr watch; each wake starts your next turn and reports back. ${checkout}`;
-}
+// Built from the fragments the Boite instructions card shows (`boite-instructions.ts` in contracts).
+export const subagentRole = subagentRoleText;
 
 /**
  * Native subagent tools are off in Boite, so a parent learns the Boite way on

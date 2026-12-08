@@ -298,7 +298,8 @@
   <!-- The agents' own hooks are theirs, not the brain folder's: the card shows with or without one. -->
   <HooksCard {store} />
   <!-- What Boite itself adds, edited block by block: with or without a brain folder. -->
-  <BoiteInstructionsCard {store} />
+  <!-- An older core has no settings.boiteInstruction: an editor there would fail every Save. -->
+  {#if store.core?.features?.boiteInstructions === true}<BoiteInstructionsCard {store} />{/if}
 </div>
 
 <style>

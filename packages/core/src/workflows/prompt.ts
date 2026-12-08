@@ -1,14 +1,10 @@
 // The brief a workflow step starts with, here or on another machine of the group.
-import { WORKFLOW_LIMITS, conditionText, lastRound, loopOf, type WorkflowInstance, type WorkflowNode, type WorkflowRun } from '@boite/contracts';
+import { WORKFLOW_LIMITS, conditionText, workflowStepRoleText, lastRound, loopOf, type WorkflowInstance, type WorkflowNode, type WorkflowRun } from '@boite/contracts';
 import { clip } from './notices.ts';
 import type { Core } from '../core.ts';
 
-export function stepRole(runId: string, key: string, structured: boolean, elsewhere = false): string {
-  const delivery = structured
-    ? ` Return your structured result with ${elsewhere ? '' : "boite workflow output '<json>' (which validates it) or "}a final \`\`\`json block.`
-    : ' End with what you found or changed, with file paths and verification.';
-  return `Boite workflow step ${key} (run ${runId}). Your final answer is collected automatically; do not message the parent or start workflows.${delivery}`;
-}
+// Built from the fragments the Boite instructions card shows (`boite-instructions.ts` in contracts).
+export const stepRole = workflowStepRoleText;
 
 /** `elsewhere`: the step runs on another machine, where `boite workflow output` does not reach its run. */
 export function stepPrompt(core: Core, run: WorkflowRun, node: WorkflowNode, inst: WorkflowInstance, elsewhere = false): string {

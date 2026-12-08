@@ -24,6 +24,7 @@
   let error = $state('');
   const label = (id: string) => (t.blocks as Record<string, string>)[id] ?? id;
   const when = (id: string) => (t.when as Record<string, string | undefined>)[id];
+  const variantLabel = (id: string, variant: string) => (t.variants as Record<string, string | undefined>)[`${id}.${variant}`] ?? variant;
   const byGroup = (group: BoiteInstructionGroup): readonly BoiteInstructionBlock[] => BOITE_INSTRUCTION_BLOCKS.filter(block => block.group === group);
   const edited = (id: string) => Object.hasOwn(edits, id);
   const current = (block: BoiteInstructionBlock) => edited(block.id) ? edits[block.id]! : block.text;
@@ -69,6 +70,8 @@
   }
 </script>
 
+{#snippet template(text: string)}{#each parts(text) as part, index (index)}{#if part.value}<span class="value" data-testid="boite-instruction-value">{part.text}</span>{:else}{part.text}{/if}{/each}{/snippet}
+
 <SettingsSection title={t.heading} id="settings-boite-instructions" testid="boite-instructions">
   {#snippet actions()}
     <button type="button" class="ghost small" disabled={busy || editedCount === 0 || !store.settings} onclick={() => void resetAll()} data-testid="boite-instructions-reset-all"><span class="ui-label">{t.resetAll}</span></button>
@@ -105,7 +108,13 @@
           {:else if current(block) === ''}
             <p class="when" data-testid="boite-instruction-left-out">{t.leftOut}</p>
           {:else if !block.editable}
-            <pre class="text" data-testid="boite-instruction-current">{#each parts(block.text) as part, index (index)}{#if part.value}<span class="value" data-testid="boite-instruction-value">{part.text}</span>{:else}{part.text}{/if}{/each}</pre>
+            <pre class="text" data-testid="boite-instruction-current">{@render template(block.text)}</pre>
+            {#each block.variants ?? [] as variant (variant.id)}
+              <div class="variant" data-testid="boite-instruction-variant" data-variant={variant.id}>
+                <p class="when">{variantLabel(block.id, variant.id)}</p>
+                <pre class="text">{@render template(variant.text)}</pre>
+              </div>
+            {/each}
           {:else}
             <pre class="text" data-testid="boite-instruction-current">{current(block)}</pre>
           {/if}
@@ -132,6 +141,7 @@
   .mark.muted { color: var(--color-muted-foreground); }
   .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-foreground); max-height: 220px; overflow: auto; }
   .value { font-family: var(--font-sans); font-style: italic; padding: 0 4px; border-radius: var(--radius-sm); background: var(--color-accent-soft); color: var(--color-accent-ink); }
+  .variant { display: grid; gap: var(--space-1); padding-left: var(--space-3); border-left: 2px solid var(--color-border); }
   textarea { width: 100%; min-height: 120px; resize: vertical; font-family: var(--font-mono); font-size: var(--text-xs); }
   .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
   .length { margin-right: auto; }

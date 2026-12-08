@@ -17,10 +17,16 @@ export type BoiteInstructionGroup = (typeof BOITE_INSTRUCTION_GROUPS)[number];
 export interface BoiteInstructionBlock {
   id: string;
   group: BoiteInstructionGroup;
-  /** The default text; for a read-only block, its shape. */
+  /** The default text; for a read-only block, its common form with `{label}` values. */
   text: string;
   /** False: built from live data, shown but never replaced. */
   editable: boolean;
+  /**
+   * A read-only block's other forms: each fragment the core puts in or swaps
+   * in under a condition the card names by `id`, from the same constants the
+   * core builds the text with.
+   */
+  variants?: readonly { id: string; text: string }[];
 }
 
 /** One edited block, at most. The longest default is about a third of it. */
@@ -78,6 +84,52 @@ const WORKFLOW_LINE = 'Workflow (steps with dependencies): boite workflow help, 
 const COUNCIL_LINE = 'Council (several models answer one request alone and read-only, each with a score; code or anything else, with or without git): when the user says council, read the boite-council skill, then boite delegate council "<request>". The answers return in one message.';
 
 const lines = (...text: string[]) => text.join('\n');
+
+/** The spawn line's fragments: `delegateSpawnLine` joins them, and the card shows each one. */
+const SPAWN = {
+  command: '- boite delegate spawn "<brief>" [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--worktree]',
+  machineOption: ' [--machine <name> [--project <name>]]',
+  defaults: ': one bounded job each, on this conversation\'s model by default, standard speed without --speed (tiers: boite delegate models). ',
+  anyModel: 'Any model of boite delegate models works, any harness (Claude can run codex/<model>).',
+  onlyModel: 'The owner allows only this model.',
+  onlyModelProfiles: 'The owner allows only this model and the profiles.',
+  profiles: (profiles: string) => ` --profile: ${profiles}.`,
+  machines: ' --machine runs it on another machine of your group (boite delegate models --machine <name> lists its models), in its project named like this one unless --project names another.',
+} as const;
+
+/** The subagents guide's spawn line, for the models the owner allows (`profiles` as `id=provider/model[:effort]`) and the group's machines. */
+export function delegateSpawnLine(anyModel: boolean, profiles: string, machines: boolean): string {
+  const models = anyModel ? SPAWN.anyModel : profiles ? SPAWN.onlyModelProfiles : SPAWN.onlyModel;
+  return `${SPAWN.command}${machines ? SPAWN.machineOption : ''}${SPAWN.defaults}${models}${profiles ? SPAWN.profiles(profiles) : ''}${machines ? SPAWN.machines : ''}`;
+}
+
+/** A subagent's role: `machine` when its parent runs on another machine of the group. */
+const ROLE = {
+  local: (parent: string) => `of ${parent}`,
+  remote: (parent: string, machine: string) => `for parent agent ${parent} on ${machine}, another machine of the user's`,
+  limits: 'You cannot start subagents or workflows.',
+  remoteLimits: 'You cannot start subagents or threads. You cannot start workflows.',
+  worktree: (path: string, branch: string) => `Own worktree ${path} on branch ${branch}: commit before your final answer; `,
+  merged: 'the parent merges it.',
+  stays: 'the branch stays on this machine.',
+  shared: 'Shared checkout: change only the files your task names.',
+} as const;
+
+export function subagentRoleText(parentId: string, worktree: { path: string; branch: string } | undefined, machine?: string): string {
+  const checkout = worktree ? `${ROLE.worktree(worktree.path, worktree.branch)}${machine ? ROLE.stays : ROLE.merged}` : ROLE.shared;
+  const parent = machine ? ROLE.remote(parentId, machine) : ROLE.local(parentId);
+  return `You are a Boite subagent ${parent}. If blocked, run boite delegate send ${parentId} "<what blocks you>" and keep going where possible. Your final answer returns automatically; include what you found or changed, paths and checks. ${machine ? ROLE.remoteLimits : ROLE.limits} For PRs, use boite pr watch; each wake starts your next turn and reports back. ${checkout}`;
+}
+
+/** A workflow step's role; `elsewhere` when it runs on another machine, where `boite workflow output` does not reach its run. */
+const STEP = {
+  plain: ' End with what you found or changed, with file paths and verification.',
+  structured: (elsewhere: boolean) => ` Return your structured result with ${elsewhere ? '' : "boite workflow output '<json>' (which validates it) or "}a final \`\`\`json block.`,
+} as const;
+
+export function workflowStepRoleText(runId: string, key: string, structured: boolean, elsewhere = false): string {
+  return `Boite workflow step ${key} (run ${runId}). Your final answer is collected automatically; do not message the parent or start workflows.${structured ? STEP.structured(elsewhere) : STEP.plain}`;
+}
 
 /**
  * Every block, in the order an agent reads them. The mochi sections are the
@@ -183,7 +235,13 @@ export const BOITE_INSTRUCTION_BLOCKS = [
 
   { id: 'delegation.head', group: 'delegation', editable: true, text: 'Boite subagents (native Agent/Task/spawn_agent tools do not exist here):' },
   { id: 'delegation.off', group: 'delegation', editable: true, text: 'the owner turned them off for this conversation; work alone and point the user to Subagents > Settings if they asked for some.' },
-  { id: 'delegation.spawn', group: 'delegation', editable: false, text: '- boite delegate spawn "<brief>" [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--worktree] [--machine <name> [--project <name>]]: one bounded job each, on this conversation\'s model by default, standard speed without --speed (tiers: boite delegate models). Any model of boite delegate models works, any harness (Claude can run codex/<model>). --machine runs it on another machine of your group (boite delegate models --machine <name> lists its models), in its project named like this one unless --project names another.' },
+  { id: 'delegation.spawn', group: 'delegation', editable: false, text: delegateSpawnLine(true, '', false), variants: [
+    { id: 'onlyModel', text: SPAWN.onlyModel },
+    { id: 'onlyModelProfiles', text: SPAWN.onlyModelProfiles },
+    { id: 'profiles', text: SPAWN.profiles('{profiles}') },
+    { id: 'machineOption', text: SPAWN.machineOption },
+    { id: 'machines', text: SPAWN.machines },
+  ] },
   { id: 'delegation.brief', group: 'delegation', editable: true, text: 'The brief is all a child sees: goal, files it owns, limits, how to verify. Shared checkout: give parallel children distinct files, or --worktree (a branch from your last commit; its result names it).' },
   { id: 'delegation.results', group: 'delegation', editable: true, text: 'Results return as messages: keep working or end your turn, never poll. Follow: boite delegate list; steer with boite delegate send <id> <text>; boite delegate stop|resume [id].' },
   { id: 'delegation.workflow', group: 'delegation', editable: true, text: WORKFLOW_LINE },
@@ -194,8 +252,16 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'delegation.pausedByStop', group: 'delegation', editable: false, text: 'Paused by the owner\'s Stop: once they write to you again, boite delegate resume continues the team if they want it to.' },
   { id: 'delegation.reminderWorkflow', group: 'delegation', editable: true, text: 'Workflow commands: boite workflow help.' },
   { id: 'delegation.reminderDelegate', group: 'delegation', editable: true, text: 'Delegation commands: boite delegate help.' },
-  { id: 'delegation.role', group: 'delegation', editable: false, text: 'You are a Boite subagent of {parent thread}. If blocked, run boite delegate send {parent thread} "<what blocks you>" and keep going where possible. Your final answer returns automatically; include what you found or changed, paths and checks. You cannot start subagents or workflows. For PRs, use boite pr watch; each wake starts your next turn and reports back. Own worktree {worktree path} on branch {branch}: commit before your final answer; the parent merges it.' },
-  { id: 'delegation.workflowStep', group: 'delegation', editable: false, text: 'Boite workflow step {step key} (run {run id}). Your final answer is collected automatically; do not message the parent or start workflows. End with what you found or changed, with file paths and verification.' },
+  { id: 'delegation.role', group: 'delegation', editable: false, text: subagentRoleText('{parent thread}', { path: '{worktree path}', branch: '{branch}' }), variants: [
+    { id: 'shared', text: ROLE.shared },
+    { id: 'remote', text: ROLE.remote('{parent thread}', '{machine}') },
+    { id: 'remoteLimits', text: ROLE.remoteLimits },
+    { id: 'stays', text: ROLE.stays },
+  ] },
+  { id: 'delegation.workflowStep', group: 'delegation', editable: false, text: workflowStepRoleText('{run id}', '{step key}', false), variants: [
+    { id: 'structured', text: STEP.structured(false) },
+    { id: 'structuredElsewhere', text: STEP.structured(true) },
+  ] },
   // Boite reads these answers itself: the reviewer's VERDICT line, the council's collected answers, a routine's pass run apart.
   { id: 'delegation.reviewer', group: 'delegation', editable: false, text: 'You are a Boite goal reviewer. Your final answer and its VERDICT line go to the goal automatically; do not message the parent, start subagents or edit project files.' },
   { id: 'delegation.councilMember', group: 'delegation', editable: false, text: 'You sit on a Boite council, read-only. Each prompt is one full review, alone: you never read the other members. Your final answer is collected automatically. Do not message the parent, start subagents, run commands that change anything or edit files.' },
