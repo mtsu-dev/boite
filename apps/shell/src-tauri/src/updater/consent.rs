@@ -3,7 +3,9 @@
 //! `nightly-consent.json` records the confirmation of the card's Switch to
 //! Nightly? dialog; picking Release removes it. When the updater starts and
 //! the channel in force would be Nightly without that file, the channel
-//! becomes Release and `moved-to-release.json` tells the window once. Both sit
+//! becomes Release and `moved-to-release.json` tells the window once, except
+//! at the first start on an unused data directory, where installing a nightly
+//! is the consent. Both sit
 //! beside `update-channel.json`, whose format older builds still read.
 //! docs/internals/updates.md#consent-to-nightly
 use std::{io::Write as _, path::{Path, PathBuf}};
@@ -98,6 +100,12 @@ pub(super) fn mark_seen(directory: &Path) -> Result<Option<Moved>, String> {
     Ok(Some(moved))
 }
 
+/// A data directory no Boite has used yet: no channel preference, and no
+/// journal, which the core creates at its first start, after this check.
+fn first_start(directory: &Path, preference: &Path) -> bool {
+    !preference.exists() && !directory.join("journal.db").exists()
+}
+
 /// The rule, applied at every start of an updatable app: a channel in force
 /// that is Nightly without consent becomes Release. It needs no list of
 /// versions: whichever nightly first starts with this code moves its owner.
@@ -105,6 +113,14 @@ pub(super) fn mark_seen(directory: &Path) -> Result<Option<Moved>, String> {
 fn settle(directory: &Path, preference: &Path, in_force: Track, version: &str, now_ms: u64) -> Settled {
     if in_force != Track::Nightly || consented(directory) {
         return Settled { channel: in_force, moved: read_moved(directory), error: None };
+    }
+    if first_start(directory, preference) {
+        // Nobody else chose this nightly: its owner downloaded and installed it.
+        let error = save_channel(directory, preference, Track::Nightly, version, now_ms).err();
+        crate::shell_log::info("updater", "shell.update.consent-installed",
+            format!("{version} starts for the first time on this data directory: installing a nightly is the consent to Nightly"),
+            serde_json::json!({ "version": version }));
+        return Settled { channel: Track::Nightly, moved: read_moved(directory), error };
     }
     let error = write_atomic(preference, &serde_json::to_vec(&Track::Stable).unwrap()).err()
         .map(|e| format!("{}: the move to Release could not be saved: {e}", preference.display()));
@@ -178,6 +194,34 @@ mod tests {
     }
 
     #[test]
+    fn a_first_start_of_a_nightly_is_its_consent() {
+        let d = dir("fresh");
+        let preference = d.0.join("update-channel.json");
+        let settled = settle(&d.0, &preference, Track::Nightly, NIGHTLY, NOW);
+        assert_eq!((settled.channel, settled.moved, settled.error), (Track::Nightly, None, None));
+        assert!(consented(&d.0));
+        assert!(!d.0.join(MOVED_FILE).exists());
+        assert_eq!(std::fs::read_to_string(&preference).unwrap(), "\"nightly\"");
+        assert_eq!(refusal(&d.0, Track::Nightly, false), None);
+        // The core then opens its journal: later starts keep Nightly through the consent.
+        std::fs::write(d.0.join("journal.db"), []).unwrap();
+        let later = settle(&d.0, &preference, Track::Nightly, "2.1.0-nightly.20261209.1", NOW + 86_400_000);
+        assert_eq!(later.channel, Track::Nightly);
+    }
+
+    #[test]
+    fn a_nightly_used_before_without_a_preference_still_moves() {
+        // An install from before the rule: its journal exists, no channel was ever chosen.
+        let d = dir("used");
+        std::fs::write(d.0.join("journal.db"), []).unwrap();
+        let preference = d.0.join("update-channel.json");
+        let settled = settle(&d.0, &preference, Track::Nightly, NIGHTLY, NOW);
+        assert_eq!(settled.channel, Track::Stable);
+        assert!(!consented(&d.0));
+        assert!(d.0.join(MOVED_FILE).exists());
+    }
+
+    #[test]
     fn a_consent_keeps_nightly_and_writes_no_marker() {
         let d = dir("consent");
         let preference = d.0.join("update-channel.json");
@@ -215,6 +259,7 @@ mod tests {
     fn an_invalid_consent_does_not_count() {
         let d = dir("invalid");
         std::fs::write(d.0.join(CONSENT_FILE), "{\"at\":\"\"}").unwrap();
+        std::fs::write(d.0.join("journal.db"), []).unwrap();
         assert!(!consented(&d.0));
         let preference = d.0.join("update-channel.json");
         assert_eq!(settle(&d.0, &preference, Track::Nightly, NIGHTLY, NOW).channel, Track::Stable);
@@ -251,6 +296,7 @@ mod tests {
     fn the_notice_is_marked_seen_and_the_marker_stays() {
         let d = dir("seen");
         assert_eq!(mark_seen(&d.0).unwrap(), None);
+        std::fs::write(d.0.join("journal.db"), []).unwrap();
         let preference = d.0.join("update-channel.json");
         settle(&d.0, &preference, Track::Nightly, NIGHTLY, NOW);
         let seen = mark_seen(&d.0).unwrap().unwrap();

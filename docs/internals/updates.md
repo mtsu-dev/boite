@@ -239,7 +239,13 @@ preference is rewritten and the marker is created with `create_new`, so a later
 start never replaces it. The rule names no version: every nightly that carries
 it applies it at its first start, so an owner who updates a month later moves
 too. A consent keeps Nightly, so the move never fires for an owner who
-confirmed. It runs only where the updater is supported: Boite Dev, debug
+confirmed. A first start counts as consent: when the data directory has
+neither `update-channel.json` nor the core's `journal.db`, nobody but the
+owner chose this nightly, since they downloaded and installed it. The shell
+then records `nightly-consent.json` and the preference `"nightly"` and logs
+`shell.update.consent-installed`, so a fresh nightly never downgrades itself
+to the last Release, which on Linux would also open an administrator password
+prompt before the window shows. It runs only where the updater is supported: Boite Dev, debug
 builds, hidden test shells and packages the updater cannot replace keep their
 preference.
 
