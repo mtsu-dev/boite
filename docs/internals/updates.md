@@ -313,8 +313,10 @@ download took. Install and restart downloads it after the confirmation and
 installs as soon as it is verified. A ready update is kept until installation
 or a channel change, without downloading the same version every six hours.
 The verified package stays on disk with its manifest beside it
-(`verified-update.bin` and `verified-update.json` in the shell's data
-directory). When a check fails, after a restart included, the shell reads that
+(`verified-update.bin` and `verified-update.<identity>.json` in the shell's
+data directory, the identity hashing the package's version and signature). A
+download writes the new manifest before it replaces the package, so a stop
+between the two leaves the old package with its own manifest. When a check fails, after a restart included, the shell reads that
 manifest back with the updater's `restore_update`, which requires the package
 signature to name the manifest's version, verifies the package again and
 offers it as ready if it is still an update on the checked channel; the log

@@ -89,7 +89,9 @@ fn a_verified_download_stays_installable_when_the_check_cannot_reach_github() {
     std::fs::create_dir_all(&directory).unwrap();
     let cache = directory.join("verified-update.bin");
     let platform = serde_json::json!({ "url": format!("{}v2.0.0/Boite_2.0.0_x64-setup.exe", DOWNLOADS[0]), "signature": SIGNATURE });
-    let manifest = serde_json::json!({ "version": "2.0.0", "journal_schema": journal_schema(), "platforms": {
+    // Release notes the size of v2.0.0's (125 KB), which outgrew an earlier 64 KB cap.
+    let notes = "x".repeat(200 * 1024);
+    let manifest = serde_json::json!({ "version": "2.0.0", "notes": notes, "journal_schema": journal_schema(), "platforms": {
         "windows-x86_64": platform, "linux-x86_64": platform, "linux-aarch64": platform, "darwin-x86_64": platform, "darwin-aarch64": platform,
     } });
     tauri::async_runtime::block_on(async {
@@ -99,6 +101,9 @@ fn a_verified_download_stays_installable_when_the_check_cannot_reach_github() {
         // What `cache::download` leaves once the package is verified.
         std::fs::write(&cache, [cache::header(&update).as_bytes(), b"test"].concat()).unwrap();
         cache::remember(&cache, &update).await.unwrap();
+        let manifests = || std::fs::read_dir(&directory).unwrap().flatten().map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "json")).collect::<Vec<_>>();
+        assert_eq!(manifests().len(), 1);
 
         let (restored, bytes) = restore_cached(app.updater_builder(), &cache, Track::Stable).await.unwrap();
         assert_eq!((restored.version.as_str(), bytes.as_slice()), ("2.0.0", b"test".as_slice()));
@@ -107,11 +112,11 @@ fn a_verified_download_stays_installable_when_the_check_cannot_reach_github() {
         // A manifest edited on disk to name another version than the signature.
         let mut forged = manifest.clone();
         forged["version"] = serde_json::json!("2.0.1");
-        std::fs::write(cache.with_extension("json"), forged.to_string()).unwrap();
+        std::fs::write(&manifests()[0], forged.to_string()).unwrap();
         assert!(restore_cached(app.updater_builder(), &cache, Track::Stable).await.is_none());
         // Once 2.0.0 runs, the package and its manifest go.
         cache::remove_installed(&cache, "2.0.0");
-        assert!(!cache.exists() && !cache.with_extension("json").exists());
+        assert!(!cache.exists() && manifests().is_empty());
     });
     std::fs::remove_dir_all(&directory).unwrap();
 }
