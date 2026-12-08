@@ -225,8 +225,10 @@ results. The inbox reads the 100 oldest letters plus, beyond them, every
 letter that is not a result and the newest one (`inboxLetters`), so a long
 queue of held results never hides a question. Results a full prompt left over
 go in the parent's next turn when it ends, without a new hold, even while a
-sibling still works: a waiting result older than a letter already delivered to
-the parent counts as left over.
+sibling still works: a waiting result before a letter already delivered to the
+parent, in inbox order (`created_at`, then insertion), counts as left over. A
+quiet letter, delivered to the chat when journaled without reaching the model,
+does not.
 
 A waiting result stays `received`, its `error` reading "Held until the other
 subagents finish, 5 min at most", which the letter's status mark reads in its

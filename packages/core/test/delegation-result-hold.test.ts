@@ -211,3 +211,39 @@ test('results a prompt left over go in the next turn while their sibling still w
     expect(s.wakes()[1]).toContain('RESULT-3');
   } finally { await s.stop(); }
 });
+
+test('a result left over by a prompt goes next turn when the question shares its millisecond', async () => {
+  const s = await setup();
+  const now = Date.now;
+  try {
+    try {
+      const at = now();
+      Date.now = () => at;
+      for (let i = 1; i <= 4; i++) s.h.core.delegation.send({ threadId: s.firstId, toThreadId: s.threadId, requestId: `result:same-time:${i}`, text: `RESULT-${i}` }, 'result');
+      void s.turns.get(s.secondId)!.ctx.askQuestion({ text: 'SAME-MILLISECOND', options: [], allowText: true, multiple: false });
+      await waitFor(() => s.wakes().length === 1);
+    } finally { Date.now = now; }
+    expect(s.wakes()[0]).toContain('SAME-MILLISECOND');
+    expect(s.wakes()[0]).not.toContain('RESULT-4');
+    await s.client.call('delegation.send', { threadId: s.threadId, toThreadId: s.secondId, requestId: 'answer', text: 'Use tabs.' });
+    s.turns.get(s.threadId)!.finish('Asked.');
+    // Before: created_at alone tied with the question, so the leftover looked new and was held again.
+    await waitFor(() => s.wakes().length === 2);
+    expect(s.wakes()[1]).toContain('RESULT-4');
+  } finally { Date.now = now; await s.stop(); }
+});
+
+test('a quiet result sent only to the chat does not release held results', async () => {
+  const s = await setup();
+  try {
+    s.turns.get(s.firstId)!.finish('HELD-FIRST');
+    await waitFor(() => s.results()[0]?.error === HELD_RESULT);
+    await Bun.sleep(5);
+    const quiet = s.h.core.delegation.send({ threadId: s.firstId, toThreadId: s.threadId, requestId: 'result:quiet-progress', text: 'PR still watched.' }, 'result', { quiet: true });
+    expect(quiet.status).toBe('delivered');
+    // Before: the quiet letter, delivered when journaled, counted as a sent prompt and released the held result.
+    await Bun.sleep(1_250);
+    expect(s.wakes()).toHaveLength(0);
+    expect(s.results().find(letter => letter.text.includes('HELD-FIRST'))?.error).toBe(HELD_RESULT);
+  } finally { await s.stop(); }
+});

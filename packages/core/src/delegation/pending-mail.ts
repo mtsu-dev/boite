@@ -117,9 +117,11 @@ export function holdResults(core: Core, parent: ThreadSummary, waiting: AgentLet
   const delegation = core.delegation;
   if (parent.status !== 'idle' || parent.parentThreadId || delegation.remote.parentOf(parent.id)) return false;
   if (waiting.length === 0 || waiting.some(letter => letter.origin !== 'result')) return false;
-  // A result older than a letter already sent was left over by a full prompt: it goes in the next turn, held no more.
-  const oldest = Math.min(...waiting.map(letter => letter.createdAt));
-  if (core.journal.db.query(`SELECT 1 FROM delegation_messages WHERE recipient_id = ? AND status IN ('delivered', 'uncertain') AND created_at > ? LIMIT 1`).get(parent.id, oldest)) return false;
+  // A result before a letter already sent, in inbox order (created_at, rowid), was left over by a full prompt: it
+  // goes in the next turn, held no more. A quiet letter is delivered when journaled, never in a prompt, so it does not count.
+  if (core.journal.db.query(`SELECT 1 FROM delegation_messages sent, delegation_messages kept WHERE kept.id = ?2 AND sent.recipient_id = ?1
+    AND sent.status IN ('delivered', 'uncertain') AND COALESCE(json_extract(sent.data, '$.quiet'), 0) = 0
+    AND (sent.created_at > kept.created_at OR (sent.created_at = kept.created_at AND sent.rowid > kept.rowid)) LIMIT 1`).get(parent.id, waiting[0]!.id)) return false;
   const senders = new Set(waiting.map(letter => letter.from.threadId));
   const rows = core.journal.db.query('SELECT thread_id FROM delegated_agents WHERE root_id = ?').all(parent.id) as { thread_id: string }[];
   const working = rows.some(({ thread_id: id }) => {
