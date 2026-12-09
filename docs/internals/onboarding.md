@@ -46,7 +46,8 @@ columns: the clip at full column width with the sentence on what leaves the
 machine as its caption, and beside it the title, "Deal?", the two rows stacked,
 the line saying the choice itself is counted, and the opt-out, all on one left
 edge and centred in the panel's height. Narrower, it is one column with the
-title first. "NO! Just the basic counters" keeps the
+title first. A WebView that cannot decode WebM (a Linux desktop without the
+GStreamer VP9 plugin) shows each clip's still frame in its place. "NO! Just the basic counters" keeps the
 anonymous counters (or a saved opt-out on a replay), swaps to the refusal clip
 and closes the tour two seconds later, at once under reduced motion. "Deal" turns
 on enhanced analytics and closes it. The "turn everything off" link under both

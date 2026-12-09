@@ -5,6 +5,9 @@
   import type { Snippet } from 'svelte';
   import tradeOffer from '../assets/onboarding/trade-offer.webm';
   import noThanks from '../assets/onboarding/no-thanks.webm';
+  import tradeOfferStill from '../assets/onboarding/trade-offer.webp';
+  import noThanksStill from '../assets/onboarding/no-thanks.webp';
+  import { videoPlayable } from '../lib/video-support';
   import InfoTip from './InfoTip.svelte';
   import PolicyLock from './PolicyLock.svelte';
   import { openExternal } from '../lib/links';
@@ -32,6 +35,13 @@
   let refusing = $state(false);
   let error = $state('');
   let clip = $state<HTMLVideoElement>();
+  /**
+   * A desktop without a WebM decoder (a Linux missing its GStreamer VP9
+   * plugin) never draws a frame: the clip's still takes its place, asked
+   * before loading and again if the player gives up.
+   */
+  let still = $state(!videoPlayable('video/webm'));
+  let stillImage = $state<HTMLImageElement>();
   let clipSize = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => () => clearTimeout(timer));
@@ -89,7 +99,7 @@
     if (!await choose(optedOut ? 'off' : 'basic', !optedOut)) return;
     if (reduced) { onchosen(); return; }
     // The clip swaps at the size the first one had, so the rows do not jump.
-    const box = clip?.getBoundingClientRect();
+    const box = (clip ?? stillImage)?.getBoundingClientRect();
     if (box && box.width > 0) clipSize = `width:${box.width}px;height:${box.height}px`;
     refusing = true;
     timer = setTimeout(onchosen, REFUSAL_MS);
@@ -115,8 +125,12 @@
     {#if heading}<div class="heading">{@render heading()}</div>{/if}
     <div class="pitch">
       {#key refusing}
-        <video class="clip" bind:this={clip} src={refusing ? noThanks : tradeOffer} aria-label={strings.onboarding.privacy.video}
-          autoplay loop muted playsinline disablepictureinpicture preload="auto" style={clipSize || undefined}></video>
+        {#if still}
+          <img class="clip" bind:this={stillImage} data-testid="onboarding-telemetry-still" src={refusing ? noThanksStill : tradeOfferStill} alt={strings.onboarding.privacy.video} style={clipSize || undefined} />
+        {:else}
+          <video class="clip" bind:this={clip} src={refusing ? noThanks : tradeOffer} poster={refusing ? noThanksStill : tradeOfferStill} aria-label={strings.onboarding.privacy.video}
+            autoplay loop muted playsinline disablepictureinpicture preload="auto" style={clipSize || undefined} onerror={() => { still = true; }}></video>
+        {/if}
       {/key}
       <p class="intro">{strings.onboarding.privacy.intro}</p>
     </div>

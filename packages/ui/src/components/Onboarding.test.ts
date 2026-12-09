@@ -498,3 +498,18 @@ test('the tour drops a whip that is out, so its canvas never draws over the tour
   await open();
   expect(whip.held).toBe(false);
 });
+
+test('a player that cannot decode the privacy clip shows its still instead of an empty block', async () => {
+  await open();
+  await click('onboarding-dot-privacy');
+  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
+  const video = query<HTMLVideoElement>('[data-testid=telemetry-deal] video.clip');
+  // The still stands in while the clip loads, too.
+  expect(video.getAttribute('poster')).toBeTruthy();
+  video.dispatchEvent(new Event('error'));
+  flushSync();
+  expect(document.querySelector('[data-testid=telemetry-deal] video')).toBeNull();
+  const still = query<HTMLImageElement>('[data-testid=onboarding-telemetry-still]');
+  expect(still.getAttribute('src')).toBe(video.getAttribute('poster'));
+  expect(still.alt).toBe(video.getAttribute('aria-label'));
+});
