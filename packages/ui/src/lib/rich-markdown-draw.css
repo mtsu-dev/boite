@@ -110,10 +110,15 @@ span.md-math[data-display].md-drawn {
 
 div.md-math:not(.md-drawn) { white-space: pre-wrap; }
 
-/* The source stays as written, marked as unread; the tooltip says why. */
+/* The source stays as written, marked as unread; the tooltip says why. A
+   dotted 1px line in the danger color vanished against the dark bubble: a
+   wave reads as an error at any size, and the pointer says there is more. */
 .md-math-failed {
-  text-decoration: underline dotted var(--color-danger);
-  text-underline-offset: 3px;
+  text-decoration: underline wavy var(--color-danger);
+  text-decoration-thickness: 1px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 4px;
+  cursor: help;
 }
 
 /* ```steps, ```options, ```bars and ```stats (lib/native-blocks.ts): drawn
