@@ -4,7 +4,7 @@ import { chmod, mkdir, open, readdir, unlink, writeFile } from 'node:fs/promises
 import { arch, cpus, freemem, homedir, hostname, platform, release, totalmem, userInfo, version as osVersion } from 'node:os';
 import { join } from 'node:path';
 import {
-  AGENT_SUBMIT_REFUSED, createLogAnonymizer, deviceBound, FILE_ROUTE, formatLogDuration, formatLogLine, formatLogTime, ISSUE_REPOSITORY, logMatches, summarizeDiagnosticRecords, validateDiagnosticsLogsQuery, validateDiagnosticsParams,
+  AGENT_SUBMIT_REFUSED, buildTrack, createLogAnonymizer, deviceBound, FILE_ROUTE, formatLogDuration, formatLogLine, formatLogTime, ISSUE_REPOSITORY, logMatches, summarizeDiagnosticRecords, validateDiagnosticsLogsQuery, validateDiagnosticsParams,
   type CoreLogRecord, type DiagnosticEnvironment, type DiagnosticProblem, type DiagnosticReportRecord, type DiagnosticsExport, type DiagnosticsExportParams, type DiagnosticsFileExport,
   type DiagnosticsIssue, type DiagnosticsIssueParams, type DiagnosticSummary, type DiagnosticThread, type LogAnonymizer, type LogData, type ThreadSummary,
 } from '@boite/contracts';
@@ -422,7 +422,7 @@ function renderExport(summary: DiagnosticSummary, records: readonly CoreLogRecor
     'Anonymized: paths, project and account names, e-mails, addresses and private hosts are placeholders. Thread, turn and run ids are real.',
     '',
     '## Environment',
-    `Boite ${environment.version} (${environment.channel})${environment.bundleHash ? ` bundle ${environment.bundleHash}` : ''}`,
+    `Boite ${environment.version} (${buildTrack(environment.version, environment.channel)})${environment.bundleHash ? ` bundle ${environment.bundleHash}` : ''}`,
     `OS ${environment.platform} ${environment.osRelease}${environment.osVersion ? ` (${environment.osVersion})` : ''} ${environment.arch}, ${environment.cpus} logical CPUs, ${environment.memoryMb} MB RAM (${environment.freeMemoryMb} MB free)`,
     `Core pid ${environment.pid}, ${environment.runtime}, started ${formatLogTime(environment.startedAt)}, up ${formatLogDuration(environment.uptimeMs)}, process trace ${environment.trace}`,
     '',
@@ -457,7 +457,7 @@ export function renderIssueBody(description: string, exported: DiagnosticsExport
   const environment = summary.environment;
   head.push(
     '### Environment', '',
-    `- Boite ${environment.version} (${environment.channel})`,
+    `- Boite ${environment.version} (${buildTrack(environment.version, environment.channel)})`,
     `- ${environment.platform} ${environment.osRelease}${environment.osVersion ? ` (${environment.osVersion})` : ''} ${environment.arch}, ${environment.cpus} CPUs, ${environment.memoryMb} MB RAM`,
     `- Agents: ${environment.providers.filter(provider => provider.state === 'available').map(provider => `${provider.id} ${provider.version ?? ''}`.trim()).join(', ') || 'none available'}`,
     '',

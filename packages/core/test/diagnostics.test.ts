@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ATTACHMENT_MAX_BYTES, createLogAnonymizer, formatLogDuration, formatLogLine, parseLogRecord, RPC_MAX_FRAME_BYTES, RpcErrorCode, validateDiagnosticReport } from '@boite/contracts';
+import { ATTACHMENT_MAX_BYTES, buildTrack, createLogAnonymizer, formatLogDuration, formatLogLine, parseLogRecord, RPC_MAX_FRAME_BYTES, RpcErrorCode, validateDiagnosticReport } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import type { Core } from '../src/core.ts';
 import { Diagnostics, renderIssueBody } from '../src/diagnostics.ts';
@@ -371,4 +371,11 @@ test('records about a thread name its agent, and a guide session lists the built
       expect(readFileSync(skill!.path, 'utf8')).toBe(original);
     }
   } finally { await harness.stop(); }
+});
+
+test('a report names the track a build follows: a Nightly build in the stable install reads nightly, not stable', () => {
+  expect(buildTrack('2.1.0-nightly.20261208.1', 'stable')).toBe('nightly');
+  expect(buildTrack('2.1.0', 'stable')).toBe('release');
+  expect(buildTrack('2.1.0-beta.2', 'stable')).toBe('release');
+  expect(buildTrack('2.1.0-nightly.20261208.1', 'dev')).toBe('dev');
 });

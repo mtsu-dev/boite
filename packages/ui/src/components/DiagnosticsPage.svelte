@@ -7,7 +7,7 @@
   import { tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { ChevronDown, ChevronRight, FileDown, Bug } from '@lucide/svelte';
-  import { ATTACHMENT_MAX_BYTES, formatLogDuration, LOG_LEVELS, type CoreLogLevel, type CoreLogRecord, type CoreLogsQuery, type DiagnosticsFileExport, type DiagnosticSummary, type LogOrigin } from '@boite/contracts';
+  import { ATTACHMENT_MAX_BYTES, buildTrack, formatLogDuration, LOG_LEVELS, type CoreLogLevel, type CoreLogRecord, type CoreLogsQuery, type DiagnosticsFileExport, type DiagnosticSummary, type LogOrigin } from '@boite/contracts';
   import InfoTip from './InfoTip.svelte';
   import Menu from './Menu.svelte';
   import DiagnosticsReport from './DiagnosticsReport.svelte';
@@ -322,7 +322,7 @@
       </button>
       {#if about}
         <dl class="facts">
-          <div><dt>{s.version}</dt><dd>{environment.version} · {environment.channel}</dd></div>
+          <div><dt>{s.version}</dt><dd>{environment.version} · {buildTrack(environment.version, environment.channel)}</dd></div>
           <div><dt>{s.system}</dt><dd>{environment.platform} {environment.osRelease} · {environment.arch}</dd></div>
           <div><dt>{s.uptime}</dt><dd>{millis(environment.uptimeMs)}</dd></div>
           <div>

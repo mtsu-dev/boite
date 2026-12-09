@@ -12,6 +12,16 @@ import type { TraceCapability } from './trace';
  */
 export type Channel = 'stable' | 'dev';
 
+/**
+ * The track a build follows, for a person reading a report: `dev` for the
+ * second install, else `nightly` or `release` by its version. A Nightly build
+ * runs in the `stable` install, so the install alone would call it stable.
+ */
+export function buildTrack(version: string, channel: Channel | string): 'dev' | 'nightly' | 'release' {
+  if (channel === 'dev') return 'dev';
+  return /-nightly\./.test(version) ? 'nightly' : 'release';
+}
+
 export interface CoreInfo {
   /** Display name reported by the execution host. */
   hostname?: string;
