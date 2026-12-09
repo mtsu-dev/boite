@@ -6,20 +6,27 @@ Only the owner opens this page; a paired device does not have it.
 
 ## Add a server
 
-1. Choose **Add** next to a server in **Server catalog**.
-2. Enter any directory or credentials the form requests. For HTTP servers,
-   paste the token directly when adding or editing: the Settings form adds the
-   expected authorization scheme (`Bearer `) when none is present, and keeps
-   any scheme you include explicitly. Gmail, Linear, Notion, Sentry, Stripe
-   and Supabase ask for no token: you connect them after saving (see
+1. Choose **Add** next to a server in **Server catalog**. A server that runs
+   on your machine says what it needs there: Node.js (`npx`) or uv (`uvx`).
+2. Enter any directory or credentials the form requests. A root directory
+   must be a folder that exists on the machine, or the form says so. For HTTP
+   servers, paste the token directly when adding or editing: the Settings form
+   adds the expected authorization scheme (`Bearer `) when none is present, and
+   keeps any scheme you include explicitly. Gmail, Linear, Notion, Sentry,
+   Stripe and Supabase ask for no token: you connect them after saving (see
    [Connect a server that signs in](#connect-a-server-that-signs-in)). Use
    **Documentation** for the server's setup instructions.
-3. Choose **All projects** or **Selected projects**, then **Save**.
-4. Click **Test** on the installed server. Expand the tool count to see the
-   available tools, or use the error to diagnose the connection: it says when
-   the server's command is not installed on that machine, or when the server
-   did not answer in time. A test waits at most about 12 seconds; **Cancel**
-   stops waiting sooner. The server's switch and **Edit** stay usable meanwhile.
+3. Choose **All projects** or **Selected projects**, then **Save**. A new
+   server whose command is not installed on the machine is saved switched off,
+   and its row says which command is missing: install it, then switch the
+   server on.
+4. A new server is tested as soon as it is saved; click **Test** to test it
+   again. Expand the tool count to see the available tools, or use the error
+   to diagnose the connection: it says when the server's command is not
+   installed on that machine, when the command stopped before it answered (it
+   may not be an MCP server, or need other arguments), or when the server did
+   not answer in time. A test waits at most about 12 seconds; **Cancel** stops
+   waiting sooner. The server's switch and **Edit** stay usable meanwhile.
 
 Choose **Add custom server** to supply your own command and arguments
 (`stdio`) or an HTTP endpoint (`HTTP`). Enter one command argument per line.

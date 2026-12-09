@@ -1,7 +1,7 @@
 <script lang="ts">
   import { BookOpen, Bug, Check, Cloud, CreditCard, Database, ExternalLink, FileText, Folder, GitBranch, Layers, ListChecks, LoaderCircle, Mail, Pencil, Play, Plug, Plus, Telescope, Trash2, TriangleAlert, X } from '@lucide/svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import { mcpServerSlug, RpcErrorCode, type McpPreset, type McpProbeResult, type McpServer, type McpServerInput, type RpcResult } from '@boite/contracts';
+  import { mcpServerSlug, RpcErrorCode, type McpPreset, type ProjectBrowseRefusedData, type McpProbeResult, type McpServer, type McpServerInput, type RpcResult } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import { confirm } from '../lib/confirm.svelte';
   import { errorText } from '../lib/errors';
@@ -17,6 +17,8 @@
   let { store, phone = false }: { store: Store; phone?: boolean } = $props();
   let catalog = $state.raw<RpcResult<'mcp.list'> | null>(null);
   const tests = new SvelteMap<string, McpProbeResult>();
+  /** A server saved switched off because this machine cannot start it: why, under its row. */
+  const offNotes = new SvelteMap<string, string>();
   const busy = new SvelteMap<string, 'toggle' | 'test' | 'remove'>();
   let error = $state('');
   let edit = $state.raw<{ server?: McpServer; preset?: McpPreset } | null>(null);
@@ -73,6 +75,7 @@
     const client = store.client;
     if (!client || busy.has(server.id)) return;
     error = '';
+    offNotes.delete(server.id);
     busy.set(server.id, 'toggle');
     try { await client.call('mcp.toggle', { id: server.id, enabled: !server.enabled }); }
     catch (cause) { error = errorText(cause); }
@@ -85,6 +88,7 @@
     const client = store.client;
     if (!client || busy.has(server.id)) return;
     const wait = Symbol(server.id);
+    offNotes.delete(server.id);
     waits.set(server.id, wait);
     busy.set(server.id, 'test');
     try {
@@ -104,6 +108,7 @@
   function failureText(server: McpServer, result: McpProbeResult): string {
     if (result.failure === 'commandMissing' && server.transport === 'stdio' && server.command) return fill(t.testCommandMissing, { command: server.command ?? '', name: server.name });
     if (result.failure === 'timeout') return fill(t.testTimeout, { name: server.name });
+    if (result.failure === 'exited') return fill(t.testExited, { name: server.name });
     return result.error ?? t.testFailed;
   }
 
@@ -147,7 +152,31 @@
     }
     const saved = await client.call('mcp.save', input);
     tests.delete(saved.id);
+    offNotes.delete(saved.id);
     edit = null;
+    if (input.id !== undefined || !input.enabled) return;
+    // A new server: the machine kept one it cannot start switched off, and says so; one it can start is tested at once, so a server that cannot work shows it without a press on Test.
+    if (!saved.enabled && saved.transport === 'stdio') offNotes.set(saved.id, fill(t.savedOff, { name: saved.name, command: saved.command ?? '' }));
+    else if (saved.enabled && saved.oauth === undefined && !blocked) void test(saved);
+  }
+
+  /** What a preset needs installed on the machine to start. */
+  function needs(preset: McpPreset): string | null {
+    if (preset.transport !== 'stdio') return null;
+    return preset.command === 'npx' ? t.needsNode : preset.command === 'uvx' ? t.needsUv : null;
+  }
+
+  /** Whether a folder is there on the machine the server runs on: a refusal to list it as missing, or not a folder, says no. */
+  async function folderThere(path: string): Promise<boolean> {
+    const client = store.client;
+    if (!client) return true;
+    try {
+      await client.call('projects.browse', { path });
+      return true;
+    } catch (cause) {
+      const reason = cause instanceof RpcFailure && cause.code === RpcErrorCode.Refused ? (cause.data as Partial<ProjectBrowseRefusedData> | undefined)?.reason : undefined;
+      return reason !== 'missing' && reason !== 'not-a-folder';
+    }
   }
 </script>
 
@@ -186,6 +215,7 @@
               <button type="button" class="ghost" disabled={busy.has(server.id) && busy.get(server.id) !== 'test'} onclick={() => open({ server })}><Pencil size={14} />{t.edit}</button>
               <button type="button" class="ghost remove" disabled={busy.has(server.id)} onclick={() => remove(server)}><Trash2 size={14} />{t.remove}</button>
             </div>
+            {#if offNotes.has(server.id)}<p class="failure" role="alert" data-testid="mcp-saved-off">{offNotes.get(server.id)}</p>{/if}
             {#if result && busy.get(server.id) !== 'test'}
               {#if result.ok}
                 <details class="probe" data-testid="mcp-probe">
@@ -207,7 +237,7 @@
       {#if edit}
         <div class="editor" bind:this={editor}>
           {#key edit}
-            <McpForm server={edit.server} preset={edit.preset} defaultName={edit.preset ? defaultPresetName(edit.preset) : undefined} {projects} os={store.core?.os ?? 'windows'} {encrypted} onsave={save} oncancel={() => edit = null} />
+            <McpForm server={edit.server} preset={edit.preset} defaultName={edit.preset ? defaultPresetName(edit.preset) : undefined} {projects} os={store.core?.os ?? 'windows'} {encrypted} needs={edit.preset ? needs(edit.preset) : null} checkFolder={folderThere} onsave={save} oncancel={() => edit = null} />
           {/key}
         </div>
       {/if}
@@ -218,9 +248,10 @@
         {#each catalog.presets as preset (preset.id)}
           {@const Icon = icons.get(preset.id) ?? Plug}
           {@const description = t.descriptions[preset.id as keyof typeof t.descriptions] ?? preset.description}
+          {@const need = needs(preset)}
           <div class="preset">
             <Icon size={18} strokeWidth={1.75} />
-            <div class="preset-copy"><strong>{preset.name}</strong><p>{description}</p></div>
+            <div class="preset-copy"><strong>{preset.name}</strong><p>{description}</p>{#if need}<p class="needs" data-testid="mcp-preset-needs">{need}</p>{/if}</div>
             <div class="preset-actions">
               <a href={preset.docsUrl} title={t.docs} aria-label={t.docs + ' ' + preset.name} target="_blank" rel="noreferrer"><ExternalLink size={14} /></a>
               <button class="ghost" aria-label={fill(t.addPreset, { name: preset.name })} onclick={() => open({ preset })}><Plus size={14} />{t.add}</button>
@@ -276,6 +307,7 @@
   .preset > :global(svg) { color: var(--color-subtle); flex: none; margin-top: var(--space-1); }
   .preset-copy { flex: 1; min-width: 0; }
   .preset p { margin: 0; color: var(--color-subtle); font-size: var(--text-xs); line-height: 1.4; }
+  .preset p.needs { margin-top: var(--space-1); }
   .preset-actions { display: flex; flex-direction: column-reverse; align-items: flex-end; gap: var(--space-1); }
   .preset-actions a { padding-inline: var(--space-2); color: var(--color-subtle); }
   @media (max-width: 850px) {

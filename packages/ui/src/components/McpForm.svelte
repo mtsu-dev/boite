@@ -10,13 +10,17 @@
   import SettingsSection from './SettingsSection.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
 
-  let { server, preset, defaultName, projects, os, encrypted = true, onsave, oncancel }: {
+  let { server, preset, defaultName, projects, os, encrypted = true, needs = null, checkFolder, onsave, oncancel }: {
     server?: McpServer;
     preset?: McpPreset;
     defaultName?: string;
     projects: Project[];
     os: Os;
     encrypted?: boolean;
+    /** What the preset needs installed on the machine, said above its fields. */
+    needs?: string | null;
+    /** Whether a folder is there on the machine: a root directory that is not is refused before saving. */
+    checkFolder?: (path: string) => Promise<boolean>;
     onsave: (input: McpServerInput) => Promise<void>;
     oncancel: () => void;
   } = $props();
@@ -159,6 +163,11 @@
     pending = true;
     error = '';
     try {
+      const root = !customized ? presetArgs['root']?.trim() : undefined;
+      if (root && fields.some(item => item.target === 'arg' && item.key === 'root') && checkFolder && !(await checkFolder(root))) {
+        error = fill(t.folderMissing, { path: root });
+        return;
+      }
       const vars = values(transport === 'stdio' ? env : [], server?.secretEnvKeys ?? [], key => mcpEnvKey(key, os));
       // A server that signs in gets its token from Boite: a saved Authorization header is dropped.
       const signsIn = transport === 'http' && oauth !== undefined;
@@ -184,6 +193,7 @@
 
 <SettingsSection title={server ? fill(t.editServer, { name: server.name }) : preset ? fill(t.addPreset, { name: defaultName ?? preset.name }) : t.addCustom} testid="mcp-form">
   <form novalidate onsubmit={save}>
+    {#if needs}<p class="needs" data-testid="mcp-form-needs">{needs}</p>{/if}
     {#if preset && !customized}
       {#each fields as field (field.key)}
         <label class="input-field">
@@ -269,6 +279,7 @@
 <style>
   form, fieldset, .input-field { display: grid; gap: var(--space-2); min-width: 0; }
   form { gap: var(--space-4); }
+  .needs { margin: 0; color: var(--color-subtle); font-size: var(--text-sm); }
   fieldset { border: 0; margin: 0; padding: 0; }
   legend, .input-field span { color: var(--color-foreground); font-size: var(--text-sm); font-weight: 550; }
   legend { padding: 0; margin-bottom: var(--space-2); }

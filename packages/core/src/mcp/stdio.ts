@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { which } from '../providers/which.ts';
 import type { StdioServer } from './lazy.ts';
 
@@ -32,4 +32,18 @@ export function managedStdioLaunch(server: StdioServer): StdioServer {
     .find(existsSync);
   if (node === null || script === undefined) throw new Error('npx requires Node.js and npm on PATH');
   return { command: node, args: [script, ...server.args], env };
+}
+
+/**
+ * Whether this machine can start the server's command as `managedStdioLaunch`
+ * would: a program on the PATH the server gets, or a file at an absolute
+ * path. A relative path depends on the folder it starts in, so it counts.
+ */
+export function stdioCommandFound(server: StdioServer): boolean {
+  let launch: StdioServer;
+  try { launch = managedStdioLaunch(server); } catch { return false; }
+  if (isAbsolute(launch.command)) return existsSync(launch.command);
+  if (/[\\/]/.test(launch.command)) return true;
+  const path = Object.entries(launch.env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? '';
+  return which(launch.command, path) !== null;
 }

@@ -55,6 +55,9 @@ async function handshake(send: Send): Promise<Probed> {
   };
 }
 
+/** The mark of a stdio server that ended before it answered the handshake. */
+const EXITED = 'MCP_EXITED';
+
 async function probeStdio(core: Core, server: ManagedServer & StdioServer, cwd: string, signal: AbortSignal): Promise<Probed> {
   signal.throwIfAborted();
   const { command, args, env } = managedStdioLaunch(server);
@@ -90,7 +93,7 @@ async function probeStdio(core: Core, server: ManagedServer & StdioServer, cwd: 
     void stderrDrained(child.stderr).then(() => {
       // A timeout or premature close can leave a partial credential in the capture.
       const detail = child.stderr.readableEnded && stderr !== null ? server.redact(stderr).trim().slice(-500) : '';
-      fail(new Error(detail ? `The MCP server process exited before answering: ${detail}` : 'The MCP server process exited before answering'));
+      fail(Object.assign(new Error(detail ? `The MCP server process exited before answering: ${detail}` : 'The MCP server process exited before answering'), { code: EXITED }));
     });
   };
   child.once('exit', onExit);
@@ -184,7 +187,8 @@ export async function probeMcp(core: Core, definition: McpServer, revoked: Abort
     const reason = revoked.aborted ? messageOf(revoked.reason)
       : deadline.aborted ? 'The MCP server did not answer before the test deadline' : messageOf(error);
     const failure: McpProbeFailure | undefined = revoked.aborted ? undefined : deadline.aborted ? 'timeout'
-      : server !== undefined && !('url' in server) && (error as { code?: unknown } | null)?.code === 'ENOENT' ? 'commandMissing' : undefined;
+      : server !== undefined && !('url' in server) && (error as { code?: unknown } | null)?.code === 'ENOENT' ? 'commandMissing'
+      : (error as { code?: unknown } | null)?.code === EXITED ? 'exited' : undefined;
     return { ok: false, error: (server?.redact(reason) ?? reason).slice(0, 700), ...(failure ? { failure } : {}), tools: [], latencyMs: Math.round(performance.now() - started) };
   } finally {
     if (scratch !== undefined) {

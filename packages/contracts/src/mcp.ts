@@ -134,12 +134,13 @@ export interface McpProbeResult {
    * Why a test failed, when the client can say it in its own language:
    * `commandMissing`, a stdio server whose command is not installed on this
    * machine; `timeout`, a server that did not answer before the test's
-   * deadline. `error` keeps the detail either way.
+   * deadline; `exited`, a stdio server that ended before it answered, as a
+   * program that is not an MCP server does. `error` keeps the detail.
    */
   failure?: McpProbeFailure;
 }
 
-export type McpProbeFailure = 'commandMissing' | 'timeout';
+export type McpProbeFailure = 'commandMissing' | 'timeout' | 'exited';
 
 /** One installed server as a mochi's settings show it. */
 export interface McpConnector {
@@ -160,6 +161,11 @@ export interface McpConnector {
 
 export interface McpRpcMethods {
   'mcp.list': { params: Record<string, never>; result: { servers: McpServer[]; presets: McpPreset[]; encrypted: boolean } };
+  /**
+   * Add or edit a server. A new stdio server asked on whose command this
+   * machine cannot find comes back with `enabled: false`: it is saved
+   * switched off, as it could only fail.
+   */
   'mcp.save': { params: McpServerInput; result: McpServer };
   'mcp.remove': { params: { id: string }; result: { removed: true } };
   'mcp.toggle': { params: { id: string; enabled: boolean }; result: McpServer };
