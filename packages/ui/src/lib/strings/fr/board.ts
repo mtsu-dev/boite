@@ -14,6 +14,7 @@ export const fr: Translation = {
     moveTo: 'Déplacer vers {column}',
     openThread: 'Ouvrir son fil',
     remove: 'Supprimer la carte',
+    removed: 'Carte « {text} » supprimée',
     reviewing: 'En relecture',
     awaiting: 'Vous attend',
     starting: 'Lancement',
