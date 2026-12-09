@@ -14,7 +14,8 @@ so that each one reaches all the others.
    already in a group with other machines must leave it first.
 
 The link works once, for ten minutes, and whoever holds it joins: send it like
-a password. A phone scans the QR code of the same card instead
+a password. Once the ten minutes are over, the card hides the code and the
+link, says it expired and offers New link. A phone scans the QR code of the same card instead
 ([phone](phone.md)). Click the group's name to rename it.
 
 A machine without a window joins from a terminal, on the account that runs
@@ -63,7 +64,8 @@ or when the network is public and must be marked private in Windows settings.
 - The machine button at the foot of the sidebar, or the display menu over
   the thread list, narrows the list from All machines to one machine.
 - The command palette (Ctrl+K) finds conversations, projects and machine
-  names. It lists conversations by state: Running, Finished, Done, then
+  names, this computer's too; picking a machine opens its Machines and
+  updates page. It lists conversations by state: Running, Finished, Done, then
   Archived once you type, each most recent first, before projects, mochis and
   commands. A new conversation's project picker lists every connected machine.
 - Each settings page that belongs to one machine has a machine picker on top

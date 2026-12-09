@@ -143,7 +143,7 @@ export function groupMethods(ctx: FakeContext) {
         if (!text.startsWith(GROUP_INVITE_PREFIX)) throw new Error('prefix');
         invite = JSON.parse(atob(text.slice(GROUP_INVITE_PREFIX.length))) as typeof invite;
       } catch {
-        throw invalid(`invite: expected an invitation starting with ${GROUP_INVITE_PREFIX}, as "Invite a machine" gives it`, 'invite');
+        throw invalid(`invite: expected an invitation starting with ${GROUP_INVITE_PREFIX}, or the whole link for a computer that Add a device gives`, 'invite');
       }
       if (invite.c === ctx.identity.coreId) throw refuse('this invitation was made on this machine; paste it on the machine that joins', 'invite');
       const host = typeof invite.c === 'string' ? fakeCore(invite.c) : undefined;

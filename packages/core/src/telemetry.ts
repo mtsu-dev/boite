@@ -3,7 +3,7 @@ import { release, version as osName } from 'node:os';
 import { join } from 'node:path';
 import type { TelemetryState, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { invalidParams as invalid } from './errors.ts';
+import { invalidParams as invalid, unavailable } from './errors.ts';
 import { enhancedDetails, publicOsVersion, subagentDetails, type EnhancedDetails } from '../../contracts/src/telemetry.ts';
 
 const EVENTS = ['ping', 'first_run', 'app_launched', 'session_ended', 'project_added', 'thread_spawned', 'turn_finished', 'subagent_started'] as const;
@@ -325,7 +325,8 @@ export class Telemetry {
   }
 
   async #post(path: string, body: unknown): Promise<unknown> {
-    if (!this.#endpoint) throw new Error('telemetry: no relay configured');
+    // Said to the caller, not hidden as an internal error: a build without a relay, or one that is down, is a state.
+    if (!this.#endpoint) throw unavailable('telemetry: no relay configured', { relay: 'none' });
     // Consent receipts and deletions included: with analytics off by policy, the relay is never contacted.
     if (this.#ceiling() === 'off') throw this.#core.policy.refusal('analytics', path);
     const response = await this.#send(`${this.#endpoint}/${path}`, {
@@ -411,7 +412,7 @@ export class Telemetry {
   async retryForget(): Promise<TelemetryState> {
     await this.#mutation;
     await this.flush();
-    if (this.#consent.forget.length) throw new Error('telemetry: deletion is still pending; retry when the relay is available');
+    if (this.#consent.forget.length) throw unavailable('telemetry: deletion is still pending; retry when the relay is available', { relay: this.#endpoint ? 'down' : 'none' });
     return this.state();
   }
 

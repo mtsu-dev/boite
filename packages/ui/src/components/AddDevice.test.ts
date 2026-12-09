@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import { GRANT_TTL_MS } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { fill, strings } from '../lib/strings';
@@ -87,4 +88,27 @@ test('a link that is already HTTPS asks Tailscale nothing, and only the owner is
   expect(one('add-device')).not.toBeNull();
   expect(asked).not.toHaveBeenCalledWith('tailscale.status', expect.anything());
   expect(one('add-device-tailscale')).toBeNull();
+});
+
+test('a link past its time says it expired, hides its dead code and offers a new one', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    const store = await drawn();
+    const first = store.deviceInvite!;
+    expect(one('add-device-expired')).toBeNull();
+    vi.advanceTimersByTime(GRANT_TTL_MS - 1000);
+    flushSync();
+    expect(one('add-device-expired')).toBeNull();
+    vi.advanceTimersByTime(1000);
+    flushSync();
+    expect(one('add-device-expired')).not.toBeNull();
+    expect(one('add-device-qr')).toBeNull();
+    expect(one('add-device-link')).toBeNull();
+    expect(one('add-device-copy')).toBeNull();
+    vi.useRealTimers();
+    one<HTMLButtonElement>('add-device-renew')!.click();
+    await vi.waitFor(() => { flushSync(); expect(store.deviceInvite).not.toBe(first); });
+    expect(one('add-device-expired')).toBeNull();
+    expect(one('add-device-link')).not.toBeNull();
+  } finally { vi.useRealTimers(); }
 });

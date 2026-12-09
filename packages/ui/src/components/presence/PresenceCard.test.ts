@@ -7,7 +7,7 @@ import { FakeClient } from '../../lib/fake-client';
 import { presenceWanted } from '../../lib/presence-switch';
 import { movedTo, phonePage, settingsDestination } from '../../lib/settings-tabs';
 import { Store, store as primary } from '../../lib/store.svelte';
-import { strings } from '../../lib/strings';
+import { fill, strings } from '../../lib/strings';
 import { workspace } from '../../lib/workspace.svelte';
 
 let view: ReturnType<typeof mount> | undefined;
@@ -94,6 +94,10 @@ test('General has the presence card, off by default, with its preview once it is
   flushSync();
   const card = document.querySelector<HTMLElement>('#settings-discord-presence');
   expect(card?.querySelector('h2')?.textContent).toContain(strings.presence.title);
+  // A setting the desktop app reads on its computer, not one its agents follow.
+  const scope = card?.querySelector('[data-testid=card-scope]');
+  if (scope) expect(scope.textContent).toBe(fill(strings.settings.cardDesktop, { machine: 'local' }));
+  expect(card?.textContent).not.toContain(fill(strings.settings.cardMachine, { machine: 'local' }));
   const toggle = () => document.querySelector<HTMLInputElement>('[data-testid=setting-discord-presence]')!;
   expect(toggle().checked).toBe(false);
   expect(document.querySelector('[data-testid=presence-settings]')).toBeNull();

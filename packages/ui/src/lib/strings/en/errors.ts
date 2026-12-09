@@ -22,6 +22,7 @@ export const strings = {
     olderCoreHere: 'This machine runs a Boite too old for this. Update it in Settings, Machines and updates, then try again.',
     notConnected: '{machine} is not connected. Boite reconnects by itself once it answers again.',
     notConnectedHere: 'This machine is not connected. Boite reconnects by itself once it answers again.',
+    providerOff: '{name} is turned off on this machine. Turn it on in Settings, Providers to use it.',
     pairingLink: 'That is not a link to add a device. Copy the link shown by Add a device on the other machine; it starts with http and contains ?grant=.'
   }
 } as const;

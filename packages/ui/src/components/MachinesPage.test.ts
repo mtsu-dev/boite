@@ -145,6 +145,16 @@ test('this computer goes by its own name and "(you)", whatever it was called by 
   name.dispatchEvent(new Event('change', { bubbles: true }));
   flushSync();
   expect(query<HTMLInputElement>('[data-machine-id="source"] [data-testid="machine-rename"]').value).toBe('Desk');
+  // Emptied, it keeps that name and says why, until the next keystroke.
+  const again = query<HTMLInputElement>('[data-machine-id="source"] [data-testid="machine-rename"]');
+  again.value = ' ';
+  again.dispatchEvent(new Event('change', { bubbles: true }));
+  flushSync();
+  expect(again.value).toBe('Desk');
+  expect(query('[data-machine-id="source"] [data-testid="machine-rename-empty"]').textContent).toBe(fill(strings.machines.nameEmpty, { machine: 'Desk' }));
+  again.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(document.querySelector('[data-machine-id="source"] [data-testid="machine-rename-empty"]')).toBeNull();
 });
 
 test('a phone can wear a phone icon, and the choice is saved', async () => {

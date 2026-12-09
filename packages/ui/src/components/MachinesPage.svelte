@@ -79,6 +79,8 @@
   });
   let memberRepair = $state(false);
   let customizing = $state<string | null>(null);
+  /** The machine whose name was emptied: the row says it keeps its name instead of reverting in silence. */
+  let nameRefused = $state<string | null>(null);
   let pairingForm = $state<{ startAdding: () => void }>();
   /**
    * A machine that tried and did not answer is out of reach, a laptop shut or
@@ -254,11 +256,15 @@
             <div class="identity">
               <span class="title">
                 <input class="machine-name" data-testid="machine-rename" aria-label={strings.machines.label} value={machineName(machine)} maxlength="80" size={Math.max(4, machineName(machine).length)}
-                  onchange={(event) => { workspace.customize(machine.id, event.currentTarget.value, machine.icon); event.currentTarget.value = machineName(machine); }} />
+                  dir="auto" title={machineName(machine)}
+                  aria-invalid={nameRefused === machine.id} aria-describedby={nameRefused === machine.id ? `machine-name-refused-${machine.id}` : undefined}
+                  oninput={() => { if (nameRefused === machine.id) nameRefused = null; }}
+                  onchange={(event) => { nameRefused = event.currentTarget.value.trim() ? null : machine.id; workspace.customize(machine.id, event.currentTarget.value, machine.icon); event.currentTarget.value = machineName(machine); }} />
                 {#if listedName(machine) !== machineName(machine)}<span class="you" data-testid="machine-you">{strings.machines.youTag}</span>{/if}
                 {#if home}<span class="badge" data-testid="machine-home">{strings.machines.homeBadge}</span>{/if}
                 {#if bots}<span class="badge" data-testid="machine-bots">{strings.machines.botsBadge}</span>{/if}
               </span>
+              {#if nameRefused === machine.id}<span class="name-refused" id="machine-name-refused-{machine.id}" role="alert" data-testid="machine-rename-empty">{fill(strings.machines.nameEmpty, { machine: machineName(machine) })}</span>{/if}
               <span class="meta" title={machine.store.localCore ? undefined : carrier !== undefined ? fill(strings.group.through, { machine: machineName(carrier) }) : machine.id}>
                 <span class="dot" class:ready={machine.store.connection === 'ready'} aria-hidden="true"></span>
                 <span class="status ui-label" class:ready={machine.store.connection === 'ready'} data-testid="machine-card-status">{machine.store.pairingRequired ? strings.mobile.pairingRequired : findingRoute && machine.store.connection !== 'ready' ? strings.group.connecting : gone ? fill(strings.machines.offlineLine, { machine: machineName(machine) }) : carrier !== undefined && machine.store.connection === 'ready' ? fill(strings.group.relayed, { machine: machineName(carrier) }) : strings.connection[machine.store.connection]}</span>
@@ -423,7 +429,11 @@
     background: transparent;
     border-color: transparent;
     field-sizing: content;
+    /* A name wider than the row ends in an ellipsis until it is edited; its title holds it whole. */
+    text-overflow: ellipsis;
   }
+  .machine-name:focus { text-overflow: clip; }
+  .name-refused { font-size: var(--text-xs); color: var(--color-danger); }
   .machine-name:hover {
     border-color: var(--color-border);
   }

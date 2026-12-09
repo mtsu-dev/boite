@@ -7,7 +7,7 @@
 import type { SearchRange } from '@boite/contracts';
 import { matchThreadFields, type MatchHint, type ThreadField } from './palette-search';
 
-export type PaletteKind = 'thread' | 'mention' | 'project' | 'command';
+export type PaletteKind = 'thread' | 'mention' | 'project' | 'machine' | 'command';
 
 export interface PaletteItem {
   id: string;
@@ -152,7 +152,7 @@ export type ThreadGroup = 'running' | 'finished' | 'done' | 'archived';
 /** Bots and team chats have no project and keep a heading of their own, after the projects. */
 export const BOTS_SECTION = 'bots';
 /** Every heading the palette draws, in its one order, typed or not. */
-export const SECTION_ORDER: readonly string[] = ['running', 'finished', 'done', 'archived', 'project', BOTS_SECTION, 'command'];
+export const SECTION_ORDER: readonly string[] = ['running', 'finished', 'done', 'archived', 'project', 'machine', BOTS_SECTION, 'command'];
 
 /**
  * A thread's group. Done wins over archived, since the core keeps a thread marked done among its archived ones with
@@ -166,10 +166,10 @@ export function threadGroup(thread: { archived?: boolean; doneAt?: number | null
   return state === null || state === 'done' || state === 'error' || state === 'interrupted' ? 'finished' : 'running';
 }
 
-/** The most rows a heading holds with nothing typed: the list opens short. Archived threads and projects wait for a query. */
-export const RESTING_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 6, done: 3, archived: 0, project: 0, [BOTS_SECTION]: 3 };
+/** The most rows a heading holds with nothing typed: the list opens short. Archived threads, projects and machines wait for a query. */
+export const RESTING_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 6, done: 3, archived: 0, project: 0, machine: 0, [BOTS_SECTION]: 3 };
 /** The most rows a heading holds under a query, so no group pushes the ones after it out of reach. */
-export const MATCHED_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 8, done: 6, archived: 6, project: 6, [BOTS_SECTION]: 6 };
+export const MATCHED_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 8, done: 6, archived: 6, project: 6, machine: 6, [BOTS_SECTION]: 6 };
 
 /**
  * The palette's list: threads at work, then finished, done and archived ones, then the projects, the bots and the

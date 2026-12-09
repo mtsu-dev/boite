@@ -5,7 +5,7 @@
  * load it when they first show.
  */
 
-import { markFeature } from '@boite/contracts';
+import { markFeature, RpcErrorCode } from '@boite/contracts';
 import type { Contact, ContactInvite, ContactRequest, ContactSettings, ContactsState, ContactTailscale, ProjectId, ThreadId } from '@boite/contracts';
 import { untrack } from 'svelte';
 import { errorText } from './errors';
@@ -221,7 +221,7 @@ export class ContactsView {
       const contact = await this.#run('join', async () => {
         try { return await this.#connected().call('contacts.join', { link }); } catch (error) {
           wait = retryAfter(error);
-          throw error;
+          throw linkRefusal(error);
         }
       });
       const current = attempt === this.#joinAttempt;
@@ -254,6 +254,19 @@ export class ContactsView {
 const JOIN_WAIT_MS = 15 * 60_000;
 
 /** The delay the core asks before the same join, 0 when it does not. */
+/**
+ * A link the core cannot read names the field and the encoding it expected: the owner reads what to do instead, an
+ * expired invitation apart from a mangled one.
+ */
+function linkRefusal(error: unknown): unknown {
+  if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.InvalidParams) return error;
+  const field = (error.data as { field?: unknown } | undefined)?.field;
+  if (typeof field !== 'string' || (field !== 'link' && !field.startsWith('link.'))) return error;
+  if (error.message.includes('invitation expired')) return new Error(strings.contacts.linkExpired);
+  // A field and the format it expected: the link was cut or is not an invitation. A refused address keeps its words.
+  return /^link[\w.]*: expected |^link: the invitation is damaged/.test(error.message) ? new Error(strings.contacts.linkInvalid) : error;
+}
+
 function retryAfter(error: unknown): number {
   const wait = error instanceof RpcFailure ? (error.data as { retryAfterMs?: unknown } | undefined)?.retryAfterMs : undefined;
   return typeof wait === 'number' && Number.isFinite(wait) && wait > 0 ? Math.min(wait, 120_000) : 0;

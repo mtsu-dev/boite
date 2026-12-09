@@ -11,6 +11,9 @@ export const fr: Translation = {
     matchFields: { project: 'Projet :', model: 'Modèle :', branch: 'Branche :', pr: 'Pull request :', machine: 'Machine :', parent: 'Fil parent :' },
     groups: { running: 'En cours', finished: 'Finis', done: 'Terminés', archived: 'Archivés' },
     projects: 'Projets',
+    machines: 'Machines',
+    /** Extra words a machine row answers to. */
+    machineWords: 'machine ordinateur serveur renommer mises à jour',
     /** Extra words a project row answers to: picking one starts a thread there. */
     newThreadWords: 'nouveau fil nouvelle conversation démarrer brouillon new thread',
     keywords: {

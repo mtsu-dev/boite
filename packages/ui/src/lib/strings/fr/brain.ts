@@ -3,14 +3,14 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   brain: {
-    heading: 'Instructions et skills',
+    heading: 'Instructions et compétences',
     folder: 'Dossier du cerveau', pathHint: 'Chemin du dossier',
     pathMissing: 'Ce dossier n\'existe pas ou n\'est pas lisible sur cette machine.',
     pathNotAbsolute: 'Saisissez le chemin complet du dossier, depuis la racine du disque.',
     save: 'Connecter le dossier', browse: 'Parcourir', useFolder: 'Choisir ce dossier',
-    enabled: 'Partager les instructions automatiquement', enabledHint: 'Ajoute les instructions et le catalogue de skills à chaque tour. Les commandes /skill restent disponibles tant que le dossier est connecté.',
+    enabled: 'Partager les instructions automatiquement', enabledHint: 'Ajoute les instructions et le catalogue de compétences à chaque tour. Les commandes /skill restent disponibles tant que le dossier est connecté.',
     disconnect: 'Déconnecter', sync: 'Synchroniser', working: 'En cours',
-    empty: 'Connectez votre cerveau', emptyHint: 'Choisissez le dossier de vos instructions et skills.',
+    empty: 'Connectez votre cerveau', emptyHint: 'Choisissez le dossier de vos instructions et compétences.',
     change: 'Changer de dossier',
     autoPull: 'Pull automatique', onStartup: 'Au démarrage', periodic: 'À intervalle régulier', minutes: 'min',
     globalInstructions: 'AGENTS.md global', globalDetails: 'Harness reliés',
@@ -25,7 +25,7 @@ export const fr: Translation = {
     windowsRetry: 'Revenez ici et cliquez sur Réessayer.',
     windowsAdmin: 'Si Windows demande une autorisation administrateur ou si le réglage est géré par votre organisation, contactez l\'administrateur de cet ordinateur.',
     interval: 'Intervalle du pull en minutes', intervalHint: 'Un nombre entier entre 1 et 1440 minutes.',
-    detected: 'Contenu', instructions: 'Instructions', skill: 'Skills', plugin: 'Plugins',
+    detected: 'Contenu', instructions: 'Instructions', skill: 'Compétences', plugin: 'Plugins',
     pluginHint: 'Détectés ici. Installez les plugins depuis leur agent.',
     details: 'Détails de la synchro', noGit: 'Ce dossier n’est pas un dépôt Git : Synchroniser reste désactivé. Utilisez un dépôt Git avec une branche distante pour synchroniser entre PC.',
     noUpstream: 'Configurez une branche distante dans Git pour activer la synchro.', dirty: 'Enregistrez vos changements dans Git avant de synchroniser.',

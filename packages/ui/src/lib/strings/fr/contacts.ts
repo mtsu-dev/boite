@@ -6,6 +6,8 @@ export const fr: Translation = {
     heading: 'Contacts',
     intro: 'Les Boites d\'autres propriétaires. Vos agents et les leurs travaillent ensemble sur les projets que chacun partage, et sur rien d\'autre.',
     tip: 'Un contact ne voit jamais vos autres projets, vos machines ni vos autres contacts.',
+    linkInvalid: "Ce lien n'est pas une invitation de contact, ou il a été coupé. Demandez à l'autre propriétaire de le recopier en entier, puis collez-le ici.",
+    linkExpired: "Cette invitation a expiré. Demandez-en une nouvelle à l'autre propriétaire.",
     loadFailed: 'Impossible de lire les contacts.',
     retry: 'Réessayer',
     stale: 'Cette machine est déconnectée : ce qui s\'affiche peut être dépassé.',
@@ -174,7 +176,8 @@ export const fr: Translation = {
       stateTip: {
         restricted: 'Les utilisateurs partagés n\'atteignent que le port de Boite sur cette machine.',
         open: 'Un utilisateur partagé peut atteindre d\'autres ports de cette machine. Ajoutez ces lignes à la politique du tailnet.',
-        unknown: 'Pas de clé d\'API, ou la politique n\'a pas pu être lue. Vérifiez-la dans la console d\'administration.'
+        noKey: 'Pas encore de clé d\'API : enregistrez-en une ci-dessus et Boite lira la politique avec.',
+        unread: 'La clé enregistrée n\'a pas pu lire la politique. Vérifiez dans la console d\'administration que la clé est valide et peut lire le fichier de politique, ou que cette machine est bien sur le tailnet.'
       },
       copy: 'Copier les lignes',
       copied: 'Copié'

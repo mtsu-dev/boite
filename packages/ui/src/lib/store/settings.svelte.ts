@@ -228,21 +228,22 @@ export class CoreSettings {
     return this.#telemetryCall('telemetry.configure', { mode, countChoice: countChoice && mode !== 'off' });
   }
 
+  /** The privacy card says a refusal of its own buttons beside them, without a toast. */
   retryTelemetryDeletion(): Promise<TelemetryState> {
-    return this.#telemetryCall('telemetry.retryForget', {});
+    return this.#telemetryCall('telemetry.retryForget', {}, false);
   }
 
   exportTelemetry(): Promise<Record<string, unknown>> {
-    return this.#telemetryCall('telemetry.export', {});
+    return this.#telemetryCall('telemetry.export', {}, false);
   }
 
-  async #telemetryCall<M extends 'telemetry.state' | 'telemetry.configure' | 'telemetry.retryForget' | 'telemetry.export'>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+  async #telemetryCall<M extends 'telemetry.state' | 'telemetry.configure' | 'telemetry.retryForget' | 'telemetry.export'>(method: M, params: RpcParams<M>, toast = true): Promise<RpcResult<M>> {
     const client = this.ctx.client;
     try {
       if (!client || !this.ctx.store.owner) throw new Error(strings.rightPanel.ownerOnly);
       return await client.call(method, params);
     } catch (error) {
-      if (this.ctx.client === client) this.ctx.fail(error);
+      if (toast && this.ctx.client === client) this.ctx.fail(error);
       throw error;
     }
   }

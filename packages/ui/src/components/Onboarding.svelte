@@ -17,6 +17,7 @@
   import { work, type Profile } from '../lib/work-prefs.svelte';
   import type { Store } from '../lib/store.svelte';
   import { toggled } from '../lib/autosave.svelte';
+  import { whip } from '../lib/whip.svelte';
 
   let { store }: { store: Store } = $props();
   const inShell = desktopShell();
@@ -50,7 +51,11 @@
   $effect(() => { if (!overlay.shown) closeTour(); });
   /** What had the keyboard when the tour opened; the composer when that was nothing. */
   const previous = focusedElement();
-  onMount(() => panel?.focus({ preventScroll: true }));
+  onMount(() => {
+    // The tour is the one thing on screen: a whip out drops before it, its canvas drawn over every dialog.
+    whip.held = false;
+    panel?.focus({ preventScroll: true });
+  });
   function finish() { overlay.hide(); restoreFocus(previous); }
   $effect(() => { if (overlay.open) return mobileOverlay(finish); });
   function go(next: number) {

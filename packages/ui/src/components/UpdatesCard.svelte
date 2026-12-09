@@ -133,7 +133,11 @@
       {#if found}<ArrowRight size={13} aria-hidden="true" /><span class="number target" data-testid="updates-found">{found}</span>{/if}
     </p>
     {#if supported}
-      <ChannelChoice channel={app!.channel} disabled={app!.phase === 'waiting' || app!.phase === 'installing'} onchoose={choose} />
+      <!-- The policy that turns app updates off holds the channel too: the shell checks neither. -->
+      <span class="channel-box">
+        <ChannelChoice channel={app!.channel} disabled={app!.phase === 'waiting' || app!.phase === 'installing' || appPolicy === 'off'} onchoose={choose} />
+        {#if appPolicy === 'off'}<PolicyLock store={local!} keys={['updates.app']} />{/if}
+      </span>
     {/if}
   </div>
   <div class="line">
@@ -198,6 +202,7 @@
 </section>
 
 <style>
+  .channel-box { display: inline-flex; align-items: center; }
   .updates { display: grid; gap: 10px; padding: 16px 20px; }
   .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-width: 0; }
   p { margin: 0; }

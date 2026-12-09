@@ -6,6 +6,8 @@ export const strings = {
     intro: 'Other owners\' Boites. Your agents and theirs work together on the projects each side shares, and on nothing else.',
     tip: 'A contact never sees your other projects, your machines or your other contacts.',
     loadFailed: 'Could not read the contacts.',
+    linkInvalid: 'This link is not a contact invitation, or it was cut. Ask the other owner to copy it again, whole, and paste it here.',
+    linkExpired: 'This invitation expired. Ask the other owner for a new one.',
     retry: 'Retry',
     stale: 'This machine is disconnected: what shows may be out of date.',
     /** The column's button and its empty row. */
@@ -195,7 +197,10 @@ export const strings = {
       stateTip: {
         restricted: 'Shared users reach only Boite\'s port on this machine.',
         open: 'A shared user may reach other ports of this machine. Add these lines to the tailnet policy.',
-        unknown: 'No API key, or the policy could not be read. Check it in the admin console.'
+        /** `unknown` without a stored key. */
+        noKey: 'No API key yet: store one above and Boite reads the policy with it.',
+        /** `unknown` with a stored key: the key did not read it. */
+        unread: 'The stored key could not read the policy. Check in the admin console that the key is valid and may read the policy file, or that this machine is on the tailnet.'
       },
       copy: 'Copy the lines',
       copied: 'Copied'

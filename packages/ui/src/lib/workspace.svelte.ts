@@ -69,7 +69,15 @@ export function machineName(machine: Machine): string {
 /** A machine in a list of machines: this computer by its name and "(you)", once it has a name of its own. */
 export function listedName(machine: Machine): string {
   const name = machineName(machine);
-  return isThisPC(machine) && !localDefault(name) ? fill(strings.machines.you, { machine: name }) : name;
+  return isThisPC(machine) && !localDefault(name) ? fill(strings.machines.you, { machine: isolated(name) }) : name;
+}
+
+/** Right-to-left letters, which would otherwise pull the tag beside a name into their run. */
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
+
+/** A name with right-to-left letters isolated from the words around it, so "(you)" stays after it in the sentence's own direction. */
+export function isolated(name: string): string {
+  return RTL.test(name) ? `\u2068${name}\u2069` : name;
 }
 
 /**

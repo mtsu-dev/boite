@@ -10,6 +10,9 @@ export const strings = {
     /** A heading over threads in one state: at work, a turn that ended, marked done, archived. */
     groups: { running: 'Running', finished: 'Finished', done: 'Done', archived: 'Archived' },
     projects: 'Projects',
+    machines: 'Machines',
+    /** Extra words a machine row answers to. */
+    machineWords: 'machine computer server rename updates',
     /** Extra words a project row answers to: picking one starts a thread there. */
     newThreadWords: 'new thread start draft',
     /**
