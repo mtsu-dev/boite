@@ -8,6 +8,7 @@ import { linuxVersion, macosVersion, registerTelemetry, RELAY, relayFor, Telemet
 import relay, { buildBatch, type Env } from '../../../telemetry/src/index.ts';
 import { enhancedDetails, publicModel } from '../../contracts/src/telemetry.ts';
 import { thrown } from './settle.ts';
+import { RpcErrorCode } from '@boite/contracts';
 
 const cleanups: (() => Promise<void>)[] = [];
 test('the core test runner disables the production relay', () => {
@@ -287,6 +288,8 @@ test('export needs enhanced mode and an inert build never contacts a relay', asy
   await inert.flush();
   expect(inert.state().configured).toBe(false);
   expect(await thrown(inert.export())).toThrow('no relay');
+  // Unavailable, so the client is told the cause rather than the frame's generic internal error.
+  expect(await inert.export().then(() => null, (error: { code?: number }) => error.code)).toBe(RpcErrorCode.Unavailable);
   await inert.close();
   expect(f.requests).toEqual([]);
 });

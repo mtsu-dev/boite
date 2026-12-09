@@ -13,6 +13,7 @@ export const fr: Translation = {
     "undecided": "Rien n'est envoyé tant que vous n'avez pas choisi.",
     "pending": "Suppression en attente. Boite réessaie en arrière-plan. PostHog supprime les événements après acceptation de la demande.",
     "export": "Exporter mes statistiques",
-    "retry": "Réessayer la suppression"
+    "retry": "Réessayer la suppression",
+    "relayDown": "Le relais statistique n'a pas répondu. Boite continue d'essayer en arrière-plan ; réessayez plus tard."
   }
 };

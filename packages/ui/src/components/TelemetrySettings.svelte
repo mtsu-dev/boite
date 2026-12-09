@@ -4,6 +4,9 @@
   import PolicyLock from './PolicyLock.svelte';
   import type { TelemetryState } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
+  import { RpcErrorCode } from '@boite/contracts';
+  import { errorText } from '../lib/errors';
+  import { RpcFailure } from '../lib/rpc-error';
   import { strings } from '../lib/strings';
 
   let { store }: { store: Store } = $props();
@@ -19,7 +22,7 @@
     let active = true;
     consent = null;
     void store.telemetryState().then(value => { if (active) consent = value; })
-      .catch(reason => { if (active) error = String(reason); });
+      .catch(reason => { if (active) error = errorText(reason); });
     return () => { active = false; };
   });
 
@@ -28,9 +31,12 @@
     if (!client) return;
     busy = true; error = '';
     try { const value = await store.configureTelemetry(mode); if (store.client === client) consent = value; }
-    catch (reason) { if (store.client === client) error = String(reason); }
+    catch (reason) { if (store.client === client) error = errorText(reason); }
     finally { busy = false; }
   }
+
+  /** The relay these buttons need did not answer: a state to wait out, said in words. */
+  const relayDown = (reason: unknown) => reason instanceof RpcFailure && reason.code === RpcErrorCode.Unavailable;
 
   async function dataAction(action: 'export' | 'retryForget') {
     const client = store.client;
@@ -45,7 +51,7 @@
         const link = document.createElement('a'); link.href = url; link.download = 'boite-telemetry.json'; link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
-    } catch (reason) { if (store.client === client) error = String(reason); }
+    } catch (reason) { if (store.client === client) error = relayDown(reason) ? strings.telemetry.relayDown : errorText(reason); }
     finally { busy = false; }
   }
 </script>
@@ -69,11 +75,12 @@
       </label>
       {#if consent.pendingDeletion}<p class="hint">{strings.telemetry.pending}</p>{/if}
       {#if consent.mode === 'enhanced' || consent.pendingDeletion}<div class="actions">
-        {#if consent.mode === 'enhanced'}<button disabled={busy} onclick={() => void dataAction('export')}><span class="ui-label">{strings.telemetry.export}</span></button>{/if}
-        {#if consent.pendingDeletion}<button disabled={busy || ceiling === 'off'} onclick={() => void dataAction('retryForget')}><span class="ui-label">{strings.telemetry.retry}</span></button>{/if}
+        <!-- A build without a relay has nothing to export or delete there: the line at the top of the card says why. -->
+        {#if consent.mode === 'enhanced'}<button data-testid="telemetry-export" disabled={busy || !consent.configured} title={consent.configured ? undefined : strings.telemetry.unconfigured} onclick={() => void dataAction('export')}><span class="ui-label">{strings.telemetry.export}</span></button>{/if}
+        {#if consent.pendingDeletion}<button data-testid="telemetry-retry" disabled={busy || ceiling === 'off' || !consent.configured} title={consent.configured ? undefined : strings.telemetry.unconfigured} onclick={() => void dataAction('retryForget')}><span class="ui-label">{strings.telemetry.retry}</span></button>{/if}
       </div>{/if}
     {/if}
-    {#if error}<p role="alert">{error}</p>{/if}
+    {#if error}<p role="alert" data-testid="telemetry-error">{error}</p>{/if}
   </section>
 {/if}
 

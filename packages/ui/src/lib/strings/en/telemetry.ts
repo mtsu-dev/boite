@@ -11,5 +11,6 @@ export const strings = {
     undecided: 'Nothing is sent until you choose.',
     pending: 'Deletion is pending. Boite retries in the background. PostHog removes events asynchronously after accepting the request.',
     export: 'Export analytics data', retry: 'Retry deletion',
+    relayDown: 'The analytics relay did not answer. Boite keeps trying in the background; try again later.',
   }
 } as const;
