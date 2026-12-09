@@ -1222,10 +1222,16 @@ its host's group appear alongside local projects. A machine that is offline or
 has not enabled mochis shows the reason; existing selections can still be
 removed while new selections are disabled. A filter over every machine matches
 a project's label and path, case and accents aside; a machine it empties leaves
-the list unless it shows a reason. The total checked heads the list, and each
-machine shows `checked / total` with Select all and None, which change only
-the boxes the filter shows and that may change (`checkShown`, `clearShown`).
-Typing in the filter never starts the form's autosave. A box reads the
+the list unless it shows a reason. Folded, the field shows the checked
+projects alone, by machine (`checkedOn`), each with a cross that takes it off
+even when its machine is offline or out of the group, and the total checked;
+Add projects unfolds the list (`aria-expanded`), and a mochi with nothing
+checked, a new one included, starts unfolded. Each machine is then a row
+showing `checked / total`, open when it held a checked project as the list
+unfolded, every row when none did (`openOnStart`), every row the filter finds
+a project in, with Select all and None, which change only the boxes the
+filter shows and that may change (`checkShown`, `clearShown`). Typing in the
+filter, folding and the rows never start the form's autosave. A box reads the
 project's name, else the last segment of its path, else the path
 (`projectLabel`): a core names a project after its folder's `basename`, empty
 for a disk root such as `/`.
@@ -2370,7 +2376,10 @@ its own id, thread and conversation:
   rights from `mergedAgentRights` (Never and Ask are their union, an Alone line
   stays only when every mochi that had rights has it); projects are the union,
   those of other machines of the group included; paused only when all were;
-  `domain` names each one's first line;
+  `domain`, one sentence for the whole mochi, starts as their names
+  (`mergedRole`), each one's own role staying in its notebook; `instructions`
+  are Boite's start (`mergedInstructions`): who it is, the day and the mochis
+  it was made from, and each domain's notebook;
 - policy: `into`'s routes in that mode; subagents, any model and Add projects
   on only when all had them, subagents paused when one was; the daily budget
   is the sum of theirs (capped at `AGENT_DAILY_BUDGET.max`), or none when one
@@ -2402,6 +2411,9 @@ The brain is new (`reserveBrain`):
   the same (line ends and trailing spaces aside), once under
   "Rules <names> shared", then each one's own rules under its name;
   `memories-archive.md` each one's older notes under its name.
+- `domains.json` (`AgentDomainsFile`) lists the domains for its settings:
+  each one's notebook and parts, card name, old name, old id, face and copied
+  routine ids, and the merge's time.
 
 Past `RULES_MAX` (32,000 characters together), nothing is cut: each one's own
 rules go whole to the notebook of its domain, section
@@ -2449,6 +2461,47 @@ mochi is archived with its brain and conversation, `undoneAt` is set and
 `agents.merge.undone` appended. The row menu offers it as Undo the merge,
 greyed with the reason (`merge-undo`), after a confirmation.
 
+### Domains in a merged mochi's settings
+
+`agents.domains.list` (`{agentId}`, owner and paired devices) and
+`agents.domain.save` (owner only; `features.botDomains`;
+`packages/core/src/agents/domains.ts`, the fake in
+`packages/ui/src/lib/fake-client/domains.ts`) give a merged mochi's settings a
+card per domain (`AgentDomains.svelte`). The list reads `domains.json`, else
+reads it back from the brain: Boite's start of the instructions names each
+domain's notebook (`derivedDomains`), else the notebooks' first headings
+(`# <slug>: domain of <name>`, parts `(part N)`), so a mochi merged before
+the file, or moved with a brain without it, gets the same cards; the merge
+record gives the old ids and faces on the machine that merged it, a face drawn
+from the name elsewhere. A mochi that is not merged gets no domain. Each
+domain carries what its notebook says: `## Role`, `## Instructions` and the
+`## Brain rules` the merge wrote past `RULES_MAX` (`domainSections`), its size
+parts included, its routines (`domainRoutineIds`: the ids the merge copied,
+else the names `<old name>: ` and "is now" lines give, since a move renumbers
+them), a `problem` (`missing` part, or sections no longer in the merge's
+order: `shape`) and a `revision`, the hash of its parts as read.
+
+`agents.domain.save` (`{agentId, notebook, expectedRevision, name, role,
+instructions, rules?}`) writes the three sections back in place, the heading
+and every other section untouched, reflowing the body over the parts the
+notebook already has (`reflowDomain`, `AGENT_NOTEBOOK_MAX` each, never a new
+part) and writing only the parts that changed. Refused with `reason`:
+`changed` when a part differs from `expectedRevision` (the card offers
+Reload), `busy` while a memory pass, a tidy or a move runs, `full` with
+`characters` and `max`, `missing` and `shape`; a field holding a line its
+notebook reads as a heading is refused naming the field (`domainFieldClash`),
+and `rules` for a notebook without brain rules. `name` changes the card only,
+written to `domains.json` (created when missing): the notebook, its heading,
+Boite's start and the routines keep the old name. `domains.json` moves byte
+for byte with the brain, a merge never copies one from an old mochi, and the
+move preview does not count it.
+
+The settings fold Boite's start of the instructions (`mergedInstructionsParts`)
+under the field, renamed Common rules, which edits what follows it
+(`joinMergedInstructions`): the text the mochi reads stays the same. Instructions
+that no longer start with it show whole. The Brain pane lists the notebooks
+(`agents.notebooks.list`, `agents.notebook.get`); a card's Open the notebook
+switches to it with that notebook and its parts open.
 ## Built-in mochis
 
 A built-in mochi is one Boite ships (`AgentProfile.builtin`), one of each kind
@@ -2537,13 +2590,14 @@ the projects of another machine through that machine's `groupBots`
 permission. A paired device reads
 `agents.snapshot`, `agents.open`, `agents.runtime.get`, `agents.brain.get`,
 `agents.checkpoints`, `agents.notebooks.list`, `agents.notebook.get`,
-`agents.open.list` and `agents.tidy.notes`
+`agents.domains.list`, `agents.open.list` and `agents.tidy.notes`
 (`packages/contracts/src/access.ts`), sends it outside events
 (`agents.event`) and talks to the mochi through its thread like any other;
 configuration, account grants and entrusting stay owner-only. No plugin reads
 its checkpoints, notebooks, open list or tidy notes: `agents.read` opens
 `agents.brain.get`, while `agents.checkpoints`, `agents.notebooks.list`,
-`agents.notebook.get`, `agents.open.list` and `agents.tidy.notes` are in
+`agents.notebook.get`, `agents.domains.list`, `agents.open.list` and
+`agents.tidy.notes` are in
 `PLUGIN_CLOSED` (`plugins.ts`) and no permission opens `agents.notebook.note`
 or `agents.memory.recall`.
 
@@ -2580,6 +2634,11 @@ mochis, a failure before the commit and a core stopped in between, and a
 caller other than the owner; `tests/contract/merge.ts` runs the same path on
 the core and the fake client, `AgentMergeDialog.test.ts` the screen, and
 `tests/e2e/agent-merge.test.ts` the menu, the merge and the undo on desktop and
-phone.
+phone. `agents-domains.test.ts` covers the domains of a fresh merge, of a brain
+as a merge wrote it before `domains.json`, of a mochi moved between two cores
+and back, of a merge of a merged mochi and after an undo, and the cards' saves
+on notebooks of one and two parts; `tests/contract/domains.ts` runs the cards
+on the core and the fake client, and `AgentDomains.svelte.test.ts` the cards,
+Common rules and the notebooks in the Brain pane.
 `bench/agents-snapshot.ts` measures the snapshot over a mochi thread with
 thousands of turns. Real-provider inference is opt-in.
