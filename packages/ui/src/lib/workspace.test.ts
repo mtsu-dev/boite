@@ -1,5 +1,6 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
-import { isolated, listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace, workspace as app } from './workspace.svelte';
+import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace, workspace as app } from './workspace.svelte';
+import { isolated } from './bidi';
 import { reveal } from './reveal';
 import { primaryMachine } from './workspace-boot';
 import { Store, store as primary } from './store.svelte';

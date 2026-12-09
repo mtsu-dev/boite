@@ -113,10 +113,11 @@ export class Store {
   get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
   /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
   get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
-  set error(value: string | null) {
-    this.#error = value === null ? null : { message: () => value, severity: 'major', offline: false };
-    this.errorThreadId = null;
-  }
+  set error(value: string | null) { this.#raise(value === null ? null : { message: () => value, severity: 'major', offline: false }); }
+  #raise(entry: typeof this.#error): void { this.#error = entry; this.errorThreadId = null; }
+
+  /** A notice about this device shown on this machine's view, read again when the app's language changes. */
+  deviceNotice(text: () => string, severity: 'minor' | 'major' = 'major'): void { this.#raise({ message: text, severity, offline: false, device: true }); }
 
   /**
    * Only explicitly minor action failures expire; unknown failures remain
@@ -124,23 +125,14 @@ export class Store {
    * machine's offline state already shows, so it is minor too, and so is a
    * machine out of reach whose saved copy shows and says so (`errorOffline`).
    */
-  /** A notice about this device shown on this machine's view, read again when the app's language changes. */
-  deviceNotice(text: () => string, severity: 'minor' | 'major' = 'major'): void {
-    this.#error = { message: text, severity, offline: false, device: true };
-    this.errorThreadId = null;
-  }
-
   reportError(error: unknown, severity: 'minor' | 'major' = 'major'): void {
     const offline = wasClosed(error) || (wasDropped(error) && this.connection !== 'ready');
-    this.#error = { message: () => this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) };
-    this.errorThreadId = null;
+    this.#raise({ message: () => this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) });
   }
 
   threadKey(id: string): string { return this.machineId ? JSON.stringify([this.machineId, id]) : id; }
 
-  get client(): Client | null {
-    return this.#ctx.client;
-  }
+  get client(): Client | null { return this.#ctx.client; }
   get clientGeneration(): number { return this.#ctx.clientGeneration; }
   get navigationGeneration(): number { return this.#ctx.threads.navigationGeneration; }
   /** `navigationGeneration` without the moves the app makes alone (`automatic`): a pending tap gives way only to the user's. */
@@ -702,12 +694,7 @@ export class Store {
   }
   threadCapabilities(...args: Parameters<Threads['capabilities']>) { return this.#ctx.threads.capabilities(...args); }
   draftImages(...args: Parameters<Threads['draftImages']>) { return this.#ctx.threads.draftImages(...args); }
-  async threadExportMessages(
-    threadId: ThreadId,
-    options: import('./thread-export').ExportOptions,
-    signal: AbortSignal,
-    onProgress?: (progress: import('./thread-export').ExportProgress) => void,
-  ): Promise<Message[]> {
+  async threadExportMessages(threadId: ThreadId, options: import('./thread-export').ExportOptions, signal: AbortSignal, onProgress?: (progress: import('./thread-export').ExportProgress) => void): Promise<Message[]> {
     const { client, clientGeneration } = this.#ctx;
     if (!client) throw new Error(strings.threadExport.notConnected);
     const { loadAllThreadMessages } = await import('./thread-export');
