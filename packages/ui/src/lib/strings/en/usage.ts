@@ -67,6 +67,7 @@ export const strings = {
     threads: 'Biggest threads',
     noRankedThreads: 'No threads to rank for this measure.',
     threadTurns: '{turns} turns',
+    threadTurnsOne: '{turns} turn',
     untitled: 'Untitled thread',
     archived: 'Archived',
     emptyRange: 'No turn finished in the last {days} days.',

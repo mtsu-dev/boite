@@ -189,7 +189,7 @@
               <li>
                 <span class="swatch" style:background={colors.get(row.model ?? '')}></span>
                 <span class="model-line"><span>{name(row.model)}</span><InfoTip topic={fill(strings.usage.priceOf, { model: name(row.model) })} text={priceNote(row)} testid="usage-price" /></span>
-                <span class="muted num">{fill(strings.usage.threadTurns, { turns: formatMetric('turns', row.turns) })}</span>
+                <span class="muted num">{fill(row.turns === 1 ? strings.usage.threadTurnsOne : strings.usage.threadTurns, { turns: formatMetric('turns', row.turns) })}</span>
                 <span class="num strong">{metric === 'cost' ? money(row) : reportedValue(metric, row.value, row)}</span>
                 <span class="bar" aria-hidden="true"><span style:width="{share * 100}%" style:background={colors.get(row.model ?? '')}></span></span>
               </li>
@@ -205,7 +205,7 @@
                 <li>
                   <button type="button" class="ghost row" onclick={() => onthread(child.threadId)}>
                     <ProviderLogo providerId={child.providerId} size={16} />
-                    <span class="title"><span class="name">{child.title || strings.usage.untitled}</span><small>{fill(strings.usage.threadTurns, { turns: formatMetric('turns', child.turns) })}</small></span>
+                    <span class="title"><span class="name">{child.title || strings.usage.untitled}</span><small>{fill(child.turns === 1 ? strings.usage.threadTurnsOne : strings.usage.threadTurns, { turns: formatMetric('turns', child.turns) })}</small></span>
                     <span class="num strong">{formatMetric(metric, metric === 'cost' ? child.usage.costUsdEquivalent ?? 0 : metric === 'tokens' ? totalTokens(child.usage) : child.turns)}</span>
                   </button>
                 </li>

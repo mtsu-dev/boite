@@ -13,6 +13,7 @@ export const fr: Translation = {
     headOpen: '{count} à faire',
     headWaiting: '{count} en attente de vous',
     headDone: '{count} faits',
+    headDoneOne: '{count} fait',
     addPlaceholder: 'Ajouter un todo',
     add: 'Ajouter',
     awaiting: 'Vous attend',

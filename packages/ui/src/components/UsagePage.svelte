@@ -575,7 +575,7 @@
                   <button type="button" class="ghost project" data-removed={entry.removed || undefined} onclick={() => chooseProject(entry)}>
                     <span class="title">
                       <span class="name">{projectName(entry)}{#if entry.removed}<span class="tag">{strings.usage.removed}</span>{/if}</span>
-                      <small>{fill(strings.usage.threadTurns, { turns: formatMetric('turns', entry.turns) })}{#if all} · {entry.machine.label}{/if}</small>
+                      <small>{fill(entry.turns === 1 ? strings.usage.threadTurnsOne : strings.usage.threadTurns, { turns: formatMetric('turns', entry.turns) })}{#if all} · {entry.machine.label}{/if}</small>
                     </span>
                     <span class="amount">
                       <span class="value">{formatMetric(metric, entry.value)}</span>
@@ -656,7 +656,7 @@
     {#if first}<span class="badge">{strings.usage.top}</span>{/if}
     <span class="name">{thread.title || strings.usage.untitled}</span>
     <small>
-      {fill(strings.usage.threadTurns, { turns: formatMetric('turns', thread.turns) })}{#if all} · {thread.machine.label}{/if}
+      {fill(thread.turns === 1 ? strings.usage.threadTurnsOne : strings.usage.threadTurns, { turns: formatMetric('turns', thread.turns) })}{#if all} · {thread.machine.label}{/if}
       {#if thread.archived}<span class="tag">{strings.usage.archived}</span>{/if}
     </small>
   </span>

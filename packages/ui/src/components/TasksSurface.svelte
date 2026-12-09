@@ -33,10 +33,10 @@
   /** The head says what the board holds, by state, so its name on the door is not repeated. */
   let headline = $derived.by(() => {
     const count = (status: Todo['status']) => todos.filter((todo) => todo.status === status).length;
-    const parts = ([['open', strings.tasks.headOpen], ['claimed', strings.tasks.headWaiting], ['done', strings.tasks.headDone]] as const)
-      .map(([status, text]) => [count(status), text] as const)
+    const parts = ([['open', strings.tasks.headOpen, strings.tasks.headOpen], ['claimed', strings.tasks.headWaiting, strings.tasks.headWaiting], ['done', strings.tasks.headDoneOne, strings.tasks.headDone]] as const)
+      .map(([status, one, many]) => [count(status), one, many] as const)
       .filter(([n]) => n > 0)
-      .map(([n, text]) => fill(text, { count: String(n) }));
+      .map(([n, one, many]) => fill(n === 1 ? one : many, { count: String(n) }));
     return parts.length ? parts.join(', ') : strings.tasks.noTodos;
   });
 

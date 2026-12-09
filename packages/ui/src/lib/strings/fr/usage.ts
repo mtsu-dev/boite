@@ -66,6 +66,7 @@ export const fr: Translation = {
     threads: 'Fils les plus gourmands',
     noRankedThreads: 'Aucun fil à classer pour cette mesure.',
     threadTurns: '{turns} tours',
+    threadTurnsOne: '{turns} tour',
     untitled: 'Fil sans titre',
     archived: 'Archivé',
     emptyRange: "Aucun tour terminé sur les {days} derniers jours.",
