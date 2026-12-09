@@ -11,6 +11,15 @@ export const strings = {
     /** The `/undo` row of the slash menu, and the error when the thread has nothing it can take back. */
     undoDescription: 'Take back the last exchange and the file changes it made; its message returns to the box',
     undoNothing: 'Nothing to undo: wait for the agent to finish, and send or remove the queued messages first.',
+    /** The toast after `/undo`, whose Undo puts the exchange back. */
+    undone: 'Last exchange undone. Its message is back in the box.',
+    /** The `/redo` row, offered after `/undo` until the next message is sent, and its error when there is nothing to put back. */
+    redoDescription: 'Put back the exchange /undo took back, with the file changes it made',
+    redoNothing: 'Nothing to put back: /redo works after /undo, until you send another message.',
+    /** What putting an undone exchange back did to the files. */
+    filesPutBackTitle: 'Files put back',
+    filesPutBackOne: '1 file is back as the removed turns left it.',
+    filesPutBackMany: '{count} files are back as the removed turns left them.',
     draftCleared: 'Draft cleared',
     draftReplaced: 'Draft replaced',
     editUnavailable: "This thread's provider is unavailable. Reconnect it before editing a sent message.",

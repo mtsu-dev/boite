@@ -57,7 +57,7 @@ function state(ctx: FakeContext): TeamState {
 type TeamMethods = Pick<FakeMethods, `teams.${string}` & keyof FakeMethods>;
 
 /** What would reach a provider on a thread: a team chat and a council's salon run no agent, so each refuses there, as `requireAgent` (`packages/core/src/threads/agentless.ts`) does. */
-const AGENT_METHODS = ['turns.start', 'turns.steer', 'turns.recover', 'threads.retitle', 'threads.compact', 'threads.rewind', 'threads.fork', 'threads.move',
+const AGENT_METHODS = ['turns.start', 'turns.steer', 'turns.recover', 'threads.retitle', 'threads.compact', 'threads.rewind', 'threads.unrewind', 'threads.fork', 'threads.move',
   'threads.btw', 'threads.btw.fork', 'threads.update', 'threads.goal.track', 'threads.activity.set'] as const;
 
 /** `methods` with each of `AGENT_METHODS` refusing a team chat and a council's salon first. */

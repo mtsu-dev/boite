@@ -2652,9 +2652,45 @@ test('/undo takes back the last exchange and returns its message to the box', as
   input().focus();
   expect(press('Enter')).toBe(false);
   await waitFor(() => rewind.mock.calls.some(([method]) => method === 'threads.rewind'));
-  expect(rewind).toHaveBeenCalledWith('threads.rewind', { threadId: thread.id, messageId: last.id });
+  expect(rewind).toHaveBeenCalledWith('threads.rewind', { threadId: thread.id, messageId: last.id, keep: true });
   await waitFor(() => !store.openThread!.messages.some(message => message.id === last.id));
   await waitFor(() => input().value === words);
+});
+
+test('the toast after /undo and /redo put the same exchange back', async ({ app: _app }) => {
+  await waitFor(() => store.openThread?.id === 't-descriptors' && !store.busy);
+  const shown = store.openThread!.messages.map(message => message.id);
+  const last = store.openThread!.messages.findLast(message => message.role === 'user')!;
+  const words = last.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
+  await type('/re');
+  await waitFor(() => slashMenu() !== null);
+  expect(slashRows()).not.toContain('redo');
+  const undoLast = async () => {
+    await type('/und');
+    await waitFor(() => slashRows().includes('undo'));
+    input().focus();
+    press('Enter');
+    await waitFor(() => !store.openThread!.messages.some(message => message.id === last.id) && input().value === words);
+  };
+  await undoLast();
+  await waitFor(() => document.querySelector('[data-testid=undo-toast]')?.textContent?.includes(strings.composer.undone) === true);
+  const calls = vi.spyOn(store.client!, 'call');
+  query<HTMLButtonElement>('[data-testid=undo-action]').click();
+  await waitFor(() => store.openThread!.messages.map(message => message.id).join() === shown.join());
+  expect(calls).toHaveBeenCalledWith('threads.unrewind', { threadId: 't-descriptors', messageId: last.id });
+  // Its message leaves the box it had come back to.
+  await waitFor(() => input().value === '');
+
+  await undoLast();
+  await type('/red');
+  await waitFor(() => slashRows().includes('redo'));
+  input().focus();
+  press('Enter');
+  await waitFor(() => store.openThread!.messages.map(message => message.id).join() === shown.join());
+  // Put back once: the row is gone until the next /undo.
+  await type('/re');
+  await waitFor(() => slashMenu() !== null);
+  expect(slashRows()).not.toContain('redo');
 });
 
 test('recognized slash tokens are colored without changing the editable prompt', async ({ app: _app }) => {

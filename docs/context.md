@@ -186,6 +186,12 @@ everything after it, restores the files those turns changed as an edit does,
 and puts the message back in the box: Send runs it again, and clearing the box
 leaves it out.
 
+Changed your mind? Until you send another message, Boite keeps what `/undo`
+removed. Click **Undo** on the notice that follows, or type `/redo`, to put
+back the same answer and the files as it left them; the message leaves the
+box again. If you edited one of those files since, Boite names it and changes
+nothing. A restart of Boite also ends the way back.
+
 ## Going further
 
 - [Models](models.md): what carries over when you change model.

@@ -4,11 +4,13 @@ import { REWIND_GIT_PATHS, type ThreadRewind, type ThreadSummary } from '@boite/
 import type { Core } from '../core.ts';
 import type { FileView } from '../file-view.ts';
 import { messageOf, refused } from '../errors.ts';
-import { collectSharedBlobs, contains, diskView, gitScope, overlap, restoredView, restoreFiles, same, snapshot, workspaceRoot, type FileChange, type FileSnapshot, type SnapshotCache } from './checkpoint-files.ts';
+import { collectSharedBlobs, contains, diskView, firstChanged, gitScope, overlap, restoredView, restoreFiles, same, snapshot, workspaceRoot, type FileChange, type FileSnapshot, type SnapshotCache } from './checkpoint-files.ts';
 import { provenance, readHead, StashUnreadable, stashDropped, unstashed, type GitHead, type GitProvenance, type ReadHead } from './checkpoint-git.ts';
 import { decodeManifest, encodeManifest, StoreMigration, trimFolder } from './checkpoint-store.ts';
 
 type FileResult = NonNullable<ThreadRewind['files']>;
+/** The files a rewind wrote, in the workspace root it wrote them under: what `putBack` writes again. */
+export interface RestoredFiles { root: string; changes: FileChange[] }
 /**
  * `git`: HEAD beside each snapshot, in a repository; when it moved, the files
  * the move changed (`checkpoint-git.ts`), which a rewind leaves as they are.
@@ -56,6 +58,11 @@ const STORE_CURSOR = 'checkpoints:stored-through';
 
 /** `paths`: the blobs, then the manifests, of the folder under way. */
 interface Walk { folders: string[]; index: number; paths?: string[]; next: number }
+
+/** The change that undoes `change`. */
+function reversed(change: FileChange): FileChange {
+  return { name: change.name, before: change.after, after: change.before };
+}
 
 /** Private file snapshots, independent of the driver's native conversation checkpoints. */
 export class CodeCheckpoints {
@@ -277,7 +284,7 @@ export class CodeCheckpoints {
    * Hold the workspace through both the file restoration and the journal cut. `admit` first reads the files as the
    * restoration will leave them, before anything is written: a throw there leaves the disk and the journal untouched.
    */
-  async rewind<T>(thread: ThreadSummary, turnIds: string[], messageId: string, cut: (files: FileResult) => T, admit: (files: FileView) => void = () => {}): Promise<T> {
+  async rewind<T>(thread: ThreadSummary, turnIds: string[], messageId: string, cut: (files: FileResult, restored?: RestoredFiles) => T, admit: (files: FileView) => void = () => {}): Promise<T> {
     this.#core.sharedAccess.denyTool(thread.id);
     this.#rewinding.add(thread.id);
     try {
@@ -286,7 +293,7 @@ export class CodeCheckpoints {
     } finally { this.#rewinding.delete(thread.id); }
   }
 
-  async #rewindHeld<T>(thread: ThreadSummary, turnIds: string[], messageId: string, cut: (files: FileResult) => T, admit: (files: FileView) => void): Promise<T> {
+  async #rewindHeld<T>(thread: ThreadSummary, turnIds: string[], messageId: string, cut: (files: FileResult, restored?: RestoredFiles) => T, admit: (files: FileView) => void): Promise<T> {
     let root: string;
     try { root = await workspaceRoot(thread.cwd); }
     catch (error) {
@@ -311,13 +318,49 @@ export class CodeCheckpoints {
       const { files, changes } = await this.#plan(thread, root, turnIds, messageId);
       admit(restoredView(root, this.#objects(thread.id), changes, thread.cwd));
       if (changes.length) await restoreFiles(root, this.#objects(thread.id), changes);
-      try { return cut(files); }
+      try { return cut(files, { root, changes }); }
       catch (error) {
-        await restoreFiles(root, this.#objects(thread.id), changes.map(change => ({ name: change.name, before: change.after, after: change.before })));
+        await restoreFiles(root, this.#objects(thread.id), changes.map(reversed));
         throw error;
       }
     }
     finally { this.#restoring.delete(root); }
+  }
+
+  /**
+   * Write again what a rewind restored (`RestoredFiles`): each file as the
+   * removed turns left it, then `write`, held as a rewind is. Refused, with
+   * nothing written, when the folder is another one, a turn works in it, or a
+   * file changed since that rewind; a throw from `write` restores them again.
+   */
+  async putBack<T>(thread: ThreadSummary, restored: RestoredFiles, write: () => T): Promise<T> {
+    this.#core.sharedAccess.denyTool(thread.id);
+    this.#rewinding.add(thread.id);
+    try {
+      await this.#trims.get(thread.id);
+      if (!restored.changes.length) return write();
+      let root: string | null;
+      try { root = await workspaceRoot(thread.cwd); } catch { root = null; }
+      if (root !== restored.root) throw refused('cannot put the files back: the conversation works in another folder since the undo', { field: 'cwd', path: thread.cwd, expected: restored.root });
+      this.assertAvailable(root);
+      this.#restoring.add(root);
+      try {
+        for (const active of [...this.#active.values()]) {
+          if (saving(active) && await overlap(this.#core, thread.id, root, active.checkpoint.root)) {
+            throw refused('another turn is working in this folder; put the exchange back once it is done', { field: 'cwd', path: thread.cwd, reason: 'turn-in-flight' });
+          }
+        }
+        const back = restored.changes.map(reversed);
+        const changed = await firstChanged(root, back);
+        if (changed !== null) throw refused(`cannot put the files back: ${changed} changed since the undo`, { field: 'path', path: changed, reason: 'file-conflict', expected: 'the file as the undo left it' });
+        await restoreFiles(root, this.#objects(thread.id), back);
+        try { return write(); }
+        catch (error) {
+          await restoreFiles(root, this.#objects(thread.id), restored.changes);
+          throw error;
+        }
+      } finally { this.#restoring.delete(root); }
+    } finally { this.#rewinding.delete(thread.id); }
   }
 
   /**

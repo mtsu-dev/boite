@@ -183,6 +183,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // moves. A fork in a worktree writes no more than `threads.create` with one,
   // which a device already reaches, and names no path either.
   'threads.rewind',
+  'threads.unrewind', // Puts back only what the device's own `/undo` took out of a thread it can already edit.
   'threads.fork',
   'threads.mergeBack', // A paired owner can return bounded conclusions to the recorded fork source.
   'threads.archive',
@@ -314,7 +315,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'turn.started', 'turn.finished',
   'turn.switched', // An update to the divider of a turn the device already reads.
   'turn.toolCompleted',
-  'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated',
+  'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated', 'message.restored',
   'permission.requested', 'permission.resolved', 'question.asked', 'question.answered',
   'secret.requested', 'secret.resolved', 'secret.held', // Names, reasons, refs and lifetimes, never a value.
   'scheduler.updated', 'accounts.updated', 'accounts.removed',

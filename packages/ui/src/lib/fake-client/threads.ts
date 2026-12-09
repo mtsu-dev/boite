@@ -28,6 +28,7 @@ import { registerFakeWorktree, requireFakeCwd } from './worktrees';
 import { pageBytes, pageBytesProblem, resumeAnchor, snapshotOptionsProblem } from '@boite/contracts';
 import { dropWaitingMove, fakeMoveNote, resolveProject } from './thread-move';
 import { threadListMethods } from './thread-list';
+import { fakeUnrewind, holdFakeRewind } from './rewind-hold';
 import { aroundOf, forwardOf, pageOf, pagingReply, projection, snapshotHash, tailOf, toolOf } from './message-pages';
 import { cancelFamilySideQuestions, cancelSide, sideQuestionMethods } from './side-questions';
 
@@ -678,6 +679,7 @@ export function threadMethods(ctx: FakeContext) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${blocker.name} takes no images: send the prompt without them`,
           data: { threadId: thread.id, field: 'images', providerId: thread.providerId, ...(blocker.modelId === undefined ? {} : { model: blocker.modelId }), expected: 'a prompt without images' } });
       }
+      const held = holdFakeRewind(ctx, thread, at, params.keep === true);
       const removed = thread.messages.splice(at);
       // The notes to the agent went with removed messages: the next one says it
       // again, from where the kept history left the agent to where the thread is now.
@@ -697,6 +699,7 @@ export function threadMethods(ctx: FakeContext) {
       thread.sessionGeneration = (thread.sessionGeneration ?? 0) + 1;
       thread.context = null;
       thread.promptCache = null;
+      held();
       ctx.emitToThread(thread.id, 'message.truncated', { threadId: thread.id, messageId: message.id });
       ctx.touch(thread);
       let prompt = '';
@@ -712,6 +715,7 @@ export function threadMethods(ctx: FakeContext) {
       const page = pageOf(thread.messages, thread.messages.length, MESSAGE_PAGE);
       return pagingReply({ thread: { ...thread, messages: page.messages, messagesBefore: page.before, messageOffset: thread.messages.length - page.messages.length }, prompt, attachments, previewReferences, session: 'seeded' as const, files: { status: 'unchanged' as const, count: 0 } });
     },
+    'threads.unrewind': async (params) => fakeUnrewind(ctx, ctx.thread(params.threadId), params.messageId),
     'threads.fork': async (params) => {
       const source = ctx.thread(params.threadId);
       if (source.agentSessionId || source.projectId === null) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'a persistent agent session takes its work through Agents and cannot be forked', data: { threadId: source.id, field: 'threadId', expected: 'a conversation thread' } });
