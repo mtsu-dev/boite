@@ -26,6 +26,8 @@ test('each mode is a full row with its icon, its word, its plain line and a chec
   // At rest the chip reads the mode in a word, and its name says what it is.
   expect(document.querySelector('[data-testid=composer-mode-value]')?.textContent).toBe('Ask');
   expect(chip().getAttribute('aria-label')).toBe('Permission: Ask');
+  // A narrow composer hides the word: the tooltip still starts with it.
+  expect(chip().getAttribute('title')).toBe('Ask: Reads freely');
   chip().click();
   flushSync();
   await new Promise((resolve) => setTimeout(resolve, 0));

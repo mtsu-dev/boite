@@ -47,6 +47,8 @@ test('a model whose agent keeps its own level reads Default, with no level lit, 
 test('a known level lights its dots and names itself', () => {
   open('low', vi.fn());
   expect(query('[data-testid=composer-effort]').textContent?.trim()).toBe('Effort Low');
+  // A narrow composer hides the words: the tooltip still names the level.
+  expect(query('[data-testid=composer-effort]').getAttribute('title')).toBe('Effort: Low');
   expect(Array.from(document.querySelectorAll('[data-testid=composer-effort-menu] .dot.on')).map(dot => dot.getAttribute('data-dot'))).toEqual(['off', 'low']);
   expect(document.querySelector('[data-testid=composer-effort-menu] .thumb')).not.toBeNull();
 });

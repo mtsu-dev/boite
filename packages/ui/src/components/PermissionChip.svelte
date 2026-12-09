@@ -9,7 +9,7 @@
   import { tick } from 'svelte';
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import SheetHead from './SheetHead.svelte';
   import ChipNote from './ChipNote.svelte';
 
@@ -39,7 +39,7 @@
   let list = $state<HTMLDivElement | undefined>(undefined);
   let current = $derived(items.find((item) => item.id === active) ?? null);
   let Glyph = $derived(current?.icon);
-  let name = $derived(current ? `${strings.composer.mode}: ${current.label}` : strings.composer.mode);
+  let name = $derived(current ? fill(strings.composer.chipValue, { name: strings.composer.mode, value: current.label }) : strings.composer.mode);
   /** Auto and No limits reach the whole computer: their chip keeps the caution ink at rest, not the muted one. */
   let caution = $derived(active === 'bypassPermissions' || active === 'yolo');
 
@@ -114,7 +114,7 @@
     </button>
     {#if note.shown && hint}<ChipNote {note} anchor={() => trigger ?? null} text={hint} testid="composer-mode-note" />{/if}
   {:else}
-    <button type="button" class="ui-chip trigger" class:caution aria-haspopup="menu" aria-expanded={popover.open} aria-label={name} title={hint || (current?.title ?? strings.composer.mode)} data-testid="composer-mode" {disabled} bind:this={trigger} onclick={toggle} {onkeydown}>
+    <button type="button" class="ui-chip trigger" class:caution aria-haspopup="menu" aria-expanded={popover.open} aria-label={name} title={hint || (current ? fill(strings.composer.chipValue, { name: current.label, value: current.title }) : strings.composer.mode)} data-testid="composer-mode" {disabled} bind:this={trigger} onclick={toggle} {onkeydown}>
       {#if Glyph}<Glyph size={14} strokeWidth={1.75} />{/if}
       <span class="ui-label word" data-testid="composer-mode-value">{current?.label ?? ''}</span>
       <!-- The chevron the model chip has: all three read as controls that open. -->

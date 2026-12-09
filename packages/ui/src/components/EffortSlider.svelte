@@ -5,7 +5,7 @@
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
   import { glides } from '../lib/motion';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import { levelName } from '../lib/format';
   import SheetHead from './SheetHead.svelte';
   import ChipNote from './ChipNote.svelte';
@@ -100,6 +100,8 @@
   /** The fast switch's own name, on or off: the tier that runs, else the first one a click turns on. */
   const fastLabel = $derived(selectedSpeed ?? speeds[0] ? levelName((selectedSpeed ?? speeds[0])!) : '');
   const label = $derived(current || levels.length > 0 ? levelLabel : selectedSpeed ? levelName(selectedSpeed) : strings.composer.standardSpeed);
+  /** The chip's name with its value: its tooltip too, the one place a narrow composer still says the level. */
+  const chipName = $derived(fill(strings.composer.chipValue, { name: strings.composer.effortTitle, value: label }));
   /** A scale of levels: the chip names what its word measures ("Effort High"); a speed alone reads as itself. */
   const named = $derived(levels.length > 0);
   // An accent above a leading capital raises the label's visible centre.
@@ -254,7 +256,7 @@
 
 <div class="effort" bind:this={root}>
   {#if readonly}
-  <button type="button" class="ui-chip trigger readonly" data-testid="composer-effort" title={hint || strings.composer.effortTitle} aria-label={`${strings.composer.effortTitle}: ${label}`} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
+  <button type="button" class="ui-chip trigger readonly" data-testid="composer-effort" title={hint || chipName} aria-label={chipName} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
     {@render face()}
   </button>
   {#if note.shown && hint}<ChipNote {note} anchor={() => trigger ?? null} text={hint} testid="composer-effort-note" />{/if}
@@ -264,7 +266,7 @@
     class="ui-chip trigger"
     aria-haspopup="dialog"
     aria-expanded={popover.open}
-    title={hint || strings.composer.effortTitle}
+    title={hint || chipName}
     data-testid="composer-effort"
     {disabled}
     bind:this={trigger}
