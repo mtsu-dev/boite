@@ -161,8 +161,7 @@
   <button type="button" class="icon-button microphone" class:listening={phase === 'recording'} class:busy bind:this={microphone}
     data-testid={phase === 'recording' ? 'dictation-stop' : 'dictation-start'}
     title={blocked ? strings.speech.linux : phase === 'recording' ? `${strings.speech.stop} · ${engine === 'local' ? strings.speech.private : strings.speech.cloud}` : strings.speech.start}
-    aria-label={phase === 'recording' ? strings.speech.stop : strings.speech.start} aria-pressed={phase === 'recording'}
-    aria-description={blocked ? strings.speech.linux : undefined}
+    aria-label={blocked ? strings.speech.linux : phase === 'recording' ? strings.speech.stop : strings.speech.start} aria-pressed={phase === 'recording'}
     disabled={blocked || store.connection !== 'ready' || busy}
     onclick={() => { if (phase === 'recording') void stop(); else { cancel(); void start(); } }}>
     {#if phase === 'recording'}<Check size={16} strokeWidth={2.25} />
