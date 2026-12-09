@@ -3,7 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   composer: {
-    editing: 'Modification d’un message envoyé : l’envoi le remplace, avec tout ce qui suit',
+    editing: 'Modification d’un message envoyé : l’envoi le remplace, avec tout ce qui suit, et restaure les fichiers que ces tours ont modifiés',
     editingQueued: 'Envoyez ou retirez les messages en attente avant de remplacer un message envoyé.',
     draftCleared: 'Brouillon effacé',
     draftReplaced: 'Brouillon remplacé',
@@ -14,6 +14,9 @@ export const fr: Translation = {
     filesGitRefusedOne: "{paths} contient peut-être du travail venu d'une opération Git des tours retirés (pull, merge, stash) : le fichier n'a pas été restauré.",
     filesGitRefusedMany: "{count} fichiers contiennent peut-être du travail venu d'une opération Git des tours retirés (pull, merge, stash) : ils n'ont pas été restaurés ({paths}).",
     filesGitMore: 'et {count} autres',
+    filesRestoredTitle: 'Fichiers restaurés',
+    filesRestoredOne: '1 fichier modifié par les tours retirés est revenu à son état d’avant.',
+    filesRestoredMany: '{count} fichiers modifiés par les tours retirés sont revenus à leur état d’avant.',
     editingCancel: 'Arrêter la modification (Échap)',
     replyPlaceholder: 'Répondre à {name}',
     answerPlaceholder: 'Ou écrivez votre propre réponse',

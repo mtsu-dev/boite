@@ -163,7 +163,9 @@ while the agent keeps working, even while it waits for input.
 
 Edit a message you sent to replace it and everything after it. Boite also
 restores the files the removed turns changed, unless something else edited
-them since or another agent still works in the folder. File backups cover the
+them since or another agent still works in the folder. The line above the box
+says so while you edit, and a Files restored notice counts the files that came
+back once you send. File backups cover the
 newest 50 turns of a conversation, and are deleted once it has been archived
 or marked Done for more than seven days.
 
