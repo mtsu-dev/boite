@@ -825,8 +825,9 @@ test('the scheduler saves a valid value by itself, never sends an out-of-range o
   field.value = '-1';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   field.dispatchEvent(new Event('change', { bubbles: true }));
-  await waitFor(() => document.querySelector('[data-testid=setting-error-warmProcessMinutes]') !== null);
-  await waitFor(() => status()?.dataset.state === 'invalid');
+  // Left on a value it refuses, the field goes back to the saved number and says so; nothing waits unsaved.
+  await waitFor(() => document.querySelector('[data-testid=setting-error-warmProcessMinutes]')?.textContent?.includes('-1 was refused') === true);
+  expect(status()?.dataset.state).not.toBe('saved');
   expect(spy.mock.calls.some(([method]) => method === 'settings.set')).toBe(false);
 
   field.value = '7';

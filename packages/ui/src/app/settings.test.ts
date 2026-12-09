@@ -107,6 +107,9 @@ test('a shortcut is recorded from the keys pressed, a taken one asks first, and 
   query<HTMLButtonElement>(`${row('pin')} [data-testid=keybinding-reset]`).click();
   await waitFor(() => store.bindings.pin.text === null && !store.bindings.pin.custom);
   query<HTMLButtonElement>('[data-testid=keybindings-reset-all]').click();
+  // Reset all asks first.
+  await waitFor(() => document.querySelector('[data-testid=keybindings-reset-all-confirm]') !== null);
+  query<HTMLButtonElement>('[data-testid=keybindings-reset-all-confirm]').click();
   await waitFor(() => store.bindings.palette.text === 'mod+k' && store.bindings['theme-light'].text === null);
   expect(document.querySelector('[data-testid=keybindings-reset-all]')).toBeNull();
 
