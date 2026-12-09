@@ -3,11 +3,30 @@ import type { ProcessPlatform, ProcessSample } from './platform/types.ts';
 
 export const RESOURCE_WATCH_MS = 6000;
 
-/** A Bun child's own counters, null once Bun has none. Bun reports cpuTime in microseconds, as BigInt on Windows. */
-export function bunUsage(proc: { resourceUsage(): { cpuTime: { total: number | bigint }; maxRSS: number | bigint } | undefined }): { cpuMs: number; peakMemoryBytes: number } | null {
+/**
+ * The core's own peak resident memory when it starts a child, on Linux; 0
+ * elsewhere. Linux keeps a process's high-water mark across exec and a child
+ * starts as a copy of the core, so its maxRSS reads the core's peak until its
+ * own program grows past it (measured with Bun 1.4: `true` and `git --version`
+ * read the core's peak to within 128 KiB). Node's unit: KiB.
+ */
+export function inheritedPeak(): number {
+  return process.platform === 'linux' ? process.resourceUsage().maxRSS * 1024 : 0;
+}
+/** What a child may add to the core's pages before its own program runs. */
+const INHERITED_SLACK = 1024 * 1024;
+
+/**
+ * A Bun child's own counters, null once Bun has none. Bun reports cpuTime in
+ * microseconds, as BigInt on Windows. Its peak memory is null when it is no
+ * higher than `inherited`, the core's own (`inheritedPeak`): the child's
+ * stayed under it, unmeasured.
+ */
+export function bunUsage(proc: { resourceUsage(): { cpuTime: { total: number | bigint }; maxRSS: number | bigint } | undefined }, inherited = 0): { cpuMs: number; peakMemoryBytes: number | null } | null {
   const usage = proc.resourceUsage();
   if (!usage) return null;
-  return { cpuMs: Math.round(Number(usage.cpuTime.total) / 1000), peakMemoryBytes: Number(usage.maxRSS) };
+  const peak = Number(usage.maxRSS);
+  return { cpuMs: Math.round(Number(usage.cpuTime.total) / 1000), peakMemoryBytes: inherited > 0 && peak <= inherited + INHERITED_SLACK ? null : peak };
 }
 
 /** Detailed OS counters are collected only while at least one visible client asks. */

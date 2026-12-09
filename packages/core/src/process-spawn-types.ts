@@ -14,7 +14,7 @@ export interface ProcessEntry {
   kill(): void | Promise<void>;
   /** Not yet seen exiting by its spawner, which holds its handle until then; false for one the core did not spawn. */
   running(): boolean;
-  usage(): { cpuMs: number; peakMemoryBytes: number } | null;
+  usage(): { cpuMs: number; peakMemoryBytes: number | null } | null;
   /** The parent running when this process started, held after it exits: the sweep reads lineage through it. */
   parent?: ProcessEntry | null;
 }

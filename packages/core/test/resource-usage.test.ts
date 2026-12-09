@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { ResourceWatches, ObservedBytes, RESOURCE_WATCH_MS } from '../src/resource-usage.ts';
+import { ResourceWatches, ObservedBytes, RESOURCE_WATCH_MS, bunUsage, inheritedPeak } from '../src/resource-usage.ts';
 import { LinuxResources, storageBytes } from '../src/platform/linux-resources.ts';
 import { LinuxLoad } from '../src/platform/linux-load.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
@@ -171,3 +171,24 @@ test('paired resource usage is sanitized, read-only and unavailable to agent tok
     phone?.close(); agent?.close(); await harness.stop(); watchSpy?.mockRestore();
   }
 }, 15000);
+
+describe('a child process peak memory', () => {
+  const usage = (maxRSS: number) => ({ resourceUsage: () => ({ cpuTime: { total: 2_000 }, maxRSS }) });
+
+  test('a reading no higher than the core\'s own peak at the start is the core\'s, not the child\'s', () => {
+    const core = 110 * 1024 * 1024;
+    expect(bunUsage(usage(core + 64 * 1024), core)).toEqual({ cpuMs: 2, peakMemoryBytes: null });
+    expect(bunUsage(usage(core + 40 * 1024 * 1024), core)).toEqual({ cpuMs: 2, peakMemoryBytes: core + 40 * 1024 * 1024 });
+    expect(bunUsage(usage(3 * 1024 * 1024))).toEqual({ cpuMs: 2, peakMemoryBytes: 3 * 1024 * 1024 });
+  });
+
+  test.if(process.platform === 'linux')('on Linux a small child started by a large core reads no peak of its own', async () => {
+    const hold = new Uint8Array(96 * 1024 * 1024).fill(1);
+    const inherited = inheritedPeak();
+    expect(inherited).toBeGreaterThan(hold.length);
+    const small = Bun.spawn(['true'], { stdout: 'ignore', stderr: 'ignore' });
+    await small.exited;
+    expect(Number(small.resourceUsage()!.maxRSS)).toBeGreaterThanOrEqual(hold.length);
+    expect(bunUsage(small, inherited)?.peakMemoryBytes).toBeNull();
+  });
+});
