@@ -301,7 +301,7 @@ test('a test leaves the switch and Edit alone, can be cancelled, and says why it
   const origCall = client.call.bind(client);
   let answer: ((value: unknown) => void) | null = null;
   client.call = ((method: string, params: Record<string, unknown>) => {
-    if (method === 'mcp.test') return new Promise(resolve => { answer = resolve; });
+    if (method === 'mcp.test') return new Promise<unknown>(resolve => { answer = resolve; });
     return origCall(method as never, params as never);
   }) as typeof client.call;
   store.showSettings('mcp');
