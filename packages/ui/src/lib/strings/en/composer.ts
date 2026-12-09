@@ -130,6 +130,9 @@ export const strings = {
     notInstalled: 'Not installed on this machine',
     installInSettings: 'Install in Settings',
     /** The effort chip and its slider: one short word, the levels say the rest. */
+    /** In the model picker: a model's mark that it has reasoning levels, and the line under the current model that has none. */
+    modelLevels: 'Effort levels: {levels}',
+    modelNoLevels: 'This model has no effort levels',
     effortTitle: 'Effort',
     speed: 'Response speed',
     /** The reasoning chip of a model whose agent keeps its own level until one is picked. */

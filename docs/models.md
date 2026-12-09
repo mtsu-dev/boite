@@ -10,8 +10,11 @@ middle of a conversation without losing it.
 2. Choose an agent in the left column, then an account if it has several.
 3. Choose a model. Search models filters the list by name or id; older models
    sit under Legacy models.
-4. Open the effort chip beside it to set the Reasoning effort, and press the
-   lightning button to cycle the Response speed.
+4. Set the effort under the chosen model: its Effort row lists the model's
+   levels, and a pick keeps the list open. A lightning mark on another model
+   says it has levels, and its tooltip names them. The effort chip beside the
+   agent chip sets the same level, and its lightning button cycles the
+   Response speed.
 
 - The star on a model adds it to Favorites, the first entry of the column.
   Your favorites follow you on every machine you own. A paired phone or

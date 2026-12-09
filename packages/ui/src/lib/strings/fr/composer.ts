@@ -104,6 +104,8 @@ export const fr: Translation = {
     probing: "Lecture des modèles de l'agent",
     notInstalled: 'Pas installé sur cette machine',
     installInSettings: 'Installer dans les réglages',
+    modelLevels: 'Niveaux d’effort : {levels}',
+    modelNoLevels: 'Ce modèle n’a pas de niveaux d’effort',
     effortTitle: 'Effort',
     speed: 'Vitesse de réponse',
     effortDefault: 'Par défaut',
