@@ -1,8 +1,8 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { rowAsks } from '../lib/status-order';
-  import { tick, untrack } from 'svelte';
-  import { CornerDownRight, MessageSquare, Monitor, Search, X } from '@lucide/svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { ArrowDown, ArrowUp, Check, CornerDownRight, File, MessageSquare, Monitor, Search, X } from '@lucide/svelte';
   import { MESSAGE_SEARCH_QUERY_LIMIT, RpcErrorCode, messageMatchRanges, messageSearchTerms, orderMessageMatches, type AgentProfile, type Project, type ProjectId, type SearchRange, type ThreadMessageMatch, type ThreadSummary } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import { Closing } from '../lib/closing.svelte';
@@ -14,7 +14,9 @@
   import { takePaletteKeys } from '../lib/palette-typeahead';
   import { projectName, relativeTime } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
-  import { BOTS_SECTION, leadsExact, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
+  import { BOTS_SECTION, THEME_SECTION, leadsExact, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
+  import { colorMode, COLORS_EVENT, PALETTES, presetPalette, type PaletteId } from '../lib/theme-colors';
+  import { currentPreset, usePreset } from '../lib/theme-presets';
   import type { FieldName } from '../lib/palette-search';
   import { projectThread } from '../lib/thread-rows';
   import { threadState } from '../lib/thread-state';
@@ -221,6 +223,58 @@
     id: `${MACHINE}${machine.id}`, kind: 'machine', label: machineName(machine), keywords: `${machine.label} ${strings.palette.machineWords}`,
   })));
 
+  /**
+   * The files of the open thread's project the query names, ranked by the
+   * core as the message box's `@` ranks them; one opens in the side panel.
+   */
+  const FILE = 'file:';
+  let files = $state.raw<string[]>([]);
+  const fileProject = $derived(store.openThread?.projectId ?? null);
+  $effect(() => {
+    if (!store.paletteOpen) return;
+    const asked = query.trim();
+    const projectId = fileProject;
+    const client = store.client;
+    if (asked.length < 2 || projectId === null || !client) {
+      files = [];
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      void client.call('projects.files', { projectId, query: asked, limit: 6 })
+        .then((page) => { if (current) files = page.files; })
+        // A project gone or a core away: no file rows, the rest of the list stands.
+        .catch(() => { if (current) files = []; });
+    }, 120);
+    return () => { current = false; clearTimeout(timer); };
+  });
+  let fileItems = $derived(files.map((path): PaletteItem => {
+    const cut = path.lastIndexOf('/');
+    return { id: `${FILE}${path}`, kind: 'file', label: cut < 0 ? path : path.slice(cut + 1), keywords: path, ...(cut < 0 ? {} : { hint: path.slice(0, cut) }) };
+  }));
+
+  /** Each colour theme, its swatch in the light or dark mode on screen, the one in use checked. */
+  const COLOR_THEME = 'color-theme:';
+  let colorsChanged = $state(0);
+  onMount(() => {
+    const changed = () => { colorsChanged++; };
+    window.addEventListener(COLORS_EVENT, changed);
+    return () => window.removeEventListener(COLORS_EVENT, changed);
+  });
+  let themeItems = $derived.by((): PaletteItem[] => {
+    void colorsChanged;
+    if (!store.paletteOpen) return [];
+    const mode = colorMode();
+    const inUse = currentPreset(mode);
+    return PALETTES.map((id) => {
+      const colors = presetPalette(id, mode);
+      return {
+        id: `${COLOR_THEME}${id}`, kind: 'command', section: THEME_SECTION, label: strings.settings.colors.palettes[id],
+        keywords: strings.palette.keywords.colorTheme, swatch: { ground: colors.background, accent: colors.accent }, current: id === inUse,
+      };
+    });
+  });
+
   /** Plugin interfaces run on the window's own core, so their commands join its palette alone. */
   const PLUGIN_COMMAND = 'plugin-command:';
   let commandItems = $derived.by((): PaletteItem[] => [
@@ -235,7 +289,7 @@
   let sections = $derived.by((): PaletteSection[] => {
     // Keep the exit animation's rows without subscribing a closed search to live updates.
     if (!store.paletteOpen) return snapshot.sections;
-    const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...machineItems, ...commandItems]);
+    const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...fileItems, ...machineItems, ...commandItems, ...themeItems]);
     const results = [...mentionRows.values()].map(row => row.item);
     if (results.length > 0) {
       // After the threads, and never above a row named exactly as typed.
@@ -295,6 +349,15 @@
     }
     if (item.kind === 'machine') {
       void openMachine(item.id.slice(MACHINE.length));
+      return;
+    }
+    if (item.kind === 'file') {
+      store.showChat();
+      store.panel.openFile(item.id.slice(FILE.length));
+      return;
+    }
+    if (item.id.startsWith(COLOR_THEME)) {
+      usePreset(item.id.slice(COLOR_THEME.length) as PaletteId);
       return;
     }
     if (item.id.startsWith(PLUGIN_COMMAND)) {
@@ -360,6 +423,8 @@
 
   function headingOf(section: PaletteSection): string {
     if (section.id === BOTS_SECTION) return strings.agents.heading;
+    if (section.id === THEME_SECTION) return strings.palette.colorThemes;
+    if (section.kind === 'file') return strings.palette.fileHeading;
     if (section.kind === 'project') return strings.palette.projects;
     if (section.kind === 'machine') return strings.palette.machines;
     if (section.kind === 'command') return strings.palette.commands;
@@ -409,8 +474,6 @@
         />
         {#if phoneWidth.current}
           <button type="button" class="ghost icon" aria-label={strings.common.close} onclick={close}><X size={16} /></button>
-        {:else}
-          <span class="kbd ui-label-box"><span class="ui-label">{keyCap('Escape')}</span></span>
         {/if}
       </div>
       <div class="list" role="listbox" bind:this={list} data-testid="palette-list">
@@ -445,6 +508,8 @@
                   {:else if place?.thread?.teamId}<AgentAvatar kind="team" id={place.thread.teamId} name={place.thread.title} size={16} />
                   {:else if !place?.thread && item.kind === 'project' && place?.project}<ProjectTile project={place.project} store={place.machine.store} size={16} />
                   {:else if item.kind === 'machine'}<Monitor size={15} strokeWidth={1.75} aria-hidden="true" />
+                  {:else if item.kind === 'file'}<File size={15} strokeWidth={1.75} aria-hidden="true" />
+                  {:else if item.swatch}<span class="swatch" aria-hidden="true" style:--swatch-ground={item.swatch.ground} style:--swatch-accent={item.swatch.accent}></span>
                   {:else if place?.parent}<span class="sub-mark" aria-hidden="true"><CornerDownRight size={14} /></span>
                   {:else if place?.thread && place.project}<ProjectTile project={place.project} store={place.machine.store} size={16} />{/if}
                 </span>
@@ -473,6 +538,10 @@
                   <span class="meta">{#if several}<MachinePlace host={hostMark(place.machine.label, place.machine.store.connection)} />{/if}<span class="ui-label">{strings.palette.newThread}</span></span>
                 {:else if item.kind === 'machine'}
                   <span class="meta"><span class="ui-label">{strings.settings.tabs.machines}</span></span>
+                {:else if item.kind === 'file'}
+                  {#if item.hint}<span class="where" data-testid="palette-where"><span class="ui-label">{item.hint}</span></span>{/if}
+                {:else if item.current}
+                  <span class="meta" data-testid="palette-current"><Check size={14} strokeWidth={2} aria-hidden="true" /><span class="ui-label">{strings.palette.currentTheme}</span></span>
                 {:else if item.hint}
                   <span class="kbd ui-label-box"><span class="ui-label">{item.hint}</span></span>
                 {/if}
@@ -485,6 +554,14 @@
         {/if}
       </div>
       {#if searchFailed}<p class="search-hint subtle" role="status" data-testid="palette-search-hint">{strings.palette.searchFailed}</p>{/if}
+      <!-- The keys it answers to, where there are keys: a phone closes with its cross. -->
+      {#if !phoneWidth.current}
+        <div class="legend" data-testid="palette-legend">
+          <span class="legend-item"><span class="kbd ui-label-box"><ArrowUp size={12} aria-hidden="true" /></span><span class="kbd ui-label-box"><ArrowDown size={12} aria-hidden="true" /></span><span class="ui-label">{strings.palette.legend.move}</span></span>
+          <span class="legend-item"><span class="kbd ui-label-box"><span class="ui-label">{keyCap('enter')}</span></span><span class="ui-label">{strings.palette.legend.pick}</span></span>
+          <span class="legend-item"><span class="kbd ui-label-box"><span class="ui-label">{keyCap('Escape')}</span></span><span class="ui-label">{strings.palette.legend.close}</span></span>
+        </div>
+      {/if}
     </div>
   </div>
 {/if}
@@ -702,6 +779,32 @@
     padding: 14px 10px;
     text-align: center;
     font-size: var(--text-sm);
+  }
+
+  /* A colour theme's ground with its accent in the corner, the size of a project tile. */
+  .swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border);
+    background: linear-gradient(135deg, var(--swatch-ground) 55%, var(--swatch-accent) 55%);
+  }
+
+  .legend {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-2) calc(var(--overlay-pad) + var(--overlay-row-pad));
+    border-top: 1px solid var(--color-border);
+    font-size: var(--text-xs);
+    color: var(--color-subtle);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
   }
 
   .search-hint {
