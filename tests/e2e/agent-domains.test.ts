@@ -6,6 +6,7 @@ import { makeAgent, scripted } from '../../packages/core/test/agent-fixture.ts';
 import { startTestCore, type TestCore } from '../../packages/core/test/harness.ts';
 import { openSidebarBot, sidebarBot } from './lib/bots.ts';
 import { BrowserPage } from './lib/cdp.ts';
+import { screensSettled } from './lib/mobile.ts';
 import { ensureProductionUi } from './lib/prod-ui.ts';
 
 /**
@@ -47,21 +48,16 @@ async function openSettings(agentId: string) {
   await page.waitFor(`document.querySelector('${sidebarBot(agentId)}')?.dataset.state === 'idle'`, 20_000);
   await page.click('.agent-head-identity');
   await page.waitFor(`document.querySelector('${sheet} ${id('agent-editor')}')`);
-  // The desk opened beside it on the wide window would cover the phone's screen.
-  if (await page.evaluate(`!!document.querySelector('${id('right-panel')} ${id('panel-close')}')`)) {
-    await page.click(`${id('right-panel')} ${id('panel-close')}`);
-    await page.waitFor(`!document.querySelector('${id('right-panel')} ${id('panel-close')}')`);
-  }
 }
 
-/** Switches the viewport and waits for the sheet to fit it. */
+/** Switches the viewport and waits for the phone's slides to rest and the sheet to fit it. */
 async function viewport(metrics: typeof DESKTOP) {
   await page.send('Emulation.setDeviceMetricsOverride', metrics);
-  await page.waitFor(`innerWidth === ${metrics.width} && document.querySelector('${sheet}')?.getBoundingClientRect().width > 0`);
+  await page.waitFor(`innerWidth === ${metrics.width} && document.querySelector('${sheet}')?.getBoundingClientRect().width > 0 && ${screensSettled}`);
   expect(await page.evaluate(`(() => { const box = document.querySelector('${sheet}').getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth; })()`)).toBe(true);
   expect(await page.evaluate(`[...document.querySelectorAll('${sheet} *')].every(el => el.getBoundingClientRect().right <= innerWidth + 0.5)`)).toBe(true);
-  // Nothing covers it.
-  expect(await page.evaluate(`(() => { const box = document.querySelector('${sheet}').getBoundingClientRect(); return !!document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('${sheet}'); })()`)).toBe(true);
+  // Nothing covers it: what sits at its centre, named when it is not the sheet.
+  expect(await page.evaluate(`(() => { const box = document.querySelector('${sheet}').getBoundingClientRect(); const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2); return top?.closest('${sheet}') ? null : top?.outerHTML.slice(0, 200) ?? 'nothing'; })()`)).toBeNull();
 }
 
 beforeAll(() => ensureProductionUi(), 120_000);
@@ -97,7 +93,9 @@ real('a merged mochi\'s settings show one card per old mochi and fold its projec
   page = await BrowserPage.launch({ url: `${harness.url}/?token=${harness.token}`, windowSize: { width: DESKTOP.width, height: DESKTOP.height } });
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
   await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
-  await page.evaluate(`localStorage.setItem('boite.locale', 'fr')`);
+  // French, and both desks already seen: a mochi's first visit on the wide window opens its desk
+  // beside it a moment later (`firstDeskVisit`), which would cover the phone's screen.
+  await page.evaluate(`localStorage.setItem('boite.locale', 'fr'); localStorage.setItem('boite:agent-desk-seen', ${JSON.stringify(JSON.stringify([nova.agent.id, atelier]))})`);
   await page.navigate(`${harness.url}/?token=${harness.token}`);
   await page.waitFor(`document.querySelector('[data-testid=status-connection]')?.dataset.state === 'ready' && document.documentElement.lang === 'fr'`, 30_000);
 
