@@ -137,6 +137,7 @@ export const fr: Translation = {
     scopeDevice: 'Réglages enregistrés sur cet appareil',
     cardDevice: 'Pour cet appareil uniquement',
     cardMachine: 'Pour les agents sur {machine}',
+    cardDesktop: "Pour l'app de bureau sur {machine}",
     /** On a setting kept for one provider account (its default model). */
     scopeAccount: 'Pour {account} sur cet appareil',
     /** General's card of how agents answer, saved on the machine, apart from this device's conversation switches. */

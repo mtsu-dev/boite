@@ -21,7 +21,7 @@
 </script>
 
 <SettingsSection id="settings-discord-presence" testid="presence-card" title={strings.presence.title} info={strings.presence.hint}>
-  {#snippet actions()}<CardScope {store} />{/snippet}
+  {#snippet actions()}<CardScope {store} desktop />{/snippet}
   <SettingField title={strings.presence.show} hint={strings.presence.effect}>
     {#snippet control(attributes)}
       <SettingSwitch {...attributes} data-testid="setting-discord-presence" checked={on} disabled={!store.settings}

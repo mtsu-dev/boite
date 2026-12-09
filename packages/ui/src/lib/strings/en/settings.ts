@@ -141,6 +141,7 @@ export const strings = {
     /** A card's head: the pair that says where its rows apply. */
     cardDevice: 'For this device only',
     cardMachine: 'For agents on {machine}',
+    cardDesktop: 'For the desktop app on {machine}',
     /** On a setting kept for one provider account (its default model). */
     scopeAccount: 'For {account} on this device',
     /** General's card of how agents answer, saved on the machine, apart from this device's conversation switches. */
