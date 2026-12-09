@@ -58,6 +58,7 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Mochis](mochis.md): persistent agents with their own identity, thread, memory, desk and routines.
 - [Teams](teams.md): groups of mochis and the owner, routing by name, group or private posts, `boite team`.
 - [Agent brain](brain.md): shared instructions, skill discovery and Git synchronization.
+- [Boite instructions](boite-instructions.md): the text Boite adds to agents, block ids, the owner's edits and when they apply.
 - [Agent hooks](hooks.md): hooks on each account and what they blocked.
 - [Plugins](plugins.md): install recommended plugins or a Git URL, and write your own.
 - [Task manager](trace.md#agent-task-manager): CPU, GPU, memory and storage across connected machines.

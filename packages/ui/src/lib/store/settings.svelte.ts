@@ -70,6 +70,22 @@ export class CoreSettings {
     return this.#save(patch, patch.syncOverrides === undefined && keys.length > 0 ? (kept) => adding(kept, keys) : null);
   }
 
+  /**
+   * One Boite instruction block changed, or reset with `text` null, on the
+   * edits the core holds now: a block saved from another window stays.
+   */
+  async saveBoiteInstruction(id: string, text: string | null): Promise<boolean> {
+    const client = this.ctx.client;
+    if (!client) return false;
+    try {
+      this.settings = await client.call('settings.boiteInstruction', { id, text });
+      return true;
+    } catch (error) {
+      this.ctx.fail(error);
+      return false;
+    }
+  }
+
   /** The member whose settings this machine follows, as its own core reports the group; null when it follows none. */
   get settingsHome(): string | null {
     const group = this.ctx.store.group;

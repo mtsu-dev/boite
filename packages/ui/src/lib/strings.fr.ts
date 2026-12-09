@@ -23,6 +23,7 @@ import { fr as agents } from './strings/fr/agents';
 import { fr as previewComments } from './strings/fr/previewComments';
 import { fr as artifacts } from './strings/fr/artifacts';
 import { fr as brain } from './strings/fr/brain';
+import { fr as boiteInstructions } from './strings/fr/boiteInstructions';
 import { fr as hooks } from './strings/fr/hooks';
 import { fr as diagnostics } from './strings/fr/diagnostics';
 import { fr as telemetry } from './strings/fr/telemetry';
@@ -131,6 +132,7 @@ export const fr: Translation = {
   ...previewComments,
   ...artifacts,
   ...brain,
+  ...boiteInstructions,
   ...hooks,
   ...diagnostics,
   ...telemetry,
