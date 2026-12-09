@@ -6,7 +6,7 @@ afterEach(() => { stop?.(); stop = null; document.body.replaceChildren(); });
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 test('an open trigger lends its title to its name and takes it back when it closes', async () => {
-  document.body.innerHTML = '<button id="ring" title="Context: 78% left" aria-expanded="false"></button><button id="chip" title="Provider and model" aria-label="Echo" aria-expanded="false">Echo</button>';
+  document.body.innerHTML = '<button id="ring" title="Context: 78% left" aria-expanded="false"><svg></svg></button><button id="chip" title="Provider and model" aria-label="Echo" aria-expanded="false">Echo</button>';
   stop = holdExpandedTitles(document);
   const ring = document.getElementById('ring')!;
   const chip = document.getElementById('chip')!;
@@ -35,4 +35,21 @@ test('a trigger already open when it starts is held too', () => {
   document.body.innerHTML = '<button id="open" title="Effort" aria-expanded="true"></button>';
   stop = holdExpandedTitles(document);
   expect(document.getElementById('open')!.hasAttribute('title')).toBe(false);
+});
+
+test('a press holds the title until the pointer leaves, for a trigger that opens a dialog', () => {
+  document.body.innerHTML = '<button id="gear" title="Settings of B.O.T.S"><svg></svg></button><a id="link" title="Open the repository">github.com/owner/repo</a>';
+  stop = holdExpandedTitles(document);
+  const gear = document.getElementById('gear')!;
+  const link = document.getElementById('link')!;
+  gear.querySelector('svg')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(gear.hasAttribute('title')).toBe(false);
+  expect(gear.getAttribute('aria-label')).toBe('Settings of B.O.T.S');
+  gear.dispatchEvent(new Event('pointerleave'));
+  expect(gear.getAttribute('title')).toBe('Settings of B.O.T.S');
+  expect(gear.hasAttribute('aria-label')).toBe(false);
+  // Words of its own name the link: its title is not made its name.
+  link.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(link.hasAttribute('title')).toBe(false);
+  expect(link.hasAttribute('aria-label')).toBe(false);
 });

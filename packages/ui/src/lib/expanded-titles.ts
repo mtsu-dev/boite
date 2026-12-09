@@ -19,7 +19,8 @@ export function holdExpandedTitles(root: Document | HTMLElement = document): () 
     if (title === null) return;
     // A title Svelte wrote while the surface was open replaces the one held.
     const before = held.get(element);
-    const labelled = before?.labelled ?? (!element.hasAttribute('aria-label') && !element.hasAttribute('aria-labelledby'));
+    // Only a trigger the title alone names: words of its own name it already.
+    const labelled = before?.labelled ?? (!element.hasAttribute('aria-label') && !element.hasAttribute('aria-labelledby') && !element.textContent?.trim());
     held.set(element, { title, labelled });
     if (labelled) element.setAttribute('aria-label', title);
     element.removeAttribute('title');
@@ -46,5 +47,13 @@ export function holdExpandedTitles(root: Document | HTMLElement = document): () 
     }
   });
   observer.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'title'] });
-  return () => observer.disconnect();
+  // A press that opens a dialog says nothing in `aria-expanded`: the title waits until the pointer leaves.
+  const pressed = (event: Event) => {
+    const target = event.target instanceof Element ? event.target.closest('[title]') : null;
+    if (!target || held.has(target)) return;
+    hold(target);
+    target.addEventListener('pointerleave', () => { if (!expanded(target)) release(target); }, { once: true });
+  };
+  root.addEventListener('pointerdown', pressed, true);
+  return () => { observer.disconnect(); root.removeEventListener('pointerdown', pressed, true); };
 }
