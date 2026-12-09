@@ -16,6 +16,20 @@ export const strings = {
     thenSignIn: 'Sign-in starts when the download finishes.',
     manualHint: '{provider} comes with its own installer. Run it, then come back: Boite finds it on its own.',
     externalHint: '{provider} signs in from its own app. Sign in there, then check again.',
+    /** One line under a provider still to set up: what it asks of you before it answers. */
+    needs: {
+      claude: 'Needs a Claude plan or an Anthropic API key.',
+      codex: 'Needs a ChatGPT plan or an OpenAI API key.',
+      opencode: 'Needs a sign-in or a key from a model provider it supports.',
+      'opencode-v2': 'Needs a sign-in or a key from a model provider it supports.',
+      muse: 'Needs a sign-in, started from Boite.',
+      antigravity: 'Needs a Google account.',
+      grok: 'Needs an xAI sign-in, started from Boite.',
+      hermes: 'Needs a model and its key, entered in Boite.',
+      vibe: 'Needs a Mistral sign-in in a browser, or a Vibe key.',
+      pi: 'Needs a sign-in or a key, chosen with /login in Boite\'s terminal.',
+      echo: 'Needs nothing: it repeats your message, to try Boite.'
+    } as Record<string, string>,
     setup: 'Install guide',
     refresh: 'Check again',
     details: 'Details',

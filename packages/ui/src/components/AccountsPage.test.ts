@@ -176,6 +176,18 @@ test('Muse recognizes the native Meta pool and restores Sign in when Douane is d
   expect(store.gatewayOf('muse')).toBeNull();
   expect(row('muse')?.textContent).toContain('Not signed in');
 });
+test('a provider still to set up says what it needs, and a ready one no longer does', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  await store.reload();
+  const codex = store.accounts.filter(account => account.providerId === 'codex').map(account => account.id);
+  store.accounts = store.accounts.map(account => codex.includes(account.id) ? { ...account, status: 'unauthenticated' } : account);
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  expect(row('codex')?.textContent).toContain('Not signed in');
+  expect(row('codex')?.querySelector('[data-testid="provider-needs"]')?.textContent).toBe('Needs a ChatGPT plan or an OpenAI API key.');
+  expect(row('claude')?.textContent).toContain('Ready');
+  expect(row('claude')?.querySelector('[data-testid="provider-needs"]')).toBeNull();
+});
 const group = (id: string) => row(id)?.parentElement?.getAttribute('data-testid');
 
 test('the switch turns a provider off through providers.setEnabled and its row moves to Turned off', async ({ ready }) => {
