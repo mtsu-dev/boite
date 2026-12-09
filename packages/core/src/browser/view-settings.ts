@@ -4,9 +4,12 @@ import type { Tab } from './types.ts';
 /**
  * The caller runs a viewport change in a screen turn so a capture cannot undo it.
  * `sizing` says where the size comes from: a viewer's fit is remembered as the
- * size the agent's `reset-viewport` gives the page back.
+ * size the agent's `reset-viewport` gives the page back. `follow`: a view's own
+ * follow, which leaves a page pinned by the time its turn comes as it is, since
+ * resizes take turns in the order they were asked.
  */
-export async function setViewport(tab: Tab, size: Tab['viewport'], sizing: Tab['sizing']): Promise<void> {
+export async function setViewport(tab: Tab, size: Tab['viewport'], sizing: Tab['sizing'], follow = false): Promise<void> {
+  if (follow && tab.sizing === 'pinned') return;
   if (size) await tab.page.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: renderScale(), mobile: false });
   else await tab.page.send('Emulation.clearDeviceMetricsOverride');
   tab.viewport = size;

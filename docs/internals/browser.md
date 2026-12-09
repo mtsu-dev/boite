@@ -920,9 +920,10 @@ someone chose a size. A viewer gives a page that is not `pinned` the size of
 its panel in CSS pixels, from 240 to 3840 (`viewport` with `fit: true` and
 `follow: true`): when its view opens, once its panel's size has held for 250 ms
 (never during a drag), and when the page becomes `free` again. The core drops
-such a follow when the page is `pinned` by the time it arrives, so a view that
-had not yet heard of the agent's or another viewer's chosen size does not undo
-it. It never answers a change of
+such a follow when the page is `pinned` by the time it arrives or by the time
+its resize's turn comes (resizes take turns in the order they were asked), so
+a view that had not yet heard of the agent's or another viewer's chosen size
+does not undo it. It never answers a change of
 the page: when the page becomes `fit` through another viewer, it counts its own
 panel as followed, so two viewers do not resize the page back and forth and
 the last that acts keeps it. A panel not laid out yet sends nothing; an
@@ -1212,7 +1213,8 @@ through that machine's relay. Its pages also say who holds the page's size,
 even when the size stays: a viewer's fit, the agent's `resize` and `preset`
 and a viewer's chosen size or reset, which pin it, a `fit` other than `true`
 and a `follow` without it refused, a view's follow that arrives once the agent
-pinned the page dropped, and the agent's `reset-viewport`, which gives the page
+pinned the page, or while the agent's preset is still resizing it, dropped, and
+the agent's `reset-viewport`, which gives the page
 back free at the size the viewer last fitted or followed. `browser-sharing.test.ts` checks that a chosen size stays pinned
 across a profile switch. `ws-client.test.ts` checks the binary socket
 that relay opens. In the UI, `RemoteBrowser.test.ts` and `client.test.ts`

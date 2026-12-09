@@ -158,7 +158,7 @@ export class AgentBrowser {
       evaluate: (tab, expression, timeoutMs) => this.#evaluate(tab, expression, timeoutMs),
       send: (tab, method, params) => this.#send(tab, method, params),
       screen: (tab, run, strict) => this.#screen(tab, run, strict),
-      resize: (tab, size, sizing) => this.#resize(tab, size, sizing),
+      resize: (tab, size, sizing, follow) => this.#resize(tab, size, sizing, follow),
       use: (tab, run) => this.#sleep.use(tab, run),
     });
   }
@@ -680,8 +680,8 @@ export class AgentBrowser {
 
   #send(tab: Tab, method: string, params: Record<string, unknown> = {}) { return tab.engine.cdp.send(method, params, tab.sessionId); }
 
-  #resize(tab: Tab, size: Tab['viewport'], sizing: Tab['sizing']): Promise<void> {
-    return this.#screen(tab, () => setViewport(tab, size, sizing), true);
+  #resize(tab: Tab, size: Tab['viewport'], sizing: Tab['sizing'], follow = false): Promise<void> {
+    return this.#screen(tab, () => setViewport(tab, size, sizing, follow), true);
   }
 
   /** Waits for the page's viewport to hold its size; a page that cannot answer is left as it is. */

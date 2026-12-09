@@ -59,7 +59,8 @@ interface RemoteDriveContext {
   send(tab: Tab, method: string, params?: Record<string, unknown>): Promise<unknown>;
   /** `strict`: a size change or a read of the page's size, which no capture may overlap. */
   screen<T>(tab: Tab, run: () => Promise<T>, strict?: boolean): Promise<T>;
-  resize(tab: Tab, size: Tab['viewport'], sizing: Tab['sizing']): Promise<void>;
+  /** `follow`: a view's own follow, which leaves the page as it is if it is pinned when the resize's turn comes (`view-settings.ts`). */
+  resize(tab: Tab, size: Tab['viewport'], sizing: Tab['sizing'], follow?: boolean): Promise<void>;
   /** Runs `run` on the tab's page awake (`sleep.ts`). */
   use<T>(tab: Tab, run: () => Promise<T>): Promise<T>;
 }
@@ -456,10 +457,11 @@ export class RemoteDrive {
         return { ok: true };
       }
       // A viewer's panel is followed; a size it chose, the browser window's included, stays. A view's own
-      // follow sent before it heard that someone chose a size is dropped: only a gesture undoes that choice.
+      // follow sent before it heard that someone chose a size is dropped, here or when its resize's turn
+      // comes after one that pinned the page: only a gesture undoes that choice.
       case 'viewport':
         if (input.follow && tab.sizing === 'pinned') return { ok: true };
-        retire(); await this.#context.resize(tab, { width: input.width, height: input.height }, input.fit ? 'fit' : 'pinned'); this.stale(tab); return { ok: true };
+        retire(); await this.#context.resize(tab, { width: input.width, height: input.height }, input.fit ? 'fit' : 'pinned', input.follow); this.stale(tab); return { ok: true };
       case 'reset-viewport':
         retire(); await this.#context.resize(tab, null, 'pinned'); this.stale(tab); return { ok: true };
       default: break;

@@ -130,6 +130,13 @@ real('a viewer’s fit is followed, a size someone chose stays, and the stream s
     expect(await thrown(owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, follow: true } }))).toThrow('with fit true');
     await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, fit: true, follow: true } });
     page = await shown({ width: 640, height: 480, sizing: 'fit' });
+    // The agent picks a size while a view's follow is on its way: resizes take turns, and a follow whose
+    // turn comes after the agent's leaves the page at the agent's size.
+    const preset = agent.call('browser.command', { threadId, tabId, action: { kind: 'preset', preset: 'iphone-15-pro' } });
+    await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, fit: true, follow: true } });
+    await preset;
+    expect((await evaluate('[innerWidth, innerHeight]', tabId) as number[])[0]).toBe(393);
+    page = await shown({ width: 393, sizing: 'pinned' });
     // A size the viewer chose stays, the browser window's included.
     await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 600, height: 400 } });
     page = await shown({ width: 600, height: 400, sizing: 'pinned' });
