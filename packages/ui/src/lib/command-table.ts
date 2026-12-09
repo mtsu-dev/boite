@@ -11,6 +11,7 @@ import { fill, strings } from './strings';
 import type { Store } from './store.svelte';
 import { setTheme } from './theme';
 import { openThreadExport } from './thread-export-request.svelte';
+import { openComposerControl } from './composer-control';
 
 type CommandDefinition = {
   id: string;
@@ -50,6 +51,11 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'pin', label: () => strings.keyboard.commands.pin, run: (store) => { const open = store.openThread; if (open) void store.pin(open.id, !open.pinned); } },
   { id: 'rename', label: () => strings.palette.rename, run: (store) => { store.showChat(); store.renameRequested = true; } },
   { id: 'retitle', label: () => strings.palette.retitle, run: (store) => { const open = store.openThread; if (open) void store.retitle(open.id); } },
+  // The message box on screen opens its chip, or its file chooser; nothing happens where there is none.
+  { id: 'composer-model', label: () => strings.keyboard.commands.composerModel, run: () => { openComposerControl('composer-picker'); } },
+  { id: 'composer-effort', label: () => strings.keyboard.commands.composerEffort, run: () => { openComposerControl('composer-effort'); } },
+  { id: 'composer-mode', label: () => strings.keyboard.commands.composerMode, run: () => { openComposerControl('composer-mode'); } },
+  { id: 'composer-attach', label: () => strings.keyboard.commands.composerAttach, run: () => { openComposerControl('composer-file'); } },
   { id: 'export-thread', run: (store) => { const thread = store.openThread; if (thread && !thread.councilId) openThreadExport(store, thread); } },
   { id: 'trace', label: () => strings.palette.trace, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('trace'); } },
   { id: 'appearance', label: () => strings.palette.appearance, run: (store) => { store.showSettings('appearance'); } },

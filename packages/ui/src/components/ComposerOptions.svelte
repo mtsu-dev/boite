@@ -9,7 +9,7 @@
   import { strings } from '../lib/strings';
   import SheetHead from './SheetHead.svelte';
 
-  let { worktree, canAttach, onattach, onattachfolder, onworktree, onmention, oncommand }: {
+  let { worktree, canAttach, onattach, onattachfolder, onworktree, onmention, oncommand, attachKey = null }: {
     /** The draft's worktree switch, or null where a thread keeps its folder. */
     worktree: boolean | null;
     canAttach: boolean;
@@ -19,6 +19,8 @@
     onworktree: () => void;
     onmention?: () => void;
     oncommand?: () => void;
+    /** The key of Attach files, when the user gave it one. */
+    attachKey?: string | null;
   } = $props();
   const panel = new Closing();
   let trigger = $state<HTMLButtonElement>();
@@ -65,16 +67,16 @@
       use:panel.attach onanimationend={panel.end} use:floating={{ anchor: () => trigger ?? null, placement: 'top', dismiss: close }}>
       <SheetHead title={strings.composer.options} />
       {#if canAttach}
-        <button class="row" role="menuitem" data-testid="composer-attach" onclick={() => run(onattach)}><Paperclip size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.attach}</span></button>
+        <button class="row" role="menuitem" data-testid="composer-attach" onclick={() => run(onattach)}><Paperclip size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.attach}</span>{#if attachKey}<kbd class="key" data-testid="composer-attach-key">{attachKey}</kbd>{/if}</button>
         {#if onattachfolder}
           <button class="row" role="menuitem" data-testid="composer-attach-folder" onclick={() => run(onattachfolder)}><FolderUp size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.attachFolder}</span></button>
         {/if}
       {/if}
       {#if onmention}
-        <button class="row" role="menuitem" data-testid="composer-mention" onclick={() => run(onmention)}><AtSign size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.mentionFile}</span></button>
+        <button class="row" role="menuitem" data-testid="composer-mention" onclick={() => run(onmention)}><AtSign size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.mentionFile}</span><kbd class="key">@</kbd></button>
       {/if}
       {#if oncommand}
-        <button class="row" role="menuitem" data-testid="composer-commands" onclick={() => run(oncommand)}><SquareSlash size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.commands}</span></button>
+        <button class="row" role="menuitem" data-testid="composer-commands" onclick={() => run(oncommand)}><SquareSlash size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.commands}</span><kbd class="key">/</kbd></button>
       {/if}
       {#if worktree !== null}
         <button class="row worktree" role="menuitemcheckbox" aria-checked={worktree} data-testid="composer-worktree" title={worktree ? strings.composer.worktreeOn : strings.composer.worktreeOff} onclick={onworktree}><GitBranch size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.worktree}</span><span class="switch" class:on={worktree}></span></button>
@@ -94,12 +96,15 @@
   .row { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: var(--row); padding: 4px 10px; border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-foreground); font-size: var(--text-sm); text-align: left; }
   .row :global(svg) { flex: none; color: var(--color-muted-foreground); }
   .row:hover, .row:focus-visible { background: var(--color-hover); }
-  .worktree .ui-label { flex: 1; }
+  .worktree .ui-label, .row:has(.key) .ui-label { flex: 1; }
+  /* The key that does the same from the box: read, never pressed here. */
+  .key { margin-left: 12px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-subtle); }
   /* The shared switch (app.css), at the size of the row's text. */
   .switch { --switch-width: 28px; --switch-height: 16px; }
 
   @media (max-width: 720px) {
     .options-menu { padding: 8px; }
     .row { min-height: var(--touch-target); gap: 12px; font-size: var(--text-base); }
+    .key { display: none; }
   }
 </style>

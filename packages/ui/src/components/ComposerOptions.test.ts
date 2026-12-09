@@ -45,6 +45,15 @@ test('Attach a folder sits under Attach files where the chooser can pick a folde
   expect(document.querySelector<HTMLButtonElement>('[data-testid=composer-options]')!.getAttribute('aria-expanded')).toBe('false');
 });
 
+test('each row prints the key that does the same from the box: the attach key once given, @ and /', () => {
+  mounted = mount(ComposerOptions, { target: document.body, props: { worktree: null, canAttach: true, attachKey: 'Ctrl+Shift+U', onattach() {}, onworktree() {}, onmention() {}, oncommand() {} } });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-options]')!.click();
+  flushSync();
+  const key = (testid: string) => document.querySelector(`[data-testid=${testid}] .key`)?.textContent;
+  expect([key('composer-attach'), key('composer-mention'), key('composer-commands')]).toEqual(['Ctrl+Shift+U', '@', '/']);
+});
+
 test('a box with nothing to add and no worktree draws no "+"', () => {
   mounted = mount(ComposerOptions, { target: document.body, props: { worktree: null, canAttach: false, onattach() {}, onworktree() {} } });
   flushSync();

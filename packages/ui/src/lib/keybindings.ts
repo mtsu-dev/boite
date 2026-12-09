@@ -56,6 +56,11 @@ const DEFAULT_BINDINGS: Record<KeybindingCommand, string | null> = {
   'reopen-thread': 'mod+shift+t',
   'copy-answer': 'mod+alt+c',
   find: 'mod+f',
+  // The message box's chips and its file chooser, from the keyboard: the model has a key, the others wait for one.
+  'composer-model': 'mod+shift+m',
+  'composer-effort': null,
+  'composer-mode': null,
+  'composer-attach': null,
   // The Nth thread of the sidebar, top to bottom as it is drawn.
   'thread-1': 'alt+1',
   'thread-2': 'alt+2',
@@ -229,7 +234,7 @@ export const COMMAND_GROUPS: { id: 'general' | 'surfaces' | 'terminal' | 'thread
   { id: 'general', commands: ['new-thread', 'palette', 'sidebar', 'panel', 'settings', 'providers', 'appearance', 'add-project', 'pair', 'import-session', 'zoom-wheel'] },
   { id: 'surfaces', commands: ['terminal', 'browser', 'changes', 'files', 'tasks', 'trace', 'close-surface'] },
   { id: 'terminal', commands: ['terminal-new', 'terminal-split', 'terminal-split-vertical', 'terminal-close', 'terminal-find', 'terminal-history', 'terminal-previous-command', 'terminal-next-command'] },
-  { id: 'thread', commands: ['send-and-draft', 'stash', 'pin', 'rename', 'retitle', 'archive', 'reopen-thread', 'copy-answer', 'find'] },
+  { id: 'thread', commands: ['send-and-draft', 'stash', 'pin', 'rename', 'retitle', 'archive', 'reopen-thread', 'copy-answer', 'find', 'composer-model', 'composer-effort', 'composer-mode', 'composer-attach'] },
   { id: 'jump', commands: ['thread-1', 'thread-2', 'thread-3', 'thread-4', 'thread-5', 'thread-6', 'thread-7', 'thread-8', 'thread-9'] },
   { id: 'theme', commands: ['theme-dark', 'theme-light', 'theme-system'] }
 ];
