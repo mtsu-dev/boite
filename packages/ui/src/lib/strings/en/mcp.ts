@@ -48,6 +48,7 @@ export const strings = {
     testServer: 'Test {name}',
     testCommandMissing: '{name} cannot start: {command} is not installed on this machine. Install it, or edit the server to use another command. The server stays saved.',
     testTimeout: '{name} did not answer in time. Check that it is running and that its address is right.',
+    testSignIn: '{name} is not signed in. Select Connect or Reconnect on this server, finish on the sign-in page, then test again.',
     testFailed: 'The test failed.',
     toolCount: '{count} tools',
     oneTool: '1 tool',

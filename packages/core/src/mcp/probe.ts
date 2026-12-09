@@ -5,7 +5,7 @@ import type { McpProbeFailure, McpProbeResult, McpServer, McpTool } from '@boite
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { LineSplitter, stderrDrained, STDOUT_LINE_MAX } from '../drivers/lines.ts';
-import { closeHttpMcp, mcpEventData, mcpFetch, readMcpBody, readMcpEvents, redactMcp } from './http.ts';
+import { closeHttpMcp, mcpEventData, mcpFetch, McpSignInNeeded, readMcpBody, readMcpEvents, redactMcp } from './http.ts';
 import type { HttpServer, ManagedServer } from './registry.ts';
 import type { StdioServer } from './lazy.ts';
 import { managedStdioLaunch } from './stdio.ts';
@@ -184,6 +184,7 @@ export async function probeMcp(core: Core, definition: McpServer, revoked: Abort
     const reason = revoked.aborted ? messageOf(revoked.reason)
       : deadline.aborted ? 'The MCP server did not answer before the test deadline' : messageOf(error);
     const failure: McpProbeFailure | undefined = revoked.aborted ? undefined : deadline.aborted ? 'timeout'
+      : error instanceof McpSignInNeeded ? 'signIn'
       : server !== undefined && !('url' in server) && (error as { code?: unknown } | null)?.code === 'ENOENT' ? 'commandMissing' : undefined;
     return { ok: false, error: (server?.redact(reason) ?? reason).slice(0, 700), ...(failure ? { failure } : {}), tools: [], latencyMs: Math.round(performance.now() - started) };
   } finally {

@@ -17,8 +17,9 @@ Only the owner opens this page; a paired device does not have it.
 3. Choose **All projects** or **Selected projects**, then **Save**.
 4. Click **Test** on the installed server. Expand the tool count to see the
    available tools, or use the error to diagnose the connection: it says when
-   the server's command is not installed on that machine, or when the server
-   did not answer in time. A test waits at most about 12 seconds; **Cancel**
+   the server's command is not installed on that machine, when the server
+   did not answer in time, or when a server that signs in is not connected
+   yet (select **Connect** or **Reconnect** on its row first). A test waits at most about 12 seconds; **Cancel**
    stops waiting sooner. The server's switch and **Edit** stay usable meanwhile.
 
 Choose **Add custom server** to supply your own command and arguments

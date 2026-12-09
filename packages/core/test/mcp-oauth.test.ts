@@ -159,6 +159,15 @@ test('a server signs in end to end: discovery, registration, PKCE, a token the p
   stop();
 });
 
+test('testing a server that is not signed in says it needs a sign-in, without reaching it', async () => {
+  const upstream = fixture();
+  const client = await harness.connect();
+  const server = await client.call('mcp.save', signsIn(upstream.mcpUrl));
+  const result = await client.call('mcp.test', { id: server.id });
+  expect(result).toMatchObject({ ok: false, failure: 'signIn', tools: [] });
+  expect(upstream.requests).toEqual([]);
+});
+
 test('the page must come back with the sign-in\'s state and issuer; a pasted address completes it from another device', async () => {
   const client = await harness.connect();
   const forged = fixture({ wrongIss: true });

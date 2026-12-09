@@ -50,6 +50,7 @@ export const fr: Translation = {
     testServer: 'Tester {name}',
     testCommandMissing: '{name} ne peut pas démarrer : {command} n’est pas installé sur cette machine. Installez-le, ou modifiez le serveur pour utiliser une autre commande. Le serveur reste enregistré.',
     testTimeout: '{name} n’a pas répondu à temps. Vérifiez qu’il tourne et que son adresse est juste.',
+    testSignIn: '{name} n’est pas connecté. Choisissez Connecter ou Reconnecter sur ce serveur, terminez sur la page de connexion, puis relancez le test.',
     testFailed: 'Le test a échoué.',
     toolCount: '{count} outils',
     oneTool: '1 outil',

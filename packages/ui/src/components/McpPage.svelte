@@ -104,6 +104,7 @@
   function failureText(server: McpServer, result: McpProbeResult): string {
     if (result.failure === 'commandMissing' && server.transport === 'stdio' && server.command) return fill(t.testCommandMissing, { command: server.command ?? '', name: server.name });
     if (result.failure === 'timeout') return fill(t.testTimeout, { name: server.name });
+    if (result.failure === 'signIn') return fill(t.testSignIn, { name: server.name });
     return result.error ?? t.testFailed;
   }
 
