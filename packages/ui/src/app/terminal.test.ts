@@ -80,6 +80,9 @@ test('Ctrl+J opens the shell of the thread under the chat, hides it again, and i
   await waitFor(() => document.querySelectorAll('[data-testid=terminal-pane]').length === 2 && focused(`terminal:${threadId}:term-2`));
   expect(inTerminal('n')).toBe(false);
   await waitFor(() => document.querySelectorAll('[data-testid=terminal-tab]').length === 2 && focused(`terminal:${threadId}:term-3`));
+  // Two tabs in one folder still read apart: each is named by its shells' numbers, the folder after.
+  const names = [...document.querySelectorAll('[data-testid=terminal-tab] .name')].map((name) => name.textContent);
+  expect(names).toEqual(['Terminal 1 | Terminal 2', 'Terminal 3']);
   // Ctrl+N stayed the terminal's: no new thread or draft took the chat.
   expect(store.openThread?.id).toBe(threadId);
   expect(inTerminal('w')).toBe(false);

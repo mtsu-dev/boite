@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, Columns2, History, Plus, Rows2, Search, X } from '@lucide/svelte';
+  import { ChevronDown, ChevronLeft, ChevronRight, Columns2, History, Plus, Rows2, Search, X } from '@lucide/svelte';
   import { onMount, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { MAX_THREAD_TERMINALS, type ThreadId } from '@boite/contracts';
@@ -7,6 +7,7 @@
   import type { Store } from '../lib/store.svelte';
   import { MAX_PANES, MIN_SHARE, activeTab, paneNumber, panesOf, terminalIdOf, type TerminalTab } from '../lib/terminal-layout';
   import { baseName } from '../lib/terminal-marks';
+  import { stripOverflows } from '../lib/strip-overflow';
   import type TerminalView from './TerminalView.svelte';
   import DrawerTabs from './DrawerTabs.svelte';
   import ResizeHandle from './ResizeHandle.svelte';
@@ -65,12 +66,16 @@
     return key ? `${label} (${key})` : label;
   }
 
-  /** A tab is named after the directory its shells are in, as Windows Terminal titles it, else by number. */
+  /** A tab is named by the numbers of its shells, `Terminal 2`, so two tabs in one folder still read apart. */
   function tabLabel(tab: TerminalTab): string {
-    return tab.panes.map((pane) => {
-      const where = store.terminalScreen(pane)?.cwd;
-      return where ? baseName(where) : fill(strings.terminal.tab, { n: String(paneNumber(threadId, pane)) });
-    }).join(' | ');
+    return tab.panes.map((pane) => fill(strings.terminal.tab, { n: String(paneNumber(threadId, pane)) })).join(' | ');
+  }
+
+  /** The folder the tab's shell with the keyboard is in, else its first's: after the name, cut first when room is short. */
+  function tabFolder(tab: TerminalTab): string {
+    const pane = layout !== null && tab.panes.includes(layout.active) ? layout.active : tab.panes[0]!;
+    const where = store.terminalScreen(pane)?.cwd ?? cwd;
+    return where ? baseName(where) : '';
   }
 
   function tabTitle(tab: TerminalTab): string {
@@ -98,6 +103,73 @@
 
   function closeTab(tab: TerminalTab): void {
     for (const pane of tab.panes) void store.closeTerminal(pane);
+  }
+
+  /** The tab strip, which scrolls once its tabs outgrow the header: chevrons and faded ends then say more tabs are there. */
+  let strip = $state<HTMLElement | undefined>(undefined);
+  let overflowing = $state(false);
+  let hiddenStart = $state(false);
+  let hiddenEnd = $state(false);
+
+  function readEdges(): void {
+    const node = strip;
+    if (!node) return;
+    hiddenStart = node.scrollLeft > 1;
+    hiddenEnd = node.scrollLeft < node.scrollWidth - node.clientWidth - 1;
+  }
+
+  function measure(): void {
+    const node = strip;
+    if (!node || node.clientWidth === 0) return;
+    const gap = parseFloat(getComputedStyle(node.parentElement ?? node).columnGap) || 0;
+    const room = [...(node.parentElement?.querySelectorAll<HTMLElement>(':scope > .chev') ?? [])].reduce((sum, chevron) => sum + chevron.offsetWidth + gap, 0);
+    overflowing = stripOverflows(node.scrollWidth, node.clientWidth, room, untrack(() => overflowing));
+    readEdges();
+  }
+
+  $effect(() => {
+    const node = strip;
+    if (!node) return;
+    void tabs.length;
+    untrack(measure);
+    // jsdom lays nothing out and ships no ResizeObserver: the strip still renders.
+    if (typeof ResizeObserver === 'undefined') return;
+    // Measured a frame later: the chevrons it toggles resize what it observes.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
+    observer.observe(node);
+    for (const child of node.children) observer.observe(child);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  });
+
+  // The tab showing is always in view: a new one at the end too, opened past the strip's edge.
+  $effect(() => {
+    const id = shown?.id;
+    void overflowing;
+    if (!id || !strip) return;
+    const tab = strip.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`);
+    // jsdom has no layout, so it has no `scrollIntoView` either.
+    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  });
+
+  function scrollTabs(direction: -1 | 1): void {
+    const node = strip;
+    if (!node) return;
+    node.scrollBy({ left: Math.max(120, Math.round(node.clientWidth * 0.75)) * direction, behavior: 'smooth' });
+  }
+
+  /** A mouse wheel, which scrolls up and down, scrolls the strip sideways. */
+  function onwheel(event: WheelEvent): void {
+    const node = strip;
+    if (!node || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    event.preventDefault();
+    node.scrollLeft += event.deltaY;
   }
 
   // The keyboard follows the active pane when the one that had it closes, as in T3 Code.
@@ -151,6 +223,44 @@
   }
 </script>
 
+<!-- The shells' tabs: in the header, or in a row of their own under it on a phone-width screen, where the header has no room left. -->
+{#snippet tabStrip()}
+  {#if overflowing}
+    <button type="button" class="ghost icon chev" title={strings.terminal.scrollLeft} aria-label={strings.terminal.scrollLeft}
+      disabled={!hiddenStart} data-testid="terminal-tabs-left" onclick={() => scrollTabs(-1)}>
+      <ChevronLeft size={14} strokeWidth={1.75} />
+    </button>
+  {/if}
+  <div class="tabs" class:hidden-start={overflowing && hiddenStart} class:hidden-end={overflowing && hiddenEnd}
+    role="tablist" aria-label={strings.terminal.tabs} bind:this={strip} {onwheel} onscroll={readEdges} data-testid="terminal-tabs">
+    {#each tabs as tab (tab.id)}
+      {@const selected = tab === shown}
+      {@const folder = tabFolder(tab)}
+      <div class="tab" class:selected data-tab-id={tab.id} data-testid="terminal-tab">
+        <button type="button" class="ghost label ui-label" role="tab" aria-selected={selected} title={tabTitle(tab)}
+          onclick={() => showTab(tab)}>
+          {#if tab.panes.length > 1}
+            {#if tab.direction === 'row'}<Columns2 size={13} strokeWidth={1.75} />{:else}<Rows2 size={13} strokeWidth={1.75} />{/if}
+          {/if}
+          <span class="name">{tabLabel(tab)}</span>
+          {#if folder}<span class="folder" data-testid="terminal-tab-folder">{folder}</span>{/if}
+          {#if statusOf(tab.panes)}<span class="status {statusOf(tab.panes)}" title={statusTitle(tab.panes)} data-testid="terminal-status"></span>{/if}
+        </button>
+        <button type="button" class="ghost close" title={strings.terminal.closeTab} aria-label={strings.terminal.closeTab}
+          data-testid="terminal-tab-close" onclick={() => closeTab(tab)}>
+          <X size={12} strokeWidth={1.75} />
+        </button>
+      </div>
+    {/each}
+  </div>
+  {#if overflowing}
+    <button type="button" class="ghost icon chev" title={strings.terminal.scrollRight} aria-label={strings.terminal.scrollRight}
+      disabled={!hiddenEnd} data-testid="terminal-tabs-right" onclick={() => scrollTabs(1)}>
+      <ChevronRight size={14} strokeWidth={1.75} />
+    </button>
+  {/if}
+{/snippet}
+
 <section class="drawer" class:closing class:dragging inert={closing} use:attach
   ontransitionend={(event) => { if (event.propertyName === 'height') onexit(event); }}
   style="--terminal-height: {visibleHeight}px" bind:this={drawer} data-testid="terminal-drawer">
@@ -179,25 +289,7 @@
         <span class="divider" aria-hidden="true"></span>
       {/if}
       {#if tabs.length > 1}
-        <div class="tabs" role="tablist" aria-label={strings.terminal.tabs}>
-          {#each tabs as tab (tab.id)}
-            {@const selected = tab === shown}
-            <div class="tab" class:selected data-testid="terminal-tab">
-              <button type="button" class="ghost label ui-label" role="tab" aria-selected={selected} title={tabTitle(tab)}
-                onclick={() => showTab(tab)}>
-                {#if tab.panes.length > 1}
-                  {#if tab.direction === 'row'}<Columns2 size={13} strokeWidth={1.75} />{:else}<Rows2 size={13} strokeWidth={1.75} />{/if}
-                {/if}
-                {tabLabel(tab)}
-                {#if statusOf(tab.panes)}<span class="status {statusOf(tab.panes)}" title={statusTitle(tab.panes)} data-testid="terminal-status"></span>{/if}
-              </button>
-              <button type="button" class="ghost close" title={strings.terminal.closeTab} aria-label={strings.terminal.closeTab}
-                data-testid="terminal-tab-close" onclick={() => closeTab(tab)}>
-                <X size={12} strokeWidth={1.75} />
-              </button>
-            </div>
-          {/each}
-        </div>
+        {#if !narrow.current}{@render tabStrip()}{/if}
       {:else}
         {@const status = layout === null ? null : statusOf([layout.active])}
         <span class="title ui-label">{screen?.shell?.name ?? strings.terminal.title}</span>
@@ -254,6 +346,7 @@
         <X size={15} strokeWidth={1.75} />
       </button>
     </header>
+    {#if tabs.length > 1 && narrow.current}<div class="tabrow">{@render tabStrip()}</div>{/if}
     <div class="body">
       {#if View && layout !== null && shown !== null}
         <div class="panes" class:column={shown.direction === 'column'}>
@@ -368,7 +461,20 @@
     flex: none;
     min-width: 0;
     padding: 0 6px 0 12px;
+    /* DrawerTabs drops its names to its glyphs when the header runs short of room. */
+    container: drawer-head / inline-size;
   }
+
+  .tabrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    min-width: 0;
+    padding: 0 6px 4px 12px;
+  }
+
+  .tabrow .tabs { flex: 1; }
 
   .title {
     flex: none;
@@ -388,15 +494,28 @@
     color: var(--color-muted-foreground);
   }
 
+  /* Only the tabs give way, never below one tab's name: a narrow window keeps them reachable. */
   .tabs {
     display: flex;
     align-items: center;
     gap: 2px;
-    min-width: 0;
+    min-width: min(104px, 100%);
     margin-left: -6px;
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
+    scroll-behavior: smooth;
+    scroll-padding-inline: 24px;
   }
+
+  .tabs::-webkit-scrollbar { display: none; }
+  .chev + .tabs { margin-left: 0; }
+
+  .tabs.hidden-start { mask-image: linear-gradient(to right, transparent, black 24px); }
+  .tabs.hidden-end { mask-image: linear-gradient(to left, transparent, black 24px); }
+  .tabs.hidden-start.hidden-end { mask-image: linear-gradient(to right, transparent, black 24px, black calc(100% - 24px), transparent); }
+  /* The tabs scroll, so they clip: a keyboard ring drawn outside a tab would be cut, it goes inside. */
+  .tabs :global(:focus-visible) { outline-offset: -2px; }
 
   .tab {
     display: flex;
@@ -419,6 +538,23 @@
     color: inherit;
     background: none;
     white-space: nowrap;
+  }
+
+  .tab .name { flex: none; }
+
+  /* The folder after the number, muted and cut short: the number tells the tabs apart, the tooltip gives the path. */
+  .tab .folder {
+    max-width: 14ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--color-muted-foreground);
+  }
+
+  /* A header short of room keeps the numbers alone; the tooltip still names the folder. */
+  @container drawer-head (max-width: 640px) {
+    .tab .folder, .divider { display: none; }
   }
 
   .tab .close {

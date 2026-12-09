@@ -30,9 +30,10 @@ shells. Stopping a turn ends what the agent started, never your shell.
   resize them.
 - A tab holds up to four shells, and a conversation runs at most 16.
 - Tabs are named Terminal 1, Terminal 2 and so on, and show the folder their
-  shells are in.
-- On a phone-width screen each shell is its own tab. The split comes back on a
-  wider screen.
+  shells are in. When they do not fit, arrows at both ends of the tabs scroll
+  them, and the tab you open or pick always scrolls into view.
+- On a phone-width screen each shell is its own tab, in a row under the
+  drawer's buttons. The split comes back on a wider screen.
 
 ## Which shell runs
 
