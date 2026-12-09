@@ -123,7 +123,7 @@ export function panelChoices(store: Store, thread: ThreadSummary | null, options
     });
   }
   if (store.boardAvailable()) rows.set('board-toggle', { id: 'board-toggle', preload: 'board', label: strings.board.open, glyph: SquareKanban, active: store.boardShown });
-  if (plain && !thread.agentSessionId) rows.set('coordination', { id: 'coordination', label: strings.coordination.heading, glyph: Network });
+  if (plain) rows.set('coordination', { id: 'coordination', label: strings.coordination.heading, glyph: Network });
   for (const [id, row] of rows) {
     if (FORMERLY[id] && !row.title) row.title = FORMERLY[id]();
     if (ROLES[id] && !row.hint) row.hint = ROLES[id]();

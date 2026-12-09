@@ -62,11 +62,12 @@ test('one list holds every panel once in named groups, the showing panel checked
 });
 
 test('a phone, a mochi or a team thread lists what it can open, and an unreachable kind says why', () => {
-  // A phone runs no terminal; a bot's thread has its desk first and no coordination.
+  // A phone runs no terminal; a mochi's thread has its desk first and its Linked threads, where a Pause stops its letters.
   const bot = ids(panelChoices(stub(), thread({ agentSessionId: 's1' }), { phone: true, available: () => true }));
   expect(bot).toContain('desk');
   expect(bot).not.toContain('terminal-toggle');
-  expect(bot).not.toContain('coordination');
+  expect(bot).toContain('coordination');
+  expect(ids(panelChoices(stub(), thread({ agentSessionId: 's1' }), { available: () => true }))).toContain('coordination');
   const team = ids(panelChoices(stub(), thread({ teamId: 'team-1' } as Partial<ThreadSummary>), { available: () => true }));
   expect(team).not.toContain('terminal-toggle');
   const shut = panelChoices(stub(), thread(), { available: (kind) => kind !== 'changes' }).find((item) => item.id === 'changes');
