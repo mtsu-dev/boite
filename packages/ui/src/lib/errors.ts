@@ -19,5 +19,22 @@ export function errorText(error: unknown, machine?: string): string {
   if (olderCore(error)) return machine ? fill(strings.errors.olderCore, { machine }) : strings.errors.olderCoreHere;
   // The transport's own "not connected" names the machine instead of reading as a bug.
   if (wasClosed(error)) return machine ? fill(strings.errors.notConnected, { machine }) : strings.errors.notConnectedHere;
-  return error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  return knownRefusal(error, message) ?? message;
+}
+
+/**
+ * Refusals whose English names a key or a menu: the core and the desktop shell
+ * word them for logs and agents, the screen says them in its own language.
+ * The admin policy's (`<what>: blocked by your organization's policy, key
+ * <key> in <file>`) names who holds the setting; a provider the user turned off
+ * says where to turn it back on.
+ */
+function knownRefusal(error: unknown, message: string): string | null {
+  const policy = /blocked by your organization's policy, key ([\w.]+) in (.+)$/.exec(message);
+  if (policy) return fill(strings.policy.lockedHint, { key: policy[1]!, file: policy[2]! });
+  const data = error instanceof RpcFailure ? error.data as { disabled?: unknown; policy?: unknown } | undefined : undefined;
+  const off = data?.disabled === true && data.policy === undefined ? /^(.+?) is turned off on this machine\b/.exec(message) : null;
+  if (off) return fill(strings.errors.providerOff, { name: off[1]! });
+  return null;
 }

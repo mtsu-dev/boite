@@ -24,6 +24,7 @@ export const fr: Translation = {
     olderCoreHere: "Cette machine a une version de Boite trop ancienne pour cette action. Mettez-la à jour dans Réglages, Machines et mises à jour, puis réessayez.",
     notConnected: "{machine} n'est pas connectée. Boite se reconnecte tout seul dès qu'elle répond.",
     notConnectedHere: "Cette machine n'est pas connectée. Boite se reconnecte tout seul dès qu'elle répond.",
+    providerOff: "{name} est désactivé sur cette machine. Activez-le dans Réglages, Fournisseurs pour l'utiliser.",
     pairingLink: "Ce n'est pas un lien pour ajouter un appareil. Copiez le lien affiché par Ajouter un appareil sur l'autre machine ; il commence par http et contient ?grant=."
   }
 };
