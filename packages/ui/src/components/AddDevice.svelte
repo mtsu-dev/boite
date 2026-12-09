@@ -1,6 +1,12 @@
+<script lang="ts" module>
+  import type { DeviceInvite } from '@boite/contracts';
+  /** When each link was first shown here, on this device's clock, so a panel drawn again keeps its deadline. */
+  const shownAt = new WeakMap<DeviceInvite, number>();
+</script>
+
 <script lang="ts">
-  import { Check, Copy, ShieldCheck, X } from '@lucide/svelte';
-  import type { TailscaleStatus } from '@boite/contracts';
+  import { Check, Copy, RefreshCw, ShieldCheck, X } from '@lucide/svelte';
+  import { GRANT_TTL_MS, type TailscaleStatus } from '@boite/contracts';
   import { onDestroy, untrack } from 'svelte';
   import FirewallNotice from './FirewallNotice.svelte';
   import LanReach, { isLoopback } from './LanReach.svelte';
@@ -32,6 +38,24 @@
     let live = true;
     void qrSvg(url).then((svg) => { if (live) qr = svg; }, () => undefined);
     return () => { live = false; };
+  });
+
+  /**
+   * A link past its time adds nothing: once it lapses, the panel says so and
+   * offers a new one instead of a dead code. Every link is fresh and lives
+   * `GRANT_TTL_MS` on its core, counted here from when it was first shown, so a
+   * phone whose clock differs from the computer's still sees it lapse on time.
+   */
+  let expired = $state(false);
+  $effect(() => {
+    if (!invite) { expired = false; return; }
+    const shown = shownAt.get(invite) ?? Date.now();
+    shownAt.set(invite, shown);
+    const left = shown + GRANT_TTL_MS - Date.now();
+    expired = left <= 0;
+    if (expired) return;
+    const lapse = setTimeout(() => { expired = true; }, left);
+    return () => clearTimeout(lapse);
   });
 
   let copied = $state(false);
@@ -100,22 +124,30 @@
 
 {#if invite}
   <div class="add-device" data-testid="add-device" data-link={invite.url}>
-    {#if qr && !loopback}
+    {#if qr && !loopback && !expired}
       <div class="qr" data-testid="add-device-qr" role="img" aria-label={strings.group.qr}>{@html qr}</div>
     {/if}
     <div class="text">
-      {#if !loopback}
-        <p class="title">{strings.group.scanTitle}</p>
-        <p class="hint">{strings.group.addHint}</p>
-        <p class="hint">{fill(strings.group.expires, { time: time(invite.expiresAt) })}</p>
+      {#if expired}
+        <p class="hint error" role="status" data-testid="add-device-expired">{fill(strings.group.inviteExpired, { time: time(invite.expiresAt) })}</p>
+      {:else}
+        {#if !loopback}
+          <p class="title">{strings.group.scanTitle}</p>
+          <p class="hint">{strings.group.addHint}</p>
+          <p class="hint">{fill(strings.group.expires, { time: time(invite.expiresAt) })}</p>
+        {/if}
+        <label class="link-label" for="{uid}-link">{strings.group.link}</label>
+        <input id="{uid}-link" class="mono link" data-testid="add-device-link" readonly spellcheck="false" autocomplete="off" bind:this={linkInput}
+          value={invite.url} onfocus={(event) => event.currentTarget.select()} />
       {/if}
-      <label class="link-label" for="{uid}-link">{strings.group.link}</label>
-      <input id="{uid}-link" class="mono link" data-testid="add-device-link" readonly spellcheck="false" autocomplete="off" bind:this={linkInput}
-        value={invite.url} onfocus={(event) => event.currentTarget.select()} />
       <div class="buttons">
-        <button type="button" data-testid="add-device-copy" onclick={() => void copy()}>
-          {#if copied}<Check size={14} />{strings.group.copied}{:else}<Copy size={14} />{strings.group.copyLink}{/if}
-        </button>
+        {#if expired}
+          <button type="button" class="primary" data-testid="add-device-renew" onclick={() => void store.addDevice()}><RefreshCw size={14} />{strings.group.renewLink}</button>
+        {:else}
+          <button type="button" data-testid="add-device-copy" onclick={() => void copy()}>
+            {#if copied}<Check size={14} />{strings.group.copied}{:else}<Copy size={14} />{strings.group.copyLink}{/if}
+          </button>
+        {/if}
         <button type="button" class="ghost icon-only" data-testid="add-device-close" aria-label={strings.common.close} title={strings.common.close} onclick={() => store.closeDeviceInvite()}><X size={15} /></button>
       </div>
       {#if offerTailscale || servingFailure}

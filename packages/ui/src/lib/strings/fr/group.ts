@@ -25,6 +25,8 @@ export const fr: Translation = {
     qr: "Le lien qui ajoute un appareil, en QR code",
     copyLink: 'Copier le lien', link: 'Lien pour un ordinateur',
     expires: "Sert une fois, jusqu'à {time}",
+    inviteExpired: "Ce lien a expiré à {time} et n'ajoute plus d'appareil. Créez-en un nouveau.",
+    renewLink: 'Nouveau lien',
     device: 'Appareil', phone: 'Téléphone', browser: 'Navigateur', devicesList: 'Appareils du groupe',
     deviceAdded: 'Ajouté sur {machine}',
     deviceAddedDate: 'Ajouté le {date}',

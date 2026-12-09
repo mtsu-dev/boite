@@ -23,6 +23,8 @@ export const strings = {
     qr: 'The link that adds a device, as a QR code',
     copyLink: 'Copy link', link: 'Link for a computer',
     expires: 'Works once, until {time}',
+    inviteExpired: 'This link expired at {time} and no longer adds a device. Make a new one.',
+    renewLink: 'New link',
     device: 'Device', phone: 'Phone', browser: 'Browser', devicesList: 'Devices of the group',
     deviceAdded: 'Added on {machine}',
     deviceAddedDate: 'Added {date}',

@@ -14,7 +14,8 @@ so that each one reaches all the others.
    already in a group with other machines must leave it first.
 
 The link works once, for ten minutes, and whoever holds it joins: send it like
-a password. A phone scans the QR code of the same card instead
+a password. Once the ten minutes are over, the card hides the code and the
+link, says it expired and offers New link. A phone scans the QR code of the same card instead
 ([phone](phone.md)). Click the group's name to rename it.
 
 A machine without a window joins from a terminal, on the account that runs
