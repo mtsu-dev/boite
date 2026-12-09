@@ -5,7 +5,11 @@
  * page has no such card.
  */
 export function revealSettingsCard(id: string, flash: boolean, behavior: ScrollBehavior): boolean {
-  const target = document.getElementById(`settings-${id}`);
+  return revealElement(document.getElementById(`settings-${id}`), flash, behavior);
+}
+
+/** The same for any element: a merged mochi's card leads to a routine of its settings this way. */
+export function revealElement(target: HTMLElement | null, flash: boolean, behavior: ScrollBehavior): boolean {
   if (!target) return false;
   target.scrollIntoView({ behavior, block: 'start' });
   if (flash) {
