@@ -5,6 +5,7 @@ import { browserProfiles } from './browser-profiles.svelte';
 import { work } from './work-prefs.svelte';
 import { PANEL_DEFAULT, PANEL_MIN, PANEL_STORAGE_KEY, PANEL_VERSION, PANEL_WIDTH_KEY, RightPanelStore, clampPanel, panelOverChat } from './right-panel.svelte';
 import { ZOOM_DEFAULT, ZOOM_STEPS, stepZoom } from './zoom';
+import { label, tooltip } from './surface-labels';
 
 function panel(threadId = 't-1') {
   const root = new RightPanelStore();
@@ -69,9 +70,14 @@ describe('the right panel', () => {
     const bound = new RightPanelStore().for('t-1');
 
     expect(bound.active).toMatchObject({ id: 'council', kind: 'council', councilId: 'dbt_1' });
-    bound.openCouncil('cnl_2');
+    bound.openCouncil('cnl_2', 'Review the cache plan');
     expect(bound.surfaces.filter((surface) => surface.kind === 'council')).toHaveLength(1);
     expect(bound.active).toMatchObject({ kind: 'council', councilId: 'cnl_2' });
+    // The one tab names the council it now shows, so a second council's salon does not pass for the first.
+    expect(label(bound.active!)).toBe('Review the cache plan');
+    expect(tooltip(bound.active!)).toBe('Council · Review the cache plan');
+    bound.openCouncil('cnl_3', 'Pick the queue');
+    expect(tooltip(bound.active!)).toBe('Council · Pick the queue');
   });
 
   test('a plugin tab is one tab per plugin tab, keeps its title across a reload, and a stored one that names no tab is dropped', () => {

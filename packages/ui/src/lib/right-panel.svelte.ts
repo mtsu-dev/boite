@@ -529,10 +529,13 @@ export class BoundPanel {
     return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
   }
 
-  /** The salon of one council: one tab, moved to the council asked for. */
-  openCouncil(councilId: string): Surface {
+  /**
+   * The salon of one council: one tab, moved to the council asked for. The tab is titled by the council's request, so
+   * once a second council of the thread takes it, the tab says which one it now shows.
+   */
+  openCouncil(councilId: string, topic?: string): Surface {
     const opened = this.open('council');
-    this.update(opened.id, { councilId });
+    this.update(opened.id, { councilId, title: topic?.trim().slice(0, 120) || undefined });
     return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
   }
 
