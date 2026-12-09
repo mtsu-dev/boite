@@ -379,6 +379,8 @@
   --settings-width: 920px;
   /* The settings' list of pages: wide enough for the longest page name in every language, no wider. */
   --settings-nav: 264px;
+  /* The same list in a desktop window 720 px wide or less: the page keeps most of the width. */
+  --settings-nav-narrow: 196px;
   --settings-title: 28px;
   --settings-gutter: clamp(var(--space-5), 3vw, 48px);
   --settings-padding: var(--space-6);

@@ -693,30 +693,13 @@
     nav { margin-top: calc(-1 * var(--titlebar)); }
   }
 
+  /* A narrow desktop window (a phone-sized browser gets MobileSettings) keeps the pages' list a
+     column, narrower: every page stays in view under its family and named in full, wrapping where
+     a name is long, and the list scrolls on its own rather than hiding most pages in a clipped row. */
   @media (max-width: 720px) {
-    .settings {
-      flex-direction: column;
-    }
-
-    nav {
-      width: auto;
-      display: flex;
-      flex-direction: row;
-      overflow-x: auto;
-      overflow-y: hidden;
-      padding: 8px 12px;
-      align-items: flex-start;
-      background: var(--color-surface);
-      border-bottom: 1px solid var(--color-border);
-    }
-
-    .settings { gap: 0; }
-    /* In a row, the head is the first chip, then the search, then each page a chip. */
-    .title { height: var(--control); margin: 0; font-size: var(--text-sm); white-space: nowrap; }
-    .search { width: 180px; margin: 0; }
-    .tab { width: auto; min-height: var(--row); white-space: nowrap; padding: 6px 10px; font-size: var(--text-sm); }
-    .family { flex-direction: row; }
-    .family + .family, .tab.home + .family { margin-top: 0; }
-    .family-head { display: none; }
+    nav { width: var(--settings-nav-narrow); padding: 0 4px 12px; }
+    .tab { gap: 8px; padding: 5px 8px; font-size: var(--text-sm); }
+    .family-head { padding-inline: 8px; }
+    .title { margin-top: 8px; }
   }
 </style>
