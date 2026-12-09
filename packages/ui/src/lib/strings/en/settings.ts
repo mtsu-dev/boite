@@ -323,6 +323,8 @@ export const strings = {
     goalTrackerEffort: 'Reasoning of the checklist model',
     goalTrackerEffortDefault: 'Default',
     numberRange: 'A whole number from {min} to {max}.',
+    /** A number field left on a value it refuses goes back to the saved one and says so. */
+    numberRefused: '{value} was refused: the field is back on {saved}.',
     saved: 'Saved',
     core: 'Core',
     version: 'Version',

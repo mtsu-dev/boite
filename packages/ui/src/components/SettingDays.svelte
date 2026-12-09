@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { Autosave } from '../lib/autosave.svelte';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import SettingField from './SettingField.svelte';
   import SaveStatus from './SaveStatus.svelte';
@@ -11,7 +11,8 @@
    * A number of days a machine keeps something, as one settings row: the
    * label, then the field and its unit. It saves when the field is left or on
    * Enter, with no Save button, and says so beside the field (`SaveStatus`).
-   * A value out of range stays in the field with its error under the row.
+   * A value out of range shows its error while it is typed; left or
+   * confirmed, it is refused and the field goes back to the saved number.
    */
   let { store, key, label, hint, fallback, testid, onsaved }: {
     store: Store;
@@ -26,6 +27,9 @@
   let saved = $derived(store.settings?.[key] ?? fallback);
   let days = $state<number | null | undefined>(untrack(() => saved));
   let dirty = false;
+  /** What the user typed last and the field refused, said under the row until the next keystroke. */
+  let refused = $state<string | null>(null);
+  let input = $state<HTMLInputElement | undefined>(undefined);
   $effect(() => {
     const next = saved;
     untrack(() => { if (!dirty) days = next; });
@@ -40,22 +44,30 @@
     await onsaved?.();
   });
 
-  /** Left or confirmed: a valid change saves now, an unchanged field lets go. */
+  /** Left or confirmed: a valid change saves now, an unchanged field lets go, a refused one goes back. */
   function commit() {
-    if (!dirty || !valid) return;
+    if (!dirty) return;
+    if (!valid) {
+      refused = input?.value || '?';
+      days = saved;
+      dirty = false;
+      save.discard();
+      return;
+    }
     if (days === saved) { dirty = false; return; }
     save.change(key);
   }
 </script>
 
-<SettingField title={label} help={hint} error={valid ? undefined : strings.settings.deleted.retentionError}>
+<SettingField title={label} help={hint}
+  error={!valid ? strings.settings.deleted.retentionError : refused !== null ? `${fill(strings.settings.numberRefused, { value: refused, saved: String(saved) })} ${strings.settings.deleted.retentionError}` : undefined}>
   {#snippet actions()}<SyncMark {store} {key} />{/snippet}
   {#snippet control(attributes)}
     <span class="field">
       <SaveStatus {save} />
-      <input {...attributes} type="number" inputmode="numeric" min="0" max="3650" step="1" bind:value={days}
+      <input {...attributes} bind:this={input} type="number" inputmode="numeric" min="0" max="3650" step="1" bind:value={days}
         disabled={!store.settings || store.connection !== 'ready'}
-        oninput={() => { dirty = true; }} onchange={commit} onkeydown={(event) => { if (event.key === 'Enter') commit(); }}
+        oninput={() => { dirty = true; refused = null; save.discard(); }} onchange={commit} onkeydown={(event) => { if (event.key === 'Enter') commit(); }}
         data-testid={testid} />
       <span class="unit ui-label">{strings.units.days}</span>
     </span>
