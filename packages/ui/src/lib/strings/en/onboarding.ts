@@ -19,7 +19,11 @@ export const strings = {
       details: 'Basic: active installs under a hashed random ID, and launches, conversations and turn outcomes under IDs that change every day. No profile. Deal adds the public models you pick, reasoning level, speed and permission modes, durations and token volumes, under a stable random ID; private models count as "other". The app works the same either way, and Settings changes it anytime.',
       optOut: "If you REALLY don't want to help Boite:",
       offLabel: 'turn usage analytics off :c',
-      doc: 'What is collected'
+      doc: 'What is collected',
+      /** A toast when the tour closes before a privacy row was picked: nothing is sent until a choice, and its button opens the card in Settings. */
+      unansweredTitle: 'Analytics stay off',
+      unansweredDetail: 'Nothing is sent until you choose in Settings, General, Privacy and analytics.',
+      unansweredAction: 'Choose'
     },
     demo: {
       pause: 'Pause', play: 'Replay', resume: 'Resume',

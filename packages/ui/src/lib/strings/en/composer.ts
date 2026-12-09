@@ -4,6 +4,13 @@ export const strings = {
     /** Above the box while a sent message is being edited. */
     editing: 'Editing a sent message: sending replaces it and everything after it, and restores the files those turns changed',
     editingQueued: 'Send or remove the queued messages before replacing a sent message.',
+    /** A toast after Ctrl+Enter: the message went to its thread and the window moved on to a fresh draft. Its button opens that thread. */
+    sentAway: 'Message sent',
+    sentAwayDetail: 'Its thread works on it while you write the next one.',
+    openSent: 'Open thread',
+    /** The `/undo` row of the slash menu, and the error when the thread has nothing it can take back. */
+    undoDescription: 'Take back the last exchange and the file changes it made; its message returns to the box',
+    undoNothing: 'Nothing to undo: wait for the agent to finish, and send or remove the queued messages first.',
     draftCleared: 'Draft cleared',
     draftReplaced: 'Draft replaced',
     editUnavailable: "This thread's provider is unavailable. Reconnect it before editing a sent message.",
@@ -126,6 +133,9 @@ export const strings = {
     notInstalled: 'Not installed on this machine',
     installInSettings: 'Install in Settings',
     /** The effort chip and its slider: one short word, the levels say the rest. */
+    /** In the model picker: a model's mark that it has reasoning levels, and the line under the current model that has none. */
+    modelLevels: 'Effort levels: {levels}',
+    modelNoLevels: 'This model has no effort levels',
     effortTitle: 'Effort',
     /** A chip's tooltip and name: what it sets and its value, read even when a narrow box hides the words. */
     chipValue: '{name}: {value}',

@@ -2641,6 +2641,22 @@ function slashMenu(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-testid=slash-menu]');
 }
 
+test('/undo takes back the last exchange and returns its message to the box', async ({ app: _app }) => {
+  await waitFor(() => store.openThread?.id === 't-descriptors' && !store.busy);
+  const thread = store.openThread!;
+  const last = thread.messages.findLast(message => message.role === 'user')!;
+  const words = last.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
+  const rewind = vi.spyOn(store.client!, 'call');
+  await type('/und');
+  await waitFor(() => slashRows().includes('undo'));
+  input().focus();
+  expect(press('Enter')).toBe(false);
+  await waitFor(() => rewind.mock.calls.some(([method]) => method === 'threads.rewind'));
+  expect(rewind).toHaveBeenCalledWith('threads.rewind', { threadId: thread.id, messageId: last.id });
+  await waitFor(() => !store.openThread!.messages.some(message => message.id === last.id));
+  await waitFor(() => input().value === words);
+});
+
 test('recognized slash tokens are colored without changing the editable prompt', async ({ app: _app }) => {
   for (const prompt of ['/goal', '/loop 2 repeat this', '/shout hello\nnext line', '/model']) {
     await type(prompt);

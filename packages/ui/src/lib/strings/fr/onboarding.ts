@@ -15,7 +15,10 @@ export const fr: Translation = {
       details: "De base : installations actives sous un identifiant aléatoire haché, et lancements, fils et résultats des tours sous des identifiants qui changent chaque jour. Aucun profil. Marché conclu ajoute les modèles publics choisis, le niveau de raisonnement, les modes de vitesse et de permission, les durées et les volumes de jetons, sous un identifiant aléatoire stable ; les modèles privés comptent comme « autre ». L'application marche pareil dans tous les cas, et les réglages le changent quand vous voulez.",
       optOut: 'Si vous ne voulez VRAIMENT pas aider Boite :',
       offLabel: "désactiver les statistiques d'usage :c",
-      doc: 'Ce qui est collecté'
+      doc: 'Ce qui est collecté',
+      unansweredTitle: 'Statistiques désactivées',
+      unansweredDetail: 'Rien n’est envoyé tant que vous n’avez pas choisi dans Réglages, Général, Confidentialité et statistiques.',
+      unansweredAction: 'Choisir'
     },
     demo: {
       pause: 'Pause', play: 'Rejouer', resume: 'Reprendre',

@@ -7,6 +7,7 @@ import { readDraftJournal, writeDraftJournal } from './draft-journal';
 import { webcrypto } from 'node:crypto';
 import { ATTACHMENTS_PER_TURN } from '@boite/contracts';
 import { unresolvedAssetId } from './draft-attachments';
+import { actionNotice } from './action-notice.svelte';
 
 // jsdom has no IndexedDB: the durable journal is a recorder here, and reads come back empty.
 vi.mock('./draft-journal', () => ({ readDraftJournal: vi.fn(async () => null), writeDraftJournal: vi.fn(async () => {}) }));
@@ -710,6 +711,24 @@ test('sending one draft of a project keeps the others, and Ctrl+Enter opens a fr
   store.startDraft(undefined, { draftId: kept });
   expect(await store.submit('Keep me', store.defaultChoice()!)).toBe(true);
   expect(store.draftEntries).toEqual([]);
+});
+
+test('Ctrl+Enter says the message went and leads back to its thread from the fresh draft', async () => {
+  const store = await ready();
+  const [a] = store.projects;
+  actionNotice.dismiss();
+  store.startDraft(a!.id, { fresh: true });
+  store.editComposerText('draft', 'Send me away');
+  const before = new Set(store.threads.map(thread => thread.id));
+  expect(await store.submitAndDraft('Send me away', store.defaultChoice()!)).toBe(true);
+  const sent = store.threads.find(thread => !before.has(thread.id));
+  expect(sent).toBeDefined();
+  expect(store.openThread).toBeNull();
+  expect(actionNotice.current?.title).toBe(strings.composer.sentAway);
+  expect(actionNotice.current?.action).toBe(strings.composer.openSent);
+  actionNotice.take();
+  await vi.waitFor(() => expect(store.openThread?.id).toBe(sent!.id));
+  expect(actionNotice.current).toBeNull();
 });
 
 test('a draft row that outlived its draft opens an empty draft, never another parked one', async () => {

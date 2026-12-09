@@ -9,6 +9,8 @@ import { Store } from '../lib/store.svelte';
 import { THEME_STORAGE_KEY } from '../lib/theme';
 import { PREFS_STORAGE_KEY } from '../lib/prefs';
 import { work, WORK_STORAGE_KEY } from '../lib/work-prefs.svelte';
+import { actionNotice } from '../lib/action-notice.svelte';
+import { strings } from '../lib/strings';
 
 // French is its own chunk: loaded once, the tour's language buttons switch at once.
 beforeAll(() => loadLocale('fr'));
@@ -167,6 +169,29 @@ test('Escape leaves the tour, and the device remembers it either way', async () 
   expect(document.querySelector('[data-testid=onboarding]')).toBeNull();
   expect(tourSeen()).toBe(true);
   expect(window.localStorage.getItem(ONBOARDING_STORAGE_KEY)).not.toBeNull();
+});
+
+test('Escape before the privacy answer says analytics stay off and leads to the card that chooses', async () => {
+  actionNotice.dismiss();
+  await open();
+  await click('onboarding-dot-privacy');
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  flushSync();
+  await vi.waitFor(() => expect(actionNotice.current?.title).toBe(strings.onboarding.privacy.unansweredTitle));
+  actionNotice.take();
+  expect(store.page).toBe('settings');
+  expect(store.settingsTab).toBe('general');
+  expect(store.settingsSection?.id).toBe('privacy');
+});
+
+test('a privacy row picked closes the tour with no toast after it', async () => {
+  actionNotice.dismiss();
+  await open();
+  await click('onboarding-dot-privacy');
+  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
+  await answer('onboarding-telemetry-enhanced');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(actionNotice.current).toBeNull();
 });
 
 test('usage and reach explain themselves without delayed account lists or exits', async () => {

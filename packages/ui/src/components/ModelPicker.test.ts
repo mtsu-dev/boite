@@ -846,3 +846,27 @@ test('Tab walks round the open picker and never reaches the chips under it', asy
     expect(inside.defaultPrevented).toBe(false);
   }
 });
+
+test('the current model shows its effort levels under its row: a pick sets the effort and keeps the picker open', async () => {
+  await mountAt('recent');
+  document.querySelector<HTMLButtonElement>('[data-testid=new-thread]')!.click();
+  await waitFor(() => store.draft !== null);
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
+  const choice = store.draftChoice ?? store.defaultChoice()!;
+  document.querySelector<HTMLButtonElement>(`[data-testid=composer-picker-menu] [data-provider=${choice.providerId}]`)?.click();
+  await waitFor(() => document.querySelector('[data-testid=model-levels], [data-testid=model-levels-none]') !== null);
+  const current = store.modelOf(choice)!;
+  expect(current.effort?.levels.length).toBeGreaterThan(1);
+  const levels = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=model-levels] [data-level]')];
+  expect(levels.map(button => button.dataset['level'])).toEqual(current.effort!.levels.map(level => level.id));
+  const other = current.effort!.levels.find(level => level.id !== (choice.effort ?? current.effort!.default))!;
+  levels.find(button => button.dataset['level'] === other.id)!.click();
+  flushSync();
+  await waitFor(() => store.draftChoice?.effort === other.id);
+  expect(document.querySelector('[data-testid=composer-picker]')!.getAttribute('aria-expanded')).toBe('true');
+  await waitFor(() => document.querySelector(`[data-testid=model-levels] [data-level="${other.id}"]`)?.getAttribute('aria-pressed') === 'true');
+  // Another model with levels names them on its row.
+  const marked = document.querySelector<HTMLElement>('[data-testid=composer-picker-menu] [data-model] [data-testid=model-levels-mark]');
+  if (marked) expect(marked.title).toContain(', ');
+});

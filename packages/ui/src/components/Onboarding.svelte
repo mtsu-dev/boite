@@ -18,6 +18,7 @@
   import type { Store } from '../lib/store.svelte';
   import { toggled } from '../lib/autosave.svelte';
   import { whip } from '../lib/whip.svelte';
+  import { actionNotice } from '../lib/action-notice.svelte';
 
   let { store }: { store: Store } = $props();
   const inShell = desktopShell();
@@ -56,7 +57,24 @@
     whip.held = false;
     panel?.focus({ preventScroll: true });
   });
-  function finish() { overlay.hide(); restoreFocus(previous); }
+  /** A row of the privacy screen was picked: the tour closes on an answer. */
+  let chosen = false;
+  function finish() {
+    overlay.hide(); restoreFocus(previous);
+    if (!chosen && screens.includes('privacy')) void unanswered();
+  }
+  /**
+   * Left before the privacy screen was answered: nothing is sent until a
+   * choice, so a toast says so and leads to the card where it is made.
+   */
+  async function unanswered() {
+    const owner = store, client = store.client;
+    const state = await owner.telemetryState().catch(() => null);
+    if (!state?.undecided || owner.client !== client) return;
+    actionNotice.show({ title: strings.onboarding.privacy.unansweredTitle, detail: strings.onboarding.privacy.unansweredDetail, action: strings.onboarding.privacy.unansweredAction,
+      run: () => owner.showSettings('general', 'privacy', { flash: true }) });
+  }
+  function picked() { chosen = true; finish(); }
   $effect(() => { if (overlay.open) return mobileOverlay(finish); });
   function go(next: number) {
     index = Math.min(screens.length - 1, Math.max(0, next));
@@ -195,7 +213,7 @@
             </div>
             {#if error}<p role="alert">{error}</p>{/if}
           {:else if step === 'privacy'}
-            <TelemetryDeal {store} onchosen={finish} heading={title} />
+            <TelemetryDeal {store} onchosen={picked} heading={title} />
           {/if}
         </div>
       {/key}

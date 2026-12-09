@@ -22,7 +22,8 @@ stays editable in Settings afterwards.
 - The privacy screen has no Next button: picking one of its rows closes the
   tour. [Privacy](privacy.md) explains each choice.
 - Escape or the cross leaves the tour. Leaving early counts as seen, and
-  nothing you already chose is lost.
+  nothing you already chose is lost. Left before the privacy choice, a toast
+  says analytics stay off; its Choose button opens that card in Settings.
 - A paired device sees six screens, without the privacy one. A phone sees two:
   Welcome and Reach.
 - The tour opens once per device. To see it again, use Settings, General,
