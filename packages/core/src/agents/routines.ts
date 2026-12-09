@@ -32,6 +32,8 @@ function weekdays(value:unknown):number[] {
 }
 /** Shared with the browser's preview and in-memory client. */
 export const nextOccurrence = nextAgentOccurrence;
+/** The request id a Run now starts its turn under: the owner's start, which today's wakes leave out (store.ts). */
+export const RUN_NOW_REQUEST = 'run-';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 /** A schedule in a few words, for the agent's own context. */
@@ -199,7 +201,7 @@ export class AgentRoutines {
     const routine=this.#r.get('routine',text(params.routineId,'routineId',160));
     const agent=this.#r.get('profile',routine.agentId);
     if(agent.status==='archived')throw refused(`routine: ${agent.name} is archived`,{field:'routineId'});
-    const requestId=`run-${text(params.requestId,'requestId',100)}`;
+    const requestId=`${RUN_NOW_REQUEST}${text(params.requestId,'requestId',100)}`;
     // A retried Run now answers the turn it started, whatever that turn is doing now.
     const prior=this.#core.journal.turnRequest(this.#core.workforce.open(agent.id).threadId,requestId);
     if(prior)return {turnId:prior.turn_id};

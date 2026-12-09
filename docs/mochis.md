@@ -228,7 +228,8 @@ on the right, each on its own tab; pressing the one that is lit closes it.
 
 - Activity (the clock): while it has something in hand, a Now card with the
   step, a timer and its last steps, what it waits on, its failure or its
-  pause; then Today, how often it woke on its own today and what it spent in
+  pause; then Today, how often it woke on its own today (a Run now is yours
+  and does not count) and what it spent in
   all, your messages included, beside its daily budget when it has one; then
   the threads it started, was entrusted or follows, with their state, pull
   request and checks. A thread with no pull request of its own shows the one
