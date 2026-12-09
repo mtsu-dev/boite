@@ -112,9 +112,11 @@ A thread with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the thread is listed, and Boite
 updates it when it checks again.
 
-The Threads tab on a phone shows how many threads are at work across your
-machines. When subagents are at work too, a second, lighter number beside it
-counts them.
+While something is at work, an At work button appears at the bottom of the
+list, beside Contacts: how many threads are at work across your machines, then
+a robot and the number of their subagents at work. Click it to see those
+threads, with their project, their machine and their subagents, and open one.
+The Threads tab on a phone shows the same two numbers.
 
 Activity lists four things: News from Boite, the questions and permissions
 that wait on you, failures you have not opened, and the threads their agent put

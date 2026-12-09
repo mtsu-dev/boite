@@ -16,10 +16,11 @@
   import { whipEntry } from '../lib/whip-entry.svelte';
   import Deferred from './Deferred.svelte';
   import LimitsButton from './LimitsButton.svelte';
+  import WorkStatus from './WorkStatus.svelte';
   import { parts } from '../lib/deferred-parts';
 
   /**
-   * The sidebar's compact desktop foot: Activity and Contacts on the left,
+   * The sidebar's compact desktop foot: Activity, Contacts and what is at work on the left,
    * then machines, updates, limits and Settings on the right. The mochis are
    * at the list's head (SidebarMochis.svelte). Every button opens its own tooltip card above
    * it so nothing clips past the window's left edge, and every popover opens
@@ -112,6 +113,9 @@
         {@render railName(strings.contacts.heading)}
       </div>
     {/if}
+    <div class="slot status work-slot">
+      <WorkStatus {store} card={statusName} />
+    </div>
   </div>
 
   <span class="grow"></span>
@@ -142,6 +146,7 @@
 <style>
   .sidebar-foot {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
     margin: 0 10px;
@@ -158,6 +163,9 @@
 
   .group { display: flex; align-items: center; gap: 2px; min-width: 0; }
   .grow { flex: 1; min-width: 4px; }
+  /* A narrow list with the At work counts, machines and updates all shown: the right group takes a second line,
+     still against the right edge, rather than running under the left one or past the column. */
+  .group:last-child { margin-left: auto; }
   .slot { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 
   .sidebar-foot :global(button.icon) {
@@ -184,6 +192,10 @@
   .sidebar-foot :global(.limits .ring) { width: 19px; height: 19px; }
   .sidebar-foot :global(.machines:not(:has(.trigger))) { display: none; }
   .status:not(:has(:global(.trigger))) { display: none; }
+  /* The At work button: as wide as its numbers, on the same ground as the icons beside it. */
+  .sidebar-foot :global(.work button.trigger) { color: var(--color-muted-foreground); border-radius: var(--radius-md); }
+  .sidebar-foot :global(.work button.trigger:hover:not(:disabled)),
+  .sidebar-foot :global(.work button.trigger[aria-expanded='true']) { background: var(--color-hover); }
   .extra:not(:has(:global(button))) { display: none; }
   .sidebar-foot :global(.machines.filtered .trigger),
   .sidebar-foot :global(.machines .trigger[aria-expanded='true']) {

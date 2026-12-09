@@ -124,3 +124,36 @@ test("unread news puts a dot on the list foot's Activity, never a number, and on
   await vi.waitFor(async () => { await settle(); expect(dot()).toBeNull(); });
   expect(document.getElementById('nav-activity-news')).toBeNull();
 });
+
+test("the list foot's At work button counts threads and subagents on every machine and opens the one picked", async () => {
+  const [local, remote] = [await machine('local'), await machine('home')];
+  const rest = { status: 'idle' as const, openQuestions: 0, backgroundWork: null, backgroundWait: null, unread: false };
+  local.threads = local.threads.map(thread => ({ ...thread, ...rest }));
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
+  workspace.active = local;
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await settle();
+  // Nothing at work, nothing drawn.
+  remote.threads = remote.threads.map(thread => ({ ...thread, ...rest }));
+  await settle();
+  expect(document.querySelector('[data-testid=work-status]')).toBeNull();
+  // On the other machine, t-trace works and t-descriptors becomes its subagent, mid-turn.
+  remote.threads = remote.threads.map(thread => thread.id === 't-trace' ? { ...thread, status: 'running' as const }
+    : thread.id === 't-descriptors' ? { ...thread, status: 'running' as const, parentThreadId: 't-trace', projectId: 'p-boite' } : thread);
+  await settle();
+  expect(document.querySelector('[data-testid=work-threads]')?.textContent).toBe('1');
+  expect(document.querySelector('[data-testid=work-subagents]')?.textContent).toBe('1');
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=work-status-button]')!;
+  expect(button.getAttribute('aria-label')).toBe(`${strings.app.rail.atWork} · ${strings.app.rail.threadsOne}, ${strings.app.rail.subagentsOne}`);
+  // Its list names the conversation with its project, its machine and its subagent, and opens it on that machine.
+  const select = vi.spyOn(workspace, 'select').mockResolvedValue();
+  inbox.open = true;
+  button.click();
+  await settle();
+  const row = [...document.querySelectorAll<HTMLElement>('[role=menu] [data-row]')].find(each => each.textContent?.includes(strings.app.rail.subagentsOne));
+  expect(row?.textContent).toContain('Workstation');
+  row!.click();
+  await settle();
+  expect(select).toHaveBeenCalledWith(remote, 't-trace');
+  expect(inbox.open).toBe(false);
+});

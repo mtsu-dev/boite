@@ -84,11 +84,12 @@ export function subagentsWorkingIn(store: Pick<Store, 'projects' | 'threads'>): 
   const archived = new Set(store.projects.filter(project => project.archived).map(project => project.id));
   const byId = new Map(store.threads.map(thread => [thread.id, thread]));
   // Up the parents to the root conversation: a bot or an incognito one anywhere above keeps the helper off the count.
+  // incognitoParent carries it when the parent is not loaded here, so a private title never reaches the foot's list.
   const hidden = (thread: ThreadSummary) => {
     const seen = new Set<string>();
     for (let at: ThreadSummary | undefined = thread; at && !seen.has(at.id); at = at.parentThreadId ? byId.get(at.parentThreadId) : undefined) {
       seen.add(at.id);
-      if (at.incognito || at.parentIsBot || (at !== thread && at.agentSessionId)) return true;
+      if (at.incognito || at.incognitoParent || at.parentIsBot || (at !== thread && at.agentSessionId)) return true;
     }
     return false;
   };
@@ -106,4 +107,52 @@ export function workCountLabel(threads: number, helpers: number): string | null 
     threads ? threads === 1 ? t.workingOne : fill(t.workingMany, { count: String(threads) }) : null,
     helpers ? helpers === 1 ? t.subagentsOne : fill(t.subagentsMany, { count: String(helpers) }) : null
   ].filter(Boolean).join(', ') || null;
+}
+
+/** One conversation the foot's At work list offers: a thread at work, or the parent of subagents at work. */
+export interface WorkRow<M> {
+  machine: M;
+  thread: ThreadSummary;
+  /** Its subagents at work, nested ones counted under the conversation they serve. */
+  helpers: number;
+  /** Whether the thread itself is mid-turn, not only waiting on its subagents. */
+  working: boolean;
+}
+
+/**
+ * The conversations behind threadsAtWork and subagentsAtWork, one row each: every thread at work, and the conversation
+ * each subagent at work serves (its root ancestor, or the subagent itself when this machine does not hold its parent),
+ * with how many of them it has. The
+ * desktop list's foot lists them so its counts lead somewhere.
+ */
+export function workRows<M>(machines: readonly { machine: M; store: Pick<Store, 'projects' | 'threads' | 'threadsOf' | 'subagents' | 'pendingQuestions' | 'pendingPermissions'> }[]): WorkRow<M>[] {
+  const rows: WorkRow<M>[] = [];
+  for (const { machine, store } of machines) {
+    const byId = new Map(store.threads.map(thread => [thread.id, thread]));
+    const listed = new Map<string, WorkRow<M>>();
+    for (const thread of threadsWorkingIn(store)) {
+      const row = { machine, thread, helpers: 0, working: true };
+      listed.set(thread.id, row);
+      rows.push(row);
+    }
+    for (const helper of subagentsWorkingIn(store)) {
+      let root = helper;
+      const seen = new Set<string>();
+      while (root.parentThreadId && !seen.has(root.id)) {
+        seen.add(root.id);
+        const parent = byId.get(root.parentThreadId);
+        if (!parent) break;
+        root = parent;
+      }
+      // A helper whose parent this machine does not hold stands as its own row, so the total matches subagentsAtWork.
+      let row = listed.get(root.id);
+      if (!row) {
+        row = { machine, thread: root, helpers: 0, working: false };
+        listed.set(root.id, row);
+        rows.push(row);
+      }
+      row.helpers++;
+    }
+  }
+  return rows;
 }
