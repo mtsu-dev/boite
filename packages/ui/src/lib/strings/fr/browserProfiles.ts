@@ -32,6 +32,7 @@ export const fr: Translation = {
     addLabel: 'Nom du nouveau profil',
     addPlaceholder: 'Pro, Perso…',
     add: 'Ajouter un profil',
+    nameTooLong: 'Ce nom compte {count} caractères : un nom de profil en prend {max} au plus.',
     invalidName: "Choisissez un nom de 1 à 40 caractères qu'aucun autre profil n'utilise, autre que Default ou Private.",
     tooMany: '{count} profils de navigateur au plus.',
     deleteTitle: 'Supprimer le profil {name} ?',

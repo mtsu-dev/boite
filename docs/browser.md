@@ -110,7 +110,8 @@ card's Open button opens the page in the conversation's browser.
 
 Settings, Browser, Browser profiles lists the profiles:
 
-- Add profile creates one. Open new tabs here picks the profile new tabs use.
+- Add profile creates one, named in at most 40 characters; a longer name
+  says so under the field. Open new tabs here picks the profile new tabs use.
 - Engine, on every profile, Default included, picks the browser the agents
   use in it: App window or Chrome. See [On Windows](#on-windows).
 - User-Agent, on a profile you created that runs in Chrome, appends a marker

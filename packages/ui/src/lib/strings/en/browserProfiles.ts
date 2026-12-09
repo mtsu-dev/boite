@@ -31,6 +31,7 @@ export const strings = {
     addLabel: 'New profile name',
     addPlaceholder: 'Work, Personal…',
     add: 'Add profile',
+    nameTooLong: 'This name has {count} characters: a profile name takes at most {max}.',
     invalidName: 'Choose a name of 1 to 40 characters that no other profile uses, other than Default or Private.',
     tooMany: 'At most {count} browser profiles.',
     deleteTitle: 'Delete the profile {name}?',

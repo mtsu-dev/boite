@@ -192,3 +192,21 @@ test('each profile, Default included, shows its engine with the choice checked, 
   expect(store.settings?.browserProfiles).toHaveLength(2);
   expect(document.querySelector('[data-profile=default] [data-testid=browser-user-agent-edit]')).toBeNull();
 });
+test('a profile name past 40 characters stays whole in the field and says why it cannot be added', () => {
+  const save = showDeletableProfile();
+  const input = query<HTMLInputElement>('[data-testid=browser-profile-name]');
+  const long = 'Profil test très long avec beaucoup de mots pour voir';
+  input.value = long;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(input.value).toBe(long);
+  expect(query('[data-testid=browser-profile-too-long]').textContent).toBe(`This name has ${long.length} characters: a profile name takes at most 40.`);
+  expect(query<HTMLButtonElement>('[data-testid=browser-profile-add]').disabled).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+
+  input.value = long.slice(0, 40);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(document.querySelector('[data-testid=browser-profile-too-long]')).toBeNull();
+  expect(query<HTMLButtonElement>('[data-testid=browser-profile-add]').disabled).toBe(false);
+});

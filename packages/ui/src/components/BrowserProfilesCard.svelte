@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
-  import { BROWSER_ENGINES, BROWSER_PROFILES_MAX, checkSettingsPatch, DEFAULT_BROWSER_PROFILE, type BrowserEngine, type BrowserProfile } from '@boite/contracts';
+  import { BROWSER_ENGINES, BROWSER_PROFILE_NAME_MAX, BROWSER_PROFILES_MAX, checkSettingsPatch, DEFAULT_BROWSER_PROFILE, type BrowserEngine, type BrowserProfile } from '@boite/contracts';
   import { tick } from 'svelte';
   import InfoTip from './InfoTip.svelte';
   import SettingsSection from './SettingsSection.svelte';
@@ -54,6 +54,14 @@
   }
 
   let rows = $derived([{ id: DEFAULT_BROWSER_PROFILE, name: s.default }, ...browserProfiles.list]);
+  /**
+   * A name past the limit says so while it is typed: a field that stopped
+   * taking keys cut a long name mid-word without a word.
+   */
+  const tooLong = (name: string): string => name.trim().length > BROWSER_PROFILE_NAME_MAX
+    ? fill(s.nameTooLong, { count: String(name.trim().length), max: String(BROWSER_PROFILE_NAME_MAX) }) : '';
+  let draftTooLong = $derived(tooLong(draft));
+  let renameTooLong = $derived(renaming === null ? '' : tooLong(renamed));
   let ready = $derived(browserProfiles.source?.settings != null);
 
   /** The list as the core would store it, or why not. */
@@ -149,12 +157,12 @@
       <li data-testid="browser-profile-row" data-profile={profile.id}>
         {#if renaming === profile.id}
           <form class="rename" onsubmit={rename}>
-            <input bind:this={field} bind:value={renamed} aria-label={fill(s.renameLabel, { name: profile.name })} maxlength="40" data-testid="browser-profile-rename-input" onkeydown={renameKey} />
-            <button type="submit" class="small" disabled={busy}>{strings.common.save}</button>
+            <input bind:this={field} bind:value={renamed} aria-label={fill(s.renameLabel, { name: profile.name })} aria-invalid={renameTooLong !== ''} data-testid="browser-profile-rename-input" onkeydown={renameKey} />
+            <button type="submit" class="small" disabled={busy || renameTooLong !== ''}>{strings.common.save}</button>
           </form>
         {:else}
           <span class="what">
-            <span class="name">{profile.name}</span>
+            <span class="name" title={profile.name}>{profile.name}</span>
             {#if isDefault}<span class="flag" data-testid="browser-profile-default">{s.isDefault}</span>{/if}
           </span>
           {#if targets.length}
@@ -176,9 +184,10 @@
     {/each}
   </ul>
   <form class="add" onsubmit={add}>
-    <input id="{uid}-name" bind:value={draft} aria-label={s.addLabel} placeholder={s.addPlaceholder} maxlength="40" data-testid="browser-profile-name" />
-    <button type="submit" disabled={busy || !ready || draft.trim() === ''} data-testid="browser-profile-add">{s.add}</button>
+    <input id="{uid}-name" bind:value={draft} aria-label={s.addLabel} placeholder={s.addPlaceholder} aria-invalid={draftTooLong !== ''} data-testid="browser-profile-name" />
+    <button type="submit" disabled={busy || !ready || draft.trim() === '' || draftTooLong !== ''} data-testid="browser-profile-add">{s.add}</button>
   </form>
+  {#if draftTooLong || renameTooLong}<p class="problem" role="status" data-testid="browser-profile-too-long">{renameTooLong || draftTooLong}</p>{/if}
   {#if problem}<p class="problem" role="alert" data-testid="browser-profile-error">{problem}</p>{/if}
   {#if notice}<p class="notice" role="status" data-testid="browser-profile-notice">{notice}</p>{/if}
 </SettingsSection>
