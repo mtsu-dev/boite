@@ -17,7 +17,7 @@ import {
   BROWSER_DOWNLOAD_CHUNK_BYTES,
   findBrowserProfile,
   PRIVATE_BROWSER_PROFILE,
-  VIEW_WIDTH, VIEW_NARROW_WIDTH, VIEW_BLEED, BROWSER_TABS_PER_THREAD,
+  VIEW_WIDTH, VIEW_NARROW_WIDTH, VIEW_BLEED, BROWSER_TABS_PER_THREAD as TABS_PER_THREAD,
   type AgentBrowserStatus,
   type AgentBrowserTab,
   type BrowserAction,
@@ -65,7 +65,6 @@ import { BROWSER_STEP_MS, RECORDING_ACT_MS } from './browser/steps.ts';
 
 /** The process scope of the agent browser's own processes, in the trace and the registry. */
 export const BROWSER_SCOPE = 'system:browser';
-const TABS_PER_THREAD = BROWSER_TABS_PER_THREAD;
 const TABS_MAX = 24;
 /**
  * How long `open` and `navigate` wait for the next page's DOM before answering
@@ -349,9 +348,8 @@ export class AgentBrowser {
 
   #info(engine: Engine, info: { targetId: string; url: string; title: string }): void {
     const tab = this.#tabAt(engine, info.targetId);
-    if (!tab) return;
-    const url = errorDocument(info.url) ? tab.url : info.url;
-    if (tab.url === url && tab.title === info.title) return;
+    const url = tab && errorDocument(info.url) ? tab.url : info.url;
+    if (!tab || (tab.url === url && tab.title === info.title)) return;
     const retitled = tab.url === url;
     tab.url = url; retitle(tab, info.title);
     this.#changed(tab.threadId);
@@ -418,18 +416,12 @@ export class AgentBrowser {
       const at = tab.url || 'about:blank';
       return { tabId: tab.id, url: at, title: tab.title, value: { ok: true, url: at, title: tab.title, note: `${url} is a download; the page did not change` } };
     }
-    // The user's own open, or the reload of a profile change, shows Chrome's error page under the address that failed:
-    // the address bar keeps it to correct and try again. An agent hears why; an aborted navigation changed nothing.
+    // The user's own open, or a profile change's reload, keeps the address that failed in the bar to correct; an agent hears why, an aborted navigation changed nothing.
     if (reply.errorText && (!manual || reply.errorText === 'net::ERR_ABORTED')) throw refused(`${url} could not be opened: ${reply.errorText}`);
-    if (reply.errorText) {
-      tab.url = url;
-      if (this.#tabs.get(tab.id) === tab) this.#changed(tab.threadId, true);
-      return { tabId: tab.id, url, title: tab.title, value: { ok: false, url, error: reply.errorText } };
-    }
     if (manual) {
-      if (tab.url === 'about:blank') tab.url = url;
+      if (reply.errorText || tab.url === 'about:blank') tab.url = url;
       if (this.#tabs.get(tab.id) === tab) this.#changed(tab.threadId, true);
-      return { tabId: tab.id, url: tab.url, title: tab.title, value: { ok: true, navigated: true, loading: !!reply.loaderId } };
+      return { tabId: tab.id, url: tab.url, title: tab.title, value: reply.errorText ? { ok: false, url, error: reply.errorText } : { ok: true, navigated: true, loading: !!reply.loaderId } };
     }
     // A move within the same document has no loader and no new DOM to wait for.
     const { state, loading } = reply.loaderId ? await awaitDocument(tab.page, token, DOM_WAIT_MS) : { state: null, loading: false };
