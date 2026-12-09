@@ -56,6 +56,14 @@ test('available zero readings differ from missing measurements, with search and 
   expect(rows().map(row => row.dataset.threadId)).toEqual([missing.threadId]);
   search.value = 'no such agent'; search.dispatchEvent(new Event('input')); await settle();
   expect(element('[data-testid="task-manager-empty"]').textContent).toBe(strings.taskManager.noMatches);
+  // The field's own clear, not the engine's, empties it and leaves the caret there.
+  const clear = element('[data-testid="task-manager-search-clear"]');
+  expect(clear.getAttribute('aria-label')).toBe(strings.taskManager.clearSearch);
+  await click(clear);
+  expect(search.value).toBe('');
+  expect(document.activeElement).toBe(search);
+  expect(rows()).toHaveLength(3);
+  expect(document.querySelector('[data-testid="task-manager-search-clear"]')).toBeNull();
 });
 
 test('watching follows visibility, stops on close and resumes immediately when visible', async ({ store, client }) => {
@@ -238,6 +246,9 @@ test('every machine has its card, and the one picked lists its agents', async ({
     expect(card('desk').querySelector('[data-testid="task-manager-machine-cpu"]')!.textContent).toMatch(/\d+%/);
     expect(card('desk').querySelector('[data-testid="task-manager-machine-storage"]')!.textContent).toContain('C:');
     expect(card('desk').textContent).toContain('AMD Radeon RX 6750 XT');
+    // The line under the name is cut to the card: hovering it reads it whole.
+    const details = card('desk').querySelector<HTMLElement>('.name small')!;
+    expect(details.title).toBe(details.textContent);
     expect(card('https://laptop.test').textContent).toContain(strings.taskManager.machine.unsupported);
     expect(element('.heading h2').textContent).toBe(strings.taskManager.agentsOn('Desk'));
     expect(rows()[0]!.querySelector('[data-testid="task-manager-gpu"]')!.textContent).toBe(percent(0));
