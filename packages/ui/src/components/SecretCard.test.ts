@@ -270,3 +270,25 @@ test('a visible secret keeps the composer from answering a different hidden ques
   await settle();
   expect(replyTarget(store)?.id).toBe('hidden-question');
 });
+
+test('Send names how long the key is kept, and follows the step picked', async () => {
+  await asked();
+  expect(query('[data-testid=secret-save]').textContent).toBe('Send for 1 hour');
+  click('[data-testid=secret-lifetime-once]');
+  expect(query('[data-testid=secret-save]').textContent).toBe('Send for one use');
+});
+
+test('a value over 16 KiB is marked in the card and never sent', async () => {
+  const { part } = await asked();
+  expect(document.querySelector('[data-testid=secret-size]')).toBeNull();
+  const field = type('é'.repeat(8193));
+  expect(query('[data-testid=secret-size]').textContent).toBe('Too long by 2 bytes: 16 KiB at most');
+  expect(field.getAttribute('aria-invalid')).toBe('true');
+  expect(query<HTMLButtonElement>('[data-testid=secret-save]').disabled).toBe(true);
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await settle();
+  expect(part().status).toBe('pending');
+  type('a'.repeat(15_000));
+  expect(query('[data-testid=secret-size]').textContent).toBe('14.6 of 16 KiB');
+  expect(query<HTMLButtonElement>('[data-testid=secret-save]').disabled).toBe(false);
+});

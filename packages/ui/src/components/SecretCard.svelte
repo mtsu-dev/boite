@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ChevronRight, KeyRound, LockKeyhole } from '@lucide/svelte';
-  import { SECRET_DEFAULT_LIFETIME, SECRET_LIFETIMES, type MessagePart, type SecretHeld, type SecretLifetime } from '@boite/contracts';
+  import { SECRET_DEFAULT_LIFETIME, SECRET_LIFETIMES, SECRET_MAX_BYTES, type MessagePart, type SecretHeld, type SecretLifetime } from '@boite/contracts';
   import { errorText } from '../lib/errors';
   import { dayClock } from '../lib/format';
   import { keepFocus } from '../lib/focus';
@@ -33,6 +33,11 @@
   const lifetime = $derived<SecretLifetime>(store.secrets.secretLifetimes ? picked : 'once');
   let busy = $state(false);
   let error = $state<string | null>(null);
+  /** The core takes at most 16 KiB: a longer value is marked before it leaves the card, never refused after. */
+  const encoder = new TextEncoder();
+  const bytes = $derived(value.length * 3 <= SECRET_MAX_BYTES ? value.length : encoder.encode(value).length);
+  const tooLong = $derived(bytes > SECRET_MAX_BYTES);
+  const nearLimit = $derived(bytes > SECRET_MAX_BYTES * 0.9);
   /** Whether this connection may carry a value (`secrets.list`); null until it answers. */
   let encrypted = $state<boolean | null>(null);
   let now = $state(Date.now());
@@ -84,7 +89,7 @@
 
   async function save(): Promise<void> {
     const client = store.client;
-    if (!open || plain || busy || value.length === 0 || !client) return;
+    if (!open || plain || busy || value.length === 0 || tooLong || !client) return;
     busy = true;
     error = null;
     const sending = client.call('secrets.answer', { threadId, requestId: part.requestId, value, ...(store.secrets.secretLifetimes ? { lifetime } : {}) });
@@ -118,6 +123,8 @@
     busy = true;
     try { await store.secrets.revokeSecret(threadId, held.ref); } finally { busy = false; }
   }
+
+  const kib = (count: number): string => (count / 1024).toFixed(count % 1024 === 0 ? 0 : 1);
 
   /** Keys and pastes in the field are the field's: no shortcut, composer or live view sees them. */
   function own(event: Event): void {
@@ -158,6 +165,8 @@
       data-bwignore
       data-form-type="other"
       aria-label={fill(s.fieldLabel, { name: part.name })}
+      aria-invalid={tooLong || undefined}
+      aria-describedby={nearLimit ? `${fieldId}-size` : undefined}
       placeholder={part.placeholder ?? undefined}
       disabled={plain || busy}
       bind:value
@@ -171,11 +180,14 @@
       type="button"
       class="primary"
       data-testid="secret-save"
-      disabled={plain || busy || value.length === 0}
+      disabled={plain || busy || value.length === 0 || tooLong}
       onmousedown={keepFocus}
-      onclick={save}><span class="ui-label">{s.save}</span></button
+      onclick={save}><span class="ui-label">{s.save}{#if store.secrets.secretLifetimes}<span class="for">{` ${s.saveFor[lifetime]}`}</span>{/if}</span></button
     >
     </div>
+    {#if nearLimit}
+      <p class="note size" class:error={tooLong} class:muted={!tooLong} id="{fieldId}-size" role={tooLong ? 'alert' : undefined} data-testid="secret-size">{fill(tooLong ? s.tooLong : s.size, { size: kib(bytes), max: kib(SECRET_MAX_BYTES), over: String(bytes - SECRET_MAX_BYTES) })}</p>
+    {/if}
     {#if plain}
       <p class="warn note" data-testid="secret-plain">{s.plainLink}</p>
     {/if}
@@ -291,6 +303,10 @@
     gap: 6px 10px;
     justify-content: space-between;
   }
+
+  .size { font-variant-numeric: tabular-nums; }
+  /* A narrow card gives the field its width: the note under the steps still says how long. */
+  @media (max-width: 480px) { .for { display: none; } }
 
   .actions > button { margin-inline-start: auto; color: var(--color-muted-foreground); }
   /* Four steps share the card's width, so none runs past it on a phone. */

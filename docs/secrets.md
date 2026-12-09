@@ -11,10 +11,12 @@ files and commands the agent names until then.
    ready to provide one. The card above the message box shows its name and
    why it's needed.
 2. Type or paste the value in the field, up to 16 KiB. It is never shown to
-   the agent.
+   the agent. Near the limit the card counts the size; a longer value is
+   marked and cannot be sent.
 3. Pick how long the agent may use it: Once, This turn, 1 hour (the default)
    or Conversation.
-4. Press Send, or Decline to refuse.
+4. Press Send, or Decline to refuse. On a wide screen Send names the time you
+   picked, such as Send for 1 hour.
 5. The conversation shows a receipt, such as "API_KEY kept until 14:32", with
    a Revoke button while the key is held. The value itself never enters the
    history.
