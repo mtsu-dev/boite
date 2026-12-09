@@ -176,6 +176,8 @@ fieldset.card { border: 0; padding: var(--settings-padding); }
 
 /* Lists and records. */
 .agent-empty { padding: 16px 4px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+.rail-empty { display: grid; justify-items: start; gap: 8px; padding: 16px; line-height: 1.5; }
+.rail-empty .rail-empty-line { color: var(--color-foreground); font-size: var(--text-base); font-weight: 500; }
 .agent-state { color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 500; white-space: nowrap; }
 .agents-main [data-status=running].agent-state, .agents-main [data-status=review].agent-state { color: var(--color-foreground); }
 .agents-main [data-status=done].agent-state { color: var(--color-success); }
