@@ -82,7 +82,8 @@ The Goal and todos tab has four sections:
   If a check fails on the target branch, the watch identifies its commit
   and first failure separately.
 - Agent tasks: the agent's own task list.
-- Project todos: the project's list. Type in Add a todo to add one. A card
+- Project todos: the project's list. Type in Add a todo to add one, up to
+  2,000 characters; a longer one stays in the field with a line saying so. A card
   marked Awaiting you waits for your confirmation: Confirm it is done, or
   Move back to open. Only you can remove a todo or mark it done.
 

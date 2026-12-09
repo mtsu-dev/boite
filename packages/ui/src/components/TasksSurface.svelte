@@ -1,11 +1,11 @@
 <script lang="ts">
   import { ChevronRight, Circle, CircleCheck, CircleDot, GitPullRequest, Plus, Repeat, Target, X } from '@lucide/svelte';
-  import type { Todo } from '@boite/contracts';
+  import { TODO_TEXT_MAX, type Todo } from '@boite/contracts';
   import { watchStatus } from '../lib/pull-request-watch';
   import InfoTip from './InfoTip.svelte';
   import GoalChecklist from './GoalChecklistLoader.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
-  import { time } from '../lib/format';
+  import { count as countText, time } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -47,10 +47,13 @@
     if (id) void store.loadTodos(id);
   });
 
+  /** Over the core's limit the title stays in the field and the line under it says so; Enter and + add nothing. */
+  let tooLong = $derived(draft.trim().length > TODO_TEXT_MAX);
+
   async function add(): Promise<void> {
     const id = thread?.id;
     const text = draft.trim();
-    if (!id || text.length === 0) return;
+    if (!id || text.length === 0 || tooLong) return;
     draft = '';
     await store.addTodo(id, text);
   }
@@ -272,6 +275,8 @@
             bind:value={draft}
             placeholder={strings.tasks.addPlaceholder}
             aria-label={strings.tasks.addPlaceholder}
+            aria-invalid={tooLong}
+            aria-describedby={tooLong ? `${sectionId}-too-long` : undefined}
             data-testid="todo-input"
           />
           <button
@@ -280,11 +285,16 @@
             title={strings.tasks.add}
             aria-label={strings.tasks.add}
             data-testid="todo-add"
-            disabled={draft.trim().length === 0}
+            disabled={draft.trim().length === 0 || tooLong}
           >
             <Plus size={13} strokeWidth={1.75} />
           </button>
         </form>
+        {#if tooLong}
+          <p class="too-long" id="{sectionId}-too-long" role="alert" data-testid="todo-too-long">
+            {fill(strings.tasks.tooLong, { max: countText(TODO_TEXT_MAX), count: countText(draft.trim().length) })}
+          </p>
+        {/if}
         {#each todos as todo (todo.id)}
           <div class="line todo" class:muted={todo.status === 'done'} data-testid="todo-row" data-status={todo.status}>
             <span class="mark" data-status={todo.status}>
@@ -662,6 +672,9 @@
     height: var(--input);
     font-size: var(--text-sm);
   }
+
+  .composer input[aria-invalid='true'] { border-color: var(--color-danger); }
+  .too-long { margin: 0 0 6px; color: var(--color-danger); font-size: var(--text-xs); }
 
   /* As tall as its field: the small button looked disabled beside it. */
   .composer .add {

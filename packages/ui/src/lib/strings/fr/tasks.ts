@@ -16,6 +16,7 @@ export const fr: Translation = {
     headDoneOne: '{count} fait',
     addPlaceholder: 'Ajouter un todo',
     add: 'Ajouter',
+    tooLong: 'Un todo compte au plus {max} caractères ; celui-ci en a {count}.',
     awaiting: 'Vous attend',
     awaitingHint: 'Cette carte attend votre confirmation',
     markOpen: 'Remettre à faire',
