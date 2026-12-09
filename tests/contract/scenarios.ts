@@ -28,6 +28,7 @@ import { MERGE_SCENARIOS } from './merge.ts';
 import { MOVE_PREVIEW_SCENARIOS } from './move-preview.ts';
 import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
 import { REWIND_SCENARIOS } from './rewind.ts';
+import { AGENT_CHANGES_SCENARIOS } from './agent-changes.ts';
 import {
   GROUP_INVITE_PREFIX,
   PROJECT_NAME_MAX,
@@ -338,6 +339,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MOVE_PREVIEW_SCENARIOS,
   ...THREAD_SNOOZE_SCENARIOS,
   ...REWIND_SCENARIOS,
+  ...AGENT_CHANGES_SCENARIOS,
   'worktree recovery paths are visible to the owner only': async env => {
     same(await env.call('worktrees.recoveries', {}), [], 'the empty recovery inventory');
     const { id } = await thread(env, await echo(env), 'Worktree recovery access');
