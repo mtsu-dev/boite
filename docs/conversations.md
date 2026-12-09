@@ -164,6 +164,21 @@ the composer text, which act on the message box as their shortcuts do.
 - On a computer, the foot of the list names its keys: the arrows move, Enter
   opens, Esc closes.
 
+## Several conversations open
+
+Keep a few conversations open as tabs above the chat and switch between them
+in one click. To open one beside the conversation you are reading, choose Open
+in a new tab in its row's menu, or Ctrl+click it (Cmd+click on Mac) or click
+it with the middle button. On a phone, press and hold the row and choose Open
+in a new tab.
+
+Each tab keeps its place in the conversation and what you were typing. A dot
+before a title means something arrived there that you have not read. A
+conversation opened the usual way, from the list, a link or Ctrl+K, takes the
+place of the tab you are on; a new conversation joins the tabs beside it. Close
+a tab with its cross or a middle click; the tabs go once only one is left. They
+stay on this device after a restart.
+
 ## Drafts without a project
 
 The preset you chose in the tour decides where a new device opens: Drafts,

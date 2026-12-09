@@ -1,4 +1,4 @@
-import { Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, FolderPlus, GitPullRequest, Laptop, MessageSquare, PencilLine, Pin, PinOff, Sparkles, Trash2, X } from '@lucide/svelte';
+import { AppWindow, Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, FolderPlus, GitPullRequest, Laptop, MessageSquare, PencilLine, Pin, PinOff, Sparkles, Trash2, X } from '@lucide/svelte';
 import { machineMoveLocks, type ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { separator, type MenuItem } from './menu';
@@ -12,6 +12,7 @@ import { strings } from './strings';
 import { openThreadExport } from './thread-export-request.svelte';
 import { ADD_MENTION, addMention, mentionItems } from './composer-mention.svelte';
 import { canMoveToMachine, machineMovePicker } from './thread-machine-move.svelte';
+import { isTab, openInTab, tabbable, tabOnScreen, machineIdOf } from './thread-tab-open';
 
 interface ThreadMenuOptions {
   /** Rows can open their thread; the header is already there. */
@@ -30,6 +31,16 @@ interface ThreadMenuOptions {
   phone?: boolean;
   /** A row offers to name its conversation in the message box on screen, unless that box is its own. */
   mention?: boolean;
+  /** A row offers to open its thread in a tab beside the one on screen (`thread-tab-open.ts`). */
+  tab?: boolean;
+}
+
+/** Open in a new tab: off for the thread on screen and for one already in a tab. */
+function tabItems(store: Store, thread: ThreadSummary, options: ThreadMenuOptions): MenuItem[] {
+  if (!options.tab || !tabbable(store, thread)) return [];
+  const screen = tabOnScreen();
+  const shown = screen !== null && screen.machine === machineIdOf(store) && screen.thread === thread.id;
+  return [{ id: 'open-tab', label: strings.sidebar.openInTab, glyph: AppWindow, disabled: shown || isTab(store, thread.id) }];
 }
 
 export function threadExportItem(): MenuItem {
@@ -99,8 +110,10 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
   const own = options.tools ?? [];
   const locked = machineMoveLocks(thread.machineMove);
   const mention = options.mention && !locked ? mentionItems(workspace.active, { kind: 'thread', store, threadId: thread.id }) : [];
-  const opening: MenuItem[] = options.open === undefined && !mention.length ? [] : [
+  const tab = tabItems(store, thread, options);
+  const opening: MenuItem[] = options.open === undefined && !mention.length && !tab.length ? [] : [
     ...(options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }]),
+    ...tab,
     ...mention,
     separator('sep-open')
   ];
@@ -163,6 +176,7 @@ export interface ThreadMenuView {
 export function pickThreadAction(store: Store, thread: ThreadSummary, action: string, view: ThreadMenuView): boolean {
   switch (action) {
     case 'open': void workspace.select(store, thread.id); return true;
+    case 'open-tab': openInTab(store, thread.id); return true;
     case 'pin': void store.pin(thread.id, !thread.pinned); return true;
     case 'done': void markDone(store, thread); return true;
     case 'archive': void archiveThread(store, thread.id); return true;

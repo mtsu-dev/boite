@@ -7,6 +7,7 @@
   import { contextMenu } from '../lib/context-menu.svelte';
   import { canMove, moveBlocked, pendingLine, startThreadDrag, threadDrag } from '../lib/thread-move.svelte';
   import { pickThreadAction, threadMenuItems, threadToolItems } from '../lib/thread-menu';
+  import { openInTab, tabbable } from '../lib/thread-tab-open';
   import { focusOnMount } from '../lib/actions';
   import { focusComposer } from '../lib/focus';
   import { collapseRow } from '../lib/row-collapse';
@@ -136,9 +137,14 @@
     if (event.target instanceof Element && event.target.closest('.actions, .done, .feed-actions, a')) return;
     startThreadDrag(event, owner, { machineId: machine.id, threadId: thread.id, projectId: thread.projectId, movable }, { title: thread.title, providerId: thread.providerId }, workspace.active);
   }
+  /** Ctrl or Cmd with the click, or the middle button, opens the thread in a tab beside the one on screen, as a browser does. */
+  function pick(event: MouseEvent) {
+    if ((event.ctrlKey || event.metaKey) && tabbable(owner, thread)) { openInTab(owner, thread.id); return; }
+    void workspace.select(owner, thread.id);
+  }
   /** The common actions first; All tools opens the rest in the same place, and Back returns. */
   function menu(event: MouseEvent) {
-    const options = { open, showDone, prLoading: pr.loading, mention: true };
+    const options = { open, showDone, prLoading: pr.loading, mention: true, tab: true };
     const main = threadMenuItems(owner, thread, options);
     const pick = (action: string): void => {
       if (action === 'more') return contextMenu.follow(threadToolItems(owner, thread, options), pick);
@@ -176,7 +182,9 @@
     data-status={thread.status}
     data-pinned={thread.pinned ? 'true' : undefined}
     title={tip}
-    onclick={() => void workspace.select(owner, thread.id)}
+    onclick={pick}
+    onauxclick={(event) => { if (event.button === 1 && tabbable(owner, thread)) { event.preventDefault(); openInTab(owner, thread.id); } }}
+    onmousedown={(event) => { if (event.button === 1) event.preventDefault(); }}
     ondblclick={() => void openToWrite()}
     onkeydown={rowKey}
   >

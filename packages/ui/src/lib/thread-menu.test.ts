@@ -166,3 +166,17 @@ test('a thread in a folder of its own in Drafts can make that folder a project a
   await vi.waitFor(() => expect(store.move).toHaveBeenCalledWith('t1', 'p-new'));
   expect(store.addProject).toHaveBeenCalledWith('/docs/Boite/2026-12-08 Plan', { navigate: false });
 });
+
+test('a row offers Open in a new tab, off once the thread is a tab, never for an incognito conversation', async () => {
+  const { threadTabs } = await import('./thread-tabs.svelte');
+  const store = Object.assign(stub(), { pageOf: () => 'chat' as const });
+  const ids = (items: MenuItem[]) => items.filter(item => !item.separator).map(item => item.id);
+  const row = threadMenuItems(store, thread(), { open: false, tab: true });
+  expect(ids(row).slice(0, 2)).toEqual(['open', 'open-tab']);
+  expect(row.find(item => item.id === 'open-tab')?.disabled).toBe(false);
+  expect(ids(threadMenuItems(store, thread({ incognito: true }), { open: false, tab: true }))).not.toContain('open-tab');
+  expect(ids(threadMenuItems(store, thread(), { open: false }))).not.toContain('open-tab');
+
+  threadTabs.openBeside({ machine: 'local', thread: 't0' }, { machine: 'local', thread: 't1' });
+  expect(threadMenuItems(store, thread(), { open: false, tab: true }).find(item => item.id === 'open-tab')?.disabled).toBe(true);
+});
