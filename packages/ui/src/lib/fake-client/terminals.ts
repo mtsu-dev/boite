@@ -1,7 +1,8 @@
 /** The fake shells a thread or a sign-in opens. */
-import { MAX_THREAD_TERMINALS, RpcErrorCode, THREAD_TERMINAL_KEY, isThreadTerminal, threadTerminalId, type ThreadId } from '@boite/contracts';
+import { MAX_THREAD_RUNS, MAX_THREAD_TERMINALS, RpcErrorCode, TERMINAL_RUN_COMMAND_MAX, THREAD_TERMINAL_KEY, isThreadTerminal, threadTerminalId, type Message, type MessageId, type ThreadId, type UserRun } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
+import { refusal } from './shared';
 
 /** The shell goes; a sign-in one leaves its account signed in, as the real CLI would. */
 export function closeTerminal(ctx: FakeContext, id: string): void {
@@ -17,9 +18,31 @@ export function closeTerminal(ctx: FakeContext, id: string): void {
   ctx.emit('accounts.updated', structuredClone(account));
 }
 
-/** Every shell of the thread goes, as the core's `closeThread` does on archive. */
+/** Every shell of the thread goes, as the core's `closeThread` does on archive; its composer's commands stop unrecorded. */
 export function closeThreadTerminals(ctx: FakeContext, threadId: ThreadId): void {
   for (const id of [...ctx.terminals.keys()]) if (isThreadTerminal(threadId, id)) closeTerminal(ctx, id);
+  for (const [runId, run] of runsOf(ctx)) if (run.threadId === threadId) { clearTimeout(run.timer); runsOf(ctx).delete(runId); }
+}
+
+interface FakeRun { threadId: ThreadId; timer: ReturnType<typeof setTimeout>; finish: (stopped?: UserRun['stopped']) => void }
+const RUNS = new WeakMap<FakeContext, Map<string, FakeRun>>();
+function runsOf(ctx: FakeContext): Map<string, FakeRun> {
+  let runs = RUNS.get(ctx);
+  if (!runs) RUNS.set(ctx, runs = new Map());
+  return runs;
+}
+
+/**
+ * What a fake command prints and how it ends: `echo` its words, `fail` exit 1,
+ * `sleep N` waits N seconds (until Stop), anything else names itself.
+ */
+function fakeRun(command: string): { output: string; exitCode: number; ms: number } {
+  const echo = /^echo\s+(.*)$/.exec(command);
+  if (echo) return { output: `${echo[1]}\n`, exitCode: 0, ms: 150 };
+  if (command.startsWith('fail')) return { output: `${command}: command failed\n`, exitCode: 1, ms: 150 };
+  const sleep = /^sleep\s+(\d+)/.exec(command);
+  if (sleep) return { output: '', exitCode: 0, ms: Number(sleep[1]) * 1000 };
+  return { output: `ran ${command}\n`, exitCode: 0, ms: 300 };
 }
 
 const MARK = '\x1b]133;';
@@ -101,6 +124,45 @@ export function terminalMethods(ctx: FakeContext) {
     'terminals.close': async (params) => {
       closeTerminal(ctx, params.id);
       return { ok: true };
+    },
+    'terminals.run': async (params) => {
+      const command = typeof params.command === 'string' ? params.command.trim() : '';
+      if (!command) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'terminals.run.command: expected a command line', data: { field: 'command', expected: 'a command line' } });
+      if (command.length > TERMINAL_RUN_COMMAND_MAX) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `terminals.run.command: expected at most ${TERMINAL_RUN_COMMAND_MAX} characters and no NUL`, data: { field: 'command', expected: `at most ${TERMINAL_RUN_COMMAND_MAX} characters` } });
+      const thread = ctx.thread(params.threadId);
+      if (thread.archived) throw refusal(`terminals.run needs an active thread, ${thread.id} is archived`, { threadId: thread.id, field: 'archived', expected: false });
+      if (!thread.turns.length) throw refusal('terminals.run needs a thread with a turn', { threadId: thread.id });
+      const runs = runsOf(ctx);
+      if ([...runs.values()].filter(run => run.threadId === thread.id).length >= MAX_THREAD_RUNS) {
+        throw refusal(`terminals.run runs at most ${MAX_THREAD_RUNS} commands per thread at once`, { threadId: thread.id, field: 'running', expected: `fewer than ${MAX_THREAD_RUNS}` });
+      }
+      const runId = `run-${++ctx.seq}`, messageId = `m-${++ctx.seq}` as MessageId, startedAt = Date.now();
+      const planned = fakeRun(command);
+      const finish = (stopped?: UserRun['stopped']) => {
+        const run = runs.get(runId);
+        if (!run) return;
+        clearTimeout(run.timer);
+        runs.delete(runId);
+        const turn = thread.turns.at(-1);
+        if (!turn || thread.archived) return;
+        const exitCode = stopped ? null : planned.exitCode;
+        const message: Message = { id: messageId, threadId: thread.id, turnId: turn.id, role: 'system', state: 'complete', createdAt: Date.now(), parts: [{
+          type: 'tool', toolId: `user-${messageId}`, name: 'Bash', input: { command }, output: stopped ? '' : planned.output,
+          status: exitCode === 0 ? 'done' : 'error', exitCode, startedAt, finishedAt: Date.now(), userRun: stopped ? { stopped } : {},
+        }] };
+        thread.messages.push(message);
+        ctx.emitToThread(thread.id, 'message.started', structuredClone(message));
+        ctx.emitToThread(thread.id, 'message.completed', { threadId: thread.id, messageId, state: 'complete' });
+      };
+      runs.set(runId, { threadId: thread.id, timer: setTimeout(() => finish(), planned.ms), finish });
+      return { runId, messageId };
+    },
+    'terminals.runStop': async (params) => {
+      ctx.thread(params.threadId);
+      const run = runsOf(ctx).get(params.runId);
+      if (!run || run.threadId !== params.threadId) return { stopped: false };
+      run.finish('user');
+      return { stopped: true };
     },
   } satisfies Partial<FakeMethods>;
 }

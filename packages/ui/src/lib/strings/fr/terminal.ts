@@ -25,6 +25,25 @@ export const fr: Translation = {
     historyLoading: "Lecture de l'historique",
     historyHint: 'Entrée la lance, Maj+Entrée la met au prompt',
     running: 'Une commande tourne',
-    failed: 'La dernière commande a échoué (code {code})'
+    failed: 'La dernière commande a échoué (code {code})',
+    run: {
+      menu: 'Lancer une commande shell dans le dossier de ce fil, sa sortie affichée ici',
+      hint: '<commande>',
+      keywords: 'lancer exécuter commande shell terminal bash',
+      intent: "S'exécute dans le dossier de ce fil, sans l'agent",
+      ran: 'Vous avez lancé',
+      running: 'En cours',
+      stop: 'Arrêter la commande',
+      stopping: 'Arrêt en cours',
+      stopped: 'Arrêtée',
+      timedOut: 'Arrêtée : limite de temps atteinte',
+      omitted: '{count} caractères précédents omis',
+      ownerOnly: "Les commandes se lancent seulement depuis l'app de la machine, pas depuis un appareil associé.",
+      needsThread: 'Envoyez un premier message dans ce fil avant de lancer une commande.',
+      commandRequired: 'Écrivez une commande après !.',
+      textOnly: 'Les commandes acceptent seulement du texte. Retirez les pièces jointes et les références de prévisualisation.',
+      editing: 'Terminez ou annulez la modification du message avant de lancer une commande.',
+      offline: 'Reconnectez cette machine avant de lancer une commande.'
+    }
   }
 };

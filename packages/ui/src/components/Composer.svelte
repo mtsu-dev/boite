@@ -44,8 +44,11 @@
   import MentionMenu from './MentionMenu.svelte';
   import SlashMenu from './SlashMenu.svelte';
   import SideAnswer from './SideAnswer.svelte';
+  import ComposerRuns from './ComposerRuns.svelte';
   import { permissionRedirect } from '../lib/permission-redirect.svelte';
   import { ComposerSide } from '../lib/composer-side.svelte';
+  import { ComposerRun, canRun, shellCommandOf } from '../lib/composer-run.svelte';
+  import { probeChoice } from '../lib/composer-probes.svelte';
   import { chipChoice, queuedChoice } from '../lib/composer-choice';
   import { coldAsks, coldBusy, coldSend } from '../lib/cold-resume';
   import { folderTrouble } from '../lib/folder-recovery.svelte';
@@ -59,6 +62,7 @@
   const MAX_LINES = 8, sizesItself = selfSizing();
   const side = new ComposerSide();
   $effect(() => { void key; void store.client; return () => side.clear(); });
+  const runs = new ComposerRun(); $effect(() => { void store.client; return () => runs.clear(); }); // Commands typed after `!`: they run on the machine, not through the agent.
   let key = $derived(store.openThread?.id ?? DRAFT_STASH_KEY);
   let mounted = true; $effect(() => () => { mounted = false; }); // Another machine's view replaces this box: its cold send stops (`coldSend`).
   $effect(() => { const left = key; if (left === DRAFT_STASH_KEY) void store.draft?.id; return () => closeDraftUndo(left); }); // A phone's Undo toast ends as the box moves to another draft, new conversations included.
@@ -130,19 +134,7 @@
   let sent = $derived(sentPrompts(thread?.messages ?? []));
 
   let provider = $derived(choice ? store.providerOf(choice.providerId) : null);
-  $effect(() => {
-    if (provider?.available && provider.protocol !== 'echo' && choice) {
-      const id = provider.id, accountId = choice.accountId;
-      untrack(() => void store.probeModels(id, accountId));
-    }
-  });
-  // OpenCode names a model's efforts only once a session is on it.
-  $effect(() => {
-    if (provider?.available && provider.protocol === 'acp' && choice?.model) {
-      const id = provider.id, accountId = choice.accountId, model = choice.model;
-      untrack(() => void store.probeModelEffort(id, accountId, model));
-    }
-  });
+  probeChoice(() => store, () => choice);
   // A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out once the machine
   // is back. The core starts a draft's conversation from its queue; an incognito draft is never kept, so it waits for it.
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
@@ -253,7 +245,7 @@
   });
 
   /** Boite's prompt controls follow the agent's own commands. */
-  let boiteItems = $derived.by((): PaletteItem[] => boiteSlashItems(CHIP_COMMANDS, !!thread && !!provider && supportsSideQuestions(provider.protocol), name => store.keyLabel(`composer-${name}` as 'composer-model')));
+  let boiteItems = $derived.by((): PaletteItem[] => boiteSlashItems(CHIP_COMMANDS, !!thread && !!provider && supportsSideQuestions(provider.protocol), name => store.keyLabel(`composer-${name}` as 'composer-model'), canRun(store)));
 
   /** Agent commands first, so a tie goes to the agent's own. */
   let slashItems = $derived(rankItems(slashQuery ?? '', [...agentItems, ...skillItems, ...boiteItems]));
@@ -440,6 +432,7 @@
     const inputStore = store, inputKey = key, sendChoice = choice;
     const state = stateForInput();
     if (side.submit(inputStore, inputKey, prompt)) { requestAnimationFrame(grow); return; }
+    if (runs.submit(inputStore, inputKey, prompt)) { if (!state.text) resetHistory(state); recall = null; requestAnimationFrame(grow); return; }
     const editedThread = state.editing ? inputStore.openThread : null;
     const edited = state.editing ? await rewindComposerEdit(inputStore, inputKey, state, prompt, images, references) : null; if (edited === false) return;
     // The queue keeps this prompt behind earlier entries; sending resumes a paused queue.
@@ -565,10 +558,10 @@
     return true;
   }
 
-  /** An idle thread recalls a fully hydrated edit; a running thread recalls words to queue. */
+  /** An idle thread recalls a fully hydrated edit; a running thread recalls words to queue, and a `!` command its line to run again. */
   function recallPrompt(prompt: SentPrompt) {
     const state = stateForInput();
-    const edit = !store.busy && state.queued.length === 0 && thread !== null && (!!thread.agentSessionId || thread.projectId !== null);
+    const edit = thread?.messages.find(message => message.id === prompt.id)?.role !== 'system' && !store.busy && state.queued.length === 0 && thread !== null && (!!thread.agentSessionId || thread.projectId !== null);
     if (edit) {
       const owner = store, inputKey = key, at = recall;
       const message = thread?.messages.find(message => message.id === prompt.id);
@@ -786,6 +779,7 @@
   }}>
     <ComposerDeck {store} {thread} />
     <ComposerIntent editing={!!composer?.editing} oncancel={cancelEdit} />
+    <ComposerRuns command={shellCommandOf(text) !== null} runs={runs.waiting(thread?.id, thread?.messages ?? [])} onstop={run => runs.stop(store, run)} />
 
     {#if side.current && side.current.threadId === thread?.id}<SideAnswer {...side.current} {store} onclose={() => { side.clear(); focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]')); }} />{/if}
     {#if attachments.length > 0}

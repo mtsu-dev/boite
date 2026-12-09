@@ -228,10 +228,36 @@ clears the eight under Terminal ([keybindings.md](keybindings.md#the-commands)).
 On Windows and Linux, `Ctrl+C` copies selected text or interrupts when there is no
 selection, `Ctrl+V` pastes, and `Ctrl+Backspace` deletes a word.
 
+## Commands run from the composer
+
+A message box text that opens with `!` (`lib/user-run.ts`) never reaches the
+agent: `ComposerRun` (`lib/composer-run.svelte.ts`) calls `terminals.run` with
+the rest of the line and empties the box. The core
+(`packages/core/src/terminal-runs.ts`) runs it once through the same shell and
+environment as the drawer, with `-c` (PowerShell `-NonInteractive -Command`,
+cmd `/d /s /c`) in the thread's cwd and stdin closed, under the process id
+`terminal:<threadId>:run-<id>`. The call returns `{ runId, messageId }` right
+after the spawn; `terminals.runStop` kills the process tree.
+
+When the command ends the core records one complete `system` message on the
+thread's last turn, in a `terminal.ran` journal event: a single `Bash` tool part
+whose `userRun` field marks it as the user's own (`stopped: 'user' | 'timeout'`,
+`omitted` characters). No turn starts and no prompt goes to the agent. The output
+has its ANSI escapes removed, keeps the last state of a `\r` progress line and
+its last 64 KB (`TERMINAL_RUN_OUTPUT_MAX`); secrets are masked as in any tool
+output, and a long one is deferred like other tool output. A running turn gets
+the message as one of its `answerAfter` entries, as with a published artifact.
+
+Limits: a thread with no turn, an archived one or a missing cwd is refused, at
+most `MAX_THREAD_RUNS` (4) run per thread, a run stops after 10 minutes
+(`TERMINAL_RUN_TIMEOUT_MS`), and archiving or closing the thread's terminals
+stops its runs. The timeline draws the message with `UserRunCard.svelte`, outside
+any turn fold, and ArrowUp recalls it as `!<command>`.
+
 ## Who may open one
 
-The terminal methods are owner-only. A paired phone has no terminal button and
-the core refuses its calls, since a shell on the machine is more than the thread
+The terminal methods, `terminals.run` included, are owner-only. A paired phone
+has no terminal button, cannot run a `!` command, and the core refuses its calls, since a shell on the machine is more than the thread
 permissions a device holds ([phone.md](phone.md)).
 
 ## Signing in from a terminal

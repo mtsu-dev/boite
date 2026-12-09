@@ -157,6 +157,13 @@ export type AgentNotice =
  */
 export interface NewConversationNotice { by: 'user' | 'mochi'; note?: string }
 
+/**
+ * A command the user ran from the composer: `stopped` when Stop or the time
+ * limit ended it, `omitted` the characters of its output left out before the
+ * part's `output`, which keeps its end.
+ */
+export interface UserRun { stopped?: 'user' | 'timeout'; omitted?: number }
+
 export type MessagePart =
   /**
    * `omitted`: characters a page left out of the end of `text` because the
@@ -223,6 +230,12 @@ export type MessagePart =
       startedAt?: Timestamp;
       /** Stamped by the core when the status leaves `running`. */
       finishedAt?: Timestamp | null;
+      /**
+       * The user ran this command from the composer (`terminals.run`), not the
+       * agent: it stands alone in a `system` message. `stopped` says what ended it
+       * before it finished. Absent on every agent call.
+       */
+      userRun?: UserRun;
     }
   | { type: 'permission'; requestId: RequestId; toolName: string; decision: 'allow' | 'deny' | null }
   /**
