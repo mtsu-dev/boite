@@ -487,7 +487,8 @@
   .buttons button { gap: 6px; }
   .note { margin-top: 10px; overflow-wrap: anywhere; }
 
-  .problems { display: grid; margin: 0; padding: 0; list-style: none; }
+  /* One column no wider than the card: a long message ellipsizes instead of widening the row past it. */
+  .problems { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
   .problems > li + li { border-top: 1px solid var(--color-border); }
   .problem { display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: var(--row); padding: 6px 4px; text-align: left; color: var(--color-foreground); border-radius: var(--radius-sm); }
   .problem :global(svg) { flex: none; color: var(--color-subtle); transition: transform var(--dur-2) var(--ease-out-quint); }
