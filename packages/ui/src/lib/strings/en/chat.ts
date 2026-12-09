@@ -59,6 +59,8 @@ export const strings = {
     /** The footer of a turn: `Working 12s`, then `Worked 4m 41s`. */
     workingFor: 'Working for {time}',
     workedFor: 'Worked for {time}',
+    /** The footer of a turn the user stopped: it reads at rest, unlike a finished one. */
+    stoppedAfter: 'Stopped after {time}',
     /** A running turn whose machine is out of reach: how old the last word from it is (`{time}` is "28m ago"). */
     lastUpdate: 'Last update {time}',
     lastUpdateNow: 'Last update just now',
@@ -82,6 +84,7 @@ export const strings = {
     findNext: 'Next match (Enter)',
     finishedAt: 'done {time}',
     failedAt: 'failed {time}',
+    stoppedAt: 'stopped {time}',
     /** `{what}` is a list of `backgroundOne` and `backgroundMany` joined by `backgroundJoin`. */
     backgroundRunning: '{what} still running',
     forkOrigin: 'Forked from', forkReturn: 'Send conclusions back', forkSummary: 'Conclusions for the original conversation',

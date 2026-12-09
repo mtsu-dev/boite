@@ -100,7 +100,7 @@
   const ownLabel = $derived(own !== null && spent! - own >= 1000 ? fill(strings.chat.turnOwnTime, { time: elapsed(own) }) : undefined);
   /** A compaction inside a turn counts from when its phase began, which an older core does not send. */
   const compactionSpent = $derived(compactOperation ? spent : observed?.since == null ? null : Math.max(0, now - observed.since));
-  const elapsedLabel = $derived(compactOperation ? turn.status === 'done' ? strings.chat.compactedFor : strings.chat.compactionElapsed : running ? strings.chat.workingFor : strings.chat.workedFor);
+  const elapsedLabel = $derived(compactOperation ? turn.status === 'done' ? strings.chat.compactedFor : strings.chat.compactionElapsed : running ? strings.chat.workingFor : turn.status === 'stopped' ? strings.chat.stoppedAfter : strings.chat.workedFor);
   const usage = $derived(turn.usage);
   const total = $derived(usage === null ? 0 : totalTokens(usage));
   const breakdown = $derived(usage === null ? '' : [
@@ -109,8 +109,9 @@
     fill(strings.chat.cacheTokens, { read: formatTokens(usage.cacheReadTokens), write: formatTokens(usage.cacheWriteTokens) }),
   ].join('\n'));
   const still = $derived(backgroundLabel(background.map((task) => task.kind)));
-  /** A turn over with nothing left running: its time and tokens wait for the pointer. */
-  const settled = $derived((turn.status === 'done' || turn.status === 'stopped') && !still && !compacting);
+  /** A turn over with nothing left running: its time and tokens wait for the pointer. A stop stays on screen, as a failure does:
+      the answer above it is cut short and must not read as complete. */
+  const settled = $derived(turn.status === 'done' && !still && !compacting);
   const quiet = $derived(observed ? Math.max(0, now - observed.at) : 0);
   const activityLabel = $derived(observed ? strings.chat.progress[observed.phase] : null);
   const providerAge = $derived(observed?.providerAt == null ? null : Math.max(0, now - observed.providerAt));
@@ -128,7 +129,7 @@
   const memoryTitle = $derived(memory ? [fold.memory[memory.pass.status], ...(memory.pass.summary && memory.pass.status !== 'running' ? [memory.pass.summary] : [])].join(' · ') : '');
   /** A line that counts steps or carries a memory mark reads at rest: it is what the agent did, not a measurement. */
   const marked = $derived(!!steps || !!memory || compactions.length > 0);
-  const finishedLabel = $derived(turn.finishedAt === null ? '' : fill(turn.status === 'error' ? strings.chat.failedAt : strings.chat.finishedAt, { time: clockTime(turn.finishedAt) }));
+  const finishedLabel = $derived(turn.finishedAt === null ? '' : fill(turn.status === 'error' ? strings.chat.failedAt : turn.status === 'stopped' ? strings.chat.stoppedAt : strings.chat.finishedAt, { time: clockTime(turn.finishedAt) }));
   const tokensLabel = $derived(`${formatTokens(total)} ${strings.units.tokens}`);
   /** Where there is no pointer, a settled line says how long it worked at rest; when it ended and what it spent wait behind one "i". */
   const details = $derived([finishedLabel, total > 0 ? tokensLabel : ''].filter(Boolean).join(' · '));

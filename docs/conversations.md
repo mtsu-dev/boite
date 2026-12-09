@@ -29,6 +29,8 @@ such as a compaction or a memory update; its time, tokens and buttons come when
 you point at the reply, move the keyboard into any part of it or, on a phone,
 tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
+A reply you stopped keeps its line at rest, with a square and Stopped after
+and the time, so a cut-short answer never reads as a finished one.
 The conversation header names what it is waiting on and how long the wait has
 lasted when the start time is available. In the thread list, rows waiting on
 sub-agents (including ones on another machine), pull requests, monitors or
