@@ -86,7 +86,7 @@
 <button class="machine card" class:selected aria-pressed={selected} aria-label={strings.taskManager.machine.show(machineName(machine))} data-testid="task-manager-machine" data-machine-id={machine.id} onclick={onselect}>
   <span class="head">
     <span class="icon"><MachineIcon icon={machine.icon} os={store.core?.os} size={18} /></span>
-    <span class="name"><span class="ui-label">{machineName(machine)}</span>{#if details}<small>{details}</small>{/if}</span>
+    <span class="name"><span class="ui-label">{machineName(machine)}</span>{#if details}<small title={details}>{details}</small>{/if}</span>
     {#if store.connection === 'ready'}<span class="count ui-label">{strings.taskManager.machine.agentCount(agents)}</span>{/if}
   </span>
   {#if reading}
@@ -140,7 +140,10 @@
   .line small { overflow: hidden; text-overflow: ellipsis; }
   .line b { flex: none; margin-left: auto; font-size: var(--text-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
   .none { color: var(--color-subtle); }
-  .spark { display: block; width: 100%; height: 24px; }
+  /* A faint plot behind each line: a flat reading at 0% reads as a chart, not as a rule between two rows. */
+  .spark { display: block; width: 100%; height: 24px; border-radius: var(--radius-sm); }
+  .spark.cpu { background: color-mix(in oklch, var(--series-1) 7%, transparent); }
+  .spark.gpu { background: color-mix(in oklch, var(--series-2) 7%, transparent); }
   .spark path { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
   .spark .area { stroke: none; opacity: 0.14; }
   .spark.cpu path { stroke: var(--series-1); }

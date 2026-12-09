@@ -671,8 +671,9 @@ export class FakeContext {
       trace: os === 'windows' ? {
         os,
         mode: 'events',
+        reason: 'jobs',
         note: 'Job object completion port: every process this thread launched is reported exactly, including the ones its children launched.'
-      } : { os, mode: 'poll', note: 'direct children only; Job Objects are Windows-only' }
+      } : { os, mode: 'poll', reason: 'children', note: 'direct children only; Job Objects are Windows-only' }
     };
     this.scheduler = {
       running: [],

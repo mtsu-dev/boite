@@ -10,6 +10,11 @@ export const fr: Translation = {
     placeholder: 'Une règle par ligne',
     empty: 'Aucune règle pour l\'instant : il fait comme avant.',
     propose: 'Partir des listes proposées',
+    problems: {
+      count: '{count} règles ici : gardez-en {max} au plus, une par ligne.',
+      long: 'Une règle tient en {max} caractères au plus : raccourcissez la plus longue.',
+      twice: '« {line} » figure deux fois : gardez-la une seule fois.',
+    },
     proposed: {
       alone: ['lire', 'chercher', 'préparer un correctif ou un brouillon', 'commiter en local'],
       ask: ['pousser', 'fusionner', 'envoyer un message ou un mail', 'écrire sur un service extérieur', 'toucher un serveur', 'dépenser'],

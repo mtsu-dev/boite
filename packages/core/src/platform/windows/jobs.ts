@@ -275,10 +275,11 @@ export function jobsCapability(): TraceCapability {
   if (native === null) {
     // Nothing has been spawned yet, so nothing was loaded: this says what the
     // Windows path will do, and a later failure moves it to `poll`.
-    if (nativeError === null) return { os, mode: 'events', note: EVENTS_NOTE };
+    if (nativeError === null) return { os, mode: 'events', reason: 'jobs', note: EVENTS_NOTE };
     return {
       os,
       mode: 'poll',
+      reason: 'jobs-unavailable',
       note: `Job Objects unavailable (${nativeError}); direct children only`,
     };
   }
@@ -289,10 +290,11 @@ export function jobsCapability(): TraceCapability {
     return {
       os,
       mode: 'poll',
+      reason: 'port-failed',
       note: `every process is in its thread Job Object, but the completion port worker failed (${workerFailure}), so starts and exits are polled every 500 ms${suffix}`,
     };
   }
-  return { os, mode: 'events', note: `${EVENTS_NOTE}${suffix}` };
+  return { os, mode: 'events', reason: 'jobs', note: `${EVENTS_NOTE}${suffix}` };
 }
 
 export function assignToThreadJob(threadId: string, pid: number): boolean {

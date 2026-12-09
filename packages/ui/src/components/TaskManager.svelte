@@ -2,7 +2,7 @@
   import Notice from './Notice.svelte';
   import { isThisPC, machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import { errorText } from '../lib/errors';
-  import { ArrowDown, ArrowUp, ChevronDown, Cpu, Gpu, HardDrive, MemoryStick, Network, Search, CircleAlert } from '@lucide/svelte';
+  import { ArrowDown, ArrowUp, ChevronDown, Cpu, Gpu, HardDrive, MemoryStick, Network, Search, CircleAlert, X } from '@lucide/svelte';
   import type { AgentResourceSnapshot, AgentResourceUsage, MachineResourceSnapshot, ResourceByteUsage } from '@boite/contracts';
   import { RpcErrorCode } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
@@ -37,6 +37,7 @@
   let error = $state<string | null>(null);
   let unsupported = $state(false);
   let query = $state('');
+  let searchField = $state<HTMLInputElement>();
   let sort = $state<'memory' | 'cpu' | 'gpu' | 'disk' | 'network'>('memory');
   let confirming = $state<string | null>(null);
   let stopping = $state<string | null>(null);
@@ -143,7 +144,7 @@
     {/if}
   </div>
   <div class="toolbar">
-    <label class="search"><Search size={16} /><input type="search" bind:value={query} placeholder={strings.taskManager.search} aria-label={strings.taskManager.search} data-testid="task-manager-search" /></label>
+    <label class="search"><Search size={16} /><input type="search" bind:this={searchField} bind:value={query} placeholder={strings.taskManager.search} aria-label={strings.taskManager.search} data-testid="task-manager-search" />{#if query}<button type="button" class="ghost icon small clear" aria-label={strings.taskManager.clearSearch} title={strings.taskManager.clearSearch} onclick={() => { query = ''; searchField?.focus(); }} data-testid="task-manager-search-clear"><X size={14} /></button>{/if}</label>
     <Menu items={(agentGpu ? ['memory', 'cpu', 'gpu', 'disk', 'network'] as const : ['memory', 'cpu', 'disk', 'network'] as const).map(id => ({ id, label: strings.taskManager.sort[id], active: sort === id }))} onpick={id => (sort = id as typeof sort)} label={strings.taskManager.sortBy} placement="bottom" testid="task-manager-sort"><span class="ui-label">{strings.taskManager.sort[sort === 'gpu' && !agentGpu ? 'memory' : sort]}</span><ChevronDown size={13} /></Menu>
   </div>
   {#if error}
@@ -196,6 +197,8 @@
 </div>
 
 <style>
+  /* The page reflows on its own width, which the settings sidebar narrows, not on the window's. */
+  .task-manager { container: task-manager / inline-size; }
   .overview { display: flex; align-items: center; gap: 24px; padding: 16px; margin-bottom: 16px; }
   /* The page's card rules read these as rows: they are one row, with no line over each figure. */
   .page.task-manager > .overview.card > * { border-top: 0; }
@@ -206,6 +209,8 @@
   .heading small { display: flex; gap: 12px; }
   .heading small > span { display: flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
   .overview strong { font-size: var(--text-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
+  /* A figure and its unit, "1.0 GB of 1.5 GB", stay on one line. */
+  .overview strong, .overview small, .live { white-space: nowrap; }
   .overview span, .overview small, dt, small, .status { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .live { display: flex; align-items: center; gap: 6px; margin-left: auto; }
   .live > span[aria-hidden] { width: 6px; height: 6px; border-radius: 50%; background: var(--color-success); }
@@ -213,6 +218,9 @@
   .toolbar { display: flex; gap: 12px; align-items: center; max-width: var(--settings-width); margin-bottom: 16px; }
   .search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0 12px; border: 1px solid var(--color-edge); border-radius: var(--radius-md); }
   .search input { width: 100%; min-width: 0; border: 0; background: transparent; padding: 10px 0; }
+  /* The field's own clear, drawn like the search icon, in place of the engine's. */
+  .search input::-webkit-search-cancel-button { display: none; }
+  .search .clear { flex: none; color: var(--color-muted-foreground); }
   .agent { margin-bottom: 12px; padding: 16px; }
   .identity { display: flex; align-items: center; gap: 10px; }
   .title { min-width: 0; flex: 1; display: grid; justify-content: stretch; justify-items: start; gap: 4px; padding: 0; text-align: left; }
@@ -229,5 +237,5 @@
   .unavailable { font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 14px; font-size: var(--text-sm); }
   .error-notice { margin-bottom: 16px; }
-  @media (max-width: 720px) { .metrics, .metrics.gpu { grid-template-columns: repeat(2, minmax(0, 1fr)); } .machines { grid-template-columns: minmax(0, 1fr); } .overview { gap: 16px; flex-wrap: wrap; } .live { width: 100%; margin-left: 0; } .status { display: none; } }
+  @container task-manager (max-width: 720px) { .metrics, .metrics.gpu { grid-template-columns: repeat(2, minmax(0, 1fr)); } .machines { grid-template-columns: minmax(0, 1fr); } .overview { gap: 16px; flex-wrap: wrap; } .live { width: 100%; margin-left: 0; } .status { display: none; } }
 </style>

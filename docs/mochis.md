@@ -229,7 +229,8 @@ on the right, each on its own tab; pressing the one that is lit closes it.
 
 - Activity (the clock): while it has something in hand, a Now card with the
   step, a timer and its last steps, what it waits on, its failure or its
-  pause; then Today, how often it woke on its own today and what it spent in
+  pause; then Today, how often it woke on its own today (a Run now is yours
+  and does not count) and what it spent in
   all, your messages included, beside its daily budget when it has one; then
   the threads it started, was entrusted or follows, with their state, pull
   request and checks. A thread with no pull request of its own shows the one
@@ -364,6 +365,11 @@ writing to an outside service, touching a server and spending money on a
 card; never force-pushing, deleting a thread or reading a password. A mochi
 made before these lists has none and works as it did; press Start from the
 proposed lists in its settings to give it some. Only you write the lists.
+The proposed rules show in the app's language, and switch with it; a rule you
+wrote stays as you wrote it. Mochis started from the proposed lists share
+them, so merging them adds no line. A list past eight lines, a rule past 120
+characters or a rule listed twice stays in its box with the reason under it,
+and nothing saves until you fix it.
 
 The lists are rules the mochi follows, not a lock: its permission mode still
 decides what its tools may run.

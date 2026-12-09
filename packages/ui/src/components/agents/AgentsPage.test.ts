@@ -210,6 +210,13 @@ test("a desktop's Mochis page is the open mochi's conversation, the list left to
     expect(store.page).toBe('agents');
     // The form stands in the conversation's place, whatever thread the Store keeps open.
     expect(agentsChat.shown).toBe(false);
+    // An error the form raised leaves with it: Cancel takes its bar away too.
+    view.error = 'alone: refused';
+    await vi.waitFor(() => { flushSync(); expect(document.querySelector('.agent-error')).not.toBeNull(); });
+    [...document.querySelectorAll<HTMLButtonElement>('[data-testid=agent-editor] button')].find(button => button.textContent === strings.common.cancel)!.click();
+    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=agent-editor]')).toBeNull(); });
+    expect(view.error).toBe('');
+    expect(document.querySelector('.agent-error')).toBeNull();
   } finally {
     if (desk) unmount(desk);
     if (bar) unmount(bar);

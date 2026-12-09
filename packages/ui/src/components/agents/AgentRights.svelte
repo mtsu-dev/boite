@@ -1,9 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { AGENT_RIGHTS_LISTS, checkRightsList, type AgentProfile, type AgentRights, type AgentRightsList } from '@boite/contracts';
+  import { AGENT_RIGHTS_LISTS, type AgentProfile, type AgentRights, type AgentRightsList } from '@boite/contracts';
+  import { proposedRights, rightsListProblem, shownRight, storedRight, type RightsListProblem } from '../../lib/agent-rights';
   import type { AgentsView } from '../../lib/agents.svelte';
   import { errorText } from '../../lib/errors';
-  import { strings } from '../../lib/strings';
+  import { fill, strings } from '../../lib/strings';
 
   /**
    * A mochi's rights in three lists (`AgentProfile.rights`): what it does
@@ -13,17 +14,23 @@
    * identity form's autosave, whose events stop here. While a mochi is being
    * created, `draft` holds them, from the proposed lists, for the creation.
    * A mochi made before the lists keeps none until the owner starts from the
-   * proposed ones.
+   * proposed ones. A proposed line is stored as the core writes it and shown
+   * in the app's language (lib/agent-rights.ts). Lines a list cannot keep
+   * are left in its field with the reason under it, and nothing saves.
    */
   let { view, agent, draft = $bindable() }: { view: AgentsView; agent: AgentProfile | null; draft?: AgentRights } = $props();
   const labels = $derived(strings.agentRights);
   const owner = $derived(view.store.owner);
-  const proposed = (): AgentRights => ({ alone: [...labels.proposed.alone], ask: [...labels.proposed.ask], never: [...labels.proposed.never] });
   // A creation starts from the proposed lists, once: the form keeps what the owner makes of them.
-  untrack(() => { if (agent === null && draft === undefined) draft = proposed(); });
+  untrack(() => { if (agent === null && draft === undefined) draft = proposedRights(); });
   const rights = $derived<AgentRights | null>(agent === null ? draft ?? null : agent.rights ?? null);
   const empty = $derived(rights === null || AGENT_RIGHTS_LISTS.every((list) => rights[list].length === 0));
   let busy = $state(false);
+  let problems = $state<Partial<Record<AgentRightsList, RightsListProblem>>>({});
+  const shown = (list: AgentRightsList): string => (rights?.[list] ?? []).map((line) => shownRight(line, labels.proposed)).join('\n');
+  const problemText = (problem: RightsListProblem): string => problem.kind === 'twice'
+    ? fill(labels.problems.twice, { line: shownRight(problem.line, labels.proposed) })
+    : fill(labels.problems[problem.kind], { count: String(problem.kind === 'count' ? problem.count : 0), max: String(problem.max) });
 
   const stop = (event: Event) => event.stopPropagation();
 
@@ -48,14 +55,16 @@
 
   async function edit(list: AgentRightsList, field: HTMLTextAreaElement): Promise<void> {
     const before = rights?.[list] ?? [];
-    const lines = field.value.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+    const lines = field.value.split('\n').map((line) => storedRight(line, labels.proposed)).filter((line) => line.length > 0);
+    // The owner fixes the lines where they typed them: the field keeps them and says why.
+    const problem = rightsListProblem(lines);
+    if (problem) { problems = { ...problems, [list]: problem }; return; }
+    if (problems[list]) { const { [list]: _fixed, ...rest } = problems; problems = rest; }
     if (lines.join('\n') === before.join('\n')) return;
-    const checked = checkRightsList(lines, list);
-    if (!checked.ok) { view.error = checked.message; field.value = before.join('\n'); return; }
-    const next: AgentRights = { alone: rights?.alone ?? [], ask: rights?.ask ?? [], never: rights?.never ?? [], [list]: checked.value };
+    const next: AgentRights = { alone: rights?.alone ?? [], ask: rights?.ask ?? [], never: rights?.never ?? [], [list]: lines };
     const none = AGENT_RIGHTS_LISTS.every((key) => next[key].length === 0);
     // A refused save puts the field back where the record stands.
-    if (!await save(none ? null : next)) field.value = before.join('\n');
+    if (!await save(none ? null : next)) field.value = shown(list);
   }
 </script>
 
@@ -65,15 +74,17 @@
   {#if empty && agent !== null}
     <div class="agent-rights-empty">
       <p class="hint" data-testid="agent-rights-empty">{labels.empty}</p>
-      {#if owner}<button type="button" class="small" disabled={busy} onclick={() => void save(proposed())} data-testid="agent-rights-propose"><span class="ui-label">{labels.propose}</span></button>{/if}
+      {#if owner}<button type="button" class="small" disabled={busy} onclick={() => void save(proposedRights())} data-testid="agent-rights-propose"><span class="ui-label">{labels.propose}</span></button>{/if}
     </div>
   {/if}
   <div class="agent-rights-lists">
     {#each AGENT_RIGHTS_LISTS as list (list)}
       <label class="rulebox" class:never={list === 'never'} data-testid="agent-rights-{list}">
         <b>{labels[list]}</b>
-        <textarea rows={Math.max(2, (rights?.[list].length ?? 0) + 1)} value={(rights?.[list] ?? []).join('\n')} placeholder={labels.placeholder}
-          readonly={!owner} disabled={busy} onchange={(event) => void edit(list, event.currentTarget)} data-testid="agent-rights-{list}-lines"></textarea>
+        <textarea rows={Math.max(2, (rights?.[list].length ?? 0) + 1)} value={shown(list)} placeholder={labels.placeholder}
+          readonly={!owner} disabled={busy} aria-invalid={problems[list] ? 'true' : undefined} aria-describedby={problems[list] ? `agent-rights-${list}-problem` : undefined}
+          onchange={(event) => void edit(list, event.currentTarget)} data-testid="agent-rights-{list}-lines"></textarea>
+        {#if problems[list]}<span class="rights-problem" id="agent-rights-{list}-problem" role="alert" data-testid="agent-rights-{list}-problem">{problemText(problems[list])}</span>{/if}
       </label>
     {/each}
   </div>
@@ -111,6 +122,8 @@
   }
   .agent-rights .rulebox textarea:focus-visible { outline: none; color: var(--color-foreground); }
   .rulebox:focus-within { border-color: var(--color-accent); }
+  .rulebox:has(.rights-problem) { border-color: var(--color-danger); }
+  .rights-problem { color: var(--color-danger); font-size: var(--text-xs); }
   /* A phone: one list under the other. */
   @media (max-width: 640px) {
     .agent-rights-lists { grid-template-columns: minmax(0, 1fr); }

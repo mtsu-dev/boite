@@ -14,7 +14,7 @@ import { withLoad } from '../threads/records.ts';
 import { AgentsRepository } from './repository.ts';
 import { AgentEntrustments } from './entrust.ts';
 import { ResidentAgents } from './resident.ts';
-import { AgentRoutines } from './routines.ts';
+import { AgentRoutines, RUN_NOW_REQUEST } from './routines.ts';
 import { AgentTriggers } from './triggers.ts';
 import { AgentMailboxes } from './mail/mailboxes.ts';
 import { AgentProjects } from './projects.ts';
@@ -61,6 +61,8 @@ function quotedPrefix(text: string, max: number, note: string): string {
 const CONTEXT = 'agents:context:';
 /** Answers the user has not read on an agent's thread, counted since it was last read. */
 const UNREAD = 'agents:unread:';
+/** The first request id past every Run now one: the range `turn_requests`' key reads them through. */
+const RUN_NOW_END = `${RUN_NOW_REQUEST.slice(0, -1)}${String.fromCharCode(RUN_NOW_REQUEST.charCodeAt(RUN_NOW_REQUEST.length - 1) + 1)}`;
 
 /**
  * The first turn of a new agent: it introduces itself, schedules what its
@@ -754,15 +756,18 @@ export class AgentStore {
    * `turns_by_thread_queue` (whose `started_at IS NOT NULL` the query repeats):
    * an agent thread gathers thousands of turns, today's are a few. A turn
    * still waiting in the queue counts once it starts. The cost is the
-   * budget's (`agentSpend`): priced from usage, subagents included.
+   * budget's (`agentSpend`): priced from usage, subagents included. A wake
+   * is a routine or event turn it started on its own: a Run now, started
+   * under `RUN_NOW_REQUEST`, is the owner's and counts as a turn only.
    */
   #today(threadId: string, since: number): AgentStatus['today'] {
     const held = this.#todays.get(threadId);
     if (held?.since === since) return { ...held.today };
     const counts = this.core.journal.db.query(`SELECT COUNT(*) AS turns,
-      COALESCE(SUM(json_extract(execution, '$.operation') IN ('routine', 'event')), 0) AS wakes,
+      COALESCE(SUM(json_extract(execution, '$.operation') IN ('routine', 'event') AND NOT EXISTS (SELECT 1 FROM turn_requests r
+        WHERE r.thread_id = turns.thread_id AND r.request_id >= ?2 AND r.request_id < ?3 AND r.turn_id = turns.id)), 0) AS wakes,
       COALESCE(SUM(COALESCE(quiet, 0) <> 0), 0) AS quiet
-      FROM turns INDEXED BY turns_by_thread_queue WHERE thread_id = ? AND queued_at >= ? AND started_at IS NOT NULL`).get(threadId, since) as Omit<AgentStatus['today'], 'costUsd'>;
+      FROM turns INDEXED BY turns_by_thread_queue WHERE thread_id = ?1 AND queued_at >= ?4 AND started_at IS NOT NULL`).get(threadId, RUN_NOW_REQUEST, RUN_NOW_END, since) as Omit<AgentStatus['today'], 'costUsd'>;
     const today = { ...counts, costUsd: agentSpend(this.core, threadId, since).costUsd };
     this.#todays.set(threadId, { since, today });
     return { ...today };

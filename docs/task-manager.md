@@ -10,8 +10,10 @@ speakers.
 1. Open Settings, Task manager. A card shows each connected machine: CPU and
    GPU over the last minute, memory with the share Boite's agents hold, and
    the free space of each fixed disk, in red when less than 10% is free.
+   Hover the line under the machine's name to read its full system, processor
+   and GPU names.
 2. Pick a machine's card to list its live processes, grouped by agent.
-3. Use Find an agent to search, and Sort by usage to order them by Most
+3. Use Find an agent to search (its X clears the search), and Sort by usage to order them by Most
    memory, Most CPU, Most disk activity or Most network activity. Most GPU
    is added on a machine that measures each agent's GPU share.
 4. To end an agent's work, press Stop processes and confirm. Every process of
@@ -43,9 +45,14 @@ What Boite measures for the whole machine depends on the system:
 ## One conversation's processes
 
 The panel's Processes surface lists the processes of the conversation on screen,
-running ones first, then recent starts. Expand a row for its command, path,
-process IDs, CPU time and I/O. The header says All child processes tracked on
-Windows, or Limited process tracking elsewhere.
+running ones first, then recent starts. Each row shows its command under the
+program's name, how long it ran and its peak memory; on Linux a process whose
+peak stayed under Boite's own shows none, since the system cannot tell the two
+apart. The same command that ended the same way several times is one row,
+marked with its number of runs. Expand a row for its command, path, process
+IDs, CPU time and I/O. The header says All child processes tracked on Windows,
+or Limited process tracking elsewhere; open it to read what this machine can
+see.
 
 ## Protect the machine
 

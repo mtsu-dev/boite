@@ -290,6 +290,17 @@ test('a due routine wakes the agent with a routine turn and records how it ended
   expect(status.today.wakes).toBe(2);
 });
 
+test('Run now is the owner\'s own start: today counts it as a turn, not as a wake on its own', async () => {
+  const { agent } = await makeAgent(h, client);
+  const saved = await routine(agent.id);
+  const before = (await client.call('agents.snapshot', {})).status[0]!.today;
+  await client.call('agents.routine.run', { routineId: saved.id, requestId: 'by-hand-1' });
+  await waitFor(() => read(saved.id).lastOutcome === 'done');
+  const after = (await client.call('agents.snapshot', {})).status[0]!.today;
+  expect(after.turns).toBe(before.turns + 1);
+  expect(after.wakes).toBe(before.wakes);
+});
+
 test('a failed occurrence never blocks the next; a running one skips the next and still moves on', async () => {
   let fail = true;
   const driver = scripted(ctx => ctx.prompt.includes('Look at the open') ? { text: 'Checked.', status: fail ? 'error' : 'done', hold: ctx.prompt.includes('HOLD') } : { text: 'Hello.' });

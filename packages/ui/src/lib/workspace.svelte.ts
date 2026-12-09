@@ -61,9 +61,11 @@ export function isThisPC(machine: Machine): boolean {
  * which tells nobody apart, and a phone or a browser that reaches a computer is not that computer.
  */
 export function machineName(machine: Machine): string {
-  if (!localDefault(machine.label)) return machine.label;
-  // A default saved in another language, or on a machine reached by address, speaks the app's language now.
-  return machine.store.core?.hostname || strings.machines.local;
+  const own = machine.store.core?.hostname;
+  // A machine listed under the address it was reached at, as a paired phone lists it, is shown by the name it says.
+  if (own && (localDefault(machine.label) || machine.label === hostOf(machine.store.endpointUrl))) return own;
+  // A default saved in another language speaks the app's language now.
+  return localDefault(machine.label) ? strings.machines.local : machine.label;
 }
 
 /** A machine in a list of machines: this computer by its name and "(you)", once it has a name of its own. */

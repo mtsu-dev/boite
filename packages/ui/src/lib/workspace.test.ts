@@ -86,6 +86,10 @@ test('"This computer" is never what a device that reaches another machine calls 
   expect(listedName({ id: 'https://studio.tail.test', label: 'This computer', store: remote })).toBe('studio');
   // A name the user gave stays, and a core that says nothing keeps the label it has.
   expect(machineName({ id: 'https://studio.tail.test', label: 'Desk', store: remote })).toBe('Desk');
+  // A phone that paired through the address lists the machine under it until named: the machine's name is shown.
+  const paired = { ...remote, endpointUrl: 'http://127.0.0.1:7337' } as unknown as Store;
+  expect(machineName({ id: 'http://127.0.0.1:7337', label: '127.0.0.1:7337', store: paired })).toBe('studio');
+  expect(machineName({ id: 'http://127.0.0.1:7337', label: 'studio (127.0.0.1:7337)', store: paired })).toBe('studio (127.0.0.1:7337)');
   const silent = { ...remote, core: null } as unknown as Store;
   expect(machineName({ id: 'local', label: 'This computer', store: silent })).toBe('This computer');
 });

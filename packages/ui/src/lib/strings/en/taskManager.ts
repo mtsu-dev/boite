@@ -4,7 +4,7 @@ export const strings = {
     agents: 'Agents', live: 'Updated every 2 seconds', paused: 'Updates paused', disconnected: 'Machine disconnected',
     loading: 'Reading agent usage', unsupported: 'Update Boite on this machine to see agent usage.',
     loadFailed: 'The task manager could not load. Try again.',
-    search: 'Find an agent', noMatches: 'No matching agents.', sortBy: 'Sort by usage',
+    clearSearch: 'Clear the search', search: 'Find an agent', noMatches: 'No matching agents.', sortBy: 'Sort by usage',
     sort: { memory: 'Most memory', cpu: 'Most CPU', gpu: 'Most GPU', disk: 'Most disk activity', network: 'Most network activity' },
     disk: 'Disk', network: 'Network', read: 'Read', write: 'Write', download: 'Download', upload: 'Upload',
     observed: 'Observed', unavailableHint: 'No measurement is available yet, or this counter is unsupported. A missing value does not mean zero usage.',

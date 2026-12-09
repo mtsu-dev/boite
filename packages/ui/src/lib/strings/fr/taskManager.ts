@@ -6,7 +6,7 @@ export const fr: Translation = {
     agents: 'Agents', live: 'Actualisé toutes les 2 secondes', paused: 'Actualisation en pause', disconnected: 'Machine déconnectée',
     loading: 'Lecture de la consommation des agents', unsupported: 'Mettez Boite à jour sur cette machine pour voir la consommation des agents.',
     loadFailed: 'Le gestionnaire des tâches n’a pas pu se charger. Réessayez.',
-    search: 'Trouver un agent', noMatches: 'Aucun agent correspondant.', sortBy: 'Trier par consommation',
+    clearSearch: 'Effacer la recherche', search: 'Trouver un agent', noMatches: 'Aucun agent correspondant.', sortBy: 'Trier par consommation',
     sort: { memory: 'Plus de mémoire', cpu: 'Plus de CPU', gpu: 'Plus de GPU', disk: 'Plus d’activité disque', network: 'Plus d’activité réseau' },
     disk: 'Disque', network: 'Réseau', read: 'Lecture', write: 'Écriture', download: 'Réception', upload: 'Envoi',
     observed: 'Observé', unavailableHint: 'Aucune mesure disponible pour le moment, ou ce compteur est non pris en charge. Une valeur absente ne signifie pas une consommation nulle.',
