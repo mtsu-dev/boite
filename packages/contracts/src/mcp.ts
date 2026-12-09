@@ -130,7 +130,16 @@ export interface McpProbeResult {
   serverVersion?: string;
   tools: McpTool[];
   error?: string;
+  /**
+   * Why a test failed, when the client can say it in its own language:
+   * `commandMissing`, a stdio server whose command is not installed on this
+   * machine; `timeout`, a server that did not answer before the test's
+   * deadline. `error` keeps the detail either way.
+   */
+  failure?: McpProbeFailure;
 }
+
+export type McpProbeFailure = 'commandMissing' | 'timeout';
 
 /** One installed server as a mochi's settings show it. */
 export interface McpConnector {

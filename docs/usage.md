@@ -27,7 +27,8 @@ Open Settings, Usage.
   the same usage in the overall totals and lists the project and its
   conversations again when the owner adds the folder back. Purging deleted
   conversations keeps their totals. An incognito conversation keeps nothing.
-- Each provider keeps its own colour on every chart.
+- Each provider keeps its own colour on every chart. On a conversation's
+  page its biggest model takes that colour and its other models their own.
 - A machine that is not connected is named above the page and left out of
   the totals.
 - On a phone, Usage and Limits are separate entries under Agents in Settings.
@@ -59,6 +60,8 @@ signed-in accounts, such as 5 hours and Weekly, with their reset times.
   reports no limit is not offered there.
 - Refresh quotas asks the providers again. A failed read keeps the last
   reading, dimmed and labelled Last successful reading.
+- Pin model quotas puts a card over the app with the limits of the model in
+  use. The button shows once Boite has read a limit.
 - With a banked Claude or Codex reset, Use reset consumes the one closest to
   expiring, after a confirmation. It cannot be undone.
 - The tray icon and the gauge beside Settings at the foot of the sidebar open the same

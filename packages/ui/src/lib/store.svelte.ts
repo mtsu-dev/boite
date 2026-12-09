@@ -104,17 +104,17 @@ export class Store {
   readonly #ctx = new StoreContext(this);
   machineId = '';
   visible = $state(true);
-  #error = $state<{ message: string; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean; device?: () => string } | null>(null);
+  #error = $state<{ message: () => string /* read when shown: it follows the language */; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean; device?: true } | null>(null);
   errorThreadId = $state<string | null>(null);
 
-  get error(): string | null { return this.#error?.device?.() ?? this.#error?.message ?? null; }
+  get error(): string | null { return this.#error?.message() ?? null; }
   /** The error is a notice about this device (`deviceNotice`), not about the machine: Machines and updates leaves it to the toast. */
-  get errorDevice(): boolean { return this.#error?.device !== undefined; }
+  get errorDevice(): boolean { return this.#error?.device === true; }
   get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
   /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
   get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
   set error(value: string | null) {
-    this.#error = value === null ? null : { message: value, severity: 'major', offline: false };
+    this.#error = value === null ? null : { message: () => value, severity: 'major', offline: false };
     this.errorThreadId = null;
   }
 
@@ -126,13 +126,13 @@ export class Store {
    */
   /** A notice about this device shown on this machine's view, read again when the app's language changes. */
   deviceNotice(text: () => string, severity: 'minor' | 'major' = 'major'): void {
-    this.#error = { message: text(), severity, offline: false, device: text };
+    this.#error = { message: text, severity, offline: false, device: true };
     this.errorThreadId = null;
   }
 
   reportError(error: unknown, severity: 'minor' | 'major' = 'major'): void {
     const offline = wasClosed(error) || (wasDropped(error) && this.connection !== 'ready');
-    this.#error = { message: this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) };
+    this.#error = { message: () => this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) };
     this.errorThreadId = null;
   }
 

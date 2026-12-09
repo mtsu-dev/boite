@@ -209,9 +209,13 @@
   async function pick(patch: PickPatch) {
     if (!choice || picking) return;
     const thread = store.openThread;
+    // The row already ticked changes nothing: the effort and speed picked for it stay.
+    const changedModel = (patch.providerId !== undefined && patch.providerId !== choice.providerId)
+      || (patch.accountId !== undefined && patch.accountId !== choice.accountId)
+      || (patch.model !== undefined && patch.model !== choice.model);
 
     if (thread) {
-      const changedModel = patch.model !== undefined || patch.accountId !== undefined;
+      if (!changedModel && patch.effort === undefined && patch.speed === undefined) return;
       const target = { ...choice, ...patch, effort: patch.effort !== undefined ? patch.effort : changedModel ? null : choice.effort, speed: patch.speed !== undefined ? patch.speed : changedModel ? null : choice.speed ?? null };
       const expectedSelectionVersion = thread.selectionVersion ?? 0;
       picking = true;
@@ -267,8 +271,8 @@
     }
 
     const picked = { ...choice, ...patch };
-    const changed = picked.providerId !== choice.providerId || picked.accountId !== choice.accountId || picked.model !== choice.model;
-    choice = { ...picked, effort: patch.effort ?? store.defaultEffortOf(picked.providerId, picked.accountId, picked.model), speed: changed ? null : picked.speed };
+    const effort = patch.effort !== undefined || changedModel ? patch.effort ?? store.defaultEffortOf(picked.providerId, picked.accountId, picked.model) : choice.effort;
+    choice = { ...picked, effort, speed: changedModel ? null : picked.speed };
     store.remember(choice);
   }
 
@@ -345,8 +349,8 @@
         <span class="ui-chip signed-out" data-testid="composer-provider-off" title={sentence} aria-label={sentence}><span class="ui-label">{strings.providerSettings.off}</span></span>
       {/if}
     {/if}
-    {#if bound && showContext}
-      <!-- The context is its own quiet item of the row, after the chips that set something. -->
+    {#if showContext}
+      <!-- The context is its own quiet item of the row, after the chips that set something; a draft shows it empty. -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="context-control" oncontextmenu={(event) => controlMenu(event, store, 'header.context')}><ContextControl {store} /></div>
     {/if}

@@ -138,9 +138,24 @@
     selection = checked ? [...selection, projectId] : selection.filter(id => id !== projectId);
   }
 
+  /**
+   * The form checks its own fields: the Linux webview refuses a bad field
+   * without drawing any message, so Save looked dead. The first refused field
+   * takes the focus and the line under the form says what it needs.
+   */
+  function refusal(form: HTMLFormElement): string | null {
+    const control = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:invalid, textarea:invalid');
+    if (!control) return null;
+    const field = control.labels?.[0]?.querySelector('span')?.textContent?.trim() || control.getAttribute('aria-label') || control.placeholder || t.name;
+    control.focus();
+    return control.validity.typeMismatch && control.type === 'url' ? fill(t.urlInvalid, { field }) : fill(t.fieldMissing, { field });
+  }
+
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (pending) return;
+    const refused = refusal(event.currentTarget as HTMLFormElement);
+    if (refused !== null) { error = refused; return; }
     pending = true;
     error = '';
     try {
@@ -168,7 +183,7 @@
 </script>
 
 <SettingsSection title={server ? fill(t.editServer, { name: server.name }) : preset ? fill(t.addPreset, { name: defaultName ?? preset.name }) : t.addCustom} testid="mcp-form">
-  <form onsubmit={save}>
+  <form novalidate onsubmit={save}>
     {#if preset && !customized}
       {#each fields as field (field.key)}
         <label class="input-field">

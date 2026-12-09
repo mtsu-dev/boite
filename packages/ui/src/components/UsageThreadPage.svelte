@@ -220,7 +220,7 @@
             <table data-testid="usage-thread-turns">
               <thead>
                 <tr>
-                  <th>{strings.usage.day}</th>
+                  <th>{strings.usage.finished}</th>
                   <th>{strings.usage.model}</th>
                   <th class="num">{strings.usage.tokens}</th>
                   <th class="num wide">{strings.usage.output}</th>

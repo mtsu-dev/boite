@@ -818,3 +818,31 @@ test('a model the core already listed is picked at once, even while its list is 
   hold = false;
   await waitFor(() => !store.isProbing('claude', store.draftChoice!.accountId));
 });
+
+test('Tab walks round the open picker and never reaches the chips under it', async () => {
+  await mountAt('recent');
+  document.querySelector<HTMLButtonElement>('[data-testid=composer-picker]')!.click();
+  await waitFor(() => document.querySelector('[data-testid=picker-refresh]') !== null);
+  const menu = query<HTMLElement>('[data-testid=composer-picker-menu]');
+  const stops = [...menu.querySelectorAll<HTMLElement>('button, input, [tabindex]')].filter((element) => element.tabIndex >= 0 && !element.matches(':disabled'));
+  expect(stops.length).toBeGreaterThan(0);
+  // From the last stop, Tab comes back to the first; from the first, Shift+Tab goes to the last.
+  stops.at(-1)!.focus();
+  const forward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  stops.at(-1)!.dispatchEvent(forward);
+  flushSync();
+  expect(forward.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(stops[0]);
+  const back = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+  stops[0]!.dispatchEvent(back);
+  flushSync();
+  expect(back.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(stops.at(-1));
+  // Inside, Tab is the browser's own.
+  if (stops.length > 1) {
+    const inside = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    stops[0]!.focus();
+    stops[0]!.dispatchEvent(inside);
+    expect(inside.defaultPrevented).toBe(false);
+  }
+});

@@ -7,7 +7,8 @@ you keep writing while the agent works.
 ## Read the context meter
 
 The ring at the right of the message bar fills as the conversation grows.
-It stays clickable before the first measurement and below 70% used. From 70%,
+It stays clickable before the first measurement, on a new conversation too,
+and below 70% used. From 70%,
 it also shows the percentage of context left. Hover it, focus it or tap it to
 see the exact counts:
 

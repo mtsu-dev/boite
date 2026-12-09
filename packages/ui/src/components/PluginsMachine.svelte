@@ -9,7 +9,8 @@
   import PolicyLock from './PolicyLock.svelte';
   import { Download, ExternalLink, Play, Plus, Puzzle, RefreshCw, RotateCw, Search, ShieldAlert, Square, TriangleAlert } from '@lucide/svelte';
   import type { PluginAdds, PluginAppState, PluginGatewayState, PluginManifest, PluginPermission, PluginPool, PluginPreview, PluginRejected, PluginSettingValue, PluginState, PluginUpdates, RpcParams } from '@boite/contracts';
-  import { PLUGIN_ADD_SECTION, PLUGIN_PERMISSIONS, gatewayDashboardReachable } from '@boite/contracts';
+  import { PLUGIN_ADD_SECTION, PLUGIN_PERMISSIONS, RpcErrorCode, gatewayDashboardReachable } from '@boite/contracts';
+  import { RpcFailure } from '../lib/client';
   import { pluginUi } from '../lib/plugin-ui.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import { besideCore } from '../lib/gateway-dashboard';
@@ -220,7 +221,9 @@
     try {
       preview = await client.call('plugins.inspect', { url: url.trim(), ...(ref.trim() ? { ref: ref.trim() } : {}) });
     } catch (cause) {
-      inspectError = messageOf(cause);
+      // The machine names the field it refused for a developer; the page says what to type.
+      const field = cause instanceof RpcFailure && cause.code === RpcErrorCode.InvalidParams ? (cause.data as { field?: unknown } | undefined)?.field : undefined;
+      inspectError = field === 'url' ? t.urlInvalid : messageOf(cause);
     } finally {
       inspecting = false;
     }

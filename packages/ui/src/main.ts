@@ -7,6 +7,7 @@ import { showBootFailure } from './lib/boot-failure';
 import { applyChatWidth, readChatWidth } from './lib/chat-width';
 import { startZoom } from './lib/zoom';
 import { desktopShell, mobileApp } from './lib/shell-platform';
+import { holdExpandedTitles } from './lib/expanded-titles';
 
 // Every import above parsed and ran: index.html's too-old-browser notice stands down.
 (window as { __boiteBooted?: boolean }).__boiteBooted = true;
@@ -37,6 +38,8 @@ function boot(): Promise<void> {
   return Promise.all([startLocale(), loadBootStyles()]).then(async () => {
     mount(quotas ? (await import('./QuotaApp.svelte')).default : App, { target });
     document.getElementById('boot-status')?.remove();
+    // A trigger's native tooltip stays off the surface it opened.
+    holdExpandedTitles(document);
     // Edge scrollbars and load on press follow their switches for the page's life.
     if (!quotas) void import('./lib/interactions').then(({ startInteractions }) => startInteractions());
     revealShell();

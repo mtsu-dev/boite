@@ -25,6 +25,7 @@
   import GatewaySwitch from './GatewaySwitch.svelte';
   import QuotaLoadState from './QuotaLoadState.svelte';
   import QuotaPin from './QuotaPin.svelte';
+  import { pinnedQuotas } from '../lib/pinned-quotas.svelte';
 
   /**
    * The subscription windows of every signed-in provider. The last reading
@@ -126,7 +127,8 @@
       <SettingsPageHeader title={strings.usage.limits} page="limits" heading={quotaHeading} />
       {#snippet quotaHeading()}<QuotaMachineScope {store} fallback={strings.usage.limits} />{/snippet}
     {/if}
-    <QuotaPin />
+    <!-- Nothing read, nothing to pin; a pinned card can still be taken down. -->
+    {#if pinnedQuotas.current.pinned || (shown?.length ?? 0) > 0}<QuotaPin labelled />{/if}
     <PolicyLock {store} keys={['quotaReads']} />
     {#if store.owner}
       <button type="button" class="quiet icon refresh" aria-label={strings.usage.refresh} title={strings.usage.refresh} data-testid="limits-refresh" aria-busy={reader.busy} onclick={refresh}>

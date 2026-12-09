@@ -58,7 +58,7 @@ confirmation, then come back to Instructions and skills and press Try again.
 
 Use a Git checkout with an upstream branch on each computer, with Git and its
 sign-in already working there. A plain folder still shares instructions, but
-does not sync.
+does not sync: Synchronize stays off, and the line under it says why.
 
 - Synchronize fetches, fast-forwards incoming commits and pushes yours.
 - It never commits, stashes, resets or force-pushes. Uncommitted changes,

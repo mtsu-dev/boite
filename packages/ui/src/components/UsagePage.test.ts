@@ -318,6 +318,8 @@ test('a project row narrows the page to that project, and a thread row opens its
   expect(document.querySelector('[data-testid=usage-thread-total]')?.textContent).toBe('15');
   expect(document.querySelector('[data-testid=usage-thread-chart-note]')?.textContent).toContain('latest');
   expect(document.querySelectorAll('[data-testid=usage-thread-turns] tbody tr')).toHaveLength(1);
+  // Each row says when its turn finished, a clock time today: the column is not named a day.
+  expect(document.querySelector('[data-testid=usage-thread-turns] thead th')?.textContent).toBe('Finished');
   // A thread whose conversation is not on this machine's list has nothing to open.
   expect(document.querySelector('[data-testid=usage-thread-open]')).toBeNull();
   click('[data-testid=usage-thread-back]');

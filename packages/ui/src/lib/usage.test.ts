@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import type { Usage, UsageHistory, UsageHistoryRow } from '@boite/contracts';
+import type { TurnId, Usage, UsageHistory, UsageHistoryRow, UsageThreadTurn } from '@boite/contracts';
 import { fakeUsageHistory } from './fake-usage';
 import { setLocaleSetting } from './i18n.svelte';
-import { dayEdges, formatMetric, formatRate, formatTick, modelName, niceScale, ownModel, priceNote, providerColor, reportedValue, seriesFor, summarize, topThreads } from './usage';
+import { dayEdges, formatMetric, formatRate, formatTick, modelName, niceScale, ownModel, priceNote, providerColor, rankColor, reportedValue, seriesFor, summarize, threadView, topThreads } from './usage';
 import { strings } from './strings';
 
 function usage(inputTokens: number, outputTokens: number, cost: number | null = null): Usage {
@@ -214,5 +214,15 @@ describe('the fake ledger', () => {
     // A finished turn on a listed model is priced at its rates, whatever cost it carried.
     const opus = { ...turn, providerId: 'claude', model: 'claude-opus-5-5', usage: usage(1_000_000, 0, 99) };
     expect(fakeUsageHistory(edges, { seeded: false, finished: [opus], now }).rows[0]).toMatchObject({ priced: 1, price: { model: 'claude-opus-5-5' }, usage: { costUsdEquivalent: 4 } });
+  });
+});
+
+describe('threadView', () => {
+  test('the biggest model of a thread wears its provider colour, the one the overview draws it in', () => {
+    const edges = dayEdges(1, 1_000_000);
+    const turn = (id: string, model: string, tokens: number): UsageThreadTurn => ({ turnId: id as TurnId, finishedAt: edges[0]! + 1, providerId: 'echo', model, usage: usage(tokens, 0), price: null });
+    const view = threadView(edges, [turn('t1', 'echo-small', 10), turn('t2', 'echo-big', 90)], 'tokens', 'echo');
+    expect(view.series.map((serie) => serie.color)).toEqual([providerColor('echo'), rankColor(1)]);
+    expect(view.series[0]!.color).toBe(seriesFor(['echo']).series[0]!.color);
   });
 });

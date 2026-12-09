@@ -15,6 +15,8 @@
   import { strings } from '../lib/strings';
 
   let { store }: { store: Store } = $props();
+  const uid = $props.id();
+  const syncState = `${uid}-sync-state`;
   let status = $state.raw<BrainStatus | null>(null);
   let path = $state('');
   let busy = $state(false);
@@ -188,9 +190,10 @@
         <div class="folder-mark"><Brain size={24} strokeWidth={1.5} /></div>
         <div class="folder-info"><code>{status.config.path}</code></div>
         <button class="ghost small" disabled={busy} onclick={() => { editing = !editing; path = status!.config.path!; folders = null; }} data-testid="brain-change"><span class="ui-label">{editing ? strings.common.cancel : t.change}</span></button>
-        <button class="primary sync-button" disabled={busy || !status.git?.upstream || status.git.dirty} onclick={() => void run('sync')} data-testid="brain-sync"><RefreshCw size={15} /><span class="ui-label">{busy ? t.working : t.sync}</span></button>
+        <!-- Off without a checkout, an upstream or a clean tree: the line under it says which, and the button points to it. -->
+        <button class="primary sync-button" disabled={busy || !status.git?.upstream || status.git.dirty} aria-describedby={syncState} title={!busy && (!status.git?.upstream || status.git.dirty) ? (status.git?.dirty ? t.dirty : !status.git ? t.noGit : t.noUpstream) : undefined} onclick={() => void run('sync')} data-testid="brain-sync"><RefreshCw size={15} /><span class="ui-label">{busy ? t.working : t.sync}</span></button>
       </div>
-      <div class="sync-state" role="status" data-testid="brain-last-sync">
+      <div class="sync-state" id={syncState} role="status" data-testid="brain-last-sync">
         {#if status.git?.dirty}<span class="warning ui-label">{t.dirty}</span>
         {:else if !status.git}<span class="ui-label">{t.noGit}</span>
         {:else if !status.git.upstream}<span class="ui-label">{t.noUpstream}</span>

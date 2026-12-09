@@ -5,6 +5,7 @@ export const fr: Translation = {
   quotas: {
     pin: 'Épingler les quotas du modèle',
     unpin: 'Désépingler les quotas du modèle',
+    pinHint: "Une carte au-dessus de l'app avec les limites du modèle utilisé",
     pinnedTitle: 'Quotas du modèle',
     pinnedEmpty: 'Aucun quota disponible pour le fournisseur de ce modèle.',
     position: 'Déplacer la carte de quotas',

@@ -483,7 +483,11 @@ test('a refused manifest shows the file, the field and what was expected, with n
   // Anything but https is refused before the core fetches.
   type('[data-testid="plugin-url"]', 'http://github.com/example/pi-pool');
   q('[data-testid="plugin-inspect"]')!.click();
-  await vi.waitFor(() => expect(q('[data-testid="plugin-inspect-error"]')?.textContent).toContain('plugin url must be an https URL'));
+  // In the page's words, not the field and value the machine names for a developer.
+  await vi.waitFor(() => expect(q('[data-testid="plugin-inspect-error"]')?.textContent).toBe('Enter the https address of a Git repository, or owner/repo for one on GitHub.'));
+  type('[data-testid="plugin-url"]', 'not a url');
+  q('[data-testid="plugin-inspect"]')!.click();
+  await vi.waitFor(() => expect(q('[data-testid="plugin-inspect-error"]')?.textContent).toBe('Enter the https address of a Git repository, or owner/repo for one on GitHub.'));
   expect(q('[data-testid="plugin-preview"]')).toBeNull();
 });
 

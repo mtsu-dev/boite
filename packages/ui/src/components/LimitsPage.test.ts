@@ -9,6 +9,7 @@ import LimitsPage from './LimitsPage.svelte';
 import { phoneWidth } from '../test/phone-width';
 import { FakeClient } from '../lib/fake-client';
 import { quotaReader, REFRESH_SHOWN_MS } from '../lib/quota-reader.svelte';
+import { pinnedQuotas } from '../lib/pinned-quotas.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
@@ -399,4 +400,30 @@ test('the bell of a card, a gateway entry included, sets several shares left per
   await settle();
   expect(calls.at(-1)).toEqual({ accountId: 'proxy:claude:max', period: 'fiveHour', thresholds: [25, 10] });
   expect(chip('fiveHour-5')).toBeNull();
+});
+
+test('the quota pin says what it pins, and leaves a page with nothing read', async () => {
+  pinnedQuotas.set(false);
+  const empty = vi.fn(async () => []);
+  mounted = mount(LimitsPage, { target: document.body, props: {
+    store: { client: { call: empty, on: () => () => {} }, connection: 'ready', owner: true, endpointUrl: 'pin-empty-core', accounts: [] } as unknown as Store,
+  } });
+  await settle();
+  expect(document.querySelector('[data-testid="limits-empty"]')).not.toBeNull();
+  expect(document.querySelector('[data-testid="quota-pin"]')).toBeNull();
+  // Pinned before, it can still be taken down from here.
+  pinnedQuotas.set(true);
+  await settle();
+  expect(document.querySelector('[data-testid="quota-pin"]')?.textContent?.trim()).toBe(strings.quotas.unpin);
+  pinnedQuotas.set(false);
+  await unmount(mounted);
+
+  const call = vi.fn(async () => [quota('Claude')]);
+  mounted = mount(LimitsPage, { target: document.body, props: {
+    store: { client: { call, on: () => () => {} }, connection: 'ready', owner: true, endpointUrl: 'pin-core', accounts: [{ id: 'Claude-account', status: 'ok' }] } as unknown as Store,
+  } });
+  await settle();
+  const pin = document.querySelector<HTMLButtonElement>('[data-testid="quota-pin"]')!;
+  expect(pin.textContent?.trim()).toBe(strings.quotas.pin);
+  expect(pin.title).toBe(strings.quotas.pinHint);
 });

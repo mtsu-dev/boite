@@ -58,6 +58,7 @@ export const strings = {
     byDay: 'By day',
     model: 'Model',
     day: 'Day',
+    finished: 'Finished',
     turns: 'Turns',
     tokens: 'Tokens',
     cache: 'Cache',

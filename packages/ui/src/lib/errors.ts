@@ -21,6 +21,18 @@ function browseRefusal(error: unknown): ProjectBrowseRefusedData['reason'] | nul
 }
 
 /**
+ * A failure the UI raises with a sentence of its own catalogue. Its message
+ * reads in the language the app speaks when it is shown, not the one it was
+ * raised in: a toast raised in English turns French with the rest of the page.
+ */
+export class LocalizedError extends Error {
+  constructor(text: () => string) {
+    super();
+    Object.defineProperty(this, 'message', { get: text, configurable: true, enumerable: false });
+  }
+}
+
+/**
  * What a thrown value says: an `Error`'s message, anything else as text. A
  * core older than this client answers `unknown method group.addDevice`, which
  * tells the reader nothing they can act on: it reads as "update Boite on that
@@ -42,8 +54,8 @@ export function errorText(error: unknown, machine?: string): string {
  * A mistake in what was typed, such as `/loop` without a count: a hint, not
  * a failure of the app, so its card clears itself instead of staying on screen.
  */
-export function usageError(message: string): Error {
-  return Object.assign(new Error(message), { minor: true });
+export function usageError(message: () => string): Error {
+  return Object.assign(new LocalizedError(message), { minor: true });
 }
 
 export function minorFailure(error: unknown): boolean {
