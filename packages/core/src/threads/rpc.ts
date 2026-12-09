@@ -346,7 +346,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   core.router.register('turns.steer', (params, ctx) => steerUser(core, core.threads, params, promptOrigin(ctx.connection, core.clients.use(ctx.connection)), pluginActor(core, ctx.connection.identity)));
   core.router.register('permissions.list', (params) => core.threads.listPermissions(params.threadId));
   core.router.register('permissions.answer', (params) => {
-    core.threads.answerPermission({ requestId: params.requestId, decision: params.decision });
+    core.threads.answerPermission({ requestId: params.requestId, decision: params.decision, ...(params.always !== undefined ? { always: params.always } : {}) });
     return { ok: true } as const;
   });
   core.router.register('questions.list', (params) => core.threads.listQuestions(params.threadId));

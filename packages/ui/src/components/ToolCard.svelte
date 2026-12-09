@@ -4,10 +4,10 @@
   import type { ToolDisclosure } from '../lib/store/deferred-parts';
   import { errorText } from '../lib/errors';
   import { secondClock } from '../lib/clock.svelte';
-  import { Bot, ChevronRight, FilePen, FileText, Globe, Search, ShieldCheck, ShieldX, SquareTerminal, Wrench } from '@lucide/svelte';
+  import { Bot, ChevronRight, FilePen, FileText, Globe, Search, ShieldCheck, ShieldQuestionMark, ShieldX, SquareTerminal, Wrench } from '@lucide/svelte';
   import type { ToolDocument, ToolStatus } from '@boite/contracts';
   import { elapsed, json } from '../lib/format';
-  import { verdictWord } from '../lib/verdict-word';
+  import { verdictSaid, verdictWord, type Verdict } from '../lib/verdict-word';
   import { fill, strings } from '../lib/strings';
   import { familyOf, liveLabel, runSummary, toolLine, type ToolPart } from '../lib/tool-groups';
   import { describeTool, fileName } from '../lib/tool-summary';
@@ -79,8 +79,8 @@
     nested?: boolean;
     /** Its group is folded: keep the lightweight disclosure state. */
     folded?: boolean;
-    /** What the user answered when the agent asked to make this call, null when it did not ask. */
-    permission?: 'allow' | 'deny' | null;
+    /** What the user answered when the agent asked to make this call (or `unanswered`: Boite closed first), null when it did not ask. */
+    permission?: Verdict | null;
     /** The turn's error card says this call's stop and exit code: its line marks nothing. */
     carded?: boolean;
     /** The user opened (true) or closed (false) the body, null until they do: a long run keeps it while the row is away. */
@@ -244,9 +244,9 @@
       <span class="took ui-label" class:settled={status !== 'running'} data-testid="tool-elapsed">{took}</span>
     {/if}
     {#if permission}
-      {@const verdict = permission === 'allow' ? strings.chat.permissionAllowedBy : strings.chat.permissionDeniedBy}
-      <span class="verdict" class:denied={permission === 'deny'} data-testid="tool-permission" data-decision={permission} title={verdict} aria-label={verdict}>
-        {#if permission === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(permission)}</span>
+      {@const verdict = verdictSaid(permission)}
+      <span class="verdict" class:denied={permission === 'deny'} class:unanswered={permission === 'unanswered'} data-testid="tool-permission" data-decision={permission} title={verdict} aria-label={verdict}>
+        {#if permission === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else if permission === 'unanswered'}<ShieldQuestionMark size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(permission)}</span>
       </span>
     {/if}
     {#if status === 'running'}
@@ -447,6 +447,8 @@
   .verdict-word { font-size: var(--text-sm); }
 
   .verdict.denied { color: var(--color-danger); }
+  /* Nobody said no: Boite closed with the ask open, so the shield stays quiet. */
+  .verdict.unanswered { color: var(--color-muted-foreground); }
 
   /* The body sits under the line's words, past the glyph. */
   .body {

@@ -120,6 +120,42 @@ test('a composer the side panel narrows keeps its send button on the row of the 
   expect(wide.label).not.toBe('none');
 }, 30_000);
 
+test('a narrow desktop composer drops the effort and mode words only when the row cannot hold them', async () => {
+  await size(1024, 700);
+  await onStore(`store.sidebarCollapsed = true; store.panel.closeAll(); store.panel.open('files');`);
+  const read = `(() => {
+    const chips = document.querySelector('${id('composer')} .chips');
+    const label = (testid) => getComputedStyle(document.querySelector(\`[data-testid="\${testid}"] .ui-label\`)).display;
+    const cut = () => chips.scrollWidth > chips.clientWidth || [...chips.querySelectorAll('.picker > .trigger > .label')].some(node => { const range = document.createRange(); range.selectNodeContents(node); return node.scrollWidth > node.clientWidth || range.getBoundingClientRect().width > node.getBoundingClientRect().width + 0.01; });
+    const tight = chips.classList.contains('tight');
+    // The words measured shown, in the same frame, the way the row reads them.
+    chips.classList.remove('tight');
+    const overflows = cut();
+    chips.classList.toggle('tight', tight);
+    return { width: Math.round(document.querySelector('${id('composer')}').getBoundingClientRect().width), effort: label('composer-effort'), mode: label('composer-mode'), overflows };
+  })()`;
+  const settle = async () => { await page.settleAnimations(); await new Promise(resolve => setTimeout(resolve, 100)); };
+  const seen: { width: number; effort: string; mode: string; overflows: boolean }[] = [];
+  for (const panel of [360, 440, 480, 520]) {
+    await onStore(`(await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = ${panel};`);
+    await settle();
+    seen.push(await page.evaluate(read));
+  }
+  // Words shown only where they fit, hidden only where they would not.
+  for (const row of seen) expect({ ...row, shown: row.effort !== 'none' && row.mode !== 'none' }).toEqual({ ...row, shown: !row.overflows });
+  // The row under 520 px gains room (here the context ring leaves it): the words come back, where before any composer under 520 px lost them.
+  await onStore(`(await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = 440;`);
+  await settle();
+  await page.evaluate(`(() => { const ring = document.querySelector('${id('composer')} .context-control'); window.__ring = [ring, ring.parentNode, ring.nextSibling]; ring.remove(); })()`);
+  await settle();
+  const roomy = await page.evaluate<{ width: number; effort: string; mode: string; overflows: boolean }>(read);
+  await capture('polish-composer-words.png');
+  await page.evaluate(`(() => { const [ring, parent, next] = window.__ring; parent.insertBefore(ring, next); })()`);
+  expect(roomy.width).toBeLessThan(520);
+  expect(roomy).toEqual({ ...roomy, effort: 'block', mode: 'block', overflows: false });
+  await onStore(`store.sidebarCollapsed = false; store.panel.closeAll(); store.panel.hide(); (await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = 360;`);
+}, 30_000);
+
 test('a panel tab centres its icon in the tab, and the strip fades the end that hides a tab', async () => {
   await size(1180, 800);
   // A tab is its glyph alone, so a strip overflows with more of them: four files join the five places.
@@ -521,3 +557,37 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     await windows.close();
   }
 }, 90_000);
+
+test('a permission card keeps Deny, Always allow and Allow once whole inside it, desktop and phone', async () => {
+  await onStore(`store.panel.closeAll(); store.panel.hide();`);
+  await page.evaluate(`(async () => {
+    const store = window.__boiteTest.workspace.active;
+    const thread = await store.client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
+    await window.__boiteTest.workspace.select(store, thread.id);
+    await store.client.call('turns.start', { threadId: thread.id, prompt: 'write the notes [permission]' });
+  })()`);
+  const card = `${id('permission-card')}[data-decision="pending"]`;
+  await page.waitFor(`document.querySelector('${card} ${id('permission-always')}')`, 30_000);
+  for (const [width, height, mobile] of [[1440, 900, false], [360, 760, true]] as const) {
+    await size(width, height, mobile);
+    await page.settleAnimations();
+    const fit = await page.evaluate<{ inside: boolean; whole: boolean; rows: number }>(`(() => {
+      const box = document.querySelector('${card}').getBoundingClientRect();
+      const buttons = [...document.querySelectorAll('${card} .decision-actions > button')];
+      const tops = new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
+      return {
+        inside: buttons.every((button) => { const b = button.getBoundingClientRect(); return b.left >= box.left && b.right <= box.right; }),
+        whole: buttons.every((button) => { const label = button.querySelector('.ui-label'); return label.scrollWidth <= label.clientWidth; }),
+        rows: tops.size,
+      };
+    })()`);
+    expect(fit.inside, `${width}px: a button left the card`).toBe(true);
+    expect(fit.whole, `${width}px: a button's word was cut`).toBe(true);
+    // On a phone the pair stays two halves and Always allow takes the line under them.
+    expect(fit.rows).toBe(mobile ? 2 : 1);
+    await capture(mobile ? 'polish-permission-always-phone.png' : 'polish-permission-always.png');
+  }
+  await size(1440, 900);
+  await page.click(id('permission-always'));
+  await page.waitFor(`!document.querySelector('${card}')`, 30_000);
+}, 60_000);

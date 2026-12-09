@@ -1,4 +1,4 @@
-import { permissionAutoDecision } from '@boite/contracts';
+import { permissionAutoDecision, rememberedCall } from '@boite/contracts';
 import {
   answerAttachmentError,
   decisionAnswerText,
@@ -12,6 +12,7 @@ import {
   type QuestionAnswer,
   type QuestionRequest,
   type RequestId,
+  type RpcEvents,
   type Settings,
   type SettingAsk,
   type SettingRequestParams,
@@ -44,10 +45,10 @@ import { withLoad } from './records.ts';
 import { markRunning } from './lifecycle.ts';
 
 /** Why open cards were cleared, as the log says it. */
-export type CardClearReason = 'turn end' | 'stop' | 'mode change' | 'archive' | 'rewind';
+export type CardClearReason = 'turn end' | 'stop' | 'mode change' | 'archive' | 'rewind' | 'shutdown';
 const CLEARED_BECAUSE: Record<CardClearReason, string> = {
   'turn end': 'the turn ended', stop: 'the turn was stopped', 'mode change': 'the permission mode changed',
-  archive: 'the thread was archived', rewind: 'the conversation was rewound',
+  archive: 'the thread was archived', rewind: 'the conversation was rewound', shutdown: 'Boite closed before an answer',
 };
 
 /** Tool name, decision, who decided and how long it waited: never the tool input or the question text. */
@@ -77,6 +78,10 @@ interface PendingQuestion {
  */
 export class ThreadCards {
   readonly #permissions = new Map<RequestId, PendingPermission>();
+  /** Per thread, the calls its user always allows and the mode they were allowed in, until that mode changes or Boite restarts. */
+  readonly #allowed = new Map<ThreadId, { mode: ThreadSummary['permissionMode']; calls: Set<string> }>();
+  /** The cards Boite closed while shutting down, until their driver writes the deny into the part. */
+  readonly #unanswered = new Set<RequestId>();
   readonly #announced = new Map<string, { seq: number; value: unknown }>();
   #announcements = 0;
   readonly questions = new Map<RequestId, PendingQuestion>();
@@ -86,7 +91,14 @@ export class ThreadCards {
   readonly #core: Core;
 
   constructor(core: Core, private readonly threads: ThreadStore) {
-    this.#core = core;}
+    this.#core = core;
+    // Another mode is another answer to what may run: what "Always allow" kept goes with the old one.
+    core.bus.onAny((name, payload) => {
+      if (name !== 'thread.updated' || this.#allowed.size === 0) return;
+      const thread = payload as RpcEvents['thread.updated'];
+      if (this.#allowed.get(thread.id)?.mode !== thread.permissionMode) this.#allowed.delete(thread.id);
+    });
+  }
 
   /**
    * The requests still waiting for an answer, oldest first. Answering one or
@@ -101,6 +113,7 @@ export class ThreadCards {
 
   /** A live mode change also settles tool approvals already waiting on the user. */
   applyPermissionMode(threadId: ThreadId, mode: ThreadSummary['permissionMode']): void {
+    this.#allowed.delete(threadId);
     const decision = permissionAutoDecision(mode);
     if (decision === null) return;
     for (const request of this.listPermissions(threadId)) this.answerPermission({ requestId: request.id, decision }, `permission mode ${mode}`);
@@ -130,14 +143,22 @@ export class ThreadCards {
     if (thread !== null) this.#core.bus.emit('thread.updated', withLoad(this.#core, thread));
   }
 
-  answerPermission(params: { requestId: RequestId; decision: 'allow' | 'deny' }, by = 'user'): void {
+  answerPermission(params: { requestId: RequestId; decision: 'allow' | 'deny'; always?: boolean }, by = 'user'): void {
+    if (params.always !== undefined && typeof params.always !== 'boolean') throw invalidParams('always must be a boolean');
+    if (params.always === true && params.decision !== 'allow') throw invalidParams('always goes with allow: a deny is never remembered');
     const pending = this.#permissions.get(params.requestId);
     if (pending === undefined) throw notFound(`unknown permission request ${params.requestId}`, params);
     this.#permissions.delete(params.requestId);
     const threadId = pending.request.threadId;
-    logCard(this.#core, pending.request, 'permission.decided', `Permission for ${pending.request.toolName} ${params.decision === 'allow' ? 'allowed' : 'denied'} by ${by}`, { decision: params.decision, by });
+    const mode = this.#core.journal.getThread(threadId)?.permissionMode;
+    if (params.always === true && mode !== undefined) {
+      let allowed = this.#allowed.get(threadId);
+      if (allowed?.mode !== mode) this.#allowed.set(threadId, allowed = { mode, calls: new Set() });
+      allowed.calls.add(rememberedCall(pending.request.toolName, pending.request.input));
+    }
+    logCard(this.#core, pending.request, 'permission.decided', `Permission for ${pending.request.toolName} ${params.decision === 'allow' ? params.always === true ? 'always allowed' : 'allowed' : 'denied'} by ${by}`, { decision: params.decision, by, always: params.always === true });
     this.#core.journal.append(
-      { type: 'permission.resolved', threadId, version: 1, payload: { ...params } },
+      { type: 'permission.resolved', threadId, version: 1, payload: { requestId: params.requestId, decision: params.decision, ...(params.always === true ? { always: true } : {}) } },
       () => undefined,
     );
     this.#core.bus.emit('permission.resolved', { requestId: params.requestId, threadId, decision: params.decision });
@@ -445,6 +466,12 @@ export class ThreadCards {
       this.#core.logs.info(`Permission for ${toolName} denied: a routine's pass run apart asks no one`, { source: 'permissions', event: 'permission.denied', threadId: thread.id, turnId: turn.id, data: { tool: toolName, apart: true } });
       return Object.assign(Promise.resolve('deny' as const), { requestId: newId('req_'), withdraw: () => undefined });
     }
+    // A call its user chose to always allow in this conversation runs without a card; its part still reads Allowed.
+    const allowed = this.#allowed.get(thread.id);
+    if (allowed?.mode === thread.permissionMode && allowed.calls.has(rememberedCall(toolName, input))) {
+      this.#core.logs.info(`Permission for ${toolName} allowed: the user always allows this call here`, { source: 'permissions', event: 'permission.decided', threadId: thread.id, turnId: turn.id, data: { tool: toolName, decision: 'allow', by: 'always allow' } });
+      return Object.assign(Promise.resolve('allow' as const), { requestId: newId('req_'), withdraw: () => undefined });
+    }
     const request: PermissionRequest = {
       id: newId('req_'),
       threadId: thread.id,
@@ -577,17 +604,34 @@ export class ThreadCards {
     pending.resolve(null);
   }
 
-  /** The turn ended with a card still open: it is denied, and every client is told so. */
+  /**
+   * The turn ended with a card still open: it is denied, and every client is
+   * told so. Boite closing is no answer of the user's: the card says it was
+   * left unanswered, and the agent may ask again once the conversation goes on.
+   */
   clearPermissionsOf(threadId: ThreadId, reason: CardClearReason = 'turn end'): void {
+    const unanswered = reason === 'shutdown';
     for (const [id, pending] of [...this.#permissions]) {
       if (pending.request.threadId !== threadId) continue;
       this.#permissions.delete(id);
       logCard(this.#core, pending.request, 'permission.decided', `Permission for ${pending.request.toolName} denied because ${CLEARED_BECAUSE[reason]}`, { decision: 'deny', by: 'the core', reason });
+      if (unanswered) this.#unanswered.add(id);
       // Without this the card stays on screen with live buttons, and pressing
       // one answers `unknown permission request`.
-      this.#core.bus.emit('permission.resolved', { requestId: id, threadId, decision: 'deny' });
+      this.#core.bus.emit('permission.resolved', { requestId: id, threadId, decision: 'deny', ...(unanswered ? { unanswered: true as const } : {}) });
       pending.resolve('deny');
     }
+  }
+
+  /** A thread put away keeps no call allowed for good. */
+  forgetAlways(threadId: ThreadId): void {
+    this.#allowed.delete(threadId);
+  }
+
+  /** A driver's permission part, marked unanswered when Boite closed its card while shutting down. */
+  settledPart(part: MessagePart): MessagePart {
+    if (part.type !== 'permission' || part.decision !== 'deny' || !this.#unanswered.delete(part.requestId)) return part;
+    return { ...part, unanswered: true };
   }
 
   /**

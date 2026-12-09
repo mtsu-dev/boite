@@ -60,9 +60,18 @@ saying what it wants, such as Run a command or Change followed by the
 file name.
 
 1. Read the line, and open Technical details for the exact command or input.
-2. Press Allow or Deny.
+2. Press Allow once, Always allow or Deny.
 
 The call then carries a shield: Allowed by you or Denied by you.
+
+Always allow lets the same call run again without a card for the rest of the
+conversation: the same command, the same file for a file tool, or else the
+very same input, for the same tool. Each time it runs, its line still reads
+Allowed. It ends when you change the conversation's mode, archive it, or close
+Boite. A deny is never remembered.
+
+If Boite closes or restarts while a card is still open, the agent is told no
+and the card reads Not answered, with a quiet shield: nobody denied it.
 
 With Codex in its default mode, a command or file change outside what This
 folder allows, a wider sandbox (granted for the rest of the turn) and a tool

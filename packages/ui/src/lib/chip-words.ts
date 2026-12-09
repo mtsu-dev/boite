@@ -1,0 +1,48 @@
+/** The class a chip row carries while its words cannot sit on one row. */
+export const CHIPS_TIGHT = 'tight';
+
+/**
+ * Whether a chip row, its words shown, overflows: the row is wider than its
+ * box, or the model's name, the one value that gives, is cut short.
+ */
+function squeezed(node: HTMLElement): boolean {
+  if (node.scrollWidth > node.clientWidth) return true;
+  return [...node.querySelectorAll<HTMLElement>('.picker > .trigger > .label')].some(label => label.scrollWidth > label.clientWidth || cut(label));
+}
+
+/** A name its ellipsis cuts by less than the pixel the widths round to. */
+function cut(label: HTMLElement): boolean {
+  const range = document.createRange();
+  range.selectNodeContents(label);
+  if (typeof range.getBoundingClientRect !== 'function') return false;
+  const box = label.getBoundingClientRect().width;
+  return box > 0 && range.getBoundingClientRect().width > box + 0.01;
+}
+
+/**
+ * A narrow desktop composer keeps the effort and mode chips' words while they
+ * fit, and drops them to their icons only once the row cannot hold them: the
+ * words are measured shown, in the same frame, so nothing flickers. Read again
+ * when the row's width or its words change (a mode picked, another language).
+ */
+export function fitChipWords(node: HTMLElement): () => void {
+  let frame = 0;
+  const measure = (): void => {
+    frame = 0;
+    node.classList.remove(CHIPS_TIGHT);
+    node.classList.toggle(CHIPS_TIGHT, squeezed(node));
+  };
+  const schedule = (): void => {
+    if (frame === 0) frame = requestAnimationFrame(measure);
+  };
+  const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+  resize?.observe(node);
+  const words = new MutationObserver(schedule);
+  words.observe(node, { subtree: true, childList: true, characterData: true });
+  measure();
+  return () => {
+    resize?.disconnect();
+    words.disconnect();
+    if (frame !== 0) cancelAnimationFrame(frame);
+  };
+}

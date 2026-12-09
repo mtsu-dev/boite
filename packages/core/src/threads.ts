@@ -470,6 +470,7 @@ export class ThreadStore {
     this.agentState.noteBackground(threadId, []);
     // Nobody answers a card on a thread put away, and no turn should start from one.
     this.cards.clearQuestionsOf(threadId, true, 'archive');
+    this.cards.forgetAlways(threadId);
     for (const pending of [this.deferred.deferredAnswers, this.deferred.consumed, this.deferred.pendingWakes]) pending.delete(threadId);
     void this.#core.terminals.closeThread(threadId);
     // A removal waits for the same stops itself before it hides the family.
@@ -866,7 +867,7 @@ export class ThreadStore {
   }
 
   /** `by` names who decided in the log: the user, or an agent acting for them. */
-  answerPermission(params: { requestId: RequestId; decision: 'allow' | 'deny' }, by = 'user'): void {
+  answerPermission(params: { requestId: RequestId; decision: 'allow' | 'deny'; always?: boolean }, by = 'user'): void {
     this.cards.answerPermission(params, by);
   }
 
