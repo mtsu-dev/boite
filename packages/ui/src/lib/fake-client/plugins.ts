@@ -328,7 +328,8 @@ export class FakePlugins {
 
   /**
    * What the core's `plugins.inspect` answers, without git: https only, a URL
-   * holding `broken` comes back refused, one holding `desktop` reads as a
+   * holding `broken` comes back refused, one holding `unreachable` is a
+   * repository git cannot fetch, one holding `desktop` reads as a
    * desktop app, anything else as a Pi pool plugin named after the repository.
    */
   async #inspectPlugin(params: RpcParams<'plugins.inspect'>): Promise<PluginPreview> {
@@ -339,6 +340,10 @@ export class FakePlugins {
     // The core takes a moment to fetch; the page shows it reading.
     await new Promise((resolve) => setTimeout(resolve, this.host.delayMs() * 10));
     const source = { url: text, ref: given.ref ?? 'HEAD', commit: 'e7d1c9a35b2f4e6d8a0c1b3f5d7e9a2c4b6d8f0e' };
+    // A repository git cannot reach, as the core refuses it: git's line in the message, the reason in the data.
+    if (text.includes('unreachable')) {
+      throw new RpcFailure({ code: RpcErrorCode.Refused, message: `git could not fetch ${source.ref} from ${text}: fatal: unable to access '${text}/': The requested URL returned error: 400`, data: { url: text, ref: source.ref, reason: 'unreachable' } });
+    }
     const base: PluginPreview = { previewId: null, source, manifest: null, rejected: null, artifact: null, platform: 'win32-x64', commands: [], replaces: null, expiresAt: this.host.now() + 600_000 };
     if (text.includes('broken')) {
       return {

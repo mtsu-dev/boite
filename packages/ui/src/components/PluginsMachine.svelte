@@ -8,7 +8,7 @@
   import InfoTip from './InfoTip.svelte';
   import PolicyLock from './PolicyLock.svelte';
   import { Download, ExternalLink, Play, Plus, Puzzle, RefreshCw, RotateCw, Search, ShieldAlert, Square, TriangleAlert } from '@lucide/svelte';
-  import type { PluginAdds, PluginAppState, PluginGatewayState, PluginManifest, PluginPermission, PluginPool, PluginPreview, PluginRejected, PluginSettingValue, PluginState, PluginUpdates, RpcParams } from '@boite/contracts';
+  import type { PluginAdds, PluginAppState, PluginGatewayState, PluginFetchRefusedData, PluginManifest, PluginPermission, PluginPool, PluginPreview, PluginRejected, PluginSettingValue, PluginState, PluginUpdates, RpcParams } from '@boite/contracts';
   import { PLUGIN_ADD_SECTION, PLUGIN_PERMISSIONS, RpcErrorCode, gatewayDashboardReachable } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import { pluginUi } from '../lib/plugin-ui.svelte';
@@ -223,10 +223,19 @@
     } catch (cause) {
       // The machine names the field it refused for a developer; the page says what to type.
       const field = cause instanceof RpcFailure && cause.code === RpcErrorCode.InvalidParams ? (cause.data as { field?: unknown } | undefined)?.field : undefined;
-      inspectError = field === 'url' ? t.urlInvalid : messageOf(cause);
+      inspectError = field === 'url' ? t.urlInvalid : fetchText(cause);
     } finally {
       inspecting = false;
     }
+  }
+
+  /** A fetch git could not make, in one sentence of the page's language rather than git's own lines; anything else as the machine says it. */
+  function fetchText(cause: unknown): string {
+    const reason = cause instanceof RpcFailure && cause.code === RpcErrorCode.Refused ? (cause.data as Partial<PluginFetchRefusedData> | undefined)?.reason : undefined;
+    return reason === 'unreachable' ? t.fetchUnreachable
+      : reason === 'timeout' ? t.fetchTimeout
+      : reason === 'gitMissing' ? t.fetchGitMissing
+      : messageOf(cause);
   }
 
   async function add() {
@@ -243,7 +252,7 @@
       url = '';
       ref = '';
     } catch (cause) {
-      inspectError = messageOf(cause);
+      inspectError = fetchText(cause);
       preview = null;
     } finally {
       adding = false;

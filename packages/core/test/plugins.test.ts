@@ -479,6 +479,9 @@ describe('plugins from a git URL', () => {
 
     expect(await thrown(client.call('plugins.inspect', { url: extra.path, ref: '--upload-pack=touch' }))).toThrow('plugin ref must be');
     expect(await thrown(client.call('plugins.inspect', { url: extra.path, ref: 'no-such-branch' }))).toThrow('could not fetch');
+    // The refusal says why in a word a client can put in its own language.
+    const unreachable = await client.call('plugins.inspect', { url: extra.path, ref: 'no-such-branch' }).then(() => null, (error: unknown) => (error as { rpc?: { data?: unknown } }).rpc);
+    expect(unreachable?.data).toMatchObject({ reason: 'unreachable', ref: 'no-such-branch' });
     expect(await thrown(client.call('plugins.add', { previewId: 'f'.repeat(64) }))).toThrow('unknown or expired');
 
     // With the test door shut, a path is refused before git runs.

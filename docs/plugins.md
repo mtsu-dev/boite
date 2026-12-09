@@ -27,7 +27,10 @@ Git credentials.
    pasted page names, or the default branch.
 3. Press Preview. Boite fetches the repository, reads the manifest and shows
    the source commit, the download URL, its SHA-256, and what the plugin adds
-   and reaches. The plugin's download is not fetched or run yet.
+   and reaches. The plugin's download is not fetched or run yet. When Boite
+   cannot read the repository (a wrong address, a private repository, no
+   network) or Git is missing on the machine, one line under the field says
+   so.
 4. Press Install. Boite installs exactly what the preview showed, even if the
    repository changed in between. A preview is valid for ten minutes.
 

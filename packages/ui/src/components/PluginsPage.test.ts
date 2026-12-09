@@ -489,6 +489,13 @@ test('a refused manifest shows the file, the field and what was expected, with n
   q('[data-testid="plugin-inspect"]')!.click();
   await vi.waitFor(() => expect(q('[data-testid="plugin-inspect-error"]')?.textContent).toBe('Enter the https address of a Git repository, or owner/repo for one on GitHub.'));
   expect(q('[data-testid="plugin-preview"]')).toBeNull();
+
+  // A repository git cannot fetch: one sentence, not git's own lines.
+  await vi.waitFor(() => expect((q('[data-testid="plugin-inspect"]') as HTMLButtonElement).disabled).toBe(false));
+  type('[data-testid="plugin-url"]', 'https://github.com/example/unreachable');
+  q('[data-testid="plugin-inspect"]')!.click();
+  await vi.waitFor(() => expect(q('[data-testid="plugin-inspect-error"]')?.textContent).toBe('Boite could not read this repository. Check the address, and that the repository is public.'));
+  expect(q('[data-testid="plugin-inspect-error"]')?.textContent).not.toContain('fatal');
 });
 
 test('uninstalling a URL plugin takes its card away; the recommended one becomes a card to install again', async () => {

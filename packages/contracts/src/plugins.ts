@@ -686,12 +686,28 @@ export interface PluginPool {
   accounts: { email: string; active: boolean; windows: QuotaWindow[]; checkedSecondsAgo: number | null }[];
 }
 
+/**
+ * Why git could not read a plugin's repository, for a client to say in its own
+ * words: `unreachable`, the address or ref answered nothing git could fetch
+ * (wrong address, private repository, no network); `timeout`, git did not
+ * finish in time; `gitMissing`, git is not installed on the machine.
+ */
+export type PluginFetchFailure = 'unreachable' | 'timeout' | 'gitMissing';
+
+export interface PluginFetchRefusedData {
+  reason: PluginFetchFailure;
+  url?: string;
+  ref?: string;
+}
+
 export interface PluginsRpcMethods {
   /** The recommended plugins, then every one installed from a URL, rejected ones included. */
   'plugins.list': { params: Record<string, never>; result: PluginState[] };
   /**
    * Fetches the repository at `ref` (default `HEAD`) and reads its manifest.
-   * Downloads no artifact and runs nothing. https URLs only.
+   * Downloads no artifact and runs nothing. https URLs only. A fetch that
+   * fails is refused with `PluginFetchRefusedData`, git's own line kept in
+   * the message.
    */
   'plugins.inspect': { params: { url: string; ref?: string }; result: PluginPreview };
   /**
