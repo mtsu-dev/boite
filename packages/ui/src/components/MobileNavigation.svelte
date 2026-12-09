@@ -52,7 +52,8 @@
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { activeProject, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
   import { workingThread } from '../lib/recent.svelte';
-  import { compareEntries, compareRecent, recentDays } from '../lib/thread-order';
+  import { compareEntries, compareRecent } from '../lib/thread-order';
+  import { recentDays } from '../lib/recent-days';
   import { rowPlaces, type RowPlace } from '../lib/row-place';
   import { feedWhere } from '../lib/feed-row';
   import { hostName } from '../lib/machine-host';

@@ -1,7 +1,6 @@
 import type { ThreadSummary } from '@boite/contracts';
 import type { Delegated } from './thread-state';
 import { rowAsks, threadRank, type RowSource } from './status-order';
-import { dayHeads, type DayHead } from './day-breaks';
 
 /** What the order reads of a thread: its pin, what its state says (lib/status-order.ts) and when the user last spoke. */
 type Ordered = Pick<ThreadSummary, 'pinned' | 'status' | 'lastUserMessageAt' | 'createdAt'>
@@ -41,14 +40,4 @@ export function compareEntries(a: Entry, b: Entry): number {
  */
 export function compareRecent(a: Pick<Entry, 'thread'>, b: Pick<Entry, 'thread'>): number {
   return Number(b.thread.pinned) - Number(a.thread.pinned) || lastActivity(b.thread) - lastActivity(a.thread);
-}
-
-/**
- * Recent's rows as drawn, on both devices: the pins on top, then each day's
- * threads under its head (Today, Yesterday, then the date), by when the user
- * last spoke in them. A list held within one day gets no head.
- */
-export function recentDays<T extends { thread: Pick<ThreadSummary, 'pinned' | 'lastUserMessageAt' | 'createdAt'> }>(entries: readonly T[]): (T | DayHead)[] {
-  const pinned = entries.filter(entry => entry.thread.pinned);
-  return [...pinned, ...dayHeads(entries.filter(entry => !entry.thread.pinned), entry => lastActivity(entry.thread))];
 }

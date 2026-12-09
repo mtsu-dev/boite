@@ -11,7 +11,8 @@
   import { workspace, type Machine } from '../lib/workspace.svelte';
   import { fill, strings } from '../lib/strings';
   import { projectName } from '../lib/format';
-  import { compareRecent, recentDays } from '../lib/thread-order';
+  import { compareRecent } from '../lib/thread-order';
+  import { recentDays } from '../lib/recent-days';
   import { rowPlaces } from '../lib/row-place';
   import { hostName } from '../lib/machine-host';
   import { projectRollup, threadState } from '../lib/thread-state';

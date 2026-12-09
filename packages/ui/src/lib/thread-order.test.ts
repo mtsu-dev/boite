@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { compareEntries, compareRecent, compareThreads, recentDays } from './thread-order';
+import { compareEntries, compareRecent, compareThreads } from './thread-order';
+import { recentDays } from './recent-days';
 
 const base = { pinned: false, status: 'idle' as const, lastUserMessageAt: null, createdAt: 0 };
 
