@@ -257,6 +257,18 @@
       {/each}
     </section>
   {/if}
+  <!-- A phone shows no card beside the list: an empty list says so here, with its one action, as the card does on a desktop. -->
+  {#if !needle && !rows.length && !(teamsShown && teams.length)}
+    {#if lists.length && lists.every(list => list.view.snapshot)}
+      <div class="agent-empty rail-empty" data-testid="agents-rail-empty">
+        <p class="rail-empty-line">{labels.noAgents}</p>
+        <p>{labels.welcomeHint}</p>
+        {#if view.store.owner}<button type="button" class="small" onclick={oncreate} data-testid="agents-rail-first"><Plus size={14} /><span class="ui-label">{labels.createAgent}</span></button>{/if}
+      </div>
+    {:else if lists.some(list => !list.view.snapshot && list.view.loadError)}
+      <p class="agent-empty" data-testid="agents-rail-offline">{labels.offline}</p>
+    {/if}
+  {/if}
   {#if teamsShown && !teams.length}
     {@render teamsBlock()}
   {/if}

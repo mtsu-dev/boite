@@ -598,6 +598,7 @@
   .results { display: grid; }
   .result {
     display: flex;
+    min-width: 0;
     align-items: center;
     justify-content: flex-start;
     gap: var(--space-3);
@@ -610,7 +611,8 @@
   }
   button.result.active { background: var(--color-hover); }
   .result + .result { border-top: 1px solid var(--color-border); }
-  .result .label { flex: none; max-width: 60%; }
+  /* A button keeps its text on one line: a long setting wraps here instead of running under its trail. */
+  .result .label { flex: 0 1 auto; max-width: 60%; white-space: normal; overflow-wrap: anywhere; }
   .result .trail { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .result :global(svg) { flex: none; color: var(--color-subtle); }
 

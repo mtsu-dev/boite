@@ -6,9 +6,11 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 import { test } from '../../test/fake-client';
 import { PUSH_HOME_STORAGE_KEY, setPushHomeClient } from '../notify';
 import { strings } from '../strings';
+import { setLocaleSetting } from '../i18n.svelte';
 import { showDeviceNotices } from './layout.svelte';
 
-afterEach(() => {
+afterEach(async () => {
+  await setLocaleSetting('en');
   setPushHomeClient(null);
   showDeviceNotices(null);
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
@@ -70,4 +72,26 @@ test('a machine in the background that finds no way to show a toast turns the sw
   // Said once: the card clears itself rather than covering every page until closed.
   expect(shown.store.errorSeverity).toBe('minor');
   expect(away.store.error).toBeNull();
+});
+
+test('a refused notification permission is a notice about the device, in the language the app speaks now', async ({ ready }) => {
+  localStorage.clear();
+  const shown = await ready();
+  showDeviceNotices(() => shown.store);
+  // A browser that blocked notifications for this site.
+  vi.stubGlobal('Notification', { permission: 'denied', requestPermission: async () => 'denied' });
+  try {
+    await shown.store.setNotifications(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(shown.store.error).toBe(strings.settings.notificationsDenied);
+  // Machines and updates leaves it to the toast: it says nothing about the machine.
+  expect(shown.store.errorDevice).toBe(true);
+  const english = shown.store.error;
+  await setLocaleSetting('fr');
+  expect(shown.store.error).toBe(strings.settings.notificationsDenied);
+  expect(shown.store.error).not.toBe(english);
+  shown.store.error = 'the core stopped';
+  expect(shown.store.errorDevice).toBe(false);
 });

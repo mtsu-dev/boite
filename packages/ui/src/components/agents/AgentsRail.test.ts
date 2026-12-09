@@ -59,3 +59,26 @@ test("an offline machine's mochi keeps its missed answers count beside the machi
     restore();
   }
 });
+
+test('a machine with no mochi says so on the phone list, with the way to make one', async ({ ready }) => {
+  const restore = phoneWidth();
+  let rail: ReturnType<typeof mount> | null = null;
+  try {
+    const { store } = await ready({ delayMs: 0 });
+    const view = AgentsView.of(store);
+    await view.refresh();
+    expect(agentRows(view.snapshot)).toEqual([]);
+    const machine = workspace.machinesOr(store).find(m => m.store === store)!;
+    const noop = () => {};
+    const oncreate = vi.fn();
+    rail = mount(AgentsRail, { target: document.body, props: { view, lists: [{ machine, view }], active: null, onopen: noop, onteam: noop, oncreate, onengine: noop, onpane: noop } });
+    flushSync();
+    const empty = document.querySelector('[data-testid="agents-rail-empty"]');
+    expect(empty?.textContent).toContain('No mochis yet');
+    document.querySelector<HTMLButtonElement>('[data-testid="agents-rail-first"]')!.click();
+    expect(oncreate).toHaveBeenCalledOnce();
+  } finally {
+    if (rail) unmount(rail);
+    restore();
+  }
+});

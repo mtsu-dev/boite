@@ -54,21 +54,21 @@ export function findAndroidSdk(sdk: SdkEnvironment): { tools?: AndroidTools; sta
   const root = candidates.find((candidate) => existsSync(candidate));
   if (!root) {
     const reason = configured ? `${NO_ANDROID_SDK} ${configured} does not exist.` : NO_ANDROID_SDK;
-    return { status: { platform: 'android', available: false, reason } };
+    return { status: { platform: 'android', available: false, reason, missing: 'android-sdk' } };
   }
   const adb = tool(join(root, 'platform-tools'), 'adb');
-  if (!adb) return { status: { platform: 'android', available: false, reason: `Android SDK Platform-Tools are missing from ${root}.` } };
+  if (!adb) return { status: { platform: 'android', available: false, reason: `Android SDK Platform-Tools are missing from ${root}.`, missing: 'android-platform-tools' } };
   const emulator = tool(join(root, 'emulator'), 'emulator');
   const tools: AndroidTools = emulator ? { root, adb, emulator } : { root, adb };
   return emulator
     ? { tools, status: { platform: 'android', available: true } }
-    : { tools, status: { platform: 'android', available: true, reason: `Android Emulator is missing from ${root}; only connected phones and running emulators are listed.` } };
+    : { tools, status: { platform: 'android', available: true, reason: `Android Emulator is missing from ${root}; only connected phones and running emulators are listed.`, missing: 'android-emulator' } };
 }
 
 export function findXcrun(sdk: SdkEnvironment): { xcrun?: string; status: MobileHostPlatform } {
-  if (sdk.os !== 'darwin') return { status: { platform: 'ios', available: false, reason: IOS_NEEDS_MAC } };
+  if (sdk.os !== 'darwin') return { status: { platform: 'ios', available: false, reason: IOS_NEEDS_MAC, missing: 'macos' } };
   const xcrun = Bun.which('xcrun', { PATH: sdk.env.PATH ?? '' });
-  if (!xcrun) return { status: { platform: 'ios', available: false, reason: NO_XCODE } };
+  if (!xcrun) return { status: { platform: 'ios', available: false, reason: NO_XCODE, missing: 'xcode' } };
   return { xcrun, status: { platform: 'ios', available: true } };
 }
 
