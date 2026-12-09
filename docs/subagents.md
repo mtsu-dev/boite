@@ -48,8 +48,9 @@ usage. It starts in the parent's project, folder and permission mode.
 
 When a child asks a question or waits on a permission, the parent reads Needs
 you. The parent shows the question, "Asked by" the child's title, with its
-options and an Open button. A permission is approved in the child's
-conversation only, so press Open. Text you type in the parent's message box is
+options and an Open button. A permission shows the same way above the
+parent's message box: press Deny or Allow once right there, or Open to read
+the child's conversation first. Text you type in the parent's message box is
 a message to the parent, never an answer to the child.
 
 ## Steer a child
