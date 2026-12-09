@@ -1,7 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import type { AgentProfile, AgentRights as Rights } from '@boite/contracts';
+import { AGENT_RIGHTS_PROPOSED, type AgentProfile, type AgentRights as Rights } from '@boite/contracts';
 import type { AgentsView } from '../../lib/agents.svelte';
+import { setLocaleSetting } from '../../lib/i18n.svelte';
 import { strings } from '../../lib/strings';
 import AgentRights from './AgentRights.svelte';
 
@@ -76,16 +77,53 @@ test('a paired phone reads the lists and cannot write them', async () => {
   expect(call).not.toHaveBeenCalled();
 });
 
-test('a list saves on its own, keeps the other two, and a ninth line is refused with the field put back', async () => {
+test('a list saves on its own, keeps the other two, and a ninth line stays in the field with the reason under it', async () => {
   const record: AgentProfile = { ...profile, rights: { alone: ['read'], ask: ['push'], never: ['force-push'] } };
   const { call, view } = viewOf(record);
   mounted = mount(AgentRights, { target: document.body, props: { view, agent: record } });
   await settle();
-  await write('never', Array.from({ length: 9 }, (_, i) => `rule ${i}`).join('\n'));
+  const nine = Array.from({ length: 9 }, (_, i) => `rule ${i}`).join('\n');
+  await write('never', nine);
   expect(call).not.toHaveBeenCalled();
-  expect(view.error).toContain('at most 8 lines');
-  expect(field('never').value).toBe('force-push');
+  expect(view.error).toBe('');
+  expect(field('never').value).toBe(nine);
+  expect(field('never').getAttribute('aria-invalid')).toBe('true');
+  expect(document.querySelector('[data-testid="agent-rights-never-problem"]')?.textContent).toBe('9 rules here: keep 8 at most, one per line.');
+  await write('alone', 'read\ncheck the logs\nCheck  the logs');
+  expect(document.querySelector('[data-testid="agent-rights-alone-problem"]')?.textContent).toBe('"Check the logs" is listed twice: keep it once.');
+  await write('alone', 'read');
+  expect(document.querySelector('[data-testid="agent-rights-alone-problem"]')).toBeNull();
   await write('never', 'force-push\ndelete a thread');
+  expect(document.querySelector('[data-testid="agent-rights-never-problem"]')).toBeNull();
   expect(call).toHaveBeenCalledOnce();
   expect(call.mock.calls[0]![1].value.rights).toEqual({ alone: ['read'], ask: ['push'], never: ['force-push', 'delete a thread'] });
+});
+
+test('the proposed lines are stored as the core writes them and shown in the language the app speaks', async () => {
+  try {
+    await setLocaleSetting('fr');
+    const form = { draft: undefined as Rights | undefined };
+    const { call, view } = viewOf(profile);
+    mounted = mount(AgentRights, { target: document.body, props: { view, agent: null, get draft() { return form.draft; }, set draft(value) { form.draft = value; } } });
+    await settle();
+    const proposed = strings.agentRights.proposed;
+    expect(proposed.alone[0]).toBe('lire');
+    // A mochi made in French holds the same lines as one made in English: merging them adds none.
+    expect(form.draft).toEqual(AGENT_RIGHTS_PROPOSED);
+    expect(field('ask').value).toBe(proposed.ask.join('\n'));
+    await write('alone', 'lire\nchercher\nrelire les tests');
+    expect(form.draft?.alone).toEqual(['read', 'search', 'relire les tests']);
+    expect(field('alone').value).toBe('lire\nchercher\nrelire les tests');
+    await unmount(mounted);
+
+    const record: AgentProfile = { ...profile, rights: { alone: ['read', 'relire les tests'], ask: ['push'], never: ['force-push'] } };
+    mounted = mount(AgentRights, { target: document.body, props: { view, agent: record } });
+    await settle();
+    expect(field('alone').value).toBe('lire\nrelire les tests');
+    await setLocaleSetting('en');
+    await settle();
+    expect(field('alone').value).toBe('read\nrelire les tests');
+    expect(field('ask').value).toBe('push');
+    expect(call).not.toHaveBeenCalled();
+  } finally { await setLocaleSetting('system'); }
 });

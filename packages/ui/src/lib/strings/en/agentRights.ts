@@ -9,6 +9,12 @@ export const strings = {
     placeholder: 'One rule per line',
     empty: 'No rules yet: it works as it always has.',
     propose: 'Start from the proposed lists',
+    /** Under a list whose lines cannot be kept; nothing saves until they are fixed. */
+    problems: {
+      count: '{count} rules here: keep {max} at most, one per line.',
+      long: 'A rule holds {max} characters at most: shorten the longest one.',
+      twice: '"{line}" is listed twice: keep it once.',
+    },
     proposed: {
       alone: ['read', 'search', 'prepare a fix or a draft', 'commit locally'],
       ask: ['push', 'merge', 'send a message or a mail', 'write to an outside service', 'touch a server', 'spend money'],

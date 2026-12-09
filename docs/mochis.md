@@ -363,6 +363,11 @@ writing to an outside service, touching a server and spending money on a
 card; never force-pushing, deleting a thread or reading a password. A mochi
 made before these lists has none and works as it did; press Start from the
 proposed lists in its settings to give it some. Only you write the lists.
+The proposed rules show in the app's language, and switch with it; a rule you
+wrote stays as you wrote it. Mochis started from the proposed lists share
+them, so merging them adds no line. A list past eight lines, a rule past 120
+characters or a rule listed twice stays in its box with the reason under it,
+and nothing saves until you fix it.
 
 The lists are rules the mochi follows, not a lock: its permission mode still
 decides what its tools may run.
