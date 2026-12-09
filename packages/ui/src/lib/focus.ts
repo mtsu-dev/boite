@@ -44,12 +44,19 @@ export function trapModalTab(event: KeyboardEvent, dialog: HTMLElement | undefin
   const active = document.activeElement;
   const other = active?.closest('[aria-modal=true], dialog[open]');
   if (other && other !== dialog) return;
-  const stops = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex]')].filter(element =>
+  wrapTab(event, dialog);
+}
+
+/** Wrap Tab at either end of `root`, an open popover or dialog, so the keyboard never reaches what it covers. */
+export function wrapTab(event: KeyboardEvent, root: HTMLElement): void {
+  if (event.key !== 'Tab' || event.defaultPrevented) return;
+  const active = document.activeElement;
+  const stops = [...root.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex]')].filter(element =>
     element.tabIndex >= 0 && !element.matches(':disabled, input[type=hidden]') && !element.closest('[hidden], [inert]'));
   const first = stops[0], last = stops.at(-1);
-  if (active && dialog.contains(active) && active !== dialog && (event.shiftKey ? active !== first : active !== last)) return;
+  if (active && root.contains(active) && active !== root && (event.shiftKey ? active !== first : active !== last)) return;
   event.preventDefault();
-  ((event.shiftKey ? last : first) ?? dialog).focus({ preventScroll: true });
+  ((event.shiftKey ? last : first) ?? root).focus({ preventScroll: true });
 }
 
 /** What had the focus before an overlay took it, or null when that was nothing worth coming back to. */
