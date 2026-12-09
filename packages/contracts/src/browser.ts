@@ -170,6 +170,8 @@ export interface BrowserDownload {
   sha256?: string; kind?: BrowserDownloadKind; warning?: string; reason?: string;
 }
 export type BrowserDownloadKind = 'executable' | 'script' | 'archive' | 'document' | 'image' | 'media' | 'text' | 'other';
+/** The agent browser's tabs one conversation holds at most; an open past it is refused. */
+export const BROWSER_TABS_PER_THREAD = 8;
 /** One download larger than this is cancelled. */
 export const BROWSER_DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 /** What the quarantine of one machine holds at most, all conversations together: a download past it is cancelled. */

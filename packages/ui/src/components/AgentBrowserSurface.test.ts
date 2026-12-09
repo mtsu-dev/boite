@@ -119,6 +119,29 @@ test('the owner opens a page from a new tab, watches it without a cover and clos
   expect(opens()).toHaveLength(before + 2);
 });
 
+test('a full tab strip says so instead of a draft, and closing a tab already gone shows no error', async () => {
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const opened = [];
+  for (let i = 0; i < 8; i++) opened.push(await open(`https://example.com/${i}`));
+  await settle();
+  query('agent-browser-new')!.click(); await settle();
+  expect(query('agent-browser-draft')).toBeNull();
+  expect(document.querySelector('.failure.banner')!.textContent).toBe('A thread has at most 8 browser tabs. Close one to open another.');
+  // The tab went with its browser before the click reached the core: the strip reads the tabs again, quietly.
+  const gone = opened[0]!.tabId!;
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: { action?: { kind: string }; tabId?: string }) => {
+    if (method === 'browser.command' && params.action?.kind === 'close' && params.tabId === gone) {
+      await call('browser.command', { threadId: thread, tabId: gone, action: { kind: 'close' } } as never);
+      throw new Error(`no browser tab ${gone} in this conversation; browser status lists them`);
+    }
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  document.querySelector<HTMLButtonElement>('[data-testid=agent-browser-close]')!.click(); await settle();
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-testid=agent-browser-tab]')).toHaveLength(7));
+  expect(document.querySelector('.failure')).toBeNull();
+});
+
 test('a show event without a live tab keeps the owner’s new-tab draft', async () => {
   const subscriptions = vi.spyOn(client, 'on');
   app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();

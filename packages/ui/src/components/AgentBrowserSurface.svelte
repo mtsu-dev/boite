@@ -2,7 +2,7 @@
   import { errorText } from '../lib/errors';
   import { untrack } from 'svelte';
   import { AppWindow, ChevronDown, Cookie, EyeOff, Globe, LoaderCircle, Plus, TriangleAlert, X } from '@lucide/svelte';
-  import { browserProfilesOf, DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, REMOTE_WATCH_EVERY_MS, type AgentBrowserStatus, type AgentBrowserTab } from '@boite/contracts';
+  import { BROWSER_TABS_PER_THREAD, browserProfilesOf, DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, REMOTE_WATCH_EVERY_MS, type AgentBrowserStatus, type AgentBrowserTab } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { liveViews, machineName } from '../lib/live-view.svelte';
@@ -85,7 +85,11 @@
   const canManage = $derived(store.owner);
   const drafted = $derived(drafting || (canManage && tabs.length === 0));
   $effect(() => { if (drafting && field) field.focus(); });
-  function newTab() { drafting = true; address = ''; failure = ''; }
+  /** A full strip says so in the app's language rather than opening a draft the core refuses. */
+  function newTab() {
+    if (tabs.length >= BROWSER_TABS_PER_THREAD) { failure = fill(strings.agentBrowser.tabLimit, { count: String(BROWSER_TABS_PER_THREAD) }); return; }
+    drafting = true; address = ''; failure = '';
+  }
   async function openTab(event: SubmitEvent) {
     event.preventDefault();
     if (opening) return;
@@ -108,7 +112,12 @@
     const client = store.client;
     if (!client) return;
     try { await client.call('browser.command', { threadId, tabId: tab.tabId, action: { kind: 'close' } }); }
-    catch (cause) { failure = errorText(cause); }
+    catch (cause) {
+      // A tab that closed meanwhile, its browser gone with it, is what the user wanted: the strip reads the tabs again.
+      const next = await client.call('browser.remoteStatus', { threadId }).catch(() => null);
+      if (next && !next.tabs.some((one) => one.tabId === tab.tabId)) { status = next; return; }
+      failure = errorText(cause);
+    }
   }
   function pick(tab: AgentBrowserTab) { picked = tab.tabId; drafting = false; failure = ''; }
 

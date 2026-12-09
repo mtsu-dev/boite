@@ -17,7 +17,7 @@ import {
   BROWSER_DOWNLOAD_CHUNK_BYTES,
   findBrowserProfile,
   PRIVATE_BROWSER_PROFILE,
-  VIEW_WIDTH, VIEW_NARROW_WIDTH, VIEW_BLEED,
+  VIEW_WIDTH, VIEW_NARROW_WIDTH, VIEW_BLEED, BROWSER_TABS_PER_THREAD,
   type AgentBrowserStatus,
   type AgentBrowserTab,
   type BrowserAction,
@@ -65,7 +65,7 @@ import { BROWSER_STEP_MS, RECORDING_ACT_MS } from './browser/steps.ts';
 
 /** The process scope of the agent browser's own processes, in the trace and the registry. */
 export const BROWSER_SCOPE = 'system:browser';
-const TABS_PER_THREAD = 8;
+const TABS_PER_THREAD = BROWSER_TABS_PER_THREAD;
 const TABS_MAX = 24;
 /**
  * How long `open` and `navigate` wait for the next page's DOM before answering
