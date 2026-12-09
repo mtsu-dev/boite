@@ -198,7 +198,7 @@ real('a window a page opens joins the conversation as a tab of its own', () => t
     tabs = ((await agent.call('browser.command', { threadId, action: { kind: 'status' } })).value as { tabs: typeof tabs }).tabs;
   }
   expect(tabs.map(tab => tab.url)).toEqual([url(), url('/popup')]);
-  // Its first request leaves before the core attaches to it: the browser's own flag names it.
+  // The browser holds its first request until the core has attached to it: it says what the page says.
   expect(browserFixture.agents.get('/popup')).toMatch(/ Chrome\/\d+/);
   // The popup is the active tab, and it keeps its opener: a sign-in window answers the page that opened it.
   expect(await evaluate('opener !== null && opener.document.title')).toBe('Fixture');
@@ -212,6 +212,24 @@ real('a window a page opens joins the conversation as a tab of its own', () => t
   for (let i = 0; i < 50 && (tabs = await status()).length < 2; i++) await Bun.sleep(100);
   expect(tabs.map(tab => tab.url)).toEqual([url(), url('/popup?script')]);
 }), 150_000);
+
+real('a window that joins slowly sends the client hints its page sends from its first request', async () => {
+  const { agent, threadId, harness, clientHints } = browserFixture;
+  const status = async () => ((await agent.call('browser.command', { threadId, action: { kind: 'status' } })).value as { tabs: { url: string }[] }).tabs;
+  await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/asks-hints') } });
+  for (let i = 0; i < 50 && !clientHints.has('/asks-hints/image'); i++) await Bun.sleep(100);
+  // The page's own request after the site asked: what Chrome with a window sends, never an empty value.
+  const sent = clientHints.get('/asks-hints/image');
+  expect(sent).toMatch(/^"\d+\.\d+\.\d+"$/);
+  // A window whose adoption takes 700 ms: the `--user-agent` flag alone would send `""` for each detailed hint.
+  harness.core.browser.joining.delayMs = 700;
+  try {
+    expect(await evaluate("window.open('/popup?hints', 'hints') !== null")).toBe(true);
+    for (let i = 0; i < 50 && (await status()).length < 2; i++) await Bun.sleep(100);
+  } finally { harness.core.browser.joining.delayMs = 0; }
+  expect((await status()).map(tab => tab.url)).toEqual([url('/asks-hints'), url('/popup?hints')]);
+  expect(clientHints.get('/popup?hints')).toBe(sent);
+}, 60_000);
 
 real('a command that names no tab waits for every window still joining, and a window of an archived conversation is closed', async () => {
   const { agent, threadId, harness } = browserFixture;

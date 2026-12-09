@@ -117,9 +117,12 @@ throwaway browser started for it: the user agent without `Headless`, and the
 client hints (`navigator.userAgentData`, the `Sec-CH-UA-*` headers) from a
 `file:` page, the secure context they need. It took about 2 seconds on M2 and
 is read again when the executable changes. Every browser then starts with
-`--user-agent`, which covers its pages, workers, popups and every request, and
-each tab gets the same user agent and the high-entropy client hints through
-`Emulation.setUserAgentOverride`: the flag alone empties those. The browser
+`--user-agent`, which gives every request, workers' included, the windowed
+user agent, and each tab gets the same user agent and the high-entropy client
+hints through `Emulation.setUserAgentOverride`: the flag alone sends those as
+empty strings, `Sec-CH-UA-Platform-Version: ""` where Chrome with a window
+sends `"19.0.0"` (measured on 2026-12-09 with Chrome stable 158 and Chrome for
+Testing 156 and 158 on Windows). The browser
 also runs with `--disable-blink-features=AutomationControlled`, which leaves
 `navigator.webdriver` false, `--test-type`, which hides the warning bar that
 flag adds and that took 56 pixels of the page, and `--screen-info`: a page
@@ -127,6 +130,40 @@ sees a screen of 1920 × 1080 CSS pixels, as Chrome 157 divides the flag's size
 by the forced scale twice (`{7680x4320}` at a scale of 2, `{1920x1080}` at 1).
 A browser whose identity cannot be read starts as it is, with a warning in the
 log. A page check of `boite view` skips the read.
+
+A window a page opens, which joins that page's conversation as a tab, is a
+target the core attaches to after
+Chrome announced it, and its first request used to leave before its override:
+on 2026-12-09, with Chrome for Testing 156 and 158 on Windows, a sign-in window
+a script opened sent the high-entropy hints as `""` to a site that had asked
+for them, or `HeadlessChrome` without `--user-agent`; Chrome stable 158 won
+that race in the same runs, but nothing made it win. The core's own browser
+now auto-attaches to every new page with `waitForDebuggerOnStart`
+(`Target.setAutoAttach` in `browser/engines.ts`), so Chrome holds the page
+before its first request. When a conversation's tab opened it,
+`browser/popups.ts` sends that profile's override on the session that holds
+it, then `Runtime.runIfWaitingForDebugger`, without waiting for either answer:
+Chrome applies a session's commands in the order they arrive. That session
+stays until the window's own tab has the same override, then detaches. Any
+other new page, the core's own tabs included, goes on at once. Nothing on that
+path may wait: the page that opened the window is stopped too, its
+`window.open` returning only once the window goes on, and a window that a link
+opens in a new process answers no command before it goes on. Such a window,
+`target=_blank` without an opener, began its navigation in the browser before
+the hold: its first request has the override's user agent but the client hints
+Chrome computed before it, empty high-entropy hints under `--user-agent`
+(measured the same day); its later requests have the override's.
+
+Measured the same day through the core against a header capture, the first
+request of a page sent by Chrome stable 158 matched Chrome 158 with a window
+header for header. Chrome for Testing 158 differed only in its brand list
+(`"Not.A/Brand";v="24", "Chromium";v="158"`, without `"Google Chrome"`), and
+Chrome for Testing 156 also in its version and in `Accept-Language`, which
+lists only the system's language (`fr-FR,fr;q=0.9`, no `en-US` and `en`) and,
+headless, comes earlier among the headers. A dedicated worker's script request
+sends `User-Agent` in another place among its headers than Chrome with a
+window, under every browser the core drives: an effect of the override, left
+as it is.
 
 Settings > Browser has a User-Agent editor on each custom profile whose engine
 is Chrome ([Engine of a profile](#engine-of-a-profile)). Leave it empty for the

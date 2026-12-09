@@ -225,13 +225,18 @@ export function createBrowserFixture() {
   let later = laterGate();
   /** The user agent of the last request for each path: what a site sees. */
   const agents = new Map<string, string | null>();
+  /** The platform version a request sent as a client hint, by path and query, once `/asks-hints` asked for it. */
+  const clientHints = new Map<string, string | null>();
   /** How many freezes of an `/animated` page have landed: the page says so from its `freeze` event. */
   let freezes = 0;
   beforeAll(() => {
     site = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: request => {
       const path = new URL(request.url).pathname;
       agents.set(path, request.headers.get('user-agent'));
+      clientHints.set(`${path}${new URL(request.url).search}`, request.headers.get('sec-ch-ua-platform-version'));
       if (path === '/') return new Response(PAGE, { headers: { 'content-type': 'text/html' } });
+      // A site that asks for the detailed client hints, as sign-in pages do: every later request of this origin carries them.
+      if (path === '/asks-hints') return new Response('<!doctype html><title>Asks hints</title><img src="/asks-hints/image">', { headers: { 'content-type': 'text/html', 'accept-ch': 'Sec-CH-UA-Platform-Version, Sec-CH-UA-Full-Version-List, Sec-CH-UA-Arch' } });
       if (path === '/shop') return new Response(SHOP, { headers: { 'content-type': 'text/html' } });
       if (path === '/rows') return new Response(ROWS, { headers: { 'content-type': 'text/html' } });
       if (path === '/app') return new Response(APP, { headers: { 'content-type': 'text/html' } });
@@ -395,7 +400,7 @@ export function createBrowserFixture() {
   }
 
   return {
-    real, url, evaluate, fakeHost, agents,
+    real, url, evaluate, fakeHost, agents, clientHints,
     releaseLaterDialog() { later.release(); },
     laterDialogDone() { return later.done; },
     frozen() { return freezes; },

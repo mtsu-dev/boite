@@ -137,6 +137,10 @@ export class BrowserEngines {
         .catch(() => cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => {}));
       const engine: Engine = { key: profile, profile, hosted: false, dir, cdp, kill, exited: started.exited, tabs: new Set(), throwaway: profile === PRIVATE_BROWSER_PROFILE, identity };
       this.targets(engine);
+      // Every new page waits before its first request until the core lets it go: a window a page
+      // opens first gets what that page says it is (`browser/popups.ts`). Pages open before this
+      // call run on; a browser that refuses it lets every page go as before.
+      await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'page' }] }).catch(() => {});
       if (!engine.throwaway) engine.saveEvery = setInterval(() => { if (engine.tabs.size) void this.saveCookies(engine); }, COOKIE_SAVE_EVERY_MS);
       return engine;
     } catch (error) {
