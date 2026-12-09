@@ -11,6 +11,7 @@ import { DRAFT_STASH_KEY } from '../prefs';
 import { editPreviewMentions, insertPreviewMention } from '../preview-mentions';
 import { showPreviewReference } from '../preview-navigation';
 import { fill, strings } from '../strings';
+import { LocalizedError } from '../errors';
 import { unresolvedAssetId } from '../draft-attachments';
 import { secureId } from '../secure-id';
 import { readExperiments } from '../experiments';
@@ -442,7 +443,7 @@ export class Composer {
     previewReferences = $state.snapshot(previewReferences);
     choice = { ...choice };
     try {
-      if (composerActivity(prompt, issue => new Error(strings.activity[issue])) && previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
+      if (composerActivity(prompt, issue => new LocalizedError(() => strings.activity[issue])) && previewReferences.length) throw new LocalizedError(() => strings.previewComments.activityUnsupported);
     } catch (error) { this.ctx.fail(error); return null; }
     return { choice, attachments, previewReferences };
   }
@@ -626,7 +627,7 @@ export class Composer {
       // Reconnect snapshots must land before a new stream starts mutating the thread.
       await connection.reloading?.essential;
       if (!this.deliveryCurrent(client, clientGeneration)) return 'wait';
-      const activity = composerActivity(prompt, issue => new Error(strings.activity[issue]));
+      const activity = composerActivity(prompt, issue => new LocalizedError(() => strings.activity[issue]));
       if (activity) return await this.sendActivity(client, clientGeneration, threadId, activity, attachments, previewReferences);
       const selection = this.deliverySelection(threadId, request);
       target = selection?.target ?? null;
@@ -673,7 +674,7 @@ export class Composer {
 
   private async sendActivity(client: Client, clientGeneration: number, threadId: string, activity: NonNullable<ReturnType<typeof composerActivity>>, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<Delivery> {
     const s = this.ctx.store;
-    if (previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
+    if (previewReferences.length) throw new LocalizedError(() => strings.previewComments.activityUnsupported);
     const accepted = await client.call('threads.activity.set', { threadId, ...activity, ...(attachments.length ? { attachments } : {}) }).catch((error: unknown) => {
       if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) {
         throw new Error(fill(strings.errors.activityUnsupported, { machine: s.core?.hostname ?? strings.app.name }));

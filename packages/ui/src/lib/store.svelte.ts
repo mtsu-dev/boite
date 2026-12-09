@@ -104,10 +104,14 @@ export class Store {
   readonly #ctx = new StoreContext(this);
   machineId = '';
   visible = $state(true);
-  #error = $state<{ message: string; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean } | null>(null);
+  /** `message` of a reported failure is read when shown, so its sentence follows the app's language. */
+  #error = $state<{ message: string | (() => string); severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean } | null>(null);
   errorThreadId = $state<string | null>(null);
 
-  get error(): string | null { return this.#error?.message ?? null; }
+  get error(): string | null {
+    const message = this.#error?.message;
+    return typeof message === 'function' ? message() : message ?? null;
+  }
   get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
   /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
   get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
@@ -124,7 +128,7 @@ export class Store {
    */
   reportError(error: unknown, severity: 'minor' | 'major' = 'major'): void {
     const offline = wasClosed(error) || (wasDropped(error) && this.connection !== 'ready');
-    this.#error = { message: this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) };
+    this.#error = { message: () => this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) };
     this.errorThreadId = null;
   }
 
