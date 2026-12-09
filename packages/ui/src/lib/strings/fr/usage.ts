@@ -57,6 +57,7 @@ export const fr: Translation = {
     byDay: 'Par jour',
     model: 'Modèle',
     day: 'Jour',
+    finished: 'Terminé',
     turns: 'Tours',
     tokens: 'Jetons',
     cache: 'Cache',
