@@ -20,6 +20,7 @@ export const fr: Translation = {
     addEnv: 'Ajouter une variable',
     removeRow: 'Retirer',
     save: 'Ajouter le fournisseur',
+    missing: 'Remplissez le champ {field}.',
     added: '{provider} ajouté',
     unavailable: "Cette machine n'est pas connectée en tant que propriétaire. Reconnectez-la, puis ajoutez de nouveau le fournisseur.",
     source: 'Ajouté ici',

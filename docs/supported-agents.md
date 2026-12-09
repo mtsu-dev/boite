@@ -75,7 +75,9 @@ Every agent keeps its conversation when you close and reopen Boite, and you can
 
 Any agent that speaks the Agent Client Protocol (ACP) works. In Settings,
 Providers, fill the Local ACP command card with a name and the command that
-starts the agent. It then appears in the model picker like the others.
+starts the agent, then press Add provider. A field still empty is named
+under the form, and a command this machine cannot find is refused. The agent
+then appears in the model picker like the others.
 
 ## Hide an agent you do not use
 

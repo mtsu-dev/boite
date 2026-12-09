@@ -28,6 +28,8 @@
   let field = $state<string | null>(null);
   let added = $state('');
   let rows = 0;
+  let nameInput = $state<HTMLInputElement>();
+  let commandInput = $state<HTMLInputElement>();
 
   const fold = (): number =>
     window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced' ? 0 : 180;
@@ -59,8 +61,25 @@
     open = false;
   }
 
+  /**
+   * Add provider stays pressable and says which field is still empty: a
+   * button greyed out until the fields agreed read as a broken form.
+   */
+  function missing(): boolean {
+    // What the fields hold now, even where the webview has not sent its last input event yet.
+    if (nameInput) name = nameInput.value;
+    if (commandInput) command = commandInput.value;
+    const empty = !name.trim() ? { id: 'name', label: strings.localAcp.name, input: nameInput }
+      : !command.trim() ? { id: 'command', label: strings.localAcp.command, input: commandInput } : null;
+    if (empty === null) return false;
+    error = fill(strings.localAcp.missing, { field: empty.label });
+    field = empty.id;
+    empty.input?.focus();
+    return true;
+  }
+
   async function save() {
-    if (busy) return;
+    if (busy || missing()) return;
     busy = true; error = ''; field = null; added = '';
     const input: LocalAcpCommand = {
       name,
@@ -92,14 +111,14 @@
   </div>
   {#if added && !open}<p class="hint" role="status" data-testid="local-acp-added">{added}</p>{/if}
   {#if open}
-    <form transition:slide={{ duration: fold() }} onsubmit={(event) => { event.preventDefault(); void save(); }}>
+    <form novalidate transition:slide={{ duration: fold() }} onsubmit={(event) => { event.preventDefault(); void save(); }}>
       <label>
         <span class="ui-label">{strings.localAcp.name}</span>
-        <input bind:value={name} required maxlength="60" placeholder={strings.localAcp.namePlaceholder} aria-invalid={field === 'name'} aria-describedby={describedBy(field === 'name')} data-testid="local-acp-name" />
+        <input bind:this={nameInput} bind:value={name} required maxlength="60" placeholder={strings.localAcp.namePlaceholder} aria-invalid={field === 'name'} aria-describedby={describedBy(field === 'name')} data-testid="local-acp-name" />
       </label>
       <label>
         <span class="ui-label-box"><span class="ui-label">{strings.localAcp.command}</span><InfoTip topic={strings.localAcp.command} text={strings.localAcp.commandHint} /></span>
-        <input class="mono" bind:value={command} required spellcheck="false" autocapitalize="off" autocomplete="off" placeholder={strings.localAcp.commandPlaceholder} aria-invalid={field === 'command'} aria-describedby={describedBy(field === 'command')} data-testid="local-acp-command" />
+        <input class="mono" bind:this={commandInput} bind:value={command} required spellcheck="false" autocapitalize="off" autocomplete="off" placeholder={strings.localAcp.commandPlaceholder} aria-invalid={field === 'command'} aria-describedby={describedBy(field === 'command')} data-testid="local-acp-command" />
       </label>
 
       <fieldset>
@@ -131,7 +150,7 @@
 
       {#if error}<p class="error" role="alert" id="{uid}-error" data-testid="local-acp-error">{error}</p>{/if}
       <div class="actions">
-        <button type="submit" class="primary small" disabled={busy || !name.trim() || !command.trim()} aria-describedby={error ? `${uid}-error` : undefined} data-testid="local-acp-save"><span class="ui-label">{strings.localAcp.save}</span></button>
+        <button type="submit" class="primary small" disabled={busy} aria-describedby={error ? `${uid}-error` : undefined} data-testid="local-acp-save"><span class="ui-label">{strings.localAcp.save}</span></button>
         <button type="button" class="quiet small" disabled={busy} onclick={close} data-testid="local-acp-cancel"><span class="ui-label">{strings.common.cancel}</span></button>
       </div>
     </form>

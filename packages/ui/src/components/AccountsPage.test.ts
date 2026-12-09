@@ -237,9 +237,16 @@ test('a local ACP command is added from its form, a refused field is marked, and
 
   field('local-acp-open').click();
   flushSync();
-  expect(field<HTMLButtonElement>('local-acp-save').disabled).toBe(true);
+  // Add provider stays pressable on an empty form and says which field to fill, focused.
+  expect(field<HTMLButtonElement>('local-acp-save').disabled).toBe(false);
+  field('local-acp-save').click();
+  flushSync();
+  expect(field('local-acp-error').textContent).toBe('Fill in Name.');
+  expect(field('local-acp-name').getAttribute('aria-invalid')).toBe('true');
+  expect(document.activeElement).toBe(field('local-acp-name'));
   type(field('local-acp-name'), 'Echo');
-  type(field('local-acp-command'), 'my-agent');
+  // A value the webview holds before its input event reached the form still counts: the save below gets past Command.
+  field<HTMLInputElement>('local-acp-command').value = 'my-agent';
   field('local-acp-add-arg').click();
   flushSync();
   type(field('local-acp-arg'), '--profile');
@@ -253,7 +260,7 @@ test('a local ACP command is added from its form, a refused field is marked, and
 
   // A name another provider uses: the core names the field and the form keeps what was typed.
   field('local-acp-save').click();
-  await vi.waitFor(() => expect(document.querySelector('[data-testid="local-acp-error"]')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="local-acp-error"]')?.textContent ?? '').not.toMatch(/^(Fill in Name\.)?$/));
   expect(field('local-acp-name').getAttribute('aria-invalid')).toBe('true');
   expect(field('local-acp-command').getAttribute('aria-invalid')).toBe('false');
   expect(field<HTMLInputElement>('local-acp-command').value).toBe('my-agent');
