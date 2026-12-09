@@ -75,7 +75,8 @@ conversation and leaves the tabs open.
 - A list opens on your screen, and your pick reaches the page.
 - Press **+** to open a tab of your own, then enter an address. The agent sees
   it and can use it. A tab's close button closes it, the agent's tabs
-  included.
+  included. A page that cannot be reached shows the browser's error page,
+  and the address bar keeps the address you entered to correct it.
 - The preview fits your screen. Use Display to change the shared page size
   to Phone, Tablet or your own dimensions. The agent sees that page size too.
 - On a machine without a graphics card, such as most servers, the agent's

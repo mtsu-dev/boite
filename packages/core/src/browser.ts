@@ -40,7 +40,7 @@ import { machineName } from './paths.ts';
 import { findChromium } from './browser/chromium.ts';
 import { PageProbes, PROBE_TIMEOUT_MS, type PageProbe, type ViewCheckOptions } from './browser/probe.ts';
 import { TabRecorder } from './browser/recorder.ts';
-import { freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
+import { errorDocument, freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
 import { BrowserHost } from './browser/host.ts';
 import { BrowserEngines } from './browser/engines.ts';
 import { addProfile, profileName, pruneProfiles } from './browser/profiles.ts';
@@ -306,7 +306,7 @@ export class AgentBrowser {
     // A window opened by a page may have navigated before it was attached: its address is read once now.
     const current = await engine.cdp.send<{ targetInfo: { url: string; title: string } }>('Target.getTargetInfo', { targetId }).catch(() => null);
     if (current) {
-      tab.url = current.targetInfo.url || tab.url;
+      tab.url = current.targetInfo.url && !errorDocument(current.targetInfo.url) ? current.targetInfo.url : tab.url;
       if (!replacing) retitle(tab, current.targetInfo.title);
     }
     await frames.runtime?.adopt(tab.url);
@@ -349,9 +349,11 @@ export class AgentBrowser {
 
   #info(engine: Engine, info: { targetId: string; url: string; title: string }): void {
     const tab = this.#tabAt(engine, info.targetId);
-    if (!tab || (tab.url === info.url && tab.title === info.title)) return;
-    const retitled = tab.url === info.url;
-    tab.url = info.url; retitle(tab, info.title);
+    if (!tab) return;
+    const url = errorDocument(info.url) ? tab.url : info.url;
+    if (tab.url === url && tab.title === info.title) return;
+    const retitled = tab.url === url;
+    tab.url = url; retitle(tab, info.title);
     this.#changed(tab.threadId);
     // Chrome names a committed document by its address until it hears its title, which can come after the page read its own
     // title at DOMContentLoaded: the page's own title wins. A frozen or crashed page runs no script, so it is not asked.
@@ -416,7 +418,14 @@ export class AgentBrowser {
       const at = tab.url || 'about:blank';
       return { tabId: tab.id, url: at, title: tab.title, value: { ok: true, url: at, title: tab.title, note: `${url} is a download; the page did not change` } };
     }
-    if (reply.errorText) throw refused(`${url} could not be opened: ${reply.errorText}`);
+    // The user's own open, or the reload of a profile change, shows Chrome's error page under the address that failed:
+    // the address bar keeps it to correct and try again. An agent hears why; an aborted navigation changed nothing.
+    if (reply.errorText && (!manual || reply.errorText === 'net::ERR_ABORTED')) throw refused(`${url} could not be opened: ${reply.errorText}`);
+    if (reply.errorText) {
+      tab.url = url;
+      if (this.#tabs.get(tab.id) === tab) this.#changed(tab.threadId, true);
+      return { tabId: tab.id, url, title: tab.title, value: { ok: false, url, error: reply.errorText } };
+    }
     if (manual) {
       if (tab.url === 'about:blank') tab.url = url;
       if (this.#tabs.get(tab.id) === tab) this.#changed(tab.threadId, true);
@@ -424,7 +433,7 @@ export class AgentBrowser {
     }
     // A move within the same document has no loader and no new DOM to wait for.
     const { state, loading } = reply.loaderId ? await awaitDocument(tab.page, token, DOM_WAIT_MS) : { state: null, loading: false };
-    if (state) { tab.url = state.url; retitle(tab, state.title); }
+    if (state) { if (!errorDocument(state.url)) tab.url = state.url; retitle(tab, state.title); }
     // Viewers hear the page before the agent's answer: a cover never names the blank page it started on.
     this.#changed(tab.threadId, true);
     // A site's bot check is waited for, its checkbox clicked once (`browser/challenge.ts`); a page still loading has no DOM to look at yet.
