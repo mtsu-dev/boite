@@ -143,6 +143,16 @@ real('a merged mochi\'s settings show one card per old mochi and fold its projec
     await page.click(`${sheet} ${id('agent-projects-toggle')}`);
     await page.waitFor(`document.querySelector('${sheet} ${id('agent-projects-toggle')}')?.getAttribute('aria-expanded') === 'false'`);
   }
+  // The narrowest phone: an open card and the unfolded list still fit 330 px.
+  const NARROW = { ...PHONE, width: 330 };
+  await viewport(NARROW);
+  await page.click(`${sheet} ${card('Pixel')} ${id('agent-domain-edit')}`);
+  await page.click(`${sheet} ${id('agent-projects-toggle')}`);
+  await page.waitFor(`document.querySelector('${sheet} ${card('Pixel')}')?.dataset.open === 'true' && document.querySelector('${sheet} ${id('agent-projects-toggle')}')?.getAttribute('aria-expanded') === 'true'`);
+  await viewport(NARROW);
+  await scrollTo(card('Pixel'));
+  await capture('domain-open-330.png');
+  await page.click(`${sheet} ${card('Pixel')} ${id('agent-domain-cancel')}`);
   await viewport(DESKTOP);
   // Nothing was saved by looking.
   const after = (await owner.call('agents.snapshot', {})).profiles.find(profile => profile.id === atelier)!;
