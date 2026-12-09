@@ -25,6 +25,7 @@
   import { noteTyping, pickOption, repliesOf, replyTarget, sendAnswer } from '../lib/question-reply.svelte';
   import { emptyBox, returnPrompt, sendNowAction, sentPrompts, type ComposerState, type SentPrompt } from '../lib/composer-queue';
   import { rankItems, type PaletteItem } from '../lib/palette';
+  import { answerComposerAsks } from '../lib/composer-ask.svelte';
   import { clearStash, DRAFT_STASH_KEY, readStash, writeStash } from '../lib/prefs';
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
@@ -527,10 +528,7 @@
     if (refocus) focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'));
   }
 
-  /**
-   * Ctrl+Enter sends in place in an existing thread. From a draft, it sends
-   * and opens the next draft on the same choice.
-   */
+  /** Ctrl+Enter sends in place in an existing thread; from a draft, it sends and opens the next draft on the same choice. */
   function submitAndDraft() {
     void submit(store.draft !== null);
   }
@@ -548,8 +546,7 @@
    * Send now interrupts the active turn before submitting queued prompts. A queue held after a refusal is resumed too.
    */
   function sendQueuedNow() {
-    const state = composer;
-    if (!state || sendNow === null) return;
+    if (!composer || sendNow === null) return;
     void store.sendQueuedNow(key);
   }
 
@@ -661,19 +658,7 @@
     put(stashed);
   }
 
-  /** The palette's Stash and Send rows: each ask runs once, on the composer of the store that asked. */
-  let composerAsk = untrack(() => ({ store, serial: store.composerRequest.serial }));
-  $effect(() => {
-    const owner = store;
-    const request = owner.composerRequest;
-    const fresh = composerAsk.store === owner && request.serial !== composerAsk.serial;
-    composerAsk = { store: owner, serial: request.serial };
-    if (!fresh) return;
-    untrack(() => {
-      if (request.command === 'stash') stash();
-      else submitAndDraft();
-    });
-  });
+  answerComposerAsks(() => store, command => command === 'stash' ? stash() : submitAndDraft());
 
   /** Prompt commands complete the box; other commands execute and close the menu. */
   function pickSlash(item: PaletteItem) {
