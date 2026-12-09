@@ -278,6 +278,8 @@
   let environment = $derived(summary?.environment ?? null);
   /** Errors and warnings of the last day: the status line's tone. */
   let tone = $derived(!summary?.counts ? null : summary.counts.error > 0 ? 'error' : summary.counts.warn > 0 ? 'warn' : 'ok');
+  /** A problem in this app's language when its kind is known; the machine's English line otherwise, and always in its detail. */
+  const problemTitle = (event: string, message: string): string => (s.events as Record<string, string | undefined>)[event] ?? message;
   let errorsFirst = $derived(summary ? summary.problems.slice().sort((a, b) => (b.level === 'error' ? 1 : 0) - (a.level === 'error' ? 1 : 0) || b.lastAt - a.lastAt) : []);
   /** A level's word by its count: "1 error", "2 errors", in the app's language. */
   function levelWord(level: CoreLogLevel, value: number): string {
@@ -349,11 +351,12 @@
             <button type="button" class="ghost problem" aria-expanded={expanded} data-testid="diagnostics-problem" onclick={() => { if (expanded) openProblems.delete(key); else openProblems.add(key); }}>
               <ChevronRight size={14} class={expanded ? 'turned' : ''} />
               <span class="level" data-level={problem.level}>{levelWord(problem.level, 1)}</span>
-              <span class="name">{problem.message}</span>
+              <span class="name">{problemTitle(problem.event, problem.message)}</span>
               <span class="meta"><span class="times">{fill(s.times, { count: count(problem.count) })}</span><span class="when" title={exactTime(problem.lastAt)}>{fill(s.lastSeen, { time: relativeTime(problem.lastAt) })}</span></span>
             </button>
             {#if expanded}
               <div class="problem-detail">
+                <p class="label">{s.logLine}</p>
                 <p class="latest">{problem.message}</p>
                 <p class="latest"><code>{problem.origin}/{problem.source}/{problem.event}</code></p>
                 {#if problem.threadIds.length > 0}

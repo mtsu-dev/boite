@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ATTACHMENT_MAX_BYTES, RpcErrorCode, type CoreLogRecord, type CoreLogsQuery } from '@boite/contracts';
 import { RpcFailure } from '../lib/client';
 import DiagnosticsPage from './DiagnosticsPage.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import type { Store } from '../lib/store.svelte';
 
 vi.mock('@tauri-apps/api/core', async importOriginal => ({
@@ -208,6 +209,30 @@ test('a problem shows its last-seen time and opens to the full message and sourc
   const detail = row.nextElementSibling;
   expect(detail?.textContent).toContain(problem.message);
   expect(detail?.querySelector('code')?.textContent).toBe('core/test/test.failed');
+});
+
+test('a problem of a known kind reads in the app\'s language, the machine\'s line kept in its detail', async () => {
+  await setLocaleSetting('fr');
+  const problem = { origin: 'core', source: 'accounts', event: 'account.status', level: 'warn', count: 1, firstAt: Date.now() - 3_600_000, lastAt: Date.now() - 3_600_000, message: 'Account acc_j3prn5sb9q6jz3bzncpz of opencode went from unknown to unauthenticated', threadIds: [] };
+  const call = vi.fn(async (method: string) => {
+    if (method === 'diagnostics.summary') return { problems: [problem] };
+    if (method === 'core.logs') return [];
+    return new Promise(() => {});
+  });
+  const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null } as unknown as Store;
+  try {
+    running = mount(DiagnosticsPage, { target: document.body, props: { store } });
+    await settle();
+    const row = document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-problem]')!;
+    expect(row.querySelector('.name')?.textContent).toBe('Un compte n’est plus connecté, ou sa connexion ne fonctionne plus.');
+    expect(row.textContent).not.toContain('acc_');
+    row.click();
+    await settle();
+    expect(row.nextElementSibling?.textContent).toContain('Ligne du journal');
+    expect(row.nextElementSibling?.textContent).toContain(problem.message);
+  } finally {
+    await setLocaleSetting('en');
+  }
 });
 
 test('a count of one takes the singular word: "1 detail", never "1 details"', async () => {
