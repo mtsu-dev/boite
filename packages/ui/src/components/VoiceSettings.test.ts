@@ -312,6 +312,31 @@ test('a path typed away and back to its old value while a model pick saves is st
   expect(sent.slice(1).map(c => c.modelPath)).toEqual([original, original]);
 });
 
+test('a saved key reads as checked at the first dictation, and one the provider refused as refused, not ready', async () => {
+  let current = status({ engine: 'api', ready: true, groqKeySet: true, groqKeyState: 'unchecked', openrouterKeyState: 'unchecked' });
+  const call = vi.fn(async (method: string) => {
+    if (method === 'speech.status') return current;
+    if (method === 'speech.config') return { ...config, engine: 'api' };
+    throw new Error(method);
+  });
+  const again = async () => { if (mounted) await unmount(mounted); mounted = undefined; show(call); await settle(); };
+  await again();
+  expect(text('voice-status')).toContain('Key saved for Groq: it is checked at the first dictation');
+  expect(text('voice-status')).not.toContain('Ready');
+  current = status({ engine: 'api', ready: false, groqKeySet: true, groqKeyState: 'rejected', openrouterKeyState: 'unchecked' });
+  await again();
+  expect(text('voice-status')).toContain('Groq refused this key. Paste a working key, then save it.');
+  expect(document.querySelector('[data-testid="voice-status"]')?.getAttribute('data-state')).toBe('rejected');
+  expect(text('voice-groq-refused')).toBe('Refused by the provider');
+  current = status({ engine: 'api', ready: true, groqKeySet: true, groqKeyState: 'working', openrouterKeyState: 'unchecked' });
+  await again();
+  expect(text('voice-status')).toContain('Ready, Groq transcribes');
+  // An older core does not say: its saved key reads as before.
+  current = status({ engine: 'api', ready: true, groqKeySet: true });
+  await again();
+  expect(text('voice-status')).toContain('Ready, Groq transcribes');
+});
+
 test('fall back to the other provider turns on only with both keys saved, and always turns off', async () => {
   let current = status({ engine: 'api', groqKeySet: true });
   const call = vi.fn(async (method: string) => {

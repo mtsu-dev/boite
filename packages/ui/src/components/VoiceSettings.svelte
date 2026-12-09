@@ -169,15 +169,20 @@
     model.streaming && model.tier !== 'live' ? strings.speech.streaming : '',
   ].filter(Boolean).join(' · ');
   /** What the top line says: one state, at most one action. */
-  const stage = $derived.by((): 'ready' | 'downloading' | 'failed' | 'broken' | 'local' | 'api' => {
+  /** What the provider made of a saved key; an older core does not say, and its key reads as working. */
+  const keyState = (id: 'groq' | 'openrouter') => (id === 'groq' ? status?.groqKeyState : status?.openrouterKeyState) ?? 'working';
+  const stage = $derived.by((): 'ready' | 'downloading' | 'failed' | 'broken' | 'local' | 'api' | 'rejected' => {
     if (!status) return 'local';
     if (status.installing) return 'downloading';
     if (status.ready) return 'ready';
     // A failed download is retried; an unreadable speech.json is repaired by saving the choices shown.
     if (status.error) return status.engine === 'local' && !status.localReady ? 'failed' : 'broken';
+    if (status.engine === 'api' && config && keyState(config.apiProvider) === 'rejected') return 'rejected';
     return status.engine === 'local' ? 'local' : 'api';
   });
-  const tone = $derived(stage === 'ready' ? 'ok' : stage === 'failed' || stage === 'broken' ? 'bad' : stage === 'downloading' ? 'busy' : '');
+  /** Ready on a key no dictation has used yet: it may still be refused, so the line does not say it works. */
+  const unchecked = $derived(stage === 'ready' && status?.engine === 'api' && !!config && keyState(config.apiProvider) === 'unchecked');
+  const tone = $derived(stage === 'ready' ? unchecked ? '' : 'ok' : stage === 'failed' || stage === 'broken' || stage === 'rejected' ? 'bad' : stage === 'downloading' ? 'busy' : '');
 </script>
 
 {#snippet modelRow(model: SpeechModel)}
@@ -221,7 +226,7 @@
         {#if tone === 'bad'}<AlertTriangle size={16} class="alert" />{:else}<span class="dot {tone}"></span>{/if}
         <div class="text">
           {#if stage === 'ready'}
-            {status.engine === 'local' ? fill(strings.speech.readyLocal, { model: modelName }) : fill(strings.speech.readyApi, { provider: provider(config.apiProvider) })}
+            {status.engine === 'local' ? fill(strings.speech.readyLocal, { model: modelName }) : fill(unchecked ? strings.speech.keyUnchecked : strings.speech.readyApi, { provider: provider(config.apiProvider) })}
             {#if status.engine === 'local' && status.runtimeOutdated}<span class="hint">{strings.speech.updateHint}</span>{/if}
           {:else if stage === 'downloading'}
             {fill(strings.speech.downloadingModel, { model: fetching?.name ?? '' })}
@@ -229,6 +234,8 @@
           {:else if stage === 'failed' || stage === 'broken'}
             {stage === 'failed' ? strings.speech.statusFailed : strings.speech.statusBroken}
             <span class="hint reason">{status.error}</span>
+          {:else if stage === 'rejected'}
+            {fill(strings.speech.keyRejected, { provider: provider(config.apiProvider) })}
           {:else if stage === 'local'}
             {strings.speech.notSetUp}
             {#if !status.canInstallRuntime}<span class="hint">{strings.speech.needsCli}</span>{:else if current}<span class="hint">{meta(current) ? `${current.name}, ${meta(current)}` : current.name}</span>{/if}
@@ -326,7 +333,7 @@
         {#each PROVIDERS as id (id)}
           {@const set = id === 'groq' ? status.groqKeySet : status.openrouterKeySet}
           <div class="switch-row key">
-            <span class="text" id="voice-{id}-label">{id === 'groq' ? strings.speech.groqKey : strings.speech.openrouterKey}{#if set}<span class="hint ok">{strings.speech.keySaved}</span>{/if}</span>
+            <span class="text" id="voice-{id}-label">{id === 'groq' ? strings.speech.groqKey : strings.speech.openrouterKey}{#if set && keyState(id) === 'rejected'}<span class="hint bad" data-testid="voice-{id}-refused">{strings.speech.keyRefused}</span>{:else if set}<span class="hint ok">{strings.speech.keySaved}</span>{/if}</span>
             <div class="field">
               {#if id === 'groq'}
                 <input type="password" autocomplete="new-password" data-testid="voice-groq-key" disabled={dictation !== null} aria-labelledby="voice-groq-label" bind:value={groqKey} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
@@ -366,6 +373,7 @@
   .status-line :global(.alert) { flex: none; color: var(--color-danger); }
   .reason { overflow-wrap: anywhere; }
   .hint.ok { color: var(--color-success); }
+  .hint.bad { color: var(--color-danger); }
   .bytes { font-variant-numeric: tabular-nums; }
   progress { display: block; width: 100%; height: 4px; margin-top: 12px; accent-color: var(--color-accent); }
   .error { max-width: var(--settings-width); margin: 0 0 16px; }

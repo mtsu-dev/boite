@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { isAbsolute, join, dirname } from 'node:path';
-import { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_MAX_BYTES, isSpeechModelId, speechUrlProblem, type SpeechBackend, type SpeechConfig, type SpeechStatus } from '@boite/contracts';
+import { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_MAX_BYTES, isSpeechModelId, speechUrlProblem, type SpeechBackend, type SpeechConfig, type SpeechKeyState, type SpeechStatus } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, refused } from './errors.ts';
 import { SpeechLocal, transcribeLocal, type SpeechTarget } from './speech-local.ts';
@@ -58,6 +58,8 @@ export class SpeechStore {
   readonly local: SpeechLocal;
   #config: SpeechConfig = { ...DEFAULT_SPEECH };
   #keys: Credentials = { groqKey: '', openrouterKey: '' };
+  /** What each provider made of its key since it was saved or this core started: a key is known good or bad only once a dictation used it. */
+  #keyStates: Record<'groq' | 'openrouter', SpeechKeyState> = { groq: 'unchecked', openrouter: 'unchecked' };
   #loadError: string | null = null;
   readonly #running = new Map<string, SpeechJob>();
   readonly streams: SpeechStreams;
@@ -89,11 +91,14 @@ export class SpeechStore {
     const languageProblem = this.#config.engine === 'local' && backend === 'cohere' ? cohereProblem(this.#config.language) : null;
     const groqKeySet = this.#keys.groqKey.length > 0;
     const openrouterKeySet = this.#keys.openrouterKey.length > 0;
+    // A key the provider refused cannot transcribe: the engine is ready on it again once another key is saved.
+    const usable = (provider: 'groq' | 'openrouter') => (provider === 'groq' ? groqKeySet : openrouterKeySet) && this.#keyStates[provider] !== 'rejected';
+    const apiReady = usable(this.#config.apiProvider) || (this.#config.fallback && usable(this.#config.apiProvider === 'groq' ? 'openrouter' : 'groq'));
     return {
       revision: this.#revision, engine: this.#config.engine,
       // Another model may download while this one dictates; only a runtime being replaced stops it.
-      ready: this.#loadError === null && languageProblem === null && (this.#config.engine === 'local' ? localReady && !this.#removing && !this.local.updatingRuntimeFor(this.#config.modelPath ? undefined : this.#config.model) :this.#config.apiProvider === 'groq' ? groqKeySet : openrouterKeySet),
-      localReady, groqKeySet, openrouterKeySet,
+      ready: this.#loadError === null && languageProblem === null && (this.#config.engine === 'local' ? localReady && !this.#removing && !this.local.updatingRuntimeFor(this.#config.modelPath ? undefined : this.#config.model) : apiReady),
+      localReady, groqKeySet, openrouterKeySet, groqKeyState: this.#keyStates.groq, openrouterKeyState: this.#keyStates.openrouter,
       installing: this.local.installing, downloadedBytes: this.local.downloadedBytes, totalBytes: this.local.totalBytes,
       error: this.#loadError ?? languageProblem ?? this.local.error, canInstallRuntime: this.local.canInstallModel(this.#config.model),
       models: this.local.models.list(), downloading: this.local.downloading, runtimeOutdated: !backend && this.local.runtimeOutdated(),
@@ -131,6 +136,9 @@ export class SpeechStore {
     if (before.engine !== config.engine || before.model !== config.model || before.modelPath !== config.modelPath || before.executable !== config.executable) void this.local.server.stop();
     if (before.engine !== config.engine || before.model !== config.model || before.modelPath !== config.modelPath) void this.local.native.stop();
     this.#config = config;
+    // A new key is unknown until a dictation uses it.
+    if (keys.groqKey !== this.#keys.groqKey) this.#keyStates.groq = 'unchecked';
+    if (keys.openrouterKey !== this.#keys.openrouterKey) this.#keyStates.openrouter = 'unchecked';
     this.#keys = keys;
     this.#loadError = null;
     return this.status();
@@ -258,7 +266,10 @@ export class SpeechStore {
     // The only call that sends audio off the machine; a saved cloud engine stops here too.
     this.#core.policy.assert(this.#core.policy.dictation() !== null, 'dictation', `the ${provider} cloud engine; only local is allowed`);
     const target = ENDPOINTS[provider];
-    const headers: Record<string, string> = { Authorization: `Bearer ${provider === 'groq' ? keys.groqKey : keys.openrouterKey}` };
+    const key = provider === 'groq' ? keys.groqKey : keys.openrouterKey;
+    // What the provider says of the key is kept only while that key is still the saved one.
+    const judge = (state: SpeechKeyState) => { if ((provider === 'groq' ? this.#keys.groqKey : this.#keys.openrouterKey) === key) this.#keyStates[provider] = state; };
+    const headers: Record<string, string> = { Authorization: `Bearer ${key}` };
     let body: FormData | string;
     if (provider === 'openrouter') {
       headers['Content-Type'] = 'application/json';
@@ -275,6 +286,10 @@ export class SpeechStore {
     catch { signal.throwIfAborted(); throw refused(`speech: ${provider} could not be reached`); }
     if (!response.ok) {
       await response.body?.cancel();
+      if (response.status === 401 || response.status === 403) {
+        judge('rejected');
+        throw refused(`speech: ${provider} refused the key (HTTP ${response.status}); save a working key in Voice settings`);
+      }
       throw refused(`speech: ${provider} returned HTTP ${response.status}${response.status === 429 ? '; rate limit reached, try again later' : ''}`);
     }
     let result: unknown;
@@ -295,6 +310,7 @@ export class SpeechStore {
       result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch { signal.throwIfAborted(); throw refused(`speech: ${provider} returned an invalid transcript`); }
     if (!result || typeof result !== 'object' || !('text' in result) || typeof result.text !== 'string' || result.text.length > 100_000) throw refused(`speech: ${provider} returned an invalid transcript`);
+    judge('working');
     return result.text;
   }
 }

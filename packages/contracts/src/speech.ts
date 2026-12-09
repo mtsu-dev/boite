@@ -44,6 +44,9 @@ export interface SpeechStatus {
   localReady: boolean;
   groqKeySet: boolean;
   openrouterKeySet: boolean;
+  /** What the provider made of each saved key; absent from an older core. */
+  groqKeyState?: SpeechKeyState;
+  openrouterKeyState?: SpeechKeyState;
   installing: boolean;
   downloadedBytes: number;
   /** 0 while a link's server has not said how big the file is. */
@@ -61,6 +64,12 @@ export interface SpeechStatus {
   /** Preview cadence advertised by the engine, in milliseconds. */
   previewIntervalMs?: number;
 }
+/**
+ * `unchecked`: saved, no dictation has used it yet; `working`: the provider
+ * transcribed with it; `rejected`: the provider refused it (HTTP 401 or 403),
+ * so the engine is not ready on it until another key is saved.
+ */
+export type SpeechKeyState = 'unchecked' | 'working' | 'rejected';
 export const SPEECH_MAX_SECONDS = 120;
 export const SPEECH_MAX_BYTES = 44 + 16000 * 2 * SPEECH_MAX_SECONDS;
 

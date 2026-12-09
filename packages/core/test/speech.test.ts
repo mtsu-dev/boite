@@ -88,6 +88,25 @@ test('API fallback uses the other key and OpenRouter JSON format, without leakin
   expect(calls).toBe(3);
 });
 
+test('a key the provider refuses leaves the engine not ready until another key is saved, and a working key says so', async () => {
+  harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api', groqKey: 'not-a-real-key-123' });
+  // Saved, it is not known good yet.
+  expect(harness.core.speech.status()).toMatchObject({ ready: true, groqKeySet: true, groqKeyState: 'unchecked', openrouterKeyState: 'unchecked' });
+  fetchSpy = stubFetch(async () => new Response('{"error":"Invalid API Key"}', { status: 401 }));
+  expect(await thrown(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'a', audio: testWav() }))).toThrow('groq refused the key (HTTP 401)');
+  expect(harness.core.speech.status()).toMatchObject({ ready: false, groqKeySet: true, groqKeyState: 'rejected' });
+  expect(await thrown(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'b', audio: testWav() }))).toThrow('configure the selected engine');
+  // Another setting keeps the verdict; another key clears it.
+  harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api', language: 'fr' });
+  expect(harness.core.speech.status().groqKeyState).toBe('rejected');
+  harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api', groqKey: 'fixture-key' });
+  expect(harness.core.speech.status()).toMatchObject({ ready: true, groqKeyState: 'unchecked' });
+  fetchSpy?.mockRestore();
+  fetchSpy = stubFetch(async () => Response.json({ text: 'Bonjour.' }));
+  expect((await harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'c', audio: testWav() })).text).toBe('Bonjour.');
+  expect(harness.core.speech.status()).toMatchObject({ ready: true, groqKeyState: 'working' });
+});
+
 test('cancel is scoped to the connection and request; disconnect aborts in-flight work', async () => {
   harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api', groqKey: 'fixture' });
   let aborted = false, started = false;

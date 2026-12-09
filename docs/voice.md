@@ -13,7 +13,10 @@ by itself.
    a machine (or container) with less than 12 GB of memory, or Whistle on
    Windows ARM64.
 3. To use an API instead, pick API under Engine, choose Groq or OpenRouter,
-   paste your key and press Save keys.
+   paste your key and press Save keys. Boite sends nothing to check a key:
+   the status line says the key is checked at the first dictation. If the
+   provider refuses it then, the line and the key say so and dictation is not
+   ready until you save another key.
 
 The owner of the machine chooses the engine and keys. A paired phone dictates
 through the same machine but cannot change its setup.

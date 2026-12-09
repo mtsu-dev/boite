@@ -19,6 +19,8 @@ const CUSTOM_BYTES = 874188075;
 /** One simulated download per fake core, advanced by a timer. */
 const downloads = new WeakMap<FakeContext, ReturnType<typeof setInterval>>();
 const streams = new WeakMap<FakeContext, { id: string; sequence: number }>();
+/** The providers whose saved key the demo's provider refuses: a key with `refused` in it, as a made-up key is at the first dictation. */
+const refusedKeys = new WeakMap<FakeContext, Set<'groq' | 'openrouter'>>();
 
 const invalid = (message: string) => new RpcFailure({ code: RpcErrorCode.InvalidParams, message });
 const refused = (message: string) => new RpcFailure({ code: RpcErrorCode.Refused, message });
@@ -42,7 +44,9 @@ function settle(ctx: FakeContext): void {
   status.engine = ctx.speech.engine;
   status.streaming = ctx.speech.engine === 'local' && !ctx.speech.modelPath && ctx.speech.model === 'nemotron-streaming';
   status.previewIntervalMs = ctx.speech.engine === 'api' ? 2500 : ctx.speech.model === 'whistle' ? 1000 : ctx.speech.model === 'cohere-transcribe' ? 3000 : 1500;
-  status.ready = ctx.speech.engine === 'local' ? status.localReady : ctx.speech.apiProvider === 'groq' ? status.groqKeySet : status.openrouterKeySet;
+  // As the core: a key the provider refused cannot transcribe.
+  const usable = (provider: 'groq' | 'openrouter') => (provider === 'groq' ? status.groqKeySet : status.openrouterKeySet) && (provider === 'groq' ? status.groqKeyState : status.openrouterKeyState) !== 'rejected';
+  status.ready = ctx.speech.engine === 'local' ? status.localReady : usable(ctx.speech.apiProvider) || (ctx.speech.fallback && usable(ctx.speech.apiProvider === 'groq' ? 'openrouter' : 'groq'));
 }
 
 function activate(ctx: FakeContext, id: string): void {
@@ -76,8 +80,10 @@ export function speechMethods(ctx: FakeContext) {
       if (!isSpeechModelId(model)) throw invalid(`speech.model must be one of ${SPEECH_CATALOGUE.map(model => model.id).join(', ')} or custom-<12 hex>`);
       if (model !== ctx.speech.model && !ctx.speechStatus.models.some(entry => entry.id === model)) throw invalid(`speech.model: ${model} is not a model on this core; add it from a link first`);
       ctx.speech = { engine: p.engine, language: p.language, apiProvider: p.apiProvider, fallback: p.fallback, executable: p.executable, modelPath: p.modelPath, model };
-      if (p.groqKey !== undefined) ctx.speechStatus.groqKeySet = !!p.groqKey;
-      if (p.openrouterKey !== undefined) ctx.speechStatus.openrouterKeySet = !!p.openrouterKey;
+      const refusing = refusedKeys.get(ctx) ?? new Set();
+      refusedKeys.set(ctx, refusing);
+      if (p.groqKey !== undefined) { ctx.speechStatus.groqKeySet = !!p.groqKey; ctx.speechStatus.groqKeyState = 'unchecked'; if (p.groqKey.includes('refused')) refusing.add('groq'); else refusing.delete('groq'); }
+      if (p.openrouterKey !== undefined) { ctx.speechStatus.openrouterKeySet = !!p.openrouterKey; ctx.speechStatus.openrouterKeyState = 'unchecked'; if (p.openrouterKey.includes('refused')) refusing.add('openrouter'); else refusing.delete('openrouter'); }
       ctx.speechStatus.revision = secureId();
       streams.delete(ctx); ctx.speechRequests.clear();
       settle(ctx);
@@ -189,6 +195,13 @@ export function speechMethods(ctx: FakeContext) {
       await new Promise(resolve => setTimeout(resolve, p.preview ? 120 : 250));
       if (ctx.speechRequests.get(p.requestId) !== request) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Transcription cancelled' });
       ctx.speechRequests.delete(p.requestId);
+      if (ctx.speech.engine === 'api') {
+        const provider = ctx.speech.apiProvider;
+        const state = refusedKeys.get(ctx)?.has(provider) ? 'rejected' : 'working';
+        if (provider === 'groq') ctx.speechStatus.groqKeyState = state; else ctx.speechStatus.openrouterKeyState = state;
+        settle(ctx);
+        if (state === 'rejected') throw refused(`speech: ${provider} refused the key (HTTP 401); save a working key in Voice settings`);
+      }
       const text = 'Please add a test for this change.';
       return ctx.speech.engine === 'local' ? { text, language: ctx.speech.language || p.language || 'english' } : { text };
     },
