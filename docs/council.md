@@ -40,7 +40,10 @@ the project's folder, not your conversation.
 
 Press Open the salon on the card. It opens in the right panel on a desktop and
 full screen on a phone. It shows each round, each member's answer with its
-score, and the table of rounds under them.
+score, and the table of rounds under them. A conversation has one salon tab:
+opening another council's salon moves the tab to that council, and the tab's
+name is the request of the council it shows. A post from an earlier day shows
+its date beside its time.
 
 - Write to every member, or type `@` to address one AI. A member reads your
   message at the start of the next round, so it never changes a review under
