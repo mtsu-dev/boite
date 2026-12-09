@@ -153,8 +153,9 @@ export class Threads {
 
   /** One pass over the rows per change of a project, flag or the list itself; a load tick is none of those. */
   #byProject = $derived(threadsByProject(this.threads));
-  threadsOf(projectId: ProjectId): ThreadSummary[] {
-    return this.#byProject.get(projectId) ?? [];
+  /** A project's listed conversations; with `snoozed`, those put off until later instead, soonest back first. */
+  threadsOf(projectId: ProjectId, snoozed = false): ThreadSummary[] {
+    return (snoozed ? this.#byProject.snoozed : this.#byProject.groups).get(projectId) ?? [];
   }
 
   #workingChildren = $derived(workingChildren(this.threads));

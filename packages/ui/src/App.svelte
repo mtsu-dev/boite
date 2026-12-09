@@ -12,6 +12,7 @@
   import { browserProfiles } from './lib/browser-profiles.svelte';
   import Toasts from './components/Toasts.svelte';
   import { closeThreadExport, threadExport } from './lib/thread-export-request.svelte';
+  import { closeSnoozePicker, snoozePicker } from './lib/snooze-request.svelte';
   import { agentMerge, closeAgentMerge } from './lib/agent-merge.svelte';
   import { coordinationRequest } from './lib/coordination-request.svelte';
   import { movePicker } from './lib/thread-move.svelte';
@@ -211,6 +212,7 @@
         if (name === 'ProjectPicker' && store.projectPickerOpen) store.projectPickerOpen = false;
         else if (name === 'ImportDialog' && store.imports) store.closeImports();
         else if (name === 'ExportThreadDialog' && threadExport.request) closeThreadExport();
+        else if (name === 'SnoozeDialog' && snoozePicker.request) closeSnoozePicker();
         else if (name === 'AgentMergeDialog' && agentMerge.request) closeAgentMerge();
         else if (name === 'ConnectFlow' && store.connectDialog) store.closeConnect();
         else if (name === 'CommandPalette' && store.paletteOpen) store.paletteOpen = false;
@@ -273,6 +275,7 @@
     if (store.projectPickerOpen) need('ProjectPicker');
     if (store.imports) { if (experimentOn('session-import')) need('ImportDialog'); else store.closeImports(); } // turned off from the desktop: closed, no key held
     if (threadExport.request) need('ExportThreadDialog');
+    if (snoozePicker.request) need('SnoozeDialog');
     if (agentMerge.request) need('AgentMergeDialog');
     if (store.connectDialog) need('ConnectFlow');
     if (tour) need('Onboarding');
@@ -543,7 +546,7 @@
   let tour = $derived(store.booted && store.connection === 'ready' && (tourRequested() || (!tourSeen() && !needsAnAI(store))));
 
   /** A modal holds app shortcuts. The tour only counts once it is drawn. */
-  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || agentMerge.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
+  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || snoozePicker.request !== null || agentMerge.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
 
   /** The keyboard table also drives palette hints and tooltips. Quit hold stays fixed. */
   function onkeydown(event: KeyboardEvent) {
@@ -725,12 +728,8 @@
 {#if store.imports && experimentOn('session-import')}
   {#if appViews.ImportDialog.current}{@const ImportDialog = appViews.ImportDialog.current}<ImportDialog {store} />{:else}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
 {/if}
-{#if threadExport.request && appViews.ExportThreadDialog.current}
-  {@const ExportThreadDialog = appViews.ExportThreadDialog.current}
-  {#key threadExport.request}<ExportThreadDialog {...threadExport.request} onclose={closeThreadExport} />{/key}
-{:else if threadExport.request}
-  <div class="cold-overlay">{@render loadingFrame()}</div>
-{/if}
+{#if threadExport.request && appViews.ExportThreadDialog.current}{@const ExportThreadDialog = appViews.ExportThreadDialog.current}{#key threadExport.request}<ExportThreadDialog {...threadExport.request} onclose={closeThreadExport} />{/key}{:else if threadExport.request}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
+{#if snoozePicker.request && appViews.SnoozeDialog.current}{@const SnoozeDialog = appViews.SnoozeDialog.current}{#key snoozePicker.request}<SnoozeDialog {...snoozePicker.request} onclose={closeSnoozePicker} />{/key}{:else if snoozePicker.request}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
 {#if agentMerge.request && appViews.AgentMergeDialog.current}
   {@const AgentMergeDialog = appViews.AgentMergeDialog.current}
   {#key agentMerge.request}<AgentMergeDialog {...agentMerge.request} onclose={closeAgentMerge} />{/key}

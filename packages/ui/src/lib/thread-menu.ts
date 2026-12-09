@@ -13,6 +13,8 @@ import { openThreadExport } from './thread-export-request.svelte';
 import { ADD_MENTION, addMention, mentionItems } from './composer-mention.svelte';
 import { canMoveToMachine, machineMovePicker } from './thread-machine-move.svelte';
 import { isTab, openInTab, tabbable, tabOnScreen, machineIdOf } from './thread-tab-open';
+import { pickedSnooze, snoozeItem, snoozeThread } from './snooze';
+import { openSnoozePicker } from './snooze-request.svelte';
 
 interface ThreadMenuOptions {
   /** Rows can open their thread; the header is already there. */
@@ -99,8 +101,8 @@ function doneItem(store: Store, thread: ThreadSummary): MenuItem {
 /**
  * One menu for a thread wherever it opens (a row, its header, the phone's
  * long press, the header's menu): a short first level of what is done most
- * (the view's own Find, Rename and its made-again title, Pin, Copy thread ID, Mark done,
- * Archive), one named group for where it goes (`threadToolItems`), then Delete
+ * (the view's own Find, Rename and its made-again title, Pin, Copy thread ID, Hide until
+ * later, Mark done, Archive), one named group for where it goes (`threadToolItems`), then Delete
  * apart. A row adds Open first. The panels have one door of their own, beside the title.
  */
 export function threadMenuItems(store: Store, thread: ThreadSummary, options: ThreadMenuOptions = {}): MenuItem[] {
@@ -146,6 +148,8 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
     { id: 'copy-thread-id', label: strings.sidebar.copyThreadId, glyph: Copy },
     ...(kept ? [
       separator('sep-archive'),
+      // Put off sits with Done and Archive: each takes the row off the list, this one until a time.
+      ...(thread.archived ? [] : [snoozeItem(thread)]),
       // A ringed check: the bare one is every menu's selection mark, and Done is an action, not a chosen row.
       // Off, the row says why in its hint: a disabled action that only greys out leaves the user guessing.
       ...(options.showDone ? [doneItem(store, thread)] : []),
@@ -184,12 +188,19 @@ export function pickThreadAction(store: Store, thread: ThreadSummary, action: st
     case 'rename': view.rename(); return true;
     case 'retitle': void store.retitle(thread.id); return true;
     case 'copy-thread-id': void store.copy(thread.id); return true;
+    case 'unsnooze': void snoozeThread(store, thread.id, null); return true;
+    case 'snooze:custom': openSnoozePicker(store, thread); return true;
     case 'move-machine': void machineMovePicker.open(store, thread.id, view.anchor?.() ?? undefined); return true;
     case 'export-thread': if (!thread.councilId) openThreadExport(store, thread); return true;
     case 'copy': void store.copy(thread.cwd); return true;
     case 'pr': view.refreshPr?.(); return true;
     case 'delete': void deleteThread(store, thread); return true;
     case ADD_MENTION: addMention(workspace.active, { kind: 'thread', store, threadId: thread.id }); return true;
+  }
+  if (action.startsWith('snooze:')) {
+    const until = pickedSnooze(action);
+    if (until !== null) void snoozeThread(store, thread.id, until);
+    return true;
   }
   const anchor = action.startsWith('move') || action.startsWith('entrust') ? view.anchor?.() : undefined;
   return pickMoveItem(store, thread, action, anchor) || pickEntrustItem(store, thread, action, anchor);

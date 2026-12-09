@@ -165,6 +165,12 @@
     projectDoneRows = { ...projectDoneRows, [key]: rows };
   }
   let working = $derived(workspace.view === 'recent' && recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
+  /** Hidden until later: the threads put off from Recent's projects, soonest back first, in their own fold. */
+  let snoozed = $derived(workspace.view === 'recent'
+    ? recentGroups
+        .flatMap(({ machine, project }) => machine.store.threadsOf(project.id, true).map(thread => ({ machine, project, thread })))
+        .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
+    : []);
   let attention = $derived(workspace.view === 'recent' ? (recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent) : []);
   const listsFor = projectListMap();
   /** A card's rows as drawn: what has something to say, then its quiet threads, folded on a big card until asked for.
@@ -200,7 +206,7 @@
   // Alt+1 to Alt+9 count the rows as drawn: this view, open projects, then unfolded idle history.
   $effect(() => {
     sidebarRows.list = (workspace.view === 'recent'
-      ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
+      ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), (projectThreadView.recent.snoozed ? snoozed : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
       : projectRows().concat(idleRows)
     ).slice(0, 9);
   });
@@ -284,7 +290,7 @@
           <RecentDone entries={recentGroups} {scrollRoot} {now} open header={false} onrows={rows => doneRows = rows} />
         </div>
       {/if}
-      {#if groups.length > 0 && recent.length === 0 && !recentGroups.some(entry => entry.project.archivedThreads)}<p class="none">
+      {#if groups.length > 0 && recent.length === 0 && snoozed.length === 0 && !recentGroups.some(entry => entry.project.archivedThreads)}<p class="none">
           {strings.sidebar.noThreads}
         </p>{/if}
       <div class="recent-folds">
@@ -292,6 +298,13 @@
           <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
             <WindowList items={working} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
               {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
+            </WindowList>
+          </RecentGroup>
+        {/if}
+        {#if snoozed.length > 0}
+          <RecentGroup kind="snoozed" count={snoozed.length} bind:open={projectThreadView.recent.snoozed}>
+            <WindowList items={snoozed} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={46} measurements={measurements('recent-snoozed')}>
+              {#snippet row(entry)}<ThreadCard {...entry} {now} classic where={places(entry)} />{/snippet}
             </WindowList>
           </RecentGroup>
         {/if}

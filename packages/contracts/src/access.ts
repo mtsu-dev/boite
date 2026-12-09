@@ -204,6 +204,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // device names a project it already lists, never a path, as for a move.
   'threads.recoverFolder',
   'threads.pin',
+  // Putting a thread off for later is list keeping, as a pin: it runs nothing and the owner can undo it.
+  'threads.snooze',
   'threads.markRead',
   'threads.subscribe',
   'threads.unsubscribe',

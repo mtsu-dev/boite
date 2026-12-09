@@ -1,6 +1,7 @@
 import type { ThreadId } from './ids';
 import { pullRequestWatchWaits } from './pull-requests';
 import { threadBusy } from './questions';
+import { threadSnoozed } from './thread-snooze';
 import type { ThreadSummary } from './threads';
 
 /*
@@ -176,9 +177,12 @@ const LISTED: ReadonlySet<ThreadState> = new Set(['waiting', 'error', 'done']);
 /** The states of work still going: the parent of a failed sub-agent that is in one of them deals with it. */
 const LIVE: ReadonlySet<ThreadState | null> = new Set(['working', 'delegating', 'monitoring', 'background', 'watching', 'queued']);
 
-/** What Activity reads: every live thread but team chats and council salons, which have no turn of their own to answer. */
+/**
+ * What Activity reads: every live thread but team chats and council salons, which have no turn of their own to answer,
+ * and the threads put off until later: those come back on their own once they ask something.
+ */
 export function feedThread(thread: ThreadSummary): boolean {
-  return !thread.archived && !thread.incognito && !thread.teamId && !thread.councilId;
+  return !thread.archived && !thread.incognito && !thread.teamId && !thread.councilId && !threadSnoozed(thread);
 }
 
 /** A thread Activity may list, with the machine that holds it. */

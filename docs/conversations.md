@@ -302,6 +302,27 @@ On macOS, the installed app sends system notifications as Boite. macOS asks
 for permission on the first system notification. Change that permission in
 System Settings > Notifications > Boite.
 
+## Hide a conversation until later
+
+Choose Hide until later in the thread menu, on a computer or a phone, then pick
+when the conversation comes back: In an hour, This evening, Tomorrow morning
+(9:00), Next week (Monday at 9:00), or Pick a date and time. Each choice shows
+the time it stands for. This evening is offered until an hour before 18:00.
+Pick a date and time opens a dialog with a date and time field; choose Hide.
+The time must be in the future and within a year.
+
+- The conversation leaves Recent, the project lists and Activity. Its row waits
+  in Hidden until later, a fold under the Recent list, with the time it comes
+  back. Select the row to read the conversation.
+- When the time comes, the conversation is listed again, marked unread. The
+  time is kept by the machine that holds the conversation, so it comes back even
+  if Boite was closed, on every device.
+- It comes back early when you send a message in it, or when its agent asks for
+  a permission or asks a question.
+- Show now, in the same menu, lists it again at once. Archiving the conversation
+  or moving it to another machine cancels the hide.
+- Incognito and archived conversations cannot be hidden.
+
 ## Done, archived and deleted
 
 - Mark done moves a thread to the Done group. Archive puts it aside to pick up

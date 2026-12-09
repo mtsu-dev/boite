@@ -24,6 +24,7 @@
   import { rowAsks, stateForm } from '../lib/status-order';
   import { wordFit } from '../lib/word-fit';
   import { ago, exactTime } from '../lib/format';
+  import { snoozeBack } from '../lib/snooze';
   import { trackThreadPullRequest } from '../lib/thread-pull-request.svelte';
   import { canMarkDone, markDone } from '../lib/recent.svelte';
   import { ThreadRename, commitOnUnmount } from '../lib/thread-rename.svelte';
@@ -75,6 +76,8 @@
   const away = $derived(owner.connection !== 'ready');
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
+  /** Under Hidden until later: when the row comes back. */
+  const snoozed = $derived(!thread.archived && thread.snoozedUntil != null ? snoozeBack(thread.snoozedUntil, now) : null);
   const place = $derived(placeName(where, bot, thread.projectId !== null));
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
       (work it last saw, ThreadState.svelte) already says it. */
@@ -88,8 +91,8 @@
   // A move asked for while the turn runs, until the turn ends and applies it.
   let pending = $derived(pendingLine(thread));
   let doneAllowed = $derived(canMarkDone(owner, thread));
-  const meta = $derived(classic && (!!bot || !!where || pullRequest !== null));
-  const showPlace = $derived(!classic && (!!bot || !!where || chip || (detail !== undefined && at !== undefined)));
+  const meta = $derived(classic && (!!bot || !!where || pullRequest !== null || snoozed !== null));
+  const showPlace = $derived(!classic && (!!bot || !!where || chip || snoozed !== null || (detail !== undefined && at !== undefined)));
   const placePr = $derived(!classic && bot ? pullRequest : null);
   /** The details the row only shows under the pointer or the keyboard, in its tooltip at rest: the pull request, the branch, the time. */
   let tip = $derived([thread.title, pullRequest && pullRequestLabel(pullRequest), thread.branch, ago(thread.lastUserMessageAt ?? thread.createdAt, now)].filter(Boolean).join('\n'));
@@ -148,6 +151,9 @@
     const main = threadMenuItems(owner, thread, options);
     const pick = (action: string): void => {
       if (action === 'more') return contextMenu.follow(threadToolItems(owner, thread, options), pick);
+      // Another row with rows of its own (Hide until later) swaps them in the same way.
+      const rows = main.find(item => item.id === action && item.submenu)?.items;
+      if (rows) return contextMenu.follow(rows, pick);
       if (action === 'back') return contextMenu.follow(main, pick);
       pickThreadAction(owner, thread, action, { rename, refreshPr: () => void pr.refresh(true) });
     };
@@ -165,7 +171,7 @@
     {#if link}<PullRequestBadge pullRequest={link} />{/if}
     {#if place}<span class="ui-label" use:wordFit={place}></span>{/if}
     {#if where?.host}<MachinePlace host={where.host} />{/if}
-    <ThreadRowDetails offline={chip} />
+    <ThreadRowDetails offline={chip} {snoozed} />
     {#if detail && at !== undefined}<time class="since ui-label" title={exactTime(at)}>{ago(at, now)}</time>{/if}
   </span>
 {/snippet}
@@ -257,7 +263,7 @@
         {#if bot}<ThreadBot {bot} {open} attention={kind === 'waiting'} />{/if}
         {#if place}<span class="project-name" data-testid="thread-project" title={project?.path}><Folder size={12} /><span class="ui-label">{place}</span></span>{/if}
         {#if where?.host}<span class="machine" class:away={where.host.away} title={where.host.text} aria-label={where.host.text}><MachineIcon icon={machine.icon} os={owner.core?.os} size={12} /></span>{/if}
-        <ThreadRowDetails offline={chip} {pullRequest} branch={where || pullRequest ? thread.branch : undefined} />
+        <ThreadRowDetails offline={chip} {snoozed} {pullRequest} branch={where || pullRequest ? thread.branch : undefined} />
       </div>
     {/if}
     <!-- Activity: what is asked, then the command and the sub-agents asking the same; outside the row's button, since

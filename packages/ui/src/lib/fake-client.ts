@@ -84,6 +84,7 @@ import { deleteExpiredDoneThreads, purgeDeletedThreads, threadMethods } from './
 import { threadMoveMethods } from './fake-client/thread-move';
 import { fakeMachineMoveMethods } from './fake-client/thread-machine-move';
 import { folderRecoveryMethods, seedFolderGoneDemo } from './fake-client/folder-recovery';
+import { threadSnoozeMethods } from './fake-client/thread-snooze';
 import { spawnMethods } from './fake-client/spawn';
 import { todoMethods } from './fake-client/todos';
 import { checkSurface, workdirMethods } from './fake-client/workdir';
@@ -718,6 +719,7 @@ export class FakeClient implements ObservableClient {
       ...threadMoveMethods(ctx),
       ...fakeMachineMoveMethods(ctx, threads),
       ...folderRecoveryMethods(ctx),
+      ...threadSnoozeMethods(ctx),
       ...spawnMethods(ctx, threads['threads.create'], projects['projects.add']),
       ...activityMethods(ctx),
       ...requestMethods(ctx, checkSurface),
