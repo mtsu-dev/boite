@@ -5,7 +5,7 @@
   // same as a small one until someone opens a folder.
   import { tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import { ChevronRight, File, FileAudio, FileImage, FileText, FileVideo, Folder, FolderOpen, FolderTree, RefreshCw, CircleAlert } from '@lucide/svelte';
+  import { ChevronRight, File, FileAudio, FileImage, FileText, FileVideo, Folder, FolderOpen, FolderTree, RefreshCw, CircleAlert, Search } from '@lucide/svelte';
   import { FILES_LIST_MAX, type FileEntry } from '@boite/contracts';
   import { bytes } from '../lib/format';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
@@ -270,17 +270,19 @@
   <SurfaceHead>
     <span class="root" title={store.openThread?.cwd ?? ''} data-testid="files-root">
       <FolderTree size={13} strokeWidth={1.75} />
-      <span class="ui-label">{rootName}</span>
+      <span class="ui-label root-name">{rootName}</span>
     </span>
-    <span class="spacer"></span>
-    <input
-      class="filter"
-      bind:value={filter}
-      placeholder={strings.files.filter}
-      title={strings.files.filterHint}
-      aria-label={strings.files.filterHint}
-      data-testid="files-filter"
-    />
+    <span class="filter-field files-filter-field">
+      <Search size={13} strokeWidth={1.75} aria-hidden="true" />
+      <input
+        class="filter"
+        bind:value={filter}
+        placeholder={strings.files.filter}
+        title={strings.files.filterHint}
+        aria-label={strings.files.filterHint}
+        data-testid="files-filter"
+      />
+    </span>
     <button
       type="button"
       class="icon-button"
@@ -381,31 +383,43 @@
     height: 100%;
   }
 
+  /* The folder and the filter share the room the refresh leaves, the name ending in an ellipsis rather than cut mid-letter. */
   .root {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     min-width: 0;
-    flex: 0 1 auto;
+    flex: 1 1 64px;
     color: var(--color-foreground);
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    container: files-root / inline-size;
   }
+  .root :global(svg) { flex: none; }
+  .root-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Too narrow for its glyph, a letter and the ellipsis: the folder gives its place up whole, never half a glyph or a letter cut. */
+  @container files-root (max-width: 36px) { .root > :global(*) { display: none; } }
 
-  .spacer {
-    flex: 1;
-    min-width: 4px;
+  /* The filter gives way before the refresh: its word ends in an ellipsis, then only its glyph says what it is. */
+  .filter-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 0 1 110px;
+    min-width: var(--control-sm);
+    color: var(--color-muted-foreground);
+    container: files-filter / inline-size;
   }
-
+  .filter-field :global(svg) { position: absolute; left: 7px; pointer-events: none; }
   .filter {
-    width: 110px;
-    min-width: 60px;
-    flex: 0 1 auto;
+    width: 100%;
+    min-width: 0;
     height: var(--control-sm);
-    padding: 0 8px;
+    padding: 0 6px 0 24px;
     font-size: var(--text-sm);
+    text-overflow: ellipsis;
   }
+  @container files-filter (max-width: 60px) { .filter:not(:focus)::placeholder { color: transparent; } }
+  :global(div.surface-head:has(.files-filter-field)) { min-width: min-content; }
 
   /* Under 16px Safari zooms the page into the field on focus. */
   @media (max-width: 720px) {

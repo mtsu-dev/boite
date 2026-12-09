@@ -383,6 +383,12 @@
   {/if}
 {/snippet}
 
+<!-- What a provider still to set up asks of you, so the next step is no surprise. -->
+{#snippet needsLine(provider: ProviderSummary, step: SetupStep, off: boolean)}
+  {@const needs = strings.providerSettings.needs[provider.id]}
+  {#if needs && !off && step !== 'ready'}<span class="needs" data-testid="provider-needs">{needs}</span>{/if}
+{/snippet}
+
 {#snippet progress(provider: ProviderSummary, step: SetupStep)}
   {#if step === 'installing'}
     {@const install = store.installOf(provider.id)}
@@ -640,6 +646,7 @@
               <span class="dot" class:ok={!off && step === 'ready'} class:live={!off && (step === 'installing' || step === 'signing-in')}></span>
               <span class="ui-label">{stateText(lead, step)}</span>
             </span>
+            {@render needsLine(lead, step, off)}
           </span>
         </button>
       {:else}
@@ -652,6 +659,7 @@
               <span class="dot" class:ok={!off && step === 'ready'} class:live={!off && (step === 'installing' || step === 'signing-in')}></span>
               <span class="ui-label">{stateText(lead, step)}</span>
             </span>
+            {@render needsLine(lead, step, off)}
           </span>
         </div>
       {/if}
@@ -797,6 +805,7 @@
   .knob :global(.fold-caret) { color: inherit; }
   .summary:hover .knob, .summary.open .knob { color: var(--color-foreground); }
 
+  .needs { font-size: var(--text-xs); color: var(--color-muted-foreground); overflow-wrap: anywhere; }
   .state { margin: 0; display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .bad { color: var(--color-danger); }
   .hint { margin: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }

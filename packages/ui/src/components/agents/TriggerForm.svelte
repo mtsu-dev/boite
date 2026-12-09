@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailbox, type AgentMailFilter, type AgentMailTriage, type AgentMailTriageModel, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource } from '@boite/contracts';
+  import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailFilter, type AgentMailTriage, type AgentMailTriageModel, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource } from '@boite/contracts';
   import { Files, GitPullRequest, Mail, Webhook } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import { accountName } from '../../lib/account-name';
-  import { triggerPatterns } from '../../lib/agent-trigger';
+  import { mailboxLabel, triggerPatterns } from '../../lib/agent-trigger';
   import type { AgentsView } from '../../lib/agents.svelte';
   import { confirm } from '../../lib/confirm.svelte';
   import { errorText } from '../../lib/errors';
@@ -100,7 +100,6 @@
     events = events.includes(event) ? events.filter(value => value !== event) : [...events, event];
   }
 
-  const mailboxLabel = (box: AgentMailbox) => box.connector ? fill(t.mailboxConnector, { connector: box.connector }) : t.mailboxNone;
 
   /**
    * Links the mailbox to the Gmail connector of MCP Servers. Signed in already, it is connected at once;

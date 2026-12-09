@@ -16,6 +16,8 @@ export const strings = {
     headDoneOne: '{count} done',
     addPlaceholder: 'Add a todo',
     add: 'Add',
+    /** Under the field while its title is over the limit: Enter and + add nothing until it is shorter. */
+    tooLong: 'A todo holds at most {max} characters; this one has {count}.',
     // The chip on a claimed card. Short enough to leave the card's own text
     // readable on a narrow panel; the whole sentence is its tooltip.
     awaiting: 'Awaiting you',

@@ -49,6 +49,8 @@ export const strings = {
       /** A Mail trigger: the mailbox it reads and which of its mails wake the mochi. */
       mailbox: 'Mailbox',
       mailboxConnector: '{connector}, read-only',
+      mailboxConnectorWaiting: '{connector}, not connected',
+      mailboxConnectorLost: '{connector}, access lost',
       mailboxNone: 'Not connected yet',
       mailboxWaiting: 'Mailbox not connected: no mail wakes the mochi.',
       mailboxLost: 'The Gmail connector lost its access: reconnect it, here or in MCP Servers.',

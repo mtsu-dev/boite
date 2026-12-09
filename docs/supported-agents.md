@@ -22,7 +22,8 @@ with the account you already pay for, and shows its work in one app.
 
 1. With no agent connected, press Connect an AI under the message box and
    pick your agent. In Settings, Providers, each agent's row shows its next
-   step instead, such as Install or Sign in.
+   step instead, such as Install or Sign in. Until the agent is ready, the
+   row also says what it needs, such as a Claude plan or an Anthropic API key.
 2. Boite installs the agent when it can and tells you the download size
    first. Otherwise it opens the agent's own installer page.
 3. Follow the agent's sign-in prompts in the browser or in Boite's terminal.

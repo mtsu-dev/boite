@@ -46,8 +46,9 @@ In the mochi's settings, open **Triggers**, then **Add trigger** and **Mail**:
    **Client ID** and **Client secret** of your own Google client
    ([below](#create-your-own-google-client)) and shows the redirect address
    it must accept; paste them from the local app or over an encrypted
-   connection. Google's page opens in your browser; once you allow access,
-   the mailbox shows as **Gmail, read-only**. If the Gmail server is already
+   connection. Google's page opens in your browser and the mailbox shows as
+   **Gmail, not connected**; once you allow access, it shows as **Gmail,
+   read-only**. If the Gmail server is already
    connected, **Connect** links the mailbox at once.
 3. Under **Which mails**, choose **All** or **All but Gmail's Promotions**.
 4. Under **Sorting**, keep **Each mail wakes the mochi**, or choose **A small

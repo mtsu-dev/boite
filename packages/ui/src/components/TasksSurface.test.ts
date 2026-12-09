@@ -174,3 +174,42 @@ test('the board\'s head counts the project todos by state and follows a todo tha
     store.detach(); client.close(); document.body.innerHTML = ''; window.localStorage.clear();
   }
 });
+
+test('Enter adds a long todo title, and one over the limit stays in the field with a line saying why', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  await store.open('t-trace');
+  const component = mount(TasksSurface, { target: document.body, props: { store } });
+  const input = () => document.querySelector<HTMLInputElement>('[data-testid=todo-input]')!;
+  const type = (value: string) => { input().value = value; input().dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
+  // Enter in the field submits its form, the same way the + button does.
+  const enter = () => { input().form!.requestSubmit(); };
+  const texts = () => store.todos[store.openThread!.projectId!]!.map(todo => todo.text);
+  try {
+    await settle();
+    type('L'.repeat(600));
+    enter();
+    await settle();
+    expect(texts()).toContain('L'.repeat(600));
+    expect(input().value).toBe('');
+
+    const over = 'M'.repeat(2001);
+    type(over);
+    expect(document.querySelector('[data-testid=todo-too-long]')!.textContent!.trim()).toBe('A todo holds at most 2,000 characters; this one has 2,001.');
+    expect(input().getAttribute('aria-invalid')).toBe('true');
+    expect(document.querySelector<HTMLButtonElement>('[data-testid=todo-add]')!.disabled).toBe(true);
+    const before = texts().length;
+    input().form!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    expect(texts()).toHaveLength(before);
+    expect(input().value).toBe(over);
+
+    type('M'.repeat(2000));
+    expect(document.querySelector('[data-testid=todo-too-long]')).toBeNull();
+  } finally {
+    await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = ''; window.localStorage.clear();
+  }
+});
