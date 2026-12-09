@@ -301,6 +301,24 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   await waitFor(() => document.querySelector('[data-testid=settings]') === null);
 });
 
+test('the search lists the window material only where the Appearance page shows its row', async ({ app: _app }) => {
+  query<HTMLButtonElement>('[data-testid=nav-settings]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null);
+  const field = query<HTMLInputElement>('[data-testid=settings-search]');
+  // Off Windows the shell offers no material, so the page has no row and the search no result leading to it.
+  field.value = 'window material';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => document.querySelector('[data-testid=settings-search-results], [data-testid=settings-search-empty]') !== null);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Window material'))).toBe(false);
+  // The word that opens the page itself still finds Appearance.
+  field.value = 'accent';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Accent')));
+  query<HTMLButtonElement>('[data-testid=settings-back]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings]') === null);
+});
+
 test('Voice is a peer of General in the App family on a desktop: its nav entry opens its own page and lights', async ({ app: _app }) => {
   query<HTMLButtonElement>('[data-testid=nav-settings]').click();
   await waitFor(() => document.querySelector('[data-testid=settings-tab-voice]') !== null);
