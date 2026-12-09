@@ -82,7 +82,7 @@ export const fr: Translation = {
     customOrder: 'Ordre personnel',
     moveProjectUp: 'Monter le projet',
     moveProjectDown: 'Descendre le projet',
-    search: 'Rechercher un fil',
+    search: 'Rechercher des fils, messages, projets et commandes',
     newThread: 'Nouveau fil',
     newShort: 'Créer',
     newThreadIn: 'Nouveau fil dans {project}',

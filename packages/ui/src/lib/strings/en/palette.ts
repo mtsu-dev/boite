@@ -1,7 +1,7 @@
 export const strings = {
 
   palette: {
-    placeholder: 'Search threads, messages or commands',
+    placeholder: 'Search threads, messages, projects or commands',
     searchAll: 'Search all',
     mentions: 'Mentions in messages',
     searchFailed: 'Some messages could not be searched.',
