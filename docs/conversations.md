@@ -290,6 +290,7 @@ System Settings > Notifications > Boite.
   and a new thread brings it back. Remove from Boite stops its conversations
   and hides the project. Add the same folder again to recover its history and
   reopen the conversations that were open. Files on disk stay in place.
+  Drafts offers neither: it is where a conversation without a folder lands.
 
 ## Import a Claude Code or Codex session
 

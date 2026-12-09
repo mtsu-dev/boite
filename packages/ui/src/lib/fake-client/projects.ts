@@ -209,6 +209,9 @@ export function projectMethods(ctx: FakeContext) {
     'projects.remove': async (params) => {
       const project = ctx.projects.find(p => p.id === params.projectId);
       if (!project) throw ctx.notFound('project', params.projectId);
+      if (project.kind === 'drafts') {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the drafts project cannot be removed: a thread with no folder lands in it', data: { field: 'projectId', projectId: project.id, expected: 'a project other than the drafts' } });
+      }
       if (ctx.agents.referencesProject(params.projectId)) {
         throw new RpcFailure({
           code: RpcErrorCode.Refused,

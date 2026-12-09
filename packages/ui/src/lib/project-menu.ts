@@ -69,7 +69,8 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
     { id: 'secrets', label: strings.secrets.heading, glyph: KeyRound },
     ...(owner.owner && project.kind !== 'drafts' ? [separator('archive-sep')] : []),
     ...(project.kind === 'drafts' ? [] : [{ id: 'archive-project', label: strings.sidebar.archiveProject, glyph: Archive, disabled: project.archived === true }]),
-    ...(owner.owner ? [{ id: 'remove', label: strings.sidebar.removeProject, glyph: Trash2, danger: true }] : [])
+    // Drafts is where a thread with no folder lands: it stays, as it cannot be archived either.
+    ...(owner.owner && project.kind !== 'drafts' ? [{ id: 'remove', label: strings.sidebar.removeProject, glyph: Trash2, danger: true }] : [])
   ];
   const main: MenuItem[] = [
     // A thread cannot start in a folder that is gone; the core refuses it too.

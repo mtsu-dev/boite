@@ -513,6 +513,9 @@ export class ProjectStore {
 
   async remove(projectId: ProjectId): Promise<void> {
     const project = this.require(projectId);
+    if (this.isDrafts(project)) {
+      throw refused('the drafts project cannot be removed: a thread with no folder lands in it', { field: 'projectId', projectId, expected: 'a project other than the drafts' });
+    }
     this.#removing.add(projectId);
     try {
       const threads = this.#core.journal.listThreads(projectId);
