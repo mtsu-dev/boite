@@ -90,6 +90,11 @@ test('one list holds the workflow runs and the subagents, and a run opens its gr
     expect(interrupted.querySelector('.outcome')!.textContent).toBe('Interrupted');
     expect(interrupted.querySelector('[data-testid=delegation-member-wait]')!.textContent).toBe('release build ended without reporting back: the agent was stopped');
     expect(document.querySelectorAll('[data-testid=delegation-resume]')).toHaveLength(1);
+    // The head counts the interrupted one as stopped, as its row says, never among the done.
+    const ended = ids('delegation-finished').length;
+    const head = document.querySelector('[data-testid=delegation-head]')!.textContent!;
+    expect(head).toContain('1 stopped');
+    expect(head).toContain(`${ended - 1} done`);
     // A row leads with the model's mark and name; the task it was given is not repeated there.
     const done = document.querySelector<HTMLElement>('[data-agent-id=t-team-done]')!;
     expect(done.querySelector('[data-logo]')!.getAttribute('data-logo')).toBe('codex');

@@ -30,7 +30,9 @@ usage. It starts in the parent's project, folder and permission mode.
 ## Follow the children
 
 - The Subagents tab lists the conversation's workflow runs, then its
-  subagents, then the agents the provider started itself. Open it with
+  subagents, then the agents the provider started itself. Its header counts
+  them as at work, done, failed and stopped: a stopped or failed child is
+  never counted as done. Open it with
   "View subagents" beside Stop, from the side panel, the title's menu or
   the palette's "Show the subagents".
 - Click the count above the message box to unfold the active subagents and
