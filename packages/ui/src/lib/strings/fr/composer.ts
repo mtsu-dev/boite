@@ -136,7 +136,7 @@ export const fr: Translation = {
     attachLess: 'Afficher moins',
     attachUnnamed: "l'image collée",
     attachFormat: '{name} est en {type}, or une image doit être de type {formats}.',
-    attachTooLarge: '{name} est trop lourde : une image pèse {max} au maximum.',
+    attachTooLarge: 'Impossible de joindre {name} : un fichier pèse {max} au maximum.',
     attachTooMany: 'Un tour porte {max} images au maximum, donc {name} a été laissée de côté.',
     attachTotalOver: "Ces fichiers pèsent encore plus de {max} à eux tous, même avec les images au plus petit : retirez-en avant d'envoyer.",
     attachTotalTooLarge: "Les fichiers d'un tour pèsent {max} au maximum à eux tous, donc {name} a été laissé de côté.",
