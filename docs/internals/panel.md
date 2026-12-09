@@ -8,7 +8,9 @@ panel, it lies over the chat (`panelOverChat`). A surface's head in the strip gi
 as the strip narrows (`PanelTools.room`): under 320 px the diff layout control
 keeps its icon alone, under 245 px the file count loses its word ("7, +16 −7"),
 under 205 px the lines stand alone; a docked panel of 300 to 360 px leaves the
-head 148 to 208 px. At 720 px and below it covers the chat; **Chat** or Back hides it without
+head 148 to 208 px. The files head ends its folder name in an ellipsis, then drops
+it, and its filter keeps its glyph alone; it never goes under its filter and
+refresh, so the tabs scroll first (`FilesSurface.svelte`). At 720 px and below it covers the chat; **Chat** or Back hides it without
 closing the agent's browser tabs. The phone header's **Browser** button opens
 the agent browser directly. New agent pages leave the phone on its chosen
 view. A mobile reload keeps tabs but starts with the panel closed, without
