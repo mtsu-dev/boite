@@ -17,7 +17,7 @@ import type {
   RpcParams,
   Thread,
   ThreadId,
-  ThreadRewind,
+  ThreadRewind, ThreadUnrewind,
   ThreadSummary,
   Turn,
   TurnId,
@@ -594,16 +594,16 @@ export class ThreadStore {
   }
 
   readonly #rewinding = new Set<ThreadId>();
-
   isRewinding(threadId: ThreadId): boolean { return this.#rewinding.has(threadId); }
-
-  /** Edit a sent message: it and everything after it leave the thread (`threads/branching.ts`). */
-  async rewind(threadId: ThreadId, messageId: MessageId, images = false): Promise<ThreadRewind> {
+  /** Edit a sent message: it and everything after it leave the thread; `keep` holds them for `unrewind` (`threads/branching.ts`). */
+  rewind(threadId: ThreadId, messageId: MessageId, images = false, keep = false): Promise<ThreadRewind> { return this.#cutting(threadId, () => this.branching.rewind(threadId, messageId, images, keep)); }
+  /** Put back what the last kept rewind removed (`threads/rewind-hold.ts`). */
+  unrewind(threadId: ThreadId, messageId: MessageId): Promise<ThreadUnrewind> { return this.#cutting(threadId, () => this.branching.unrewind(threadId, messageId)); }
+  async #cutting<T>(threadId: ThreadId, work: () => Promise<T>): Promise<T> {
     this.machineMoves.assertWritable(threadId);
     if (this.isRewinding(threadId)) throw refused('A message edit is already in progress', { threadId });
     this.#rewinding.add(threadId);
-    try { return await this.branching.rewind(threadId, messageId, images); }
-    finally { this.#rewinding.delete(threadId); }
+    try { return await work(); } finally { this.#rewinding.delete(threadId); }
   }
 
   /** A new thread with the history up to and including a message (`threads/branching.ts`). */

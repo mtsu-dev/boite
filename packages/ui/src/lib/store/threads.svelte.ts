@@ -1,6 +1,6 @@
 import { createWithPreparation, mergeCreationSnapshot } from './thread-creation';
 import { messageCopies, RowIndex, threadCopies } from './thread-lookup';
-import type { Message, MessageId, PermissionMode, ProjectId, ProviderId, RpcParams, RpcResult, Thread, ThreadId, ThreadRewind, ThreadSummary } from '@boite/contracts';
+import type { Message, MessageId, PermissionMode, ProjectId, ProviderId, RpcParams, RpcResult, Thread, ThreadId, ThreadRewind, ThreadSummary, ThreadUnrewind } from '@boite/contracts';
 import { ReadingCache } from '../reading-cache';
 import { DeviceSnapshots, readingPage } from './device-snapshots';
 import { mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
@@ -19,6 +19,7 @@ import { RpcFailure, wasDropped } from '../client';
 import { wasClosed } from '../rpc-error';
 import { strings } from '../strings';
 import { rewindNotice, rewoundFilesError, rewoundFilesNotice } from './rewound-files.svelte';
+import { unrewindThread } from './unrewind';
 import { onBotsPage } from '../experiments.svelte';
 import { ThreadTimelineRows } from '../timeline-rows.svelte';
 import { archiveWhile, keepArchived, pinWhile } from './optimistic';
@@ -183,14 +184,15 @@ export class Threads {
    * first, and a refusal is shown like any other and answers null. `threadId`
    * defaults to the open thread. `images` says the prompt replacing it carries
    * some, which the core refuses before cutting when the model left cannot read them.
+   * `keep` (`/undo`): the core holds what it removed for `unrewind`.
    */
-  async rewind(messageId: MessageId, threadId: ThreadId | undefined = this.openThread?.id, images = false): Promise<RewoundMessage | null> {
+  async rewind(messageId: MessageId, threadId: ThreadId | undefined = this.openThread?.id, images = false, keep = false): Promise<RewoundMessage | null> {
     const client = this.ctx.client;
     const clientGeneration = this.ctx.clientGeneration;
     if (!client || !threadId) return null;
     this.rewinding[threadId] = messageId;
     try {
-      const { thread, ...rewound } = await client.call('threads.rewind', { threadId, messageId, ...(images ? { images } : {}) });
+      const { thread, ...rewound } = await client.call('threads.rewind', { threadId, messageId, ...(images ? { images } : {}), ...(keep ? { keep } : {}) });
       if (!this.ctx.currentClient(client, clientGeneration)) return null;
       this.applyRewound(thread);
       const filesError = rewoundFilesError(rewound.files);
@@ -206,6 +208,9 @@ export class Threads {
       if (this.rewinding[threadId] === messageId) delete this.rewinding[threadId];
     }
   }
+
+  /** `/undo` taken back: what a rewind with `keep` removed, `messageId` on, and its files (`unrewind.ts`). */
+  unrewind(messageId: MessageId, threadId: ThreadId): Promise<ThreadUnrewind | null> { return unrewindThread(this.ctx, messageId, threadId); }
 
   /**
    * A new thread holding this one's history up to and including `messageId`,
@@ -293,6 +298,12 @@ export class Threads {
       thread.turns = thread.turns.filter((turn) => kept.has(turn.id) || !gone.has(turn.id));
     }
     if (stale) void this.reload(threadId);
+  }
+
+  /** `message.restored`: a copy that does not hold `messageId` yet reads the thread again. */
+  restored(threadId: ThreadId, messageId: MessageId): void {
+    this.readingThreads.forget(threadId);
+    if ([...this.threadSnapshots(threadId)].some(thread => lastIndexById(thread.messages, messageId) < 0)) void this.reload(threadId);
   }
 
   reload(threadId: ThreadId): Promise<void> { return reloadThreadPage(this.ctx, threadId); }

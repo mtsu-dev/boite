@@ -8,6 +8,7 @@ import type {
   ThreadId,
   ThreadRewind,
   ThreadSummary,
+  ThreadUnrewind,
   Turn,
   TurnId,
 } from '@boite/contracts';
@@ -24,6 +25,7 @@ import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
 import { MOVE_NOTE_PREFIX, moveNote } from './move.ts';
 import { withLoad } from './records.ts';
+import { RewindHolds } from './rewind-hold.ts';
 import { imageInputModel } from './selection.ts';
 
 type SessionPlan = Pick<ThreadSummary, 'sessionId' | 'sessionResumeAt'> & { session: ThreadRewind['session'] };
@@ -47,10 +49,19 @@ const FORK_TITLE_SUFFIX = ' (fork)';
 export class ThreadBranching {
   readonly #core: Core;
   readonly #threads: ThreadStore;
+  /** What the last `/undo` of each thread removed, until its next turn (`rewind-hold.ts`). */
+  readonly holds: RewindHolds;
 
-  constructor(core: Core, threads: ThreadStore) { this.#core = core; this.#threads = threads;}
+  constructor(core: Core, threads: ThreadStore) { this.#core = core; this.#threads = threads; this.holds = new RewindHolds(core, threads); }
 
-  async rewind(threadId: ThreadId, messageId: MessageId, images = false): Promise<ThreadRewind> {
+  /** Put back what the thread's last rewind with `keep` removed (`rewind-hold.ts`). */
+  unrewind(threadId: ThreadId, messageId: MessageId): Promise<ThreadUnrewind> {
+    requireAgent(this.#threads, threadId);
+    return this.holds.putBack(threadId, messageId);
+  }
+
+  /** `keep`: hold what the cut removes so `unrewind` can put it back until the thread's next turn. */
+  async rewind(threadId: ThreadId, messageId: MessageId, images = false, keep = false): Promise<ThreadRewind> {
     const thread = requireAgent(this.#threads, threadId);
     if (thread.archived) throw refused('cannot rewind an archived thread', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
     if (this.#threads.isBusy(threadId)) {
@@ -118,7 +129,7 @@ export class ThreadBranching {
           });
         }
       };
-      const result = await this.#threads.codeCheckpoints.rewind(thread, removed.turnIds, messageId, files => {
+      const result = await this.#threads.codeCheckpoints.rewind(thread, removed.turnIds, messageId, (files, restored) => {
       const current = this.#threads.require(threadId);
       if (current.archived || current.cwd !== thread.cwd || threadActive(current.status) || current.updatedAt !== thread.updatedAt
         || current.selectionVersion !== thread.selectionVersion || current.sessionId !== thread.sessionId
@@ -179,6 +190,13 @@ export class ThreadBranching {
             && last.status === 'error' && !last.execution?.operation && !last.execution?.automatic
             ? { failed: last.id, fingerprint: turnInputFingerprint(content.prompt, content.attachments, content.previewReferences) }
             : undefined;
+          // Any cut ends the way back from an earlier undo: what it held no longer follows the thread's last message.
+          this.holds.forget(threadId);
+          if (keep) {
+            this.holds.capture(this.#core.journal.db, {
+              threadId, messageId, fromRowid: rowid, removed, before: thread, next, lastKept: kept?.id ?? null, files: files.status === 'restored' ? restored ?? null : null,
+            });
+          }
           this.#core.journal.truncateMessages(threadId, rowid);
           this.#core.journal.putThread(next);
           if (note) this.#core.journal.setSetting(`${MOVE_NOTE_PREFIX}${threadId}`, note);

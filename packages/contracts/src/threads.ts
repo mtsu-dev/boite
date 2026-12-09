@@ -7,7 +7,7 @@ import type { AccountId, MessageId, ProjectId, ProviderId, ThreadId, Timestamp, 
 import type { AgentShape } from './imports';
 import type { JournalInspection, JournalInspectionCursor } from './journal-inspection';
 import type { Attachment, Message, MoveNotice, PendingMove } from './messages';
-import type { ThreadRewind } from './rewind';
+import type { ThreadRewind, ThreadUnrewind } from './rewind';
 import type { ThreadFolderGone } from './thread-folder';
 import type { ThreadMessageMatch } from './message-search';
 import type { OwnerThreadRequest } from './owner-thread';
@@ -765,8 +765,21 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveR
    * `images: true`: the replacing prompt carries images, so a session left on a
    * model that reads none (pi's own, or the folder's for a new session) refuses
    * the rewind with the send's message before anything is cut or restored.
+   * `keep: true` (the composer's `/undo`): the core holds what it removed, the
+   * session it left and the files it restored, so `threads.unrewind` can put
+   * them back until the thread's next turn or a restart of the core.
    */
-  'threads.rewind': { params: { threadId: ThreadId; messageId: MessageId; images?: boolean }; result: ThreadRewind };
+  'threads.rewind': { params: { threadId: ThreadId; messageId: MessageId; images?: boolean; keep?: boolean }; result: ThreadRewind };
+  /**
+   * Put back what the last `threads.rewind` with `keep` removed from the
+   * thread: its messages, the agent's session as it stood and the files as
+   * the removed turns left them. `messageId` is the user message that rewind
+   * removed. Refused once the thread started another turn or changed its
+   * session, folder or messages, while a turn runs, and when a file it would
+   * put back changed since; nothing is written then. Every client subscribed
+   * to the thread gets `message.restored`.
+   */
+  'threads.unrewind': { params: { threadId: ThreadId; messageId: MessageId }; result: ThreadUnrewind };
   /**
    * A new thread holding a copy of this thread's history up to and including
    * `messageId`, whose next turn continues from there; the original thread is

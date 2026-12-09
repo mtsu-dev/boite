@@ -650,4 +650,10 @@ export interface MessagesRpcEvents {
    * does not hold `messageId` reads the thread again.
    */
   'message.truncated': { threadId: ThreadId; messageId: MessageId };
+  /**
+   * The messages a kept rewind removed, from `messageId` on, are back at the
+   * end of the thread (`threads.unrewind`). A client that does not hold
+   * `messageId` reads the thread again.
+   */
+  'message.restored': { threadId: ThreadId; messageId: MessageId };
 }

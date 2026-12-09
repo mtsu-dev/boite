@@ -12,7 +12,7 @@ import type { Store } from './store.svelte';
 import { setTheme } from './theme';
 import { openThreadExport } from './thread-export-request.svelte';
 import { openComposerControl } from './composer-control';
-import { undoLastTurn } from './undo-turn';
+import { putBackTurn, undoLastTurn } from './undo-turn';
 
 type CommandDefinition = {
   id: string;
@@ -65,6 +65,7 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'composer-attach', label: () => strings.keyboard.commands.composerAttach, run: () => { openComposerControl('composer-file'); } },
   // The message box's `/undo`: no label, so it stays out of the palette and the keyboard table.
   { id: 'undo', run: (store) => { void undoLastTurn(store); } },
+  { id: 'redo', run: (store) => { void putBackTurn(store); } },
   { id: 'export-thread', run: (store) => { const thread = store.openThread; if (thread && !thread.councilId) openThreadExport(store, thread); } },
   { id: 'trace', label: () => strings.palette.trace, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('trace'); } },
   { id: 'appearance', label: () => strings.palette.appearance, run: (store) => { store.showSettings('appearance'); } },

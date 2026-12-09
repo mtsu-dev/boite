@@ -40,3 +40,14 @@ export const REWIND_GIT_PATHS = 20;
  * `REWIND_GIT_PATHS` of those, relative to the thread's folder.
  */
 export interface RewindGitFiles { kept: number; refused: number; refusedPaths: string[] }
+
+/**
+ * What `threads.unrewind` answers: the thread with the messages a kept rewind
+ * removed back in place. `files`: `restored` when the files that rewind put
+ * back are as the removed turns left them again, with how many;
+ * `unchanged` when that rewind restored none.
+ */
+export interface ThreadUnrewind {
+  thread: Thread;
+  files: { status: 'restored' | 'unchanged'; count: number };
+}
