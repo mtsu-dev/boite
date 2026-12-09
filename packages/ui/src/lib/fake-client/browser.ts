@@ -342,7 +342,7 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
           break;
         case 'key': if (input.key === 'Backspace') tab.text = tab.text.slice(0, -1); break;
         case 'scroll': tab.scrollY = Math.max(0, tab.scrollY + input.y); break;
-        case 'viewport': sized(browser, tab, { width: input.width, height: input.height }, input.fit ? 'fit' : 'pinned'); break;
+        case 'viewport': if (!input.follow || tab.sizing !== 'pinned') sized(browser, tab, { width: input.width, height: input.height }, input.fit ? 'fit' : 'pinned'); break;
         case 'reset-viewport': sized(browser, tab, null, 'pinned'); break;
         case 'navigate': go(browser, tab, input.url); changed(threadId); break;
         case 'history': step(browser, tab, threadId, input.direction); break;

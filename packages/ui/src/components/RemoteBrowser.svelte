@@ -347,7 +347,8 @@
    * one (`sizing` `pinned`; a core from before it says nothing, and the page is
    * left as it is). This view fits it when it opens, once its own panel has
    * held a new size for `FOLLOW_MS` (never at each pixel of a drag), and when
-   * the agent gives the page back (`free`). It never answers a change of the
+   * the agent gives the page back (`free`), marked `follow`: the core drops it
+   * if someone chose a size before it arrived. It never answers a change of the
    * page: when another view fits it, this view counts its own panel as
    * followed, so two views never resize it back and forth and the last one that
    * acts keeps it. On a touch screen the keyboard and a folding address bar
@@ -392,7 +393,7 @@
   /** `pin`: a size chosen here, which stays. `fit`: Fit this screen. `follow`: this panel's new size, as `follow` finds it. */
   function resize(width: number, height: number, how: 'pin' | 'fit' | 'follow' = 'pin') {
     const size = { width: pageSide(width), height: pageSide(height) };
-    if (how === 'follow') return void input({ kind: 'viewport', ...size, fit: true }, frame, false);
+    if (how === 'follow') return void input({ kind: 'viewport', ...size, fit: true, follow: true }, frame, false);
     if (how === 'fit') followed = seen(size);
     viewportWidth = size.width; viewportHeight = size.height;
     zoom = 0;

@@ -917,9 +917,12 @@ with the agent and every viewer, and each frame says who holds it
 (`RemoteBrowserFrame.sizing`, also in the stream's `page` message): `free`
 while nobody does, `fit` once a viewer fitted it to its panel, `pinned` once
 someone chose a size. A viewer gives a page that is not `pinned` the size of
-its panel in CSS pixels, from 240 to 3840 (`viewport` with `fit: true`): when
-its view opens, once its panel's size has held for 250 ms (never during a
-drag), and when the page becomes `free` again. It never answers a change of
+its panel in CSS pixels, from 240 to 3840 (`viewport` with `fit: true` and
+`follow: true`): when its view opens, once its panel's size has held for 250 ms
+(never during a drag), and when the page becomes `free` again. The core drops
+such a follow when the page is `pinned` by the time it arrives, so a view that
+had not yet heard of the agent's or another viewer's chosen size does not undo
+it. It never answers a change of
 the page: when the page becomes `fit` through another viewer, it counts its own
 panel as followed, so two viewers do not resize the page back and forth and
 the last that acts keeps it. A panel not laid out yet sends nothing; an
@@ -932,7 +935,8 @@ screen is. A closing view leaves the page at its size.
 **Display** sends `viewport` without `fit` when the user picks a size (a
 device, its width and height, or **Rotate**), and `reset-viewport` for
 **Restore the browser window’s size**: both pin the page, and viewers leave it
-alone. **Fit this screen** sends `viewport` with `fit: true` and is pressed
+alone. **Fit this screen** sends `viewport` with `fit: true` alone, which
+applies even to a pinned page, and is pressed
 while the page follows. The agent's `resize` and `preset` pin the page; its
 `reset-viewport` gives it back `free`, at the size a viewer last fitted it to
 (else the browser window's) until its viewers fit it again. The core keeps
@@ -1207,8 +1211,9 @@ and a phone paired with another machine of the group is pushed the frames
 through that machine's relay. Its pages also say who holds the page's size,
 even when the size stays: a viewer's fit, the agent's `resize` and `preset`
 and a viewer's chosen size or reset, which pin it, a `fit` other than `true`
-refused, and the agent's `reset-viewport`, which gives the page back free at
-the size the viewer fitted. `browser-sharing.test.ts` checks that a chosen size stays pinned
+and a `follow` without it refused, a view's follow that arrives once the agent
+pinned the page dropped, and the agent's `reset-viewport`, which gives the page
+back free at the size the viewer last fitted or followed. `browser-sharing.test.ts` checks that a chosen size stays pinned
 across a profile switch. `ws-client.test.ts` checks the binary socket
 that relay opens. In the UI, `RemoteBrowser.test.ts` and `client.test.ts`
 check the canvas, the decode of one picture at a time and the return to

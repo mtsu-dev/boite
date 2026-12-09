@@ -121,8 +121,15 @@ real('a viewer’s fit is followed, a size someone chose stays, and the stream s
     // The agent's reset gives the page back to its viewers, at the size the viewer fitted it to, not the window's.
     await agent.call('browser.command', { threadId, tabId, action: { kind: 'preset', preset: 'iphone-15-pro' } });
     page = await shown({ width: 393, sizing: 'pinned' });
+    // A view's own follow, sent before it heard that the agent chose that size, arrives late: it is dropped.
+    await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, fit: true, follow: true } });
+    expect((await evaluate('[innerWidth, innerHeight]', tabId) as number[])[0]).toBe(393);
     await agent.call('browser.command', { threadId, tabId, action: { kind: 'reset-viewport' } });
     page = await shown({ width: 700, height: 500, sizing: 'free' });
+    // On a page nobody holds, it is followed, as a fit.
+    expect(await thrown(owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, follow: true } }))).toThrow('with fit true');
+    await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, fit: true, follow: true } });
+    page = await shown({ width: 640, height: 480, sizing: 'fit' });
     // A size the viewer chose stays, the browser window's included.
     await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 600, height: 400 } });
     page = await shown({ width: 600, height: 400, sizing: 'pinned' });
@@ -131,8 +138,8 @@ real('a viewer’s fit is followed, a size someone chose stays, and the stream s
     // A frame asked for, as a client from before the stream does, says it too.
     expect((await picture(owner.call('browser.remoteFrame', { threadId, tabId }))).sizing).toBe('pinned');
     await agent.call('browser.command', { threadId, tabId, action: { kind: 'reset-viewport' } });
-    await shown({ width: 700, height: 500, sizing: 'free' });
-    expect(await evaluate('[innerWidth, innerHeight]', tabId)).toEqual([700, 500]);
+    await shown({ width: 640, height: 480, sizing: 'free' });
+    expect(await evaluate('[innerWidth, innerHeight]', tabId)).toEqual([640, 480]);
   } finally { viewer.socket.close(); }
 }, 120_000);
 

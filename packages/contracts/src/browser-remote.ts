@@ -23,9 +23,11 @@ export type RemoteBrowserInput =
   /**
    * The page's size, shared with the agent and every viewer. `fit`: the
    * viewer's panel, which the page then follows (`sizing` `fit`); without it a
-   * size the viewer chose, which stays (`pinned`).
+   * size the viewer chose, which stays (`pinned`). `follow`, with `fit`: the
+   * view sends its panel on its own, not on a gesture; it is dropped when
+   * someone chose a size before it arrived.
    */
-  | { kind: 'viewport'; width: number; height: number; fit?: true }
+  | { kind: 'viewport'; width: number; height: number; fit?: true; follow?: true }
   /** The browser window's size, chosen by the viewer: it stays (`pinned`). */
   | { kind: 'reset-viewport' }
   | { kind: 'key'; key: 'Enter' | 'Tab' | 'Escape' | 'Backspace' | 'ArrowDown' | 'ArrowUp' }
@@ -163,6 +165,7 @@ export function remoteBrowserInputError(input: RemoteBrowserInput): string | nul
   switch (input.kind) {
     case 'viewport':
       if (input.fit !== undefined && input.fit !== true) return 'remote viewport fit must be true when given';
+      if (input.follow !== undefined && (input.follow !== true || input.fit !== true)) return 'remote viewport follow must be true when given, with fit true';
       return [input.width, input.height].every(n => Number.isInteger(n) && n >= 240 && n <= 3840) ? null : 'remote viewport dimensions must be integers from 240 to 3840';
     case 'reset-viewport': case 'reload': return null;
     case 'tap':

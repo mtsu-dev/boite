@@ -455,8 +455,10 @@ export class RemoteDrive {
         if (entry) await this.#context.send(tab, 'Page.navigateToHistoryEntry', { entryId: entry.id });
         return { ok: true };
       }
-      // A viewer's panel is followed; a size it chose, the browser window's included, stays.
+      // A viewer's panel is followed; a size it chose, the browser window's included, stays. A view's own
+      // follow sent before it heard that someone chose a size is dropped: only a gesture undoes that choice.
       case 'viewport':
+        if (input.follow && tab.sizing === 'pinned') return { ok: true };
         retire(); await this.#context.resize(tab, { width: input.width, height: input.height }, input.fit ? 'fit' : 'pinned'); this.stale(tab); return { ok: true };
       case 'reset-viewport':
         retire(); await this.#context.resize(tab, null, 'pinned'); this.stale(tab); return { ok: true };

@@ -86,7 +86,7 @@ test('a view opened on a page nobody sized gives the page the size of its panel'
   vi.useFakeTimers();
   open('desk', tabId, { width: 700, height: 500 });
   await wait(400);
-  expect(sent()).toEqual([{ kind: 'viewport', width: 700, height: 500, fit: true }]);
+  expect(sent()).toEqual([{ kind: 'viewport', width: 700, height: 500, fit: true, follow: true }]);
   expect(await page(tabId)).toEqual({ width: 700, height: 500, sizing: 'fit' });
   // Fit this screen is the mode the page is in.
   await wait(300);
@@ -105,10 +105,10 @@ test('the page follows its panel once the size holds, not at every pixel of a dr
   await wait(200);
   expect(sent()).toHaveLength(1);
   await wait(60);
-  expect(sent()).toEqual([{ kind: 'viewport', width: 700, height: 500, fit: true }, { kind: 'viewport', width: 800, height: 500, fit: true }]);
+  expect(sent()).toEqual([{ kind: 'viewport', width: 700, height: 500, fit: true, follow: true }, { kind: 'viewport', width: 800, height: 500, fit: true, follow: true }]);
   // A window that only grows taller is followed too on a computer.
   await resizePanel('desk', { width: 800, height: 640 }); await wait(300);
-  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 800, height: 640, fit: true });
+  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 800, height: 640, fit: true, follow: true });
   expect(await page(tabId)).toEqual({ width: 800, height: 640, sizing: 'fit' });
 });
 
@@ -138,7 +138,7 @@ test('a size someone chose stays: the agent’s, then the viewer’s, until Fit 
   // The agent gives the page back: it returns to the size it was fitted to, and this view fits it to its panel as it is now.
   await client.call('browser.command', { threadId: 't-trace', tabId, action: { kind: 'reset-viewport' } });
   await wait(400);
-  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 800, height: 500, fit: true });
+  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 800, height: 500, fit: true, follow: true });
   expect(await page(tabId)).toEqual({ width: 800, height: 500, sizing: 'fit' });
 });
 
@@ -149,7 +149,7 @@ test('two views of one page: the last that acts keeps it, and neither answers th
   await wait(400);
   open('phone', tabId, { width: 390, height: 700 }, false);
   await wait(400);
-  expect(sent()).toEqual([{ kind: 'viewport', width: 1000, height: 600, fit: true }, { kind: 'viewport', width: 390, height: 700, fit: true }]);
+  expect(sent()).toEqual([{ kind: 'viewport', width: 1000, height: 600, fit: true, follow: true }, { kind: 'viewport', width: 390, height: 700, fit: true, follow: true }]);
   // Both keep watching the page at the phone's size: nobody sends it anything more.
   await wait(5000);
   expect(sent()).toHaveLength(2);
@@ -158,7 +158,7 @@ test('two views of one page: the last that acts keeps it, and neither answers th
   await resizePanel('desk', { width: 1200, height: 600 });
   await wait(5000);
   expect(sent()).toEqual([
-    { kind: 'viewport', width: 1000, height: 600, fit: true }, { kind: 'viewport', width: 390, height: 700, fit: true }, { kind: 'viewport', width: 1200, height: 600, fit: true },
+    { kind: 'viewport', width: 1000, height: 600, fit: true, follow: true }, { kind: 'viewport', width: 390, height: 700, fit: true, follow: true }, { kind: 'viewport', width: 1200, height: 600, fit: true, follow: true },
   ]);
   expect(await page(tabId)).toEqual({ width: 1200, height: 600, sizing: 'fit' });
   // The phone picks Tablet, and the computer's window changes meanwhile: nobody follows a pinned page.
@@ -172,7 +172,7 @@ test('two views of one page: the last that acts keeps it, and neither answers th
   expect(await page(tabId)).toEqual({ width: 390, height: 700, sizing: 'fit' });
   // Its own window changing again is what makes it act.
   await resizePanel('desk', { width: 1000, height: 600 }); await wait(400);
-  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 1000, height: 600, fit: true });
+  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 1000, height: 600, fit: true, follow: true });
   expect(sent()).toHaveLength(6);
 });
 
@@ -186,13 +186,13 @@ test('on a phone, the keyboard and a folding address bar do not resize the page;
   screenHeight(500); await resizePanel('phone', { width: 390, height: 380 }); await wait(1000);
   screenHeight(844); await resizePanel('phone', { width: 390, height: 700 }); await wait(1000);
   screenHeight(900); await resizePanel('phone', { width: 390, height: 760 }); await wait(1000);
-  expect(sent()).toEqual([{ kind: 'viewport', width: 390, height: 700, fit: true }]);
+  expect(sent()).toEqual([{ kind: 'viewport', width: 390, height: 700, fit: true, follow: true }]);
   // The phone turns: the width changes.
   screenHeight(390); await resizePanel('phone', { width: 780, height: 330 }); await wait(400);
-  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 780, height: 330, fit: true });
+  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 780, height: 330, fit: true, follow: true });
   // A bar of the app goes away on the same screen: the panel grows taller, and the page follows.
   await resizePanel('phone', { width: 780, height: 360 }); await wait(400);
-  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 780, height: 360, fit: true });
+  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 780, height: 360, fit: true, follow: true });
   expect(sent()).toHaveLength(3);
 });
 
@@ -207,7 +207,7 @@ test('preview zoom leaves the page’s size alone, and the panel is followed aga
   expect(sent()).toHaveLength(1);
   display('desk').click(); await settle();
   option('desk', 1, 0).click(); await wait(400);
-  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 900, height: 500, fit: true });
+  expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 900, height: 500, fit: true, follow: true });
 });
 
 test('a panel not laid out sends nothing; one outside 240 to 3840 sends the nearest size', async () => {
@@ -218,7 +218,7 @@ test('a panel not laid out sends nothing; one outside 240 to 3840 sends the near
   expect(sent()).toEqual([]);
   await resizePanel('desk', { width: 200, height: 5000 }); await wait(400);
   await resizePanel('desk', { width: 5000, height: 100 }); await wait(400);
-  expect(sent()).toEqual([{ kind: 'viewport', width: 240, height: 3840, fit: true }, { kind: 'viewport', width: 3840, height: 240, fit: true }]);
+  expect(sent()).toEqual([{ kind: 'viewport', width: 240, height: 3840, fit: true, follow: true }, { kind: 'viewport', width: 3840, height: 240, fit: true, follow: true }]);
 });
 
 test('a view that closes leaves the page at its size, and one opened again on it sends nothing', async () => {
