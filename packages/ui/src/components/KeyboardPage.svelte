@@ -232,7 +232,7 @@
   {#if anyCustom}
     {#if confirmingReset}
       <div class="row-note reset-confirm" role="alert" data-testid="keybindings-reset-confirm">
-        <span class="ui-label">{fill(customCount === 1 ? strings.keyboard.resetAllAskOne : strings.keyboard.resetAllAsk, { count: customCount })}</span>
+        <span class="ui-label">{fill(customCount === 1 ? strings.keyboard.resetAllAskOne : strings.keyboard.resetAllAsk, { count: String(customCount) })}</span>
         <span class="note-actions">
           <button class="primary small" data-testid="keybindings-reset-all-confirm" disabled={busy} onclick={() => void resetAll()}><span class="ui-label">{strings.keyboard.resetAll}</span></button>
           <button class="quiet small" onclick={() => (confirmingReset = false)}><span class="ui-label">{strings.common.cancel}</span></button>
