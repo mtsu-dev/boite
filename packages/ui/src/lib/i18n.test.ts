@@ -3,6 +3,8 @@ import { strings as en } from './strings';
 import { fr } from './strings.fr';
 import {
   activeLocale,
+  CLOCK_STORAGE_KEY,
+  setClockSetting,
   detectLocale,
   DEFAULT_LOCALE,
   formatLocale,
@@ -40,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setClockSetting('system');
   delete window.__BOITE_REGION__;
   speaks(...own);
   window.localStorage.clear();
@@ -221,4 +224,21 @@ test('a component cannot write a sentence back', () => {
   expect(() => {
     (strings.common as unknown as Record<string, string>)['yes'] = 'nope';
   }).toThrow(/read-only/);
+});
+
+test('the clock picked in Appearance wins over the region and the desktop, and System gives them back', () => {
+  speaks('en-US');
+  setLocaleSetting('en');
+  window.__BOITE_REGION__ = { locale: 'en-US', hour12: true };
+  expect(formatLocale()).toBe('en-US-u-hc-h12');
+  setClockSetting('24');
+  expect(formatLocale()).toBe('en-US-u-hc-h23');
+  expect(window.localStorage.getItem(CLOCK_STORAGE_KEY)).toBe('24');
+  expect(new Intl.DateTimeFormat(formatLocale(), { hour: '2-digit', minute: '2-digit' }).format(new Date(2026, 0, 1, 19, 40))).toBe('19:40');
+  setClockSetting('12');
+  window.__BOITE_REGION__ = { locale: 'fr-FR', hour12: false };
+  expect(formatLocale()).toBe('en-FR-u-hc-h12');
+  setClockSetting('system');
+  expect(formatLocale()).toBe('en-FR-u-hc-h23');
+  expect(window.localStorage.getItem(CLOCK_STORAGE_KEY)).toBeNull();
 });

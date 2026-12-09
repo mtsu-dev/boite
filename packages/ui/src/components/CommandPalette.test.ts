@@ -6,6 +6,7 @@ import { RpcFailure } from '../lib/client';
 import { FakeClient } from '../lib/fake-client';
 import { Store, store as primaryStore } from '../lib/store.svelte';
 import * as palette from '../lib/palette';
+import * as themePresets from '../lib/theme-presets';
 import { followDesktopOf, setExperiment } from '../lib/experiments';
 
 let running: Record<string, unknown> | null = null;
@@ -516,4 +517,64 @@ test('a query that is a command\'s whole name puts the command first, above the 
   });
   expect(rows()[0]).toBe('subagents');
   expect(selectedId()).toBe('subagents');
+});
+
+test('the foot names the keys: the arrows move, Enter opens, Esc closes', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  const legend = document.querySelector('[data-testid=palette-legend]');
+  expect(legend?.textContent).toContain('Move');
+  expect(legend?.textContent).toContain('Enter');
+  expect(legend?.textContent).toContain('Open');
+  expect(legend?.textContent).toContain('Esc');
+  expect(legend?.textContent).toContain('Close');
+});
+
+test('a file of the open thread\'s project answers a query and opens in the side panel', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('READ');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(rows()).toContain('file:README.md');
+  });
+  expect(document.querySelector('[data-section=file] [data-testid=palette-heading]')?.textContent).toBe('Files');
+  // Files wait for a query: the list opens without them.
+  await type('');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  flushSync();
+  expect(rows().some((id) => id.startsWith('file:'))).toBe(false);
+  await type('store.svelte');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(rows()).toContain('file:src/lib/store.svelte.ts');
+  });
+  document.querySelector<HTMLElement>('[data-palette-id="file:src/lib/store.svelte.ts"]')!.click();
+  flushSync();
+  expect(store.paletteOpen).toBe(false);
+  expect(store.panel.state.activeSurfaceId).toBe('file:src/lib/store.svelte.ts');
+});
+
+test('each colour theme is a row under its own heading, the one in use checked, and picking one puts it in place', async () => {
+  const used = vi.spyOn(themePresets, 'usePreset').mockImplementation(() => {});
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  // The resting list stays short: the themes wait for a query.
+  expect(rows().some((id) => id.startsWith('color-theme:'))).toBe(false);
+  await type('theme');
+  const themes = rows().filter((id) => id.startsWith('color-theme:'));
+  expect(themes).toEqual(['default', 'oled', 'catppuccin', 'tokyo-night', 'nord', 'gruvbox', 'amethyst'].map((id) => `color-theme:${id}`));
+  expect(document.querySelector('[data-section=theme] [data-testid=palette-heading]')?.textContent).toBe('Color themes');
+  expect(document.querySelectorAll('[data-section=theme] .swatch')).toHaveLength(7);
+  // Nothing edited: the original colours are in use.
+  expect(document.querySelector('[data-palette-id="color-theme:default"] [data-testid=palette-current]')).not.toBeNull();
+  expect(document.querySelectorAll('[data-section=theme] [data-testid=palette-current]')).toHaveLength(1);
+  await type('nord');
+  expect(rows()[0]).toBe('color-theme:nord');
+  key('Enter');
+  expect(used).toHaveBeenCalledWith('nord');
+  expect(store.paletteOpen).toBe(false);
 });

@@ -48,8 +48,17 @@ export const strings = {
       pair: 'phone link devices',
       tour: 'onboarding guide tour intro',
       archive: 'close remove',
-      plugin: 'plugin extension'
+      plugin: 'plugin extension',
+      colorTheme: 'theme color colour palette scheme'
     },
+    /** The heading over the colour themes, each one a row that puts it in place. */
+    colorThemes: 'Color themes',
+    /** Beside the colour theme in use. */
+    currentTheme: 'In use',
+    /** The heading over the files of the open thread's project that match the query; one opens in the side panel. */
+    fileHeading: 'Files',
+    /** The keys the palette answers to, at its foot. */
+    legend: { move: 'Move', pick: 'Open', close: 'Close' },
     find: 'Find in this thread',
     terminal: 'Show or hide the terminal',
     commands: 'Commands',

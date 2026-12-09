@@ -8,7 +8,7 @@ import { FONT_KEY, MONO_KEY } from '../lib/fonts';
 import type { Store } from '../lib/store.svelte';
 import { chatPrefs, readChatPrefs } from '../lib/chat-prefs.svelte';
 import { phoneWidth } from '../test/phone-width';
-import { setLocaleSetting } from '../lib/i18n.svelte';
+import { CLOCK_STORAGE_KEY, clockSetting, setClockSetting, setLocaleSetting } from '../lib/i18n.svelte';
 import { presetPalette, setPalette } from '../lib/theme-colors';
 import { appCss } from '../test/app-css';
 import { BACKDROP_STORAGE_KEY, backdrop } from '../lib/backdrop/choice.svelte';
@@ -191,7 +191,7 @@ test('a phone shows each short choice in place as a desktop does: every option o
     running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store, phone: true } });
     flushSync();
     // A value row hid three or four options behind a sheet; the segments show them all, the one in use lit.
-    for (const [group, options] of [['locale-current', ['locale-system', 'locale-en', 'locale-fr']], ['theme-current', ['theme-system', 'theme-light', 'theme-dark']]] as const) {
+    for (const [group, options] of [['locale-current', ['locale-system', 'locale-en', 'locale-fr']], ['clock-current', ['clock-system', 'clock-12', 'clock-24']], ['theme-current', ['theme-system', 'theme-light', 'theme-dark']]] as const) {
       const box = document.querySelector(`[data-testid=${group}]`)!;
       expect(box.classList.contains('segmented'), group).toBe(true);
       expect(box.closest('.value'), group).toBeNull();
@@ -305,4 +305,27 @@ test('the zoom hint names the wheel chord once one is bound, and keeps its own w
   } finally {
     delete shell.__TAURI_INTERNALS__;
   }
+});
+
+test('the time format picks 12 or 24 hours for every time shown, and System gives the choice back to the machine', () => {
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const box = document.querySelector('[data-testid=clock-current]')!;
+  expect(box.getAttribute('aria-label')).toBe(strings.settings.clock);
+  expect([...box.querySelectorAll('button')].map((button) => button.textContent?.trim())).toEqual([
+    strings.settings.clockNames.system, strings.settings.clockNames['12'], strings.settings.clockNames['24'],
+  ]);
+  expect(pressed('clock-system')).toBe('true');
+  try {
+    document.querySelector<HTMLButtonElement>('[data-testid=clock-24]')!.click();
+    flushSync();
+    expect(clockSetting()).toBe('24');
+    expect(localStorage.getItem(CLOCK_STORAGE_KEY)).toBe('24');
+    expect(pressed('clock-24')).toBe('true');
+    expect(pressed('clock-system')).toBe('false');
+    document.querySelector<HTMLButtonElement>('[data-testid=clock-system]')!.click();
+    flushSync();
+    expect(clockSetting()).toBe('system');
+    expect(localStorage.getItem(CLOCK_STORAGE_KEY)).toBeNull();
+  } finally { setClockSetting('system'); }
 });

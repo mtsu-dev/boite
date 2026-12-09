@@ -155,6 +155,15 @@ they do, in the app's language: in French, `parametres` finds Open settings.
 With a conversation or a draft open, it also holds Send the message and Stash
 the composer text, which act on the message box as their shortcuts do.
 
+- With a conversation open, Files lists the files of its project whose name
+  matches what you typed, such as `readme`. Choose one to open it in the side
+  panel.
+- Color themes lists every theme of Appearance, each with a swatch of its
+  colors and In use beside the current one. Type `theme` or a theme's name,
+  such as `nord`, and choose one to apply it.
+- On a computer, the foot of the list names its keys: the arrows move, Enter
+  opens, Esc closes.
+
 ## Drafts without a project
 
 The preset you chose in the tour decides where a new device opens: Drafts,

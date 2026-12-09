@@ -100,7 +100,9 @@ function theme() {
     scrollbarSliderBackground: token('--color-border'),
     scrollbarSliderHoverBackground: token('--color-edge'),
     scrollbarSliderActiveBackground: token('--color-edge'),
-    overviewRulerBorder: 'transparent'
+    // The line left of the scrollbar ruler, drawn in the screen's own colour so it does
+    // not show. xterm takes no transparent colour there and draws white instead.
+    overviewRulerBorder: hexColour(token('--color-terminal-background'), '#000000')
   };
 }
 
@@ -233,7 +235,8 @@ export class TerminalSession {
   ) {
     this.element = document.createElement('div');
     this.element.className = 'terminal-screen';
-    this.element.style.cssText = 'width: 100%; height: 100%;';
+    this.element.style.cssText = 'width: 100%; height: 100%; outline: none;';
+    this.element.addEventListener('keydown', (event) => this.#earlyKey(event));
     // Output sent while the socket was down never arrived, and a restarted core
     // has no shell any more: back on line, the screen is redrawn from the core.
     this.#cleanups.push($effect.root(() => {
@@ -260,6 +263,12 @@ export class TerminalSession {
     this.#onexit = options.onexit;
     this.#wantsFocus = options.autofocus && !touchScreen();
     host.append(this.element);
+    // The keyboard comes here at once: xterm loads and the shell attaches a moment
+    // later, and what is typed meanwhile waits for it (`#earlyKey`).
+    if (this.#wantsFocus && !this.#opened) {
+      this.element.tabIndex = -1;
+      this.element.focus({ preventScroll: true });
+    }
     if (this.#releaseTimer !== null) clearTimeout(this.#releaseTimer);
     this.#releaseTimer = null;
     this.#observer?.disconnect();
@@ -417,9 +426,10 @@ export class TerminalSession {
   }
 
   /**
-   * Scrolls to the prompt of the command above the screen's top, or below it.
-   * False when there is none, or the shell does not mark them: the key then
-   * goes to the shell.
+   * Scrolls to the prompt of the command above the screen's top, or below it,
+   * or up to the oldest line kept once that prompt left the scrollback. False
+   * when there is nowhere to go, or the shell does not mark its commands: the
+   * key then goes to the shell.
    */
   jump(direction: -1 | 1): boolean {
     const term = this.#term;
@@ -430,8 +440,15 @@ export class TerminalSession {
       ? lines.filter((line) => line < top).at(-1)
       : lines.find((line) => line > top);
     if (target === undefined) {
-      if (direction > 0) term.scrollToBottom();
-      return direction > 0 && top < term.buffer.active.baseY;
+      if (direction > 0) {
+        term.scrollToBottom();
+        return top < term.buffer.active.baseY;
+      }
+      // The prompt above left the scrollback with the start of a long output:
+      // the oldest line kept is as far up as that command goes.
+      if (top === 0) return false;
+      term.scrollToLine(0);
+      return true;
     }
     term.scrollToLine(target);
     return true;
@@ -716,6 +733,8 @@ export class TerminalSession {
     if (!this.#opened) {
       term.open(this.element);
       this.#opened = true;
+      // From here xterm's own field takes the keys, and a click lands in it.
+      this.element.removeAttribute('tabindex');
     }
     // A new context draws the whole screen once; a screen back from the DOM renderer has none.
     this.#useGpu(term);
@@ -817,6 +836,27 @@ export class TerminalSession {
   }
 
   /** False hands the key to the page (the app's chord, the browser's paste) instead of the shell. */
+  /**
+   * A key pressed on the screen before xterm opened in it, right after the
+   * drawer opened: its text joins what the shell gets once it attaches.
+   * Chords are left to the app.
+   */
+  #earlyKey(event: KeyboardEvent): void {
+    if (this.#opened || event.target !== this.element || event.isComposing) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    let data: string | null = null;
+    if (event.key === 'Enter') data = '\r';
+    else if (event.key === 'Tab') data = '\t';
+    else if (event.key === 'Backspace') {
+      event.preventDefault();
+      this.#typed = [...this.#typed].slice(0, -1).join('');
+      return;
+    } else if ([...event.key].length === 1) data = event.key;
+    if (data === null) return;
+    event.preventDefault();
+    if (this.#typed.length < 4096) this.#typed += data;
+  }
+
   #key(event: KeyboardEvent): boolean {
     if (event.type !== 'keydown') return true;
     const term = this.#term;

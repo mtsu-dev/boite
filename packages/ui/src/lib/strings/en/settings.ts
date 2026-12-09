@@ -132,6 +132,9 @@ export const strings = {
     language: 'Language',
     languageSystem: 'System',
     languageNames: { en: 'English', fr: 'Français' },
+    /** How times are written, on this device: 12 or 24 hours, or `system`, the machine's own. */
+    clock: 'Time format',
+    clockNames: { system: 'System', '12': '12-hour', '24': '24-hour' },
     theme: 'Theme',
     /** Under the title of a page with a machine's settings; the name is the picker when there are several. */
     scopeMachine: 'Agent settings apply on {machine}',

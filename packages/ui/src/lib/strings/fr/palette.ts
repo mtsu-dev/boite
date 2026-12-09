@@ -44,8 +44,13 @@ export const fr: Translation = {
       pair: 'téléphone lier appareils',
       tour: 'découverte guide visite introduction',
       archive: 'fermer retirer',
-      plugin: 'extension plugin'
+      plugin: 'extension plugin',
+      colorTheme: 'thème couleur couleurs palette'
     },
+    colorThemes: 'Thèmes de couleurs',
+    currentTheme: 'Utilisé',
+    fileHeading: 'Fichiers',
+    legend: { move: 'Naviguer', pick: 'Ouvrir', close: 'Fermer' },
     find: 'Chercher dans ce fil',
     terminal: 'Afficher ou masquer le terminal',
     commands: 'Commandes',

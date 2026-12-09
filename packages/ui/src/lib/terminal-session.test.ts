@@ -87,3 +87,109 @@ test('a third detached terminal frees only the oldest screen, and the session ca
     client.close();
   }
 });
+
+/** A session mounted in an 800x400 host, its shell answering with `output` once `resolve` is called. */
+function mountedSession(autofocus: boolean) {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  const host = document.createElement('div');
+  Object.defineProperties(host, { clientWidth: { value: 800 }, clientHeight: { value: 400 } });
+  document.body.append(host);
+  const opened = vi.spyOn(Terminal.prototype, 'open');
+  const written: string[] = [];
+  const write = vi.spyOn(store, 'writeTerminal').mockImplementation((_id, data) => { written.push(data); });
+  let resolve!: (state: TerminalAttachment) => void;
+  const start = vi.fn(() => new Promise<TerminalAttachment>(done => { resolve = done; }));
+  const session = new TerminalSession(store, 'term', start, () => {});
+  return {
+    store, session, written, start,
+    terminal: () => opened.mock.contexts[0] as Terminal | undefined,
+    mount: async () => { await store.connect(); session.mount(host, { autofocus }); },
+    resolve: (state: TerminalAttachment) => resolve(state),
+    cleanup: () => {
+      session.dispose();
+      write.mockRestore();
+      opened.mockRestore();
+      host.remove();
+      store.detach();
+      client.close();
+    }
+  };
+}
+
+const PROMPT = '\x1b]133;A\x07$ ';
+const lines = (count: number) => Array.from({ length: count }, (_, index) => `${index + 1}\r\n`).join('');
+const integrated = { id: 'term', cwd: '/workspace', shell: { name: 'bash', kind: 'posix', integrated: true } } as const;
+
+test('keys typed before the screen has loaded reach the shell once it attaches', async () => {
+  const setup = mountedSession(true);
+  try {
+    await setup.mount();
+    // The screen takes the keyboard at once, before xterm has even loaded.
+    expect(document.activeElement).toBe(setup.session.element);
+    for (const key of ['e', 'c', 'h', 'o', 'x', 'Backspace', ' ', 'O', 'K']) {
+      setup.session.element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    }
+    await vi.waitFor(() => expect(setup.start).toHaveBeenCalledOnce());
+    setup.resolve({ id: 'term', cwd: '/workspace', output: '' });
+    await vi.waitFor(() => expect(setup.written).toContain('echo OK'));
+  } finally {
+    setup.cleanup();
+  }
+});
+
+test('Ctrl+Up scrolls up to the prompt above the screen', async () => {
+  const setup = mountedSession(false);
+  try {
+    await setup.mount();
+    await vi.waitFor(() => expect(setup.start).toHaveBeenCalledOnce());
+    setup.resolve({ ...integrated, output: `${PROMPT}seq 1 100\r\n${lines(100)}${PROMPT}` });
+    const term = await vi.waitFor(() => {
+      const term = setup.terminal();
+      expect(term?.buffer.active.baseY).toBeGreaterThan(0);
+      return term!;
+    });
+    // xterm scrolls through its viewport, which jsdom gives no cell height: the target line is checked.
+    const scrolled = vi.spyOn(term, 'scrollToLine');
+    expect(setup.session.jump(-1)).toBe(true);
+    expect(scrolled).toHaveBeenCalledWith(0);
+  } finally {
+    setup.cleanup();
+  }
+});
+
+test('Ctrl+Up goes to the oldest line kept when the prompt above has left the scrollback', async () => {
+  const setup = mountedSession(false);
+  try {
+    await setup.mount();
+    await vi.waitFor(() => expect(setup.start).toHaveBeenCalledOnce());
+    setup.resolve({ ...integrated, output: `${PROMPT}seq 1 20000\r\n${lines(20_000)}${PROMPT}` });
+    const term = await vi.waitFor(() => {
+      const term = setup.terminal();
+      expect(term?.buffer.active.getLine(term.buffer.active.length - 1)?.translateToString(true).trim()).toBe('$');
+      return term!;
+    });
+    const scrolled = vi.spyOn(term, 'scrollToLine');
+    expect(setup.session.jump(-1)).toBe(true);
+    expect(scrolled).toHaveBeenCalledWith(0);
+  } finally {
+    setup.cleanup();
+  }
+});
+
+test('the scrollbar ruler gets a border colour xterm can read, not its white default', async () => {
+  const setup = mountedSession(false);
+  try {
+    await setup.mount();
+    const term = await vi.waitFor(() => {
+      const term = setup.terminal();
+      expect(term).toBeDefined();
+      return term!;
+    });
+    // xterm reads only an opaque colour or #rrggbb(aa) here; "transparent" falls back to white.
+    expect(term.options.theme?.overviewRulerBorder).toMatch(/^#[0-9a-f]{6}$/i);
+  } finally {
+    setup.cleanup();
+  }
+});
