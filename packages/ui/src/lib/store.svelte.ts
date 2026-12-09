@@ -93,6 +93,9 @@ export interface PickPatch {
  */
 export type FileAnswer<T> = { ok: true; value: T } | { ok: false; error: string; inaccessible?: true };
 
+/** What the toast says, and how long it stays. */
+type ShownError = { message: () => string /* read when shown: it follows the language */; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean; device?: true };
+
 /**
  * The state of one machine's UI and every action on it, the object components
  * read. It holds no domain logic of its own: each property and method below
@@ -104,7 +107,7 @@ export class Store {
   readonly #ctx = new StoreContext(this);
   machineId = '';
   visible = $state(true);
-  #error = $state<{ message: () => string /* read when shown: it follows the language */; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean; device?: true } | null>(null);
+  #error = $state<ShownError | null>(null);
   errorThreadId = $state<string | null>(null);
 
   get error(): string | null { return this.#error?.message() ?? null; }
@@ -114,7 +117,7 @@ export class Store {
   /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
   get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
   set error(value: string | null) { this.#raise(value === null ? null : { message: () => value, severity: 'major', offline: false }); }
-  #raise(entry: typeof this.#error): void { this.#error = entry; this.errorThreadId = null; }
+  #raise(entry: ShownError | null): void { this.#error = entry; this.errorThreadId = null; }
 
   /** A notice about this device shown on this machine's view, read again when the app's language changes. */
   deviceNotice(text: () => string, severity: 'minor' | 'major' = 'major'): void { this.#raise({ message: text, severity, offline: false, device: true }); }
