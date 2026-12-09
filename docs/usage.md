@@ -27,7 +27,8 @@ Open Settings, Usage.
   the same usage in the overall totals and lists the project and its
   conversations again when the owner adds the folder back. Purging deleted
   conversations keeps their totals. An incognito conversation keeps nothing.
-- Each provider keeps its own colour on every chart.
+- Each provider keeps its own colour on every chart. On a conversation's
+  page its biggest model takes that colour and its other models their own.
 - A machine that is not connected is named above the page and left out of
   the totals.
 - On a phone, Usage and Limits are separate entries under Agents in Settings.
