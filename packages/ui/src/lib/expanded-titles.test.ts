@@ -53,3 +53,21 @@ test('a press holds the title until the pointer leaves, for a trigger that opens
   expect(link.hasAttribute('title')).toBe(false);
   expect(link.hasAttribute('aria-label')).toBe(false);
 });
+
+test('a toggle pressed twice under the pointer drops the words of each state it had', () => {
+  document.body.innerHTML = '<button id="pause" title="Pause" aria-label="Pause"><svg></svg></button>';
+  stop = holdExpandedTitles(document);
+  const button = document.getElementById('pause')!;
+  button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(button.hasAttribute('title')).toBe(false);
+  // The loop is paused: the button now resumes and says so.
+  button.setAttribute('title', 'Resume');
+  button.setAttribute('aria-label', 'Resume');
+  button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(button.hasAttribute('title')).toBe(false);
+  button.setAttribute('title', 'Pause');
+  button.setAttribute('aria-label', 'Pause');
+  button.dispatchEvent(new Event('pointerleave'));
+  expect(button.getAttribute('title')).toBe('Pause');
+  expect(button.getAttribute('aria-label')).toBe('Pause');
+});

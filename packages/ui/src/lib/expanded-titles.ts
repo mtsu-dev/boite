@@ -47,12 +47,15 @@ export function holdExpandedTitles(root: Document | HTMLElement = document): () 
     }
   });
   observer.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'title'] });
-  // A press that opens a dialog says nothing in `aria-expanded`: the title waits until the pointer leaves.
+  // A press that opens a dialog says nothing in `aria-expanded`, and a press that turns Pause into Resume
+  // leaves the old words drawn: the title waits until the pointer leaves.
   const pressed = (event: Event) => {
     const target = event.target instanceof Element ? event.target.closest('[title]') : null;
-    if (!target || held.has(target)) return;
+    if (!target) return;
+    // Held and titled again: the press changed what the control does (Pause became Resume), so the new words go too.
+    const again = held.has(target);
     hold(target);
-    target.addEventListener('pointerleave', () => { if (!expanded(target)) release(target); }, { once: true });
+    if (!again) target.addEventListener('pointerleave', () => { if (!expanded(target)) release(target); }, { once: true });
   };
   root.addEventListener('pointerdown', pressed, true);
   return () => { observer.disconnect(); root.removeEventListener('pointerdown', pressed, true); };
