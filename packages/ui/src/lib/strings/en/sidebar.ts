@@ -116,6 +116,12 @@ export const strings = {
     projectMenu: 'Project actions',
     copyPath: 'Copy path',
     copyThreadId: 'Copy thread ID',
+    openInTab: 'Open in a new tab',
+    /** The strip of conversations kept open above the chat, for a screen reader. */
+    threadTabs: 'Open threads',
+    closeThreadTab: 'Close {title}',
+    threadTabUnread: '{title}, unread',
+    threadTabUntitled: 'Untitled thread',
     manageProject: 'Manage project',
     renameProject: 'Rename project',
     projectName: 'Project name',

@@ -86,6 +86,7 @@
   import { startViewHistory } from './lib/view-history.svelte';
   import { agentAutoLink } from './lib/agent-links.svelte';
   import ThreadPreparation from './components/ThreadPreparation.svelte';
+  import ChatCard from './components/ChatCard.svelte';
   import { mochisListed } from './lib/sidebar-mochis';
   import { followActivityReturn } from './lib/activity-return.svelte';
   import { followAgentDirectories } from './lib/agent-directory.svelte';
@@ -629,15 +630,7 @@
       {:else}
       <main>
         <div class="thread-chat framed">
-          <!-- Desktop Activity is the card's page while the rail or the title bar has it on (lib/inbox.svelte.ts), a
-               shell window narrower than a phone included; a phone's browser has its own (MobileNavigation.svelte). -->
-          {#if inbox.open && (inShell || !narrow.current)}
-            <Deferred part={activityPage}>{#snippet children(ActivityPage)}<ActivityPage {store} />{/snippet}</Deferred>
-          {:else}
-            {#key store}
-              <Deferred part={chatView}>{#snippet children(ChatView)}<ChatView {store} covered={chatCovered} />{/snippet}</Deferred>
-            {/key}
-          {/if}
+          <ChatCard {store} activity={inbox.open && (inShell || !narrow.current)} covered={chatCovered} {chatView} />
         </div>
         {#if (terminalShown || terminalSlot.shown) && store.openThread && appViews.TerminalDrawer.current}
           {@const TerminalDrawer = appViews.TerminalDrawer.current}

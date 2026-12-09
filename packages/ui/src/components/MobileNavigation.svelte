@@ -15,6 +15,7 @@
   import { mobileOverlay } from '../lib/mobile-history';
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { pickThreadAction, threadMenuItems } from '../lib/thread-menu';
+  import { tabOnScreen } from '../lib/thread-tab-open';
   import { ADD_MENTION, addMention } from '../lib/composer-mention.svelte';
   import { projectMenu } from '../lib/project-menu';
   import type { MenuItem } from '../lib/menu';
@@ -258,7 +259,7 @@
   }
   /** A phone's row menu: the desktop's short first level, its named group opening in the same sheet (`Menu.svelte`). */
   function rowItems(owner: Store, thread: ThreadSummary): MenuItem[] {
-    return threadMenuItems(owner, thread, { showDone: listScreen === 'threads', phone: true, mention: true });
+    return threadMenuItems(owner, thread, { showDone: listScreen === 'threads', phone: true, mention: true, tab: true });
   }
   /** Thread ids can collide between machines: the row's own store acts, and its pickers hang under the row's own trigger. */
   function rowAction(owner: Store, thread: ThreadSummary, action: string, machineId: string) {
@@ -267,6 +268,8 @@
       if (addMention(workspace.active, { kind: 'thread', store: owner, threadId: thread.id })) show('chat');
       return;
     }
+    // With no conversation on screen, a new tab is the thread itself: the phone shows it.
+    if (action === 'open-tab' && !tabOnScreen()) show('chat');
     pickThreadAction(owner, thread, action, {
       rename: async () => {
         show('chat');

@@ -100,6 +100,12 @@ export const fr: Translation = {
     projectMenu: 'Actions du projet',
     copyPath: 'Copier le chemin',
     copyThreadId: 'Copier l’identifiant du fil',
+    openInTab: 'Ouvrir dans un nouvel onglet',
+    /** The strip of conversations kept open above the chat, for a screen reader. */
+    threadTabs: 'Fils ouverts',
+    closeThreadTab: 'Fermer {title}',
+    threadTabUnread: '{title}, non lu',
+    threadTabUntitled: 'Fil sans titre',
     manageProject: 'Gérer le projet',
     renameProject: 'Renommer le projet',
     projectName: 'Nom du projet',
