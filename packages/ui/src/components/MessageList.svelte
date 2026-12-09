@@ -844,7 +844,7 @@
     /* Phone toasts reserve room above the composer (notify-corner.ts and .css). */
     transition: margin var(--dur-2) var(--ease-out-quint);
   }
-  @media (max-width: 720px) { .timeline { padding-inline: 16px; scrollbar-gutter: auto; } }
+  @media (max-width: 720px) { .timeline { padding-inline: 16px; } }
 
   /* The bottom edge fades on the list's own state, the one that brings "Latest"
      back: whatever lies below, the last line over the dock fades instead of
