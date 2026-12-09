@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { store } from '../lib/store.svelte';
+import { strings } from '../lib/strings';
 import { workspace } from '../lib/workspace.svelte';
 import { rightPanel } from '../lib/right-panel.svelte';
 import type { FakeClient } from '../lib/fake-client';
@@ -468,5 +469,31 @@ test('on a phone, a long press on a file of the panel adds it and the panel step
   await waitFor(() => document.querySelector('[data-testid=files-row][data-path="README.md"]') !== null);
   await pickAdd(query('[data-testid=files-row][data-path="README.md"]'));
   await waitFor(() => store.composerStates[open]?.text === '@README.md ');
+  await waitFor(() => !store.panel.state.isOpen);
+});
+
+test('Review in the Changes panel writes the review request in the box after what it holds', async () => {
+  await openWorkbench();
+  store.editComposerText('t-trace', 'Also check the docs');
+  const submit = vi.spyOn(store, 'submit'), send = vi.spyOn(store, 'send');
+  store.panel.openChanges();
+  await waitFor(() => document.querySelector('[data-testid=changes-review]') !== null);
+  query<HTMLButtonElement>('[data-testid=changes-review]').click();
+  await waitFor(() => input().value === `Also check the docs\n\n${strings.changes.reviewPrompt}`);
+  // Nothing leaves before the user sends it.
+  expect(submit).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  submit.mockRestore();
+  send.mockRestore();
+});
+
+test('on a phone, Review in the Changes panel fills the box and the panel steps aside for it', async ({ viewport }) => {
+  viewport.resize(true);
+  await mountOnFake();
+  const open = store.openThread!.id;
+  store.panel.openChanges();
+  await waitFor(() => document.querySelector('[data-testid=changes-review]') !== null);
+  query<HTMLButtonElement>('[data-testid=changes-review]').click();
+  await waitFor(() => store.composerStates[open]?.text === strings.changes.reviewPrompt);
   await waitFor(() => !store.panel.state.isOpen);
 });

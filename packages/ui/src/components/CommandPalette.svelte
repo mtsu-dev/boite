@@ -638,14 +638,16 @@
 
   /* A row the list's end cuts fades out at the card's edge, so it reads as more
      below, and the end padding is as tall as the fade: scrolled down, the last
-     row sits whole above it. */
+     row sits whole above it. A section's heading stays whole at the top while its rows scroll under it, so the
+     field never cuts one in half; a row the keys reach stops below it. */
   .list {
+    --palette-heading: calc(var(--space-2) + var(--space-1) + 1lh);
     flex: 1;
     min-height: 0;
     overflow: auto;
     scrollbar-gutter: stable;
     padding: var(--overlay-pad) var(--overlay-pad) var(--space-6);
-    scroll-padding-block: var(--overlay-pad) var(--space-6);
+    scroll-padding-block: var(--palette-heading) var(--space-6);
     mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent);
   }
 
@@ -655,7 +657,12 @@
 
   /* The overlay's head form, as Menu's headings. */
   .section-label {
+    position: sticky;
+    /* Flush with the field: a sticky box stops inside the list's padding, which would show a strip of rows above. */
+    top: calc(-1 * var(--overlay-pad));
+    z-index: 1;
     padding: var(--space-2) var(--overlay-row-pad) var(--space-1);
+    background: var(--overlay-surface);
     color: var(--color-subtle);
   }
 

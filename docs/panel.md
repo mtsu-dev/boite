@@ -54,6 +54,10 @@ Linked threads, which lets other agents find and message this conversation
 - The Changes tab draws additions in green and deletions in red. On a narrow
   panel it shows the list or one diff, with All changes, Previous file and
   Next file to move between them.
+- Review, in the Changes tab's bar, writes a request in the message box for
+  the agent to review the uncommitted changes and list the problems it finds,
+  without editing files. Add to it or send it as it is; on a phone the panel
+  steps aside for the box.
 - The panel never locks the repository: the agent's own git commands keep
   working while you read.
 - A text file opens in an editor. Save with the Save button or your system's

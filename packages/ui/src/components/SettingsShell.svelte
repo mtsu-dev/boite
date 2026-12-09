@@ -3,6 +3,7 @@
   import SearchField from './SearchField.svelte';
   import { desktopShell } from '../lib/shell-platform';
   import { keepScreenOn } from '../lib/keep-screen-on.svelte';
+  import { hasMaterialChoice, supportedGlass } from '../lib/glass';
   import { archivedMachine } from '../lib/archived-view.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { tick } from 'svelte';
@@ -260,6 +261,14 @@
     return () => { if (titleSlot.current === blank) titleSlot.current = null; };
   });
 
+  // The material row shows only where the shell offers a choice (AppearancePage.svelte): the search finds it there alone.
+  let materialChoice = $state(false);
+  $effect(() => {
+    let live = true;
+    void supportedGlass().then((supported) => { if (live) materialChoice = hasMaterialChoice(supported); });
+    return () => { live = false; };
+  });
+
   /**
    * Single settings the search also finds, each with the card it sits on:
    * people look for "network" or "accent", not for the card's title.
@@ -285,7 +294,7 @@
     ...(inShell ? [['general', 'app', strings.settings.launchAtLogin] as [SettingsTab, string, string]] : []),
     ['general', 'app', strings.onboarding.label],
     ['appearance', 'theme', strings.settings.accent],
-    ['appearance', 'theme', strings.settings.material],
+    ...(materialChoice ? [['appearance', 'theme', strings.settings.material] as [SettingsTab, string, string]] : []),
     ['appearance', 'theme', strings.settings.language],
     ['appearance', 'theme', strings.settings.clock],
     ['appearance', 'theme', strings.features.whip.title],

@@ -17,6 +17,10 @@ export const strings = {
     renamedFrom: 'Renamed from {path}',
     /** The toolbar's chip: every changed file, a pick scrolls the diff to it. */
     fileList: 'Changed files',
+    /** The toolbar's button: a review request written in the message box, for the user to send. */
+    review: 'Review',
+    reviewTitle: 'Ask the agent to review these changes. The request goes in the message box for you to send.',
+    reviewPrompt: 'Review the uncommitted changes in this working tree: read git status and git diff, new files included. List each problem on its own line, most important first, with its file and line: bugs, regressions, missing tests, unclear code. Do not edit, create or delete files, and do not commit.',
     status: {
       added: 'Added',
       modified: 'Modified',

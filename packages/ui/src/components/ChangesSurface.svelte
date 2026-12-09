@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { ChevronDown, RefreshCw } from '@lucide/svelte';
+  import { ChevronDown, RefreshCw, ScanEye } from '@lucide/svelte';
   import type { GitChange, GitDiff, GitStatus, ThreadId } from '@boite/contracts';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
@@ -17,6 +17,7 @@
   import Menu from './Menu.svelte';
   import DiffOptions from './DiffOptions.svelte';
   import { shortPaths } from '../lib/short-paths';
+  import { addRequestFromPanel, mentionKey } from '../lib/composer-mention.svelte';
 
   /**
    * Every changed file as one document: a sticky header per file (its status,
@@ -84,6 +85,9 @@
       if (mine === latest) loading = false;
     }
   }
+
+  /** Review asks the agent through the box that writes to this conversation, so only while that box is on screen. */
+  let reviewable = $derived(threadId !== null && (status?.changes.length ?? 0) > 0 && mentionKey(store) === threadId);
 
   /** Under this width a header is a finger's target. */
   const NARROW_MAX = 600;
@@ -293,6 +297,17 @@
     {/if}
     <span class="spacer"></span>
     {#if status}<DiffOptions split={codeWidth >= SPLIT_MIN_WIDTH} branch={{ name: status.branch ?? strings.changes.noBranch, title: branchTitle, hint: tracking || undefined }} />{/if}
+    {#if reviewable}
+      <button
+        type="button"
+        class="ghost small review"
+        title={strings.changes.reviewTitle}
+        data-testid="changes-review"
+        onclick={() => { if (threadId !== null) addRequestFromPanel(store, threadId, strings.changes.reviewPrompt, panel); }}
+      >
+        <ScanEye size={13} strokeWidth={1.75} /><span class="ui-label">{strings.changes.review}</span>
+      </button>
+    {/if}
     <button
       type="button"
       class="icon-button refresh"
