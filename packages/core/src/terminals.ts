@@ -10,9 +10,10 @@
 import { existsSync } from 'node:fs';
 import { release } from 'node:os';
 import { win32 } from 'node:path';
-import { MAX_THREAD_TERMINALS, THREAD_TERMINAL_KEY, isThreadTerminal, threadTerminalId } from '@boite/contracts';
+import { AGENT_ENV, MAX_THREAD_TERMINALS, THREAD_TERMINAL_KEY, isThreadTerminal, threadTerminalId } from '@boite/contracts';
 import type { TerminalShell, TerminalState, ThreadId, ThreadTerminal } from '@boite/contracts';
 import type { Core } from './core.ts';
+import { cliOnPath } from './agent.ts';
 import { invalidParams, messageOf, notFound, refused } from './errors.ts';
 import type { Router } from './router.ts';
 import { HistoryAnnounce, defaultHistoryFile, describeShell, integrate, parseHistory, readHistoryTail } from './terminal-integration.ts';
@@ -295,7 +296,20 @@ export class TerminalStore {
     if (thread.archived) throw refused(`the thread ${threadId} is archived`, { threadId, field: 'archived', expected: false });
     // The ids bound the count: the first shell and `term-2` to `term-16`.
     const id = threadTerminalId(threadId, terminalId);
-    return this.open(id, { cwd: thread.cwd, env: { ...process.env }, cols, rows, threadId, integrate: true });
+    return this.open(id, { cwd: thread.cwd, env: this.#shellEnv(threadId), cols, rows, threadId, integrate: true });
+  }
+
+  /**
+   * A thread shell's environment: the core's, with the `boite` shim on PATH as its agents have it, so the person at
+   * the panel runs the same commands, and the thread as their default `--thread`. No agent token or core URL: from
+   * there `boite` acts as the owner through `core.json` (cli.ts targetOf, docs/internals/cli.md).
+   */
+  #shellEnv(threadId: ThreadId): Record<string, string | undefined> {
+    const env = cliOnPath({ ...process.env }, this.#core.cliDir);
+    // The core's own environment may carry an agent's credentials when an agent started it: the owner's shell drops them.
+    for (const key of Object.values(AGENT_ENV)) delete env[key];
+    env[AGENT_ENV.threadId] = threadId;
+    return env;
   }
 
   /** `openThread`, started by the keeper when it is on. */
@@ -307,7 +321,7 @@ export class TerminalStore {
     const thread = this.#core.threads.require(threadId);
     this.#core.threads.machineMoves.assertWritable(threadId);
     if (thread.archived) throw refused(`the thread ${threadId} is archived`, { threadId, field: 'archived', expected: false });
-    return this.openKept(threadTerminalId(threadId, terminalId), { cwd: thread.cwd, env: { ...process.env }, cols, rows, threadId, integrate: true });
+    return this.openKept(threadTerminalId(threadId, terminalId), { cwd: thread.cwd, env: this.#shellEnv(threadId), cols, rows, threadId, integrate: true });
   }
 
   /** The thread's running shells, in the order they started. A closing one is gone already. */
@@ -621,7 +635,7 @@ export class TerminalStore {
       const thread = tag.threadId === null ? null : this.#core.journal.getThread(tag.threadId as ThreadId);
       const kept = keeper.adopt(info);
       if (thread === null || thread.archived || this.#sessions.has(tag.id)) { kept.release(); continue; }
-      const options: StartOptions = { cwd: tag.cwd, env: { ...process.env }, cols: 80, rows: 24, threadId: thread.id, integrate: tag.shell.integrated };
+      const options: StartOptions = { cwd: tag.cwd, env: this.#shellEnv(thread.id), cols: 80, rows: 24, threadId: thread.id, integrate: tag.shell.integrated };
       const output = this.#output(tag.id, options, { shell: { exe: tag.exe, args: tag.args, kind: tag.shell.kind }, integrated: tag.shell.integrated }, tag.shell);
       try {
         this.#adopt(output, options, adoptKeptTerminal(this.#core.procs, tag.id as ThreadId, kept, tag.exe, tag.args));

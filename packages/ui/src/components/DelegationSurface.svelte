@@ -10,6 +10,7 @@
   import { fill, strings } from '../lib/strings';
   import type { Choice, PickPatch, Store } from '../lib/store.svelte';
   import { totalTokens } from '../lib/usage';
+  import { clockTime, exactTime } from '../lib/format';
   import { executionRoute } from '../lib/execution-route';
   import { executionTokenLabel, isLive, runProgress } from '../lib/workflow-view';
   import EffortSlider from './EffortSlider.svelte';
@@ -47,10 +48,19 @@
   let doneAgents = $derived(agents.filter(agent => !agentProgress(agent).active).sort((a, b) => endOf(b) - endOf(a)));
   let liveRuns = $derived(runs.filter(isLive));
   let doneRuns = $derived(runs.filter(entry => !isLive(entry)));
-  /** "2 at work, 3 done": the head's words, the panel's own name being on its door. */
+  /** How each ended one ended, as its row says it: done, failed, or stopped (stopped by hand or interrupted). */
+  const ending = (status: string): 'done' | 'failed' | 'stopped' => status === 'done' ? 'done' : status === 'error' || status === 'failed' ? 'failed' : 'stopped';
+  /** "2 at work, 3 done, 1 stopped": the head's words, the panel's own name being on its door. A stopped or failed one is not done. */
   let headParts = $derived.by(() => {
-    const live = liveAgents.length + liveRuns.length, done = doneAgents.length + doneRuns.length;
-    const parts = [live && fill(strings.delegation.headLive, { count: String(live) }), done && fill(done === 1 ? strings.delegation.headDoneOne : strings.delegation.headDone, { count: String(done) })].filter(Boolean) as string[];
+    const ended = [...doneAgents.map(agent => ending(agentProgress(agent).status)), ...doneRuns.map(entry => ending(entry.status))];
+    const of = (state: 'done' | 'failed' | 'stopped') => ended.filter(end => end === state).length;
+    const live = liveAgents.length + liveRuns.length, done = of('done'), failed = of('failed'), stopped = of('stopped');
+    const parts = [
+      live && fill(strings.delegation.headLive, { count: String(live) }),
+      done && fill(done === 1 ? strings.delegation.headDoneOne : strings.delegation.headDone, { count: String(done) }),
+      failed && fill(strings.delegation.failed, { count: String(failed) }),
+      stopped && fill(strings.delegation.stopped, { count: String(stopped) })
+    ].filter(Boolean) as string[];
     return parts.length ? parts : [strings.delegation.headNone];
   });
   let headline = $derived(headParts.join(', '));
@@ -183,9 +193,10 @@
 
 {#snippet runRow(entry: (typeof runs)[number])}
   {@const progress = runProgress(entry)}
-  <button type="button" class="member" data-testid="delegation-run" data-run-id={entry.id} onclick={() => showRun(entry.id)}>
+  <!-- Runs of one plan share a name: the start time tells them apart, the full date and the run id in the title. -->
+  <button type="button" class="member" data-testid="delegation-run" data-run-id={entry.id} title={fill(strings.workflow.runTitle, { name: entry.name, time: exactTime(entry.createdAt), id: entry.id })} onclick={() => showRun(entry.id)}>
     <AgentExecutionRow title={entry.name} mark={workflowTone(entry.status, true)}
-      subtitle={fill(progress.done === 1 ? strings.workflow.stepsOne : strings.workflow.steps, { done: String(progress.done), total: String(progress.total) })}
+      subtitle={fill(strings.workflow.runLine, { steps: fill(progress.done === 1 ? strings.workflow.stepsOne : strings.workflow.steps, { done: String(progress.done), total: String(progress.total) }), time: clockTime(entry.createdAt) })}
       outcome={isLive(entry) ? null : strings.workflow.status[entry.status]} status={entry.status}
       startedAt={entry.createdAt} finishedAt={entry.finishedAt} active={entry.status === 'running'} />
   </button>

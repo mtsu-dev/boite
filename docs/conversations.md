@@ -145,7 +145,8 @@ the message box, even while it opens.
 
 Mentions in messages shows the best matching message in each conversation,
 including archives. Put a phrase in double quotes to find its words together.
-Choose a mention to open the conversation at that message.
+Choose a mention to open the conversation at that message. Type a command's
+whole name, such as `Show the subagents`, and it comes first, so Enter runs it.
 
 The same list runs commands, found by their name or by other words for what
 they do, in the app's language: in French, `parametres` finds Open settings.

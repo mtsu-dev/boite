@@ -12,8 +12,9 @@ started it. Delegation is on by default, with nothing to set up.
    reasoning level, from any installed agent with a signed-in account: a Claude
    conversation can start a Codex reviewer.
 3. Your chat shows one "Started N subagents" row per launch, with the
-   completed, failed and stopped counts and the elapsed time. Click it to see
-   each child's model, task, status and result in the right panel.
+   completed, failed and stopped counts and the elapsed time. Click it to
+   unfold one row per child with its model, reasoning level, status and time.
+   The right panel shows each child's task and result too.
 4. When a child finishes, its final answer reaches the parent on its own.
    While the parent is idle and other children still work, the answers wait
    and reach it together when the last one finishes, 5 minutes at most after
@@ -30,7 +31,9 @@ usage. It starts in the parent's project, folder and permission mode.
 ## Follow the children
 
 - The Subagents tab lists the conversation's workflow runs, then its
-  subagents, then the agents the provider started itself. Open it with
+  subagents, then the agents the provider started itself. Its header counts
+  them as at work, done, failed and stopped: a stopped or failed child is
+  never counted as done. Open it with
   "View subagents" beside Stop, from the side panel, the title's menu or
   the palette's "Show the subagents".
 - Click the count above the message box to unfold the active subagents and
@@ -46,8 +49,9 @@ usage. It starts in the parent's project, folder and permission mode.
 
 When a child asks a question or waits on a permission, the parent reads Needs
 you. The parent shows the question, "Asked by" the child's title, with its
-options and an Open button. A permission is approved in the child's
-conversation only, so press Open. Text you type in the parent's message box is
+options and an Open button. A permission shows the same way above the
+parent's message box: press Deny or Allow once right there, or Open to read
+the child's conversation first. Text you type in the parent's message box is
 a message to the parent, never an answer to the child.
 
 ## Steer a child

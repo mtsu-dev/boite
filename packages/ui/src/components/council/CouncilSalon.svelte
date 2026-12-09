@@ -3,7 +3,7 @@
   import { COUNCIL_AUTHOR, COUNCIL_LEGACY_SUMMARY, COUNCIL_LIMITS, COUNCIL_MENTION_END, COUNCIL_OWNER, COUNCIL_SYSTEM, councilMention, councilOver, councilScore, councilTable, type CouncilPost, type ThreadId } from '@boite/contracts';
   import { councilRoom, faceOf, followCouncil } from '../../lib/council.svelte';
   import { errorText } from '../../lib/errors';
-  import { count, dayClock, fullTime } from '../../lib/format';
+  import { clockTime, count, fullTime } from '../../lib/format';
   import { hasKeyboard } from '../../lib/live-input';
   import type { PaletteItem } from '../../lib/palette';
   import { secureId } from '../../lib/secure-id';
@@ -280,7 +280,7 @@
                 <div class="who">
                   <b>{nameOf(post.author)}</b>
                   {#if member && !council.legacy}<span class="score" data-testid="council-post-score">· {councilScore(member.scores[post.round - 1], labels.table.noScore)}</span>{/if}
-                  <time datetime={new Date(post.createdAt).toISOString()} title={fullTime(post.createdAt)}>{dayClock(post.createdAt)}</time>
+                  <time datetime={new Date(post.createdAt).toISOString()} title={fullTime(post.createdAt)}>{clockTime(post.createdAt)}</time>
                 </div>
                 {#if own && post.to}<span class="to-one" data-testid="council-post-to">{fill(labels.toOne, { name: nameOf(post.to) })}</span>{/if}
                 {#if answered}<p class="reply-to" data-testid="council-post-reply">{fill(labels.replyTo, { name: nameOf(answered.author) })} · {excerpt(answered.text)}</p>{/if}

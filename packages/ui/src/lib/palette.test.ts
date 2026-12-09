@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { paletteSections, rankItems, scoreFields, scoreMatch, threadGroup, type PaletteItem } from './palette';
+import { leadsExact, paletteSections, rankItems, scoreFields, scoreMatch, threadGroup, type PaletteItem } from './palette';
 
 describe('scoreMatch', () => {
   test('a prefix beats a word start, which beats a substring, which beats scattered letters', () => {
@@ -138,6 +138,15 @@ describe('paletteSections', () => {
       ['done', ['done-new', 'done-old']],
       ['archived', ['old-archived']]
     ]);
+  });
+
+  test('a query that is a row\'s whole name puts that row first, ahead of the threads', () => {
+    const named = [...items, thread('run-show', 'running', 60, 'Show the subagents in the docs'), { id: 'show-team', kind: 'command' as const, label: 'Show the subagents' }];
+    const sections = paletteSections('show the subagents', named);
+    expect(sections[0]).toMatchObject({ id: 'command', items: [{ id: 'show-team' }] });
+    expect(sections.map((section) => section.id)).toEqual(['command', 'running']);
+    expect(leadsExact('Show the subagents', sections)).toBe(true);
+    expect(leadsExact('show', paletteSections('show', named))).toBe(false);
   });
 
   test('a group is cut at its cap, so a long one never pushes the next out', () => {

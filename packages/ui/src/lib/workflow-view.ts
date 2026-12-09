@@ -152,3 +152,36 @@ export function shown(value: unknown): string {
   if (value === null || value === undefined) return '';
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
+
+/** The reasons the core writes into a run's or a step's error (workflows.ts, workflows/notices.ts), with the words people read for each. */
+const REASONS: Record<string, keyof typeof strings.workflow.errors> = {
+  'Stopped': 'stopped',
+  'Stopped with its thread': 'stoppedWithThread',
+  'The thread was archived.': 'archived',
+  'Conversation deleted': 'deleted',
+  'Not started: another step of the run failed': 'notStarted',
+};
+const NO_JSON = 'the answer has no ```json block';
+
+function reason(error: string): string {
+  const known = REASONS[error];
+  if (known) return strings.workflow.errors[known];
+  // A step that ended without an error of its own names the run's failure by its status.
+  if (Object.hasOwn(strings.workflow.stepStatus, error)) return strings.workflow.stepStatus[error as WorkflowStepStatus];
+  if (error.startsWith('output retry: ')) return fill(strings.workflow.errors.outputRetry, { detail: error.slice('output retry: '.length) });
+  if (error.startsWith('output: ')) {
+    const detail = error.slice('output: '.length);
+    return detail === NO_JSON ? strings.workflow.errors.noJson : fill(strings.workflow.errors.output, { detail });
+  }
+  return error;
+}
+
+/**
+ * A run's or a step's error as the panel shows it: the core's own reasons in the app's language, a run's leading step
+ * named by its title. The core keeps its English text, which agents read; an error from a provider stays as it came.
+ */
+export function workflowError(error: string, run?: Pick<WorkflowRun, 'nodes'>): string {
+  const step = run?.nodes.find(node => error.startsWith(`${node.title}: `));
+  if (!step) return reason(error);
+  return fill(strings.workflow.stepFailed, { step: step.title, error: reason(error.slice(step.title.length + 2)) });
+}

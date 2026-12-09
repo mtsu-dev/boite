@@ -3,7 +3,7 @@
   import type { DelegatedAgent } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { agentProgress, teamProgress } from '../lib/delegation-progress';
+  import { agentModel, agentProgress, teamProgress } from '../lib/delegation-progress';
   import { openAgent } from '../lib/open-agent';
   import { agentFailure } from '../lib/failure-cause';
   import { wordFit } from '../lib/word-fit';
@@ -40,7 +40,7 @@
       : 'stopped';
     // Work that ended without reporting back stopped there, as Activity says: its reason shows under the name.
     const cause = state === 'failed' || progress.status === 'interrupted' ? agentFailure(agent) : null;
-    return { agent, progress, state, cause };
+    return { agent, progress, state, cause, ...agentModel(store, agent) };
   }));
   let counts = $derived.by(() => {
     const of = (state: RowState) => rows.filter(row => row.state === state).length;
@@ -75,7 +75,7 @@
       <li>
         <button type="button" class="ghost agent" data-testid="delegation-agent" data-state={row.state} title={row.agent.thread.title} onclick={() => openAgent(store, row.agent)}>
           <span class="glyph" aria-hidden="true"><ProviderLogo providerId={row.agent.thread.providerId} size={13} /></span>
-          <span class="name">{row.agent.thread.title}</span>
+          <span class="who"><span class="name">{row.agent.thread.title}</span>{#if row.model}<span class="model ui-label" data-testid="delegation-agent-model">{row.model}</span>{/if}{#if row.effort}<span class="effort ui-label" data-testid="delegation-agent-effort">{row.effort}</span>{/if}</span>
           <span class="state" data-state={row.state} role="img" aria-label={strings.delegation.rowState[row.state]} title={strings.delegation.rowState[row.state]}>
             {#if row.state === 'working'}<Spinner size={11} />
             {:else if row.state === 'asking'}<span class="dot"></span>
@@ -111,7 +111,12 @@
   .agent:hover, .agent:focus-visible { background: var(--color-surface-2); color: var(--color-foreground); }
   .agent:active { transform: none; }
   .glyph { display: inline-flex; flex: none; justify-content: center; width: var(--activity-glyph); grid-row: 1 / span 2; }
-  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+  /* The name, then the model and the reasoning level, as the dock shows them: only the first line is seen, so on a
+     narrow row the level, then the model, wrap out of view before the name is cut. */
+  .who { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); min-width: 0; height: 18px; overflow: hidden; }
+  .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+  .model { flex: none; color: var(--color-subtle); line-height: 18px; }
+  .effort { flex: none; padding: 0 6px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 18px; }
   /* The cause adds no width of its own (`contain`): it wraps to two lines, then ends on a whole word (`wordFit`), never widens the list past the screen.
      `normal`: the row is a button, whose words stay on one line, which would hold the cause to one. */
   .cause { grid-column: 2 / -1; grid-row: 2; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 0; contain: inline-size; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-xs); line-height: 16px; color: var(--color-muted-foreground); }

@@ -503,3 +503,17 @@ test('a query finds the only machine by its name, and picking it opens Machines 
   expect(store.page).toBe('settings');
   expect(store.settingsTab).toBe('machines');
 });
+
+test('a query that is a command\'s whole name puts the command first, above the mentions, so Enter runs it', async () => {
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'Show the subagents of this thread.' });
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('Show the subagents');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-section=mentions] [data-testid=palette-row]')).not.toBeNull();
+  });
+  expect(rows()[0]).toBe('subagents');
+  expect(selectedId()).toBe('subagents');
+});

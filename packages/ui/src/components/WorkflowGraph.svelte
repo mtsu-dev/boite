@@ -4,7 +4,7 @@
   import { conditionText, type DelegationProfile, type WorkflowNode, type WorkflowRun } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { edgesOf, fitsPhase, loopsOf, nodeProgress, phasesOf, roundLabel, stepTitle, type WorkflowLoop } from '../lib/workflow-view';
+  import { edgesOf, fitsPhase, loopsOf, nodeProgress, phasesOf, roundLabel, stepTitle, workflowError, type WorkflowLoop } from '../lib/workflow-view';
   import WorkflowExecutionRow from './WorkflowExecutionRow.svelte';
 
   /**
@@ -149,7 +149,7 @@
     data-node-id={node.id}
     data-status={node.status}
     data-testid="workflow-node"
-    title={node.error ?? stepTitle(node)}
+    title={node.error ? workflowError(node.error) : stepTitle(node)}
     onclick={() => onselect(node.id)}
   >
     <WorkflowExecutionRow {store} {node} {profiles} {step} compact>

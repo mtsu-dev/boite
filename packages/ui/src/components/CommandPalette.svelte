@@ -14,7 +14,7 @@
   import { takePaletteKeys } from '../lib/palette-typeahead';
   import { projectName, relativeTime } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
-  import { BOTS_SECTION, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
+  import { BOTS_SECTION, leadsExact, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
   import type { FieldName } from '../lib/palette-search';
   import { projectThread } from '../lib/thread-rows';
   import { threadState } from '../lib/thread-state';
@@ -238,7 +238,8 @@
     const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...machineItems, ...commandItems]);
     const results = [...mentionRows.values()].map(row => row.item);
     if (results.length > 0) {
-      const afterThreads = ranked.findLastIndex(section => section.kind === 'thread') + 1;
+      // After the threads, and never above a row named exactly as typed.
+      const afterThreads = Math.max(ranked.findLastIndex(section => section.kind === 'thread') + 1, leadsExact(query, ranked) ? 1 : 0);
       ranked.splice(afterThreads, 0, { id: 'mentions', kind: 'mention', items: results });
     }
     return snapshot.sections = ranked;

@@ -199,7 +199,22 @@ export function paletteSections(query: string, items: readonly PaletteItem[]): P
     const rows = section.rows.slice(0, caps[id] ?? PALETTE_LIMIT).map((row) => row.item);
     if (rows.length > 0) out.push({ id, kind: section.kind, items: rows });
   }
+  // A query that is a row's whole name, such as a command's label typed out, puts that row first: Enter runs it.
+  const exact = typed ? fold(query.trim()) : '';
+  const at = exact ? out.findIndex((section) => section.items.some((item) => fold(item.label) === exact)) : -1;
+  if (at > 0 || (at === 0 && fold(out[0]!.items[0]!.label) !== exact)) {
+    const [section] = out.splice(at, 1);
+    const item = section!.items.find((row) => fold(row.label) === exact)!;
+    out.unshift({ ...section!, items: [item, ...section!.items.filter((row) => row !== item)] });
+  }
   return out;
+}
+
+/** Whether the list leads with a row whose whole name is the query (`paletteSections`): nothing found elsewhere goes above it. */
+export function leadsExact(query: string, sections: readonly PaletteSection[]): boolean {
+  const exact = fold(query.trim());
+  const first = sections[0]?.items[0];
+  return exact.length > 0 && first !== undefined && fold(first.label) === exact;
 }
 
 export interface PaletteSection {

@@ -5,6 +5,10 @@ export const strings = {
     stepStatus: { waiting: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped', stopped: 'Stopped' },
     steps: '{done} of {total} done',
     stepsOne: '{done} of {total} done',
+    /** A run's row in the Subagents tab: its progress and when it started, since runs of one plan share a name. */
+    runLine: '{steps} · started {time}',
+    /** The row's hover title: name, full start date and run id. */
+    runTitle: '{name} · started {time} · {id}',
     /** Under a failed run's row in the chat: the step that failed and the first line of its error. */
     stepFailed: '{step}: {error}',
     phase: 'Phase {n}',
@@ -14,6 +18,17 @@ export const strings = {
     retry: 'Retry',
     stopTitle: 'Stop "{name}"?',
     stopBody: 'Running steps are stopped and the rest never starts. Finished steps keep their results.',
+    /** What the core records as a run's or step's error, said for people: each workflowError maps one core reason. */
+    errors: {
+      stopped: 'Stopped on request.',
+      stoppedWithThread: 'Stopped with its conversation.',
+      archived: 'Stopped: the conversation was archived.',
+      deleted: 'Stopped: the conversation was deleted.',
+      notStarted: 'Not started: another step of the run failed.',
+      noJson: 'Its answer did not include a result in the expected format.',
+      output: 'Its answer does not match the expected format ({detail}).',
+      outputRetry: 'Correcting its answer failed: {detail}'
+    },
     forEach: 'One per item of {path}',
     after: 'After {steps}',
     condition: 'Only if {condition}',

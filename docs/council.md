@@ -18,7 +18,9 @@ come from your instructions to the agent.
 1. In a conversation, ask the agent for a council review, for example "ask a
    council to review this migration plan". You can name the models.
 2. The conversation shows a council card: the members' faces, the request,
-   the round or state, and Open the salon.
+   the round or state, and Open the salon. A council you start yourself
+   between two turns, such as with `boite delegate council` in the
+   conversation's terminal, puts its card after the last turn.
 3. When every member has answered, the agent gets one message with each answer
    and its score, then a table of scores by round.
 4. The agent can ask the same members for another round. They review the
@@ -38,7 +40,10 @@ the project's folder, not your conversation.
 
 Press Open the salon on the card. It opens in the right panel on a desktop and
 full screen on a phone. It shows each round, each member's answer with its
-score, and the table of rounds under them.
+score, and the table of rounds under them. A conversation has one salon tab:
+opening another council's salon moves the tab to that council, and the tab's
+name is the request of the council it shows. A post from an earlier day shows
+its date beside its time.
 
 - Write to every member, or type `@` to address one AI. A member reads your
   message at the start of the next round, so it never changes a review under

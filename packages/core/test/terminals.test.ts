@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { MAX_THREAD_TERMINALS, type RpcEvents } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
@@ -301,6 +301,30 @@ describe('terminals', () => {
     await client.call('threads.archive', { threadId });
     await waitFor(() => harness.core.procs.liveCount(first) + harness.core.procs.liveCount(third) === 0, SHELL_MS);
     expect(await client.call('terminals.list', { threadId })).toEqual([]);
+  }, 30_000);
+
+  test("a thread's shell finds the boite CLI on its PATH, as the thread's agents do, and runs it as the owner", async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const cliDir = harness.core.cliDir;
+    expect(cliDir).not.toBeNull();
+    const spawn = spyOn(harness.core.procs, 'spawnTerminal');
+    const chosen = process.env['BOITE_TERMINAL_SHELL'];
+    process.env['BOITE_TERMINAL_SHELL'] = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
+    try {
+      harness.core.terminals.openThread(threadId, 80, 24);
+      const env = spawn.mock.calls[0]![3].env;
+      const key = Object.keys(env).find(name => name.toUpperCase() === 'PATH')!;
+      expect(env[key]!.split(delimiter)[0]).toBe(cliDir!);
+      // The thread is its default --thread; no agent credential makes it speak as the agent.
+      expect(env['BOITE_THREAD_ID']).toBe(threadId);
+      expect(env['BOITE_AGENT_TOKEN']).toBeUndefined();
+      expect(env['BOITE_CORE_URL']).toBeUndefined();
+    } finally {
+      spawn.mockRestore();
+      if (chosen === undefined) delete process.env['BOITE_TERMINAL_SHELL'];
+      else process.env['BOITE_TERMINAL_SHELL'] = chosen;
+    }
   }, 30_000);
 
   test('a thread holds at most MAX_THREAD_TERMINALS shells, named term-2 to term-16', async () => {

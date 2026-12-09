@@ -361,3 +361,23 @@ test("a desktop header names its place, project then title, and the project brin
   crumb.click(); await settle();
   expect(store.sidebarCollapsed).toBe(false);
 });
+
+test('the title menu opens the Subagents tab of a thread that handed work out, and only of one', async () => {
+  client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  store = new Store(); store.attach(client); await store.connect();
+  const plain = store.threads.find(row => !row.parentThreadId && row.id !== 't-trace' && !store.threads.some(child => child.parentThreadId === row.id))!;
+  await store.open(plain.id);
+  mounted = mount(ThreadHeader, { target: document.body, props: { store } });
+  await settle();
+  const item = () => document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu] [data-value=subagents]');
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
+  expect(item()).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
+
+  await store.open('t-trace');
+  await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
+  expect(item()?.textContent).toContain(strings.delegation.showTeam);
+  item()!.click(); await settle();
+  expect(store.panel.active?.kind).toBe('agents');
+});

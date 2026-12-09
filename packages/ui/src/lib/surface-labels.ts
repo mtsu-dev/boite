@@ -76,6 +76,8 @@ export function label(surface: Surface): string {
   if (surface.kind === 'file') return surface.path ? baseName(surface.path) : strings.rightPanel.file;
   // A plugin tab reads as its script titled it, stored so it still reads so before the script loads.
   if (surface.kind === 'plugin') return surface.title ?? strings.pluginUi.tab;
+  // A salon reads as the request of the council it shows: one tab serves every council of the thread.
+  if (surface.kind === 'council') return surface.title ?? kindName('council');
   if (surface.kind !== 'browser') return kindName(surface.kind);
   if (surface.title) return surface.title;
   if (surface.url) {
@@ -92,5 +94,6 @@ export function tooltip(surface: Surface): string {
   if (surface.kind === 'browser' && surface.profile !== undefined) {
     return `${label(surface)} · ${fill(strings.browserProfiles.profile, { name: browserProfiles.name(surface.profile) })}`;
   }
+  if (surface.kind === 'council' && surface.title) return fill(strings.council.title, { topic: surface.title });
   return surface.kind === 'file' && surface.path ? surface.path : label(surface);
 }

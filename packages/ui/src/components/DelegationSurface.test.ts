@@ -3,6 +3,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { threadBusy } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { clockTime } from '../lib/format';
 import { workspace, type Machine } from '../lib/workspace.svelte';
 import DelegationSurface from './DelegationSurface.svelte';
 
@@ -89,6 +90,11 @@ test('one list holds the workflow runs and the subagents, and a run opens its gr
     expect(interrupted.querySelector('.outcome')!.textContent).toBe('Interrupted');
     expect(interrupted.querySelector('[data-testid=delegation-member-wait]')!.textContent).toBe('release build ended without reporting back: the agent was stopped');
     expect(document.querySelectorAll('[data-testid=delegation-resume]')).toHaveLength(1);
+    // The head counts the interrupted one as stopped, as its row says, never among the done.
+    const ended = ids('delegation-finished').length;
+    const head = document.querySelector('[data-testid=delegation-head]')!.textContent!;
+    expect(head).toContain('1 stopped');
+    expect(head).toContain(`${ended - 1} done`);
     // A row leads with the model's mark and name; the task it was given is not repeated there.
     const done = document.querySelector<HTMLElement>('[data-agent-id=t-team-done]')!;
     expect(done.querySelector('[data-logo]')!.getAttribute('data-logo')).toBe('codex');
@@ -101,6 +107,9 @@ test('one list holds the workflow runs and the subagents, and a run opens its gr
     expect(rows).toHaveLength(1);
     expect(rows[0]!.textContent).toContain('Review the parser');
     expect(rows[0]!.textContent).toContain('1 of 5 done');
+    // Runs of one plan share a name: each row says when it started, and its title carries the run id.
+    expect(rows[0]!.textContent).toContain(`started ${clockTime(run.createdAt)}`);
+    expect(rows[0]!.title).toContain(run.id);
     expect(document.querySelectorAll('textarea, [data-testid=coordination-panel]')).toHaveLength(0);
 
     rows[0]!.click();

@@ -812,9 +812,13 @@ export class CouncilStore {
     }
   }
 
-  /** The card in the conversation that started the council, on the turn that runs the command. */
+  /**
+   * The card in the conversation that started the council, on the turn that runs the command. Started by the owner
+   * between turns (the app, or `boite` from a terminal), it goes after the conversation's last turn, so the salon
+   * still opens from the thread. A conversation that never ran a turn has nowhere to put it.
+   */
   #card(parent: ThreadSummary, councilId: string, topic: string): void {
-    const turn = this.#core.journal.runningTurn(parent.id);
+    const turn = this.#core.journal.runningTurn(parent.id) ?? this.#core.journal.lastTurn(parent.id, true);
     if (turn === null) return;
     const message: Message = { id: newId('msg_'), threadId: parent.id, turnId: turn.id, role: 'assistant', parts: [{ type: 'council', councilId, topic: topic.slice(0, 300) }], state: 'complete', createdAt: Date.now() };
     this.#core.journal.append({ type: 'message.started', threadId: parent.id, version: 1, payload: message }, () => this.#core.journal.putMessage(message));
