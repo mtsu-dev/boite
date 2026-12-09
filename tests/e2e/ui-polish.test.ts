@@ -139,7 +139,7 @@ test('a narrow desktop composer drops the effort and mode words only when the ro
   for (const panel of [360, 440, 480, 520]) {
     await onStore(`(await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = ${panel};`);
     await settle();
-    seen.push(await page.evaluate(read));
+    seen.push(await page.evaluate<(typeof seen)[number]>(read));
   }
   // Words shown only where they fit, hidden only where they would not.
   for (const row of seen) expect({ ...row, shown: row.effort !== 'none' && row.mode !== 'none' }).toEqual({ ...row, shown: !row.overflows });
