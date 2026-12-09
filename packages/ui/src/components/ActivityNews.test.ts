@@ -228,7 +228,7 @@ test('a failed fetch keeps the last list and says so', async ({ ready }) => {
   expect(one('announcements-fold')).not.toBeNull();
 });
 
-test('the admin policy that stops update checks says why over the cached news, and shows no section without any', async ({ ready }) => {
+test('the admin policy that stops update checks says why, over the cached news or alone when none was ever received', async ({ ready }) => {
   history.replaceState(null, '', '/?announcements=failed&policy=broken');
   const cached = await ready();
   view = mount(ActivityNews, { target: document.body, props: { store: cached.store } });
@@ -244,6 +244,11 @@ test('the admin policy that stops update checks says why over the cached news, a
   view = mount(ActivityNews, { target: document.body, props: { store } });
   await vi.waitFor(() => expect(announcements.state?.blocked).toMatchObject({ policy: 'updates.app' }));
   flushSync();
-  expect(one('activity-news')).toBeNull();
+  // Nothing cached: the section still stands, with only the sentence, so the reader knows why it stays empty.
+  expect(one('activity-news')!.querySelector('h2')!.textContent).toBe(strings.announcements.heading);
+  expect(one('announcements-blocked')!.textContent).toBe(strings.announcements.blocked);
+  expect(all('announcement')).toHaveLength(0);
+  expect(one('announcements-fold')).toBeNull();
+  expect(one('activity-news')!.dataset.unread).toBe('0');
   expect((await client.call('announcements.list', {})).items).toEqual([]);
 });

@@ -49,4 +49,4 @@ runs Boite.
 
 An organization that turns off update checks with its
 [policy file](privacy.md#the-admin-policy-file-for-organizations) turns this fetch off too. Messages received before stay, and the section says
-the organization turned the fetch off.
+the organization turned the fetch off, even when no message was ever received.

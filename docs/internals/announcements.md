@@ -93,7 +93,8 @@ The fetch reaches GitHub like the update checks, so it obeys the same keys
 ([admin policy](enterprise.md)): when `updates.app` or `updates.server` is
 `off`, nothing is fetched and the state carries
 `blocked: { policy, message }` with the refusal's text. The list then holds
-what an earlier fetch cached. When the policy file allows it again, the core
+what an earlier fetch cached. Activity shows the section with its blocked
+sentence even when that list is empty, so the reader learns why no news comes. When the policy file allows it again, the core
 fetches for the clients still connected. Row 51 of
 [network flows](network.md) lists the flow.
 
