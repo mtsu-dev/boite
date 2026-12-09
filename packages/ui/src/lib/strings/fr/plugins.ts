@@ -151,6 +151,11 @@ export const fr: Translation = {
     authorizationsOwner: 'Le jeton propriétaire : tout ce que cette app peut faire',
     details: 'Détails',
     chipRecommended: 'Recommandée',
+    /** The recommended plugins Boite ships, by id: their manifests say it in English. */
+    recommendedDescriptions: {
+      bots: 'De petits robots sur votre bureau qui suivent vos agents Boite, répondent à vos questions et vous tiennent compagnie pendant que vous travaillez.',
+      douane: 'Passerelle locale pour les abonnements de code par IA : elle regroupe les comptes Claude, Codex, Grok, Copilot et à clé d’API derrière un seul point d’accès compatible OpenAI et Anthropic, avec le suivi des quotas et un tableau de bord.',
+    },
     chipAccounts: 'Comptes',
     chipProgram: 'Programme',
     chipText: 'Texte seul',
