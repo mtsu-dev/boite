@@ -449,7 +449,7 @@ export class ThreadStore {
       const doneAt = archived && (onlyIfIdle || this.#removing.has(threadId)) ? thread.doneAt ?? (onlyIfIdle ? Date.now() : null) : null;
       // Archiving an archived thread again keeps its time: nothing new was put away.
       const archivedAt = archived ? (thread.archived ? thread.archivedAt ?? null : Date.now()) : null;
-      const saved = this.#save({ ...thread, archived, doneAt, archivedAt }, 'thread.archived');
+      const saved = this.#save({ ...thread, archived, doneAt, archivedAt, agentDoneAt: null }, 'thread.archived');
       const projectThread = !thread.parentThreadId || this.#core.journal.getThread(thread.parentThreadId)?.agentSessionId;
       if ((thread.archived !== archived || (thread.doneAt ?? null) !== doneAt) && projectThread && thread.projectId !== null) this.#core.projects.announce(thread.projectId);
       if (archived) this.#core.bus.whenCommitted(() => this.#putAway(threadId, thread.cwd));
@@ -506,6 +506,7 @@ export class ThreadStore {
   markRead(threadId: ThreadId, interruptionAt?: number, messages = interruptionAt === undefined): ThreadSummary {
     const thread = this.require(threadId);
     const acknowledge = interruptionAt !== undefined && unreadInterruptionAt(this.#withLoad(thread)) === interruptionAt;
+    if (messages && thread.agentDoneAt != null) this.agentDone.read(threadId);
     if (!acknowledge && !(messages && thread.unread)) return thread;
     return this.#save({ ...thread, unread: !messages && thread.unread,
       ...(acknowledge ? { interruptionReadAt: interruptionAt } : {}) }, 'thread.read');

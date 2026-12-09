@@ -342,8 +342,12 @@ test('the parent learns dynamic workflows and coordination within a compact prom
   // Then 96 for the line that has a conversation put itself in Done once its last PR merged, which saves Boite's question a turn (5567 measured on Linux 2026-11-21).
   // Then 83 for the `![caption](file)` line that places an attached file under the paragraph it illustrates, which an agent
   // that never hears of it leaves at the end of the turn (5617 measured on Linux 2026-12-03).
+  // Then 38 for the Done line naming the threads that never close themselves (no PR, a reply that waits on the user),
+  // after an audit thread put itself in Done before the user read its report (5655 measured on Linux 2026-12-08).
+  // Then 131 for when `--context light` fits: a parent that never hears of it starts every read-only child with the
+  // user's whole setup (5786 measured on Linux 2026-12-08).
   expect(prompt).toContain(OWN_DONE);
-  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5618 : 5584);
+  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5787 : 5753);
   runs.get(threadId)!.finish();
   await waitFor(() => h.core.threads.require(threadId).status === 'idle');
   await owner.call('turns.start', { threadId, prompt: 'Continue' });
@@ -380,7 +384,8 @@ test('a completed child can receive further turns without a team turn budget', a
   await waitFor(() => h.core.threads.require(one.thread.id).status === 'idle');
   await owner.call('turns.start', { threadId: one.thread.id, prompt: 'More work' });
   expect(h.core.threads.require(one.thread.id).status).toBe('running');
-  expect(h.core.delegation.get(threadId).turnsUsed).toBe(4);
+  // Two spawns and the follow-up: the first result waits for its sibling instead of waking the idle parent.
+  expect(h.core.delegation.get(threadId).turnsUsed).toBe(3);
   expect(h.core.delegation.get(threadId).messages.some(m => m.text.includes('Tests passed'))).toBe(true);
 });
 
@@ -394,10 +399,10 @@ test('a finished subagent is put away as done once its result reached the parent
     runs.get(threadId)!.finish('Read.');
     await waitFor(() => h.core.threads.require(threadId).status === 'idle');
   };
-  // A stopped one stays for its parent to resume.
+  // A stopped one stays for its parent to resume. Its result waits for its working sibling's: one parent turn reads both.
   await owner.call('delegation.stop', { threadId, agentId: stopped });
-  await read('stopped');
   runs.get(done)!.finish();
+  await waitFor(() => runs.get(threadId)?.ctx.prompt.includes('stopped') === true, 5000);
   await read('Tests passed');
   await waitFor(() => h.core.threads.require(done).archived);
   expect({ done: state(done), stopped: state(stopped) }).toEqual({ done: { archived: true, done: true }, stopped: { archived: false, done: false } });

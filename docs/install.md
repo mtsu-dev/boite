@@ -29,7 +29,8 @@ to download it, how to install it on each system and which channel to follow.
 - macOS: 13 or newer, on Apple Silicon or Intel.
 - Linux: x64 or ARM64, glibc 2.35 or newer and WebKitGTK 4.1. The packages are
   built on Ubuntu 22.04, so older distributions cannot start them.
-- AppImage only: FUSE 2 (the `libfuse2` package).
+- AppImage only: FUSE 3 (the `fuse3` package), which desktop distributions
+  install by default. The `libfuse2` package is not needed.
 - Android app: Android 7.0 or newer, on ARM64.
 
 ## Install on Windows

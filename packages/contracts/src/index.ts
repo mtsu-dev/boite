@@ -307,7 +307,7 @@ export {
   clampViewHeight, viewFrameHeight, viewThemeFragment, readViewMessage, viewDocument, viewTitleOf,
   type InlineView, type ViewCheckCapture, type ViewTheme, type ViewHostMessage, } from './view.ts';
 
-export { effectiveCompaction, type CompactionTarget, type CompactionPolicy } from './settings';
+export { CACHE_EXPIRY_MIN_TOKENS, cacheExpiryMinTokens, compactionTarget, effectiveCompaction, type CompactionTarget, type CompactionPolicy } from './settings';
 
 export { composerBatch } from './composer-batch';
 export { composerActivity, isComposerActivity, stableComposerValue } from './composer-activity';

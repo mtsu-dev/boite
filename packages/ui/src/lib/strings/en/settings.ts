@@ -122,8 +122,11 @@ export const strings = {
     autoCompactTurnEndHint: 'Two seconds after an answer that left nothing running. A message sent right after waits for the compaction. With a token limit, from 85% of it.',
     autoCompactThreshold: 'Token limit',
     autoCompactThresholdHint: 'Compacts when this limit is reached, regardless of selected moments: at the next safe native tool boundary where supported, otherwise between turns. Turn-end and background moments compact from 85% of it (at least 64,000 tokens); cache expiry does not wait for it.',
-    autoCompactThresholdOff: 'Off: no token limit. Selected idle moments can compact at any size.',
+    autoCompactThresholdOff: 'Off: no token limit. The turn-end and background moments can compact at any size; cache expiry keeps its smallest context below.',
     autoCompactUnit: 'tokens',
+    autoCompactFloor: 'Smallest context compacted before the cache expires',
+    autoCompactFloorHint: 'Below this size, compacting before the prompt cache expires costs more than it saves, and a conversation you never reopen pays for a summary nobody reads. Default: 100k. A mochi\'s cold wake uses it even without the moment.',
+    autoCompactFloorAny: 'Any size',
     projects: 'Projects',
     /** The language the UI speaks, on this device. `system` follows the machine. */
     language: 'Language',

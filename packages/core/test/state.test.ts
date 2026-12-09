@@ -38,7 +38,7 @@ function thread(id: string, fields: Partial<ThreadSummary>): ThreadSummary {
   return { id, title: id, projectId: null, status: 'idle', unread: false, archived: false, updatedAt: 1, backgroundWork: { kinds: [] }, ...fields } as ThreadSummary;
 }
 
-test('S2: the inbox lists what Activity lists: no read failure, a mochi conversation only while it asks, no thread still watching a pull request', async () => {
+test('S2: the inbox lists what Activity lists: no read failure or finished turn, a mochi conversation only while it asks, no thread still watching a pull request', async () => {
   harness = await startTestCore();
   const watching: PullRequestWatch = { url: 'https://example.com/pr/1', repository: 'o/r', number: 1, since: 1, seen: null, paused: null };
   const threads = [
@@ -48,7 +48,8 @@ test('S2: the inbox lists what Activity lists: no read failure, a mochi conversa
     thread('thr_mochi', { status: 'waiting', agentSessionId: 'ses_1' } as Partial<ThreadSummary>),
     thread('thr_mochi_done', { unread: true, agentSessionId: 'ses_2' } as Partial<ThreadSummary>),
     thread('thr_watching', { unread: true, pullRequestWatches: [watching] }),
-    thread('thr_done', { unread: true, updatedAt: 4 }),
+    thread('thr_finished', { unread: true, updatedAt: 4 }),
+    thread('thr_done', { unread: true, agentDoneAt: 2, updatedAt: 2 }),
     // Passed unfiltered: activityEvents itself keeps only what feedThread keeps.
     thread('thr_team', { status: 'waiting', teamId: 'team_1' } as Partial<ThreadSummary>),
     thread('thr_archived', { unread: true, archived: true }),
@@ -82,7 +83,7 @@ test('S3: Muse goes through Douane when the gateway verified its native pool, an
   expect(reading(await readState(harness.core, 'route'), 'route').route.providers).toEqual([{ id: 'muse', name: 'Muse', viaGateway: false }]);
 });
 
-test('Activity shows a new interruption in a read conversation until that interruption is acknowledged', async () => {
+test('an interrupted background wait stays out of Activity, under a parent or on its own', async () => {
   harness = await startTestCore();
   const { core } = harness;
   const owner = await harness.connect();
@@ -109,20 +110,11 @@ test('Activity shows a new interruption in a read conversation until that interr
     return snapshot.backgroundWait?.state === 'interrupted' ? snapshot.backgroundWait.at : NaN;
   };
   const inbox = async () => reading(await readState(core, 'inbox'), 'inbox').inbox;
-  const stoppedRow = expect.objectContaining({ threadId: thread.id, kind: 'stopped' });
-  const first = await stopped('activity-build-1');
-  expect(await inbox()).toContainEqual(stoppedRow);
-  await owner.call('threads.markRead', { threadId: thread.id });
-  expect(await inbox()).toContainEqual(stoppedRow);
-  core.journal.putThread({ ...core.journal.getThread(thread.id)!, unread: true });
-  await owner.call('threads.markRead', { threadId: thread.id, interruptionAt: first });
-  expect(await inbox()).not.toContainEqual(stoppedRow);
-  expect(await owner.call('threads.get', { threadId: thread.id })).toMatchObject({ unread: true, interruptionReadAt: first });
-  await stopped('activity-build-2');
-  await owner.call('threads.markRead', { threadId: thread.id, interruptionAt: first });
-  expect(await inbox()).toContainEqual(stoppedRow);
-  await owner.call('threads.get', { threadId: thread.id, open: { markRead: true } });
-  expect(await inbox()).not.toContainEqual(stoppedRow);
+  await stopped('activity-build-1');
+  // The thread's own row says it stopped; Activity keeps decisions, failures and its agent's Done.
+  expect((await inbox()).map(row => row.threadId)).not.toContain(thread.id);
+  core.journal.putThread({ ...core.journal.getThread(thread.id)!, parentThreadId: null });
+  expect((await inbox()).map(row => row.threadId)).not.toContain(thread.id);
 });
 
 test('S4: a paired device reads as connected while one of its sockets is open, and not once it closes', async () => {

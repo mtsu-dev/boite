@@ -15,6 +15,9 @@ started it. Delegation is on by default, with nothing to set up.
    completed, failed and stopped counts and the elapsed time. Click it to see
    each child's model, task, status and result in the right panel.
 4. When a child finishes, its final answer reaches the parent on its own.
+   While the parent is idle and other children still work, the answers wait
+   and reach it together when the last one finishes, 5 minutes at most after
+   the first.
 
 Without a model choice, a child runs on the conversation's own agent, account,
 model and reasoning level. It never inherits a fast speed tier unless the agent

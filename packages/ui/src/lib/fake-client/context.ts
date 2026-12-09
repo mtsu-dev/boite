@@ -183,6 +183,8 @@ export interface FakeClientOptions {
   folderGoneDemo?: boolean;
   /** The trace thread marked done an hour ago by a plugin granted `threads.write`, on `?fake=1&pluginArchive=1`. */
   pluginArchiveDemo?: boolean;
+  /** Activity's rows on `?fake=1&activity=1`: the trace thread failed, the descriptor thread was put toward Done by its agent and waits to be read. */
+  activityDemo?: boolean;
   /** Who this client is. `'session'` makes it a paired phone, refused like one. */
   principal?: Principal;
   /** The thread an agent's token names; with none, every agent call fails closed, as on the core. */
