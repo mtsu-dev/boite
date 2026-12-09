@@ -34,6 +34,7 @@ export const fr: Translation = {
     addHint: 'Un dépôt git avec un boite-plugin.json à sa racine : son URL https, n\'importe quelle page du dépôt, ou owner/repo pour GitHub. La page d\'un tag ou d\'une branche choisit cette ref. Boite montre ce qu\'il téléchargerait avant d\'installer quoi que ce soit.',
     urlLabel: 'URL du dépôt',
     urlPlaceholder: 'https://github.com/owner/repo',
+    urlInvalid: 'Saisissez l’adresse https d’un dépôt Git, ou owner/repo pour un dépôt GitHub.',
     refLabel: 'Branche, tag ou commit',
     refPlaceholder: 'Branche par défaut',
     inspect: 'Aperçu',

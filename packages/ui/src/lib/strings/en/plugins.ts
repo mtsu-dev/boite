@@ -34,6 +34,7 @@ export const strings = {
     addHint: 'A git repository with a boite-plugin.json at its root: its https URL, any page of it, or owner/repo for GitHub. A page of a tag or branch picks that ref. Boite shows what it would download before installing anything.',
     urlLabel: 'Repository URL',
     urlPlaceholder: 'https://github.com/owner/repo',
+    urlInvalid: 'Enter the https address of a Git repository, or owner/repo for one on GitHub.',
     refLabel: 'Branch, tag or commit',
     refPlaceholder: 'Default branch',
     inspect: 'Preview',
