@@ -120,8 +120,11 @@ Settings, Browser, Browser profiles lists the profiles:
 - Copy sign-ins to agents, in the Windows desktop app, sends a profile's
   cookies to the agent browser of a machine you pick. It is a copy at that
   moment: a later sign-in needs a new copy, and a site may still ask again.
-- Deleting a profile closes its tabs and erases its data. Delete it in the
-  desktop app on the computer that holds it.
+- Deleting a profile closes its tabs and erases its data. On a Linux
+  machine any app deletes it; elsewhere, delete it in the desktop app on the
+  computer that holds it.
+- Engine opens a menu of the two engines. While a profile's User-Agent form
+  is open, its Engine waits until you save or close the form.
 
 ### On Windows
 
