@@ -2,7 +2,9 @@
   import { lockedBy } from '../lib/policy';
   import type { Snippet } from 'svelte';
   import type { ConnectionGroup } from '../lib/connection-group.svelte';
-  import type { GroupCore, GroupDevice } from '@boite/contracts';
+  import { RpcErrorCode, type GroupCore, type GroupDevice } from '@boite/contracts';
+  import { errorText } from '../lib/errors';
+  import { RpcFailure } from '../lib/rpc-error';
   import { ChevronDown, Globe, LogOut, Plus, Smartphone, Trash2 } from '@lucide/svelte';
   import AddDevice from './AddDevice.svelte';
   import Menu from './Menu.svelte';
@@ -35,9 +37,15 @@
   let renameInput = $state<HTMLInputElement>();
   $effect(() => { if (editing && group?.id !== editingId) editing = false;
     else if (editing && renameInput) { renameInput.focus(); renameInput.select(); } });
-  async function rename() {
+  /** An empty name is refused where it was typed: Enter says so and keeps the field, leaving it keeps the old name. */
+  let nameRefused = $state(false);
+  async function rename(enter = false) {
     if (!editing || busy || !group || group.id !== editingId) return;
-    if (!name.trim()) { name = group.name; editing = false; return; }
+    if (!name.trim()) {
+      if (enter) { nameRefused = true; return; }
+      name = group.name; editing = false; nameRefused = false; return;
+    }
+    nameRefused = false;
     const target = store;
     await run('rename', async () => {
       if (name.trim() === target.group?.name || await target.renameGroup(name.trim())) editing = false;
@@ -132,7 +140,24 @@
     }
   }
   const joinLocked = $derived(lockedBy(store.policy, 'network.groups') !== null);
-  const join = () => { if (!joinLocked) void run('join', async () => { if (await store.joinGroup(invitation.trim())) invitation = ''; }); };
+  /** A refused join, said under its field rather than in a toast. */
+  let joinError = $state('');
+  /**
+   * A link the core cannot read names its field and the format it expected; the owner reads where to copy one from,
+   * and the hidden field, which holds nothing usable, is emptied.
+   */
+  function joinRefused(error: unknown) {
+    const field = error instanceof RpcFailure ? (error.data as { field?: unknown } | undefined)?.field : undefined;
+    if (error instanceof RpcFailure && error.code === RpcErrorCode.InvalidParams && typeof field === 'string' && (field === 'invite' || field.startsWith('invite.'))) {
+      joinError = strings.group.joinInvalid;
+      invitation = '';
+    } else joinError = errorText(error, store.core?.hostname);
+  }
+  const join = () => {
+    if (joinLocked) return;
+    joinError = '';
+    void run('join', async () => { if (await store.joinGroup(invitation.trim(), joinRefused)) invitation = ''; });
+  };
   const add = () => run('add', () => store.addDevice());
   /** A machine alone in its group, or in none, may join another one and bring its devices; one with company leaves first. */
   let alone = $derived(!group || group.cores.every((core) => core.coreId === group!.self));
@@ -202,7 +227,9 @@
         {#if editing}
           <form class="rename" onsubmit={(event) => { event.preventDefault(); void rename(); }}>
             <input bind:this={renameInput} bind:value={name} data-testid="group-rename" aria-label={strings.group.name} maxlength="80" disabled={busy === 'rename'}
-              onblur={() => void rename()} onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); editing = false; } else if (event.key === 'Enter') { event.preventDefault(); void rename(); } }} />
+              aria-invalid={nameRefused} aria-describedby={nameRefused ? `${uid}-name-refused` : undefined} oninput={() => { nameRefused = false; }}
+              onblur={() => void rename()} onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); editing = false; nameRefused = false; } else if (event.key === 'Enter') { event.preventDefault(); void rename(true); } }} />
+            {#if nameRefused}<span class="name-refused" id="{uid}-name-refused" role="alert" data-testid="group-rename-empty">{strings.group.nameEmpty}</span>{/if}
           </form>
         {:else if owner}
           <button class="ghost group-name" data-testid="group-rename-start" title={strings.group.rename} onclick={() => { name = group!.name; editingId = group!.id; editing = true; }}>{group.name}</button>
@@ -338,11 +365,13 @@
     <form class="join" onsubmit={(event) => { event.preventDefault(); join(); }}>
       <span class="labelled"><label for="{uid}-join">{strings.group.joinLabel}</label><InfoTip topic={strings.group.join} text={strings.group.joinHint} /><PolicyLock {store} keys={['network.groups']} /></span>
       <div class="field">
-        <input id="{uid}-join" bind:value={invitation} data-testid="group-join-input" type="password" autocomplete="off" spellcheck="false" disabled={joinLocked} />
+        <input id="{uid}-join" bind:value={invitation} data-testid="group-join-input" type="password" autocomplete="off" spellcheck="false" disabled={joinLocked}
+          aria-invalid={joinError !== ''} aria-describedby={joinError ? `${uid}-join-error` : undefined} oninput={() => { joinError = ''; }} />
         <button type="submit" data-testid="group-join" disabled={busy !== null || !invitation.trim() || joinLocked}>
           {busy === 'join' ? strings.group.joining : strings.group.join}
         </button>
       </div>
+      {#if joinError}<p class="join-error" id="{uid}-join-error" role="alert" data-testid="group-join-error">{joinError}</p>{/if}
     </form>
   {/if}
 {/snippet}
@@ -506,6 +535,8 @@
     color: var(--color-foreground);
   }
   .join { margin-top: 16px; }
+  .join-error, .name-refused { margin: 6px 0 0; color: var(--color-danger); font-size: var(--text-sm); font-weight: normal; overflow-wrap: anywhere; }
+  .name-refused { display: block; }
   footer {
     display: flex;
     flex-wrap: wrap;

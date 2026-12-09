@@ -6,6 +6,8 @@ export const strings = {
     intro: 'Your machines and your phones, in one group. Each machine reaches the others on its own, and a phone added on any of them reaches all of them. Every machine of a group has full control of the others: group only what is yours.',
     name: 'Group name', namePlaceholder: 'Home',
     join: 'Join', joining: 'Joining', joinLabel: 'Link from another machine',
+    joinInvalid: 'This is not a link this machine can join with. On a machine of the other group, open Settings, Machines, Add a device, copy the whole Link for a computer and paste it here.',
+    nameEmpty: 'A group needs a name. Type one, or press Escape to keep the current name.',
     joinHint: 'On a machine of the group, open Settings, Machines, Add a device, copy the link and paste it here. This machine joins that group, and its phones come along.',
     members: 'Machines and devices of the group', self: 'This machine', connected: 'Connected', connecting: 'Connecting',
     relayed: 'Connected through {machine}', through: 'Through {machine}',

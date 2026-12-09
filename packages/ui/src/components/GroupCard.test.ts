@@ -401,3 +401,34 @@ test('back from Windows settings, a network now marked private is read again and
   expect(call).toHaveBeenCalledWith('firewall.status', {});
   expect(reach()!.textContent).toContain('192.168.1.20:8777');
 });
+
+test('a link Join cannot read is refused under its field, in plain words, once, and the field is emptied', async () => {
+  const first = await machine('first', 'First');
+  draw(first);
+  await settle();
+  type('group-join-input', 'https://first.test/?grant=abc');
+  one<HTMLButtonElement>('group-join')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('group-join-error')?.textContent).toBe(strings.group.joinInvalid); });
+  // Said here only: the store's error, which a toast would repeat, stays empty.
+  expect(first.error).toBeFalsy();
+  expect(one<HTMLInputElement>('group-join-input')!.value).toBe('');
+  expect(one('group-join-input')!.getAttribute('aria-invalid')).toBe('true');
+  type('group-join-input', 'x');
+  expect(one('group-join-error')).toBeNull();
+});
+
+test('an emptied group name is refused on Enter with a reason, and leaving the field keeps the old name', async () => {
+  const first = await grouped();
+  one<HTMLButtonElement>('group-rename-start')!.click();
+  await settle();
+  type('group-rename', '  ');
+  one('group-rename')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await settle();
+  expect(one('group-rename')).not.toBeNull();
+  expect(one('group-rename-empty')!.textContent).toBe(strings.group.nameEmpty);
+  expect(one('group-rename')!.getAttribute('aria-invalid')).toBe('true');
+  one('group-rename')!.dispatchEvent(new FocusEvent('blur'));
+  await settle();
+  expect(one('group-rename')).toBeNull();
+  expect(first.group?.name).toBe('Home');
+});

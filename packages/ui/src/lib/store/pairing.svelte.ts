@@ -107,8 +107,11 @@ export class Pairing {
     }
   }
 
-  /** True once the core answered; a refusal is the store's error and leaves the group as it was. */
-  async #change(work: (client: Client) => Promise<Group | null>): Promise<boolean> {
+  /**
+   * True once the core answered; a refusal is the store's error and leaves the group as it was. A caller that shows
+   * the refusal beside its own field takes it in `refused` instead.
+   */
+  async #change(work: (client: Client) => Promise<Group | null>, refused?: (error: unknown) => void): Promise<boolean> {
     const client = this.ctx.client;
     if (!client) return false;
     try {
@@ -119,7 +122,7 @@ export class Pairing {
       this.ungrouped = group === null;
       return true;
     } catch (error) {
-      if (client === this.ctx.client) this.ctx.fail(error);
+      if (client === this.ctx.client) { if (refused) refused(error); else this.ctx.fail(error); }
       return false;
     }
   }
@@ -128,8 +131,8 @@ export class Pairing {
     return this.#change((client) => client.call('group.create', { name }));
   }
 
-  joinGroup(invite: string): Promise<boolean> {
-    return this.#change((client) => client.call('group.join', { invite }));
+  joinGroup(invite: string, refused?: (error: unknown) => void): Promise<boolean> {
+    return this.#change((client) => client.call('group.join', { invite }), refused);
   }
 
   renameGroup(name: string): Promise<boolean> {

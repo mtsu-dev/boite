@@ -6,6 +6,8 @@ export const fr: Translation = {
     heading: 'Contacts',
     intro: 'Les Boites d\'autres propriétaires. Vos agents et les leurs travaillent ensemble sur les projets que chacun partage, et sur rien d\'autre.',
     tip: 'Un contact ne voit jamais vos autres projets, vos machines ni vos autres contacts.',
+    linkInvalid: "Ce lien n'est pas une invitation de contact, ou il a été coupé. Demandez à l'autre propriétaire de le recopier en entier, puis collez-le ici.",
+    linkExpired: "Cette invitation a expiré. Demandez-en une nouvelle à l'autre propriétaire.",
     loadFailed: 'Impossible de lire les contacts.',
     retry: 'Réessayer',
     stale: 'Cette machine est déconnectée : ce qui s\'affiche peut être dépassé.',

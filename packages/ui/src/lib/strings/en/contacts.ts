@@ -6,6 +6,8 @@ export const strings = {
     intro: 'Other owners\' Boites. Your agents and theirs work together on the projects each side shares, and on nothing else.',
     tip: 'A contact never sees your other projects, your machines or your other contacts.',
     loadFailed: 'Could not read the contacts.',
+    linkInvalid: 'This link is not a contact invitation, or it was cut. Ask the other owner to copy it again, whole, and paste it here.',
+    linkExpired: 'This invitation expired. Ask the other owner for a new one.',
     retry: 'Retry',
     stale: 'This machine is disconnected: what shows may be out of date.',
     /** The column's button and its empty row. */
