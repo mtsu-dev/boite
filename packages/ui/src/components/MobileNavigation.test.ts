@@ -219,10 +219,10 @@ test('the header holds the search, opened in place, the new thread and the Setti
   const threadId = row.dataset['threadId'];
   row.querySelector('[data-testid^=mobile-thread-]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); await settle();
   expect(id(`mobile-thread-menu-${threadId}-menu`)?.querySelector('[data-value=rename]')).not.toBeNull();
-  // A short first level, Open in a new tab on top, a new title beside Rename; with no bot to give it to, the move is a row of its own and the path stays on the desktop.
+  // A short first level, Open in a new tab on top, a new title beside Rename, Hide until later by Archive; with no bot to give it to, the move is a row of its own and the path stays on the desktop.
   const menuValues = () => Array.from(id(`mobile-thread-menu-${threadId}-menu`)?.querySelectorAll<HTMLElement>('[data-value]') ?? []).map(item => item.dataset['value']);
   const first = menuValues();
-  expect(first.length).toBeLessThanOrEqual(9);
+  expect(first.length).toBeLessThanOrEqual(10);
   expect(first[0]).toBe('open-tab');
   expect(first.indexOf('retitle')).toBe(first.indexOf('rename') + 1);
   expect(first).toContain('move');
