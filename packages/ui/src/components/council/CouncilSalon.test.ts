@@ -7,6 +7,7 @@ const COUNCIL_EXPERIMENT = 'debates' as unknown as ExperimentId;
 import { FakeClient } from '../../lib/fake-client';
 import { RpcFailure } from '../../lib/rpc-error';
 import { strings } from '../../lib/strings';
+import { clockTime, dayClock } from '../../lib/format';
 import { Store } from '../../lib/store.svelte';
 import { workspace } from '../../lib/workspace.svelte';
 import AssistantMessage from '../AssistantMessage.svelte';
@@ -319,4 +320,18 @@ test('a debate from before the council keeps its card and reads in the salon, wi
   expect(document.querySelector('[data-testid=council-table]')).toBeNull();
   expect(document.querySelector('[data-testid=council-composer]')).toBeNull();
   expect(document.querySelector('[data-testid=council-closed]')).not.toBeNull();
+});
+
+test("a post from another day shows its date beside its time, not the clock alone", async () => {
+  const { store } = await demo();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.now() + 3 * 86_400_000);
+    salon(store, 'cnl_demo_live');
+    await vi.waitFor(() => expect(all('[data-testid=council-post] time').length).toBeGreaterThan(0));
+    const stamp = all('[data-testid=council-post] time')[0]!;
+    const at = Date.parse(stamp.getAttribute('datetime')!);
+    expect(stamp.textContent).toBe(clockTime(at));
+    expect(stamp.textContent).not.toBe(dayClock(at));
+  } finally { vi.useRealTimers(); }
 });
