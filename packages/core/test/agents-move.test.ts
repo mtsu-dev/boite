@@ -76,7 +76,12 @@ test.each([null, 'low'])('a moved mochi resolves a legacy model with stored effo
   expect(pc.core.workforce.records.get('profile', moved.agentId).selection).toMatchObject({ model, effort: effort ?? 'xhigh' });
 });
 
-/** Claude signed in on `h` and installed there, with no model read in memory, as right after a restart. */
+/**
+ * Claude signed in on `h` and installed there, with no model read in memory, as
+ * right after a restart. Its login is a file in the test's data directory: with
+ * none, Linux reads a new account as signed out, where Windows and macOS, whose
+ * login may sit in the system keychain, cannot tell.
+ */
 async function claudeAfterRestart(h: TestCore, client: CoreClient) {
   const providers = h.core.providers;
   const available = providers.available.bind(providers);
@@ -86,7 +91,12 @@ async function claudeAfterRestart(h: TestCore, client: CoreClient) {
   ]);
   expect(providers.require('claude').models).toEqual([]);
   expect(probedModelsOf('claude-sdk', 'claude', 'any')).toBeNull();
-  return client.call('accounts.add', { providerId: 'claude', label: 'Claude' });
+  const account = await client.call('accounts.add', { providerId: 'claude', label: 'Claude' });
+  if (account.isolationDir === null) throw new Error('the Claude account must be isolated in the test data directory');
+  writeFileSync(join(account.isolationDir, '.credentials.json'), '{}');
+  const checked = await client.call('accounts.check', { accountId: account.id });
+  expect(checked.status).toBe('ok');
+  return checked;
 }
 
 const claudeLevels = { levels: ['low', 'medium', 'high', 'xhigh'].map(id => ({ id, label: id })), default: 'high' };
