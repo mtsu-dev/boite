@@ -224,7 +224,14 @@ export type MessagePart =
       /** Stamped by the core when the status leaves `running`. */
       finishedAt?: Timestamp | null;
     }
-  | { type: 'permission'; requestId: RequestId; toolName: string; decision: 'allow' | 'deny' | null }
+  | {
+      type: 'permission';
+      requestId: RequestId;
+      toolName: string;
+      decision: 'allow' | 'deny' | null;
+      /** Boite closed or restarted with the card open: the agent was told no, the user never answered. */
+      unanswered?: true;
+    }
   /**
    * A free-form question the agent asked. The card is answered from the
    * timeline, and `answer` is written back into the part once it is. Null or

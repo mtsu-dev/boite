@@ -533,6 +533,8 @@ export function threadMethods(ctx: FakeContext) {
       if (params.effort !== undefined) thread.effort = params.effort;
       if (params.speed !== undefined) thread.speed = params.speed;
       if (params.permissionMode !== undefined) {
+        // As the core: what the user always allowed holds under one mode only.
+        if (params.permissionMode !== thread.permissionMode) ctx.alwaysAllowed.delete(thread.id);
         thread.permissionMode = params.permissionMode;
         for (const turn of thread.turns) {
           if (turn.status === 'running' && turn.execution) turn.execution.permissionMode = params.permissionMode;

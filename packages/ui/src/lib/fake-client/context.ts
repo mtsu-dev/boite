@@ -421,6 +421,8 @@ export class FakeContext {
     string,
     { request: PermissionRequest; resolve: (decision: 'allow' | 'deny') => void }
   >();
+  /** The calls the user chose to always allow, per conversation, until its mode changes (`rememberedCall`). */
+  readonly alwaysAllowed = new Map<ThreadId, Set<string>>();
   /** Same shape for the questions: the request kept beside what settles it. */
   readonly pendingQuestions = new Map<
     string,

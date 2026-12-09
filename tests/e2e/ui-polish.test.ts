@@ -557,3 +557,37 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     await windows.close();
   }
 }, 90_000);
+
+test('a permission card keeps Deny, Always allow and Allow once whole inside it, desktop and phone', async () => {
+  await onStore(`store.panel.closeAll(); store.panel.hide();`);
+  await page.evaluate(`(async () => {
+    const store = window.__boiteTest.workspace.active;
+    const thread = await store.client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
+    await window.__boiteTest.workspace.select(store, thread.id);
+    await store.client.call('turns.start', { threadId: thread.id, prompt: 'write the notes [permission]' });
+  })()`);
+  const card = `${id('permission-card')}[data-decision="pending"]`;
+  await page.waitFor(`document.querySelector('${card} ${id('permission-always')}')`, 30_000);
+  for (const [width, height, mobile] of [[1440, 900, false], [360, 760, true]] as const) {
+    await size(width, height, mobile);
+    await page.settleAnimations();
+    const fit = await page.evaluate<{ inside: boolean; whole: boolean; rows: number }>(`(() => {
+      const box = document.querySelector('${card}').getBoundingClientRect();
+      const buttons = [...document.querySelectorAll('${card} .decision-actions > button')];
+      const tops = new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
+      return {
+        inside: buttons.every((button) => { const b = button.getBoundingClientRect(); return b.left >= box.left && b.right <= box.right; }),
+        whole: buttons.every((button) => { const label = button.querySelector('.ui-label'); return label.scrollWidth <= label.clientWidth; }),
+        rows: tops.size,
+      };
+    })()`);
+    expect(fit.inside, `${width}px: a button left the card`).toBe(true);
+    expect(fit.whole, `${width}px: a button's word was cut`).toBe(true);
+    // On a phone the pair stays two halves and Always allow takes the line under them.
+    expect(fit.rows).toBe(mobile ? 2 : 1);
+    await capture(mobile ? 'polish-permission-always-phone.png' : 'polish-permission-always.png');
+  }
+  await size(1440, 900);
+  await page.click(id('permission-always'));
+  await page.waitFor(`!document.querySelector('${card}')`, 30_000);
+}, 60_000);

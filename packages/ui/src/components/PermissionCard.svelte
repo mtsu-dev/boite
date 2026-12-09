@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Bot, FilePen, FileText, Globe, Search, ShieldCheck, ShieldX, SquareTerminal, Wrench } from '@lucide/svelte';
+  import { Bot, FilePen, FileText, Globe, Search, ShieldCheck, ShieldQuestionMark, ShieldX, SquareTerminal, Wrench } from '@lucide/svelte';
   import type { PermissionRequest } from '@boite/contracts';
   import { json } from '../lib/format';
   import { fill, strings } from '../lib/strings';
@@ -13,19 +13,26 @@
   import InfoTip from './InfoTip.svelte';
   import DecisionActions from './DecisionActions.svelte';
   import { arrive } from '../lib/arrival';
+  import { verdictReceipt, type Verdict } from '../lib/verdict-word';
 
   let {
     toolName,
     decision,
+    unanswered = false,
     request,
     answer,
     asker
   }: {
     toolName: string;
     decision: 'allow' | 'deny' | null;
+    /** Boite closed or restarted with the card open: the agent was told no, the user never answered. */
+    unanswered?: boolean;
     request: PermissionRequest | null;
-    /** False, or a promise of false, gives the buttons back: the answer did not reach the core. */
-    answer: (decision: 'allow' | 'deny') => unknown;
+    /**
+     * False, or a promise of false, gives the buttons back: the answer did not reach the core.
+     * `always` comes with allow: the same call runs unasked in this conversation until its mode changes.
+     */
+    answer: (decision: 'allow' | 'deny', always?: boolean) => unknown;
     /** A subagent's ask drawn over its parent's composer (`ComposerFoot`): who asks, and the way into its conversation. Such a card is no row of the timeline, so the way back to a row out of view never counts it. */
     asker?: { title: string; open: () => void };
   } = $props();
@@ -36,10 +43,10 @@
    */
   let sending = $state<'allow' | 'deny' | null>(null);
 
-  async function choose(choice: 'allow' | 'deny'): Promise<void> {
+  async function choose(choice: 'allow' | 'deny', always = false): Promise<void> {
     if (sending !== null || decision !== null || (choice === 'allow' && previewMissing)) return;
     sending = choice;
-    if ((await answer(choice)) === false) sending = null;
+    if ((await (always ? answer(choice, true) : answer(choice))) === false) sending = null;
   }
 
   const ICONS = { command: SquareTerminal, read: FileText, edit: FilePen, write: FilePen, search: Search, fetch: Globe, web: Globe, agent: Bot, other: Wrench };
@@ -49,9 +56,9 @@
    * a head with the family's mark, what is asked in a few words and "Waiting
    * for approval" by the live dot; then the agent's stated purpose, the
    * command in a code block that scrolls past a few lines (or a change's
-   * diff), and Deny then Allow once in the card's own foot. The raw input
-   * stays behind an "i". Once answered, one quiet line: the verdict, then
-   * what it was about.
+   * diff), and Deny, Always allow then Allow once in the card's own foot.
+   * The raw input stays behind an "i". Once answered, one quiet line: the
+   * verdict, then what it was about.
    */
   let described = $derived(describeTool(toolName, request?.input ?? null));
   let sentence = $derived(decisionTitle(toolName, request?.input ?? null));
@@ -112,6 +119,10 @@
       <button type="button" class="secondary" data-testid="permission-deny" title={strings.chat.denyKey} disabled={sending !== null} onclick={() => void choose('deny')}>
         <span class="ui-label">{strings.chat.deny}</span>
       </button>
+      <!-- The same call again (same command, file or input) runs unasked in this conversation until its mode changes. -->
+      <button type="button" class="secondary always" data-testid="permission-always" title={strings.chat.alwaysAllowKey} disabled={sending !== null || previewMissing} onclick={() => void choose('allow', true)}>
+        <span class="ui-label">{strings.chat.alwaysAllow}</span>
+      </button>
       <!-- An answer covers this one call: the button says so, the agent asks again next time. -->
       <button type="button" class="primary" data-testid="permission-allow" title={strings.chat.allowOnceKey} disabled={sending !== null || previewMissing} onclick={() => void choose('allow')}>
         <span class="ui-label">{strings.chat.allowOnce}</span>
@@ -120,10 +131,13 @@
   </div>
 </div>
 {:else}
-{@const receipt = (decision === 'allow' ? strings.chat.allowedReceipt : strings.chat.deniedReceipt).split('{subject}')}
-<div class="permission resolved" data-testid="permission-card" data-decision={decision} data-family={described.family}>
-  <span class="glyph" class:denied={decision === 'deny'} class:allowed={decision === 'allow'}>
-    {#if decision === 'allow'}<ShieldCheck size={15} strokeWidth={1.75} />{:else}<ShieldX size={15} strokeWidth={1.75} />{/if}
+{@const verdict: Verdict = decision === 'deny' && unanswered ? 'unanswered' : decision}
+{@const receipt = verdictReceipt(verdict).split('{subject}')}
+<!-- Unanswered: the agent was told no because Boite closed, so the shield stays quiet, not red. -->
+<div class="permission resolved" data-testid="permission-card" data-decision={decision} data-unanswered={verdict === 'unanswered' || undefined} data-family={described.family}
+  title={verdict === 'unanswered' ? strings.chat.permissionUnanswered : undefined}>
+  <span class="glyph" class:denied={verdict === 'deny'} class:allowed={verdict === 'allow'}>
+    {#if verdict === 'allow'}<ShieldCheck size={15} strokeWidth={1.75} />{:else if verdict === 'unanswered'}<ShieldQuestionMark size={15} strokeWidth={1.75} />{:else}<ShieldX size={15} strokeWidth={1.75} />{/if}
   </span>
   <!-- The receipt: the verdict, then what it was about, on one quiet line. -->
   <span class="sentence receipt ui-label" data-testid="permission-sentence" title={described.subject || sentence}><span class="verdict" data-testid="permission-verdict">{receipt[0]}</span>{described.subject || sentence}{receipt[1] ?? ''}</span>
@@ -167,15 +181,17 @@
   .command { margin: 0 12px 12px; padding: 8px 10px; max-height: 148px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-code-background); color: var(--color-foreground); font-size: var(--text-meta); line-height: 19px; white-space: pre-wrap; scrollbar-width: thin; }
   .command:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
   .change { margin: 0 12px 12px; min-width: 0; }
-  /* The pair belongs to the card: its foot, under a hairline. */
+  /* The choices belong to the card: its foot, under a hairline. */
   .choices { display: flex; justify-content: flex-end; min-width: 0; padding: 8px 12px; border-top: 1px solid var(--color-border); background: color-mix(in oklab, var(--card-fill), var(--color-foreground) 2%); }
   @media (max-width: 720px) {
     /* The state takes its own line under the title, and the pair the card's width, two halves. */
     .head { flex-wrap: wrap; row-gap: 0; padding-block: 8px; }
     .sentence { flex-basis: calc(100% - 40px); }
     .state { padding-left: 34px; min-height: 24px; }
-    .choices :global(.decision-actions) { flex: 1 1 auto; flex-wrap: nowrap; }
+    .choices :global(.decision-actions) { flex: 1 1 auto; flex-wrap: wrap; }
     .choices :global(.decision-actions > button) { flex: 1 1 0; }
+    /* Deny and Allow once stay the pair, two halves; Always allow takes the line under them. */
+    .choices :global(.decision-actions > button.always) { flex-basis: 100%; order: 1; }
   }
 
   /* Answered: a tool row of the run again (ToolGroup's geometry). */

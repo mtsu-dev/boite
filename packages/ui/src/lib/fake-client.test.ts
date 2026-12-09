@@ -1907,3 +1907,23 @@ test('a fake Release core names no build when it answers a shared project or the
   // Here the association does not exist: the answer says so, never that the build lacks the feature.
   for (const call of calls) expect(String((await call.then(() => null, (error: Error) => error))?.message ?? '')).not.toContain('Nightly');
 });
+
+test('fake Always allow lets the same call through without a card until the mode changes, as on the core', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const { id: threadId } = await newThread(client);
+  await client.call('turns.start', { threadId, prompt: 'write it [permission]' });
+  await vi.waitFor(async () => expect(await client.call('permissions.list', { threadId })).toHaveLength(1));
+  const [first] = await client.call('permissions.list', { threadId });
+  await expect(client.call('permissions.answer', { requestId: first!.id, decision: 'deny', always: true })).rejects.toMatchObject({ code: RpcErrorCode.InvalidParams });
+  await client.call('permissions.answer', { requestId: first!.id, decision: 'allow', always: true });
+  await client.settled();
+  await client.call('turns.start', { threadId, prompt: 'write it again [permission]' });
+  await client.settled();
+  expect(await client.call('permissions.list', { threadId })).toHaveLength(0);
+  const asked = (await client.call('threads.get', { threadId })).messages.flatMap((message) => message.parts).filter((part) => part.type === 'permission');
+  expect(asked.map((part) => part.decision)).toEqual(['allow', 'allow']);
+  await client.call('threads.update', { threadId, permissionMode: 'acceptEdits' });
+  await client.call('threads.update', { threadId, permissionMode: 'default' });
+  await client.call('turns.start', { threadId, prompt: 'and once more [permission]' });
+  await vi.waitFor(async () => expect(await client.call('permissions.list', { threadId })).toHaveLength(1));
+});

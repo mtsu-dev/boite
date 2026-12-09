@@ -13,7 +13,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function button(id: 'permission-allow' | 'permission-deny'): HTMLButtonElement {
+function button(id: 'permission-allow' | 'permission-deny' | 'permission-always'): HTMLButtonElement {
   const node = document.querySelector<HTMLButtonElement>(`[data-testid=${id}]`);
   if (!node) throw new Error(`no ${id}`);
   return node;
@@ -63,9 +63,10 @@ test('Allow says its scope, one call, and the keys live in the titles, not as ke
   expect(button('permission-deny').textContent?.trim()).toBe('Deny');
   expect(button('permission-deny').title).toBe('Deny (Esc)');
   expect(document.querySelector('[data-testid=permission-card] kbd')).toBeNull();
-  // The decision pair: Deny outlined then Allow once solid, the same pair as a question's Skip and Answer.
+  // Deny outlined, Always allow outlined, then Allow once solid: the one filled action stays the one-call answer.
   const pair = [...document.querySelectorAll<HTMLButtonElement>('.decision-actions > button')];
-  expect(pair.map((entry) => entry.dataset.testid)).toEqual(['permission-deny', 'permission-allow']);
+  expect(pair.map((entry) => entry.dataset.testid)).toEqual(['permission-deny', 'permission-always', 'permission-allow']);
+  expect(button('permission-always').classList.contains('secondary')).toBe(true);
   expect(button('permission-deny').classList.contains('secondary')).toBe(true);
   expect(button('permission-allow').classList.contains('primary')).toBe(true);
 });
@@ -93,7 +94,7 @@ test('the waiting row is the command itself, its reason and the pair; out of vie
     expect(row.querySelector('[data-testid=permission-subject]')?.textContent).toContain('git push origin main');
     expect(row.querySelector('[data-testid=permission-why]')?.textContent).toBe('Publish the branch');
     expect(row.querySelector('[data-testid=permission-status]')?.textContent).toContain('Waiting for approval');
-    expect([...row.querySelectorAll('.decision-actions > button')].map((entry) => entry.textContent?.trim())).toEqual(['Deny', 'Allow once']);
+    expect([...row.querySelectorAll('.decision-actions > button')].map((entry) => entry.textContent?.trim())).toEqual(['Deny', 'Always allow', 'Allow once']);
     // In view, no foot row; scrolled away, its title leads back to the row and focuses it.
     away(1);
     expect(strip.querySelector('[data-testid=decision-pill]')).toBeNull();
@@ -143,4 +144,38 @@ test('a pill answer that fails gives both buttons back, so the decision can be t
     decisionTail.count = 0;
     decisionTail.away = true;
   }
+});
+
+test('Always allow sends allow with always, and says what it covers', () => {
+  const sent: unknown[][] = [];
+  running = mount(PermissionCard, {
+    target: document.body,
+    props: {
+      toolName: 'Bash',
+      decision: null,
+      request: { id: 'r1', toolName: 'Bash', input: { command: 'bun test' } } as never,
+      answer: (...args: unknown[]) => { sent.push(args); return new Promise<boolean>(() => undefined); }
+    }
+  });
+  flushSync();
+  expect(button('permission-always').textContent?.trim()).toBe('Always allow');
+  expect(button('permission-always').title).toBe('Lets this same call run without asking again in this conversation, until its mode changes');
+  button('permission-always').click();
+  flushSync();
+  expect(sent).toEqual([['allow', true]]);
+  expect(button('permission-allow').disabled).toBe(true);
+  expect(button('permission-deny').disabled).toBe(true);
+});
+
+test('a card Boite closed on reads as not answered, quiet, not as denied by the user', () => {
+  running = mount(PermissionCard, {
+    target: document.body,
+    props: { toolName: 'Bash', decision: 'deny', unanswered: true, request: null, answer: () => undefined }
+  });
+  flushSync();
+  const card = document.querySelector<HTMLElement>('[data-testid=permission-card]')!;
+  expect(card.dataset.unanswered).toBe('true');
+  expect(card.title).toBe('Not answered: Boite closed before you did');
+  expect(document.querySelector('[data-testid=permission-verdict]')?.textContent).toBe('Not answered: ');
+  expect(card.querySelector('.glyph')?.classList.contains('denied')).toBe(false);
 });

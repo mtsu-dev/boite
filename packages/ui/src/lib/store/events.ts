@@ -292,14 +292,17 @@ export function listen(ctx: StoreContext, client: Client): void {
     requests.mergePermissions([request], 'one');
     layout.notify(requestKind(request), request.threadId, requestExcerpt(request) || null);
   });
-  on('permission.resolved', ({ requestId, threadId, decision }) => {
+  on('permission.resolved', ({ requestId, threadId, decision, unanswered }) => {
     threads.invalidateSync(threadId);
     requests.resolvePermission(requestId);
     if (decision !== 'allow' && decision !== 'deny') return;
     for (const thread of threads.threadSnapshots(threadId)) {
       for (const message of thread.messages) {
         for (const part of message.parts) {
-          if (part.type === 'permission' && part.requestId === requestId && part.decision === null) part.decision = decision;
+          if (part.type !== 'permission' || part.requestId !== requestId || part.decision !== null) continue;
+          part.decision = decision;
+          // Boite closed with it open: the agent was told no, the user never said it.
+          if (unanswered && decision === 'deny') part.unanswered = true;
         }
       }
     }

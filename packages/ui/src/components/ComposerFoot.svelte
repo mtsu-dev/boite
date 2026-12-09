@@ -76,7 +76,7 @@
     {#each childAsks as request (request.id)}
       {@const child = kids?.get(request.threadId)}
       <Deferred part={permissionCard}>{#snippet children(PermissionCard)}<PermissionCard toolName={request.toolName} decision={null} {request}
-        answer={(decision) => store.answer(request.id, decision)}
+        answer={(decision, always) => store.answer(request.id, decision, always)}
         asker={{ title: child?.title ?? '', open: () => { void store.open(request.threadId); } }} />{/snippet}</Deferred>
     {/each}
   </div>

@@ -319,14 +319,20 @@ export const strings = {
     /** An answer covers this one call only: the agent asks again for the next one. */
     allowOnce: 'Allow once',
     allowOnceKey: 'Lets this one call run (Enter)',
+    /** The same call (same command, file or input) runs unasked for the rest of the conversation, until its mode changes. */
+    alwaysAllow: 'Always allow',
+    alwaysAllowKey: 'Lets this same call run without asking again in this conversation, until its mode changes',
     deny: 'Deny',
     denyKey: 'Deny (Esc)',
     /** A decided ask with no call to carry it: one line in the run, the verdict then what it was about. */
     allowedReceipt: 'Allowed: {subject}',
     deniedReceipt: 'Denied: {subject}',
+    /** Boite closed or restarted with the ask open: the agent was told no, the user never answered. */
+    unansweredReceipt: 'Not answered: {subject}',
     /** The shield on a call's line once the user answered the agent's ask for it. */
     permissionAllowedBy: 'Allowed by you',
     permissionDeniedBy: 'Denied by you',
+    permissionUnanswered: 'Not answered: Boite closed before you did',
     questionHeading: 'Needs you',
     questionAsyncHeading: 'Needs you',
     questionAsyncHint: 'The agent keeps working. Without an answer it goes on with a default.',

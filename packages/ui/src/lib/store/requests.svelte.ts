@@ -283,18 +283,19 @@ export class Requests {
   /**
    * True once the core took the decision. False gives the card its buttons
    * back, and the error is shown; a second call while the first is out sends
-   * nothing and answers what the first one does.
+   * nothing and answers what the first one does. `always` (with allow) lets
+   * the same call run unasked in this conversation until its mode changes.
    */
-  answer(requestId: string, decision: 'allow' | 'deny'): Promise<boolean> {
-    return this.#once(`permission:${requestId}`, () => this.#answerPermission(requestId, decision));
+  answer(requestId: string, decision: 'allow' | 'deny', always = false): Promise<boolean> {
+    return this.#once(`permission:${requestId}`, () => this.#answerPermission(requestId, decision, always));
   }
 
-  async #answerPermission(requestId: string, decision: 'allow' | 'deny'): Promise<boolean> {
+  async #answerPermission(requestId: string, decision: 'allow' | 'deny', always: boolean): Promise<boolean> {
     const client = this.ctx.client;
     const generation = this.ctx.clientGeneration;
     if (!client) return false;
     try {
-      await client.call('permissions.answer', { requestId, decision });
+      await client.call('permissions.answer', always ? { requestId, decision, always } : { requestId, decision });
       // Another connection holds the card now: false hands its buttons back.
       if (!this.ctx.currentClient(client, generation)) return false;
       this.resolvePermission(requestId);

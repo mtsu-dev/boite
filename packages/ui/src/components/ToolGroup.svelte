@@ -1,8 +1,8 @@
 <script lang="ts">
   import { secondClock } from '../lib/clock.svelte';
-  import { Bot, Brain, ChevronRight, FoldVertical, FilePen, FileText, Globe, Search, ShieldCheck, ShieldX, SquareTerminal, TriangleAlert, Wrench } from '@lucide/svelte';
+  import { Bot, Brain, ChevronRight, FoldVertical, FilePen, FileText, Globe, Search, ShieldCheck, ShieldQuestionMark, ShieldX, SquareTerminal, TriangleAlert, Wrench } from '@lucide/svelte';
   import type { PermissionRequest, RequestId } from '@boite/contracts';
-  import { verdictWord } from '../lib/verdict-word';
+  import { verdictOf, verdictSaid, verdictWord, type Verdict } from '../lib/verdict-word';
   import { fill, strings } from '../lib/strings';
   import { elapsed } from '../lib/format';
   import { agentSummary, compactionMark, compactionText, familyOf, liveLabel, pairPermissions, runSpan, runSummary, thinkingShown, ThoughtTitleScan, type ActivityPart, type CompactionPart, type PermissionStep, type ThinkingStep, type ToolPart } from '../lib/tool-groups';
@@ -58,7 +58,7 @@
     /** What a permission asked, for its card: null once the record is gone. */
     permissionRequest?: (requestId: RequestId) => PermissionRequest | null;
     /** Sends the user's answer to a permission; false gives its buttons back. */
-    answerPermission?: (requestId: RequestId, decision: 'allow' | 'deny') => unknown;
+    answerPermission?: (requestId: RequestId, decision: 'allow' | 'deny', always?: boolean) => unknown;
     /** The machine and thread the run belongs to, where a thread link in it starts from. */
     store?: Store;
     threadId?: string;
@@ -84,10 +84,10 @@
     if (part.type === 'tool') return asked.get(index)?.decision === null ? [] : [{ part, index }];
     return thinkingShown(part, isLive(index)) ? [{ part, index }] : [];
   }));
-  /** The run's answers on its folded line: a cross when the user refused any call. */
-  let verdict = $derived.by((): 'allow' | 'deny' | null => {
-    const decisions = [...asked.values()].map((permission) => permission.decision);
-    return decisions.includes('deny') ? 'deny' : decisions.includes('allow') ? 'allow' : null;
+  /** The run's answers on its folded line: a cross when the user refused any call, a question when Boite closed on one. */
+  let verdict = $derived.by((): Verdict | null => {
+    const decisions = [...asked.values()].map(verdictOf);
+    return decisions.includes('deny') ? 'deny' : decisions.includes('unanswered') ? 'unanswered' : decisions.includes('allow') ? 'allow' : null;
   });
   let tools = $derived(parts.filter((part): part is ToolPart => part.type === 'tool'));
 
@@ -98,7 +98,7 @@
   let away = $derived(!!store && machineAway(store));
   let live = $derived((running !== undefined || thinking) && !away);
   let issues = $derived(tools.filter(part => (part.status === 'error' || part.status === 'denied') && part.toolId !== carded).length);
-  let said = $derived(verdict === 'allow' ? strings.chat.permissionAllowedBy : verdict === 'deny' ? strings.chat.permissionDeniedBy : null);
+  let said = $derived(verdict ? verdictSaid(verdict) : null);
   let issueLabel = $derived(fill(issues === 1 ? strings.chat.toolIssueOne : strings.chat.toolIssueMany, { count: String(issues) }));
   // Live, the thought being written; otherwise the last one that has words.
   let thought = $derived(thinking ? parts.at(-1) as ThinkingStep : parts.findLast((part): part is ThinkingStep => part.type === 'thinking' && part.text.trim() !== ''));
@@ -164,7 +164,7 @@
       startedAt={part.startedAt ?? null}
       finishedAt={part.finishedAt ?? null}
       background={isBackground(part.toolId)}
-      permission={asked.get(index)?.decision ?? null}
+      permission={verdictOf(asked.get(index) ?? { decision: null })}
       carded={part.toolId === carded}
       {nested}
       folded={nested && !open}
@@ -178,8 +178,9 @@
   <Deferred part={permissionCard}>{#snippet children(PermissionCard)}<PermissionCard
     toolName={part.toolName}
     decision={part.decision}
+    unanswered={part.unanswered === true}
     request={permissionRequest(part.requestId)}
-    answer={(decision) => answerPermission(part.requestId, decision)}
+    answer={(decision, always) => answerPermission(part.requestId, decision, always)}
   />{/snippet}</Deferred>
 {/snippet}
 
@@ -212,8 +213,8 @@
         <Spinner size={11} stale={away} label={away ? strings.chat.toolPaused : undefined} />
       {/if}
       {#if verdict}
-        <span class="verdict" class:denied={verdict === 'deny'} data-testid="tool-group-permission" data-decision={verdict} title={said} aria-label={said}>
-          {#if verdict === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(verdict)}</span>
+        <span class="verdict" class:denied={verdict === 'deny'} class:unanswered={verdict === 'unanswered'} data-testid="tool-group-permission" data-decision={verdict} title={said} aria-label={said}>
+          {#if verdict === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else if verdict === 'unanswered'}<ShieldQuestionMark size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(verdict)}</span>
         </span>
       {/if}
       {#if issues}
@@ -310,6 +311,7 @@
   .verdict-word { font-size: var(--instrument-meta-size); }
 
   .verdict.denied { color: var(--color-danger); }
+  .verdict.unanswered { color: var(--color-muted-foreground); }
 
   .waiting.after { margin-top: var(--chat-part-gap); }
 
