@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BookOpen, Bug, Check, Cloud, CreditCard, Database, ExternalLink, FileText, Folder, GitBranch, Layers, ListChecks, LoaderCircle, Mail, Pencil, Play, Plug, Plus, Telescope, Trash2, TriangleAlert } from '@lucide/svelte';
+  import { BookOpen, Bug, Check, Cloud, CreditCard, Database, ExternalLink, FileText, Folder, GitBranch, Layers, ListChecks, LoaderCircle, Mail, Pencil, Play, Plug, Plus, Telescope, Trash2, TriangleAlert, X } from '@lucide/svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { mcpServerSlug, RpcErrorCode, type McpPreset, type McpProbeResult, type McpServer, type McpServerInput, type RpcResult } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
@@ -79,15 +79,32 @@
     finally { busy.delete(server.id); }
   }
 
+  /** The test each row waits for: Cancel drops the wait, and the machine ends the test at its own deadline. */
+  const waits = new Map<string, symbol>();
   async function test(server: McpServer): Promise<void> {
     const client = store.client;
     if (!client || busy.has(server.id)) return;
+    const wait = Symbol(server.id);
+    waits.set(server.id, wait);
     busy.set(server.id, 'test');
     try {
-      tests.set(server.id, await client.call('mcp.test', { id: server.id }));
-    } catch (cause) {
-      tests.set(server.id, { ok: false, latencyMs: 0, error: errorText(cause), tools: [] });
-    } finally { busy.delete(server.id); }
+      const result = await client.call('mcp.test', { id: server.id }).catch((cause: unknown): McpProbeResult => ({ ok: false, latencyMs: 0, error: errorText(cause), tools: [] }));
+      if (waits.get(server.id) === wait) tests.set(server.id, result);
+    } finally {
+      if (waits.get(server.id) === wait) { waits.delete(server.id); busy.delete(server.id); }
+    }
+  }
+
+  function cancelTest(server: McpServer): void {
+    waits.delete(server.id);
+    if (busy.get(server.id) === 'test') busy.delete(server.id);
+  }
+
+  /** A failed test in this app's words when the machine said why, else the machine's own sentence. */
+  function failureText(server: McpServer, result: McpProbeResult): string {
+    if (result.failure === 'commandMissing' && server.transport === 'stdio' && server.command) return fill(t.testCommandMissing, { command: server.command ?? '', name: server.name });
+    if (result.failure === 'timeout') return fill(t.testTimeout, { name: server.name });
+    return result.error ?? t.testFailed;
   }
 
   async function remove(server: McpServer): Promise<void> {
@@ -156,7 +173,8 @@
                 <strong>{server.name}</strong>
                 <div class="metadata"><span class="transport">{t[server.transport]}</span><span title={scopeOf(server)}>{scopeOf(server)}</span></div>
               </div>
-              <SettingSwitch aria-label={fill(t.toggle, { name: server.name })} checked={server.enabled} disabled={busy.has(server.id)} onclick={event => { event.preventDefault(); void toggle(server); }} />
+              <!-- A test leaves the switch as it is: it only changes with its own click. -->
+              <SettingSwitch aria-label={fill(t.toggle, { name: server.name })} checked={server.enabled} disabled={busy.has(server.id) && busy.get(server.id) !== 'test'} onclick={event => { event.preventDefault(); void toggle(server); }} />
             </div>
             <McpConnect {store} {server} />
             <div class="server-actions">
@@ -164,7 +182,8 @@
                 {#if busy.get(server.id) === 'test'}<LoaderCircle class="mcp-spinner" size={14} />{t.testing}
                 {:else}<Play size={14} />{t.test}{/if}
               </button>
-              <button type="button" class="ghost" disabled={busy.has(server.id)} onclick={() => open({ server })}><Pencil size={14} />{t.edit}</button>
+              {#if busy.get(server.id) === 'test'}<button type="button" class="ghost" data-testid="mcp-test-cancel" onclick={() => cancelTest(server)}><X size={14} />{strings.common.cancel}</button>{/if}
+              <button type="button" class="ghost" disabled={busy.has(server.id) && busy.get(server.id) !== 'test'} onclick={() => open({ server })}><Pencil size={14} />{t.edit}</button>
               <button type="button" class="ghost remove" disabled={busy.has(server.id)} onclick={() => remove(server)}><Trash2 size={14} />{t.remove}</button>
             </div>
             {#if result && busy.get(server.id) !== 'test'}
@@ -179,7 +198,7 @@
                     </ul>
                   {/if}
                 </details>
-              {:else}<p class="failure" role="alert">{result.error}</p>{/if}
+              {:else}<p class="failure" role="alert" data-testid="mcp-probe-failure">{failureText(server, result)}</p>{/if}
             {/if}
           </div>
         {/each}

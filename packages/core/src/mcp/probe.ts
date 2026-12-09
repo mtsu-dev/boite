@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { McpProbeResult, McpServer, McpTool } from '@boite/contracts';
+import type { McpProbeFailure, McpProbeResult, McpServer, McpTool } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { LineSplitter, stderrDrained, STDOUT_LINE_MAX } from '../drivers/lines.ts';
@@ -183,7 +183,9 @@ export async function probeMcp(core: Core, definition: McpServer, revoked: Abort
   } catch (error) {
     const reason = revoked.aborted ? messageOf(revoked.reason)
       : deadline.aborted ? 'The MCP server did not answer before the test deadline' : messageOf(error);
-    return { ok: false, error: (server?.redact(reason) ?? reason).slice(0, 700), tools: [], latencyMs: Math.round(performance.now() - started) };
+    const failure: McpProbeFailure | undefined = revoked.aborted ? undefined : deadline.aborted ? 'timeout'
+      : server !== undefined && !('url' in server) && (error as { code?: unknown } | null)?.code === 'ENOENT' ? 'commandMissing' : undefined;
+    return { ok: false, error: (server?.redact(reason) ?? reason).slice(0, 700), ...(failure ? { failure } : {}), tools: [], latencyMs: Math.round(performance.now() - started) };
   } finally {
     if (scratch !== undefined) {
       try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Best-effort cleanup on busy handles. */ }

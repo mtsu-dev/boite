@@ -510,10 +510,20 @@ test('global stdio probe runs outside dataDir, surfaces redacted stderr, and ign
   });
   const result = await client.call('mcp.test', { id: failing.id });
   expect(result.ok).toBe(false);
+  expect(result.failure).toBeUndefined();
   expect(result.error).toContain('[redacted]');
   expect(result.error).not.toContain('secret-stderr-token');
   expect(result.error).not.toContain('stderr-token');
   expect(result.error).not.toContain(harness.dataDir);
+});
+
+test('a stdio server whose command is not installed says so in the test result, and stays saved', async () => {
+  const client = await harness.connect();
+  const missing = await client.call('mcp.save', { ...GLOBAL, projectIds: [], name: 'Broken', transport: 'stdio', command: 'no-such-binary-boite-probe', args: [] });
+  const result = await client.call('mcp.test', { id: missing.id });
+  expect(result).toMatchObject({ ok: false, failure: 'commandMissing', tools: [] });
+  expect(result.error).toContain('no-such-binary-boite-probe');
+  expect((await client.call('mcp.list', {})).servers.map(server => server.id)).toContain(missing.id);
 });
 
 test.each(['ends', 'stays open', 'closes before EOF'] as const)('stdio probe only reports complete stderr delivered after exit when the pipe %s', async (pipe) => {

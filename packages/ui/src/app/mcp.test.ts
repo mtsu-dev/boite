@@ -295,3 +295,45 @@ test('OAuth controls return when the owner switches from an older core', async (
     newClient.close();
   }
 });
+
+test('a test leaves the switch and Edit alone, can be cancelled, and says why it failed in the app\'s words', async ({ app: _app }) => {
+  const client = store.client!;
+  const origCall = client.call.bind(client);
+  let answer: ((value: unknown) => void) | null = null;
+  client.call = ((method: string, params: Record<string, unknown>) => {
+    if (method === 'mcp.test') return new Promise(resolve => { answer = resolve; });
+    return origCall(method as never, params as never);
+  }) as typeof client.call;
+  store.showSettings('mcp');
+  flushSync();
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
+  click('[aria-label="Add Fetch"]');
+  await waitFor(() => !!document.querySelector(form));
+  click(form + ' button[type=submit]');
+  await waitFor(() => !document.querySelector(form) && text(installed).includes('Fetch'));
+  const toggle = () => document.querySelector<HTMLInputElement>(installed + ' [role=switch]')!;
+  const edit = () => [...document.querySelectorAll<HTMLButtonElement>(installed + ' .server-actions button')].find(button => button.textContent?.includes('Edit'))!;
+
+  click('[aria-label="Test Fetch"]');
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-test-cancel]'));
+  expect(toggle().disabled).toBe(false);
+  expect(toggle().checked).toBe(true);
+  expect(edit().disabled).toBe(false);
+  click('[data-testid=mcp-test-cancel]');
+  await waitFor(() => !document.querySelector('[data-testid=mcp-test-cancel]'));
+  // The answer that comes after a cancel is not shown.
+  answer!({ ok: false, latencyMs: 12_000, tools: [], failure: 'timeout', error: 'The MCP server did not answer before the test deadline' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(document.querySelector('[data-testid=mcp-probe-failure]')).toBeNull();
+
+  click('[aria-label="Test Fetch"]');
+  await waitFor(() => answer !== null && !!document.querySelector('[data-testid=mcp-test-cancel]'));
+  answer!({ ok: false, latencyMs: 3, tools: [], failure: 'commandMissing', error: 'Executable not found in $PATH: "uvx"' });
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-probe-failure]'));
+  expect(text('[data-testid=mcp-probe-failure]')).toBe('Fetch cannot start: uvx is not installed on this machine. Install it, or edit the server to use another command. The server stays saved.');
+
+  click('[aria-label="Test Fetch"]');
+  await waitFor(() => !document.querySelector('[data-testid=mcp-probe-failure]'));
+  answer!({ ok: false, latencyMs: 12_000, tools: [], failure: 'timeout', error: 'The MCP server did not answer before the test deadline' });
+  await waitFor(() => text('[data-testid=mcp-probe-failure]') === 'Fetch did not answer in time. Check that it is running and that its address is right.');
+});
