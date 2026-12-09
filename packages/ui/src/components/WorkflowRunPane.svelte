@@ -5,7 +5,7 @@
   import { confirm } from '../lib/confirm.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { isLive, retryable, runProgress, workflowTokenLabel } from '../lib/workflow-view';
+  import { isLive, loopsOf, retryable, runProgress, workflowError, workflowTokenLabel } from '../lib/workflow-view';
   import Elapsed from './Elapsed.svelte';
   import WorkflowDetail from './WorkflowDetail.svelte';
   import WorkflowGraph from './WorkflowGraph.svelte';
@@ -34,11 +34,13 @@
 
   /**
    * A step run by one subagent opens its conversation in the chat; a step with
-   * several items, or none started, opens its detail here.
+   * several items, one in a loop (its rounds, its condition), or none started,
+   * opens its detail here.
    */
   function pick(id: string): void {
     const instances = run.nodes.find(entry => entry.id === id)?.instances ?? [];
-    const threadId = instances.length === 1 ? instances[0]!.threadId : null;
+    const looped = loopsOf(run).some(loop => loop.body.includes(id));
+    const threadId = instances.length === 1 && !looped ? instances[0]!.threadId : null;
     if (threadId) void store.open(threadId);
     else selectedId = id;
   }
@@ -48,6 +50,11 @@
     if (ok) await store.controlWorkflow(run, 'stop');
   }
 </script>
+
+{#snippet retryAction()}
+  <!-- The header's retry glyph, said in words where the failure is read. -->
+  <button type="button" class="small" data-testid="workflow-error-retry" onclick={() => void store.controlWorkflow(run, 'retry')}><RotateCcw /><span class="ui-label">{strings.workflow.retry}</span></button>
+{/snippet}
 
 <section class="run" data-testid="workflow-run" data-run-id={run.id}>
   <header class="run-head">
@@ -64,10 +71,11 @@
     </div>
     <div class="actions">
       <!-- Only the owner resumes, so only the owner is offered a pause: on a phone it would leave Stop alone. -->
-      {#if run.status === 'running' && store.owner}
-        <button type="button" class="ghost small icon" aria-label={strings.workflow.pause} title={strings.workflow.pause} data-testid="workflow-pause" onclick={() => void store.controlWorkflow(run, 'pause')}><Pause size={13} strokeWidth={1.75} /></button>
-      {:else if run.status === 'paused' && store.owner}
-        <button type="button" class="ghost small icon" aria-label={strings.workflow.resume} title={strings.workflow.resume} data-testid="workflow-resume" onclick={() => void store.controlWorkflow(run, 'resume')}><Play size={13} strokeWidth={1.75} /></button>
+      <!-- One button both ways: the pointer and the focus stay on it, so the label it shows is the action it now does. -->
+      {#if (run.status === 'running' || run.status === 'paused') && store.owner}
+        {@const pausing = run.status === 'running'}
+        {@const label = pausing ? strings.workflow.pause : strings.workflow.resume}
+        <button type="button" class="ghost small icon" aria-label={label} title={label} data-testid={pausing ? 'workflow-pause' : 'workflow-resume'} onclick={() => void store.controlWorkflow(run, pausing ? 'pause' : 'resume')}>{#if pausing}<Pause size={13} strokeWidth={1.75} />{:else}<Play size={13} strokeWidth={1.75} />{/if}</button>
       {/if}
       {#if retryable(run) && store.owner}
         <button type="button" class="ghost small icon" aria-label={strings.workflow.retry} title={strings.workflow.retry} data-testid="workflow-retry" onclick={() => void store.controlWorkflow(run, 'retry')}><RotateCcw size={13} strokeWidth={1.75} /></button>
@@ -78,7 +86,7 @@
     </div>
   </header>
 
-  {#if run.error && run.status !== 'done'}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-error" detail={run.error} /></div>{/if}
+  {#if run.error && run.status !== 'done'}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-error" detail={workflowError(run.error, run)} actions={retryable(run) && store.owner ? retryAction : undefined} /></div>{/if}
   {#if !run.delivered && run.deliveryError}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-delivery-error" detail={run.deliveryError} /></div>{/if}
 
   <div class="main">

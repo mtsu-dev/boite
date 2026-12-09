@@ -14,6 +14,16 @@ export const fr: Translation = {
     retry: 'Relancer',
     stopTitle: 'Arrêter « {name} » ?',
     stopBody: "Les étapes en cours s'arrêtent et les suivantes ne démarrent pas. Les étapes finies gardent leurs résultats.",
+    errors: {
+      stopped: 'Arrêté à votre demande.',
+      stoppedWithThread: 'Arrêté avec sa conversation.',
+      archived: 'Arrêté : la conversation a été archivée.',
+      deleted: 'Arrêté : la conversation a été supprimée.',
+      notStarted: "Pas démarrée : une autre étape du workflow a échoué.",
+      noJson: "Sa réponse ne contenait pas de résultat au format attendu.",
+      output: 'Sa réponse ne correspond pas au format attendu ({detail}).',
+      outputRetry: 'La correction de sa réponse a échoué : {detail}'
+    },
     forEach: 'Une par élément de {path}',
     after: 'Après {steps}',
     condition: 'Seulement si {condition}',

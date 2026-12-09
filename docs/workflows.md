@@ -66,8 +66,10 @@ it read the first results.
   started executions still have no measurement, or unknown when none reported.
 
 Click a step run by one agent to open its conversation. A step with several
-executions opens its detail: dependencies, condition, loop, each execution and
-its output, with Open conversation. Back to the graph returns to the run.
+executions, or a step in a loop, opens its detail: dependencies, condition,
+loop, each execution and its output, with Open thread. In a loop past its
+first round, the detail also lists the previous round's execution and its
+output. Back to the graph returns to the run.
 
 ## Pause, stop and retry
 
@@ -77,7 +79,8 @@ its output, with Open conversation. Back to the graph returns to the run.
 - A failed step blocks steps that depend on it. Independent steps and other
   items keep running. Retry starts a fresh conversation for a failed or
   stopped step with the previous error and keeps the earlier conversation's
-  history.
+  history. The red banner of a failed or stopped run says why in your language
+  and carries a Retry button.
 - Stopping or archiving the conversation stops its runs too.
 - An update or a restart from the app hands the run over: the next start of
   Boite runs the cut steps again. After a crash, or when Boite stayed stopped

@@ -3,7 +3,7 @@
   import { conditionText, type DelegationProfile, type WorkflowNode, type WorkflowRun } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { loopsOf, shown, stepTitle } from '../lib/workflow-view';
+  import { loopsOf, shown, stepTitle, workflowError } from '../lib/workflow-view';
   import WorkflowExecutionRow from './WorkflowExecutionRow.svelte';
 
   /** One step: where it sits in the plan, its executions, and a way into the chat of the one picked. */
@@ -16,13 +16,23 @@
     const step = run.nodes.find(n => n.id === id);
     return step ? stepTitle(step) : id;
   };
+  /**
+   * Every execution the step keeps: in a loop past its first round, the last round's beside this one's, each with its
+   * round, so the earlier output stays readable here. A key repeats across rounds; `id` is unique.
+   */
+  let executions = $derived.by(() => {
+    const round = node.round ?? 1;
+    const earlier = loop ? (node.previous ?? []).map(inst => ({ id: `${round - 1}:${inst.key}`, inst, round: round - 1 })) : [];
+    return [...node.instances.map(inst => ({ id: `${round}:${inst.key}`, inst, round })), ...earlier];
+  });
   /** The execution shown: the one picked, else the first still running or failed, else the first. */
-  let instance = $derived(
-    node.instances.find(inst => inst.key === picked)
-    ?? node.instances.find(inst => inst.status === 'running' || inst.status === 'failed')
-    ?? node.instances[0]
+  let chosen = $derived(
+    executions.find(entry => entry.id === picked)
+    ?? executions.find(entry => entry.inst.status === 'running' || entry.inst.status === 'failed')
+    ?? executions[0]
     ?? null
   );
+  let instance = $derived(chosen?.inst ?? null);
   let canRetry = $derived(store.owner && run.status !== 'done' && (node.status === 'failed' || node.status === 'stopped' || node.instances.some(inst => inst.status === 'failed' || inst.status === 'stopped')));
 
   // Keyed on the id: a reload hands a new node object for the same step.
@@ -56,14 +66,15 @@
         {#if loop && (node.round ?? 1) > 1}<li data-testid="workflow-detail-round">{fill(strings.workflow.round, { round: String(node.round), max: String(loop.max) })}</li>{/if}
       </ul>
     {/if}
-    {#if node.error}<p class="error" role="alert">{node.error}</p>{/if}
+    {#if node.error}<p class="error" role="alert">{workflowError(node.error)}</p>{/if}
 
-    {#if node.instances.length > 1}
+    {#if executions.length > 1}
       <p class="section-label">{strings.workflow.items}</p>
       <div class="instances" role="listbox" aria-label={strings.workflow.items}>
-        {#each node.instances as inst (inst.key)}
-          <button type="button" class="instance" class:chosen={inst.key === instance?.key} role="option" aria-selected={inst.key === instance?.key} data-testid="workflow-instance" onclick={() => (picked = inst.key)}>
-            <WorkflowExecutionRow {store} {node} {profiles} {step} instance={inst} />
+        {#each executions as entry (entry.id)}
+          <button type="button" class="instance" class:chosen={entry.id === chosen?.id} role="option" aria-selected={entry.id === chosen?.id} data-testid="workflow-instance" data-round={entry.round} onclick={() => (picked = entry.id)}>
+            {#if loop}<span class="round ui-label">{fill(strings.workflow.round, { round: String(entry.round), max: String(loop.max) })}</span>{/if}
+            <WorkflowExecutionRow {store} {node} {profiles} {step} instance={entry.inst} />
           </button>
         {/each}
       </div>
@@ -75,7 +86,7 @@
       <p class="muted">{strings.workflow.notStarted}</p>
       {#if step}<p class="section-label">{strings.workflow.task}</p><pre class="well">{step.task}</pre>{/if}
     {:else}
-      {#if instance.error && instance.error !== node.error}<p class="error" role="alert">{instance.error}</p>{/if}
+      {#if instance.error && instance.error !== node.error}<p class="error" role="alert">{workflowError(instance.error)}</p>{/if}
       {#if instance.output !== null && instance.output !== undefined}
         <p class="section-label">{strings.workflow.output}</p>
         <pre class="well mono" data-testid="workflow-output">{shown(instance.output)}</pre>
@@ -102,6 +113,7 @@
   .instance { width: 100%; height: auto; min-height: var(--row); padding: 8px; border-radius: var(--radius-sm); background: transparent; color: var(--color-foreground); font-weight: 400; text-align: left; }
   .instance:hover, .instance:focus-visible { background: var(--color-hover); }
   .instance.chosen { background: var(--color-active); }
+  .round { display: block; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .well { margin: 0; max-height: 220px; padding: 8px 10px; overflow: auto; border-radius: var(--radius-lg); background: var(--color-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: var(--text-sm); }
   .well.mono { font-family: var(--font-mono); font-size: 13px; }
   .open { align-self: flex-start; margin-top: 6px; gap: 6px; }
