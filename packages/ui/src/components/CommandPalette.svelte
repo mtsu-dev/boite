@@ -11,6 +11,7 @@
   import { archivedThreads } from '../lib/archive';
   import { pluginUi } from '../lib/plugin-ui.svelte';
   import { focusComposer, focusedElement, restoreFocus } from '../lib/focus';
+  import { takePaletteKeys } from '../lib/palette-typeahead';
   import { projectName, relativeTime } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
   import { BOTS_SECTION, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
@@ -72,15 +73,17 @@
       });
       return;
     }
-    untrack(() => (previous = focusedElement()));
-    query = '';
+    // What was typed while its code was on its way is its first query.
+    const held = takePaletteKeys();
+    untrack(() => (previous = held.returnTo ?? focusedElement()));
+    query = held.text;
     selection = null;
     keyed = false;
     mentions = [];
     searchFailed = false;
     overlay.show();
     readShelved();
-    void tick().then(() => input?.focus({ preventScroll: true }));
+    void tick().then(() => { input?.focus({ preventScroll: true }); input?.setSelectionRange(query.length, query.length); });
   });
 
   /** What a row or a heading draws beside its words: the thread, its project, its machine. */

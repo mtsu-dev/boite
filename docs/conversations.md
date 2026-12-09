@@ -136,6 +136,8 @@ Press Ctrl+K (Cmd+K on Mac). On a phone, tap the magnifying glass in the
 thread list and choose Search all. Search by thread title, project, model,
 branch or pull request number. For example,
 type `opus orchard` to find Orchard conversations that used Opus.
+You can type right after the shortcut: the keys go to the search, not to
+the message box, even while it opens.
 
 Mentions in messages shows the best matching message in each conversation,
 including archives. Put a phrase in double quotes to find its words together.
