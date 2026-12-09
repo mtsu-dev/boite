@@ -1163,14 +1163,14 @@ export const SCENARIOS: Record<string, Scenario> = {
       message.parts.some(part => part.type === 'text' && part.text === 'Keep this conversation')), 'the restored project lost its conversation');
     same((await env.call('threads.get', { threadId: done.id })).doneAt, done.doneAt, 'the re-added conversation keeps its Done time');
   },
-  'projects.drafts reopens the same drafts project and its open threads after removal': async (env) => {
+  'projects.remove refuses the drafts project, which keeps its open threads': async (env) => {
     const setup = await echo(env);
     const drafts = await env.call('projects.drafts', {});
     const created = await thread(env, { ...setup, projectId: drafts.id });
-    await env.call('projects.remove', { projectId: drafts.id });
-    const restored = await env.call('projects.drafts', {});
-    same([restored.id, restored.kind], [drafts.id, 'drafts'], 'the restored drafts project');
-    same((await summary(env, created.id)).archived, false, 'the restored thread');
+    await refusedWith(env.call('projects.remove', { projectId: drafts.id }), RpcErrorCode.Refused, ['field', 'projectId']);
+    const again = await env.call('projects.drafts', {});
+    same([again.id, again.kind], [drafts.id, 'drafts'], 'the drafts project');
+    same((await summary(env, created.id)).archived, false, 'its open thread');
   },
   'a group is created, invites, refuses what names the wrong machine, and is left': async (env) => {
     same(await env.call('group.get', {}), null, 'the group before any');
