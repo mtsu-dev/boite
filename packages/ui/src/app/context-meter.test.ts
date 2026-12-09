@@ -92,3 +92,16 @@ test('a compaction that names no size leaves the ring empty and broken until the
   await waitFor(() => bar()?.dataset.pending === undefined);
   expect(Number(bar()!.dataset.percent)).toBeGreaterThan(0);
 });
+
+test('a new draft shows the empty ring, and its details say nothing is measured yet', async ({ app: _app }) => {
+  await waitFor(() => store.openThread?.id === 't-descriptors');
+  query<HTMLButtonElement>('[data-testid=new-thread]').click();
+  await waitFor(() => store.draft !== null && store.openThread === null);
+  const bar = () => document.querySelector<HTMLElement>('[data-testid=composer] .bar [data-testid=context-meter]');
+  await waitFor(() => bar() !== null);
+  expect(bar()!.dataset.percent).toBe('');
+  query<HTMLButtonElement>('[data-testid=context-trigger]').click();
+  await waitFor(() => document.querySelector('[data-testid=context-popup]') !== null);
+  expect(query('[data-testid=context-popup]').textContent).toContain('No measurement received from this agent yet.');
+  expect(query<HTMLButtonElement>('[data-testid=context-compact]').disabled).toBe(true);
+});

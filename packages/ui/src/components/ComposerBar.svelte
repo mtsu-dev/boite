@@ -345,8 +345,8 @@
         <span class="ui-chip signed-out" data-testid="composer-provider-off" title={sentence} aria-label={sentence}><span class="ui-label">{strings.providerSettings.off}</span></span>
       {/if}
     {/if}
-    {#if bound && showContext}
-      <!-- The context is its own quiet item of the row, after the chips that set something. -->
+    {#if showContext}
+      <!-- The context is its own quiet item of the row, after the chips that set something; a draft shows it empty. -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="context-control" oncontextmenu={(event) => controlMenu(event, store, 'header.context')}><ContextControl {store} /></div>
     {/if}
