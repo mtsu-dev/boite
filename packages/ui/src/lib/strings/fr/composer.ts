@@ -5,6 +5,9 @@ export const fr: Translation = {
   composer: {
     editing: 'Modification d’un message envoyé : l’envoi le remplace, avec tout ce qui suit, et restaure les fichiers que ces tours ont modifiés',
     editingQueued: 'Envoyez ou retirez les messages en attente avant de remplacer un message envoyé.',
+    sentAway: 'Message envoyé',
+    sentAwayDetail: 'Son fil le traite pendant que vous écrivez le suivant.',
+    openSent: 'Ouvrir le fil',
     draftCleared: 'Brouillon effacé',
     draftReplaced: 'Brouillon remplacé',
     editUnavailable: "Le fournisseur de ce fil est indisponible. Reconnectez-le avant de modifier un message envoyé.",

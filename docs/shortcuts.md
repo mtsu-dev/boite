@@ -9,7 +9,7 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | --- | --- |
 | Ctrl+K | Search threads, messages, projects and commands |
 | Ctrl+N | Start a new thread in the open project |
-| Ctrl+Enter | Send the message, then open a fresh draft with the same choices |
+| Ctrl+Enter | Send the message, then open a fresh draft with the same choices; Open thread on the toast goes to the message |
 | Ctrl+Shift+S | Stash the composer text, or take it back |
 | Ctrl+F | Find in this thread; Enter and Shift+Enter walk the matches |
 | Ctrl+Alt+C | Copy the last answer |

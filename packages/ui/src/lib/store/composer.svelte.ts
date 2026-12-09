@@ -11,6 +11,7 @@ import { DRAFT_STASH_KEY } from '../prefs';
 import { editPreviewMentions, insertPreviewMention } from '../preview-mentions';
 import { showPreviewReference } from '../preview-navigation';
 import { fill, strings } from '../strings';
+import { actionNotice } from '../action-notice.svelte';
 import { LocalizedError, usageError } from '../errors';
 import { unresolvedAssetId } from '../draft-attachments';
 import { secureId } from '../secure-id';
@@ -377,14 +378,14 @@ export class Composer {
     return (await this.submitOwned(prompt, choice, attachments, previewReferences)) !== null;
   }
 
-  private async submitOwned(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null } | null> {
+  private async submitOwned(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null; threadId: string } | null> {
     const draft = this.ctx.store.draft;
     const unpin = this.ctx.draftStartup.uploads.pin(attachments);
     try { return await this.submitCurrent(prompt, choice, attachments, previewReferences); }
     finally { unpin(); this.ctx.draftStartup.finish(draft); }
   }
 
-  private async submitCurrent(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null } | null> {
+  private async submitCurrent(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null; threadId: string } | null> {
     const s = this.ctx.store;
     const client = this.ctx.client;
     const clientGeneration = this.ctx.clientGeneration;
@@ -407,7 +408,8 @@ export class Composer {
     }
     s.remember(choice);
     if (s.openThread) {
-      return await s.send(prompt, s.openThread.id, attachments, previewReferences) ? { navigation } : null;
+      const threadId = s.openThread.id;
+      return await s.send(prompt, threadId, attachments, previewReferences) ? { navigation, threadId } : null;
     }
     const draft = s.draft;
     if (!draft) return null;
@@ -426,7 +428,7 @@ export class Composer {
     const originalDraft = this.adoptCreated(created, draft, composer, current);
     const followupNavigation = originalDraft ? await this.openCreated(created.id, owner, overlap) : null;
     if (!owner()) return null;
-    try { return await s.send(prompt, created.id, attachments, previewReferences) ? { navigation: followupNavigation } : null; }
+    try { return await s.send(prompt, created.id, attachments, previewReferences) ? { navigation: followupNavigation, threadId: created.id } : null; }
     finally {
       if (overlap && !originalDraft && owner() && this.ctx.threads.subscribedThreadId !== created.id && s.delegationSelectedAgentId !== created.id) {
         void client.call('threads.unsubscribe', { threadId: created.id }).catch(() => undefined);
@@ -499,7 +501,8 @@ export class Composer {
    * choice is what `submit` already remembered, so the draft's composer opens
    * on the provider, account, model, effort and mode the prompt just went out
    * with. The draft waits for the send, because creating a thread from a draft
-   * opens it and would otherwise take the new draft's place.
+   * opens it and would otherwise take the new draft's place. A toast then
+   * says the message went, with a way to its thread (`actionNotice`).
    */
   async submitAndDraft(
     prompt: string,
@@ -517,6 +520,9 @@ export class Composer {
       // Null names the drafts, which the send has made by now.
       s.startDraft(projectId, { fresh: true });
       s.draftChoice = { ...choice };
+      // The window left the thread the message went to: the toast says it went, and leads back.
+      const threadId = sent.threadId;
+      actionNotice.show({ title: strings.composer.sentAway, detail: strings.composer.sentAwayDetail, action: strings.composer.openSent, run: () => void s.open(threadId) });
     }
     return true;
   }
