@@ -40,7 +40,7 @@ export const strings = {
     linkConfirm: 'Connect',
     browserOrigins: 'Allowed browser origins',
     browserOriginsHint: 'Machines of the group, and the addresses they are served at, are allowed on their own. Add here only a page served by something outside the group. One exact http(s) origin per line.',
-    you: '{machine} (you)', youTag: '(you)',
+    you: '{machine} (you)', youTag: '(you)', nameEmpty: 'A machine needs a name: {machine} keeps this one.',
     pick: 'Machine whose settings these are',
     home: 'Settings', homeNone: 'Not shared', homeBadge: 'Settings',
     homeHint: 'The other machines follow the settings of this one: conversations, resources, keyboard and brain switches. A setting changed on another machine stays there and gets a star.',

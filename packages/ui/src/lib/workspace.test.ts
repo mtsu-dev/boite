@@ -1,5 +1,5 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
-import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace, workspace as app } from './workspace.svelte';
+import { isolated, listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace, workspace as app } from './workspace.svelte';
 import { reveal } from './reveal';
 import { primaryMachine } from './workspace-boot';
 import { Store, store as primary } from './store.svelte';
@@ -1841,4 +1841,9 @@ test('network signals every 2.5 seconds leave a handshake that takes 3 seconds t
     client.close();
     vi.useRealTimers();
   }
+});
+
+test('a right-to-left machine name is isolated, so the tag after it stays after it; a Latin one is left as it is', () => {
+  expect(isolated('תחנה')).toBe('⁨תחנה⁩');
+  expect(isolated('studio')).toBe('studio');
 });

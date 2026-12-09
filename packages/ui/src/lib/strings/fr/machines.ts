@@ -39,7 +39,7 @@ export const fr: Translation = {
     linkConfirm: 'Se connecter',
     browserOrigins: 'Origines navigateur autorisées',
     browserOriginsHint: "Les machines du groupe, et les adresses où elles sont servies, sont autorisées toutes seules. N'ajoutez ici qu'une page servie par quelque chose hors du groupe. Une origine http(s) exacte par ligne.",
-    you: '{machine} (vous)', youTag: '(vous)',
+    you: '{machine} (vous)', youTag: '(vous)', nameEmpty: 'Une machine a besoin d’un nom : {machine} garde celui-ci.',
     groupThreads: 'Fils des autres machines',
     options: 'Options de {machine}',
     groupThreadsHint: "Les agents des autres machines du groupe peuvent lancer des fils sur cette machine, dans ses projets, avec leur propre agent (boite thread new --machine), et ajouter ses dossiers comme projets (boite projects add --machine). Désactivé par défaut.",
