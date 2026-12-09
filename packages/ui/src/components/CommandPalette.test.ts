@@ -487,3 +487,19 @@ test('a failed follow-up message search clears stale mentions above the error hi
     expect(document.querySelectorAll('[data-section=mentions] [data-testid=palette-row]').length).toBe(0);
   });
 });
+
+test('a query finds the only machine by its name, and picking it opens Machines and updates', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  // Nothing typed lists no machine: like projects, machines wait for a query.
+  expect(rows().some((id) => id.startsWith('machine:'))).toBe(false);
+  const name = store.core?.hostname ?? 'local';
+  await type(name.slice(0, 5));
+  const machine = rows().find((id) => id.startsWith('machine:'));
+  expect(machine).toBeDefined();
+  document.querySelector<HTMLElement>(`[data-palette-id="${machine}"]`)!.click();
+  await vi.waitFor(() => expect(store.paletteOpen).toBe(false));
+  expect(store.page).toBe('settings');
+  expect(store.settingsTab).toBe('machines');
+});

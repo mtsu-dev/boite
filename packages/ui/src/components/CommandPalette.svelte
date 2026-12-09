@@ -2,7 +2,7 @@
   import { desktopShell } from '../lib/shell-platform';
   import { rowAsks } from '../lib/status-order';
   import { tick, untrack } from 'svelte';
-  import { CornerDownRight, MessageSquare, Search, X } from '@lucide/svelte';
+  import { CornerDownRight, MessageSquare, Monitor, Search, X } from '@lucide/svelte';
   import { MESSAGE_SEARCH_QUERY_LIMIT, RpcErrorCode, messageMatchRanges, messageSearchTerms, orderMessageMatches, type AgentProfile, type Project, type ProjectId, type SearchRange, type ThreadMessageMatch, type ThreadSummary } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import { Closing } from '../lib/closing.svelte';
@@ -21,7 +21,7 @@
   import type { Store } from '../lib/store.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { desktopSettings } from '../lib/settings-tabs';
-  import { workspace, type Machine } from '../lib/workspace.svelte';
+  import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import MachinePlace from './MachinePlace.svelte';
   import ProjectTile from './ProjectTile.svelte';
   import ThreadState from './ThreadState.svelte';
@@ -212,6 +212,12 @@
     return { items, places };
   });
 
+  /** Every machine by its name, its Machines and updates page once picked: a query finds it even when it is the only one. */
+  const MACHINE = 'machine:';
+  let machineItems = $derived(machines.map((machine): PaletteItem => ({
+    id: `${MACHINE}${machine.id}`, kind: 'machine', label: machineName(machine), keywords: `${machine.label} ${strings.palette.machineWords}`,
+  })));
+
   /** Plugin interfaces run on the window's own core, so their commands join its palette alone. */
   const PLUGIN_COMMAND = 'plugin-command:';
   let commandItems = $derived.by((): PaletteItem[] => [
@@ -226,7 +232,7 @@
   let sections = $derived.by((): PaletteSection[] => {
     // Keep the exit animation's rows without subscribing a closed search to live updates.
     if (!store.paletteOpen) return snapshot.sections;
-    const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...commandItems]);
+    const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...machineItems, ...commandItems]);
     const results = [...mentionRows.values()].map(row => row.item);
     if (results.length > 0) {
       const afterThreads = ranked.findLastIndex(section => section.kind === 'thread') + 1;
@@ -283,12 +289,23 @@
       void newThreadIn(item.id);
       return;
     }
+    if (item.kind === 'machine') {
+      void openMachine(item.id.slice(MACHINE.length));
+      return;
+    }
     if (item.id.startsWith(PLUGIN_COMMAND)) {
       const key = item.id.slice(PLUGIN_COMMAND.length);
       pluginUi.commands.find((command) => command.key === key)?.run({ threadId: store.openThread?.id ?? null });
       return;
     }
     runCommand(store, item.id, inShell);
+  }
+
+  /** That machine's Machines and updates page, its rename field and its updates. */
+  async function openMachine(id: string) {
+    const target = machines.find(machine => machine.id === id)?.store ?? store;
+    if (workspace.machines.length && workspace.active !== target) await workspace.select(target);
+    target.showSettings('machines', null, { here: true });
   }
 
   /** A fresh draft in that project on that machine, the keyboard in its composer. */
@@ -340,6 +357,7 @@
   function headingOf(section: PaletteSection): string {
     if (section.id === BOTS_SECTION) return strings.agents.heading;
     if (section.kind === 'project') return strings.palette.projects;
+    if (section.kind === 'machine') return strings.palette.machines;
     if (section.kind === 'command') return strings.palette.commands;
     if (section.kind === 'mention') return strings.palette.mentions;
     return strings.palette.groups[section.id as keyof typeof strings.palette.groups] ?? section.id;
@@ -422,6 +440,7 @@
                   {:else if place?.bot}<AgentAvatar kind="profile" id={place.bot.id} name={place.bot.name} avatar={place.bot.avatar} size={16} />
                   {:else if place?.thread?.teamId}<AgentAvatar kind="team" id={place.thread.teamId} name={place.thread.title} size={16} />
                   {:else if !place?.thread && item.kind === 'project' && place?.project}<ProjectTile project={place.project} store={place.machine.store} size={16} />
+                  {:else if item.kind === 'machine'}<Monitor size={15} strokeWidth={1.75} aria-hidden="true" />
                   {:else if place?.parent}<span class="sub-mark" aria-hidden="true"><CornerDownRight size={14} /></span>
                   {:else if place?.thread && place.project}<ProjectTile project={place.project} store={place.machine.store} size={16} />{/if}
                 </span>
@@ -448,6 +467,8 @@
                   <span class="state"><ThreadState thread={place.thread} {now} subagents={rowAsks(place.machine.store, place.thread.id)} away={place.machine.store.connection !== 'ready'} mark /></span>
                 {:else if item.kind === 'project' && place}
                   <span class="meta">{#if several}<MachinePlace host={hostMark(place.machine.label, place.machine.store.connection)} />{/if}<span class="ui-label">{strings.palette.newThread}</span></span>
+                {:else if item.kind === 'machine'}
+                  <span class="meta"><span class="ui-label">{strings.settings.tabs.machines}</span></span>
                 {:else if item.hint}
                   <span class="kbd ui-label-box"><span class="ui-label">{item.hint}</span></span>
                 {/if}
