@@ -567,6 +567,8 @@ test('an incognito draft starts a hidden conversation that leaving erases, and t
   store.setDraftProject(null);
   store.setDraftIncognito(true);
   expect(store.draft?.incognito).toBe(true);
+  // Not a row in the sidebar either, while it is only a draft.
+  expect(store.draftEntries.some(entry => entry.text.includes('Unsent secret'))).toBe(false);
   await store.flushDrafts();
   expect(Object.values(localStorage).some(value => value.includes('Unsent secret'))).toBe(false);
   expect(JSON.stringify(vi.mocked(writeDraftJournal).mock.calls)).not.toContain('Unsent secret');

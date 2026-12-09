@@ -14,6 +14,7 @@ export const fr: Translation = {
     nativeBrowse: "Choisir dans l'explorateur Windows",
     parent: 'Dossier parent',
     emptyFolder: 'Aucun sous-dossier',
+    folderRefused: { missing: "Ce dossier n'existe pas.", 'not-a-folder': "C'est un fichier, pas un dossier.", unreadable: "Boite ne peut pas ouvrir ce dossier." },
     unavailable: 'Connexion impossible',
     idle: 'Non connecté',
     connecting: 'Connexion',

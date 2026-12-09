@@ -1,0 +1,60 @@
+import { afterEach, expect, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { test } from '../test/fake-client';
+import CommandPalette from '../components/CommandPalette.svelte';
+import { handleAppKey } from './app-keys';
+import { isMac } from './keybindings';
+import { holdingPaletteKeys, takePaletteKeys } from './palette-typeahead';
+
+let view: ReturnType<typeof mount> | undefined;
+afterEach(() => {
+  if (view) unmount(view, { outro: false });
+  view = undefined;
+  takePaletteKeys();
+  document.body.replaceChildren();
+});
+
+const chord = () => new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: !isMac(), metaKey: isMac(), bubbles: true, cancelable: true });
+/** One key as the window sees it first; whether the field under it may still take it. */
+function press(target: HTMLElement, key: string): boolean {
+  return target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+}
+
+test('the keys typed after Ctrl+K, while the palette is still loading, go to its search field and not into the message box', async ({ ready }) => {
+  const { store } = await ready();
+  const box = document.body.appendChild(document.createElement('textarea'));
+  box.focus();
+  handleAppKey(chord(), { store, inShell: false, modal: false, quitHold: null });
+  expect(store.paletteOpen).toBe(true);
+  // The palette's code has not landed yet: the box lets go and the keys are held.
+  expect(document.activeElement).not.toBe(box);
+  expect(press(document.body, 'k')).toBe(false);
+  expect(press(document.body, 'u')).toBe(false);
+  expect(press(document.body, 'm')).toBe(false);
+  expect(press(document.body, 'Backspace')).toBe(false);
+  expect(press(document.body, 'q')).toBe(false);
+  view = mount(CommandPalette, { target: document.body, props: { store } });
+  flushSync();
+  const field = () => document.querySelector<HTMLInputElement>('[data-testid=palette-input]');
+  await vi.waitFor(() => expect(field()?.value).toBe('kuq'));
+  await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+  expect(holdingPaletteKeys()).toBe(false);
+  // Closed, it hands the keyboard back to the box it came from.
+  store.paletteOpen = false;
+  flushSync();
+  await vi.waitFor(() => expect(document.activeElement).toBe(box));
+});
+
+test('Escape before the palette drew closes it and gives the message box its keyboard back', async ({ ready }) => {
+  const { store } = await ready();
+  const box = document.body.appendChild(document.createElement('textarea'));
+  box.focus();
+  handleAppKey(chord(), { store, inShell: false, modal: false, quitHold: null });
+  expect(press(document.body, 'a')).toBe(false);
+  expect(press(document.body, 'Escape')).toBe(false);
+  expect(store.paletteOpen).toBe(false);
+  expect(document.activeElement).toBe(box);
+  expect(holdingPaletteKeys()).toBe(false);
+  // Nothing held any more: the next key is the box's again.
+  expect(press(box, 'b')).toBe(true);
+});

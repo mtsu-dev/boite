@@ -1,5 +1,5 @@
 /** Projects, their files and the Claude Code and Codex sessions they can import. */
-import { DEVICE_HOME_CREDENTIAL_STORES, DEVICE_SECRET_DIRS, PROJECT_NAME_MAX, RpcErrorCode, experimentStartRefusal, type ImportableSession, type Project, type Thread, type ThreadId, type Turn } from '@boite/contracts';
+import { DEVICE_HOME_CREDENTIAL_STORES, DEVICE_SECRET_DIRS, PROJECT_NAME_MAX, RpcErrorCode, experimentStartRefusal, type ImportableSession, type Project, type ProjectBrowseRefusedData, type Thread, type ThreadId, type Turn } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { missingFolder, pathKey } from './checks';
 import { FAKE_FILES, scoreFakeFile } from './files';
@@ -192,6 +192,10 @@ export function projectMethods(ctx: FakeContext) {
     'projects.archive': async (params) => archiveProject(ctx, params.projectId, params.archived ?? true),
     'projects.browse': async (params) => {
       const { path = '/workspace' } = params;
+      // A path under a "missing" segment is not there, as the core answers for a folder it cannot list.
+      if (missingFolder(path)) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: `projects.browse.path: cannot read directory "${path}": ENOENT: no such file or directory, scandir '${path}'`, data: { field: 'path', path, reason: 'missing', expected: 'a readable folder' } satisfies ProjectBrowseRefusedData });
+      }
       return {
         path, parent: path === '/' ? null : '/', directories: path === '/workspace' ? [
           { name: 'boite', path: '/workspace/boite' }, { name: 'notes', path: '/workspace/notes' }
@@ -209,6 +213,9 @@ export function projectMethods(ctx: FakeContext) {
     'projects.remove': async (params) => {
       const project = ctx.projects.find(p => p.id === params.projectId);
       if (!project) throw ctx.notFound('project', params.projectId);
+      if (project.kind === 'drafts') {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the drafts project cannot be removed: a thread with no folder lands in it', data: { field: 'projectId', projectId: project.id, expected: 'a project other than the drafts' } });
+      }
       if (ctx.agents.referencesProject(params.projectId)) {
         throw new RpcFailure({
           code: RpcErrorCode.Refused,

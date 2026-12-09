@@ -3,6 +3,7 @@ import type { KeybindingCommand } from '@boite/contracts';
 import { runCommand } from './commands.svelte';
 import { errorText } from './errors';
 import { closeTabs } from './panel-close';
+import { holdingPaletteKeys, holdPaletteKeys, takePaletteKeys } from './palette-typeahead';
 import { isQuitChord, type QuitHold } from './quit-hold';
 import type { Store } from './store.svelte';
 import { setZoom, stepZoom, wantedZoom, ZOOM_DEFAULT, zoomKey } from './zoom';
@@ -38,7 +39,14 @@ function panelKey(kind: 'changes' | 'files' | 'tasks'): AppKeyCommand {
 const appKeyCommands = new Map<KeybindingCommand, AppKeyCommand>([
   ['palette', (event, store) => {
     event.preventDefault();
-    store.paletteOpen = !store.paletteOpen;
+    if (store.paletteOpen) {
+      store.paletteOpen = false;
+      // Shut again before it drew: the keyboard goes back where it was.
+      if (holdingPaletteKeys()) takePaletteKeys().returnTo?.focus({ preventScroll: true });
+      return;
+    }
+    store.paletteOpen = true;
+    holdPaletteKeys(() => store.paletteOpen, () => { store.paletteOpen = false; });
   }],
   ['panel', (event, store) => {
     if (!store.openThread) return;

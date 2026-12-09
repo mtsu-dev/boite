@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ago, bytes, clockTime, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath } from './format';
+import { agentLabel, ago, bytes, clockTime, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath } from './format';
 import { setLocaleSetting } from './i18n.svelte';
 
 test('elapsed reads like a stopwatch', () => {
@@ -129,4 +129,13 @@ test('a project folder keeps its root and last two folders, the home folded to ~
   expect(shortPath('/srv/app')).toBe('/srv/app');
   expect(shortPath('/home/chris')).toBe('~');
   expect(shortPath('C:\\')).toBe('C:\\');
+});
+test('an agent whose one model carries its own name is named once, a distinct model follows its agent', () => {
+  const owner = {
+    providers: [{ id: 'echo', name: 'Echo' }, { id: 'claude', name: 'Claude' }],
+    modelsOf: (providerId: string) => (providerId === 'echo' ? [{ id: 'echo-1', name: 'Echo' }] : [{ id: 'opus', name: 'Opus' }])
+  };
+  expect(agentLabel(owner, { providerId: 'echo', accountId: 'a', model: 'echo-1' })).toBe('Echo');
+  expect(agentLabel(owner, { providerId: 'claude', accountId: 'a', model: 'opus' })).toBe('Claude · Opus');
+  expect(agentLabel(owner, { providerId: 'claude', accountId: 'a', model: null })).toBe('Claude');
 });

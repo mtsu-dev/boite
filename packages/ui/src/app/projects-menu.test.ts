@@ -103,6 +103,16 @@ test('removing a project asks first, and Cancel keeps it', async ({ app: _app })
   expect(store.projects.length).toBe(2);
 });
 
+test('Drafts cannot leave Boite: its menu offers no Remove and the fake core refuses it', async ({ app: _app }) => {
+  const project = await store.client!.call('projects.drafts', {});
+  projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=secrets]') !== null);
+  expect(document.querySelector('[data-testid=context-menu] [data-value=remove]')).toBeNull();
+  await expect(store.client!.call('projects.remove', { projectId: project.id })).rejects.toThrow('the drafts project cannot be removed');
+});
+
 test('a project rename belongs to its own machine and a prompt cannot follow a replaced client', async ({ app: _app, ready }) => {
   const remote = await ready({ delayMs: 0 });
   const project = remote.store.projects.find(p => p.id === 'p-boite')!;

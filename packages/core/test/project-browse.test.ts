@@ -25,6 +25,10 @@ test('folder browsing names only directories, navigates parents and refuses inva
   expect(await thrown(client.call('projects.browse', { path: 'relative' }))).toThrow('absolute directory path');
   expect(await thrown(client.call('projects.browse', { path: join(root, 'file.txt') }))).toThrow('projects.browse.path');
   expect(await thrown(client.call('projects.browse', { path: join(root, 'missing') }))).toThrow('missing');
+  // Why, for the form to say in the reader's language: nothing there, or a file.
+  const why = async (path: string) => { try { await client.call('projects.browse', { path }); } catch (error) { return (error as { rpc?: { data?: unknown } }).rpc?.data; } };
+  expect(await why(join(root, 'missing'))).toEqual({ field: 'path', path: join(root, 'missing'), reason: 'missing', expected: 'a readable folder' });
+  expect(await why(join(root, 'file.txt'))).toMatchObject({ field: 'path', reason: 'not-a-folder' });
   // A paired device browses too, for its Add a project form; access.test.ts holds its rules.
   expect(DEVICE_METHODS.has('projects.browse')).toBe(true);
 });

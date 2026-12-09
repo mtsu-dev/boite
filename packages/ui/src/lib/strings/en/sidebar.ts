@@ -97,7 +97,7 @@ export const strings = {
     customOrder: 'Custom order',
     moveProjectUp: 'Move project up',
     moveProjectDown: 'Move project down',
-    search: 'Search threads',
+    search: 'Search threads, messages, projects and commands',
     newThread: 'New thread',
     /** The phone header's new thread button where the row is narrow; its label stays `newThread`. */
     newShort: 'New',

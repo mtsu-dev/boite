@@ -12,6 +12,8 @@ export const strings = {
     nativeBrowse: 'Choose in Windows Explorer',
     parent: 'Parent folder',
     emptyFolder: 'No subfolders',
+    /** A typed path the machine cannot list, by why (`ProjectBrowseRefusedData`). */
+    folderRefused: { missing: 'That folder does not exist.', 'not-a-folder': 'That is a file, not a folder.', unreadable: 'Boite cannot open that folder.' },
     unavailable: 'Could not connect',
     idle: 'Not connected',
     connecting: 'Connecting',
