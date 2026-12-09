@@ -59,6 +59,7 @@ import type { TerminalsRpcEvents, TerminalsRpcMethods } from './terminals';
 import type { SharedProjectsRpcEvents, SharedProjectsRpcMethods } from './shared-projects';
 import type { ThreadsRpcEvents, ThreadsRpcMethods } from './threads';
 import type { ThreadFolderRpcMethods } from './thread-folder';
+import type { ThreadSnoozeRpcMethods } from './thread-snooze';
 import type { PromptSuggestionsRpcEvents } from './prompt-suggestions';
 import type { TodosRpcEvents, TodosRpcMethods } from './todos';
 import type { TraceRpcEvents, TraceRpcMethods } from './trace';
@@ -81,6 +82,7 @@ export * from './plugin-source';
 export * from './projects';
 export * from './threads';
 export * from './thread-folder';
+export * from './thread-snooze';
 export * from './rewind';
 export * from './thread-moves';
 export * from './owner-thread';
@@ -173,6 +175,7 @@ export interface RpcMethods extends
   ProjectsRpcMethods,
   ThreadsRpcMethods,
   ThreadFolderRpcMethods,
+  ThreadSnoozeRpcMethods,
   UsageRpcMethods,
   TurnsRpcMethods,
   MessagesRpcMethods,

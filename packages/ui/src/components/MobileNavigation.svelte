@@ -220,6 +220,12 @@
   $effect(() => { if (atWorkOnly && listShown && inRecent && !query && atWorkRows.length === 0) atWorkOnly = false; });
   const working = $derived(groupWorking && !atWorkShown ? rows.filter(row => groupWorkingThread(row.machine.store, row.thread)) : []);
   const attention = $derived(atWorkShown ? atWorkRows : groupWorking ? rows.filter(row => !groupWorkingThread(row.machine.store, row.thread)) : rows);
+  /** Hidden until later: Recent's threads put off until a time, soonest back first, in their own fold. */
+  const snoozed = $derived(inRecent && !atWorkShown
+    ? machines.flatMap(machine => machine.store.projects.flatMap(project => machine.store.threadsOf(project.id, true).map(thread => ({ machine, thread, project }))))
+        .filter(e => matches(e) && !e.project.archived && (!selected || (e.machine.id === selected.machine.id && e.project.id === selected.project.id)))
+        .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
+    : []);
 
   /** The list a conversation was opened from: Back returns to it. The landing conversation has none, so Back leaves. */
   let from = $state<'threads' | 'activity' | null>(null);
@@ -536,6 +542,13 @@
               </WindowList>
             </RecentGroup>
           {/if}
+          {#if snoozed.length > 0}
+            <RecentGroup kind="snoozed" count={snoozed.length} bind:open={projectThreadView.recent.snoozed}>
+              <WindowList items={snoozed} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('recent-snoozed')}>
+                {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
+              </WindowList>
+            </RecentGroup>
+          {/if}
           <RecentDone kind="archived" bind:open={projectThreadView.recent.archived} entries={recentGroups} {scrollRoot} {now} {query} onopen={() => show('chat')} />
         </div>
         {#if !query}{@render contacts()}{/if}
@@ -544,7 +557,7 @@
     {#if listScreen === 'activity' && rows.length === 0 && (query || inbox.contacts === 0)}
       <!-- Nothing waits: the app's one empty view, small, at the screen's optical middle as on the desktop page. -->
       <div class="activity-empty"><EmptyState line={strings.mobile.emptyActivity} testid="activity-empty" robot={null} small /></div>
-    {:else if listScreen !== 'activity' && rows.length === 0 && (query || workspace.view === 'recent' || groups.length === 0) && !(inRecent && !query && recentGroups.some(entry => entry.project.archivedThreads))}
+    {:else if listScreen !== 'activity' && rows.length === 0 && snoozed.length === 0 && (query || workspace.view === 'recent' || groups.length === 0) && !(inRecent && !query && recentGroups.some(entry => entry.project.archivedThreads))}
       <div class="empty-state">
         <span class="empty-icon"><MessageSquare size={24} /></span>
         <h2>{entries.length ? strings.mobile.noThreads : strings.mobile.emptyTitle}</h2>

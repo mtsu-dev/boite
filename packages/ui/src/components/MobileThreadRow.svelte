@@ -21,6 +21,7 @@
   import { feedAllow, feedOperation, feedQuestion, feedSecondary, feedVerbLabel, type FeedKind, type FeedVerb } from '../lib/activity-feed';
   import { feedAsk } from '../lib/feed-row';
   import { ago, exactTime } from '../lib/format';
+  import { snoozeBack } from '../lib/snooze';
   import DecisionActions from './DecisionActions.svelte';
   import ActivityKind from './ActivityKind.svelte';
   import ClampText from './ClampText.svelte';
@@ -79,7 +80,9 @@
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
       (work it last saw, ThreadState.svelte) already says it. */
   const chip = $derived(out && !placed && !where?.host?.away && form !== 'work');
-  const listLine = $derived(reason === undefined && (!!bot || !!where || chip || !!branch || pullRequest !== null));
+  /** Under Hidden until later: when the row comes back. */
+  const snoozed = $derived(reason === undefined && !thread.archived && thread.snoozedUntil != null ? snoozeBack(thread.snoozedUntil, now) : null);
+  const listLine = $derived(reason === undefined && (!!bot || !!where || chip || !!branch || pullRequest !== null || snoozed !== null));
   /** Activity: what the thread asks, in words, a question whole; nothing when its reason only names the place line's project. */
   const ask = $derived(reason === undefined ? null : feedQuestion(owner, thread.id) ?? feedAsk(owner, thread.id, { reason, place: where?.project }));
   /** Activity: the whole command the thread asks to run, read before Allow. */
@@ -112,7 +115,7 @@
       {#if bot}<ThreadBot {bot} attention={kind === 'waiting'} />{/if}
       {#if place}<span class="ui-label" use:wordFit={place}></span>{/if}
       {#if where?.host}<MachinePlace host={where.host} />{/if}
-      <ThreadRowDetails offline={chip} {pullRequest} {branch} />
+      <ThreadRowDetails offline={chip} {snoozed} {pullRequest} {branch} />
     </span>
     {#if since !== undefined}<time class="since ui-label" title={exactTime(since)}>{ago(since, now)}</time>{/if}
   </span>

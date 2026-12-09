@@ -98,6 +98,8 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
     recovery: core.threads?.resumes?.recoveryOf(thread) ?? null,
     pullRequestWatches: watches,
     wake: core.wakes?.of(thread.id) ?? null,
+    // Null, not absent, once it comes back, as above.
+    snoozedUntil: thread.archived ? null : core.snoozes?.of(thread.id) ?? null,
   };
 }
 

@@ -321,6 +321,12 @@ export interface ThreadSummary {
    * Null when none is pending; missing on older cores.
    */
   wake?: ThreadWake | null;
+  /**
+   * Hidden from the thread lists until then (`threads.snooze`); the core
+   * clears it when that time comes and the row comes back unread. Null when
+   * the thread is listed; missing on older cores.
+   */
+  snoozedUntil?: Timestamp | null;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

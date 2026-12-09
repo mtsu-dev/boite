@@ -1,5 +1,5 @@
 import type { MessageId, MessagePart, ProjectId, RpcParams, Thread, ThreadId, ThreadLoad, ThreadProgress, ThreadSummary } from '@boite/contracts';
-import { resumeAnchor } from '@boite/contracts';
+import { resumeAnchor, threadSnoozed } from '@boite/contracts';
 import { sameValue } from './plain-data';
 export { workingChildren, type WorkingChildren } from '@boite/contracts';
 
@@ -68,18 +68,25 @@ export function projectThread(thread: ThreadSummary, parent?: ThreadSummary): bo
   return thread.projectId !== null && !thread.agentSessionId && (!thread.parentThreadId || thread.parentIsBot === true || !!parent?.agentSessionId);
 }
 
-/** The live project conversations, indexed once per change of the rows. */
-export function threadsByProject(threads: readonly ThreadSummary[]): Map<ProjectId, ThreadSummary[]> {
+/**
+ * The live project conversations, indexed once per change of the rows, and
+ * apart those put off until later (`snoozedUntil`), soonest back first: they
+ * leave the lists until the core brings them back.
+ */
+export function threadsByProject(threads: readonly ThreadSummary[]): { groups: Map<ProjectId, ThreadSummary[]>; snoozed: Map<ProjectId, ThreadSummary[]> } {
   const groups = new Map<ProjectId, ThreadSummary[]>();
+  const snoozed = new Map<ProjectId, ThreadSummary[]>();
   const bots = new Map(threads.filter(thread => thread.agentSessionId).map(thread => [thread.id, thread]));
   for (const thread of threads) {
     // An incognito conversation stays off the lists: it lives on its own screen only.
     if (thread.archived || thread.incognito || !projectThread(thread, bots.get(thread.parentThreadId ?? ''))) continue;
-    const group = groups.get(thread.projectId!);
+    const into = threadSnoozed(thread) ? snoozed : groups;
+    const group = into.get(thread.projectId!);
     if (group) group.push(thread);
-    else groups.set(thread.projectId!, [thread]);
+    else into.set(thread.projectId!, [thread]);
   }
-  return groups;
+  for (const group of snoozed.values()) group.sort((a, b) => a.snoozedUntil! - b.snoozedUntil!);
+  return { groups, snoozed };
 }
 
 /**

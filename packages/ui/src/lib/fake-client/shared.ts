@@ -106,6 +106,8 @@ export function toSummary(thread: Thread): ThreadSummary {
   return {
     ...rest,
     incognitoParent: rest.incognitoParent === true,
+    // As the core: an archived row is never put off.
+    ...(rest.snoozedUntil === undefined ? {} : { snoozedUntil: thread.archived ? null : rest.snoozedUntil }),
     lastUserMessageAt: thread.messages.filter(m => m.role === 'user').at(-1)?.createdAt ?? null,
     runningSince: busy && started.length > 0 ? Math.min(...started) : null,
     // A watch still waiting on checks carries the request on, like a monitor.

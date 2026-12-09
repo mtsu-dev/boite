@@ -54,7 +54,7 @@ test('a phone menu has the short first level, find first, and the same named gro
   const options = { phone: true, showDone: true, prLoading: false, tools: [{ id: 'find', label: 'Find' }] };
   const ids = (items: MenuItem[]) => items.filter(item => !item.separator).map(item => item.id);
   const main = threadMenuItems(store, t, options);
-  expect(ids(main)).toEqual(['find', 'rename', 'retitle', 'pin', 'copy-thread-id', 'done', 'archive', 'more', 'delete']);
+  expect(ids(main)).toEqual(['find', 'rename', 'retitle', 'pin', 'copy-thread-id', 'snooze', 'done', 'archive', 'more', 'delete']);
   // The group carries its own rows: the phone's sheet opens it in place, no caller state.
   const group = main.find(item => item.id === 'more')?.items ?? [];
   expect(ids(group)).toEqual(['back', 'entrust', 'move']);
@@ -64,29 +64,29 @@ test('a phone menu has the short first level, find first, and the same named gro
 test('the row, header and phone menus share one order and grouping for what they all have', () => {
   const store = stub();
   agentDirectory(store).snapshot = { profiles: [{ id: 'mira', name: 'Mira', status: 'active', domain: '', avatar: '' }], entrusted: [] } as unknown as AgentsSnapshot;
-  const shared = new Set(['rename', 'retitle', 'pin', 'copy-thread-id', 'done', 'archive', 'more', 'delete']);
+  const shared = new Set(['rename', 'retitle', 'pin', 'copy-thread-id', 'snooze', 'done', 'archive', 'more', 'delete']);
   const order = (items: MenuItem[]) => items.filter(item => item.separator || shared.has(item.id))
     .map(item => item.separator ? '|' : item.id).join(' ').replace(/(\| )+/g, '| ').replace(/^\| |( \|)+$/g, '');
   const row = order(threadMenuItems(store, thread(), { open: false, showDone: true, prLoading: false }));
   const header = order(threadMenuItems(store, thread(), { showDone: true }));
   const phone = order(threadMenuItems(store, thread(), { phone: true, showDone: true }));
-  // A new title sits with Rename, both name the thread; the group holds where it goes.
-  expect(row).toBe('rename retitle pin copy-thread-id | done archive | more | delete');
+  // A new title sits with Rename, both name the thread; Hide until later sits with what takes the row off the list; the group holds where it goes.
+  expect(row).toBe('rename retitle pin copy-thread-id | snooze done archive | more | delete');
   expect(header).toBe(row);
   expect(phone).toBe(row);
 });
 
-test('a desktop menu keeps nine rows at most on its first level and names its one group, find first, no panel', () => {
+test('a desktop menu keeps ten rows at most on its first level and names its one group, find first, no panel', () => {
   const store = stub();
   agentDirectory(store).snapshot = { profiles: [{ id: 'mira', name: 'Mira', status: 'active', domain: '', avatar: '' }], entrusted: [] } as unknown as AgentsSnapshot;
   const options = { open: false, showDone: true, prLoading: false, tools: [{ id: 'find', label: 'Find' }] };
   const t = thread({ branch: 'boite/port' });
   const ids = (items: MenuItem[]) => items.filter(item => !item.separator).map(item => item.id);
   const main = threadMenuItems(store, t, options);
-  // A row's menu adds Open: the header's has find in its place, so both stay at nine.
-  expect(ids(main)).toEqual(['open', 'find', 'rename', 'retitle', 'pin', 'copy-thread-id', 'done', 'archive', 'more', 'delete']);
-  expect(ids(threadMenuItems(store, t, { ...options, open: undefined }))).toHaveLength(9);
-  expect(ids(threadMenuItems(store, t, { ...options, tools: [] }))).toHaveLength(9);
+  // A row's menu adds Open: the header's has find in its place, so both stay at ten.
+  expect(ids(main)).toEqual(['open', 'find', 'rename', 'retitle', 'pin', 'copy-thread-id', 'snooze', 'done', 'archive', 'more', 'delete']);
+  expect(ids(threadMenuItems(store, t, { ...options, open: undefined }))).toHaveLength(10);
+  expect(ids(threadMenuItems(store, t, { ...options, tools: [] }))).toHaveLength(10);
   // A transfer sign on the group: it moves the thread or hands it over, it sets nothing.
   expect(main.find(item => item.id === 'more')?.glyph).toBe(ArrowRightLeft);
   // The door says what a user does there, in words to act on: move it, give it to a bot.
@@ -112,7 +112,7 @@ test('a group of one is a row on the first level, not a submenu', () => {
   // A phone with no bot to give it to has no path row: the move is the group's only row.
   const t = thread();
   const ids = (items: MenuItem[]) => items.filter(item => !item.separator).map(item => item.id);
-  expect(ids(threadMenuItems(store, t, { showDone: true, phone: true }))).toEqual(['rename', 'retitle', 'pin', 'copy-thread-id', 'done', 'archive', 'move', 'delete']);
+  expect(ids(threadMenuItems(store, t, { showDone: true, phone: true }))).toEqual(['rename', 'retitle', 'pin', 'copy-thread-id', 'snooze', 'done', 'archive', 'move', 'delete']);
   expect(threadToolItems(store, t, { phone: true })).toEqual([]);
 });
 
@@ -147,4 +147,34 @@ test('a moved thread is pinned, archived and deleted from its menu, but a transf
   for (const status of ['moving', 'confirming'] as const) {
     expect(ids(thread({ machineMove: status === 'moving' ? { status, target } : { status, target, reason: '' } }))).toEqual(['open', 'copy-thread-id']);
   }
+});
+
+test('Hide until later opens the times it brings the thread back at, and a hidden thread offers Show now', () => {
+  const store = stub();
+  const ids = (items: MenuItem[]) => items.filter(item => !item.separator).map(item => item.id);
+  const row = threadMenuItems(store, thread(), { open: false, showDone: true }).find(item => item.id === 'snooze');
+  expect(row).toMatchObject({ label: 'Hide until later', submenu: true });
+  expect(row?.items?.[0]).toMatchObject({ back: true, label: 'Hide until' });
+  expect(ids(row?.items ?? []).slice(1)).toEqual(expect.arrayContaining(['snooze:hour', 'snooze:morning', 'snooze:week', 'snooze:custom']));
+  const hidden = thread({ snoozedUntil: Date.now() + 3_600_000 });
+  const items = threadMenuItems(store, hidden, { open: false, showDone: true });
+  expect(items.some(item => item.id === 'snooze')).toBe(false);
+  expect(items.find(item => item.id === 'unsnooze')).toMatchObject({ label: 'Show now', hint: expect.stringMatching(/^Back /) });
+  // Archived or incognito, nothing to hide from the lists.
+  expect(ids(threadMenuItems(store, thread({ archived: true }), { open: false }))).not.toContain('snooze');
+  expect(ids(threadMenuItems(store, thread({ incognito: true }), { open: false }))).not.toContain('snooze');
+});
+
+test('a picked time hides the thread until then, and Show now lists it again', () => {
+  const store = stub();
+  const rename = vi.fn();
+  const before = Date.now();
+  expect(pickThreadAction(store, thread(), 'snooze:hour', { rename })).toBe(true);
+  const [method, params] = store.client.call.mock.calls[0] as [string, { threadId: string; until: number }];
+  expect(method).toBe('threads.snooze');
+  expect(params.threadId).toBe('t1');
+  expect(params.until).toBeGreaterThanOrEqual(before + 3_600_000);
+  expect(params.until).toBeLessThanOrEqual(Date.now() + 3_600_000);
+  expect(pickThreadAction(store, thread(), 'unsnooze', { rename })).toBe(true);
+  expect(store.client.call).toHaveBeenLastCalledWith('threads.snooze', { threadId: 't1', until: null });
 });

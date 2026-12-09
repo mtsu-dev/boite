@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { threadsNeedingYou } from '../lib/app-rail';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { snoozeThread } from '../lib/snooze';
 import { workspace } from '../lib/workspace.svelte';
 import Sidebar from './Sidebar.svelte';
 
@@ -38,3 +39,30 @@ test('a machine out of reach keeps its project card\'s count of what needs the u
   expect(threadsNeedingYou([store])).toBeGreaterThanOrEqual(card());
 });
 
+
+test('a thread hidden until later leaves Recent for its fold, says when it comes back, and Show now lists it again', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  const thread = store.threadsOf('p-boite').find(t => !t.parentThreadId)!;
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('recent');
+  mounted = mount(Sidebar, { target: document.body, props: { store } });
+  await settle();
+  const row = () => document.querySelector(`[data-thread-id="${thread.id}"]`);
+  expect(row()).not.toBeNull();
+  expect(document.querySelector('[data-testid=recent-snoozed]')).toBeNull();
+  expect(await snoozeThread(store, thread.id, Date.now() + 3_600_000)).toBe(true);
+  // The row follows the core's thread.updated, sent before its answer.
+  await vi.waitFor(async () => { await settle(); expect(row()).toBeNull(); });
+  expect(store.threadsOf('p-boite').some(t => t.id === thread.id)).toBe(false);
+  const toggle = document.querySelector<HTMLButtonElement>('[data-testid=recent-snoozed-toggle]')!;
+  expect(toggle.textContent).toContain('Hidden until later');
+  toggle.click(); await settle();
+  expect(row()?.closest('[data-testid=recent-snoozed]')).not.toBeNull();
+  // The line under its title says when it comes back.
+  expect(document.querySelector('[data-testid=recent-snoozed] [data-testid=thread-snoozed]')?.textContent).toMatch(/^Back (today|tomorrow) at /);
+  expect(await snoozeThread(store, thread.id, null)).toBe(true);
+  await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=recent-snoozed]')).toBeNull(); });
+  expect(row()).not.toBeNull();
+  workspace.setView('projects');
+});

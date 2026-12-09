@@ -189,6 +189,9 @@
     if (!store.openThread) return;
     const pick = (action: string): void => {
       if (action === 'more') return contextMenu.follow(toolItems, pick);
+      // Another row with rows of its own (Hide until later) swaps them in the same way.
+      const rows = desktopItems.find(item => item.id === action && item.submenu)?.items;
+      if (rows) return contextMenu.follow(rows, pick);
       if (action === 'back') return contextMenu.follow(desktopItems, pick);
       titleAction(action);
     };

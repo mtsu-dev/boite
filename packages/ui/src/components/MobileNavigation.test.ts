@@ -4,6 +4,7 @@ import type { ThreadSummary } from '@boite/contracts';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { snoozeThread } from '../lib/snooze';
 import { workspace } from '../lib/workspace.svelte';
 import MobileNavigation from './MobileNavigation.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
@@ -221,7 +222,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   // A short first level, a new title beside Rename; with no bot to give it to, the move is a row of its own and the path stays on the desktop.
   const menuValues = () => Array.from(id(`mobile-thread-menu-${threadId}-menu`)?.querySelectorAll<HTMLElement>('[data-value]') ?? []).map(item => item.dataset['value']);
   const first = menuValues();
-  expect(first.length).toBeLessThanOrEqual(8);
+  expect(first.length).toBeLessThanOrEqual(9);
   expect(first.indexOf('retitle')).toBe(first.indexOf('rename') + 1);
   expect(first).toContain('move');
   expect(first).not.toContain('more');
@@ -609,4 +610,25 @@ test('the Mochis search lent to the header carries no thread display options, th
     expect(document.querySelector('[data-testid=mobile-search]')).not.toBeNull();
     expect(document.querySelector('[data-testid=mobile-grouping-options]')).toBeNull();
   } finally { release(); store.page = 'chat'; }
+});
+
+test('on a phone a thread hidden until later leaves Recent and Activity for the Recent fold, until it is shown again', async () => {
+  await onPhone();
+  const thread = store.threads.find(t => !t.parentThreadId && !t.archived && t.projectId !== null && !t.incognito && !t.agentSessionId)!;
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('recent');
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const row = () => document.querySelector<HTMLElement>(`[data-testid=mobile-row][data-thread-id="${thread.id}"]`);
+  expect(row()).not.toBeNull();
+  expect(await snoozeThread(store, thread.id, Date.now() + 3_600_000)).toBe(true);
+  // The row follows the core's thread.updated, sent before its answer.
+  await vi.waitFor(async () => { await settle(); expect(row()).toBeNull(); });
+  document.querySelector<HTMLButtonElement>('[data-testid=recent-snoozed-toggle]')!.click(); await settle();
+  expect(row()?.closest('[data-testid=recent-snoozed]')).not.toBeNull();
+  expect(row()?.querySelector('[data-testid=thread-snoozed]')?.textContent).toMatch(/^Back /);
+  expect(await snoozeThread(store, thread.id, null)).toBe(true);
+  await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=recent-snoozed]')).toBeNull(); });
+  expect(row()?.closest('[data-testid=recent-snoozed]') ?? null).toBeNull();
+  expect(row()).not.toBeNull();
 });

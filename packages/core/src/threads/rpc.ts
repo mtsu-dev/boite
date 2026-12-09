@@ -284,6 +284,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   core.router.register('threads.moveMachineCancel', params => core.threads.machineMoves.cancel(params.threadId));
   core.router.register('threads.recoverFolder', (params) => recoverFolder(core, params));
   core.router.register('threads.pin',(params) => core.threads.pin(params.threadId, params.pinned !== false));
+  core.router.register('threads.snooze', (params) => core.snoozes.set(params.threadId, params.until));
   core.router.register('threads.markRead', (params) => {
     core.threads.markRead(params.threadId, params.interruptionAt);
     return { ok: true } as const;
