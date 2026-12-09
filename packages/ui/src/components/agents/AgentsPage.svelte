@@ -50,6 +50,12 @@
   const labels = $derived(strings.agents);
   let focus = $state<AgentFocus | null>(null);
   let pane = $state<AgentPane | null>(null);
+  // A form's error leaves with the form (New mochi, engine settings), as a sheet's leaves with its pane.
+  let formShown: AgentFocus['kind'] | null = null;
+  $effect(() => {
+    const kind = focus?.kind ?? null;
+    untrack(() => { if (formShown !== null && formShown !== kind) view.error = ''; formShown = kind; });
+  });
   /** A phone went back to the list: the thread stays open behind it. */
   let listShown = $state(false);
   /** The pane a link asked for, opened once its agent's thread is on screen. */
