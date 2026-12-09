@@ -55,6 +55,17 @@ test('a failed or stopped subagent says why under its name, from its error, its 
   expect(open).toHaveBeenCalledWith('t-error');
 });
 
+test('a right-to-left title takes its own direction, so a cut keeps its start and the ellipsis lands at its end', () => {
+  const store = { pendingQuestions: [], pendingPermissions: [], subagentQuestions: () => [], modelOf: () => null, open: vi.fn() } as unknown as Store;
+  running = mount(DelegationActivity, { target: document.body, props: { store, agents: [agent('t-rtl', 'مراجعة شاملة للتحليل اللغوي', { status: 'done' })] } });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=delegation-activity]')!.click();
+  flushSync();
+  const name = document.querySelector<HTMLElement>('[data-testid=delegation-agent] .name')!;
+  expect(name.textContent).toBe('مراجعة شاملة للتحليل اللغوي');
+  expect(name.dir).toBe('auto');
+});
+
 test('a cause reads on two lines across the row at a 390 px phone and on a desktop, then ends on a word: no one-line rule and no narrow column hold it', async () => {
   // jsdom applies no component CSS: read the rules as Svelte compiles them, for the row and the run's card.
   const { compile } = await import('svelte/compiler');

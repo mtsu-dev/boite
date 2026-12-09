@@ -30,7 +30,8 @@
     {#if mark}<StatusMark {...mark} corner />{/if}
   </span>
   <span class="member-main">
-    <strong class="title"><span class="ui-label">{title}</span>{@render titleAside?.()}</strong>
+    <!-- dir="auto": a right-to-left title is cut at its own end, not at its start. -->
+    <strong class="title"><span class="ui-label" dir="auto">{title}</span>{@render titleAside?.()}</strong>
     {#if route || subtitle || context || chips}
       <span class="route" data-testid={routeTestId} title={route?.label}>
         {#if route}
