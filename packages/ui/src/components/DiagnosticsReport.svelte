@@ -73,12 +73,12 @@
         if (result.url) created = result.url;
         else error = result.error ?? '';
       }
-      // The button pressed is replaced by the next step: focus follows it, so the dialog keeps the keyboard and Escape.
-      await tick();
-      if (card && !card.contains(document.activeElement)) (card.querySelector<HTMLElement>('.actions .primary:not(:disabled)') ?? card).focus({ preventScroll: true });
     } catch (cause) {
       if (store.client === client) error = errorText(cause);
     } finally { busy = false; }
+    // The button pressed is replaced by the next step: focus follows it, so the dialog keeps the keyboard and Escape.
+    await tick();
+    if (card && (!card.contains(document.activeElement) || !document.activeElement?.isConnected)) (card.querySelector<HTMLElement>('.actions .primary:not(:disabled)') ?? card).focus({ preventScroll: true });
   }
 
   async function openForm() {

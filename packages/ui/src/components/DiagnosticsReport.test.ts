@@ -49,10 +49,13 @@ test('after Preview, focus moves to the step that replaced it, so Escape still c
   type('diagnostics-issue-title', 'Window froze');
   type('diagnostics-issue-description', 'It stopped answering after a turn.');
   const preview = one<HTMLButtonElement>('diagnostics-issue-preview-button')!;
+  // The dialog's first focus has landed: the press moves it to the button, as a click does.
+  await vi.waitFor(() => expect(document.activeElement).toBe(one('diagnostics-issue-title')));
   preview.focus();
+  expect(document.activeElement).toBe(preview);
   preview.click();
   await vi.waitFor(() => { flushSync(); expect(one('diagnostics-issue-preview')).not.toBeNull(); });
-  await vi.waitFor(() => expect(one('diagnostics-report-dialog')!.contains(document.activeElement)).toBe(true));
+  await vi.waitFor(() => expect(document.activeElement).toBe(one('diagnostics-issue-open') ?? one('diagnostics-issue-submit')));
   document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   flushSync();
   expect(one('diagnostics-report-dialog')!.classList.contains('closing')).toBe(true);
