@@ -50,12 +50,15 @@ export const MERGE_SCENARIOS: Record<string, Scenario> = {
     try {
       const ada = await mochi(`Ada${tag}`), bea = await mochi(`Bea${tag}`);
       await firstTurnsEnded(env, [ada.id, bea.id]);
+      // Ada's routine runs a command in her work folder, which stays: the plan counts it and the map names it. Neither folder holds a file.
+      await env.call('agents.routine.save', { value: { agentId: ada.id, name: 'Sunday', prompt: 'Do Sunday.', schedule: { kind: 'interval', everyMinutes: 60 }, enabled: true, check: 'git status --short', nextAt: null, lastTurnId: null, lastScheduledAt: null } });
       const preview = await env.call('agents.merge.preview', { agentIds: [ada.id, bea.id], into: bea.id });
       const listed = preview.candidates.find(candidate => candidate.agentId === ada.id);
       check(listed?.blocked === null && listed.status === 'paused' && listed.name === `Ada${tag}`, `Ada as the screen lists her: ${JSON.stringify(listed)}`);
       const plan = preview.plan;
       check(plan !== null && plan.into === bea.id && plan.agentIds.join() === [bea.id, ada.id].join() && plan.problems.length === 0, `the plan: ${JSON.stringify(plan)}, the mochis: ${JSON.stringify(preview.candidates.map(candidate => [candidate.name, candidate.blocked]))}`);
       check(plan.notebooks.slice(0, 2).map(book => `${book.name}:${book.from}`).join() === `bea${tag}:Bea${tag},ada${tag}:Ada${tag}`, `a notebook per mochi, named after it: ${JSON.stringify(plan.notebooks)}`);
+      check(plan.checks === 1 && plan.workFolders === undefined, `what stays in their work folders: ${JSON.stringify({ checks: plan.checks, workFolders: plan.workFolders })}`);
       check((await env.call('agents.merge.preview', { agentIds: [ada.id] })).plan === null, 'one mochi has a plan');
       await refused(env.call('agents.merge', { agentIds: [ada.id], into: ada.id, name: 'Solo' }), RpcErrorCode.Refused);
       await refused(env.call('agents.merge', { agentIds: [ada.id, 'agt_profile_elsewhere'], into: ada.id, name: 'Solo' }), RpcErrorCode.Refused);
@@ -83,6 +86,9 @@ export const MERGE_SCENARIOS: Record<string, Scenario> = {
       check(info?.undo === null && info.from.map(old => old.name).join() === `Bea${tag},Ada${tag}`, `the merged mochi's status: ${JSON.stringify(info)}`);
       const books = (await env.call('agents.notebooks.list', { agentId: merged.agentId })).notebooks.map(book => book.name);
       check(books.includes(`ada${tag}`) && books.includes(`bea${tag}`), `the merged mochi's notebooks: ${books.join()}`);
+      const map = (await env.call('agents.brain.get', { agentId: merged.agentId })).memory;
+      check(map.includes(`\n- Ada${tag}'s routines that run a command: "Ada${tag}: Sunday"; check that each works from your work folder before its next run.\n`) && !map.includes(`Bea${tag}'s routines`) && !map.includes('work folder stays'),
+        `the merged mochi's map: ${map}`);
       await refused(env.call('agents.merge', { agentIds: [ada.id, bea.id], into: bea.id, name: 'Again' }), RpcErrorCode.Refused);
 
       check((await env.call('agents.merge.undo', { agentId: merged.agentId })).agentIds.join() === [bea.id, ada.id].join(), 'the undo names the mochis it brought back');

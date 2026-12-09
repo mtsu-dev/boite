@@ -112,6 +112,12 @@ export const fr: Translation = {
       at: 'À',
       morningName: 'Point du matin',
     },
+    /** A mochi's work folder as the move window and the merge screen count it. */
+    workFolder: {
+      filesOne: '1 fichier', filesMany: '{count} fichiers',
+      /** Past what one look reads: both counts are floors. */
+      more: 'plus de {count} fichiers et dossiers', atLeast: 'au moins {size}',
+    },
     move: {
       label: 'Machine',
       menu: 'Déplacer vers une machine',
@@ -154,7 +160,16 @@ export const fr: Translation = {
         grantsOne: '1 accès à un compte', grantsMany: '{count} accès à des comptes',
         picture: 'son image (trop volumineuse pour suivre)',
         messagesOne: '1 message antérieur aux extraits', messagesMany: '{count} messages antérieurs aux extraits',
+        /** The folder its thread ran in, which stays here: `{files}` and `{size}` from `workFolder`. */
+        workFolder: 'son dossier de travail ({files}, {size})',
       },
+      /** Its routines that run a command: they go, and the command runs there in a new work folder. */
+      checksOne: '1 routine lance une commande : vérifiez-la sur {machine}.',
+      checksMany: '{count} routines lancent une commande : vérifiez-les sur {machine}.',
+      /** After `checksOne` or `checksMany` when both machines' systems are known and differ. */
+      checksOs: '{source} est sous {here} et {machine} sous {there}.',
+      /** The systems a machine runs, by `Os`. */
+      os: { windows: 'Windows', linux: 'Linux', macos: 'macOS' },
       merged: 'Après le déplacement, vous ne pourrez plus défaire le regroupement de {names}. Les mochis d\'origine restent archivés sur {source}.',
       recall: 'Ses anciens fils restent archivés sur {source}. Depuis {machine}, {name} ne peut pas y faire de recherche.',
       brainProblem: '{name} ne peut pas être déplacé : {problem}',
@@ -192,6 +207,11 @@ export const fr: Translation = {
       none: 'aucun',
       oldLabel: 'Les anciens',
       old: 'archivés, pas supprimés : vous pouvez défaire',
+      /** Their work folders, which stay where they are: `{files}` and `{size}` from `workFolder`. */
+      workLabel: 'Dossiers de travail',
+      work: '{files} ({size}) : tout reste en place ; {name} démarre dans un dossier vide',
+      /** Its routines that run a command, which runs in its new folder from then on. */
+      checksOne: '1 routine lance une commande : vérifiez-la', checksMany: '{count} routines lancent une commande : vérifiez-les',
       submit: 'Regrouper',
       merging: 'Regroupement…',
       pickTwo: 'Cochez au moins deux mochis.',

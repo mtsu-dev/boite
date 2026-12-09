@@ -3,7 +3,7 @@
   import { X } from '@lucide/svelte';
   import type { AgentMergeCandidate, AgentMergePreview, AgentMergeResult } from '@boite/contracts';
   import { mergeRequestId, undoReason } from '../../lib/agent-merge.svelte';
-  import { memorySize, planLines, problemText, rulesLine } from '../../lib/agent-merge-plan';
+  import { memorySize, planLines, problemText, rulesLine, workLine } from '../../lib/agent-merge-plan';
   import { AgentsView, statusOf } from '../../lib/agents.svelte';
   import { avatarLit } from '../../lib/avatar-lit';
   import { Closing } from '../../lib/closing.svelte';
@@ -64,6 +64,8 @@
   const lines = $derived(plan ? planLines(plan, name.trim() || face?.name || '') : null);
   /** Their rules past what a turn reads: where each one's go, said as part of the plan, not as a problem. */
   const rules = $derived(plan ? rulesLine(plan) : null);
+  /** Their work folders, which stay where they are, and the routines whose command to check. */
+  const work = $derived(plan ? workLine(plan, name.trim() || face?.name || '') : null);
   const ready = $derived(!!plan && plan.problems.length === 0 && name.trim().length > 0 && !busy);
   /** Why the merge just made cannot be undone yet, as the merged mochi's status says: its first turn runs at once, and greys the undo until it ends. */
   const undoBlocked = $derived.by(() => {
@@ -271,6 +273,12 @@
                   <div class="line" data-testid="merge-rules"><dt>{words.rulesLabel}</dt><dd>
                     <span>{rules.split}</span>
                     {#if rules.shared}<span class="hint">{rules.shared}</span>{/if}
+                  </dd></div>
+                {/if}
+                {#if work}
+                  <div class="line" data-testid="merge-work"><dt>{words.workLabel}</dt><dd>
+                    <span>{work.work}</span>
+                    {#if work.checks}<span class="hint">{work.checks}</span>{/if}
                   </dd></div>
                 {/if}
                 <div class="line"><dt>{words.oldLabel}</dt><dd>{words.old}</dd></div>
