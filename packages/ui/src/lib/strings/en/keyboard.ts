@@ -13,6 +13,14 @@ export const strings = {
     change: 'Change the shortcut',
     reset: 'Back to the default',
     resetAll: 'Reset all',
+    resetAllAsk: 'Put all {count} changed shortcuts back on their defaults?',
+    resetAllAskOne: 'Put the changed shortcut back on its default?',
+    cancelled: 'Recording cancelled. The shortcut did not change.',
+    reserved: {
+      quit: '{keys} quits the desktop app when held and cannot be changed.',
+      zoom: '{keys} sizes the interface in the desktop app and cannot be changed.'
+    },
+    duplicate: '{keys} for "{command}": "{other}" already runs on these keys. "{command}" keeps its default.',
     clear: 'Remove the shortcut',
     conflict: '{chord} already runs "{command}". Move it here?',
     replace: 'Move it here',

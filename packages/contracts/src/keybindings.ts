@@ -186,6 +186,17 @@ export function parseChord(text: string): { ok: true; chord: Chord } | { ok: fal
 }
 
 /**
+ * The chords the desktop app keeps for itself, whatever the file says: Ctrl+Q
+ * (Cmd+Q) quits when held, Ctrl with =, +, - or 0 sizes the interface. Shift
+ * does not free a zoom key, since `+` is Shift+= on many keyboards.
+ */
+export function reservedChord(chord: Chord): 'quit' | 'zoom' | null {
+  if (!(chord.mod || chord.ctrl || chord.meta) || chord.alt) return null;
+  if (chord.key === 'q' && !chord.shift) return 'quit';
+  return ['=', '+', '-', '_', '0'].includes(chord.key) ? 'zoom' : null;
+}
+
+/**
  * `parseChord`, and the chord fits the command: a wheel command takes a wheel
  * chord and nothing else, a key's command never the wheel. The core, the
  * Keyboard page and the fake all ask this one.
@@ -193,6 +204,10 @@ export function parseChord(text: string): { ok: true; chord: Chord } | { ok: fal
 export function parseChordFor(command: KeybindingCommand, text: string): ReturnType<typeof parseChord> {
   const parsed = parseChord(text);
   if (!parsed.ok) return parsed;
+  const reserved = reservedChord(parsed.chord);
+  if (reserved !== null) {
+    return { ok: false, reason: `"${text}" is the desktop app's own ${reserved === 'quit' ? 'quit key' : 'zoom key'} and cannot be given to a command` };
+  }
   const wheel = parsed.chord.key === 'wheel';
   if (isWheelCommand(command) && !wheel) {
     return { ok: false, reason: `"${text}" is a key, and ${command} runs on the wheel: give it a chord ending on wheel, like mod+wheel` };

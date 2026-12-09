@@ -24,6 +24,23 @@ describe('the keyboard table', () => {
     expect(table.archive).toEqual({ text: null, chord: null, custom: false });
   });
 
+  test('a file entry on keys another command holds is refused and names it, never left to shadow it', () => {
+    const table = resolveBindings({ palette: 'mod+p', sidebar: 'mod+p' }, false);
+    expect(table.palette).toMatchObject({ text: 'mod+p', custom: true });
+    expect(table.palette.refused).toBeUndefined();
+    // The later entry keeps its default, so both commands still run.
+    expect(table.sidebar).toMatchObject({ text: 'mod+s', custom: true, refused: 'palette' });
+    expect(commandForKey(table, key({ key: 's', ctrlKey: true }), false)).toBe('sidebar');
+    // A default holds its keys against an entry, `ctrl` and `mod` alike off a Mac.
+    expect(resolveBindings({ pin: 'ctrl+k' }, false).pin).toEqual({ text: null, chord: null, custom: true, refused: 'palette' });
+    // Keys moved away free them, the way Move it here writes the file.
+    expect(resolveBindings({ palette: null, sidebar: 'mod+k' }, false).sidebar.refused).toBeUndefined();
+    expect(resolveBindings({ palette: 'mod+s', sidebar: 'mod+k' }, false).sidebar.refused).toBeUndefined();
+    // A terminal's command shares the page's keys, as Ctrl+N does.
+    expect(resolveBindings({ 'terminal-new': 'mod+shift+t' }, false)['terminal-new'].refused).toBeUndefined();
+    for (const mac of [false, true]) expect(Object.values(resolveBindings({}, mac)).filter(entry => entry.refused)).toEqual([]);
+  });
+
   test('a chord matches its exact modifiers, and mod is Ctrl here and Cmd on a Mac', () => {
     const modB = resolveBindings({ sidebar: 'mod+b' }).sidebar.chord!;
     expect(matchesChord(key({ key: 'b', ctrlKey: true }), modB, false)).toBe(true);
