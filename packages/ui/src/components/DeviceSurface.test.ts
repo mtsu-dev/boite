@@ -8,6 +8,7 @@ import { watchDevices } from '../lib/device-watch';
 import { offeredCards } from '../lib/surface-labels';
 import { liveViews } from '../lib/live-view.svelte';
 import DeviceSurface from './DeviceSurface.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 
 let app: ReturnType<typeof mount> | undefined, client: FakeClient, store: Store;
 const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } };
@@ -30,7 +31,7 @@ test('the panel opens an emulator, shows its screen once booted and taps in scre
   const calls = vi.spyOn(client, 'call');
   app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
   // Nothing open yet: the machine's devices, and why iOS is not among them.
-  expect(document.querySelector('[data-testid=device-reason]')!.textContent).toContain('iOS Simulators need macOS with Xcode.');
+  expect(document.querySelector('[data-testid=device-reason]')!.textContent).toBe('iOS: iOS Simulators run only on a Mac with Xcode.');
   const open = document.querySelectorAll<HTMLButtonElement>('[data-testid=device-open]');
   expect(open).toHaveLength(2);
   open[0]!.click(); await settle();
@@ -359,4 +360,25 @@ test('screenshots stay, and say why, while the stream is off or this browser can
     expect(document.querySelector('[data-testid=device-stream-note]')!.textContent).toContain('cannot decode the live video');
     expect(document.querySelector('[data-testid=device-frame]')).not.toBeNull();
   } finally { vi.unstubAllGlobals(); }
+});
+
+test('what this machine lacks reads in the app\'s language, and an older core\'s own reason as it sent it', async () => {
+  const list = client.call.bind(client);
+  let older = false;
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const reply = await list(method as never, params as never);
+    if (method !== 'devices.list' || !older) return reply;
+    const hosts = (reply as { hosts: { platforms: { missing?: string }[] }[] }).hosts;
+    for (const host of hosts) for (const platform of host.platforms) delete platform.missing;
+    return reply;
+  }) as typeof client.call);
+  await setLocaleSetting('fr');
+  try {
+    app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=device-reason]')?.textContent).toBe('iOS : les simulateurs iOS ne tournent que sur un Mac avec Xcode.'));
+    expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain('appuyez sur Ouvrir sur un appareil ci-dessous');
+    older = true;
+    await unmount(app); app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=device-reason]')?.textContent).toBe('iOS: iOS Simulators need macOS with Xcode.'));
+  } finally { await setLocaleSetting('en'); }
 });

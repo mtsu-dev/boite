@@ -79,7 +79,7 @@ export function devicesMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
     'devices.list': async ({ threadId }) => {
       thread(threadId);
       return {
-        hosts: [{ id: LOCAL_DEVICE_HOST, name: 'This computer', platforms: [{ platform: 'android', available: true }, { platform: 'ios', available: false, reason: 'iOS Simulators need macOS with Xcode.' }] }],
+        hosts: [{ id: LOCAL_DEVICE_HOST, name: 'This computer', platforms: [{ platform: 'android', available: true }, { platform: 'ios', available: false, reason: 'iOS Simulators need macOS with Xcode.', missing: 'macos' }] }],
         devices: devices.map(device => ({ ...device })),
         sessions: list(threadId),
         liveStream: ctx.settingsInForce().deviceStream === true

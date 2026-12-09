@@ -31,8 +31,9 @@ then around an `adb` on your PATH.
    then opens on it.
 2. Press Show on the card "This agent controls a device on" your machine.
    Nothing is captured before that. Hide stops it again.
-3. To open one yourself, press **+** in the Device surface, then Open on the
-   device you want. A platform that is missing says why.
+3. To open one yourself, press Open on the device you want in the Device
+   surface. Once a device is open, **+** lists the others. A platform that is
+   missing says what to install; press Refresh once it is installed.
 4. On Android, tap or drag on the screen. The bar under it has Back, Home,
    Recent apps, Rotate, Power button, Enter and a delete key. Rotate works on
    an emulator, and on a phone with the live device stream.

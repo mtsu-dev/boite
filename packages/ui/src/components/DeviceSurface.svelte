@@ -409,7 +409,7 @@
       {#if list}
         {#each list.hosts as host (host.id)}
           {#each host.platforms.filter(one => one.reason) as platform (platform.platform)}
-            <p class="muted reason" data-testid="device-reason">{platform.platform === 'ios' ? 'iOS' : 'Android'}: {platform.reason}</p>
+            <p class="muted reason" data-testid="device-reason">{platform.missing ? strings.devicePanel.missing[platform.missing] : `${platform.platform === 'ios' ? 'iOS' : 'Android'}: ${platform.reason}`}</p>
           {/each}
         {/each}
         {#if list.devices.length === 0}<p class="muted">{strings.devicePanel.none}</p>{/if}
