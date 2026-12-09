@@ -224,7 +224,8 @@ export class CoreSettings {
   }
 
   configureTelemetry(mode: TelemetryState['mode'], countChoice = true): Promise<TelemetryState> {
-    return this.#telemetryCall('telemetry.configure', { mode, countChoice });
+    // Off is never counted, even by an older core that would still report it.
+    return this.#telemetryCall('telemetry.configure', { mode, countChoice: countChoice && mode !== 'off' });
   }
 
   retryTelemetryDeletion(): Promise<TelemetryState> {

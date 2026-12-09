@@ -908,7 +908,8 @@ test('regular Stop cancels queued children separately and pauses the team when s
 
 test('telemetry handlers retain export and deletion state through the typed dispatcher', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
-  expect(await client.call('telemetry.state', {})).toEqual({ mode: 'basic', configured: true, pendingDeletion: false });
+  // A fresh fake host has not picked, as on the real core: nothing is sent yet.
+  expect(await client.call('telemetry.state', {})).toEqual({ mode: 'off', configured: true, pendingDeletion: false, undecided: true });
   await expect(client.call('telemetry.export', {})).rejects.toMatchObject({ code: RpcErrorCode.InvalidParams });
   await client.call('telemetry.configure', { mode: 'enhanced' });
   expect(await client.call('telemetry.export', {})).toEqual({ events: [], truncated: false });
