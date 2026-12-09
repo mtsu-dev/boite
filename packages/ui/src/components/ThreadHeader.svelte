@@ -151,7 +151,12 @@
   });
 
   /** The view's own tool, first on the menu. A phone has no Ctrl+F: this row is its way to the find bar. */
-  let tools = $derived.by((): MenuItem[] => thread ? [{ id: 'find', preload: 'find', label: strings.palette.find, glyph: Search }] : []);
+  /** A thread that handed work out also opens its Subagents tab from here, as from the button beside Stop. */
+  let handedOut = $derived(!!thread && (store.threads.some(row => row.parentThreadId === thread.id) || store.workflowsOf(thread.id).length > 0));
+  let tools = $derived.by((): MenuItem[] => thread ? [
+    { id: 'find', preload: 'find', label: strings.palette.find, glyph: Search },
+    ...(handedOut ? [{ id: 'subagents', label: strings.delegation.showTeam, glyph: UsersRound }] : [])
+  ] : []);
   /**
    * One menu on a desktop and a phone: find, then the frequent actions, then
    * the named group, which opens in place (`Menu.svelte`): its bot, its title,
@@ -171,6 +176,7 @@
     else if (action === 'thread-branch' && open.branch) void store.copy(open.branch);
     else if (action === 'thread-pr' && pullRequest) void openExternal(pullRequest.url);
     else if (action.startsWith('watch:')) void store.unwatchPullRequest(open.id, action.slice('watch:'.length));
+    else if (action === 'subagents') store.showTeam();
     else if (action === 'find') {
       store.findOpen = true;
       store.findRequest += 1;
