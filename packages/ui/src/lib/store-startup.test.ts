@@ -71,7 +71,8 @@ test('abandoning an in-flight preparation releases its exact id again after the 
   expect(store.threads.some(row => row.id === 'stale-thread')).toBe(false);
 });
 
-test('sending a draft after removing Drafts restores the project without claiming a stale preparation', async ({ ready }) => {
+// Drafts cannot leave Boite: the refused removal leaves the draft where it was, and its send lands there.
+test('removing Drafts is refused, and a draft sent after it lands in the drafts as before', async ({ ready }) => {
   visible();
   const { store, client } = await ready();
   const spy = vi.spyOn(client, 'call');
@@ -84,15 +85,14 @@ test('sending a draft after removing Drafts restores the project without claimin
   await vi.waitFor(() => expect(store.draftsProject?.id).toBe(first.projectId));
   // The draft has no project of its own: it lists under the drafts.
   expect(store.draftEntries.find(entry => entry.active)).toMatchObject({ projectId: first.projectId });
-  const oldPreparations = callsOf(spy, 'drafts.prepare').map(([, params]) => (params as RpcParams<'drafts.prepare'>).preparationId);
   await store.removeProject(first.projectId);
-  expect(store.draft).toMatchObject({ projectId: null });
+  expect(store.error).toContain('the drafts project cannot be removed');
+  expect(store.draftsProject?.id).toBe(first.projectId);
   expect(store.composerStates[DRAFT_STASH_KEY]?.text).toBe('Sort my photos');
+  store.error = null;
   expect(await store.submit('Sort my photos', store.draftChoice!)).toBe(true);
   const created = callsOf(spy, 'threads.create').at(-1)![1] as RpcParams<'threads.create'>;
   expect(created.projectId).toBe(first.projectId);
-  expect(created.projectId).toBe(store.draftsProject?.id);
-  expect(oldPreparations).not.toContain(created.preparationId);
   expect(store.error).toBeNull();
 });
 

@@ -415,7 +415,10 @@ test.each([false, true])('an offline draft (incognito=%s) starts on the core and
   await desk.client.settled();
   desk.store.queuePrompt('draft', { text: 'Start the migration', attachments: [] }, { choice: desk.store.defaultChoice() });
   desk.store.composerStates.draft!.text = '';
-  expect(desk.store.draftEntries.find(entry => entry.text === 'Start the migration')?.queued).toBe('waiting');
+  // An incognito draft is in no list: the prompt it holds waits in its box instead.
+  if (incognito) expect(desk.store.draftEntries.some(entry => entry.text === 'Start the migration')).toBe(false);
+  else expect(desk.store.draftEntries.find(entry => entry.text === 'Start the migration')?.queued).toBe('waiting');
+  expect(desk.store.composerStates.draft?.queued.map(entry => entry.text)).toEqual(['Start the migration']);
   await desk.client.restore();
   let startedId = '';
   await vi.waitFor(async () => {
