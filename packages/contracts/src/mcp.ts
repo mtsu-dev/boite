@@ -135,12 +135,14 @@ export interface McpProbeResult {
    * `commandMissing`, a stdio server whose command is not installed on this
    * machine; `timeout`, a server that did not answer before the test's
    * deadline; `exited`, a stdio server that ended before it answered, as a
-   * program that is not an MCP server does. `error` keeps the detail.
+   * program that is not an MCP server does; `signIn`, a server that signs in
+   * and is not connected, or whose sign-in was withdrawn. `error` keeps the
+   * detail either way.
    */
   failure?: McpProbeFailure;
 }
 
-export type McpProbeFailure = 'commandMissing' | 'timeout' | 'exited';
+export type McpProbeFailure = 'commandMissing' | 'timeout' | 'exited' | 'signIn';
 
 /** One installed server as a mochi's settings show it. */
 export interface McpConnector {

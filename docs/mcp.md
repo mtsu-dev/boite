@@ -24,9 +24,11 @@ Only the owner opens this page; a paired device does not have it.
    again. Expand the tool count to see the available tools, or use the error
    to diagnose the connection: it says when the server's command is not
    installed on that machine, when the command stopped before it answered (it
-   may not be an MCP server, or need other arguments), or when the server did
-   not answer in time. A test waits at most about 12 seconds; **Cancel** stops
-   waiting sooner. The server's switch and **Edit** stay usable meanwhile.
+   may not be an MCP server, or need other arguments), when the server did
+   not answer in time, or when a server that signs in is not connected yet
+   (select **Connect** or **Reconnect** on its row first). A test waits at
+   most about 12 seconds; **Cancel** stops waiting sooner. The server's switch
+   and **Edit** stay usable meanwhile.
 
 Choose **Add custom server** to supply your own command and arguments
 (`stdio`) or an HTTP endpoint (`HTTP`). Enter one command argument per line.

@@ -336,6 +336,11 @@ test('a test leaves the switch and Edit alone, can be cancelled, and says why it
   await waitFor(() => !document.querySelector('[data-testid=mcp-probe-failure]'));
   answer!({ ok: false, latencyMs: 12_000, tools: [], failure: 'timeout', error: 'The MCP server did not answer before the test deadline' });
   await waitFor(() => text('[data-testid=mcp-probe-failure]') === 'Fetch did not answer in time. Check that it is running and that its address is right.');
+
+  click('[aria-label="Test Fetch"]');
+  await waitFor(() => !document.querySelector('[data-testid=mcp-probe-failure]'));
+  answer!({ ok: false, latencyMs: 1, tools: [], failure: 'signIn', error: 'This MCP server needs its owner to sign in again in Boite (Settings, MCP Servers)' });
+  await waitFor(() => text('[data-testid=mcp-probe-failure]') === 'Fetch is not signed in. Select Connect or Reconnect on this server, finish on the sign-in page, then test again.');
 });
 
 test('a new server says what it needs, is kept off when its command is missing, and a program that is not an MCP server is named so', async ({ app: _app }) => {

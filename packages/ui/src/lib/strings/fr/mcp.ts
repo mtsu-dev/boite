@@ -55,6 +55,7 @@ export const fr: Translation = {
     needsNode: 'Nécessite Node.js (npx) sur cette machine.',
     needsUv: 'Nécessite uv (uvx) sur cette machine.',
     folderMissing: 'Il n’y a pas de dossier à {path} sur cette machine. Choisissez un dossier qui existe.',
+    testSignIn: '{name} n’est pas connecté. Choisissez Connecter ou Reconnecter sur ce serveur, terminez sur la page de connexion, puis relancez le test.',
     testFailed: 'Le test a échoué.',
     toolCount: '{count} outils',
     oneTool: '1 outil',

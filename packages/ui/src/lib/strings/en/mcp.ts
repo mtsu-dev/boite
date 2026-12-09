@@ -53,6 +53,7 @@ export const strings = {
     needsNode: 'Needs Node.js (npx) on this machine.',
     needsUv: 'Needs uv (uvx) on this machine.',
     folderMissing: 'There is no folder at {path} on this machine. Choose a folder that exists.',
+    testSignIn: '{name} is not signed in. Select Connect or Reconnect on this server, finish on the sign-in page, then test again.',
     testFailed: 'The test failed.',
     toolCount: '{count} tools',
     oneTool: '1 tool',

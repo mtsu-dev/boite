@@ -361,6 +361,17 @@ describe('echo driver', () => {
     expect(await latecomer.call('permissions.list', {})).toEqual([]);
   });
 
+  test('a quoted "question", as a delegation letter\'s origin field carries it, is data and asks nothing', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    let asked = 0;
+    client.on('question.asked', (request) => { if (request.threadId === threadId) asked += 1; });
+    const prompt = 'Boite delegation messages.\n[{"id":"l1","origin":"question","from":"thr_child","text":"Child asks: pick one"}]';
+    const { finished } = await startTurn(client, threadId, prompt, 10000);
+    expect((await finished).status).toBe('done');
+    expect(asked).toBe(0);
+    expect(await client.call('questions.list', { threadId })).toEqual([]);
+  });
+
   test('a question draws a card, is listed while it waits, and the answer comes back', async () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);

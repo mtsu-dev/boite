@@ -124,9 +124,11 @@ const TOOL_CONTEXT_TOKENS = 25;
 /**
  * A directive in brackets, plus the bare word `question`: the fake agent asks
  * one whenever a prompt mentions it, which is what the end to end run types.
+ * A quoted `"question"` is a JSON value, such as the origin of the delegation
+ * letter that tells a parent its child asks something: data, never a directive.
  */
 const DIRECTIVE =
-  /\[(?:sleep:\d+|tool-stream|tool(?::\d+)?|command:\d+|diff|doc|image|permission(?::\d+)?|question|think|compact(?:-unmeasured)?|spawn:[^\]]*|process|flood:\d+|error|notice|capacity:\d+|usage-limit:-?\d+)\]|\bquestion\b/g;
+  /\[(?:sleep:\d+|tool-stream|tool(?::\d+)?|command:\d+|diff|doc|image|permission(?::\d+)?|question|think|compact(?:-unmeasured)?|spawn:[^\]]*|process|flood:\d+|error|notice|capacity:\d+|usage-limit:-?\d+)\]|(?<!")\bquestion\b(?!")/g;
 
 function parsePrompt(prompt: string): Segment[] {
   const segments: Segment[] = [];
