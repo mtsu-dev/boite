@@ -291,6 +291,25 @@ export function moveItems(store: Store, thread: Pick<ThreadSummary, 'id' | 'pend
   return thread.pendingMove ? [move, { id: 'move-cancel', label: strings.threadMove.cancelMove }] : [move];
 }
 
+/**
+ * A thread working in a folder of its own inside Drafts: that folder can
+ * become a project, the thread moving into it, so a draft that grew keeps its
+ * files and its conversation. Not the drafts folder itself, nor a thread that
+ * cannot change project.
+ */
+export function canMakeProject(store: Pick<Store, 'projects' | 'owner'>, thread: ThreadSummary): boolean {
+  const project = store.projects.find(one => one.id === thread.projectId);
+  // Compared without the end separator and the case a Windows path ignores.
+  const key = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return store.owner && canMove(thread) && project?.kind === 'drafts' && key(thread.cwd) !== key(project.path);
+}
+
+/** The folder added as a project, then the thread moved there; false when either was refused (the banner says why). */
+export async function makeFolderProject(store: Store, thread: ThreadSummary): Promise<boolean> {
+  const project = await store.addProject(thread.cwd, { navigate: false });
+  return project !== null && (await store.move(thread.id, project.id)) !== null;
+}
+
 /** Answers a pick of `moveItems`' rows; false for any other row. */
 export function pickMoveItem(store: Store, thread: Pick<ThreadSummary, 'id' | 'projectId'>, action: string, anchor?: HTMLElement | null): boolean {
   if (action === 'move') openMovePicker(store, thread, anchor);

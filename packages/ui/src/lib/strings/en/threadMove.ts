@@ -22,6 +22,8 @@ export const strings = {
       open: 'Open thread',
     },
     moveTo: 'Move to project',
+    /** A draft's own folder in Drafts becomes a project, the thread in it. */
+    makeProject: 'Make its folder a project',
     /** A project put away, in the picker: moving a thread there brings it back. */
     archivedProject: '{project} (archived)',
     noOtherProject: 'No other project',

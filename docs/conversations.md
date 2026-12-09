@@ -166,6 +166,9 @@ The folder keeps its name when the title changes later.
 - The drafts folder is not a git repository, so the Worktree switch is hidden
   there.
 - Under the message box, Work in a folder of mine opens a folder instead.
+- A draft that grew can become a project: right-click its row, or press and
+  hold it on a phone, then Make its folder a project. Its folder is added as
+  a project named after the folder, and the conversation moves into it.
 - On Windows, Boite follows a Documents folder that OneDrive or you moved. On
   Linux it reads the Documents folder your desktop sets.
 - A paired phone can start a draft too.

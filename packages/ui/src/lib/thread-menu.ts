@@ -1,11 +1,11 @@
-import { Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, GitPullRequest, Laptop, MessageSquare, PencilLine, Pin, PinOff, Sparkles, Trash2, X } from '@lucide/svelte';
+import { Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, FolderPlus, GitPullRequest, Laptop, MessageSquare, PencilLine, Pin, PinOff, Sparkles, Trash2, X } from '@lucide/svelte';
 import { machineMoveLocks, type ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { separator, type MenuItem } from './menu';
 import { markDone, markDoneBlocker } from './recent.svelte';
 import { archiveThread } from './archive';
 import { canDeleteThread, deleteThread } from './thread-removal';
-import { canMove, moveItems, pickMoveItem } from './thread-move.svelte';
+import { canMakeProject, canMove, makeFolderProject, moveItems, pickMoveItem } from './thread-move.svelte';
 import { entrustItems, pickEntrustItem } from './thread-entrust';
 import { workspace } from './workspace.svelte';
 import { strings } from './strings';
@@ -44,6 +44,7 @@ function placeItems(store: Store, thread: ThreadSummary, options: ThreadMenuOpti
   return [
     ...(options.place ?? []),
     ...(canMove(thread) ? moveItems(store, thread).map(item => ({ ...item, glyph: item.id === 'move-cancel' ? X : FolderInput })) : []),
+    ...(canMakeProject(store, thread) ? [{ id: 'make-project', label: strings.threadMove.makeProject, glyph: FolderPlus }] : []),
     ...(options.phone ? [] : [
       { id: 'copy', label: strings.sidebar.copyPath, glyph: Copy, title: thread.cwd },
       ...(options.prLoading === undefined || !thread.branch || thread.branch === 'HEAD' ? [] : [{ id: 'pr', label: strings.machines.refreshPr, glyph: GitPullRequest, disabled: options.prLoading }])
@@ -165,6 +166,7 @@ export function pickThreadAction(store: Store, thread: ThreadSummary, action: st
     case 'pin': void store.pin(thread.id, !thread.pinned); return true;
     case 'done': void markDone(store, thread); return true;
     case 'archive': void archiveThread(store, thread.id); return true;
+    case 'make-project': void makeFolderProject(store, thread); return true;
     case 'rename': view.rename(); return true;
     case 'retitle': void store.retitle(thread.id); return true;
     case 'copy-thread-id': void store.copy(thread.id); return true;

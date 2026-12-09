@@ -14,6 +14,7 @@ const stub = () => ({
   retitling: [],
   composerStates: {},
   threads: [thread()],
+  projects: [],
   moveBlocked: () => false,
   openThread: null,
   panelOpen: false,
@@ -147,4 +148,21 @@ test('a moved thread is pinned, archived and deleted from its menu, but a transf
   for (const status of ['moving', 'confirming'] as const) {
     expect(ids(thread({ machineMove: status === 'moving' ? { status, target } : { status, target, reason: '' } }))).toEqual(['open', 'copy-thread-id']);
   }
+});
+
+test('a thread in a folder of its own in Drafts can make that folder a project and stay in it', async () => {
+  const store = Object.assign(stub(), {
+    projects: [{ id: 'p-drafts', name: 'Drafts', path: '/docs/Boite', kind: 'drafts' }, { id: 'p1', name: 'Port', path: '/w' }],
+    addProject: vi.fn(async (path: string) => ({ id: 'p-new', name: 'Plan', path })),
+    move: vi.fn(async () => thread({ projectId: 'p-new' }))
+  });
+  const draft = thread({ projectId: 'p-drafts', cwd: '/docs/Boite/2026-12-08 Plan' });
+  const ids = (t: ThreadSummary) => threadToolItems(store, t, { open: false, showDone: true, prLoading: false }).map(item => item.id);
+  expect(ids(draft)).toContain('make-project');
+  // A thread of a project already has one; the drafts folder itself is no project of its own; a sub-thread follows its parent.
+  for (const other of [thread(), thread({ projectId: 'p-drafts', cwd: '/docs/Boite' }), { ...draft, parentThreadId: 't0' }]) expect(ids(other)).not.toContain('make-project');
+  expect(threadToolItems(store, draft, { open: false })).toContainEqual(expect.objectContaining({ id: 'make-project', label: 'Make its folder a project' }));
+  expect(pickThreadAction(store, draft, 'make-project', { rename: () => {} })).toBe(true);
+  await vi.waitFor(() => expect(store.move).toHaveBeenCalledWith('t1', 'p-new'));
+  expect(store.addProject).toHaveBeenCalledWith('/docs/Boite/2026-12-08 Plan', { navigate: false });
 });
