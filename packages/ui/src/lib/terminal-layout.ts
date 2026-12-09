@@ -59,14 +59,17 @@ export function firstLayout(threadId: ThreadId): TerminalLayout {
 }
 
 /**
- * The id of the next shell: the lowest `term-N` no pane holds, as T3 Code numbers
- * them. `running` adds the shells the core runs that this layout does not show,
- * opened by another window, so a new tab never lands on one of them.
+ * The id of the next shell: the thread's first if it closed, else the lowest
+ * `term-N` no pane holds, as T3 Code numbers them. `running` adds the shells
+ * the core runs that this layout does not show, opened by another window, so
+ * a new tab never lands on one of them.
  */
 export function nextPane(threadId: ThreadId, layout: TerminalLayout | null, running: readonly string[] = []): string | null {
   const panes = new Set([...(layout === null ? [] : panesOf(layout)), ...running.filter((id) => isThreadTerminal(threadId, id))]);
   if (panes.size >= MAX_THREAD_TERMINALS) return null;
   const taken = new Set([...panes].map((pane) => paneNumber(threadId, pane)));
+  // The first shell closed comes back first: the core names the others `term-2` to `term-16` only.
+  if (!taken.has(1)) return threadTerminalId(threadId);
   let n = 2;
   while (taken.has(n)) n++;
   return threadTerminalId(threadId, `term-${n}`);

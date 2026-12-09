@@ -6,6 +6,7 @@ export const strings = {
     headNone: 'None yet',
     headLive: '{count} at work',
     headDone: '{count} done',
+    headDoneOne: '{count} done',
     hasQuestion: 'A subagent has a question',
     answerQuestion: 'Open {title} to answer',
     nativeHeading: 'Started by the provider',
@@ -38,8 +39,10 @@ export const strings = {
     countAskingOne: '1 needs you',
     countAsking: '{count} need you',
     countDone: '{count} done',
+    countDoneOne: '{count} done',
     failed: '{count} failed',
     stopped: '{count} stopped',
+    stoppedOne: '{count} stopped',
     elapsed: 'Elapsed time',
     /** One subagent's mark in the unfolded list. */
     rowState: { working: 'Working', asking: 'Needs you', done: 'Done', failed: 'Failed', stopped: 'Stopped' },

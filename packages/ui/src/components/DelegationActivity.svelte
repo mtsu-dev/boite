@@ -48,9 +48,9 @@
     const all: { state: RowState; text: string }[] = [
       { state: 'working', text: working ? fill(strings.delegation.countWorking, { count: String(working) }) : '' },
       { state: 'asking', text: asks ? (asks === 1 ? strings.delegation.countAskingOne : fill(strings.delegation.countAsking, { count: String(asks) })) : '' },
-      { state: 'done', text: done ? fill(strings.delegation.countDone, { count: String(done) }) : '' },
+      { state: 'done', text: done ? fill(done === 1 ? strings.delegation.countDoneOne : strings.delegation.countDone, { count: String(done) }) : '' },
       { state: 'failed', text: failed ? fill(strings.delegation.failed, { count: String(failed) }) : '' },
-      { state: 'stopped', text: stopped ? fill(strings.delegation.stopped, { count: String(stopped) }) : '' }
+      { state: 'stopped', text: stopped ? fill(stopped === 1 ? strings.delegation.stoppedOne : strings.delegation.stopped, { count: String(stopped) }) : '' }
     ];
     return all.filter(count => count.text);
   });

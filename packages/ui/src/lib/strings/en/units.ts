@@ -8,6 +8,7 @@ export const strings = {
     milliseconds: 'ms',
     seconds: 's',
     tokens: 'tokens',
+    tokenOne: 'token',
     days: 'days',
     /** A day in a short clock: `2d 03h` of work. */
     day: 'd'

@@ -14,13 +14,13 @@
 
 <div class="tabs" role="tablist" aria-label={strings.board.tabs} data-testid="drawer-tabs">
   <button type="button" class="ghost tab ui-label" role="tab" aria-selected={current === 'board'} class:selected={current === 'board'}
-    data-testid="drawer-tab-board" data-preload-view="board" onclick={() => { if (current !== 'board') store.showBoard(); }}>
-    <SquareKanban size={14} aria-hidden="true" />{strings.board.open}
+    title={strings.board.open} data-testid="drawer-tab-board" data-preload-view="board" onclick={() => { if (current !== 'board') store.showBoard(); }}>
+    <SquareKanban size={14} aria-hidden="true" /><span class="name">{strings.board.open}</span>
   </button>
   {#if store.owner}
     <button type="button" class="ghost tab ui-label" role="tab" aria-selected={current === 'terminal'} class:selected={current === 'terminal'}
-      data-testid="drawer-tab-terminal" data-preload-view="terminal" onclick={() => { if (current !== 'terminal') store.toggleTerminal(); }}>
-      <SquareTerminal size={14} aria-hidden="true" />{strings.terminal.title}
+      title={strings.terminal.title} data-testid="drawer-tab-terminal" data-preload-view="terminal" onclick={() => { if (current !== 'terminal') store.toggleTerminal(); }}>
+      <SquareTerminal size={14} aria-hidden="true" /><span class="name">{strings.terminal.title}</span>
     </button>
   {/if}
 </div>
@@ -50,4 +50,10 @@
 
   .tab:not(.selected):hover { background: var(--color-hover); color: var(--color-foreground); }
   .tab.selected { background: var(--color-active); color: var(--color-foreground); }
+
+  /* A terminal header short of room (TerminalDrawer.svelte) keeps the glyphs, named in their tooltips: its shell tabs need the width. */
+  @container drawer-head (max-width: 640px) {
+    .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .tab { padding: 0; width: var(--control-sm); justify-content: center; }
+  }
 </style>

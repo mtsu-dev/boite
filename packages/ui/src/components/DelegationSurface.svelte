@@ -50,7 +50,7 @@
   /** "2 at work, 3 done": the head's words, the panel's own name being on its door. */
   let headParts = $derived.by(() => {
     const live = liveAgents.length + liveRuns.length, done = doneAgents.length + doneRuns.length;
-    const parts = [live && fill(strings.delegation.headLive, { count: String(live) }), done && fill(strings.delegation.headDone, { count: String(done) })].filter(Boolean) as string[];
+    const parts = [live && fill(strings.delegation.headLive, { count: String(live) }), done && fill(done === 1 ? strings.delegation.headDoneOne : strings.delegation.headDone, { count: String(done) })].filter(Boolean) as string[];
     return parts.length ? parts : [strings.delegation.headNone];
   });
   let headline = $derived(headParts.join(', '));
@@ -185,7 +185,7 @@
   {@const progress = runProgress(entry)}
   <button type="button" class="member" data-testid="delegation-run" data-run-id={entry.id} onclick={() => showRun(entry.id)}>
     <AgentExecutionRow title={entry.name} mark={workflowTone(entry.status, true)}
-      subtitle={fill(strings.workflow.steps, { done: String(progress.done), total: String(progress.total) })}
+      subtitle={fill(progress.done === 1 ? strings.workflow.stepsOne : strings.workflow.steps, { done: String(progress.done), total: String(progress.total) })}
       outcome={isLive(entry) ? null : strings.workflow.status[entry.status]} status={entry.status}
       startedAt={entry.createdAt} finishedAt={entry.finishedAt} active={entry.status === 'running'} />
   </button>

@@ -245,7 +245,10 @@ export class Terminals {
       done();
     }
     const active = this.layouts[threadId]!.active;
-    const state = await this.openTerminal(threadId, 80, 24, terminalIdOf(threadId, active));
+    // A shell this window already draws keeps its screen's size: opened at 80
+    // columns again, it wraps lines where the screen does not and paints over its prompt.
+    const size = this.sessions.get(active)?.size ?? { cols: 80, rows: 24 };
+    const state = await this.openTerminal(threadId, size.cols, size.rows, terminalIdOf(threadId, active));
     if (state === null && this.ctx.client === client && this.layouts[threadId]?.active === active && panesOf(this.layouts[threadId]!).length === 1) this.hideTerminal(threadId);
   }
 

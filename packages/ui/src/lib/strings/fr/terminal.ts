@@ -13,6 +13,8 @@ export const fr: Translation = {
     splitRight: 'Diviser à droite',
     splitDown: 'Diviser en bas',
     closeTab: "Fermer l'onglet",
+    scrollLeft: 'Faire défiler les onglets vers la gauche',
+    scrollRight: 'Faire défiler les onglets vers la droite',
     resizePanes: 'Redimensionner la division',
     find: 'Chercher dans le terminal',
     history: 'Commandes récentes',

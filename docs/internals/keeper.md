@@ -41,12 +41,13 @@ flowchart LR
   sources, `dist/main.js --keeper` from the bundle, `boite-core --keeper` from
   the compiled binary, which `compiled-main.ts` sends to the keeper before the
   core loads.
-- Under a systemd user service whose main process is the core, the keeper
-  starts in a transient unit, `boite-keeper-<hash>-v<protocol>`, with the
-  core unit's `MemoryHigh`, `MemoryMax` and `CPUWeight`. A process that only
-  left the core's session would still be in the core's cgroup, and
-  `KillMode=mixed` kills that cgroup when the core stops. Anywhere else it
-  starts in a session of its own and writes to `<dataDir>/logs/keeper.log`.
+- Under a systemd user service, whether its main process is the core or the
+  desktop shell that started it (`userServiceOf` in `keeper/launch.ts`), the
+  keeper starts in a transient unit, `boite-keeper-<hash>-v<protocol>`, with
+  the unit's `MemoryHigh`, `MemoryMax` and `CPUWeight`. A process that only
+  left the core's session would still be in the unit's cgroup, which its
+  `KillMode` signals when the unit stops or restarts. Anywhere else it starts
+  in a session of its own and writes to `<dataDir>/logs/keeper.log`.
 - One keeper per data directory and protocol. Its socket is
   `$XDG_RUNTIME_DIR/boite/keeper-<sha256(dataDir)[0:12]>-v2.sock` (0600, the
   directory 0700), since a data directory deep in a home can pass the 104 or

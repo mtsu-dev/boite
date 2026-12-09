@@ -17,6 +17,7 @@ import { browserBridge } from './browser-bridge';
 import { rightPanel } from './right-panel.svelte';
 import { readStoredEndpoint, storeEndpoint } from './endpoint';
 import { pendingSwitch } from './switch-notice';
+import type { TerminalSession } from './terminal-session.svelte';
 
 test('opening the drawer starts its shell before a view mounts and shares an in-flight start', async ({ store, client }) => {
   await store.open(store.threads[0]!.id);
@@ -44,6 +45,25 @@ test('opening the drawer starts its shell before a view mounts and shares an in-
     await store.closeTerminal(`terminal:${threadId}`);
     expect(store.terminalShown(threadId)).toBe(false);
   } finally { release(); spy.mockRestore(); }
+});
+
+test('showing the drawer again keeps a running shell at the size its screen told it', async ({ store, client }) => {
+  await store.open(store.threads[0]!.id);
+  const threadId = store.openThread!.id;
+  const spy = vi.spyOn(client, 'call');
+  const opens = () => spy.mock.calls.filter(([method]) => method === 'terminals.open').map(([, params]) => params as RpcParams<'terminals.open'>);
+  try {
+    store.toggleTerminal();
+    await vi.waitFor(() => expect(opens()).toHaveLength(1));
+    // The screen measured its pane and told the shell 132 by 40.
+    class Screen { size = { cols: 132, rows: 40 }; dispose(): void {} focus(): void {} }
+    store.terminalSession(`terminal:${threadId}`, () => Promise.resolve(null), Screen as unknown as typeof TerminalSession);
+    store.toggleTerminal();
+    store.toggleTerminal();
+    await vi.waitFor(() => expect(opens()).toHaveLength(2));
+    // A shell left at 80 columns wraps its line where the screen does not: the prompt is drawn over.
+    expect(opens()[1]).toMatchObject({ cols: 132, rows: 40 });
+  } finally { spy.mockRestore(); }
 });
 
 test('an older core keeps output arriving before the lazy terminal view attaches', async ({ store, client }) => {

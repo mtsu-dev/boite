@@ -10,8 +10,11 @@ that runs it.
 ## Open the panel
 
 1. Press Panel in the conversation header.
-2. Pick a surface in the panel's menu. With the menu showing, one letter
-   opens a surface too: B the Browser, D the Device panel, M Messages.
+2. Pick a surface in the panel's menu. Its search field takes what you type:
+   a few letters keep the surfaces that match, and Enter opens the first.
+   An empty panel shows a card per surface with its letter in the corner;
+   with the pointer or the keyboard in the panel, that letter opens it: B the
+   Browser, D the Device panel, M Messages.
 3. Press **+** in the tab strip to open another surface beside the first.
 4. Drag the panel's left edge to resize it. A double click on the edge, or
    Home, restores the default width (420 px), and Escape cancels a drag.

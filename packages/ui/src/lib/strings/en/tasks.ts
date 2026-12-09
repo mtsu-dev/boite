@@ -13,6 +13,7 @@ export const strings = {
     headOpen: '{count} to do',
     headWaiting: '{count} awaiting you',
     headDone: '{count} done',
+    headDoneOne: '{count} done',
     addPlaceholder: 'Add a todo',
     add: 'Add',
     // The chip on a claimed card. Short enough to leave the card's own text

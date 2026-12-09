@@ -12,6 +12,8 @@ export const strings = {
     splitRight: 'Split right',
     splitDown: 'Split down',
     closeTab: 'Close the tab',
+    scrollLeft: 'Scroll the tabs left',
+    scrollRight: 'Scroll the tabs right',
     resizePanes: 'Resize the split',
     find: 'Find in the terminal',
     history: 'Recent commands',
