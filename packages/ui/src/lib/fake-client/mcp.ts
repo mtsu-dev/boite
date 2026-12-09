@@ -118,7 +118,7 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
         throw invalid(error.field, error.expected);
       }
       // As the core: a new stdio server whose command this machine lacks is saved switched off. The demo machine lacks `no-such-*`.
-      if (input.id === undefined && server.enabled && server.transport === 'stdio' && /^no-such-/.test(server.command ?? '')) server = { ...server, enabled: false };
+      if (input.id === undefined && server.enabled && server.transport === 'stdio' && (server.command ?? '').startsWith('no-such-')) server = { ...server, enabled: false };
       tested.delete(server.id);
       // Tokens are for one URL: another one, or no sign-in, forgets them.
       const before = servers.find(old => old.id === server.id);
