@@ -303,7 +303,7 @@ describe('terminals', () => {
     expect(await client.call('terminals.list', { threadId })).toEqual([]);
   }, 30_000);
 
-  test("a thread's shell finds the boite CLI on its PATH, as the thread's agents do", async () => {
+  test("a thread's shell finds the boite CLI on its PATH, as the thread's agents do, and runs it as the owner", async () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);
     const cliDir = harness.core.cliDir;
@@ -316,6 +316,10 @@ describe('terminals', () => {
       const env = spawn.mock.calls[0]![3].env;
       const key = Object.keys(env).find(name => name.toUpperCase() === 'PATH')!;
       expect(env[key]!.split(delimiter)[0]).toBe(cliDir!);
+      // The thread is its default --thread; no agent credential makes it speak as the agent.
+      expect(env['BOITE_THREAD_ID']).toBe(threadId);
+      expect(env['BOITE_AGENT_TOKEN']).toBeUndefined();
+      expect(env['BOITE_CORE_URL']).toBeUndefined();
     } finally {
       spawn.mockRestore();
       if (chosen === undefined) delete process.env['BOITE_TERMINAL_SHELL'];

@@ -60,8 +60,8 @@ each prompt; nothing is written into your own files.
   cursor to the pointer.
 - Links in the output open in your browser on a click.
 - The `boite` command is on the shell's PATH, as it is for the conversation's
-  agent: `boite help` lists what it does, such as `boite workflow list`. Typed
-  here, it acts as you, not as the agent.
+  agent, and works on this conversation: `boite help` lists what it does, such
+  as `boite workflow list`. Typed here, it acts as you, not as the agent.
 
 ## Keys
 
