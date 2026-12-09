@@ -34,6 +34,19 @@ Chrome says "Google Chrome", and it never updates, so it falls behind the
 version every other visitor of a site runs. Both are things a bot check reads.
 A machine meant to browse the public web installs Chrome stable.
 
+`browser status` names the browser found (`browser`: its path, then the brand
+and full version its client hints give, once a launch has read them;
+`browserBrand` in `browser/chromium.ts`). One that names only "Chromium", as
+Chrome for Testing and Chromium builds do, gets a warning in the log when its
+identity is read, a second line in `browser status`, and the same sentence
+after the note of a Cloudflare or Akamai refusal page (`withBrowserAdvice` in
+`browser/challenge.ts`): some sites refuse it, and Chrome stable, once
+installed, is used unless `BOITE_BROWSER` names another.
+
+The core never passes `--no-sandbox`. Chrome refuses to start as root without
+it, so a browser that runs with it was given it by a wrapper on `PATH` or by
+the executable `BOITE_BROWSER` names.
+
 `BOITE_BROWSER` names the executable instead, and is then the only place
 looked at. It names the browser of the Chrome engine only: while the desktop
 app hosts a profile ([Engine of a profile](#engine-of-a-profile)) the core looks

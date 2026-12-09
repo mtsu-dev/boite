@@ -267,6 +267,9 @@ real('a site sees the browser a person runs with a window, not headless Chrome',
   expect(seen.versions).toBeGreaterThan(1);
   expect(seen.screen[0]).toBeGreaterThanOrEqual(seen.window[0]);
   expect(seen.screen[1]).toBeGreaterThanOrEqual(seen.window[1]);
+  // `browser status` names the browser it found, with the brand and full version its client hints give.
+  const { browser } = (await agent.call('browser.command', { threadId, action: { kind: 'status' } })).value as { browser?: unknown };
+  expect(browser).toMatchObject({ path: expect.any(String), name: expect.stringMatching(/\S/), version: expect.stringMatching(/^\d+\.\d+\.\d+\.\d+$/), vendor: expect.any(Boolean) });
 }, 150_000);
 
 real('custom profile User-Agents cover pages, workers, popups and requests even with a desktop host', async () => {

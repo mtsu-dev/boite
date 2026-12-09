@@ -566,7 +566,7 @@ export class AgentBrowser {
         const blocking: BrowserBlockingCommand | null = current
           ? { action: current.action, ...(current.tabId ? { tabId: current.tabId } : {}), step: current.step, startedAt: current.startedAt, stepStartedAt: current.stepStartedAt }
           : null;
-        return { value: { available, hosted: this.#host.attached, machine: this.#machine, ...(available ? {} : { reason: found.reason }), tabs: this.#list(threadId), ...(blocking ? { blocking } : {}) } };
+        return { value: { available, hosted: this.#host.attached, machine: this.#machine, ...(available ? {} : { reason: found.reason }), ...(found.path && !this.#host.attached ? { browser: this.#engines.described(found.path) } : {}), tabs: this.#list(threadId), ...(blocking ? { blocking } : {}) } };
       }
       case 'profiles': {
         const { profiles, defaultId } = browserProfilesOf(this.#core.settings.get());
