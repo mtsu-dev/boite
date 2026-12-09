@@ -77,7 +77,8 @@ export const MCP_SCENARIOS: Record<string, Scenario> = {
     const mochi = await env.call('agents.profile.save', { value: { name: 'Connector mochi', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
     const other = await env.call('agents.profile.save', { value: { name: 'Other mochi', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
     const project = await env.call('projects.add', { path: await env.newFolder(), name: 'MCP mochi contract' });
-    const stdio = { transport: 'stdio' as const, command: 'contract-mcp', args: [] };
+    // A command this machine has: a new stdio server whose command is missing is saved switched off.
+    const stdio = { transport: 'stdio' as const, command: process.execPath, args: [] };
     const global = await env.call('mcp.save', { ...stdio, name: 'Mochi global', enabled: true, scope: 'global', projectIds: [] });
     const scoped = await env.call('mcp.save', { ...stdio, name: 'Mochi scoped', enabled: true, scope: 'projects', projectIds: [project.id] });
     const of = async (agentId: string, id: string) => (await env.call('mcp.agent.list', { agentId })).connectors.find(entry => entry.server.id === id)!;
