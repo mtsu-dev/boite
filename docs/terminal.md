@@ -8,8 +8,9 @@ agent works, or to finish a sign-in that asks questions in a terminal.
 
 The shortcuts on this page use Ctrl. On macOS, press Cmd instead.
 
-1. Press `Ctrl+J`, or the terminal button in the conversation header. Press it
-   again to hide the drawer and go back to the message box.
+1. Press `Ctrl+J`, or the terminal button in the conversation header. The
+   shell takes the keyboard at once: what you type while it starts is sent to
+   it. Press `Ctrl+J` again to hide the drawer and go back to the message box.
 2. Drag the drawer's top edge to set its height. Each device keeps its own.
 3. Hiding the drawer stops nothing. The cross ends the shell that has the
    keyboard, and a tab's cross ends every shell of that tab.
@@ -55,7 +56,9 @@ each prompt; nothing is written into your own files.
   scrollback, Shift+Enter down.
 - Recent commands (`Ctrl+Shift+H`) lists the shell's history with a search.
   Enter runs it, Shift+Enter puts it at the prompt.
-- `Ctrl+Up` and `Ctrl+Down` jump to the previous and next prompt.
+- `Ctrl+Up` and `Ctrl+Down` jump to the previous and next prompt. When the
+  previous prompt has left the scrollback, `Ctrl+Up` goes to the oldest line
+  kept.
 - A right click copies the selection, or pastes when nothing is selected.
   Shift and right click shows the browser's menu. Alt and click moves the
   cursor to the pointer.
