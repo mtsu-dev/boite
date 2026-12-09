@@ -447,9 +447,10 @@ export class Drafts {
     }
     if (s.draft) {
       // The open draft gets a row only once it holds something: an empty one is just the composer.
+      // An incognito one never does: it shows in no list (docs/conversations.md, Incognito).
       const id = draftKey(s.draft);
       const input = this.ctx.composer.composerStates.draft;
-      if (!input || !hasContent(input)) rows.delete(id);
+      if (!input || !hasContent(input) || s.draft.incognito) rows.delete(id);
       else rows.set(id, row(id, s.draft.projectId, input, true, s.draft.createdAt ?? 0));
     }
     // A draft with no project is sent to the drafts, so it is listed there once they exist.
