@@ -293,6 +293,11 @@ export class TerminalSession {
     this.#term?.focus();
   }
 
+  /** The size the shell was last told, or null before this screen attached. */
+  get size(): { cols: number; rows: number } | null {
+    return this.#sent;
+  }
+
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
