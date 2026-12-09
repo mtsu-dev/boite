@@ -22,6 +22,8 @@ export const fr: Translation = {
     args: 'Arguments',
     argsHint: 'Un argument par ligne.',
     url: 'URL du serveur',
+    urlInvalid: '{field} doit être une adresse complète, comme https://example.com/mcp.',
+    fieldMissing: 'Renseignez le champ {field}.',
     originChanged: 'L’enregistrement efface les en-têtes secrets de l’ancienne adresse. Saisissez ceux de la nouvelle adresse.',
     plainLinkSecrets: 'Les identifiants ne peuvent être enregistrés que sur une connexion chiffrée (cet ordinateur, Tailscale ou HTTPS).',
     env: 'Variables d’environnement',

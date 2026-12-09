@@ -337,3 +337,26 @@ test('a test leaves the switch and Edit alone, can be cancelled, and says why it
   answer!({ ok: false, latencyMs: 12_000, tools: [], failure: 'timeout', error: 'The MCP server did not answer before the test deadline' });
   await waitFor(() => text('[data-testid=mcp-probe-failure]') === 'Fetch did not answer in time. Check that it is running and that its address is right.');
 });
+
+test('Save on a refused field says what it needs and focuses it, rather than doing nothing', async ({ app: _app }) => {
+  store.showSettings('mcp');
+  flushSync();
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
+  click('.add-custom');
+  await waitFor(() => !!document.querySelector(form));
+  const name = document.querySelector<HTMLInputElement>(form + ' input[maxlength="80"]')!;
+  name.value = 'Broken';
+  name.dispatchEvent(new Event('input', { bubbles: true }));
+  click(form + ' button[type=submit]');
+  await waitFor(() => text(form + ' .error') === 'Fill in Command.');
+  expect(document.activeElement?.closest('label')?.textContent).toContain('Command');
+  [...document.querySelectorAll<HTMLInputElement>(form + ' input[type=radio]')].find(radio => radio.closest('label')?.textContent?.includes('HTTP'))!.click();
+  flushSync();
+  const url = document.querySelector<HTMLInputElement>(form + ' input[type=url]')!;
+  url.value = 'not a url';
+  url.dispatchEvent(new Event('input', { bubbles: true }));
+  click(form + ' button[type=submit]');
+  await waitFor(() => text(form + ' .error') === 'Server URL must be a full address, such as https://example.com/mcp.');
+  expect(document.activeElement).toBe(url);
+  expect((await store.client!.call('mcp.list', {})).servers).toEqual([]);
+});

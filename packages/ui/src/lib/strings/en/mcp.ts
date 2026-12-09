@@ -20,6 +20,8 @@ export const strings = {
     args: 'Arguments',
     argsHint: 'One argument per line.',
     url: 'Server URL',
+    urlInvalid: '{field} must be a full address, such as https://example.com/mcp.',
+    fieldMissing: 'Fill in {field}.',
     originChanged: 'Saving clears the previous address’s secret headers. Enter the credentials for the new address.',
     plainLinkSecrets: 'Credentials can only be saved over an encrypted connection (this computer, Tailscale, or HTTPS).',
     env: 'Environment variables',
