@@ -96,6 +96,17 @@ export type ProjectIcon =
   /** No image, but the folder reads as this stack. */
   | { kind: 'tech'; id: TechIconId };
 
+/**
+ * The `data` of the Refused error `projects.browse` answers for a path it cannot list: `missing` when nothing is there,
+ * `not-a-folder` for a file, `unreadable` when the folder exists but cannot be read (permissions, say).
+ */
+export interface ProjectBrowseRefusedData {
+  field: 'path';
+  path: string;
+  reason: 'missing' | 'not-a-folder' | 'unreadable';
+  expected: 'a readable folder';
+}
+
 export interface ProjectsRpcMethods {
   /** Owner-only merged-PR visibility policy; absent defaults to enabled. Disabling reveals automatically hidden roots, retaining manual archives. */
   'projects.setAutoArchiveMergedPr': { params: { projectId: ProjectId; enabled: boolean }; result: Project };
@@ -115,7 +126,10 @@ export interface ProjectsRpcMethods {
   'projects.add': { params: { path: string; name?: string }; result: Project };
   /** Change a project's display name without moving its folder. Trimmed names hold 1 to PROJECT_NAME_MAX code units. Paired devices may rename too. Refused for the system drafts project. */
   'projects.rename': { params: { projectId: ProjectId; name: string }; result: Project };
-  /** Folder navigation on the machine running this core, for the Add a project form: folder names only, never a file. Paired devices may browse too. */
+  /**
+   * Folder navigation on the machine running this core, for the Add a project form: folder names only, never a file.
+   * Paired devices may browse too. A path it cannot list is refused with `ProjectBrowseRefusedData`.
+   */
   'projects.browse': {
     params: { path?: string };
     result: { path: string; parent: string | null; directories: { name: string; path: string }[] };

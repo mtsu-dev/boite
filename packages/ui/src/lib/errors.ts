@@ -1,4 +1,4 @@
-import { RpcErrorCode } from '@boite/contracts';
+import { RpcErrorCode, type ProjectBrowseRefusedData } from '@boite/contracts';
 import { RpcFailure } from './client';
 import { wasClosed } from './rpc-error';
 import { fill, strings } from './strings';
@@ -11,6 +11,13 @@ export function olderCore(error: unknown): boolean {
 /** A thread's folder is gone (`ThreadCwdGoneData`): its worktree was removed or the folder moved. */
 function folderGone(error: unknown): boolean {
   return error instanceof RpcFailure && typeof error.data === 'object' && error.data !== null && (error.data as { reason?: unknown }).reason === 'cwd-gone';
+}
+
+/** Why the Add a project form cannot list a typed path (`ProjectBrowseRefusedData`), or null for any other failure. */
+function browseRefusal(error: unknown): ProjectBrowseRefusedData['reason'] | null {
+  if (!(error instanceof RpcFailure) || typeof error.data !== 'object' || error.data === null) return null;
+  const { field, reason } = error.data as { field?: unknown; reason?: unknown };
+  return field === 'path' && (reason === 'missing' || reason === 'not-a-folder' || reason === 'unreadable') ? reason : null;
 }
 
 /**
@@ -26,5 +33,7 @@ export function errorText(error: unknown, machine?: string): string {
   if (wasClosed(error)) return machine ? fill(strings.errors.notConnected, { machine }) : strings.errors.notConnectedHere;
   // The core says why in English for logs and agents; the person reads what the folder recovery card says.
   if (folderGone(error)) return `${strings.folderRecovery.title}. ${strings.folderRecovery.body}`;
+  const browse = browseRefusal(error);
+  if (browse) return strings.connection.folderRefused[browse];
   return error instanceof Error ? error.message : String(error);
 }

@@ -23,3 +23,16 @@ test('a thread whose folder is gone reads in the app\'s language, not the core\'
 test('any other failure keeps its own message', () => {
   expect(errorText(new RpcFailure({ code: RpcErrorCode.Refused, message: 'nope' }))).toBe('nope');
 });
+
+test('a folder the Add a project form cannot list reads as plain words, without the core\'s method or error code', async () => {
+  const refusal = (reason: string) => new RpcFailure({
+    code: RpcErrorCode.Refused,
+    message: 'projects.browse.path: cannot read directory "/home/me/nope": ENOENT: no such file or directory, scandir \'/home/me/nope\'',
+    data: { field: 'path', path: '/home/me/nope', reason, expected: 'a readable folder' }
+  });
+  expect(errorText(refusal('missing'))).toBe('That folder does not exist.');
+  expect(errorText(refusal('not-a-folder'))).toBe('That is a file, not a folder.');
+  expect(errorText(refusal('unreadable'))).toBe('Boite cannot open that folder.');
+  await setLocaleSetting('fr');
+  expect(errorText(refusal('missing'))).toBe('Ce dossier n\'existe pas.');
+});

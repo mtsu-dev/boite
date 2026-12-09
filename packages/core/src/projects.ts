@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { PROJECT_NAME_MAX, TECH_ICON_IDS, deviceBound, type Project, type ProjectIcon, type ProjectId, type TechIconId } from '@boite/contracts';
+import { PROJECT_NAME_MAX, TECH_ICON_IDS, deviceBound, type Project, type ProjectBrowseRefusedData, type ProjectIcon, type ProjectId, type TechIconId } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { newId } from './ids.ts';
 import { folderGone, notFound, refused } from './errors.ts';
@@ -670,7 +670,10 @@ export function registerProjectMethods(core: Core): void {
           .sort((a, b) => Number(a.name.startsWith('.')) - Number(b.name.startsWith('.')) || a.name.localeCompare(b.name)),
       };
     } catch (error) {
-      throw refused(`projects.browse.path: cannot read directory "${full}": ${error instanceof Error ? error.message : String(error)}`);
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const reason: ProjectBrowseRefusedData['reason'] = code === 'ENOENT' ? 'missing' : code === 'ENOTDIR' ? 'not-a-folder' : 'unreadable';
+      const data: ProjectBrowseRefusedData = { field: 'path', path: full, reason, expected: 'a readable folder' };
+      throw refused(`projects.browse.path: cannot read directory "${full}": ${error instanceof Error ? error.message : String(error)}`, data);
     }
   });
   core.router.register('projects.list', () => core.projects.listFresh());
