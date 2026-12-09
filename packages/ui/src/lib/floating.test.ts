@@ -76,4 +76,31 @@ describe('floating', () => {
     });
     expect(tops).toEqual(['496.5px', '496.5px']);
   });
+
+  // The + menu and the effort slider opened upward from their chip, over the text box above it, and hid the draft.
+  it('opens a message box chip upward above the whole card, not over its text', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('innerHeight', 900);
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 480, right: 1280, width: 800, height: bottom - top, x: 480, y: top, toJSON() {} }) as DOMRect;
+    const card = document.createElement('div');
+    card.dataset.testid = 'composer';
+    card.getBoundingClientRect = () => rect(700, 880);
+    const chip = document.createElement('button');
+    chip.getBoundingClientRect = () => rect(836, 864);
+    card.append(chip);
+    const node = document.createElement('div');
+    node.style.cssText = 'box-sizing: border-box; height: 120px';
+    document.body.append(card, node);
+    const handle = floating(node, { anchor: () => chip, placement: 'top' });
+    expect(node.style.top).toBe(`${700 - 6 - 120}px`);
+    handle.destroy();
+    // Outside the message box, a chip keeps its own edge.
+    const loose = document.createElement('button');
+    loose.getBoundingClientRect = () => rect(836, 864);
+    document.body.append(loose);
+    const other = floating(node, { anchor: () => loose, placement: 'top' });
+    expect(node.style.top).toBe(`${836 - 6 - 120}px`);
+    other.destroy();
+  });
 });
