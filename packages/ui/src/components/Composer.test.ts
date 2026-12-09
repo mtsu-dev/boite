@@ -575,6 +575,36 @@ test('the reasoning chip reads the model default level and saves the pick on the
   expect(query('[data-testid=composer-picker]').textContent).not.toContain('Low');
 });
 
+test('picking the model already ticked keeps the level picked for it on a thread', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+  await waitFor(() => effortChip() !== null);
+  await openEffort();
+  query<HTMLButtonElement>('[data-testid=composer-effort-menu] [data-value=low]').click();
+  await waitFor(() => store.openThread?.effort === 'low');
+  const update = vi.spyOn(store, 'update');
+  inPicker('composer-picker-menu');
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu] [data-model="echo-1"]') !== null);
+  query<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-model="echo-1"]').click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') === null);
+  expect(update).not.toHaveBeenCalled();
+  expect(store.openThread?.effort).toBe('low');
+  expect(chipText('composer-effort')).toBe('Effort Low');
+});
+
+test('picking the model already ticked in a draft keeps the level picked for it', async ({ app: _app }) => {
+  await openDraft();
+  await waitFor(() => effortChip() !== null);
+  await openEffort();
+  query<HTMLButtonElement>('[data-testid=composer-effort-menu] [data-value=xhigh]').click();
+  await waitFor(() => chipText('composer-effort') === 'Effort Extra high');
+  inPicker('composer-picker-menu');
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu] [data-model="claude-opus-5-5"]') !== null);
+  query<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-model="claude-opus-5-5"]').click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') === null);
+  expect(chipText('composer-effort')).toBe('Effort Extra high');
+});
+
 test('a level that would rebuild a long thread\'s cache shuts the slider first, so the question sits on top, also as a phone sheet', async ({ app: _app }) => {
   await store.open('t-trace');
   await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
