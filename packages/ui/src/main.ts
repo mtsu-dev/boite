@@ -8,6 +8,7 @@ import { applyChatWidth, readChatWidth } from './lib/chat-width';
 import { startZoom } from './lib/zoom';
 import { desktopShell, mobileApp } from './lib/shell-platform';
 import { holdExpandedTitles } from './lib/expanded-titles';
+import { quietWebviewMenu } from './lib/webview-menu';
 
 // Every import above parsed and ran: index.html's too-old-browser notice stands down.
 (window as { __boiteBooted?: boolean }).__boiteBooted = true;
@@ -17,6 +18,8 @@ if (!found) throw new Error('index.html is missing the #app element');
 const target: HTMLElement = found;
 
 registerServiceWorker();
+// A right click the app does not answer opens nothing, not the webview's Back and Reload menu.
+if (desktopShell()) quietWebviewMenu(document);
 // The Android app hears its Back before the WebView's history does.
 if (mobileApp()) void import('./lib/android-back').then(({ startAndroidBack }) => startAndroidBack());
 // The stored column width, before the first frame lays the chat out.
