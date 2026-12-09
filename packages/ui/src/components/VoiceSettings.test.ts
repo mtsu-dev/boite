@@ -5,6 +5,7 @@ import { RpcFailure } from '../lib/client';
 import type { Store } from '../lib/store.svelte';
 import VoiceSettings from './VoiceSettings.svelte';
 import { phoneWidth } from '../test/phone-width';
+import { confirm } from '../lib/confirm.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
@@ -309,4 +310,47 @@ test('a path typed away and back to its old value while a model pick saves is st
   expect(persisted.modelPath).toBe(original);
   expect(field.value).toBe(original);
   expect(sent.slice(1).map(c => c.modelPath)).toEqual([original, original]);
+});
+
+test('fall back to the other provider turns on only with both keys saved, and always turns off', async () => {
+  let current = status({ engine: 'api', groqKeySet: true });
+  const call = vi.fn(async (method: string) => {
+    if (method === 'speech.status') return current;
+    if (method === 'speech.config') return { ...config, engine: 'api' };
+    throw new Error(method);
+  });
+  show(call);
+  await settle();
+  const fallback = () => document.querySelector<HTMLInputElement>('[data-testid="voice-fallback"]')!;
+  expect(fallback().disabled).toBe(true);
+  expect(document.querySelector('[data-testid="voice-settings"]')?.textContent).toContain('Save both keys to turn this on.');
+  await unmount(mounted!); mounted = undefined;
+  current = status({ engine: 'api', groqKeySet: true, openrouterKeySet: true });
+  show(call);
+  await settle();
+  expect(fallback().disabled).toBe(false);
+  expect(document.querySelector('[data-testid="voice-settings"]')?.textContent).not.toContain('Save both keys');
+});
+
+test('removing a downloaded model asks first, and Cancel keeps it', async () => {
+  const call = vi.fn(async (method: string) => {
+    if (method === 'speech.status') return status({ ready: true, localReady: true, models: models(['parakeet-v3']) });
+    if (method === 'speech.config') return { ...config, model: 'parakeet-v3' };
+    if (method === 'speech.uninstall') return status();
+    throw new Error(method);
+  });
+  show(call);
+  await settle();
+  click('voice-model-remove-parakeet-v3');
+  await settle();
+  expect(confirm.current?.title).toBe('Remove Parakeet v3?');
+  expect(confirm.current?.body).toContain('This frees 671 MB.');
+  confirm.answer(false);
+  await settle();
+  expect(call).not.toHaveBeenCalledWith('speech.uninstall', expect.anything());
+  click('voice-model-remove-parakeet-v3');
+  await settle();
+  confirm.answer(true);
+  await settle();
+  expect(call).toHaveBeenCalledWith('speech.uninstall', { model: 'parakeet-v3' });
 });

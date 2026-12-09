@@ -14,6 +14,7 @@
   import { RpcFailure } from '../lib/client';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
+  import { confirm } from '../lib/confirm.svelte';
   let { store, readOnly = false }: { store: Store; readOnly?: boolean } = $props();
   /** A phone reads the engine as a label and its value, the row opening a sheet, as Appearance does. */
   const phone = new MediaQuery('(max-width: 720px)');
@@ -126,6 +127,16 @@
     else void manage('speech.install', { model: model.id });
   }
 
+  /** A model is hundreds of megabytes to fetch again: removing it asks first. */
+  async function remove(model: SpeechModel) {
+    const size = model.bytes ? fill(strings.speech.removeSize, { size: `${megabytes(model.bytes)} ${strings.units.megabytes}` }) : '';
+    const yes = await confirm.ask({
+      title: fill(strings.speech.removeTitle, { model: model.name }), body: [size, strings.speech.removeBody].filter(Boolean).join(' '),
+      confirmLabel: strings.speech.removeKey, cancelLabel: strings.common.cancel, danger: true,
+    });
+    if (yes) await manage('speech.uninstall', { model: model.id });
+  }
+
   async function addLink(event: SubmitEvent) {
     event.preventDefault();
     if (off) return;
@@ -140,6 +151,7 @@
   }
 
   const PROVIDERS = ['groq', 'openrouter'] as const;
+  const bothKeys = $derived(!!status?.groqKeySet && !!status?.openrouterKeySet);
   const megabytes = (bytes: number): number => Math.round(bytes / 1_000_000);
   const provider = (id: SpeechConfig['apiProvider']): string => (id === 'groq' ? strings.speech.groq : strings.speech.openrouter);
   /** A path set by hand wins over the list, so no row is the one in use. */
@@ -177,7 +189,7 @@
     {#if status?.downloading === model.id}
       <LoaderCircle size={16} class="spinner" aria-label={strings.speech.downloading} />
     {:else if model.installed}
-      <button type="button" class="icon ghost" title={fill(strings.speech.remove, { model: model.name })} aria-label={fill(strings.speech.remove, { model: model.name })} data-testid="voice-model-remove-{model.id}" disabled={busy} onclick={() => void manage('speech.uninstall', { model: model.id })}><Trash2 size={15} /></button>
+      <button type="button" class="icon ghost" title={fill(strings.speech.remove, { model: model.name })} aria-label={fill(strings.speech.remove, { model: model.name })} data-testid="voice-model-remove-{model.id}" disabled={busy} onclick={() => void remove(model)}><Trash2 size={15} /></button>
     {:else}
       <button type="button" class="quiet small" data-testid="voice-model-download-{model.id}" disabled={busy || off || status?.installing} onclick={() => void manage('speech.install', { model: model.id })}><Download size={14} /><span class="ui-label">{strings.speech.download}</span></button>
     {/if}
@@ -328,9 +340,10 @@
         {#if groqKey.trim() || openrouterKey.trim()}
           <div class="actions save"><button type="submit" class="primary small" data-testid="voice-save" disabled={busy || dictation !== null}><span class="ui-label">{strings.speech.saveKeys}</span></button></div>
         {/if}
-        <SettingField title={strings.speech.fallback} help={strings.speech.fallbackHint}>
+        <!-- Falling back needs a key on each side: the switch turns on once both are saved, and always turns off. -->
+        <SettingField title={strings.speech.fallback} help={strings.speech.fallbackHint} hint={bothKeys ? undefined : strings.speech.fallbackNeedsKeys}>
           {#snippet control(attributes)}
-            <SettingSwitch {...attributes} data-testid="voice-fallback" checked={config!.fallback} disabled={busy || dictation !== null}
+            <SettingSwitch {...attributes} data-testid="voice-fallback" checked={config!.fallback} disabled={busy || dictation !== null || (!bothKeys && !config!.fallback)}
               onchange={(event) => void apply({ fallback: event.currentTarget.checked })} />
           {/snippet}
         </SettingField>

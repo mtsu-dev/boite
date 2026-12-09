@@ -16,7 +16,7 @@ function usedHeight(node: HTMLElement): number {
 }
 
 /** Position desktop popovers at their anchor and phone menus above the keyboard. */
-export function floating(node: HTMLElement, options: { anchor: () => HTMLElement | null; side?: 'right'; sideAnchor?: () => HTMLElement | null; layoutAnchor?: () => HTMLElement | null; placement?: 'top' | 'bottom'; align?: 'start' | 'end'; sheet?: boolean; matchWidth?: boolean; cap?: number; fit?: (anchor: DOMRect, height: number, topInset: number, cap: number) => MenuFit; dismiss?: () => void }) {
+export function floating(node: HTMLElement, options: { anchor: () => HTMLElement | null; side?: 'right'; sideAnchor?: () => HTMLElement | null; layoutAnchor?: () => HTMLElement | null; placement?: 'top' | 'bottom'; floor?: () => HTMLElement | null; align?: 'start' | 'end'; sheet?: boolean; matchWidth?: boolean; cap?: number; fit?: (anchor: DOMRect, height: number, topInset: number, cap: number) => MenuFit; dismiss?: () => void }) {
   let backdrop: HTMLButtonElement | null = null;
   let backdropMotion: MutationObserver | null = null;
   let closeHistory = () => {};
@@ -119,7 +119,9 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
       // `end`: the card's foot on its anchor's, growing upward, as a button low on a rail wants.
       top = options.align === 'end' ? Math.max(margin, box.bottom - node.offsetHeight) : Math.min(box.top, height - node.offsetHeight - margin);
     } else {
-      const below = height - box.bottom - gap - margin;
+      // A floor ends the room below at its own bottom edge: a panel never spills onto what sits under that box.
+      const floor = options.floor?.()?.getBoundingClientRect().bottom ?? Infinity;
+      const below = Math.min(height - margin, floor) - box.bottom - gap;
       const ceiling = Math.max(margin, document.querySelector('.titlebar')?.getBoundingClientRect().bottom ?? 0);
       const above = box.top - gap - ceiling;
       const cap = options.cap ?? Math.min(360, height * .45);

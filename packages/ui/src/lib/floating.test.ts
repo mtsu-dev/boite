@@ -76,4 +76,30 @@ describe('floating', () => {
     });
     expect(tops).toEqual(['496.5px', '496.5px']);
   });
+
+  // The dictation panel opened under the composer and covered the terminal drawer's tabs, the drawer sitting in
+  // the window's room below the composer's card. A floor keeps the room below inside that card.
+  it('opens upward when the room below its floor is too short, though the window has room', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('innerHeight', 900);
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 400, width: 400, height: bottom - top, x: 0, y: top, toJSON() {} }) as DOMRect;
+    const anchor = document.createElement('div');
+    anchor.getBoundingClientRect = () => rect(450, 590);
+    const card = document.createElement('div');
+    card.getBoundingClientRect = () => rect(60, 600);
+    document.body.append(card, anchor);
+    const place = (floor?: () => HTMLElement | null) => {
+      const node = document.createElement('div');
+      node.style.cssText = 'box-sizing: border-box; height: 40px';
+      Object.defineProperty(node, 'scrollHeight', { value: 40 });
+      document.body.append(node);
+      const handle = floating(node, { anchor: () => anchor, placement: 'bottom', sheet: false, ...(floor ? { floor } : {}) });
+      const direction = node.dataset.direction;
+      handle.destroy();
+      return direction;
+    };
+    expect(place()).toBe('down');
+    expect(place(() => card)).toBe('up');
+  });
 });

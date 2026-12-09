@@ -43,7 +43,8 @@ through the same machine but cannot change its setup.
 | Retention | None: Boite keeps no audio or transcript | The provider's own policy |
 
 With both API keys saved, Fall back to the other provider retries on the
-other one when the first fails. Local never falls back to an API.
+other one when the first fails. The switch turns on only once both keys are
+saved. Local never falls back to an API.
 
 ### Local models
 
@@ -58,7 +59,8 @@ Whisper Large v3 Turbo, Base and Small stay under Advanced for setups that
 already use them.
 
 - One model is in use at a time. Picking one that is not downloaded downloads
-  it first. Each model has its own remove button.
+  it first. Each model has its own remove button, which asks before it
+  deletes the download.
 - Add from a link takes an https link to a whisper.cpp ggml model, such as
   one on Hugging Face.
 - Advanced takes a Whisper executable and a Model file of your own. A model
@@ -79,7 +81,9 @@ empty, it uses the language Boite is shown in.
   on your local network does not work: open the machine through its HTTPS
   address, as when you set up a phone.
 - The Linux desktop app cannot dictate, since its webview does not grant
-  the microphone. Open Boite in a browser to dictate there.
+  the microphone: its microphone button and Test microphone stay off. You can
+  still set up dictation there; it works when you open Boite in a browser or
+  on a paired phone.
 - Boite asks for permission only when you press Dictate or Test microphone.
   If you denied it, allow it in your browser or system settings, then try
   again.
