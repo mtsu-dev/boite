@@ -67,5 +67,7 @@ test('a machine in the background that finds no way to show a toast turns the sw
   await vi.waitFor(() => expect(shown.store.notifications).toBe(false));
   expect(away.store.notifications).toBe(false);
   expect(shown.store.error).toBe(strings.settings.notificationsUnavailable);
+  // Said once: the card clears itself rather than covering every page until closed.
+  expect(shown.store.errorSeverity).toBe('minor');
   expect(away.store.error).toBeNull();
 });

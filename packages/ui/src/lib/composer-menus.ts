@@ -60,7 +60,8 @@ export function agentSlashItems(commands: AgentCommand[]): PaletteItem[] {
  * Only actions for the current prompt. Application navigation stays in the
  * command palette rather than competing with the agent's slash commands.
  */
-export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestions = false): PaletteItem[] {
+/** `keyOf` names the key of a chip's command, printed at the row's end when it has one. */
+export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestions = false, keyOf: (name: string) => string | null = () => null): PaletteItem[] {
   return [
     ...(sideQuestions ? [{ id: 'btw', kind: 'command' as const, label: '/btw', hint: '<question>', description: strings.btw.description }] : []),
     { id: 'goal', kind: 'command', label: '/goal', description: strings.activity.goalDescription },
@@ -70,6 +71,7 @@ export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestion
       id: name,
       kind: 'command' as const,
       label: `/${name}`,
+      ...(keyOf(name) ? { hint: keyOf(name)! } : {}),
       description: chip.description
     }))
   ];

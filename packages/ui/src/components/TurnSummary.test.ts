@@ -165,6 +165,14 @@ test('a failed turn keeps its duration and timestamps without claiming it comple
   expect(document.querySelector('[data-testid=turn-summary]')?.getAttribute('aria-label')).toBe('Failed');
 });
 
+test('a stopped turn says so on its line at rest, not the words of a finished one', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn({ status: 'stopped' }) } });
+  flushSync();
+  expect(text('turn-elapsed')).toBe('Stopped after 4m 41s');
+  expect(text('turn-finished-at')).toBe(`stopped ${clockTime(STARTED + 281_000)}`);
+  expect(document.querySelector('[data-testid=turn-summary]')?.classList.contains('settled')).toBe(false);
+});
+
 test('a turn that carries on after monitoring counts from the user request, its own share on hover', () => {
   // The user's request worked 30 minutes before Boite woke the agent for this one.
   running = mount(TurnSummary, { target: document.body, props: { turn: turn(), workedBefore: 1_800_000 } });
@@ -210,7 +218,7 @@ test('a compaction keeps its own duration whatever request it follows', () => {
 
 test.each([
   ['a finished turn', {}, [], true],
-  ['a stopped turn', { status: 'stopped' }, [], true],
+  ['a stopped turn', { status: 'stopped' }, [], false],
   ['a failed turn', { status: 'error' }, [], false],
   ['a running turn', { status: 'running', finishedAt: null, usage: null }, [], false],
   ['a finished turn with work left running', {}, [{ id: 'bash-1', kind: 'shell', description: 'bun run dev', toolId: 'tool-1', startedAt: STARTED }], false],

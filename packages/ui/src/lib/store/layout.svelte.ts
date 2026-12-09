@@ -36,10 +36,10 @@ import { contactsShown } from '../contacts-rail.svelte';
 const device = $state({ on: readNotifications(), kinds: readNotificationKinds() });
 
 /** The Store on screen, set by the workspace; without one, a Store says a device notice itself. */
-let noticeStore: (() => Pick<Store, 'error'>) | null = null;
+let noticeStore: (() => Pick<Store, 'reportError'>) | null = null;
 
 /** Where a notice about the whole device goes, whichever machine's Store found it: the view on screen. */
-export function showDeviceNotices(pick: (() => Pick<Store, 'error'>) | null): void {
+export function showDeviceNotices(pick: (() => Pick<Store, 'reportError'>) | null): void {
   noticeStore = pick;
 }
 
@@ -311,8 +311,9 @@ export class Layout {
     this.deviceNotice(strings.settings.notificationsUnavailable);
   }
 
+  /** Said once and minor: the switch already went off, so the card clears itself instead of staying over the page. */
   private deviceNotice(text: string): void {
-    (noticeStore?.() ?? this.ctx.store).error = text;
+    (noticeStore?.() ?? this.ctx.store).reportError(new Error(text), 'minor');
   }
 
   /** One kind's switch, under the main one. */

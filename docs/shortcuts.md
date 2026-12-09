@@ -13,6 +13,7 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+Shift+S | Stash the composer text, or take it back |
 | Ctrl+F | Find in this thread; Enter and Shift+Enter walk the matches |
 | Ctrl+Alt+C | Copy the last answer |
+| Ctrl+Shift+M | Open the model menu of the message box |
 | Ctrl+Shift+T | Reopen the thread archived last |
 | Alt+1 to Alt+9 | Go to the thread in that row of the sidebar |
 | Ctrl+S | Fold or unfold the sidebar; in a file editor, save the file |
@@ -37,8 +38,10 @@ While a terminal has the keyboard, its own shortcuts come first:
 | Ctrl+Shift+H | Recent commands of the shell |
 | Ctrl+Up, Ctrl+Down | Go to the previous or next command |
 
-Pin, rename, archive, Regenerate title, the theme and a few Settings tabs have
-no default shortcut; you can give them one. Alt+1 to Alt+9 follow the
+Pin, rename, archive, Regenerate title, the theme, a few Settings tabs and the
+effort, permissions and Attach files of the message box have no default
+shortcut; you can give them one. The + menu and the / menu of the message box
+print a shortcut at the end of each row that has one. Alt+1 to Alt+9 follow the
 physical key, so they work on keyboard layouts where the top row types other
 characters. In a plain browser tab, the browser keeps Ctrl+Shift+T for
 itself.

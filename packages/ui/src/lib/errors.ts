@@ -21,3 +21,15 @@ export function errorText(error: unknown, machine?: string): string {
   if (wasClosed(error)) return machine ? fill(strings.errors.notConnected, { machine }) : strings.errors.notConnectedHere;
   return error instanceof Error ? error.message : String(error);
 }
+
+/**
+ * A mistake in what was typed, such as `/loop` without a count: a hint, not
+ * a failure of the app, so its card clears itself instead of staying on screen.
+ */
+export function usageError(message: string): Error {
+  return Object.assign(new Error(message), { minor: true });
+}
+
+export function minorFailure(error: unknown): boolean {
+  return error instanceof Error && (error as { minor?: unknown }).minor === true;
+}

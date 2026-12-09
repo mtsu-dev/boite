@@ -119,15 +119,18 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
       // `end`: the card's foot on its anchor's, growing upward, as a button low on a rail wants.
       top = options.align === 'end' ? Math.max(margin, box.bottom - node.offsetHeight) : Math.min(box.top, height - node.offsetHeight - margin);
     } else {
+      // A chip of the message box opens over the whole card, never over the words being written in it.
+      const card = options.placement === 'top' ? anchor.closest<HTMLElement>('[data-testid=composer]') : null;
+      const top0 = card && card !== anchor ? Math.min(box.top, card.getBoundingClientRect().top) : box.top;
       const below = height - box.bottom - gap - margin;
       const ceiling = Math.max(margin, document.querySelector('.titlebar')?.getBoundingClientRect().bottom ?? 0);
-      const above = box.top - gap - ceiling;
+      const above = top0 - gap - ceiling;
       const cap = options.cap ?? Math.min(360, height * .45);
       const ideal = Math.min(node.scrollHeight, cap);
       const fit = options.fit?.(box, height, document.querySelector('.titlebar')?.getBoundingClientRect().bottom ?? 0, cap);
       const up = fit ? !fit.below : options.placement === 'top' ? above >= ideal || above > below : below < ideal && above > below;
       node.style.maxHeight = `${fit?.maxHeight ?? Math.max(0, Math.min(cap, up ? above : below))}px`;
-      top = up ? box.top - gap - usedHeight(node) : box.bottom + gap;
+      top = up ? top0 - gap - usedHeight(node) : box.bottom + gap;
       left = options.align === 'end' ? box.right - node.offsetWidth : box.left;
       node.dataset.direction = up ? 'up' : 'down';
       node.style.transformOrigin = up ? 'bottom left' : 'top left';

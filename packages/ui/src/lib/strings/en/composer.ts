@@ -151,6 +151,8 @@ export const strings = {
     worktreeOn: 'Starts in a git worktree on its own branch',
     /** Images sent with the prompt: the strip above the box and what refuses one. */
     attach: 'Attach files',
+    /** The + row that picks a whole folder; each of its files goes as an attachment. */
+    attachFolder: 'Attach a folder',
     editQueued: 'Edit this pending message, or press Up in the empty composer',
     attachReadError: '{name} could not be read.',
     attachRemove: 'Remove {name}',

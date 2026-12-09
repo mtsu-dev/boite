@@ -16,6 +16,7 @@ import { secureId } from '../secure-id';
 import { readExperiments } from '../experiments';
 import type { Choice, Draft } from '../store.svelte';
 import type { StoreContext } from './context';
+import { usageError } from '../errors';
 import { draftKey } from './drafts.svelte';
 
 /**
@@ -442,7 +443,7 @@ export class Composer {
     previewReferences = $state.snapshot(previewReferences);
     choice = { ...choice };
     try {
-      if (composerActivity(prompt, issue => new Error(strings.activity[issue])) && previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
+      if (composerActivity(prompt, issue => usageError(strings.activity[issue])) && previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
     } catch (error) { this.ctx.fail(error); return null; }
     return { choice, attachments, previewReferences };
   }
@@ -626,7 +627,7 @@ export class Composer {
       // Reconnect snapshots must land before a new stream starts mutating the thread.
       await connection.reloading?.essential;
       if (!this.deliveryCurrent(client, clientGeneration)) return 'wait';
-      const activity = composerActivity(prompt, issue => new Error(strings.activity[issue]));
+      const activity = composerActivity(prompt, issue => usageError(strings.activity[issue]));
       if (activity) return await this.sendActivity(client, clientGeneration, threadId, activity, attachments, previewReferences);
       const selection = this.deliverySelection(threadId, request);
       target = selection?.target ?? null;
