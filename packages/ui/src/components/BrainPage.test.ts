@@ -143,3 +143,15 @@ test('the Boite instructions card shows only on a core that announces it', async
   flushSync();
   expect(document.querySelector('[data-testid="boite-instructions"]')).not.toBeNull();
 });
+
+test('a plain folder says why Synchronize is off, and the button points to that line', async () => {
+  const call = vi.fn(async () => ({ config: { path: '/tmp/brain2', enabled: true }, entries: [], problems: [], git: null, lastSync: null, links: [] }));
+  const store = { client: client(call), owner: true, connection: 'ready', keep: vi.fn() } as unknown as Store;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-sync"]')).not.toBeNull(); });
+  const sync = document.querySelector<HTMLButtonElement>('[data-testid="brain-sync"]')!;
+  const reason = 'This folder is not a Git checkout, so Synchronize is off. Use a Git checkout with an upstream branch to sync between computers.';
+  expect(sync.disabled).toBe(true);
+  expect(sync.title).toBe(reason);
+  expect(document.getElementById(sync.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe(reason);
+});

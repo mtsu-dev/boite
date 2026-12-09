@@ -24,7 +24,7 @@ export const fr: Translation = {
     interval: 'Intervalle du pull en minutes', intervalHint: 'Un nombre entier entre 1 et 1440 minutes.',
     detected: 'Contenu', instructions: 'Instructions', skill: 'Skills', plugin: 'Plugins',
     pluginHint: 'Détectés ici. Installez les plugins depuis leur agent.',
-    details: 'Détails de la synchro', noGit: 'Dossier local. Connectez un dépôt Git pour synchroniser entre PC.',
+    details: 'Détails de la synchro', noGit: 'Ce dossier n’est pas un dépôt Git : Synchroniser reste désactivé. Utilisez un dépôt Git avec une branche distante pour synchroniser entre PC.',
     noUpstream: 'Configurez une branche distante dans Git pour activer la synchro.', dirty: 'Enregistrez vos changements dans Git avant de synchroniser.',
     counts: '{ahead} à envoyer, {behind} à recevoir', lastSync: 'Dernière synchro', never: 'Pas encore synchronisé',
     upToDate: 'À jour', noEntries: 'Rien de détecté dans cette catégorie.',

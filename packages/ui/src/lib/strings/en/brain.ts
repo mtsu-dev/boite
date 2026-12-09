@@ -22,7 +22,7 @@ export const strings = {
     interval: 'Pull interval in minutes', intervalHint: 'Choose a whole number from 1 to 1440 minutes.',
     detected: 'Contents', instructions: 'Instructions', skill: 'Skills', plugin: 'Plugins',
     pluginHint: 'Detected here. Install plugins through their agent.',
-    details: 'Sync details', noGit: 'Local folder. Connect a Git repository to sync between computers.',
+    details: 'Sync details', noGit: 'This folder is not a Git checkout, so Synchronize is off. Use a Git checkout with an upstream branch to sync between computers.',
     noUpstream: 'Set an upstream branch in Git to enable sync.', dirty: 'Commit your changes in Git before syncing.',
     counts: '{ahead} to send, {behind} to receive', lastSync: 'Last synchronized', never: 'Not synchronized yet',
     upToDate: 'Up to date', noEntries: 'Nothing detected in this category.',
