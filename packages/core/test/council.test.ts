@@ -110,6 +110,19 @@ test('the council answers before any app reported its switches, as after a core 
   expect(h.core.delegation.instructions(threadId, 'ask the council about it')).toContain('delegate council');
 });
 
+test('a council the owner starts between turns, from the app or a terminal, still leaves its card in the thread', async () => {
+  const d = driver(() => 'Fine.\nScore: 8/10');
+  const { h, threadId, start } = await setup();
+  h.core.threads.startTurn(threadId, 'First');
+  await waitFor(() => d.runs.some(run => run.threadId === threadId && run.status === 'done'));
+  await waitFor(() => h.core.journal.runningTurn(threadId) === null);
+  const last = h.core.journal.lastTurn(threadId, true)!;
+  const council = await start();
+  const card = h.core.journal.listMessages(threadId).find(message => message.parts.some(part => part.type === 'council'));
+  expect(card?.parts).toEqual([{ type: 'council', councilId: council.id, topic: REQUEST }]);
+  expect(card?.turnId).toBe(last.id);
+});
+
 test('a member\'s guide lists neither the council skill nor the one about proving a change; its parent\'s lists both', async () => {
   const d = driver(() => 'Fine.\nScore: 8/10');
   const { h, owner, threadId, start } = await setup();
