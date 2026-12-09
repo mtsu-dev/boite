@@ -1,4 +1,6 @@
-import { expect, test } from 'vitest';
+import { expect } from 'vitest';
+import { test } from '../test/fake-client';
+import { strings } from './strings';
 import { composerActivity as activityCommand, isComposerActivity as isActivityCommand } from '@boite/contracts';
 
 test('goal and loop commands preserve text and parse duration units', () => {
@@ -21,4 +23,13 @@ test('/goal2 is a reviewed goal with no experiment on', () => {
   expect(isActivityCommand('/goal2 Ship the fix')).toBe(true);
   expect(() => activityCommand('/goal2')).toThrow('/goal2: expected an objective or loop cadence and prompt');
   expect(activityCommand('/goal Ship the fix')).toEqual({ goal: { objective: 'Ship the fix' } });
+});
+
+// A /loop with no count left a red card over the thread until it was closed by hand.
+test('a /loop typed without a count is a hint that clears itself, not a lasting error', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  await store.open('t-trace');
+  expect(await store.send('/loop keep going', 't-trace', [], [])).toBe(false);
+  expect(store.error).toBe(strings.activity.loopUsage);
+  expect(store.errorSeverity).toBe('minor');
 });

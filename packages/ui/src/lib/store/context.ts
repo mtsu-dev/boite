@@ -1,7 +1,7 @@
 import { SharedProjects } from './shared-projects.svelte';
 import { DisplayImages } from './display-images';
 import { RpcFailure, type Client } from '../client';
-import { errorText } from '../errors';
+import { errorText, minorFailure } from '../errors';
 import type { Store } from '../store.svelte';
 import { Accounts } from './accounts.svelte';
 import { Composer } from './composer.svelte';
@@ -111,7 +111,7 @@ export class StoreContext {
   fail(error: unknown): void {
     if (error instanceof RpcFailure) console.error(`rpc ${error.code}: ${error.message}`, error);
     else console.error(error);
-    this.store.reportError(error);
+    this.store.reportError(error, minorFailure(error) ? 'minor' : 'major');
   }
 
   currentNavigation(client: Client, generation: number): boolean {
@@ -138,3 +138,4 @@ export class StoreContext {
     }
   }
 }
+

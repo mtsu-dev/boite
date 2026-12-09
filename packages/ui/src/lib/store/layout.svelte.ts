@@ -311,8 +311,9 @@ export class Layout {
     this.deviceNotice(strings.settings.notificationsUnavailable);
   }
 
+  /** Said once and minor: the switch already went off, so the card clears itself instead of staying over the page. */
   private deviceNotice(text: string): void {
-    (noticeStore?.() ?? this.ctx.store).error = text;
+    (noticeStore?.() ?? this.ctx.store).reportError(new Error(text), 'minor');
   }
 
   /** One kind's switch, under the main one. */
