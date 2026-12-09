@@ -309,6 +309,7 @@ export const fr: Translation = {
     goalTrackerEffort: 'Raisonnement du modèle de la checklist',
     goalTrackerEffortDefault: 'Par défaut',
     numberRange: 'Un nombre entier de {min} à {max}.',
+    numberRefused: '{value} a été refusé : le champ revient à {saved}.',
     saved: 'Enregistré',
     core: 'Cœur',
     version: 'Version',

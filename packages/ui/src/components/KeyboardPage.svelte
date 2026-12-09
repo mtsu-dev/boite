@@ -2,13 +2,14 @@
   import SettingsSection from './SettingsSection.svelte';
   import SettingField from './SettingField.svelte';
   import { errorText } from '../lib/errors';
-  import { isWheelCommand, parseChord, parseChordFor, type KeybindingCommand } from '@boite/contracts';
+  import { KEYBINDING_COMMANDS, isWheelCommand, parseChord, parseChordFor, reservedChord, type KeybindingCommand } from '@boite/contracts';
   import { RotateCcw, Search, X } from '@lucide/svelte';
   import SyncMark from './SyncMark.svelte';
   import { commandLabel } from '../lib/commands.svelte';
   import { openOwnFile } from '../lib/links';
-  import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordParts, isMac, scopeOf } from '../lib/keybindings';
+  import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordParts, commandsMeet, isMac } from '../lib/keybindings';
   import { recordingWheel } from '../lib/zoom';
+  import { experimentOn } from '../lib/experiments.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -23,6 +24,10 @@
   let conflict = $state<{ id: KeybindingCommand; chord: string; other: KeybindingCommand } | null>(null);
   let problem = $state<{ id: KeybindingCommand; message: string } | null>(null);
   let busy = $state(false);
+  /** The row whose recording Escape just cancelled: it says so until the next press. */
+  let cancelled = $state<KeybindingCommand | null>(null);
+  /** Reset all waits for a second word: it drops every change at once. */
+  let confirmingReset = $state(false);
 
   function partsOf(id: KeybindingCommand): string[] | null {
     const chord = store.bindings[id].chord;
@@ -34,17 +39,31 @@
     return COMMAND_GROUPS.map((group) => ({
       id: group.id,
       rows: group.commands
+        // Import a session is an experiment: off, it has nothing to run, as the palette offers it nothing.
+        .filter((id) => id !== 'import-session' || experimentOn('session-import'))
         .map((id) => ({ id, label: commandLabel(id), parts: partsOf(id), custom: store.bindings[id].custom, wheel: isWheelCommand(id) }))
         .filter((row) => needle === '' || row.label.toLowerCase().includes(needle) || row.id.includes(needle) || (row.parts?.join('+').toLowerCase().includes(needle) ?? false))
     })).filter((group) => group.rows.length > 0);
   });
-  let anyCustom = $derived(Object.keys(store.keybindings?.bindings ?? {}).length > 0);
+  let customCount = $derived(Object.keys(store.keybindings?.bindings ?? {}).length);
+  let anyCustom = $derived(customCount > 0);
+  /** File entries on keys another command holds: refused here, since only one of the two could run. */
+  let duplicates = $derived(KEYBINDING_COMMANDS.flatMap((id) => {
+    const other = store.bindings[id].refused;
+    const written = store.keybindings?.bindings[id];
+    if (other === undefined || typeof written !== 'string') return [];
+    const chosen = parseChord(written);
+    const keys = chosen.ok ? chordParts(chosen.chord, mac).join('+') : written;
+    return [{ id, text: fill(strings.keyboard.duplicate, { keys, command: commandLabel(id), other: commandLabel(other) }) }];
+  }));
 
   function start(id: KeybindingCommand) {
     recording = id;
     held = [];
     conflict = null;
     problem = null;
+    cancelled = null;
+    confirmingReset = false;
   }
 
   function stop() {
@@ -52,21 +71,14 @@
     held = [];
   }
 
-  /**
-   * Who else answers to this chord: the table's own matcher decides, so
-   * `mod+k` and `ctrl+k` meet here. A terminal's command shares its chord with
-   * a command of the page's, as Ctrl+N does, but never with Ctrl+J, the way
-   * back out of the terminal.
-   */
+  /** Who else answers to this chord: the table's own matcher decides, so `mod+k` and `ctrl+k` meet here. */
   function takenBy(id: KeybindingCommand, text: string): KeybindingCommand | null {
     const parsed = parseChord(text);
     if (!parsed.ok) return null;
     const wanted = chordParts(parsed.chord, mac).join('+');
-    // A wheel chord and a key's never meet: one is turned, the other pressed.
-    const meets = (other: KeybindingCommand) => isWheelCommand(other) === isWheelCommand(id) && (scopeOf(other) === scopeOf(id) || other === 'terminal' || id === 'terminal');
     for (const group of COMMAND_GROUPS) {
       for (const other of group.commands) {
-        if (other !== id && meets(other) && partsOf(other)?.join('+') === wanted) return other;
+        if (other !== id && commandsMeet(id, other) && partsOf(other)?.join('+') === wanted) return other;
       }
     }
     return null;
@@ -96,6 +108,7 @@
   }
 
   async function resetAll() {
+    confirmingReset = false;
     busy = true;
     try {
       const failure = await store.resetKeybindings();
@@ -114,6 +127,7 @@
     const bare = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
     if (event.key === 'Escape' && bare) {
       stop();
+      cancelled = id;
       return;
     }
     const text = chordFromEvent(event, mac);
@@ -132,6 +146,13 @@
     const parsed = parseChord(text);
     if (!parsed.ok) {
       problem = { id, message: strings.keyboard.needsModifier };
+      held = [];
+      return;
+    }
+    // The desktop app's quit and zoom keys: the core refuses them too, this says it in the user's words.
+    const reserved = reservedChord(parsed.chord);
+    if (reserved !== null) {
+      problem = { id, message: fill(strings.keyboard.reserved[reserved], { keys: chordParts(parsed.chord, mac).join('+') }) };
       held = [];
       return;
     }
@@ -208,18 +229,33 @@
 <svelte:window onkeydowncapture={onkeydown} onkeyupcapture={onkeyup} onpointerdowncapture={onoutside} onfocusincapture={onoutside} onblur={stop} />
 
 <div class="page" data-testid="keyboard-page">
-  {#if anyCustom}<button class="quiet small reset-all" data-testid="keybindings-reset-all" disabled={busy} onclick={() => void resetAll()}><RotateCcw size={14} /><span class="ui-label">{strings.keyboard.resetAll}</span></button>{/if}
+  {#if anyCustom}
+    {#if confirmingReset}
+      <div class="row-note reset-confirm" role="alert" data-testid="keybindings-reset-confirm">
+        <span class="ui-label">{fill(customCount === 1 ? strings.keyboard.resetAllAskOne : strings.keyboard.resetAllAsk, { count: String(customCount) })}</span>
+        <span class="note-actions">
+          <button class="primary small" data-testid="keybindings-reset-all-confirm" disabled={busy} onclick={() => void resetAll()}><span class="ui-label">{strings.keyboard.resetAll}</span></button>
+          <button class="quiet small" onclick={() => (confirmingReset = false)}><span class="ui-label">{strings.common.cancel}</span></button>
+        </span>
+      </div>
+    {:else}
+      <button class="quiet small reset-all" data-testid="keybindings-reset-all" disabled={busy} onclick={() => { confirmingReset = true; cancelled = null; }}><RotateCcw size={14} /><span class="ui-label">{strings.keyboard.resetAll}</span></button>
+    {/if}
+  {/if}
   <label class="search">
     <Search size={15} />
     <input bind:value={filter} placeholder={strings.keyboard.search} aria-label={strings.keyboard.search} spellcheck="false" data-testid="keybindings-filter" />
   </label>
 
-  {#if store.keybindings && store.keybindings.errors.length > 0}
+  {#if store.keybindings && (store.keybindings.errors.length > 0 || duplicates.length > 0)}
     <SettingsSection class="problems" title={strings.keyboard.problems} testid="keybinding-problems">
       <p class="intro">{strings.keyboard.problemsHint}</p>
       <ul class="problem-list">
         {#each store.keybindings.errors as error (error)}
           <li class="mono" data-testid="keybinding-error">{error}</li>
+        {/each}
+        {#each duplicates as duplicate (duplicate.id)}
+          <li data-testid="keybinding-error" data-command={duplicate.id}>{duplicate.text}</li>
         {/each}
       </ul>
     </SettingsSection>
@@ -244,7 +280,7 @@
           class={[row.custom && 'custom', recording === row.id && 'recording'].filter(Boolean).join(' ')}
           data-testid="keybinding-row" data-command={row.id} data-recording={recording === row.id || undefined}
           children={conflict?.id === row.id ? conflictNote : undefined}
-          hint={row.wheel ? strings.keyboard.wheelHint : undefined}
+          hint={cancelled === row.id ? strings.keyboard.cancelled : row.wheel ? strings.keyboard.wheelHint : undefined}
           error={problem?.id === row.id ? problem.message : undefined}>
           {#snippet actions()}
             {#if row.custom}<span class="tag">{strings.keyboard.custom}</span>{/if}

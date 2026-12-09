@@ -24,7 +24,7 @@
   import ThreadRetry from './ThreadRetry.svelte';
   import ForkReturn from './ForkReturn.svelte';
   import ProjectTile from './ProjectTile.svelte';
-  import { workspace } from '../lib/workspace.svelte';
+  import { machineName, workspace } from '../lib/workspace.svelte';
   import DoneThreadNotice from './DoneThreadNotice.svelte';
   import ThreadOfflineNotice from './ThreadOfflineNotice.svelte';
   import ThreadMachineMoveNotice from './ThreadMachineMoveNotice.svelte';
@@ -166,7 +166,7 @@
           <p>{strings.mobile.draftHint}</p>
           <span class="mobile-place">
             <span class="project-choice"><ProjectChoice {store} testid="mobile-draft-project" phone>{#if project}<ProjectTile {project} {store} />{:else}<FolderOpen size={15} />{/if}<span class="project-label ui-label">{project ? projectName(project) : strings.drafts.name}</span><ChevronDown size={14} /></ProjectChoice></span>
-            {#if machine}<span class="ui-label">{strings.thread.onMachine}</span><span class="machine" data-testid="mobile-draft-machine"><span class="ui-label">{machine.label}</span></span>{/if}
+            {#if machine}<span class="ui-label">{strings.thread.onMachine}</span><span class="machine" data-testid="mobile-draft-machine"><span class="ui-label">{machineName(machine)}</span></span>{/if}
           </span>
           {#if draftChoice}<small>{modePhrase(draftChoice.permissionMode, draftProvider)}</small>{/if}
           {#if store.draft?.worktree}<small>{strings.thread.inWorktree}</small>{/if}
@@ -185,7 +185,7 @@
             {#if machine}
               <span class="ui-label">{strings.thread.onMachine}</span>
               <!-- Plain words, not a picker's look: the machine follows the project, so nothing here changes it. -->
-              <span class="machine" data-testid="draft-machine"><span class="ui-label">{machine.label}</span></span>
+              <span class="machine" data-testid="draft-machine"><span class="ui-label">{machineName(machine)}</span></span>
             {/if}
           </h1>
           <!-- The one thing the composer does not say: the folder the agent works in, whole, as a path. Without a

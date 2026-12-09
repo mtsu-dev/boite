@@ -6,7 +6,7 @@
  * tooltip. `mod` is Ctrl on Windows and Linux, Cmd on macOS.
  */
 
-import { KEYBINDING_COMMANDS, parseChord, type Chord, type KeybindingCommand, type Keybindings } from '@boite/contracts';
+import { KEYBINDING_COMMANDS, isWheelCommand, parseChord, type Chord, type KeybindingCommand, type Keybindings } from '@boite/contracts';
 import { strings } from './strings';
 
 /** What each command answers to until the file says otherwise. Null is a command with no key. */
@@ -73,22 +73,69 @@ const DEFAULT_BINDINGS: Record<KeybindingCommand, string | null> = {
   'thread-9': 'alt+9'
 };
 
-/** The resolved table: every command, its chord parsed or null, and whether the file set it. */
-export type BindingTable = Record<KeybindingCommand, { text: string | null; chord: Chord | null; custom: boolean }>;
+/**
+ * The resolved table: every command, its chord parsed or null, and whether the
+ * file set it. `refused` names the command already holding the keys a file
+ * entry asked for: that entry is not applied and the command keeps its default.
+ */
+export type BindingTable = Record<KeybindingCommand, { text: string | null; chord: Chord | null; custom: boolean; refused?: KeybindingCommand }>;
 
 /** True on a Mac, where `mod` is Cmd and the labels say so. Read once; a test passes its own. */
 export function isMac(platform: string = typeof navigator === 'undefined' ? '' : navigator.platform): boolean {
   return /mac|iphone|ipad/i.test(platform);
 }
 
-/** The defaults with the file's entries over them. A chord the core already refused never reaches here. */
-export function resolveBindings(overrides: Keybindings['bindings']): BindingTable {
+/**
+ * True when one key can reach both commands, so they may not share a chord. A
+ * terminal's command shares its chord with one of the page's, as Ctrl+N does,
+ * but never with Ctrl+J, the way back out of the terminal. A wheel chord and a
+ * key's never meet: one is turned, the other pressed.
+ */
+export function commandsMeet(a: KeybindingCommand, b: KeybindingCommand): boolean {
+  return isWheelCommand(a) === isWheelCommand(b) && (scopeOf(a) === scopeOf(b) || a === 'terminal' || b === 'terminal');
+}
+
+/** One spelling per physical chord: `mod+k` and `ctrl+k` are the same keys off a Mac. */
+function chordId(chord: Chord, mac: boolean): string {
+  const ctrl = chord.ctrl || (chord.mod && !mac);
+  const meta = chord.meta || (chord.mod && mac);
+  return `${ctrl ? 'c' : ''}${meta ? 'm' : ''}${chord.alt ? 'a' : ''}${chord.shift ? 's' : ''}+${chord.key}`;
+}
+
+function parsed(text: string | null): Chord | null {
+  if (text === null) return null;
+  const result = parseChord(text);
+  return result.ok ? result.chord : null;
+}
+
+/**
+ * The defaults with the file's entries over them. A chord the core already
+ * refused never reaches here. An entry whose keys another command already
+ * answers to, by default or by an earlier entry, is refused rather than left
+ * to shadow it: only one of the two could ever run.
+ */
+export function resolveBindings(overrides: Keybindings['bindings'], mac: boolean = isMac()): BindingTable {
   const table = {} as BindingTable;
+  const custom = (id: KeybindingCommand) => Object.prototype.hasOwnProperty.call(overrides, id);
+  const holder = (id: KeybindingCommand, chord: Chord): KeybindingCommand | undefined => {
+    const wanted = chordId(chord, mac);
+    return KEYBINDING_COMMANDS.find(other => other !== id && table[other]?.chord && commandsMeet(id, other) && chordId(table[other].chord!, mac) === wanted);
+  };
   for (const id of KEYBINDING_COMMANDS) {
-    const custom = Object.prototype.hasOwnProperty.call(overrides, id);
-    const text = custom ? (overrides[id] ?? null) : DEFAULT_BINDINGS[id];
-    const parsed = text === null ? null : parseChord(text);
-    table[id] = { text, chord: parsed !== null && parsed.ok ? parsed.chord : null, custom };
+    if (!custom(id)) table[id] = { text: DEFAULT_BINDINGS[id], chord: parsed(DEFAULT_BINDINGS[id]), custom: false };
+  }
+  for (const id of KEYBINDING_COMMANDS) {
+    if (!custom(id)) continue;
+    const text = overrides[id] ?? null;
+    const chord = parsed(text);
+    const refused = chord === null ? undefined : holder(id, chord);
+    if (refused === undefined) {
+      table[id] = { text, chord, custom: true };
+      continue;
+    }
+    const fallback = parsed(DEFAULT_BINDINGS[id]);
+    const free = fallback !== null && holder(id, fallback) === undefined;
+    table[id] = { text: free ? DEFAULT_BINDINGS[id] : null, chord: free ? fallback : null, custom: true, refused };
   }
   return table;
 }

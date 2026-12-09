@@ -4,7 +4,10 @@ export const fr: Translation = {
 
   brain: {
     heading: 'Instructions et skills',
-    folder: 'Dossier du cerveau', pathHint: 'Chemin du dossier', save: 'Connecter le dossier', browse: 'Parcourir', useFolder: 'Choisir ce dossier',
+    folder: 'Dossier du cerveau', pathHint: 'Chemin du dossier',
+    pathMissing: 'Ce dossier n\'existe pas ou n\'est pas lisible sur cette machine.',
+    pathNotAbsolute: 'Saisissez le chemin complet du dossier, depuis la racine du disque.',
+    save: 'Connecter le dossier', browse: 'Parcourir', useFolder: 'Choisir ce dossier',
     enabled: 'Partager les instructions automatiquement', enabledHint: 'Ajoute les instructions et le catalogue de skills à chaque tour. Les commandes /skill restent disponibles tant que le dossier est connecté.',
     disconnect: 'Déconnecter', sync: 'Synchroniser', working: 'En cours',
     empty: 'Connectez votre cerveau', emptyHint: 'Choisissez le dossier de vos instructions et skills.',

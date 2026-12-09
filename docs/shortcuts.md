@@ -57,9 +57,10 @@ itself.
 
 - Hold Ctrl, Alt or Win (Cmd on a Mac) with the key. A key alone, or with
   Shift only, is typing and is refused. Function keys work alone.
-- Escape cancels the recording.
+- Escape cancels the recording, and the row says the shortcut did not change.
+- Ctrl+Q and the zoom keys are refused, see below.
 - Back to the default resets one command, Remove the shortcut leaves it with
-  no key, and Reset all resets everything.
+  no key, and Reset all resets everything once you confirm.
 
 ### Resize the interface with the wheel
 
@@ -93,13 +94,17 @@ path when this device cannot open it. It maps command ids to keys, or to `null` 
 `mod` is Ctrl on Windows and Linux and Cmd on macOS. Each command's id shows
 on the Keyboard page. Boite applies a save at once, without a restart. Lines
 it cannot read appear under Refused on the Keyboard page, and the others still
-apply. A file that is not valid JSON applies nothing until you fix it.
+apply. An entry on keys another command already has appears there too: that
+command keeps the keys, and the refused one keeps its default. A file that is
+not valid JSON applies nothing until you fix it.
 
 ## What you cannot change
 
 - Ctrl+Q, which quits the desktop app when held.
 - The zoom keys of the desktop app: Ctrl+=, Ctrl+- and Ctrl+0. Its wheel is
   yours to set, above.
+
+The Keyboard page and the shortcuts file both refuse these keys.
 - A full-screen program in the terminal still receives its Ctrl-letter keys.
 
 ## Pointer behaviours worth knowing

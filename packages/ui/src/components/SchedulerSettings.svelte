@@ -19,6 +19,8 @@
 
   let values = $state<Record<NumberKey, number | null | undefined>>({ ...DEFAULTS });
   let dirty = $state(false);
+  /** A value left in a field that refuses it: the field went back to the saved number, and the row says what was refused. */
+  let refused = $state<{ key: NumberKey; value: string } | null>(null);
 
   // The fields follow the core while nothing typed waits to be saved: a card
   // mounted before the settings arrive would otherwise save its defaults over them.
@@ -52,6 +54,18 @@
   }, () => allValid && store.settings ? null : strings.settings.autosave.invalid);
   $effect(() => () => void save.flush());
 
+  /** Left with a value it refuses, a field goes back to what the core has rather than hold the whole card unsaved. */
+  function leave(key: NumberKey, text: string) {
+    if (valid(key) || !store.settings) {
+      void save.flush();
+      return;
+    }
+    refused = { key, value: text || '?' };
+    values = { warmProcessMinutes: store.settings.warmProcessMinutes };
+    dirty = false;
+    save.discard();
+  }
+
 </script>
 
 <!-- The whole card is the owner's machine, so a paired device does not see it. -->
@@ -72,11 +86,13 @@
             aria-invalid={!valid(field.key)}
             aria-describedby={valid(field.key) ? undefined : `${uid}-${field.key}-error`}
             bind:value={values[field.key]}
-            oninput={() => { dirty = true; typed(save).oninput(); }}
-            onchange={() => void save.flush()}
+            oninput={() => { dirty = true; refused = null; typed(save).oninput(); }}
+            onchange={(event) => leave(field.key, event.currentTarget.value)}
           />
           {#if !valid(field.key)}
             <span class="field-error" id="{uid}-{field.key}-error" data-testid="setting-error-{field.key}">{fill(strings.settings.numberRange, { min: String(field.min), max: String(field.max) })}</span>
+          {:else if refused?.key === field.key}
+            <span class="field-error" role="alert" data-testid="setting-error-{field.key}">{fill(strings.settings.numberRefused, { value: refused.value, saved: String(values[field.key]) })} {fill(strings.settings.numberRange, { min: String(field.min), max: String(field.max) })}</span>
           {/if}
         </label>
       {/each}

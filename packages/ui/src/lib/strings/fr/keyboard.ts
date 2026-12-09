@@ -14,6 +14,14 @@ export const fr: Translation = {
     change: 'Changer le raccourci',
     reset: 'Revenir au défaut',
     resetAll: 'Tout réinitialiser',
+    resetAllAsk: 'Remettre les {count} raccourcis modifiés à leur valeur par défaut ?',
+    resetAllAskOne: 'Remettre le raccourci modifié à sa valeur par défaut ?',
+    cancelled: 'Enregistrement annulé. Le raccourci n\'a pas changé.',
+    reserved: {
+      quit: '{keys} quitte l\'appli de bureau quand on le maintient et ne peut pas être changé.',
+      zoom: '{keys} règle la taille de l\'interface dans l\'appli de bureau et ne peut pas être changé.'
+    },
+    duplicate: '{keys} pour « {command} » : « {other} » utilise déjà ces touches. « {command} » garde sa valeur par défaut.',
     clear: 'Retirer le raccourci',
     conflict: '{chord} lance déjà "{command}". Le déplacer ici ?',
     replace: 'Le déplacer ici',

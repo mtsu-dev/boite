@@ -64,6 +64,8 @@ export class Layout {
   messageSearchJump = $state<{ threadId: string; messageId: string; query: string } | null>(null);
   /** Bumped to open the draft's project dropdown from the keyboard. */
   projectChoiceRequest = $state(0);
+  /** A composer chord asked from the palette, with a serial each ask bumps: the open composer runs it once. */
+  composerRequest = $state<{ command: 'stash' | 'send-and-draft'; serial: number }>({ command: 'stash', serial: 0 });
   page = $state<Page>('chat');
   settingsTab = $state<SettingsTab>('home');
   /** A settings card requested before its lazy page exists, with a fresh key for repeated asks. */

@@ -220,7 +220,7 @@
   let commandItems = $derived.by((): PaletteItem[] => [
     ...appCommands(store, !desktopSettings(phoneWidth.current)),
     ...(store === workspace.primary
-      ? pluginUi.commands.map((command): PaletteItem => ({ id: `${PLUGIN_COMMAND}${command.key}`, kind: 'command', label: command.title, hint: pluginUi.name(command.plugin), keywords: 'plugin' }))
+      ? pluginUi.commands.map((command): PaletteItem => ({ id: `${PLUGIN_COMMAND}${command.key}`, kind: 'command', label: command.title, hint: pluginUi.name(command.plugin), keywords: strings.palette.keywords.plugin }))
       : []),
   ]);
 

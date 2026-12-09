@@ -8,6 +8,7 @@ import { fakeCore } from '../lib/fake-client/coordination';
 import { recordContactDelivery } from '../lib/fake-client/contact-hold';
 import { TestComposerCore } from '../test/composer-core';
 import { RpcFailure } from '../lib/client';
+import { runCommand } from '../lib/commands.svelte';
 import { defaultPrefs, PREFS_STORAGE_KEY, STASH_STORAGE_KEY } from '../lib/prefs';
 import { Store, store } from '../lib/store.svelte';
 import { repliesOf, sendAnswer, TYPING_PAUSE_MS } from '../lib/question-reply.svelte';
@@ -504,6 +505,18 @@ test('Ctrl+S folds the sidebar without stashing, and Ctrl+Shift+S stashes and re
   // The browser's own save dialog stays shut wherever the focus is.
   input().blur();
   expect(press('s', { ctrlKey: true, shiftKey: true })).toBe(false);
+});
+
+test('the palette\'s Stash row stashes and restores the composer like its chord', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+  await type('set aside from the palette');
+  runCommand(store, 'stash', false);
+  await waitFor(() => input().value === '');
+  expect(JSON.parse(window.localStorage.getItem(STASH_STORAGE_KEY) ?? 'null')).toEqual({ 't-trace': 'set aside from the palette' });
+  runCommand(store, 'stash', false);
+  await waitFor(() => input().value === 'set aside from the palette');
+  expect(window.localStorage.getItem(STASH_STORAGE_KEY)).toBeNull();
 });
 
 /** The model chip's popover: open it, then find a row (the chip's provider opens on its list). */

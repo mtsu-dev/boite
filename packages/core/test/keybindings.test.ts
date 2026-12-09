@@ -62,6 +62,19 @@ describe('the chord grammar', () => {
     // The grammar's own refusal comes first.
     expect(parseChordFor('zoom-wheel', 'wheel')).toEqual(parseChord('wheel'));
   });
+
+  test('the desktop app keeps its quit and zoom keys: no command takes them', () => {
+    expect(parseChordFor('new-thread', 'mod+q')).toEqual({ ok: false, reason: '"mod+q" is the desktop app\'s own quit key and cannot be given to a command' });
+    expect(parseChordFor('new-thread', 'Ctrl+Q').ok).toBe(false);
+    expect(parseChordFor('pin', 'mod+=')).toEqual({ ok: false, reason: '"mod+=" is the desktop app\'s own zoom key and cannot be given to a command' });
+    expect(parseChordFor('pin', 'mod+shift+plus').ok).toBe(false);
+    expect(parseChordFor('pin', 'mod+-').ok).toBe(false);
+    expect(parseChordFor('pin', 'mod+0').ok).toBe(false);
+    // Other chords on the same keys stay free.
+    expect(parseChordFor('new-thread', 'mod+shift+q').ok).toBe(true);
+    expect(parseChordFor('new-thread', 'mod+alt+q').ok).toBe(true);
+    expect(parseChordFor('new-thread', 'alt+0').ok).toBe(true);
+  });
 });
 
 describe('the keybindings file', () => {

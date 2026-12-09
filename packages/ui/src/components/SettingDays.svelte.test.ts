@@ -30,8 +30,10 @@ test('a retention row saves on Enter or when left, with no Save button, and refu
   field.dispatchEvent(new Event('input', { bubbles: true }));
   field.dispatchEvent(new Event('change', { bubbles: true }));
   await settle();
+  // Left on a refused value, the field goes back to the saved number and says what it refused.
+  expect(field.value).toBe('3');
   expect(field.getAttribute('aria-invalid')).toBe('true');
-  expect(document.querySelector('[role=alert]')).not.toBeNull();
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('5000 was refused: the field is back on 3.');
   expect(store.settings?.threadDoneRetentionDays ?? 3).toBe(3);
 
   field.value = '7';
@@ -46,4 +48,16 @@ test('a retention row saves on Enter or when left, with no Save button, and refu
   field.dispatchEvent(new Event('change', { bubbles: true }));
   await settle();
   expect(store.settings?.threadDoneRetentionDays).toBe(12);
+
+  // A negative number after a save: the old Saved mark goes as soon as it is typed, and nothing is saved.
+  field.value = '-5';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(document.querySelector('[data-testid=save-status]')).toBeNull();
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(field.value).toBe('12');
+  expect(store.settings?.threadDoneRetentionDays).toBe(12);
+  expect(document.querySelector('[data-testid=save-status]')).toBeNull();
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('-5 was refused');
 });

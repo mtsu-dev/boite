@@ -19,6 +19,8 @@
   let path = $state('');
   let busy = $state(false);
   let error = $state('');
+  /** Why Connect folder refused the typed path, under the field: the next edit of the field clears it. */
+  let pathError = $state('');
   let folders = $state.raw<RpcResult<'projects.browse'> | null>(null);
   let editing = $state(false);
   let selected = $state<'instructions' | 'skill' | 'plugin'>('instructions');
@@ -72,7 +74,7 @@
     const client = store.client;
     if (!client || busy) return;
     const current = revision;
-    busy = true; error = '';
+    busy = true; error = ''; pathError = '';
     try {
       const next = action === 'save' || action === 'disconnect' || action === 'toggle' || action === 'auto' || action === 'global' || action === 'guide' || action === 'retry-links'
         ? await client.call('brain.configure', {
@@ -92,8 +94,19 @@
       if (action === 'save' || action === 'disconnect' || action === 'toggle') {
         path = next.config.path ?? ''; folders = null; editing = false;
       }
-    } catch (cause) { if (current === revision) error = failure(cause); }
+    } catch (cause) {
+      if (current !== revision) return;
+      const refusal = action === 'save' ? pathRefusal(cause) : null;
+      if (refusal) pathError = refusal;
+      else error = failure(cause);
+    }
     finally { if (current === revision) busy = false; }
+  }
+
+  /** The core's refusal of the folder field (`brain.path ...`, core/src/brain.ts), in the user's words. */
+  function pathRefusal(cause: unknown): string | null {
+    if (!(cause instanceof RpcFailure) || cause.code !== RpcErrorCode.InvalidParams || !cause.message.startsWith('brain.path')) return null;
+    return cause.message.includes('absolute') ? t.pathNotAbsolute : t.pathMissing;
   }
 
   /**
@@ -253,10 +266,10 @@
   {#if status && (!status.config.path || editing)}
     <form class="folder-form" id={status.config.path ? undefined : 'settings-brain-folder'} onsubmit={event => { event.preventDefault(); void run('save'); }}>
       {#if !status.config.path}<Brain size={32} strokeWidth={1.5} /><h2>{t.empty}</h2><p>{t.emptyHint}</p>{/if}
-      <SettingField title={t.folder} stacked>
+      <SettingField title={t.folder} stacked error={pathError || undefined} errorTestid="brain-path-error">
         {#snippet control(attributes)}
           <div class="path-row">
-            <input {...attributes} data-testid="brain-path" bind:value={path} placeholder={t.pathHint} disabled={busy} />
+            <input {...attributes} data-testid="brain-path" bind:value={path} placeholder={t.pathHint} disabled={busy} oninput={() => { pathError = ''; }} />
             <button type="button" disabled={busy} data-testid="brain-browse" onclick={() => void choose()}><Folder size={15} /><span class="ui-label">{t.browse}</span></button>
           </div>
         {/snippet}

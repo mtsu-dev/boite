@@ -359,6 +359,8 @@ export class Store {
   set messageSearchJump(value) { this.#ctx.layout.messageSearchJump = value; }
   get projectChoiceRequest() { return this.#ctx.layout.projectChoiceRequest; }
   set projectChoiceRequest(value) { this.#ctx.layout.projectChoiceRequest = value; }
+  get composerRequest() { return this.#ctx.layout.composerRequest; }
+  set composerRequest(value) { this.#ctx.layout.composerRequest = value; }
   get page() { return this.#ctx.layout.page; }
   set page(value) { this.#ctx.layout.page = value; }
   get settingsTab() { return this.#ctx.layout.settingsTab; }

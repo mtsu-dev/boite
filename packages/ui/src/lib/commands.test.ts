@@ -5,6 +5,8 @@ import { followDesktopOf, heardBuild, setExperiment, writeExperiments } from './
 import type { Store } from './store.svelte';
 import { THEME_STORAGE_KEY } from './theme';
 import { work } from './work-prefs.svelte';
+import { setLocaleSetting } from './i18n.svelte';
+import { paletteSections } from './palette';
 
 /**
  * The one list and the one dispatcher the palette and the composer's slash menu
@@ -71,6 +73,8 @@ test('the list carries every app command, the thread ones only while one is open
     'tasks',
     'trace',
     'terminal',
+    'send-and-draft',
+    'stash',
     'sidebar',
     'settings',
     'appearance',
@@ -88,6 +92,32 @@ test('the list carries every app command, the thread ones only while one is open
   // Every one is a command, and none of them is an agent's.
   expect(appCommands(store, false).every((item) => item.kind === 'command')).toBe(true);
   expect(appCommands(store, false).some(isAgentCommand)).toBe(false);
+});
+
+test('the composer chords are palette rows that ask the open composer, once per pick', async ({ store }) => {
+  await store.open('t-descriptors');
+  const rows = appCommands(store, false);
+  expect(rows.find(row => row.id === 'stash')).toMatchObject({ label: 'Stash the composer text, or take it back', hint: 'Ctrl+Shift+S' });
+  expect(rows.find(row => row.id === 'send-and-draft')).toMatchObject({ label: 'Send the message', hint: 'Ctrl+Enter' });
+  const before = store.composerRequest.serial;
+  runCommand(store, 'stash', false);
+  expect(store.composerRequest).toEqual({ command: 'stash', serial: before + 1 });
+  runCommand(store, 'send-and-draft', false);
+  expect(store.composerRequest).toEqual({ command: 'send-and-draft', serial: before + 2 });
+});
+
+test('a French query finds commands by their French words, accents or not', async ({ store }) => {
+  await setLocaleSetting('fr');
+  try {
+    await store.open('t-descriptors');
+    const found = (query: string) => paletteSections(query, appCommands(store, false)).flatMap(section => section.items.map(item => item.id));
+    expect(found('parametres')).toContain('settings');
+    expect(found('paramètres')).toContain('settings');
+    expect(found('epingler')).toContain('pin');
+    expect(found('presse-papiers')).toContain('copy-answer');
+  } finally {
+    await setLocaleSetting('en');
+  }
 });
 
 test('runCommand dispatches: the theme is stored and stamped, settings opens on its tab', ({ store }) => {
