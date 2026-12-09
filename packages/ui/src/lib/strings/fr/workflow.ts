@@ -6,6 +6,8 @@ export const fr: Translation = {
     status: { running: 'En cours', paused: 'En pause', done: 'Terminé', failed: 'En échec', stopped: 'Arrêté' },
     stepStatus: { waiting: 'En attente', running: 'En cours', done: 'Terminée', failed: 'En échec', skipped: 'Sautée', stopped: 'Arrêtée' },
     steps: '{done} sur {total} faites',
+    runLine: '{steps} · lancé {time}',
+    runTitle: '{name} · lancé le {time} · {id}',
     stepFailed: '{step} : {error}',
     phase: 'Phase {n}',
     pause: 'Pause',

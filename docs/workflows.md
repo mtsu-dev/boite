@@ -18,7 +18,9 @@ first.
    anything starts, and refuses a bad one with the field named.
 3. The run opens in the Subagents tab of the [right panel](panel.md), and the
    chat shows a Workflow card where it started, with its status, steps done out
-   of the total and the elapsed time.
+   of the total and the elapsed time. Each run's row in the Subagents tab also
+   says when it started, so runs of the same plan stay apart; hovering it shows
+   the full date and the run ID.
 4. When the run ends, its results come back to the conversation as one
    message.
 

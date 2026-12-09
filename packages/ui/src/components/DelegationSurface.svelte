@@ -10,6 +10,7 @@
   import { fill, strings } from '../lib/strings';
   import type { Choice, PickPatch, Store } from '../lib/store.svelte';
   import { totalTokens } from '../lib/usage';
+  import { clockTime, exactTime } from '../lib/format';
   import { executionRoute } from '../lib/execution-route';
   import { executionTokenLabel, isLive, runProgress } from '../lib/workflow-view';
   import EffortSlider from './EffortSlider.svelte';
@@ -183,9 +184,10 @@
 
 {#snippet runRow(entry: (typeof runs)[number])}
   {@const progress = runProgress(entry)}
-  <button type="button" class="member" data-testid="delegation-run" data-run-id={entry.id} onclick={() => showRun(entry.id)}>
+  <!-- Runs of one plan share a name: the start time tells them apart, the full date and the run id in the title. -->
+  <button type="button" class="member" data-testid="delegation-run" data-run-id={entry.id} title={fill(strings.workflow.runTitle, { name: entry.name, time: exactTime(entry.createdAt), id: entry.id })} onclick={() => showRun(entry.id)}>
     <AgentExecutionRow title={entry.name} mark={workflowTone(entry.status, true)}
-      subtitle={fill(strings.workflow.steps, { done: String(progress.done), total: String(progress.total) })}
+      subtitle={fill(strings.workflow.runLine, { steps: fill(strings.workflow.steps, { done: String(progress.done), total: String(progress.total) }), time: clockTime(entry.createdAt) })}
       outcome={isLive(entry) ? null : strings.workflow.status[entry.status]} status={entry.status}
       startedAt={entry.createdAt} finishedAt={entry.finishedAt} active={entry.status === 'running'} />
   </button>
