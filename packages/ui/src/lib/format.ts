@@ -309,5 +309,6 @@ export function agentLabel(
   const provider = providerName(owner, thread.providerId);
   if (!thread.model) return provider;
   const model = owner.modelsOf(thread.providerId, thread.accountId).find((entry) => entry.id === thread.model)?.name ?? thread.model;
-  return `${provider} · ${model}`;
+  // An agent whose one model bears its own name (Echo) reads once, not "Echo · Echo".
+  return model === provider ? provider : `${provider} · ${model}`;
 }
