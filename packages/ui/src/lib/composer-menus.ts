@@ -16,11 +16,14 @@ export { undoablePrompt } from './undo-turn';
 export type ChipCommand = { testid: string; description: string };
 export const SKILL_PREFIX = 'skill:';
 const PROMPT_COMMANDS = ['goal', 'goal2', 'loop', 'btw'];
+/** The row that starts a command run on the machine: it writes the `!` the box reads (`lib/user-run.ts`). */
+export const RUN_ITEM = 'shell-run';
 
 /** Prompt rows insert their token; control rows return null to open their picker. */
 export function slashCompletion(item: PaletteItem): string | null {
   if (item.id.startsWith(SKILL_PREFIX)) return `${item.label} `;
   if (isAgentCommand(item)) return `/${item.id.slice(AGENT_PREFIX.length)} `;
+  if (item.id === RUN_ITEM) return '!';
   return PROMPT_COMMANDS.includes(item.id) ? `/${item.id} ` : null;
 }
 
@@ -62,11 +65,16 @@ export function agentSlashItems(commands: AgentCommand[]): PaletteItem[] {
  * Only actions for the current prompt. Application navigation stays in the
  * command palette rather than competing with the agent's slash commands.
  */
-/** `keyOf` names the key of a chip's command, printed at the row's end when it has one. `undo`: the thread has a last exchange `/undo` can take back. */
-export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestions = false, keyOf: (name: string) => string | null = () => null, undo = false): PaletteItem[] {
+/**
+ * `keyOf` names the key of a chip's command, printed at the row's end when it
+ * has one. `undo`: the thread has a last exchange `/undo` can take back;
+ * `runs` adds the `!` row where the box can run a command.
+ */
+export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestions = false, keyOf: (name: string) => string | null = () => null, { undo = false, runs = false }: { undo?: boolean; runs?: boolean } = {}): PaletteItem[] {
   return [
     ...(sideQuestions ? [{ id: 'btw', kind: 'command' as const, label: '/btw', hint: '<question>', description: strings.btw.description }] : []),
     ...(undo ? [{ id: 'undo', kind: 'command' as const, label: '/undo', description: strings.composer.undoDescription }] : []),
+    ...(runs ? [{ id: RUN_ITEM, kind: 'command' as const, label: '!', hint: strings.terminal.run.hint, keywords: strings.terminal.run.keywords, description: strings.terminal.run.menu }] : []),
     { id: 'goal', kind: 'command', label: '/goal', description: strings.activity.goalDescription },
     { id: 'goal2', kind: 'command', label: '/goal2', description: strings.activity.goal2Description },
     { id: 'loop', kind: 'command', label: '/loop', description: strings.activity.loopDescription },

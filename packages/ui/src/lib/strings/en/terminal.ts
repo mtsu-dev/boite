@@ -26,6 +26,26 @@ export const strings = {
     historyHint: 'Enter runs it, Shift+Enter puts it at the prompt',
     running: 'A command is running',
     /** `exit 1`: the status of the last command, which failed. */
-    failed: 'The last command failed (exit {code})'
+    failed: 'The last command failed (exit {code})',
+    /** A command typed after `!` in the composer: it runs in the conversation's folder, no agent turn. */
+    run: {
+      menu: 'Run a shell command in this conversation\'s folder, its output shown here',
+      hint: '<command>',
+      keywords: 'run shell command terminal bash',
+      intent: 'Runs in this conversation\'s folder, without the agent',
+      ran: 'You ran',
+      running: 'Running',
+      stop: 'Stop the command',
+      stopping: 'Stopping',
+      stopped: 'Stopped',
+      timedOut: 'Stopped: time limit reached',
+      omitted: '{count} earlier characters left out',
+      ownerOnly: 'Commands run only from the machine\'s own app, not from a paired device.',
+      needsThread: 'Send a first message in this conversation before running a command.',
+      commandRequired: 'Type a command after !.',
+      textOnly: 'Commands take text only. Remove attachments and preview references first.',
+      editing: 'Finish or cancel the message edit before running a command.',
+      offline: 'Reconnect this machine before running a command.'
+    }
   }
 } as const;

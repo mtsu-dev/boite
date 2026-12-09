@@ -192,6 +192,27 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...CONTACT_MAIL_SCENARIOS,
   ...CONTACTS_BOT_SCENARIOS,
   ...TEAM_SCENARIOS,
+  'terminals.run records a command as a system message of the last turn, without a turn of its own, and refuses what it cannot run': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    await refusedWith(env.call('terminals.run', { threadId, command: 'echo contract' }), RpcErrorCode.Refused);
+    await env.call('threads.subscribe', { threadId });
+    const turn = await env.call('turns.start', { threadId, prompt: 'hello' });
+    await until('turn finish', async () => (await env.call('threads.get', { threadId })).turns.find(entry => entry.id === turn.id)?.status === 'done');
+    await refusedWith(env.call('terminals.run', { threadId, command: '  ' }), RpcErrorCode.InvalidParams, ['field']);
+    await refusedWith(env.call('terminals.run', { threadId: 'thr_contract_missing', command: 'echo contract' }), RpcErrorCode.NotFound);
+    const agent = await env.peer({ agentThreadId: threadId });
+    try { await refusedWith(agent.call('terminals.run', { threadId, command: 'echo contract' }), RpcErrorCode.Refused); } finally { agent.disconnect(); }
+    const { messageId } = await env.call('terminals.run', { threadId, command: 'echo contract' });
+    await until('the run message', async () => (await env.call('threads.get', { threadId })).messages.some(message => message.id === messageId), 20_000);
+    const current = await env.call('threads.get', { threadId });
+    same(current.turns.map(entry => entry.id), [turn.id], 'the turns after a run');
+    const message = current.messages.find(entry => entry.id === messageId)!;
+    same([message.role, message.turnId, message.state], ['system', turn.id, 'complete'], 'the run message');
+    const part = message.parts[0];
+    check(part?.type === 'tool' && part.userRun !== undefined, 'the run is a tool part the user ran');
+    same([part.status, part.exitCode, part.input], ['done', 0, { command: 'echo contract' }], 'the run part');
+    same(await env.call('terminals.runStop', { threadId, runId: 'run-contract-gone' }), { stopped: false }, 'stopping a run that ended');
+  },
   'secrets.held and secrets.revoke answer for a conversation, refuse an unknown one and a malformed ref': async env => {
     const { id: threadId } = await thread(env, await echo(env));
     same(await env.call('secrets.held', { threadId }), { held: [] }, 'keys a new conversation holds');

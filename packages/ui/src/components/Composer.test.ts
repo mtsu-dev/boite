@@ -3075,6 +3075,61 @@ test('/btw bypasses the queue while busy, leaves history alone and Escape only c
   expect(call.mock.calls.some(([method]) => method === 'turns.stop')).toBe(false);
 });
 
+test('a ! command runs on the machine without a turn, shows its output in the conversation and comes back on ArrowUp', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  store.openThread!.status = 'running';
+  const turns = store.openThread!.turns.length;
+  const call = vi.spyOn(store.client!, 'call');
+  await type('!echo from the box');
+  expect(query('[data-testid=composer-run-intent]').textContent).toContain(strings.terminal.run.intent);
+  press('Enter');
+  await waitFor(() => document.querySelector('[data-testid=composer-run]') !== null);
+  expect(call.mock.calls.find(([method]) => method === 'terminals.run')?.[1]).toEqual({ threadId: 't-trace', command: 'echo from the box' });
+  expect(call.mock.calls.some(([method]) => method === 'turns.start' || method === 'turns.steer')).toBe(false);
+  expect(store.composerStates['t-trace']?.queued).toEqual([]);
+  expect(input().value).toBe('');
+  await waitFor(() => document.querySelector('[data-testid=user-run-output]')?.textContent === 'from the box');
+  expect(document.querySelector('[data-testid=composer-run]')).toBeNull();
+  const card = query('[data-testid=user-run]');
+  expect(card.textContent).toContain(strings.terminal.run.ran);
+  expect(card.textContent).toContain('echo from the box');
+  expect(store.openThread!.turns.length).toBe(turns);
+  store.openThread!.status = 'idle'; flushSync();
+  input().focus();
+  press('ArrowUp');
+  await waitFor(() => input().value === '!echo from the box');
+});
+
+test('a ! command can be stopped from above the box, and a paired device keeps it in the box', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  await type('!sleep 30');
+  press('Enter');
+  await waitFor(() => document.querySelector('[data-testid=composer-run-stop]') !== null);
+  query<HTMLButtonElement>('[data-testid=composer-run-stop]').click();
+  await waitFor(() => document.querySelector('[data-testid=user-run-ending]')?.textContent === strings.terminal.run.stopped);
+  expect(document.querySelector('[data-testid=composer-run]')).toBeNull();
+  vi.spyOn(store, 'owner', 'get').mockReturnValue(false);
+  const call = vi.spyOn(store.client!, 'call');
+  await type('!ls');
+  press('Enter');
+  await waitFor(() => store.error === strings.terminal.run.ownerOnly);
+  expect(input().value).toBe('!ls');
+  expect(call.mock.calls.some(([method]) => method === 'terminals.run' || method === 'turns.start' || method === 'turns.steer')).toBe(false);
+});
+
+test('on a phone the ! command and its output fit the width', async () => {
+  const restore = phoneWidth();
+  try {
+    await mountOnFake();
+    await openIdle('t-trace');
+    await type('!echo phone');
+    press('Enter');
+    await waitFor(() => document.querySelector('[data-testid=user-run-output]')?.textContent === 'phone');
+    expect(query('[data-testid=user-run]').closest('[data-testid=timeline]')).not.toBeNull();
+    expect(query('[data-testid=user-run-toggle]').getAttribute('aria-expanded')).toBe('true');
+  } finally { restore(); }
+});
+
 test('a side answer arriving after navigation stays out of the newly opened conversation', async ({ app: _app }) => {
   await openIdle('t-trace');
   const client = store.client!, original = client.call.bind(client);

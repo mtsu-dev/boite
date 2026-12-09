@@ -86,6 +86,30 @@ such as `Ctrl+K`, `Ctrl+S` and `Ctrl+F` reach the shell, and the up arrow and
 a selection or interrupts when nothing is selected, and `Ctrl+V` pastes.
 Settings, Keyboard, Terminal changes these keys.
 
+## Run one command from the message box
+
+To run a single command and keep what it printed in the conversation, type it
+after a `!` at the start of the message box, then press Enter. For example,
+`!git status` or `!npm test`. Typing `/` and picking the `!` row writes the
+`!` for you.
+
+- The command runs in the conversation's folder with the same shell as the
+  drawer. The agent does not see it and no turn starts, so it costs nothing,
+  even while the agent is working.
+- While it runs, a Running line above the message box shows the command. Its
+  cross stops the command.
+- When it ends, a You ran line appears in the conversation with the command,
+  how it ended and its output. The line opens and closes like a tool step.
+- ArrowUp in an empty box brings the command back, with its `!`, to run it
+  again.
+- To send a message that starts with `!` to the agent, put a space before the
+  `!`.
+
+The command needs a conversation that has a first message, and it takes text
+only: no attachments. It stops after 10 minutes, and only the last 64 KB of
+its output are kept. Four commands can run at once in one conversation. Use the
+drawer for a program that asks questions or draws a full screen.
+
 ## Settings
 
 For this device:
@@ -108,8 +132,8 @@ opens that sign-in in the same kind of shell.
 
 ## Limits
 
-- A paired phone has no terminal: a shell on the machine gives more access
-  than a phone holds.
+- A paired phone has no terminal and cannot run a `!` command: a shell on
+  the machine gives more access than a phone holds.
 - On Windows, mouse clicks do not reach full-screen programs such as vim or
   htop. Their screen and colors work.
 - On Linux and macOS, a program that leaves its process group can keep

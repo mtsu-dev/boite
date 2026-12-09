@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs';
 import { release } from 'node:os';
 import { win32 } from 'node:path';
-import { AGENT_ENV, MAX_THREAD_TERMINALS, THREAD_TERMINAL_KEY, isThreadTerminal, threadTerminalId } from '@boite/contracts';
+import { AGENT_ENV, MAX_THREAD_TERMINALS, THREAD_TERMINAL_KEY, isThreadRun, isThreadTerminal, threadTerminalId } from '@boite/contracts';
 import type { TerminalShell, TerminalState, ThreadId, ThreadTerminal } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { cliOnPath } from './agent.ts';
@@ -21,6 +21,7 @@ import { KeeperClient, KeeperUnavailable, keeperEnabled, type KeptTerminal } fro
 import { adoptKeptTerminal, spawnKeptTerminal } from './keeper/kept-terminal.ts';
 import type { KeptProcess, KeptTag } from './keeper/protocol.ts';
 import type { SpawnedKeptTerminal } from './process-spawn-types.ts';
+import { TerminalRuns } from './terminal-runs.ts';
 
 /** What a late client is sent to redraw the screen. A full-screen app redraws itself anyway. */
 export const HISTORY_CHARS = 256 * 1024;
@@ -240,8 +241,12 @@ export class TerminalStore {
   /** Set once a shell started on this core for want of a keeper, until one starts on the keeper again: one warning per outage. */
   #directWarned = false;
 
+  /** Commands the composer runs once, outside any shell (`terminal-runs.ts`). */
+  readonly runs: TerminalRuns;
+
   constructor(core: Core) {
     this.#core = core;
+    this.runs = new TerminalRuns(core, () => pickShell(), threadId => this.#shellEnv(threadId));
     this.#keeper = keeperEnabled() ? new KeeperClient({ dataDir: core.dataDir, log: (level, message) => core.log(level, message) }) : null;
     this.#restoring = this.#keeper !== null;
     this.#restored = this.#keeper === null ? Promise.resolve() : this.#restore(this.#keeper).finally(() => { this.#restoring = false; });
@@ -343,7 +348,7 @@ export class TerminalStore {
   /** Closes every shell of the thread, one the keeper is still starting included. */
   async closeThread(threadId: ThreadId): Promise<void> {
     await this.#openingOf(threadId);
-    await Promise.all(this.#threadSessions(threadId).map((session) => this.close(session.id)));
+    await Promise.all([...this.#threadSessions(threadId).map((session) => this.close(session.id)), this.runs.stopThread(threadId)]);
   }
 
   /**
@@ -352,13 +357,13 @@ export class TerminalStore {
    */
   async stopThread(threadId: ThreadId): Promise<void> {
     await this.#openingOf(threadId);
-    const ids = new Set([...this.#threadSessions(threadId).map((session) => session.id), ...this.#core.procs.liveThreads().filter((id) => isThreadTerminal(threadId, id))]);
+    const ids = new Set([...this.#threadSessions(threadId).map((session) => session.id), ...this.#core.procs.liveThreads().filter((id) => isThreadTerminal(threadId, id) || isThreadRun(threadId, id))]);
     await Promise.all([...ids].map((id) => this.#core.procs.stopAndWait(id as ThreadId)));
   }
 
-  /** How many processes the thread's shells run. */
+  /** How many processes the thread's shells and the commands its composer runs have. */
   threadProcesses(threadId: ThreadId): number {
-    return this.#core.procs.liveThreads().filter((id) => isThreadTerminal(threadId, id)).reduce((sum, id) => sum + this.#core.procs.liveCount(id), 0);
+    return this.#core.procs.liveThreads().filter((id) => isThreadTerminal(threadId, id) || isThreadRun(threadId, id)).reduce((sum, id) => sum + this.#core.procs.liveCount(id), 0);
   }
 
   /** Settles once the shells kept across the restart are back and the thread's shells the keeper was asked for started or failed. */
@@ -717,7 +722,7 @@ export class TerminalStore {
         if (this.#core.procs.disown(session.id as ThreadId).length === 0) this.#sessions.delete(session.id);
       }
     }
-    await Promise.all([...this.#sessions.keys()].map((id) => this.close(id)));
+    await Promise.all([...[...this.#sessions.keys()].map((id) => this.close(id)), this.runs.closeAll()]);
     this.#keeper?.close();
   }
 
@@ -773,4 +778,6 @@ export function registerTerminalMethods(core: Core): void {
     return core.terminals.close(id);
   });
   router.register('terminals.history', (params) => core.terminals.history(requireString(params.id, 'id')));
+  router.register('terminals.run', (params) => core.terminals.runs.start(requireString(params.threadId, 'threadId') as ThreadId, params.command));
+  router.register('terminals.runStop', (params) => core.terminals.runs.stop(requireString(params.threadId, 'threadId') as ThreadId, params.runId));
 }
