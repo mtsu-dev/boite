@@ -45,8 +45,9 @@
 {@render name?.(label, null)}
 
 <style>
-  .whip { position: relative; z-index: calc(var(--z-whip) + 1); flex: none; color: var(--color-muted-foreground); }
-  .whip.active { color: var(--color-foreground); background: var(--color-surface-2); }
+  .whip { flex: none; color: var(--color-muted-foreground); }
+  /* Over the rope's canvas only while it is out, so it drops it again; at rest it sits under any dialog, the tour's too. */
+  .whip.active { position: relative; z-index: calc(var(--z-whip) + 1); color: var(--color-foreground); background: var(--color-surface-2); }
   /* Disabled by the system, not the app: still hoverable, so its tooltip says why. */
   .whip[aria-disabled='true'] { opacity: 0.45; cursor: default; }
   .whip[aria-disabled='true']:is(:hover, :active) { background: transparent; color: var(--color-muted-foreground); transform: none; }

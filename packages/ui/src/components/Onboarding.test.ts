@@ -491,3 +491,10 @@ test('at phone width the tour is two screens: no profile question, no host switc
   expect(readOnboarding()).toMatchObject({ version: ONBOARDING_VERSION });
   expect(work.current.profile).toBeNull();
 });
+
+test('the tour drops a whip that is out, so its canvas never draws over the tour', async () => {
+  const { whip } = await import('../lib/whip.svelte');
+  whip.throw(10, 10);
+  await open();
+  expect(whip.held).toBe(false);
+});
