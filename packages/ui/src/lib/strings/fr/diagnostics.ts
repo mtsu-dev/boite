@@ -55,6 +55,7 @@ export const fr: Translation = {
     reportHint: "Prépare un ticket GitHub pour Boite avec votre description et, si vous l'acceptez, les journaux anonymisés.",
     title: 'Titre',
     titlePlaceholder: "Ce qui n'a pas marché, en quelques mots",
+    titleShort: 'Un titre compte au moins {min} caractères.', titleLong: 'Un titre compte au plus {max} caractères.',
     description: "Ce qui s'est passé",
     descriptionPlaceholder: "Ce que vous avez fait, ce que vous attendiez et ce que vous avez vu",
     includeLogs: 'Joindre les journaux anonymisés',

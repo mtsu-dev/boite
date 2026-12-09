@@ -56,6 +56,7 @@ export const strings = {
     reportHint: 'Drafts an issue on GitHub for Boite with your description and, if you agree, the anonymized logs.',
     title: 'Title',
     titlePlaceholder: 'What went wrong, in a few words',
+    titleShort: 'A title needs at least {min} characters.', titleLong: 'A title holds at most {max} characters.',
     description: 'What happened',
     descriptionPlaceholder: 'What you did, what you expected and what you saw',
     includeLogs: 'Include anonymized logs',

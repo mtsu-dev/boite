@@ -32,7 +32,11 @@
   let error = $state('');
   const previous = focusedElement();
 
-  let valid = $derived(title.trim().length >= 4 && title.trim().length <= 200 && description.trim().length > 0 && description.trim().length <= 20_000);
+  const TITLE_MIN = 4, TITLE_MAX = 200;
+  let valid = $derived(title.trim().length >= TITLE_MIN && title.trim().length <= TITLE_MAX && description.trim().length > 0 && description.trim().length <= 20_000);
+  /** What the title still needs, said under it: too short once typed, at the cap once reached. */
+  let titleNote = $derived(title.trim().length > 0 && title.trim().length < TITLE_MIN ? fill(s.titleShort, { min: String(TITLE_MIN) })
+    : title.length >= TITLE_MAX ? fill(s.titleLong, { max: String(TITLE_MAX) }) : '');
   let exportFile = $derived(draft?.exportPath ? draft.exportPath.split(/[\\/]/).pop() ?? null : null);
 
   overlay.show();
@@ -69,6 +73,9 @@
         if (result.url) created = result.url;
         else error = result.error ?? '';
       }
+      // The button pressed is replaced by the next step: focus follows it, so the dialog keeps the keyboard and Escape.
+      await tick();
+      if (card && !card.contains(document.activeElement)) (card.querySelector<HTMLElement>('.actions .primary:not(:disabled)') ?? card).focus({ preventScroll: true });
     } catch (cause) {
       if (store.client === client) error = errorText(cause);
     } finally { busy = false; }
@@ -111,7 +118,9 @@
         <div class="actions"><button type="button" class="primary" onclick={close}><span class="ui-label">{s.close}</span></button></div>
       {:else}
         <label class="field" for="{uid}-title">{s.title}
-          <input id="{uid}-title" data-testid="diagnostics-issue-title" bind:value={title} oninput={edited} maxlength="200" placeholder={s.titlePlaceholder} autocomplete="off" />
+          <input id="{uid}-title" data-testid="diagnostics-issue-title" bind:value={title} oninput={edited} maxlength={TITLE_MAX} placeholder={s.titlePlaceholder} autocomplete="off"
+            aria-describedby={titleNote ? `${uid}-title-note` : undefined} />
+          {#if titleNote}<span class="hint" id="{uid}-title-note" data-testid="diagnostics-issue-title-note">{titleNote}</span>{/if}
         </label>
         <label class="field" for="{uid}-description">{s.description}
           <textarea id="{uid}-description" data-testid="diagnostics-issue-description" bind:value={description} oninput={edited} rows="5" maxlength="20000" placeholder={s.descriptionPlaceholder}></textarea>
