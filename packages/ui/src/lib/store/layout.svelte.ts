@@ -36,10 +36,10 @@ import { contactsShown } from '../contacts-rail.svelte';
 const device = $state({ on: readNotifications(), kinds: readNotificationKinds() });
 
 /** The Store on screen, set by the workspace; without one, a Store says a device notice itself. */
-let noticeStore: (() => Pick<Store, 'error'>) | null = null;
+let noticeStore: (() => Pick<Store, 'deviceNotice'>) | null = null;
 
 /** Where a notice about the whole device goes, whichever machine's Store found it: the view on screen. */
-export function showDeviceNotices(pick: (() => Pick<Store, 'error'>) | null): void {
+export function showDeviceNotices(pick: (() => Pick<Store, 'deviceNotice'>) | null): void {
   noticeStore = pick;
 }
 
@@ -293,7 +293,7 @@ export class Layout {
     if (!enabled) return;
     const answer = await requestNotificationPermission();
     if (answer === 'unavailable') this.notificationsUnavailable();
-    else if (answer === 'denied') this.deviceNotice(strings.settings.notificationsDenied);
+    else if (answer === 'denied') this.deviceNotice(() => strings.settings.notificationsDenied);
   }
 
   /**
@@ -308,11 +308,11 @@ export class Layout {
     this.notifications = false;
     writeNotifications(false);
     this.syncPushKinds();
-    this.deviceNotice(strings.settings.notificationsUnavailable);
+    this.deviceNotice(() => strings.settings.notificationsUnavailable);
   }
 
-  private deviceNotice(text: string): void {
-    (noticeStore?.() ?? this.ctx.store).error = text;
+  private deviceNotice(text: () => string): void {
+    (noticeStore?.() ?? this.ctx.store).deviceNotice(text);
   }
 
   /** One kind's switch, under the main one. */
