@@ -67,6 +67,14 @@ test('the back and forth groups each side, stamps long silences, quotes an earli
   expect(view.querySelector('.tally')?.textContent).toBe('2 sent, 3 received');
 });
 
+test('a letter that still waits says why on its status', () => {
+  const view = show([letter('result', 0, false, { status: 'received', error: 'Held until the other subagents finish, 5 min at most' })]);
+  const status = message(view, 'result').querySelector('[data-testid=agent-letter-status]')!;
+  expect(status.querySelector('svg.lucide-check-check')).not.toBeNull();
+  expect(status.getAttribute('aria-label')).toBe('Received by the recipient core. Held until the other subagents finish, 5 min at most');
+  expect(status.getAttribute('title')).toBe(status.getAttribute('aria-label'));
+});
+
 test('a resident letter carries its agent\'s name and robot, never on the user\'s side', () => {
   const from = { coreId: 'core-local', threadId: 't-mira', title: 'Mira session', machine: 'This PC', resources: '', status: 'idle' as const, mode: 'brief' as const };
   const steer = letter('steer', 0, true, { origin: 'resident', relation: 'resident', from, text: 'Open the pull request.' });
