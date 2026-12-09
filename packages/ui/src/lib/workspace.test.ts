@@ -90,6 +90,17 @@ test('"This computer" is never what a device that reaches another machine calls 
   expect(machineName({ id: 'local', label: 'This computer', store: silent })).toBe('This computer');
 });
 
+test('a default name with no name of its own to give reads in the app\'s language', async () => {
+  const silent = { connection: 'ready', localCore: false, endpointUrl: 'http://10.0.0.2:41000', core: null } as unknown as Store;
+  await setLocaleSetting('fr');
+  try {
+    expect(machineName({ id: 'http://10.0.0.2:41000', label: 'This computer', store: silent })).toBe('Cet ordinateur');
+    expect(machineName({ id: 'http://10.0.0.2:41000', label: 'Desk', store: silent })).toBe('Desk');
+  } finally {
+    await setLocaleSetting('en');
+  }
+});
+
 test('restoring a remote selection also connects the shell local core', async () => {
   const { w, a } = await setup();
   a.localCore = false;
