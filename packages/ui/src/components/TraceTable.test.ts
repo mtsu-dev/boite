@@ -20,7 +20,7 @@ const linux: TraceCapability = { os: 'linux', mode: 'poll', reason: 'children', 
 
 test('the same command ended the same way folds into one row, running ones first and never folded', () => {
   const probes = Array.from({ length: 16 }, (_, i) => record(100 + i, 1_000 + i));
-  const agent = record(50, 500, { exe: '/usr/bin/claude', commandLine: 'claude --print', exitedAt: null, exitCode: null });
+  const agent = record(50, 500, { exe: '/usr/bin/node', commandLine: 'node agent.js --print', exitedAt: null, exitCode: null });
   const other = record(200, 900, { exitCode: 0 });
   const runs = processRuns([...probes, other, agent]);
   expect(runs.map(run => [run.record.pid, run.count])).toEqual([[50, 1], [115, 16], [200, 1]]);
