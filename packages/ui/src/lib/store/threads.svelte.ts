@@ -1,6 +1,6 @@
 import { createWithPreparation, mergeCreationSnapshot } from './thread-creation';
 import { messageCopies, RowIndex, threadCopies } from './thread-lookup';
-import type { Message, MessageId, PermissionMode, ProjectId, ProviderId, RpcParams, RpcResult, Thread, ThreadId, ThreadRewind, ThreadSummary, ThreadUnrewind } from '@boite/contracts';
+import type { Message, MessageId, PermissionMode, ProjectId, ProviderId, RpcParams, RpcResult, Thread, ThreadId, ThreadSummary, ThreadUnrewind } from '@boite/contracts';
 import { ReadingCache } from '../reading-cache';
 import { DeviceSnapshots, readingPage } from './device-snapshots';
 import { mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
@@ -18,14 +18,13 @@ import { RpcErrorCode, threadActive } from '@boite/contracts';
 import { RpcFailure, wasDropped } from '../client';
 import { wasClosed } from '../rpc-error';
 import { strings } from '../strings';
-import { rewindNotice, rewoundFilesError, rewoundFilesNotice } from './rewound-files.svelte';
-import { unrewindThread } from './unrewind';
+import { rewindThread, unrewindThread, type RewoundMessage } from './rewind';
 import { onBotsPage } from '../experiments.svelte';
 import { ThreadTimelineRows } from '../timeline-rows.svelte';
 import { archiveWhile, keepArchived, pinWhile } from './optimistic';
 
 /** What a rewind hands back to the composer: the removed message's content, and how the agent forgets it. */
-export type RewoundMessage = Omit<ThreadRewind, 'thread'>;
+export type { RewoundMessage } from './rewind';
 
 /** The thread list, the open thread and its subscription, and what one thread's lifecycle asks of the core. */
 export class Threads {
@@ -186,30 +185,11 @@ export class Threads {
    * some, which the core refuses before cutting when the model left cannot read them.
    * `keep` (`/undo`): the core holds what it removed for `unrewind`.
    */
-  async rewind(messageId: MessageId, threadId: ThreadId | undefined = this.openThread?.id, images = false, keep = false): Promise<RewoundMessage | null> {
-    const client = this.ctx.client;
-    const clientGeneration = this.ctx.clientGeneration;
-    if (!client || !threadId) return null;
-    this.rewinding[threadId] = messageId;
-    try {
-      const { thread, ...rewound } = await client.call('threads.rewind', { threadId, messageId, ...(images ? { images } : {}), ...(keep ? { keep } : {}) });
-      if (!this.ctx.currentClient(client, clientGeneration)) return null;
-      this.applyRewound(thread);
-      const filesError = rewoundFilesError(rewound.files);
-      if (filesError) this.ctx.store.error = filesError;
-      const filesNotice = rewoundFilesNotice(rewound.files);
-      if (filesNotice) rewindNotice.show(filesNotice); else rewindNotice.dismiss();
-      return rewound;
-    } catch (error) {
-      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
-      return null;
-    } finally {
-      // Refused, the hidden messages come back; taken, the thread no longer holds them.
-      if (this.rewinding[threadId] === messageId) delete this.rewinding[threadId];
-    }
+  rewind(messageId: MessageId, threadId: ThreadId | undefined = this.openThread?.id, images = false, keep = false): Promise<RewoundMessage | null> {
+    return threadId && this.ctx.client ? rewindThread(this.ctx, messageId, threadId, images, keep) : Promise.resolve(null);
   }
 
-  /** `/undo` taken back: what a rewind with `keep` removed, `messageId` on, and its files (`unrewind.ts`). */
+  /** `/undo` taken back: what a rewind with `keep` removed, `messageId` on, and its files (`rewind.ts`). */
   unrewind(messageId: MessageId, threadId: ThreadId): Promise<ThreadUnrewind | null> { return unrewindThread(this.ctx, messageId, threadId); }
 
   /**
