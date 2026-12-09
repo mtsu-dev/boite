@@ -1,4 +1,4 @@
-import { browserActionError, browserCookiesError, browserProfileIdError, browserProfilesOf, BROWSER_PROFILES_MAX, DEFAULT_BROWSER_PROFILE, findBrowserProfile, PRIVATE_BROWSER_PROFILE, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, BROWSER_STREAM_ROUTE, BrowserStreamClose, type RemoteStreamMessage, type AgentBrowserTab, type BrowserReply, type RemoteBrowserFrame, type RpcParams, type ThreadId } from '@boite/contracts';
+import { browserActionError, browserCookiesError, browserPresetSize, browserProfileIdError, browserProfilesOf, BROWSER_PROFILES_MAX, DEFAULT_BROWSER_PROFILE, findBrowserProfile, PRIVATE_BROWSER_PROFILE, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, BROWSER_STREAM_ROUTE, BrowserStreamClose, type RemoteStreamMessage, type AgentBrowserTab, type BrowserReply, type RemoteBrowserFrame, type RemoteBrowserSizing, type RpcParams, type ThreadId } from '@boite/contracts';
 import { refusal } from './shared';
 import { FAKE_SELECT, fakeBrowserScreen, type FakePage } from './browser-screen';
 import type { FakeContext, FakeMethods } from './context';
@@ -6,8 +6,11 @@ import type { FrameSocket } from '../client';
 
 type Methods = 'browser.command' | 'browser.importCookies' | 'browser.remoteFrame' | 'browser.remoteStream' | 'browser.remoteInput' | 'browser.remoteSelection' | 'browser.remoteStatus' | 'browser.remoteWatch' | 'browser.hostAttach' | 'browser.hostDetach' | 'browser.hostReply';
 
-/** `selected`: the typed text is selected, by a double click or select-all, until the next click or key. */
-interface Tab extends FakePage { tabId: string; profile: string; history: string[]; historyIndex: number; at: number; selected?: boolean }
+/**
+ * `selected`: the typed text is selected, by a double click or select-all, until the next click or key.
+ * `sizing` and `fitted`: where the page's size comes from, and the size a viewer last fitted it to, as the core keeps them.
+ */
+interface Tab extends FakePage { tabId: string; profile: string; history: string[]; historyIndex: number; at: number; selected?: boolean; sizing: RemoteBrowserSizing; fitted: { width: number; height: number } | null }
 interface Browser { tabs: Tab[]; active: string | null; frames: (RemoteBrowserFrame & { taken: number; drawn: string })[]; requestedAt: number }
 
 const VIEWPORT = { width: 1280, height: 800 };
@@ -80,10 +83,10 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
         // The page a stream shows stays good for input for as long as the stream lasts.
         if (current) current.taken = Date.now();
         const drawn = drawnOf(tab);
-        const paged = !current || !browser.frames.includes(current) || current.width !== tab.width || current.height !== tab.height || current.url !== tab.url || current.title !== tab.title;
+        const paged = !current || !browser.frames.includes(current) || current.width !== tab.width || current.height !== tab.height || current.url !== tab.url || current.title !== tab.title || current.sizing !== tab.sizing;
         if (waiting || (!paged && drawn === shown)) return;
         if (paged) {
-          const page = { id: crypto.randomUUID(), tabId: tab.tabId, title: tab.title, width: tab.width, height: tab.height, at: Date.now(), url: tab.url };
+          const page = { id: crypto.randomUUID(), tabId: tab.tabId, title: tab.title, width: tab.width, height: tab.height, at: Date.now(), url: tab.url, sizing: tab.sizing };
           current = { ...page, base64: '', taken: Date.now(), drawn };
           browser.frames = [...browser.frames.filter(one => Date.now() - one.taken < 5000).slice(-7), current];
           socket.onmessage?.(JSON.stringify({ type: 'page', page } satisfies RemoteStreamMessage));
@@ -106,6 +109,13 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
     close() { for (const stop of [...sockets]) stop(); },
   };
   const moved = (browser: Browser, tab: Tab) => { browser.frames = browser.frames.filter(frame => frame.tabId !== tab.tabId); tab.at = Date.now(); };
+  /** As setViewport in the core: null is the browser window's size, and a viewer's fit is where the agent's reset gives the page back. */
+  const sized = (browser: Browser, tab: Tab, size: { width: number; height: number } | null, sizing: RemoteBrowserSizing) => {
+    Object.assign(tab, size ?? VIEWPORT, { sizing });
+    if (sizing === 'fit') tab.fitted = size;
+    moved(browser, tab);
+  };
+  const givenBack = (browser: Browser, tab: Tab) => sized(browser, tab, tab.fitted, 'free');
   const go = (browser: Browser, tab: Tab, url: string) => {
     // The position is kept, not searched for: a page visited twice appears twice.
     tab.history = [...tab.history.slice(0, tab.historyIndex + 1), url];
@@ -164,7 +174,7 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
       const profile = action.profile === undefined ? known.defaultId : findBrowserProfile(known.profiles, action.profile);
       if (profile === null) throw refusal(`no browser profile is named ${action.profile}; browser profiles lists them`);
       const target = of(threadId);
-      const tab: Tab = { tabId: `browser:${++seq}-${crypto.randomUUID().slice(0, 8)}`, profile, url: action.url, title: titleOf(action.url), ...VIEWPORT, taps: 0, text: '', scrollY: 0, history: [action.url], historyIndex: 0, at: Date.now() };
+      const tab: Tab = { tabId: `browser:${++seq}-${crypto.randomUUID().slice(0, 8)}`, profile, url: action.url, title: titleOf(action.url), ...VIEWPORT, sizing: 'free', fitted: null, taps: 0, text: '', scrollY: 0, history: [action.url], historyIndex: 0, at: Date.now() };
       target.tabs.push(tab); target.active = tab.tabId;
       changed(threadId);
       return { tabId: tab.tabId, url: tab.url, title: tab.title, profile };
@@ -213,14 +223,15 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
       case 'press': if (action.key === 'Backspace') tab.text = tab.text.slice(0, -1); return reply();
       case 'scroll': tab.scrollY = Math.max(0, action.y); return reply();
       case 'evaluate': return reply(null);
-      case 'resize': tab.width = action.width; tab.height = action.height; moved(browser, tab); return reply({ width: tab.width, height: tab.height });
-      case 'reset-viewport': Object.assign(tab, VIEWPORT); moved(browser, tab); return reply(VIEWPORT);
+      case 'resize': sized(browser, tab, { width: action.width, height: action.height }, 'pinned'); return reply();
+      case 'reset-viewport': givenBack(browser, tab); return reply();
+      case 'preset': { const size = browserPresetSize(action.preset, action.orientation); sized(browser, tab, size, 'pinned'); return reply(size); }
       case 'diagnostics': return reply({ entries: [], dropped: 0, history: [] });
       // Its pages are drawn, not loaded: they make no call to capture.
       case 'network': return reply({ capturing: true, started: false, calls: [] });
       case 'network-detail': throw refusal(`no call ${action.callId} in this tab's capture; browser network lists them`);
       case 'network-stop': return reply({ capturing: false });
-      case 'preset': case 'appearance': return reply();
+      case 'appearance': return reply();
       default: throw refusal(`${action.kind} is not available in the demo browser`);
     }
   };
@@ -274,7 +285,7 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
       // The page drew nothing new since the frame the viewer shows: it keeps it, still valid for input. The core waits a second first.
       const held = after === undefined ? undefined : browser.frames.find(one => one.id === after && one.tabId === tab.tabId && Date.now() - one.taken < 5000);
       if (held && held.drawn === drawn) { held.taken = Date.now(); return { unchanged: true, id: held.id, tabId: tab.tabId, at: Date.now(), waitedMs: 0 }; }
-      const frame: RemoteBrowserFrame = { id: crypto.randomUUID(), tabId: tab.tabId, title: tab.title, width: tab.width, height: tab.height, base64: fakeBrowserScreen(tab), at: Date.now(), url: tab.url };
+      const frame: RemoteBrowserFrame = { id: crypto.randomUUID(), tabId: tab.tabId, title: tab.title, width: tab.width, height: tab.height, base64: fakeBrowserScreen(tab), at: Date.now(), url: tab.url, sizing: tab.sizing };
       browser.frames = [...browser.frames.filter(one => Date.now() - one.taken < 5000).slice(-7), { ...frame, base64: '', taken: Date.now(), drawn }];
       return frame;
     },
@@ -331,8 +342,8 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
           break;
         case 'key': if (input.key === 'Backspace') tab.text = tab.text.slice(0, -1); break;
         case 'scroll': tab.scrollY = Math.max(0, tab.scrollY + input.y); break;
-        case 'viewport': tab.width = input.width; tab.height = input.height; moved(browser, tab); break;
-        case 'reset-viewport': Object.assign(tab, VIEWPORT); moved(browser, tab); break;
+        case 'viewport': sized(browser, tab, { width: input.width, height: input.height }, input.fit ? 'fit' : 'pinned'); break;
+        case 'reset-viewport': sized(browser, tab, null, 'pinned'); break;
         case 'navigate': go(browser, tab, input.url); changed(threadId); break;
         case 'history': step(browser, tab, threadId, input.direction); break;
         case 'reload': moved(browser, tab); break;

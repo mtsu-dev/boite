@@ -912,9 +912,40 @@ The core invalidates old frame IDs during the switch. Document loading, main
 document HTTP errors and script failures are tracked by navigation separately
 from the stream.
 
-Each viewer fits the picture to the space available. **Display** sends
-`viewport` when the user selects a size, including **Fit this screen**. That
-size is shared with the agent and every viewer.
+Each viewer fits the picture to the space available. The page's size is shared
+with the agent and every viewer, and each frame says who holds it
+(`RemoteBrowserFrame.sizing`, also in the stream's `page` message): `free`
+while nobody does, `fit` once a viewer fitted it to its panel, `pinned` once
+someone chose a size. A viewer gives a page that is not `pinned` the size of
+its panel in CSS pixels, from 240 to 3840 (`viewport` with `fit: true`): when
+its view opens, once its panel's size has held for 250 ms (never during a
+drag), and when the page becomes `free` again. It never answers a change of
+the page: when the page becomes `fit` through another viewer, it counts its own
+panel as followed, so two viewers do not resize the page back and forth and
+the last that acts keeps it. A panel not laid out yet sends nothing; an
+enlarged preview (`zoom > 0`) suspends following until **Fit** comes back. On
+a touch screen the keyboard and a folding address bar change the screen's
+height (`visualViewport`): a panel whose height alone changes with it is not
+followed, while a turn (a new width) or the app's own layout on an unchanged
+screen is. A closing view leaves the page at its size.
+
+**Display** sends `viewport` without `fit` when the user picks a size (a
+device, its width and height, or **Rotate**), and `reset-viewport` for
+**Restore the browser window’s size**: both pin the page, and viewers leave it
+alone. **Fit this screen** sends `viewport` with `fit: true` and is pressed
+while the page follows. The agent's `resize` and `preset` pin the page; its
+`reset-viewport` gives it back `free`, at the size a viewer last fitted it to
+(else the browser window's) until its viewers fit it again. The core keeps
+`sizing` and the last fitted size on the tab beside its viewport and
+appearance (`browser/view-settings.ts`), across a profile switch, until the
+tab closes: a view opened again finds the page as it was left. A core from
+before `sizing` sends no `sizing`, and its viewers leave its page's size alone.
+
+A resize while the agent acts holds nothing: it waits for a screen turn like a
+capture, so a capture in progress finishes at the old size and the next one
+has the new size. Element refs name DOM elements and survive it; a responsive
+page may lay itself out again, which the next snapshot shows, and a click
+checks that the native pointer reached its element before it presses.
 
 The core pushes the page to each viewer, the way T3 Code's server browser
 does ([pingdotgg/t3code](https://github.com/pingdotgg/t3code), MIT License;
@@ -1150,9 +1181,14 @@ and through the DOM when a button is drawn over the frame. The desktop app's
 relay of frames is not covered.
 `tests/e2e/agent-browser-core.test.ts` runs the whole path on a real core: the
 owner's desktop at 1280 × 900 and a paired phone at 390 × 844 reveal a
-background page and tap it. Both views get pictures over the stream without
-changing the page size when their own view opens. `browser-remote.test.ts`
-covers the same views on the fake client.
+background page and tap it. Both views get pictures over the stream; the
+desktop's view gives the page nobody sized the size of its panel, and the
+phone's follows the agent's preset. `browser-remote.test.ts`
+covers the same views on the fake client, and `RemoteBrowser.fit.test.ts` the
+rule for following a panel: once its size holds, not a size someone chose,
+two views that do not answer each other (another view's **Fit this screen**
+included), a phone keyboard, preview zoom, a
+panel not laid out or outside 240 to 3840, and a view that closes.
 `browser-push-stream.test.ts` plays Chromium's screencast against the stream:
 the still that opens it, acknowledgements held to the pace and let go at once
 by input, then held to the driven pace for a second, smaller pictures only
@@ -1168,7 +1204,12 @@ nothing yet takes input, a held acknowledgement holds the next pictures back,
 the stream ends with the tab, the subscription or the connection,
 `browser.remoteFrame` still answers a client from before the stream beside it,
 and a phone paired with another machine of the group is pushed the frames
-through that machine's relay. `ws-client.test.ts` checks the binary socket
+through that machine's relay. Its pages also say who holds the page's size,
+even when the size stays: a viewer's fit, the agent's `resize` and `preset`
+and a viewer's chosen size or reset, which pin it, a `fit` other than `true`
+refused, and the agent's `reset-viewport`, which gives the page back free at
+the size the viewer fitted. `browser-sharing.test.ts` checks that a chosen size stays pinned
+across a profile switch. `ws-client.test.ts` checks the binary socket
 that relay opens. In the UI, `RemoteBrowser.test.ts` and `client.test.ts`
 check the canvas, the decode of one picture at a time and the return to
 polling on a core that announces no stream.
@@ -1179,7 +1220,8 @@ step, pictures a second, bytes, processor and memory at each panel size and
 density, through the group's relay, and with `--shapes` the proportions of
 every picture painted across resizes, Display sizes, two viewers, zoom,
 density, scrolling, a new document, a woken tab and a reconnected stream.
-Results: `bench/results/2026-12-07-server-browser.md`.
+Results: `bench/results/2026-12-07-server-browser.md`; at the size of the
+panel instead of the window's, `bench/results/2026-12-09-server-browser-fit.md`.
 The same tests pass on the Linux, Windows and macOS CI jobs. Reading a
 WebView2 profile's cookies in the Windows shell is covered by unit tests of
 the bridge with the shell stubbed, not by a run on Windows.

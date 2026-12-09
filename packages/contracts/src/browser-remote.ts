@@ -20,7 +20,13 @@ export type RemoteBrowserInput =
   | { kind: 'press'; keys: string[] }
   /** The platform's select-all, in the focused field or on the page. */
   | { kind: 'select-all' }
-  | { kind: 'viewport'; width: number; height: number }
+  /**
+   * The page's size, shared with the agent and every viewer. `fit`: the
+   * viewer's panel, which the page then follows (`sizing` `fit`); without it a
+   * size the viewer chose, which stays (`pinned`).
+   */
+  | { kind: 'viewport'; width: number; height: number; fit?: true }
+  /** The browser window's size, chosen by the viewer: it stays (`pinned`). */
   | { kind: 'reset-viewport' }
   | { kind: 'key'; key: 'Enter' | 'Tab' | 'Escape' | 'Backspace' | 'ArrowDown' | 'ArrowUp' }
   /** `at` is where the finger started, normalized like a tap; the page center otherwise. */
@@ -51,6 +57,15 @@ export const REMOTE_PICKER_MAX = 1000;
 /** The longest label a picker gives an option; a longer one is cut there. */
 export const REMOTE_PICKER_LABEL_MAX = 200;
 
+/**
+ * Who holds the page's size. `free`: nobody, the page has the browser
+ * window's size or, once the agent gives it back, the size a viewer last fitted
+ * it to; each viewer gives it the size of its panel. `fit`: a viewer fitted it
+ * to its panel; each viewer follows its own panel's changes from then on, not
+ * the page's. `pinned`: the agent or a viewer chose it, and viewers leave it.
+ */
+export type RemoteBrowserSizing = 'free' | 'fit' | 'pinned';
+
 export interface RemoteBrowserFrame {
   id: string;
   tabId: string;
@@ -63,6 +78,8 @@ export interface RemoteBrowserFrame {
   url?: string;
   /** Milliseconds the core held the request until the page showed something new; not part of the link's round trip. */
   waitedMs?: number;
+  /** A core from before 2026-12-09 sends none: its viewer leaves the page's size as it is. */
+  sizing?: RemoteBrowserSizing;
 }
 
 /**
@@ -144,7 +161,9 @@ export function remoteStreamOptionsError(options: RemoteStreamOptions): string |
 export function remoteBrowserInputError(input: RemoteBrowserInput): string | null {
   if (!input || typeof input !== 'object') return 'browser input must be an object';
   switch (input.kind) {
-    case 'viewport': return [input.width, input.height].every(n => Number.isInteger(n) && n >= 240 && n <= 3840) ? null : 'remote viewport dimensions must be integers from 240 to 3840';
+    case 'viewport':
+      if (input.fit !== undefined && input.fit !== true) return 'remote viewport fit must be true when given';
+      return [input.width, input.height].every(n => Number.isInteger(n) && n >= 240 && n <= 3840) ? null : 'remote viewport dimensions must be integers from 240 to 3840';
     case 'reset-viewport': case 'reload': return null;
     case 'tap':
       if (input.count !== undefined && ![1, 2, 3].includes(input.count)) return 'tap count must be 1, 2 or 3';

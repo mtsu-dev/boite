@@ -812,9 +812,12 @@ it again at once. A core from before 2026-11-11 pushes nothing: the phone asks
 it for one frame at a time, at most four a second, as it did then. This is a
 live picture of the page, not a video stream with audio.
 The toolbar's **Display** button offers phone, tablet and PC resolutions, custom dimensions from
-240 to 3840 pixels, rotation and a fit-to-screen action. Resolution changes
-the agent's tab too, as `boite browser resize` does; the reset returns it to
-the browser's window size. Preview zoom stays on the viewing device. At 100,
+240 to 3840 pixels, rotation and a fit-to-screen action. A page nobody sized
+takes the size of the phone's panel; turning the phone resizes it, the
+keyboard and a folding address bar do not. A resolution chosen there changes
+the agent's tab too, as `boite browser resize` does, and stays until
+**Fit this screen**; the reset sets the browser's window size, which stays
+too. Preview zoom stays on the viewing device. At 100,
 150 or 200 percent, drag to pan the enlarged image and use the arrow buttons
 to scroll the web page. Changing resolution waits for a new frame before
 accepting more input.

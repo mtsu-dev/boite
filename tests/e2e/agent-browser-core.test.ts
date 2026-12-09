@@ -145,6 +145,15 @@ real('desktop and phone reveal background browser tabs, and their taps reach the
         await capture(page, `agent-browser-core-failed-${phone ? 'phone' : 'desktop'}.png`);
         throw error;
       }
+      if (!phone) {
+        // Nobody sized the page: the desktop's view gives it the size of its panel, without a gesture.
+        const panel = await page.evaluate<[number, number]>(`(() => { const area = document.querySelector('${id('remote-browser-frame')}').closest('.screen-area'); return [area.clientWidth, area.clientHeight]; })()`);
+        const inner = async () => (await owner.call('browser.command', { threadId: thread.id, tabId, action: { kind: 'evaluate', expression: '[innerWidth, innerHeight]' } })).value;
+        const fitDeadline = Date.now() + 10_000;
+        while (JSON.stringify(await inner()) !== JSON.stringify(panel) && Date.now() < fitDeadline) await Bun.sleep(100);
+        expect(await inner()).toEqual(panel);
+        await page.waitFor(frameShown(true), 20_000);
+      }
       const before = await button(tabId);
       await tapFrame(page, phone);
       const deadline = Date.now() + 10_000;

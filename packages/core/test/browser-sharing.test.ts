@@ -37,6 +37,8 @@ real('switching the cookies reloads the same tab in an isolated profile', async 
   await owner.call('browser.command', { threadId, tabId, action: { kind: 'profile-switch', profile: 'default' } });
   expect(await evaluate('document.cookie', tabId)).toBe('account=first');
   expect(await evaluate('[innerWidth, innerHeight]', tabId)).toEqual([700, 500]);
+  // The size the viewer chose stays chosen on the new profile.
+  expect(await picture(owner.call('browser.remoteFrame', { threadId, tabId }))).toMatchObject({ width: 700, height: 500, sizing: 'pinned' });
 }, 150_000);
 
 real('a frame asked for before a profile change cannot reopen the retired screencast', async () => {

@@ -2,7 +2,7 @@
   import { errorText } from '../lib/errors';
   import { onMount, untrack } from 'svelte';
   import { Pause, Play, ArrowUp, ArrowDown, Copy, Keyboard, MonitorSmartphone, Send } from '@lucide/svelte';
-  import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker } from '@boite/contracts';
+  import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker, type RemoteBrowserSizing } from '@boite/contracts';
   import { browserKey, hasKeyboard, liveInput, writeClipboardLater } from '../lib/live-input';
   import { keyCap } from '../lib/keybindings';
   import type { Store } from '../lib/store.svelte';
@@ -205,14 +205,15 @@
     const ready = store.connection === 'ready';
     if (!paused) untrack(() => { if (ready) failures = 0; resume(); }); else untrack(stop);
   });
-  async function input(value: RemoteBrowserInput, target = frame): Promise<boolean> {
+  /** `closing`: a resize closes the Display panel, unless the page follows the panel on its own. */
+  async function input(value: RemoteBrowserInput, target = frame, closing = true): Promise<boolean> {
     const client = store.client;
     if (!client || frameClient !== client || !target || !usable || aged(target)) return false;
     const resizing = value.kind === 'viewport' || value.kind === 'reset-viewport';
     const moving = resizing || value.kind === 'navigate' || value.kind === 'history' || value.kind === 'reload';
     // A stream stays open across a resize: the frame this input names lives with it, and the page's new size comes on it.
     const reopened = resizing && !stream;
-    if (resizing) { if (reopened) stop(); displaySettings = false; if (pointer) release(pointer); pointer = undefined; }
+    if (resizing) { if (reopened) stop(); if (closing) displaySettings = false; if (pointer) release(pointer); pointer = undefined; }
     const run = generation;
     busy = true;
     try {
@@ -339,11 +340,63 @@
     flushScroll();
   }
   const fitted = $derived(!!frame && Math.abs(frame.width - areaWidth) <= 2 && Math.abs(frame.height - areaHeight) <= 2);
-  function resize(width: number, height: number) {
-    viewportWidth = Math.max(240, Math.min(3840, Math.round(width)));
-    viewportHeight = Math.max(240, Math.min(3840, Math.round(height)));
+  /** A panel's side as a page's: whole CSS pixels within the bounds of a viewport. */
+  const pageSide = (n: number) => Math.max(240, Math.min(3840, Math.round(n)));
+  /**
+   * The page takes the size of the panel that shows it unless someone chose
+   * one (`sizing` `pinned`; a core from before it says nothing, and the page is
+   * left as it is). This view fits it when it opens, once its own panel has
+   * held a new size for `FOLLOW_MS` (never at each pixel of a drag), and when
+   * the agent gives the page back (`free`). It never answers a change of the
+   * page: when another view fits it, this view counts its own panel as
+   * followed, so two views never resize it back and forth and the last one that
+   * acts keeps it. On a touch screen the keyboard and a folding address bar
+   * change the screen's height: a panel that only changes height with it is
+   * not followed, while one whose width changes (the phone turns) or whose
+   * height changes on a screen that did not (the app's own layout) is. Preview
+   * zoom leaves the size alone, and the panel is followed again once it fits.
+   */
+  const FOLLOW_MS = 250;
+  const sizing = $derived(frame?.sizing);
+  const following = $derived(sizing === 'free' || sizing === 'fit');
+  // This view's panel, and the screen's height, as it last fitted the page to it or saw another view fit it; who held the page then.
+  let followed: { width: number; height: number; screen: number } | null = null, held: RemoteBrowserSizing | undefined, followTimer: ReturnType<typeof setTimeout> | undefined;
+  const panelSize = () => ({ width: pageSide(areaWidth), height: pageSide(areaHeight) });
+  const screenHeight = () => Math.round(window.visualViewport?.height ?? window.innerHeight);
+  const seen = (size: { width: number; height: number }) => ({ ...size, screen: screenHeight() });
+  const followSoon = () => { clearTimeout(followTimer); followTimer = setTimeout(follow, FOLLOW_MS); };
+  $effect(() => {
+    void areaWidth; void areaHeight; void zoom; void usable;
+    untrack(followSoon);
+    return () => clearTimeout(followTimer);
+  });
+  $effect(() => {
+    const now = sizing;
+    untrack(() => {
+      const before = held;
+      held = now;
+      if (now === before) return;
+      // Given back: this view fits it. Opened on a page a view fits: this one too. Fitted by a view since: by this one's panel too.
+      if (now === 'free') { followed = null; followSoon(); }
+      else if (now === 'fit' && before === undefined) followSoon();
+      else if (now === 'fit') followed = seen(panelSize());
+    });
+  });
+  function follow() {
+    if (!alive || !following || zoom || !usable || !frame || areaWidth <= 0 || areaHeight <= 0) return;
+    const size = panelSize();
+    if (followed && followed.width === size.width && (followed.height === size.height || (!desk && followed.screen !== screenHeight()))) return;
+    followed = seen(size);
+    if (frame.width !== size.width || frame.height !== size.height) resize(size.width, size.height, 'follow');
+  }
+  /** `pin`: a size chosen here, which stays. `fit`: Fit this screen. `follow`: this panel's new size, as `follow` finds it. */
+  function resize(width: number, height: number, how: 'pin' | 'fit' | 'follow' = 'pin') {
+    const size = { width: pageSide(width), height: pageSide(height) };
+    if (how === 'follow') return void input({ kind: 'viewport', ...size, fit: true }, frame, false);
+    if (how === 'fit') followed = seen(size);
+    viewportWidth = size.width; viewportHeight = size.height;
     zoom = 0;
-    void input({ kind: 'viewport', width: viewportWidth, height: viewportHeight });
+    void input({ kind: 'viewport', ...size, ...(how === 'fit' ? { fit: true as const } : {}) });
   }
   /** What a point on the canvas is measured against: the picture it shows, which covers the page whole. */
   const drawnOf = (current: RemoteBrowserFrame) => picture && picture.width > 0 && picture.height > 0 ? { width: picture.width, height: picture.height } : current;
@@ -500,7 +553,7 @@
     <section class="display-settings" aria-label={strings.remoteBrowser.display}>
       <strong>{strings.remoteBrowser.resolution} {frame ? `${frame.width} × ${frame.height}` : ''}</strong>
       <div class="options">
-        <button class="small" disabled={!usable} aria-pressed={fitted} onclick={() => resize(areaWidth, areaHeight)}><span class="ui-label">{strings.remoteBrowser.fitPhone}</span></button>
+        <button class="small" disabled={!usable} aria-pressed={sizing ? following : fitted} onclick={() => resize(areaWidth, areaHeight, 'fit')}><span class="ui-label">{strings.remoteBrowser.fitPhone}</span></button>
         <button class="small" disabled={!usable} onclick={() => resize(393, 700)}><span class="ui-label">{strings.remoteBrowser.phone}</span></button>
         <button class="small" disabled={!usable} onclick={() => resize(768, 1024)}><span class="ui-label">{strings.remoteBrowser.tablet}</span></button>
         <button class="small" disabled={!usable} onclick={() => resize(1366, 768)}><span class="ui-label">PC</span></button>
@@ -563,7 +616,9 @@
   .state { flex: none; margin-left: 6px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .toggle[aria-pressed=true] { color: var(--color-foreground); background: var(--color-active); }
   .viewer { position: relative; flex: 1; min-height: 80px; overflow: hidden; }
-  .screen-area { width: 100%; height: 100%; display: flex; background: var(--color-background); overflow: auto; }
+  .screen-area { width: 100%; height: 100%; display: flex; background: var(--color-background); overflow: hidden; }
+  /* Only an enlarged preview scrolls: at Fit a scrollbar would change the panel's size the page follows. */
+  .screen-area.zoomed { overflow: auto; }
   .zoomed .screen { touch-action: pan-x pan-y; }
   .display-settings { position: absolute; z-index: 3; top: 6px; right: 8px; width: min(320px, calc(100% - 16px)); max-height: calc(100% - 12px); overflow: auto; padding: 12px; display: grid; gap: 8px; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); }
   .display-settings strong { font-size: var(--text-xs); font-weight: 600; color: var(--color-muted-foreground); }

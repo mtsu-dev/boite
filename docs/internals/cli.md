@@ -210,8 +210,9 @@ and an existing file is never overwritten. Without `--output`, the command
 creates `boite-browser-<uuid>.png` in the working directory; the caller owns
 cleanup. Read it with the agent's image tool, or run `boite attach <path>` to
 display a capture inside the thread's working directory in chat.
-`resize 390 844` tests a narrow viewport and `reset-viewport` returns to the
-browser's window size.
+`resize 390 844` tests a narrow viewport and `reset-viewport` gives the page
+back to its viewers, who fit it to their panels; with none watching it keeps
+the size one last fitted it to, else the browser's window size.
 
 `preset iphone-15-pro landscape` selects a screen size and orientation.
 `appearance dark`, `light` or `system` changes the page's color scheme.

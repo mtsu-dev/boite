@@ -59,7 +59,7 @@ interface RemoteDriveContext {
   send(tab: Tab, method: string, params?: Record<string, unknown>): Promise<unknown>;
   /** `strict`: a size change or a read of the page's size, which no capture may overlap. */
   screen<T>(tab: Tab, run: () => Promise<T>, strict?: boolean): Promise<T>;
-  resize(tab: Tab, size: Tab['viewport']): Promise<void>;
+  resize(tab: Tab, size: Tab['viewport'], sizing: Tab['sizing']): Promise<void>;
   /** Runs `run` on the tab's page awake (`sleep.ts`). */
   use<T>(tab: Tab, run: () => Promise<T>): Promise<T>;
 }
@@ -215,7 +215,7 @@ export class RemoteDrive {
     const captured = await tab.frame.promise;
     if (this.#context.tabOf(tab.threadId, tab.id) !== tab) throw refused('the browser tab changed profiles');
     // Each viewer gets its own frame id: input names the frame it was aimed at.
-    const frame = { ...captured.frame, id: crypto.randomUUID(), at: Date.now() };
+    const frame = { ...captured.frame, id: crypto.randomUUID(), at: Date.now(), sizing: tab.sizing };
     this.#keep(viewer, { frame: { ...frame, base64: '' }, page: captured.page, seq: -1 });
     return frame;
   }
@@ -304,10 +304,12 @@ export class RemoteDrive {
     const title = String(page.title ?? '').slice(0, 200), url = String(page.href ?? '').slice(0, REMOTE_URL_MAX);
     const current = viewer.frames.at(-1);
     try {
-      if (!current || current.page.width !== page.width || current.page.height !== page.height || current.page.href !== page.href || current.page.origin !== page.origin || current.frame.title !== title) {
+      // A size pinned or given back without changing is news too: the viewer follows its panel only on a page nobody pinned.
+      const sizing = viewer.tab.sizing;
+      if (!current || current.page.width !== page.width || current.page.height !== page.height || current.page.href !== page.href || current.page.origin !== page.origin || current.frame.title !== title || current.frame.sizing !== sizing) {
         // Input aimed at the page before stays valid for as long as a frame's would.
         if (current) current.frame.at = Date.now();
-        const frame: RemoteBrowserFrame = { id: crypto.randomUUID(), tabId: viewer.tab.id, title, width: page.width, height: page.height, base64: '', at: Date.now(), url };
+        const frame: RemoteBrowserFrame = { id: crypto.randomUUID(), tabId: viewer.tab.id, title, width: page.width, height: page.height, base64: '', at: Date.now(), url, sizing };
         viewer.frames = [...viewer.frames, { frame, page, seq: -1 }].slice(-8);
         const { base64: _picture, ...shown } = frame;
         viewer.peer.text(JSON.stringify({ type: 'page', page: shown } satisfies RemoteStreamMessage));
@@ -373,7 +375,7 @@ export class RemoteDrive {
       if (!next || !page) throw refused('the page is loading; ask for the next frame');
       const frame: RemoteBrowserFrame = {
         id: crypto.randomUUID(), tabId: tab.id, title: String(page.title ?? '').slice(0, 200), width: page.width, height: page.height,
-        base64: next.data, at: Date.now(), url: String(page.href ?? '').slice(0, REMOTE_URL_MAX), waitedMs: Date.now() - started,
+        base64: next.data, at: Date.now(), url: String(page.href ?? '').slice(0, REMOTE_URL_MAX), waitedMs: Date.now() - started, sizing: tab.sizing,
       };
       this.#keep(viewer, { frame: { ...frame, base64: '' }, page, seq: next.seq });
       return frame;
@@ -453,10 +455,11 @@ export class RemoteDrive {
         if (entry) await this.#context.send(tab, 'Page.navigateToHistoryEntry', { entryId: entry.id });
         return { ok: true };
       }
+      // A viewer's panel is followed; a size it chose, the browser window's included, stays.
       case 'viewport':
-        retire(); await this.#context.resize(tab, { width: input.width, height: input.height }); this.stale(tab); return { ok: true };
+        retire(); await this.#context.resize(tab, { width: input.width, height: input.height }, input.fit ? 'fit' : 'pinned'); this.stale(tab); return { ok: true };
       case 'reset-viewport':
-        retire(); await this.#context.resize(tab, null); this.stale(tab); return { ok: true };
+        retire(); await this.#context.resize(tab, null, 'pinned'); this.stale(tab); return { ok: true };
       default: break;
     }
     // The size the viewer aimed at is known without the page: a tap on another one is refused before a read of it.

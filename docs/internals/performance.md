@@ -2363,6 +2363,15 @@ carries. Sent as WebCodecs video instead, the same pages would take 4 to
 a GPU ([prototype results](../../bench/results/2026-12-07-server-browser-video.md));
 nothing of it is wired.
 
+Since 2026-12-09 a viewer gives the page the size of its panel instead of the
+window's 1264×705. Measured that day with `bun bench/server-browser.ts --cores 4
+--dpr 1 --pages anim,text` and `--fit off`, `on` and `1900x1000`
+([results](../../bench/results/2026-12-09-server-browser-fit.md)), Chromium
+watching the animated page takes 37 % of a core in the default panel
+(418×904) against 51 % at the window's size, 79 % against 67 % in a maximized
+one (1590×904, 19 pictures a second against 25), and 100 % at 1900×1000. A
+page at rest costs 2 to 4 % at every size.
+
 ## Browser tabs nobody uses
 
 The agent browser runs every tab as shown, focused and unthrottled, so a page
@@ -2788,6 +2797,7 @@ Results: [bench/results/2026-10-15-perf-runtime.md](../../bench/results/2026-10-
 [bench/results/2026-11-14-ademark.md](../../bench/results/2026-11-14-ademark.md),
 [bench/results/2026-12-07-server-browser.md](../../bench/results/2026-12-07-server-browser.md),
 [bench/results/2026-12-07-server-browser-video.md](../../bench/results/2026-12-07-server-browser-video.md),
+[bench/results/2026-12-09-server-browser-fit.md](../../bench/results/2026-12-09-server-browser-fit.md),
 [bench/results/2026-11-11-remote-browser-stream.md](../../bench/results/2026-11-11-remote-browser-stream.md),
 [bench/results/2026-10-05-remote-browser-frames.md](../../bench/results/2026-10-05-remote-browser-frames.md),
 [bench/results/2026-10-03-remote-browser-frames.md](../../bench/results/2026-10-03-remote-browser-frames.md),

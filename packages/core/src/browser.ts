@@ -49,7 +49,7 @@ import { shrunkScreenshot } from './browser/shrink.ts';
 import type { Engine, Tab } from './browser/types.ts';
 import { SETTLED_VIEWPORT_SCRIPT } from './browser/scripts.ts';
 import { screenTurns, takeTurn } from './browser/frames.ts';
-import { setAppearance, setViewport } from './browser/view-settings.ts';
+import { givenBack, setAppearance, setViewport } from './browser/view-settings.ts';
 import { automate, awaitDocument, documentToken, PAGE_ACTIONS, settleLoaded } from './browser/automation.ts';
 import { pageFrames } from './browser/page-frames.ts';
 import { readsConsole } from './browser/page-runtime.ts';
@@ -158,7 +158,7 @@ export class AgentBrowser {
       evaluate: (tab, expression, timeoutMs) => this.#evaluate(tab, expression, timeoutMs),
       send: (tab, method, params) => this.#send(tab, method, params),
       screen: (tab, run, strict) => this.#screen(tab, run, strict),
-      resize: (tab, size) => this.#resize(tab, size),
+      resize: (tab, size, sizing) => this.#resize(tab, size, sizing),
       use: (tab, run) => this.#sleep.use(tab, run),
     });
   }
@@ -273,7 +273,7 @@ export class AgentBrowser {
     const { sessionId } = await engine.cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
     const tab: Tab = {
       id: replacing?.id ?? `browser:${crypto.randomUUID()}`, threadId, engine, targetId, sessionId, url, title: replacing?.title ?? '', titled: 0,
-      viewport: null, colorScheme: 'system', diagnostics: [], dropped: 0, history: [], requests: new Map(), loading: new Map(), network: null,
+      viewport: null, sizing: 'free', fitted: replacing?.fitted ?? null, colorScheme: 'system', diagnostics: [], dropped: 0, history: [], requests: new Map(), loading: new Map(), network: null,
       recorder: null, discarded: false, frame: null, screen: screenTurns(), off: [], frames: new Set(), acting: false, actor: null, stuck: null, sleep: sleepState(!engine.hosted),
       page: {
         session: sessionId,
@@ -316,7 +316,7 @@ export class AgentBrowser {
     // Archived while it attached: the same, since the archive closed only the tabs it found.
     try {
       if (replacing) {
-        if (replacing.viewport) await this.#resize(tab, replacing.viewport);
+        if (replacing.viewport || replacing.sizing !== 'free') await this.#resize(tab, replacing.viewport, replacing.sizing);
         if (replacing.colorScheme !== 'system') await setAppearance(tab, replacing.colorScheme);
         await this.#navigate(tab, replacing.url || 'about:blank', true);
       }
@@ -680,8 +680,8 @@ export class AgentBrowser {
 
   #send(tab: Tab, method: string, params: Record<string, unknown> = {}) { return tab.engine.cdp.send(method, params, tab.sessionId); }
 
-  #resize(tab: Tab, size: Tab['viewport']): Promise<void> {
-    return this.#screen(tab, () => setViewport(tab, size), true);
+  #resize(tab: Tab, size: Tab['viewport'], sizing: Tab['sizing']): Promise<void> {
+    return this.#screen(tab, () => setViewport(tab, size, sizing), true);
   }
 
   /** Waits for the page's viewport to hold its size; a page that cannot answer is left as it is. */
@@ -709,14 +709,15 @@ export class AgentBrowser {
       case 'evaluate': return done(await this.#evaluate(tab, action.expression, 30_000));
       // The page takes a few frames to reach a new size: the next command meets it laid out.
       case 'resize':
-        await this.#resize(tab, { width: action.width, height: action.height });
+        await this.#resize(tab, { width: action.width, height: action.height }, 'pinned');
         this.#remote.stale(tab); await this.#settle(tab); return done();
+      // The agent gives the page back to its viewers, who fit it again: meanwhile the size one last fitted it to, else the window's.
       case 'reset-viewport':
-        await this.#resize(tab, null);
+        await this.#resize(tab, ...givenBack(tab));
         this.#remote.stale(tab); await this.#settle(tab); return done();
       case 'preset': {
         const size = browserPresetSize(action.preset, action.orientation);
-        await this.#resize(tab, size);
+        await this.#resize(tab, size, 'pinned');
         this.#remote.stale(tab);
         await this.#settle(tab);
         return done(size);
