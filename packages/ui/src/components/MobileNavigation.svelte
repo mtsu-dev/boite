@@ -3,6 +3,8 @@
   import { needsYou, rowAsks } from '../lib/status-order';
   import { tick } from 'svelte';
   import WindowList from './WindowList.svelte';
+  import ListDay from './ListDay.svelte';
+  import { dayDate } from '../lib/day-breaks';
   import MobileTabs from './MobileTabs.svelte';
   import ThreadHeader from './ThreadHeader.svelte';
   import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronRight, Ellipsis, MessageSquare, Monitor, Plus, Search, Settings, X } from '@lucide/svelte';
@@ -50,7 +52,7 @@
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { activeProject, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
   import { workingThread } from '../lib/recent.svelte';
-  import { compareEntries, compareRecent } from '../lib/thread-order';
+  import { compareEntries, compareRecent, recentDays } from '../lib/thread-order';
   import { rowPlaces, type RowPlace } from '../lib/row-place';
   import { feedWhere } from '../lib/feed-row';
   import { hostName } from '../lib/machine-host';
@@ -523,8 +525,8 @@
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>
     {:else}
-      <WindowList items={attention} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements(atWorkShown ? 'at-work' : listScreen)}>
-        {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
+      <WindowList items={inRecent ? recentDays(attention) : attention} keyOf={row => 'day' in row ? `day:${dayDate(row.day)}` : JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements(atWorkShown ? 'at-work' : listScreen)}>
+        {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}{@render threadRow(entry)}{/if}{/snippet}
       </WindowList>
       {#if inRecent && !atWorkShown}
         {#if doneFilter.shown}<div class="recent-done" data-testid="recent-done-rows"><RecentDone entries={recentGroups} {scrollRoot} {now} {query} open header={false} onopen={() => show('chat')} /></div>{/if}

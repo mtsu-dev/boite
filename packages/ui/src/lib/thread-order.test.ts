@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { compareEntries, compareRecent, compareThreads } from './thread-order';
+import { compareEntries, compareRecent, compareThreads, recentDays } from './thread-order';
 
 const base = { pinned: false, status: 'idle' as const, lastUserMessageAt: null, createdAt: 0 };
 
@@ -44,4 +44,13 @@ test('Recent reads in strict time order under its pins: a thread that asks keeps
     { ...base, id: 'pinned-old', pinned: true, lastUserMessageAt: 0 }
   ].map(thread => ({ thread, machine: { store } }));
   expect(rows.sort(compareRecent).map(entry => entry.thread.id)).toEqual(['pinned-old', 'quiet-new', 'working-mid', 'asks-old']);
+});
+
+test('Recent keeps its pins on top and heads the rest by day, the day the user last spoke in each', () => {
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  const entry = (id: string, spoke: number, pinned = false) => ({ id, thread: { pinned, lastUserMessageAt: spoke, createdAt: at(1, 1) } });
+  const rows = [entry('pin', at(1, 9), true), entry('a', at(9, 14)), entry('b', at(8, 20)), entry('c', at(8, 7))];
+  expect(recentDays(rows).map(row => 'day' in row ? new Date(row.day).getDate() : row.id)).toEqual(['pin', 9, 'a', 8, 'b', 'c']);
+  // Everything from one day: no head, the pin and the day's rows as they were.
+  expect(recentDays([rows[0]!, rows[1]!])).toEqual([rows[0], rows[1]]);
 });

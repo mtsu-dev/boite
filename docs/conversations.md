@@ -87,8 +87,10 @@ it. See [Phone](phone.md) for when the screen may turn off again.
 Add a project with Add a project at the bottom of the sidebar. The sidebar
 lists threads by project or by recent activity: on a desktop, switch between
 Projects and Recent under View in the Filter menu; on a phone, in the list's
-title. On a desktop, your mochis and teams head the sidebar, above the threads
-([mochis](mochis.md)), and Activity, Contacts, machines, updates, limits and
+title. Recent puts pinned threads on top, then groups the rest under Today,
+Yesterday and older dates, by when you last wrote in each; a list from a
+single day has no headings. On a desktop, your mochis and teams head the
+sidebar, above the threads ([mochis](mochis.md)), and Activity, Contacts, machines, updates, limits and
 Settings sit in a compact bar at its foot. The two arrows at the start of the
 list's head go back and forward through the conversations and pages you opened,
 as a mouse's side buttons do.

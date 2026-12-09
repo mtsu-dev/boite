@@ -38,3 +38,23 @@ test('a machine out of reach keeps its project card\'s count of what needs the u
   expect(threadsNeedingYou([store])).toBeGreaterThanOrEqual(card());
 });
 
+
+test('Recent heads its rows by day, Today then Yesterday, under the pins', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const listed = store.threads.filter(t => !t.parentThreadId && !t.archived && t.projectId !== null);
+  // Half spoken in today, the rest yesterday, none pinned: the heads alone order the days.
+  store.threads = store.threads.map(t => {
+    const index = listed.indexOf(t);
+    return index < 0 ? t : { ...t, pinned: false, lastUserMessageAt: today.getTime() + (index % 2 ? -6 : 6) * 3_600_000 - index * 1000 };
+  });
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('recent');
+  mounted = mount(Sidebar, { target: document.body, props: { store } });
+  await settle();
+  const heads = [...document.querySelectorAll('[data-testid=list-day]')].map(head => head.textContent?.trim());
+  expect(heads).toEqual(['Today', 'Yesterday']);
+  const day = document.querySelector('[data-testid=list-day] time');
+  expect(day?.getAttribute('datetime')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+});

@@ -2,6 +2,8 @@
   import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import WindowList from './WindowList.svelte';
+  import ListDay from './ListDay.svelte';
+  import { dayDate } from '../lib/day-breaks';
   import { ChevronRight, Ellipsis, FolderPlus, FolderX, GripVertical, LoaderCircle, PanelRightClose, PanelRightOpen, UserPlus } from '@lucide/svelte';
   import BackgroundBrowser from './BackgroundBrowser.svelte';
   import type { Project, ThreadId, ThreadSummary } from '@boite/contracts';
@@ -9,7 +11,7 @@
   import { workspace, type Machine } from '../lib/workspace.svelte';
   import { fill, strings } from '../lib/strings';
   import { projectName } from '../lib/format';
-  import { compareRecent } from '../lib/thread-order';
+  import { compareRecent, recentDays } from '../lib/thread-order';
   import { rowPlaces } from '../lib/row-place';
   import { hostName } from '../lib/machine-host';
   import { projectRollup, threadState } from '../lib/thread-state';
@@ -272,8 +274,8 @@
         {/each}
       {/each}
       <!-- One history, newest first under the pins (lib/thread-order.ts compareRecent): the marks say what needs you. -->
-      <WindowList items={attention} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={62} measurements={measurements('recent')}>
-        {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
+      <WindowList items={recentDays(attention)} keyOf={entry => 'day' in entry ? `day:${dayDate(entry.day)}` : JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={62} measurements={measurements('recent')}>
+        {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/if}{/snippet}
       </WindowList>
       <!-- Done is the display menu's filter: on, the finished threads follow the live ones. -->
       {#if doneFilter.shown}
