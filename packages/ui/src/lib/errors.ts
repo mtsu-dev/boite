@@ -8,6 +8,11 @@ export function olderCore(error: unknown): boolean {
   return error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound;
 }
 
+/** A thread's folder is gone (`ThreadCwdGoneData`): its worktree was removed or the folder moved. */
+function folderGone(error: unknown): boolean {
+  return error instanceof RpcFailure && typeof error.data === 'object' && error.data !== null && (error.data as { reason?: unknown }).reason === 'cwd-gone';
+}
+
 /**
  * What a thrown value says: an `Error`'s message, anything else as text. A
  * core older than this client answers `unknown method group.addDevice`, which
@@ -19,5 +24,7 @@ export function errorText(error: unknown, machine?: string): string {
   if (olderCore(error)) return machine ? fill(strings.errors.olderCore, { machine }) : strings.errors.olderCoreHere;
   // The transport's own "not connected" names the machine instead of reading as a bug.
   if (wasClosed(error)) return machine ? fill(strings.errors.notConnected, { machine }) : strings.errors.notConnectedHere;
+  // The core says why in English for logs and agents; the person reads what the folder recovery card says.
+  if (folderGone(error)) return `${strings.folderRecovery.title}. ${strings.folderRecovery.body}`;
   return error instanceof Error ? error.message : String(error);
 }
