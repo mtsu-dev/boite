@@ -487,3 +487,17 @@ test('a failed follow-up message search clears stale mentions above the error hi
     expect(document.querySelectorAll('[data-section=mentions] [data-testid=palette-row]').length).toBe(0);
   });
 });
+
+test('a query that is a command\'s whole name puts the command first, above the mentions, so Enter runs it', async () => {
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'Show the subagents of this thread.' });
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('Show the subagents');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-section=mentions] [data-testid=palette-row]')).not.toBeNull();
+  });
+  expect(rows()[0]).toBe('subagents');
+  expect(selectedId()).toBe('subagents');
+});
