@@ -225,7 +225,9 @@ leaves the subject unclear ("fix this", a bare link or image), the title is
 refined once the first answer is done. A title you set yourself is never
 replaced.
 
-- Rename a thread with Rename in its thread menu, or in the header.
+- Rename a thread with Rename in its thread menu, in the header, or with F2
+  on its row in the sidebar. A double click on a row opens the thread and puts
+  the cursor in its message box.
 - Choose Copy thread ID in the thread menu to put the thread's ID on the clipboard.
 - Pin and Unpin, in the thread menu, pin a thread in the sidebar or release
   it. Move to a project, in the same menu, moves a conversation to another

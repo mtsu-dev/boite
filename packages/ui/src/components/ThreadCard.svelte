@@ -8,6 +8,7 @@
   import { canMove, moveBlocked, pendingLine, startThreadDrag, threadDrag } from '../lib/thread-move.svelte';
   import { pickThreadAction, threadMenuItems, threadToolItems } from '../lib/thread-menu';
   import { focusOnMount } from '../lib/actions';
+  import { focusComposer } from '../lib/focus';
   import { collapseRow } from '../lib/row-collapse';
   import { strings } from '../lib/strings';
   import MachinePlace from './MachinePlace.svelte';
@@ -95,6 +96,18 @@
   function rename() {
     renaming = new ThreadRename(owner, thread.id, thread.title);
   }
+  /** A double click opens the thread and hands the keyboard to its message box: what is typed next goes there, never into the title.
+      Rename stays in the row menu, the header and F2 on the row. */
+  async function openToWrite() {
+    await workspace.select(owner, thread.id);
+    await tick();
+    focusComposer();
+  }
+  function rowKey(event: KeyboardEvent) {
+    if (event.key !== 'F2' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    rename();
+  }
   async function save() {
     const current = renaming;
     renaming = null;
@@ -164,7 +177,8 @@
     data-pinned={thread.pinned ? 'true' : undefined}
     title={tip}
     onclick={() => void workspace.select(owner, thread.id)}
-    ondblclick={rename}
+    ondblclick={() => void openToWrite()}
+    onkeydown={rowKey}
   >
     {#if lead}<span class="kind-line">{@render lead()}</span>{/if}
     <!-- Activity uses its kind or its own mark, and puts the time on the place line. -->
@@ -220,7 +234,7 @@
         {#if placePr}
           <!-- The row button also works from this line. The link handles its own click. -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <div class="row-extra" role="presentation" onclick={openPlace} ondblclick={(event) => { if (!(event.target instanceof Element && event.target.closest('a'))) rename(); }}>
+          <div class="row-extra" role="presentation" onclick={openPlace} ondblclick={(event) => { if (!(event.target instanceof Element && event.target.closest('a'))) void openToWrite(); }}>
             {@render placeLine(placePr)}
             {#if pending}{@render pendingMove(pending)}{/if}
           </div>

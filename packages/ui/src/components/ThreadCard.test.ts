@@ -4,6 +4,7 @@ import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { hostMark } from '../lib/machine-host';
+import { workspace } from '../lib/workspace.svelte';
 import ThreadCard from './ThreadCard.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -396,7 +397,7 @@ test('a card unmounted with its rename open still writes the title typed so far'
   vi.spyOn(client, 'call').mockResolvedValue(null as never);
   const rename = vi.spyOn(store, 'rename').mockResolvedValue();
   await show(project, thread);
-  document.querySelector('[data-testid=thread-row]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  document.querySelector('[data-testid=thread-row]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
   flushSync();
   const input = document.querySelector<HTMLInputElement>('[data-testid=thread-rename]')!;
   input.value = 'Typed before it left';
@@ -406,6 +407,25 @@ test('a card unmounted with its rename open still writes the title typed so far'
   mounted = undefined;
   await settle();
   expect(rename.mock.calls).toEqual([[thread.id, 'Typed before it left']]);
+});
+
+test('a double click opens the row without starting a rename, so the next keys never retitle it', async () => {
+  await connect();
+  const thread = store.threads.find(row => !row.archived && row.projectId)!;
+  const project = store.projects.find(row => row.id === thread.projectId)!;
+  vi.spyOn(client, 'call').mockResolvedValue(null as never);
+  const select = vi.spyOn(workspace, 'select').mockResolvedValue();
+  await show(project, thread);
+  const box = document.createElement('textarea');
+  box.dataset.testid = 'composer-input';
+  document.body.append(box);
+  const row = document.querySelector<HTMLElement>('[data-testid=thread-row]')!;
+  row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  flushSync();
+  await settle();
+  expect(document.querySelector('[data-testid=thread-rename]')).toBeNull();
+  expect(select).toHaveBeenCalledWith(store, thread.id);
+  expect(document.activeElement).toBe(box);
 });
 
 test('a list row ends its title line with its mark, then its one time, the way a phone row does', async () => {
