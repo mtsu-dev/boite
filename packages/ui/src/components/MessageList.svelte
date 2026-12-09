@@ -844,6 +844,7 @@
     /* Phone toasts reserve room above the composer (notify-corner.ts and .css). */
     transition: margin var(--dur-2) var(--ease-out-quint);
   }
+  @media (max-width: 720px) { .timeline { padding-inline: 16px; scrollbar-gutter: auto; } }
 
   /* The bottom edge fades on the list's own state, the one that brings "Latest"
      back: whatever lies below, the last line over the dock fades instead of
@@ -884,17 +885,8 @@
   /* paging: one muted line at the top while the page above is being read. */
   .loading-older { flex: 0 0 auto; text-align: center; color: var(--color-muted-foreground); font-size: var(--text-sm); }
 
-  .message {
-    display: flex;
-    flex-direction: column;
-    animation: rise var(--dur-3) var(--ease-out-quint);
-  }
-
+  .message { display: flex; flex-direction: column; animation: rise var(--dur-3) var(--ease-out-quint); }
   .message.user { align-items: flex-end; }
-
   /* The rest of a cut message: the gap its first paragraph takes inside a message, and no rise of its own. */
-  .message.rest {
-    margin-top: calc(var(--chat-block-gap) - var(--chat-message-gap));
-    animation: none;
-  }
+  .message.rest { margin-top: calc(var(--chat-block-gap) - var(--chat-message-gap)); animation: none; }
 </style>
