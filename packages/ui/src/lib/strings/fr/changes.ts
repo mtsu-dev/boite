@@ -16,6 +16,9 @@ export const fr: Translation = {
     outsideRepository: 'Ce dossier se trouve hors d’un dépôt Git.',
     renamedFrom: 'Renommé depuis {path}',
     fileList: 'Fichiers modifiés',
+    review: 'Relire',
+    reviewTitle: "Demander à l'agent de relire ces modifications. La demande va dans la zone de message, à vous de l'envoyer.",
+    reviewPrompt: "Relis les modifications non validées de cette copie de travail : lis git status et git diff, nouveaux fichiers compris. Liste chaque problème sur sa propre ligne, du plus important au moins important, avec son fichier et sa ligne : bogues, régressions, tests manquants, code peu clair. Ne modifie, ne crée ni ne supprime aucun fichier, et ne fais pas de commit.",
     status: {
       added: 'Ajouté',
       modified: 'Modifié',
