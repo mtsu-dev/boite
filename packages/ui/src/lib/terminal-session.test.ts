@@ -193,3 +193,36 @@ test('the scrollbar ruler gets a border colour xterm can read, not its white def
     setup.cleanup();
   }
 });
+
+test('a key limited to a terminal goes to the page ahead of the shell, and one kept outside a terminal stays with the shell', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  const host = document.createElement('div');
+  Object.defineProperties(host, { clientWidth: { value: 800 }, clientHeight: { value: 400 } });
+  document.body.append(host);
+  let handler: ((event: KeyboardEvent) => boolean) | undefined;
+  const attach = vi.spyOn(Terminal.prototype, 'attachCustomKeyEventHandler').mockImplementation((custom) => { handler = custom; });
+  const session = new TerminalSession(store, 'term', async () => ({ id: 'term', cwd: '/workspace', output: '' }), () => {});
+  const key = (init: KeyboardEventInit) => new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+  try {
+    await store.connect();
+    await client.call('keybindings.set', { command: 'settings', chord: [{ key: 'mod+alt+,', when: 'outside-terminal' }, { key: 'mod+y', when: 'terminal' }] });
+    await vi.waitFor(() => expect(store.bindings.settings.keys).toHaveLength(2));
+    session.mount(host, { autofocus: false });
+    await vi.waitFor(() => expect(handler).toBeDefined());
+    // False hands the key to the page: Ctrl+Y limited to a terminal goes there ahead of the shell, which keeps every other Ctrl+letter.
+    expect(handler!(key({ key: 'y', ctrlKey: true }))).toBe(false);
+    expect(handler!(key({ key: 'u', ctrlKey: true }))).toBe(true);
+    // The key kept outside a terminal is the shell's here.
+    expect(handler!(key({ key: ',', ctrlKey: true, altKey: true }))).toBe(true);
+    // Ctrl+J, the way back out, still reaches the page.
+    expect(handler!(key({ key: 'j', ctrlKey: true }))).toBe(false);
+  } finally {
+    session.dispose();
+    attach.mockRestore();
+    host.remove();
+    store.detach();
+    client.close();
+  }
+});

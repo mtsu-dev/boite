@@ -29,7 +29,7 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon } from '@xterm/addon-search';
 import type { IDecoration, IMarker, Terminal } from '@xterm/xterm';
 import type { RpcEvents, TerminalShell, TerminalState } from '@boite/contracts';
-import { TERMINAL_COMMANDS, isMac } from './keybindings';
+import { isMac, terminalKey } from './keybindings';
 import { openExternal } from './links';
 import { touchScreen } from './device';
 import { readTerminalCursor, readTerminalGpu } from './terminal-cursor';
@@ -862,17 +862,17 @@ export class TerminalSession {
     const term = this.#term;
     // The drawer's tabs, splits, find and recent commands, before the app's
     // chords and the shell. A full-screen program keeps its Ctrl+letter chords.
-    const scoped = this.store.commandForKey(event, 'terminal');
-    if (scoped !== null && TERMINAL_COMMANDS.includes(scoped)
-      && !(term?.buffer.active.type === 'alternate' && shellOwnsKey(event))
-      && this.store.terminalCommand(this.id, scoped)) {
+    const { own, page: command, ahead } = terminalKey(this.store.bindings, event);
+    const fullScreenKey = term?.buffer.active.type === 'alternate' && shellOwnsKey(event);
+    if (own !== null && !fullScreenKey && this.store.terminalCommand(this.id, own)) {
       event.preventDefault();
       event.stopPropagation();
       return false;
     }
-    const command = this.store.commandForKey(event);
     // The terminal's own key always answers, or there is no way back out of it.
     if (command === 'terminal') return false;
+    // A key the user limited to a terminal answers there ahead of the shell, as the terminal's own keys do.
+    if (command !== null && ahead && !fullScreenKey) return false;
     // Ctrl+Backspace deletes a word everywhere on Windows and Linux; a terminal
     // sends a plain backspace for it, so the shell gets its own word delete.
     if (!isMac() && event.key === 'Backspace' && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {

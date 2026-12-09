@@ -97,7 +97,7 @@ describe('the keybindings file', () => {
     expect(result.errors).toEqual([
       'keybindings.json: "nope" is not a command Boite has (the Keyboard settings list them)',
       'keybindings.json: "sidebar": "b" has no modifier: a chord needs mod, ctrl, alt or meta before its key',
-      'keybindings.json: "settings" must be a chord string like mod+shift+k, or null to unbind it',
+      'keybindings.json: "settings": expected a chord string like mod+shift+k, a list of chords, or null to unbind it',
       'keybindings.json: "pin": "mod+wheel" is the wheel, which only zoom-wheel takes: pin needs a key',
     ]);
     expect(readKeybindings('x', JSON.stringify({ 'zoom-wheel': 'alt+z' })).errors).toEqual([
@@ -110,6 +110,61 @@ describe('the keybindings file', () => {
     expect(broken.bindings).toEqual({});
     expect(broken.errors).toHaveLength(1);
     expect(broken.errors[0]).toStartWith('keybindings.json: not valid JSON (');
+  });
+
+  test('a command takes several keys, each maybe limited to a terminal or to the rest of the app', () => {
+    const result = readKeybindings('x', JSON.stringify({
+      palette: ['Mod+K', { key: 'mod+p', when: 'outside-terminal' }],
+      sidebar: [{ key: 'mod+alt+s', when: 'terminal' }],
+      pin: ['mod+alt+p'],
+      rename: [],
+      archive: [{ key: 'mod+alt+a' }],
+    }));
+    expect(result.errors).toEqual([]);
+    // Each in its shortest form: one key that applies everywhere is a plain chord, no key at all is null.
+    expect(result.bindings).toEqual({
+      palette: ['mod+k', { key: 'mod+p', when: 'outside-terminal' }],
+      sidebar: [{ key: 'mod+alt+s', when: 'terminal' }],
+      pin: 'mod+alt+p',
+      rename: null,
+      archive: 'mod+alt+a',
+    });
+  });
+
+  test('a list with a bad key is refused whole, naming the key and what was expected', () => {
+    const errors = readKeybindings('x', JSON.stringify({
+      palette: ['mod+k', 'k'],
+      sidebar: [{ key: 'mod+alt+s', when: 'editor' }],
+      pin: [{ key: 'mod+alt+p', scope: 'terminal' }],
+      rename: [12],
+      archive: ['mod+alt+a', 'Mod+Alt+A'],
+      'terminal-new': [{ key: 'mod+alt+n', when: 'terminal' }],
+      'zoom-wheel': ['mod+wheel', 'alt+wheel'],
+      settings: { key: 'mod+,' },
+    })).errors;
+    expect(errors).toEqual([
+      'keybindings.json: "palette": key 2: "k" has no modifier: a chord needs mod, ctrl, alt or meta before its key',
+      'keybindings.json: "sidebar": key 1 has "when": "editor", expected "terminal" or "outside-terminal"',
+      'keybindings.json: "pin": key 1 has "scope", which is not a field of a key (key, when)',
+      'keybindings.json: "rename": key 1 must be a chord string like mod+shift+k, or {"key": "mod+shift+k", "when": "terminal"}',
+      'keybindings.json: "archive": key 2 repeats "mod+alt+a"',
+      'keybindings.json: "terminal-new": key 1 has "when", and terminal-new already applies in a terminal only',
+      'keybindings.json: "zoom-wheel": zoom-wheel takes one wheel chord, not 2',
+      'keybindings.json: "settings": expected a chord string like mod+shift+k, a list of chords, or null to unbind it',
+    ]);
+  });
+
+  test('the settings page writes a list of keys and reads it back', async () => {
+    const path = join(harness.dataDir, 'keybindings.json');
+    const set = await client.call('keybindings.set', { command: 'palette', chord: ['mod+k', { key: 'Mod+Shift+P', when: 'terminal' }] });
+    expect(set.bindings.palette).toEqual(['mod+k', { key: 'mod+shift+p', when: 'terminal' }]);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ palette: ['mod+k', { key: 'mod+shift+p', when: 'terminal' }] });
+    // One key left that applies everywhere is written as the plain chord an older client reads.
+    expect((await client.call('keybindings.set', { command: 'palette', chord: [{ key: 'mod+alt+k' }] })).bindings.palette).toBe('mod+alt+k');
+    expect(await thrown(client.call('keybindings.set', { command: 'palette', chord: ['mod+k', { key: 'mod+p', when: 'nowhere' as 'terminal' }] }))).toThrow(
+      'chord: key 2 has "when": "nowhere", expected "terminal" or "outside-terminal"',
+    );
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ palette: 'mod+alt+k' });
   });
 
   test('a file written, rewritten and deleted while the core runs is read each time and announced', async () => {

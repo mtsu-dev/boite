@@ -13,8 +13,14 @@ Clicking a chord starts recording: hold the modifiers, press the key, and the
 row saves on the key press. Escape alone cancels, as does leaving the window.
 A chord with no modifier is refused on the row. A chord another command
 already has asks first, and "Move it here" takes it from that command. The row's
-reset button returns one command to its default and its clear button leaves it
-with no key; Reset all removes every known entry.
+reset button returns one command to its default; each key's clear button takes
+that key away, the last one leaving the command with no key; Reset all removes
+every known entry. The add button records one more key after the others. Each
+key of a command outside the Terminal section and the wheel's carries a "Where
+it works" choice (everywhere, `terminal`, `outside-terminal`); a choice that
+puts the key where another command answers to it asks first, as a recorded
+chord does, and "Move it here" takes only that key from the other command.
+The page writes the command's whole list in its shortest form.
 
 The `zoom-wheel` row records the wheel instead of a key: hold the modifiers and
 turn the wheel, and the row saves on the first turn, without the page
@@ -22,7 +28,8 @@ scrolling. A key pressed there is refused on the row, and so is a wheel turned
 with no modifier or with Shift alone. While that row records, the old chord
 zooms nothing.
 
-Every change goes through the core: `keybindings.set` writes one entry and
+Every change goes through the core: `keybindings.set` writes one entry (a
+chord, a list, or `null`) and
 `keybindings.reset` removes one entry, or every known one. The file is deleted
 only when nothing is left in it, so a file holding an unknown key survives a
 Reset all. Other entries stay as written, unknown ones included, so the page and a text
@@ -35,15 +42,26 @@ the page shows that message on the row.
 
 `<dataDir>/keybindings.json`, beside `journal.db` ([development.md](development.md)
 says where the data directory is). A JSON object of command ids to chords,
-or to `null` to take a key away:
+to a list of keys, or to `null` to take a key away:
 
 ```json
 {
   "new-thread": "mod+shift+n",
-  "palette": "mod+p",
+  "palette": ["mod+p", { "key": "mod+shift+p", "when": "terminal" }],
   "sidebar": null
 }
 ```
+
+A list item is a chord, or `{ "key": chord, "when": context }` with `when`
+`terminal` (only while a terminal screen has the keyboard) or
+`outside-terminal` (everywhere else, so the terminal's program gets the key).
+`parseKeybindingEntry` in `packages/contracts/src/keybindings.ts` reads an
+entry for the core, the fake client and the page alike, and hands it back in
+its shortest form: one key that works everywhere is a plain chord, an empty
+list is `null`, so a client older than lists still reads every entry the page
+did not give a second key or a place. Such a core refuses a list on
+`keybindings.set`; settings sync to it then fails its keybindings stage and
+puts back every entry it had already changed there.
 
 The core watches the directory and reads the file 120 milliseconds after the
 last write, including saves that rename a temporary file. It publishes the
@@ -68,7 +86,9 @@ A chord is modifiers, then one key, joined with `+`, case and spaces ignored.
   key. A bare letter, or Shift alone, is typing and is refused; a bare wheel,
   or Shift alone with it, is scrolling and is refused too.
 - A chord matches its exact modifiers: `mod+b` does not fire on Ctrl+Alt+B.
-  Two commands on the same chord both fire; keep them apart.
+  A file entry on a chord another command answers to in the same place is
+  refused by the client and listed under "Refused"; the command keeps its
+  other keys, or its default when none is left.
 
 ## The commands
 
@@ -123,8 +143,18 @@ rather than a draft, `mod+w` closes the shell rather than the panel's surface
 and `mod+shift+f` finds in the terminal rather than opening the file tree;
 anywhere else those chords keep their app meaning. `mod+up` and `mod+down`
 reach the shell when it does not mark its commands.
-On the Keyboard page they conflict only with each other and with `terminal`,
-which also works from a terminal. A
+On the Keyboard page they conflict only with each other, with a key limited to
+`terminal`, and with `terminal`, which also works from a terminal.
+
+A key limited to `terminal` is reached the way those eight are: in a terminal
+only, ahead of every key that works everywhere. A key limited to
+`outside-terminal` is never matched in a terminal. Two keys on one chord are
+refused only when one press can reach both (`keysMeet` in
+`packages/ui/src/lib/keybindings.ts`): an everywhere key meets an everywhere
+or `outside-terminal` one, a terminal key a terminal key, and `terminal`'s own
+keys meet both, so the way out of a terminal is never shadowed there. A
+tooltip and the palette show a command's first key that works outside a
+terminal. A
 full-screen program, in the terminal's alternate screen, still receives its
 Ctrl-letter keys ([terminal.md](terminal.md#keys)).
 
@@ -144,7 +174,11 @@ Invalid entries appear in `errors`, on the Keyboard page under "Refused", and
 in `core.log` at `warn`. Valid entries still apply. The core refuses:
 
 - an id that is not in the table above;
-- a value that is neither a string nor `null`;
+- a value that is neither a string, a list nor `null`;
+- a list item that is neither a chord nor `{ "key", "when" }`, a field other
+  than those two, a `when` other than `terminal` and `outside-terminal`, a
+  `when` on a `terminal-` command or on `zoom-wheel`, the same key twice, or
+  more than one chord on `zoom-wheel`, each naming the item (`key 2`);
 - a chord the grammar refuses, with the reason (`"b" has no modifier`,
   `"mod+" names no key`, `"mod+banana" has an unknown key`, `"shift+wheel" has no modifier`);
 - a chord that does not fit its command: a key on `zoom-wheel`

@@ -21,7 +21,11 @@ export const strings = {
       zoom: '{keys} sizes the interface in the desktop app and cannot be changed.'
     },
     duplicate: '{keys} for "{command}": "{other}" already runs on these keys. "{command}" keeps its default.',
+    duplicateKey: '{keys} for "{command}": "{other}" already runs on these keys. "{command}" keeps its other keys.',
     clear: 'Remove the shortcut',
+    add: 'Add another shortcut',
+    when: 'Where it works',
+    whenValues: { everywhere: 'Everywhere', terminal: 'In a terminal', 'outside-terminal': 'Outside a terminal' },
     conflict: '{chord} already runs "{command}". Move it here?',
     replace: 'Move it here',
     needsModifier: 'Hold Ctrl, Alt or Win with the key. A key alone, or with Shift only, is typing.',
@@ -34,7 +38,7 @@ export const strings = {
     copyPath: 'Copy the path',
     openFailed: 'Could not open the file: {reason}',
     fileHint:
-      'Command ids to chords such as "mod+shift+k", or null to take a key away. mod is Ctrl here and Cmd on a Mac. Entries you leave out keep their default.',
+      'Command ids to chords such as "mod+shift+k", to a list of them, or null to take a key away. In a list, {"key": "mod+shift+k", "when": "terminal"} works only in a terminal and "outside-terminal" everywhere else. mod is Ctrl here and Cmd on a Mac. Entries you leave out keep their default.',
     id: 'Id',
     none: 'Not set',
     custom: 'changed',

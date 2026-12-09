@@ -22,7 +22,11 @@ export const fr: Translation = {
       zoom: '{keys} règle la taille de l\'interface dans l\'appli de bureau et ne peut pas être changé.'
     },
     duplicate: '{keys} pour « {command} » : « {other} » utilise déjà ces touches. « {command} » garde sa valeur par défaut.',
+    duplicateKey: '{keys} pour « {command} » : « {other} » utilise déjà ces touches. « {command} » garde ses autres touches.',
     clear: 'Retirer le raccourci',
+    add: 'Ajouter un autre raccourci',
+    when: 'Où il fonctionne',
+    whenValues: { everywhere: 'Partout', terminal: 'Dans un terminal', 'outside-terminal': 'Hors d\'un terminal' },
     conflict: '{chord} lance déjà "{command}". Le déplacer ici ?',
     replace: 'Le déplacer ici',
     needsModifier: "Tenez Ctrl, Alt ou Win avec la touche. Une touche seule, ou avec Maj seulement, c'est de la frappe.",
@@ -35,7 +39,7 @@ export const fr: Translation = {
     copyPath: 'Copier le chemin',
     openFailed: 'Impossible d’ouvrir le fichier : {reason}',
     fileHint:
-      'Des identifiants de commande associés à des raccourcis comme "mod+shift+k", ou null pour retirer une touche. mod vaut Ctrl ici et Cmd sur un Mac. Les entrées absentes gardent leur valeur par défaut.',
+      'Des identifiants de commande associés à des raccourcis comme "mod+shift+k", à une liste de raccourcis, ou null pour retirer une touche. Dans une liste, {"key": "mod+shift+k", "when": "terminal"} ne fonctionne que dans un terminal et "outside-terminal" partout ailleurs. mod vaut Ctrl ici et Cmd sur un Mac. Les entrées absentes gardent leur valeur par défaut.',
     id: 'Identifiant',
     none: 'Non défini',
     custom: 'modifié',

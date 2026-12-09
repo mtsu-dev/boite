@@ -78,3 +78,58 @@ test('two file entries on the same keys show one of them under Refused', async (
   expect(refused).toEqual(['Ctrl+P for "Toggle the sidebar": "Open the command palette" already runs on these keys. "Toggle the sidebar" keeps its default.']);
   expect(row('sidebar').querySelector('[data-testid=keybinding-key]')?.textContent?.replace(/\s+/g, '')).toBe('Ctrl+S');
 });
+
+const pick = async (scope: HTMLElement, index: number, where: string) => {
+  scope.querySelectorAll<HTMLButtonElement>('[data-testid=keybinding-when]')[index]!.click();
+  await settle();
+  document.querySelector<HTMLButtonElement>(`[data-testid=keybinding-when-${where}]`)!.click();
+  await settle();
+};
+
+test('a command takes another key beside its first, and gives one up without the other', async () => {
+  const store = page({});
+  await settle();
+  row('palette').querySelector<HTMLButtonElement>('[data-testid=keybinding-add]')!.click();
+  await settle();
+  expect(row('palette').querySelectorAll('[data-testid=keybinding-key]')).toHaveLength(1);
+  expect(row('palette').querySelector('[data-testid=keybinding-capture]')).not.toBeNull();
+  press({ key: 'p', ctrlKey: true, altKey: true });
+  await settle();
+  expect(store.setKeybinding).toHaveBeenLastCalledWith('palette', ['mod+k', 'mod+alt+p']);
+
+  store.keybindings = { ...store.keybindings, bindings: { palette: ['mod+k', 'mod+alt+p'] } };
+  await settle();
+  const caps = [...row('palette').querySelectorAll('[data-testid=keybinding-key]')].map(key => key.textContent?.replace(/\s+/g, ''));
+  expect(caps).toEqual(['Ctrl+K', 'Ctrl+Alt+P']);
+  row('palette').querySelectorAll<HTMLButtonElement>('[data-testid=keybinding-clear]')[0]!.click();
+  await settle();
+  expect(store.setKeybinding).toHaveBeenLastCalledWith('palette', 'mod+alt+p');
+});
+
+test('a key is limited to a terminal or to outside one, and a terminal command offers no such choice', async () => {
+  const store = page({ palette: ['mod+k', 'mod+alt+p'], 'zoom-wheel': 'mod+wheel' });
+  await settle();
+  expect(row('terminal-new').querySelector('[data-testid=keybinding-when]')).toBeNull();
+  expect(row('zoom-wheel').querySelector('[data-testid=keybinding-add]')).toBeNull();
+  expect(row('palette').querySelectorAll('[data-testid=keybinding-when]')[1]?.textContent).toContain('Everywhere');
+  await pick(row('palette'), 1, 'terminal');
+  expect(store.setKeybinding).toHaveBeenLastCalledWith('palette', ['mod+k', { key: 'mod+alt+p', when: 'terminal' }]);
+  store.keybindings = { ...store.keybindings, bindings: { palette: ['mod+k', { key: 'mod+alt+p', when: 'terminal' }] } };
+  await settle();
+  expect(row('palette').querySelectorAll('[data-testid=keybinding-when]')[1]?.textContent).toContain('In a terminal');
+  await pick(row('palette'), 0, 'outside-terminal');
+  expect(store.setKeybinding).toHaveBeenLastCalledWith('palette', [{ key: 'mod+k', when: 'outside-terminal' }, { key: 'mod+alt+p', when: 'terminal' }]);
+});
+
+test('a key moved into a terminal that meets a terminal key there asks first, and the other gives up only that key', async () => {
+  const store = page({ pin: [{ key: 'mod+d', when: 'outside-terminal' }] });
+  await settle();
+  // Outside a terminal Ctrl+D is free: the terminal's split holds it only there.
+  expect(store.bindings.pin.refused).toBeUndefined();
+  await pick(row('pin'), 0, 'terminal');
+  expect(store.setKeybinding).not.toHaveBeenCalled();
+  expect(row('pin').querySelector('[data-testid=keybinding-conflict]')?.textContent).toContain('Ctrl+D already runs "Split the terminal right"');
+  row('pin').querySelector<HTMLButtonElement>('[data-testid=keybinding-replace]')!.click();
+  await settle();
+  expect(store.setKeybinding.mock.calls).toEqual([['terminal-split', null], ['pin', [{ key: 'mod+d', when: 'terminal' }]]]);
+});

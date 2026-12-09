@@ -4,6 +4,7 @@ import { RpcFailure } from '../client';
 import { heardSettings } from '../experiments';
 import type {
   KeybindingCommand,
+  KeybindingEntry,
   Keybindings,
   PolicyState,
   RpcParams,
@@ -175,11 +176,11 @@ export class CoreSettings {
   }
 
   /**
-   * A chord for one command, null for none, or `default` to take the command
+   * The keys of one command (a chord, a list of keys), null for none, or `default` to take the command
    * out of the file. The refusal comes back for the row that asked, not as
    * the app's error.
    */
-  async setKeybinding(id: KeybindingCommand, chord: string | null | 'default'): Promise<string | null> {
+  async setKeybinding(id: KeybindingCommand, chord: KeybindingEntry | 'default'): Promise<string | null> {
     const client = this.ctx.client;
     if (!client) return strings.connection.unavailable;
     try {

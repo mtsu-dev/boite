@@ -10,18 +10,12 @@ function key(init: KeyboardEventInit): KeyboardEvent {
 describe('the keyboard table', () => {
   test('the defaults stand until the file names a command, and null takes its key away', () => {
     const table = resolveBindings({ 'new-thread': 'mod+shift+n', palette: null });
-    expect(table['new-thread']).toEqual({
-      text: 'mod+shift+n',
-      chord: { mod: true, ctrl: false, alt: false, shift: true, meta: false, key: 'n' },
-      custom: true
-    });
-    expect(table.palette).toEqual({ text: null, chord: null, custom: true });
-    expect(table.sidebar).toEqual({
-      text: 'mod+s',
-      chord: { mod: true, ctrl: false, alt: false, shift: false, meta: false, key: 's' },
-      custom: false
-    });
-    expect(table.archive).toEqual({ text: null, chord: null, custom: false });
+    const modShiftN = { mod: true, ctrl: false, alt: false, shift: true, meta: false, key: 'n' };
+    expect(table['new-thread']).toEqual({ text: 'mod+shift+n', chord: modShiftN, keys: [{ text: 'mod+shift+n', chord: modShiftN }], custom: true });
+    expect(table.palette).toEqual({ text: null, chord: null, keys: [], custom: true });
+    const modS = { mod: true, ctrl: false, alt: false, shift: false, meta: false, key: 's' };
+    expect(table.sidebar).toEqual({ text: 'mod+s', chord: modS, keys: [{ text: 'mod+s', chord: modS }], custom: false });
+    expect(table.archive).toEqual({ text: null, chord: null, keys: [], custom: false });
   });
 
   test('a file entry on keys another command holds is refused and names it, never left to shadow it', () => {
@@ -29,10 +23,10 @@ describe('the keyboard table', () => {
     expect(table.palette).toMatchObject({ text: 'mod+p', custom: true });
     expect(table.palette.refused).toBeUndefined();
     // The later entry keeps its default, so both commands still run.
-    expect(table.sidebar).toMatchObject({ text: 'mod+s', custom: true, refused: 'palette' });
+    expect(table.sidebar).toMatchObject({ text: 'mod+s', custom: true, refused: 'palette', refusedKey: 'mod+p' });
     expect(commandForKey(table, key({ key: 's', ctrlKey: true }), false)).toBe('sidebar');
     // A default holds its keys against an entry, `ctrl` and `mod` alike off a Mac.
-    expect(resolveBindings({ pin: 'ctrl+k' }, false).pin).toEqual({ text: null, chord: null, custom: true, refused: 'palette' });
+    expect(resolveBindings({ pin: 'ctrl+k' }, false).pin).toEqual({ text: null, chord: null, keys: [], custom: true, refused: 'palette', refusedKey: 'ctrl+k' });
     // Keys moved away free them, the way Move it here writes the file.
     expect(resolveBindings({ palette: null, sidebar: 'mod+k' }, false).sidebar.refused).toBeUndefined();
     expect(resolveBindings({ palette: 'mod+s', sidebar: 'mod+k' }, false).sidebar.refused).toBeUndefined();
@@ -75,6 +69,41 @@ describe('the keyboard table', () => {
     expect(commandForKey(table, ctrl('w'), false)).not.toBe('terminal-close');
     // A terminal key with no terminal command of its own still finds the app's.
     expect(commandForKey(table, key({ key: ',', ctrlKey: true }), false, 'terminal')).toBe('settings');
+  });
+
+  test('a command answers to every key of its list, and a refused key leaves the others in place', () => {
+    const table = resolveBindings({ palette: ['mod+k', 'mod+alt+k', 'mod+s'] }, false);
+    expect(table.palette.keys.map(key => key.text)).toEqual(['mod+k', 'mod+alt+k']);
+    expect(table.palette).toMatchObject({ text: 'mod+k', refused: 'sidebar', refusedKey: 'mod+s' });
+    expect(commandForKey(table, key({ key: 'k', ctrlKey: true }), false)).toBe('palette');
+    expect(commandForKey(table, key({ key: 'k', ctrlKey: true, altKey: true }), false)).toBe('palette');
+    expect(commandForKey(table, key({ key: 's', ctrlKey: true }), false)).toBe('sidebar');
+  });
+
+  test('a key limited to a terminal works only there, ahead of the keys that work everywhere', () => {
+    const table = resolveBindings({ pin: [{ key: 'mod+shift+p', when: 'terminal' }] }, false);
+    const ctrlShiftP = key({ key: 'P', ctrlKey: true, shiftKey: true });
+    expect(commandForKey(table, ctrlShiftP, false, 'terminal')).toBe('pin');
+    expect(commandForKey(table, ctrlShiftP, false)).toBeNull();
+    // It meets the terminal's own Ctrl+N there, which held it first; out of a terminal Ctrl+N stays the new thread.
+    expect(resolveBindings({ rename: [{ key: 'mod+n', when: 'terminal' }] }, false).rename).toMatchObject({ keys: [], refused: 'terminal-new' });
+    expect(commandForKey(table, key({ key: 'n', ctrlKey: true }), false)).toBe('new-thread');
+    // Ctrl+J, the way out of a terminal, is never shadowed there.
+    expect(resolveBindings({ pin: [{ key: 'mod+j', when: 'terminal' }] }, false).pin.refused).toBe('terminal');
+  });
+
+  test('a key limited to outside a terminal leaves the press to the shell there', () => {
+    const table = resolveBindings({ palette: [{ key: 'mod+k', when: 'outside-terminal' }], 'terminal-find': 'mod+k' }, false);
+    expect(table['terminal-find'].refused).toBeUndefined();
+    const ctrlK = key({ key: 'k', ctrlKey: true });
+    expect(commandForKey(table, ctrlK, false)).toBe('palette');
+    expect(commandForKey(table, ctrlK, false, 'terminal')).toBe('terminal-find');
+    const shell = resolveBindings({ palette: [{ key: 'mod+k', when: 'outside-terminal' }] }, false);
+    expect(commandForKey(shell, ctrlK, false, 'terminal')).toBeNull();
+    // Outside a terminal it still meets a key that works everywhere.
+    expect(resolveBindings({ pin: [{ key: 'mod+s', when: 'outside-terminal' }] }, false).pin.refused).toBe('sidebar');
+    // A tooltip shows a key that works on the page.
+    expect(resolveBindings({ pin: [{ key: 'mod+alt+t', when: 'terminal' }, 'mod+alt+p'] }, false).pin.text).toBe('mod+alt+p');
   });
 
   test('labels read the way the tooltips always did', () => {
@@ -145,7 +174,7 @@ describe('the wheel chord', () => {
   afterEach(async () => { await setLocaleSetting('system'); });
 
   test('the wheel zoom has no chord until the file gives it one', () => {
-    expect(resolveBindings({})['zoom-wheel']).toEqual({ text: null, chord: null, custom: false });
+    expect(resolveBindings({})['zoom-wheel']).toEqual({ text: null, chord: null, keys: [], custom: false });
     expect(resolveBindings({ 'zoom-wheel': 'mod+wheel' })['zoom-wheel'].chord).toEqual({ mod: true, ctrl: false, alt: false, shift: false, meta: false, key: 'wheel' });
     expect(COMMAND_GROUPS.find((group) => group.id === 'general')?.commands).toContain('zoom-wheel');
   });
