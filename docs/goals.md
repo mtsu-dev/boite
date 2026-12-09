@@ -94,7 +94,10 @@ review and Done. Every conversation of the project shows the same board.
 5. Move it to Done to confirm it.
 
 - On a desktop, drag cards between columns. Every card also has a menu with
-  Move to, Open its conversation and Remove the card.
+  Move to and Remove the card, and Open its conversation once the card has a
+  conversation.
+- Remove the card shows Undo for a few seconds (Ctrl+Z works too): Undo puts
+  the card back as it was, with its column and conversation.
 - On a phone, the board shows one column per screen: swipe between them, or
   tap a dot under the board.
 - Moving a card back to To do unlinks its conversation, which goes on by

@@ -14,6 +14,8 @@ export const strings = {
     moveTo: 'Move to {column}',
     openThread: 'Open its conversation',
     remove: 'Remove the card',
+    /** The toast after a removal, with its Undo. */
+    removed: 'Removed "{text}"',
     reviewing: 'Under review',
     awaiting: 'Awaiting you',
     starting: 'Starting',

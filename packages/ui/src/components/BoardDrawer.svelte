@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import type { ThreadId } from '@boite/contracts';
+  import { projectName } from '../lib/format';
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import DrawerTabs from './DrawerTabs.svelte';
@@ -31,7 +32,7 @@
   let visibleHeight = $derived(Math.min(wanted, maxHeight()));
   let dragging = $state(false);
   let hideLabel = $derived(store.keyLabel('terminal'));
-  let project = $derived(store.projects.find((entry) => entry.id === store.openThread?.projectId)?.name ?? '');
+  let project = $derived(projectName(store.projects.find((entry) => entry.id === store.openThread?.projectId)));
 
   function readHeight(): number {
     try {

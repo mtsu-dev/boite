@@ -2,7 +2,7 @@ export const strings = {
 
   composer: {
     /** Above the box while a sent message is being edited. */
-    editing: 'Editing a sent message: sending replaces it and everything after it',
+    editing: 'Editing a sent message: sending replaces it and everything after it, and restores the files those turns changed',
     editingQueued: 'Send or remove the queued messages before replacing a sent message.',
     draftCleared: 'Draft cleared',
     draftReplaced: 'Draft replaced',
@@ -14,6 +14,10 @@ export const strings = {
     filesGitRefusedOne: '{paths} may hold work from a Git operation of the removed turns (a pull, a merge, a stash), so it was not put back.',
     filesGitRefusedMany: '{count} files may hold work from a Git operation of the removed turns (a pull, a merge, a stash), so they were not put back: {paths}.',
     filesGitMore: 'and {count} more',
+    /** After an edit of a sent message that put files back as they were before the removed turns. */
+    filesRestoredTitle: 'Files restored',
+    filesRestoredOne: '1 file the removed turns changed is back as it was.',
+    filesRestoredMany: '{count} files the removed turns changed are back as they were.',
     editingCancel: 'Stop editing (Esc)',
     /** The box while the agent works: what is written answers. One line on a 360 px phone. */
     replyPlaceholder: 'Reply to {name}',

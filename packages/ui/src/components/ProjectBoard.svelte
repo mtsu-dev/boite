@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { MessagesSquare, Play, Plus, Puzzle } from '@lucide/svelte';
   import type { SharedBoardCommand, SharedProjectThread, ThreadId, Todo } from '@boite/contracts';
   import { BOARD_COLUMNS, cardColumn, type BoardColumn } from '../lib/board';
@@ -9,6 +9,7 @@
   import { secureId } from '../lib/secure-id';
   import { sameSharedProject, sharedTodo } from '../lib/shared-ui';
   import { contactsParts } from '../lib/contacts-entry';
+  import { undo, UNDO_MS } from '../lib/undo.svelte';
   import type { Store } from '../lib/store.svelte';
   import GoalChecklist from './GoalChecklist.svelte';
   import InfoTip from './InfoTip.svelte';
@@ -34,10 +35,15 @@
   let scope = $derived(sharedProjectId ? {threadId, sharedProjectId} : null);
   let shared = $derived(scope ? store.shared.view(scope) : undefined);
   let projects = $derived(contactsParts ? (store.shared.projects[threadId] ?? []).filter(p => p.shared.state === 'active') : []);
-  let todos = $derived(scope ? (shared?.board ?? []).map(card => sharedTodo(card, projectId ?? '', scope!.sharedProjectId)) : (projectId ? store.todos[projectId] ?? [] : []).filter(todo => !todo.shared));
+  let held = $derived(scope ? (shared?.board ?? []).map(card => sharedTodo(card, projectId ?? '', scope!.sharedProjectId)) : (projectId ? store.todos[projectId] ?? [] : []).filter(todo => !todo.shared));
+  /** Cards removed while their Undo is still offered: off the board, still on the machine until it expires. */
+  let removing = $state<string[]>([]);
+  let todos = $derived(held.filter(todo => !removing.includes(todo.id)));
   let error = $state('');
   /** Cards whose conversation is being made: they sit In progress from the drop. */
   let starting = $state<string[]>([]);
+  /** Cards moved while the machine has not answered yet: they sit where they were put. */
+  let moving = $state<Record<string, Column>>({});
   let unfolded = $state<string[]>([]);
   let dragged = $state<string | null>(null);
   let over = $state<Column | null>(null);
@@ -76,7 +82,7 @@
   }
 
   function columnOf(todo: Todo): Column {
-    return starting.includes(todo.id) ? 'doing' : cardColumn(todo);
+    return starting.includes(todo.id) ? 'doing' : moving[todo.id] ?? cardColumn(todo);
   }
 
   /** In progress with no goal on its conversation: a start cut short, or the goal removed there. */
@@ -107,9 +113,50 @@
       finally { starting = starting.filter((id) => id !== todo.id); }
       return;
     }
-    if (to === 'todo') await store.updateTodo(threadId, todo.id, { status: 'open', ...(todo.goalThreadId ? { goalThreadId: null } : {}) });
-    else await store.updateTodo(threadId, todo.id, { status: to === 'doing' ? 'open' : to === 'review' ? 'claimed' : 'done' });
+    moving = { ...moving, [todo.id]: to };
+    try {
+      if (to === 'todo') await store.updateTodo(threadId, todo.id, { status: 'open', ...(todo.goalThreadId ? { goalThreadId: null } : {}) });
+      else await store.updateTodo(threadId, todo.id, { status: to === 'doing' ? 'open' : to === 'review' ? 'claimed' : 'done' });
+    } finally {
+      // The answer brought the list that places it; a refusal puts it back, its reason in the error.
+      const { [todo.id]: _done, ...rest } = moving;
+      moving = rest;
+    }
   }
+
+  /** Removals waiting out their Undo, each with the way to do it now. */
+  const pending = new Map<string, () => void>();
+
+  /**
+   * Off the board at once, with Undo for as long as the toast offers it; the
+   * machine forgets the card only then, so Undo brings back its text, column
+   * and conversation as they were. A board closed before that removes it then.
+   */
+  function remove(todo: Todo): void {
+    removing = [...removing, todo.id];
+    const commit = () => {
+      clearTimeout(timer);
+      if (!pending.delete(todo.id)) return;
+      removing = removing.filter(id => id !== todo.id);
+      if (scope) void apply(todo, {kind: 'remove'}).catch(e => { error = errorText(e); });
+      else void store.removeTodo(threadId, todo.id);
+    };
+    const timer = setTimeout(commit, UNDO_MS);
+    pending.set(todo.id, commit);
+    undo.offer(fill(strings.board.removed, { text: todo.text }), async () => {
+      clearTimeout(timer);
+      if (pending.delete(todo.id)) removing = removing.filter(id => id !== todo.id);
+    });
+    offered.add(undo.current?.id ?? 0);
+  }
+
+  /** The Undo offers this board made, which go with it. */
+  const offered = new Set<number>();
+
+  onDestroy(() => {
+    for (const commit of [...pending.values()]) commit();
+    if (undo.current && offered.has(undo.current.id)) undo.dismiss();
+  });
 
   function actions(todo: Todo): MenuItem[] {
     const here = columnOf(todo);
@@ -126,7 +173,7 @@
     if (id.startsWith('move:')) void move(todo, id.slice(5) as Column);
     else if (id === 'open' && todo.goalThreadId) { if (localWorker(todo)) void store.open(todo.goalThreadId); else selected = foreignWorker(todo) ?? null; }
     else if (id === 'resume') void resume(todo).catch(e => { error = errorText(e); });
-    else if (id === 'remove') { if (scope) void apply(todo, {kind: 'remove'}).catch(e => { error = errorText(e); }); else void store.removeTodo(threadId, todo.id); }
+    else if (id === 'remove') remove(todo);
   }
 
   /** The agent on a card's goal: its model, the machine it runs on, and whether a turn is running. */
@@ -148,13 +195,17 @@
     const text = draft.trim();
     if (!text) { adding = false; return; }
     error = '';
+    // Emptied at once, ready for the next card: a slow answer never leaves Enter looking ignored, nor sends the card twice.
+    draft = '';
     try {
       if (scope) {
         const receipt = await store.shared.call('sharedBoard.apply', {...scope, command: {kind: 'add', text, cardId: secureId(), requestId: secureId()}});
         if (!['applied', 'queued'].includes(receipt.outcome)) throw new Error(strings.shared.conflict);
       } else await store.addTodo(threadId, text);
-      draft = '';
-    } catch (e) { error = errorText(e); }
+    } catch (e) {
+      error = errorText(e);
+      if (!draft) draft = text;
+    }
   }
 
   function toggle(todo: Todo): void {

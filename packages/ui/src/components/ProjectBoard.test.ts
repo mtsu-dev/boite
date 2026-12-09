@@ -2,6 +2,9 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
+import { undo } from '../lib/undo.svelte';
+import BoardDrawer from './BoardDrawer.svelte';
 import DrawerTabs from './DrawerTabs.svelte';
 import ProjectBoard from './ProjectBoard.svelte';
 
@@ -219,5 +222,96 @@ test('Ctrl+J opens the drawer on the tab picked last, the terminal until then; a
     expect(document.querySelectorAll('[data-testid=drawer-tab-terminal]')).toHaveLength(0);
   } finally {
     unmount(phoneTabs);
+  }
+});
+
+/** Holds every call of `method` until released, the way a busy machine answers late. */
+function holdCalls(client: FakeClient, method: string): () => void {
+  const call = client.call.bind(client);
+  const held: Array<() => void> = [];
+  vi.spyOn(client, 'call').mockImplementation(((name: string, params: unknown) => name === method
+    ? new Promise<void>(resolve => held.push(resolve)).then(() => call(name as never, params as never))
+    : call(name as never, params as never)) as never);
+  return () => { for (const release of held.splice(0)) release(); };
+}
+
+test('a card moved or added shows at once while the machine is slow to answer', async () => {
+  const { store, client } = await ready();
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  try {
+    await settle();
+    const releaseUpdate = holdCalls(client, 'todos.update');
+    await pick('Ship the changes surface', 'move:done');
+    // Unanswered yet, the card already sits where it was put, nowhere else.
+    expect(texts('done')).toContain('Ship the changes surface');
+    expect(texts('review')).not.toContain('Ship the changes surface');
+    releaseUpdate();
+    await settle();
+    expect(texts('done')).toContain('Ship the changes surface');
+    vi.restoreAllMocks();
+
+    const releaseAdd = holdCalls(client, 'todos.add');
+    document.querySelector<HTMLButtonElement>('[data-testid=board-add]')!.click();
+    await settle();
+    const input = document.querySelector<HTMLInputElement>('[data-testid=board-add-input]')!;
+    input.value = 'Second card here';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    const enter = () => input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    enter();
+    flushSync();
+    // Enter empties the field at once, so a second Enter on a slow machine adds nothing twice.
+    expect(document.querySelector<HTMLInputElement>('[data-testid=board-add-input]')?.value).toBe('');
+    enter();
+    releaseAdd();
+    await settle();
+    expect(texts('todo').filter(text => text === 'Second card here')).toHaveLength(1);
+  } finally {
+    unmount(component);
+  }
+});
+
+test('a removed card comes back with Undo as it was, and goes for good once the board closes', async () => {
+  const { store, client } = await ready();
+  let component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  const list = async () => (await client.call('todos.list', { threadId: 't-trace' })).map(todo => todo.text);
+  try {
+    await settle();
+    await pick('Dark theme for the settings page', 'remove');
+    expect(texts('doing')).not.toContain('Dark theme for the settings page');
+    expect(undo.current?.message).toBe('Removed "Dark theme for the settings page"');
+    await undo.take();
+    await settle();
+    // Back in its column with its conversation, never re-created.
+    expect(texts('doing')).toEqual(['Dark theme for the settings page']);
+    expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-agent]')).not.toBeNull();
+    expect(await list()).toContain('Dark theme for the settings page');
+
+    await pick('Phone chat scroll', 'remove');
+    expect(await list()).toContain('Phone chat scroll');
+    unmount(component);
+    await settle();
+    expect(await list()).not.toContain('Phone chat scroll');
+    expect(undo.current).toBeNull();
+    component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+    await settle();
+    expect(texts('review')).not.toContain('Phone chat scroll');
+  } finally {
+    unmount(component);
+  }
+});
+
+test('the drawer names the drafts project in the app language', async () => {
+  const { store } = await ready();
+  const project = store.projects.find(entry => entry.id === store.openThread!.projectId)!;
+  Object.assign(project, { name: 'Drafts', kind: 'drafts' });
+  await setLocaleSetting('fr');
+  const drawer = mount(BoardDrawer, { target: document.body, props: { store, threadId: 't-trace', closing: false, attach: () => ({ destroy() {} }), onexit: () => {} } });
+  try {
+    await settle();
+    expect(document.querySelector('[data-testid=board-drawer] .project')!.textContent).toBe('Brouillons');
+  } finally {
+    unmount(drawer);
+    await setLocaleSetting('en');
   }
 });
