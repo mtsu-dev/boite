@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import type { WorkflowRun } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import WorkflowRunPane from './WorkflowRunPane.svelte';
 
 test('pausing a run keeps one button under the pointer, which then names Resume', async () => {
@@ -25,7 +26,13 @@ test('pausing a run keeps one button under the pointer, which then names Resume'
     expect(resume).toBe(pause);
     expect(resume?.title).toBe('Resume');
     expect(resume?.getAttribute('aria-label')).toBe('Resume');
+    // In French the button names its action as the other pause buttons do: a bare "Pause" read as English.
+    props.run = { ...props.run, status: 'running' };
+    await setLocaleSetting('fr');
+    flushSync();
+    expect(target.querySelector<HTMLButtonElement>('[data-testid="workflow-pause"]')?.title).toBe('Mettre en pause');
   } finally {
+    await setLocaleSetting('en');
     await unmount(component); target.remove(); store.detach(); client.close();
   }
 });

@@ -2,6 +2,7 @@
   import { errorText } from '../lib/errors';
   import { BROWSER_ENGINES, BROWSER_PROFILE_NAME_MAX, BROWSER_PROFILES_MAX, checkSettingsPatch, DEFAULT_BROWSER_PROFILE, type BrowserEngine, type BrowserProfile } from '@boite/contracts';
   import { tick } from 'svelte';
+  import { ChevronDown } from '@lucide/svelte';
   import InfoTip from './InfoTip.svelte';
   import SettingsSection from './SettingsSection.svelte';
   import CardScope from './CardScope.svelte';
@@ -101,6 +102,8 @@
     renamed = profile.name;
     problem = '';
     await tick();
+    // `select()` is not bound to focus the field: the keys typed next could land on the page.
+    field?.focus();
     field?.select();
   }
 
@@ -121,11 +124,13 @@
   /**
    * Its tabs close first, then the shell erases what the profile kept, then the
    * list forgets it. If erasure is unavailable or fails, the entry stays and
-   * the reason is shown.
+   * the reason is shown. A Linux core's profiles hold no tab a desktop app
+   * hosts, only its agent browser's data, which the core erases once the list
+   * forgets the profile (`pruneProfiles` in the core): any client deletes them.
    */
   async function remove(profile: BrowserProfile): Promise<void> {
     const erase = browserBridge.deleteProfile?.bind(browserBridge);
-    if (!erase) { problem = s.deleteUnavailable; return; }
+    if (!erase && browserProfiles.source?.core?.os !== 'linux') { problem = s.deleteUnavailable; return; }
     const sure = await confirm.ask({
       title: fill(s.deleteTitle, { name: profile.name }),
       body: s.deleteBody,
@@ -138,7 +143,7 @@
     problem = '';
     rightPanel.closeProfile(profile.id);
     try {
-      await erase(profile.id);
+      if (erase) await erase(profile.id);
       await save(profiles => profiles.filter(one => one.id !== profile.id));
     } catch (error) {
       problem = fill(s.deleteFailed, { reason: errorText(error) });
@@ -175,7 +180,7 @@
             <button type="button" class="small ghost" data-testid="browser-profile-rename" disabled={busy || !ready} onclick={() => void startRename(profile)}>{strings.common.rename}</button>
             <button type="button" class="small ghost danger" data-testid="browser-profile-delete" disabled={busy || !ready} onclick={() => void remove(profile)}>{strings.common.delete}</button>
           {/if}
-          <Menu items={BROWSER_ENGINES.map((id) => ({ id, label: engineName(id), checked: id === engine, radio: true }))} onpick={(id) => void pickEngine(profile.id, id as BrowserEngine)} label={fill(s.engineLabel, { name: profile.name })} variant="ghost" placement="bottom" disabled={busy || !ready || editingAgent === profile.id} testid="browser-profile-engine"><span class="ui-label">{fill(s.engine, { name: engineName(engine) })}</span></Menu>
+          <Menu items={BROWSER_ENGINES.map((id) => ({ id, label: engineName(id), checked: id === engine, radio: true }))} onpick={(id) => void pickEngine(profile.id, id as BrowserEngine)} label={fill(s.engineLabel, { name: profile.name })} variant="ghost" placement="bottom" disabled={busy || !ready || editingAgent === profile.id} testid="browser-profile-engine"><span class="ui-label">{fill(s.engine, { name: engineName(engine) })}</span><ChevronDown size={13} aria-hidden="true" /></Menu>
           {#if !builtIn && engine === 'chrome'}
             <BrowserUserAgent {profile} disabled={busy || !ready} bind:open={() => editingAgent === profile.id, (open) => { editingAgent = open ? profile.id : editingAgent === profile.id ? null : editingAgent; }} />
           {/if}

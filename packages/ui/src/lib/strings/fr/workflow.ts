@@ -11,7 +11,7 @@ export const fr: Translation = {
     runTitle: '{name} · lancé le {time} · {id}',
     stepFailed: '{step} : {error}',
     phase: 'Phase {n}',
-    pause: 'Pause',
+    pause: 'Mettre en pause',
     resume: 'Reprendre',
     stop: 'Arrêter',
     retry: 'Relancer',

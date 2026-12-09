@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import type { Settings } from '@boite/contracts';
+import type { Os, Settings } from '@boite/contracts';
 import BrowserProfilesCard from './BrowserProfilesCard.svelte';
 import { browserProfiles } from '../lib/browser-profiles.svelte';
 import { store } from '../lib/store.svelte';
@@ -21,13 +21,13 @@ afterEach(async () => {
   document.body.innerHTML = '';
 });
 
-function showDeletableProfile(settings: Partial<Settings> = { browserProfiles: [{ id: 'p-one', name: 'One' }] }) {
+function showDeletableProfile(settings: Partial<Settings> = { browserProfiles: [{ id: 'p-one', name: 'One' }] }, os?: Os) {
   store.settings = settings as Settings;
   const save = vi.fn(async (patch: Partial<Settings>) => {
     store.settings = { ...store.settings!, ...patch };
     return true;
   });
-  browserProfiles.source = { get settings() { return store.settings; }, saveSettings: save };
+  browserProfiles.source = { get settings() { return store.settings; }, saveSettings: save, ...(os ? { core: { os } } : {}) };
   app = mount(BrowserProfilesCard, { target: document.body });
   flushSync();
   return save;
@@ -49,6 +49,15 @@ test('a client without profile erasure retains the profile and explains how to d
   });
   expect(save).not.toHaveBeenCalled();
   expect(store.settings?.browserProfiles).toEqual([{ id: 'p-one', name: 'One' }]);
+});
+
+test('a Linux core\'s profile is deleted without a shell to erase it, since the core erases its data', async () => {
+  browserBridge.deleteProfile = undefined;
+  const save = showDeletableProfile(undefined, 'linux');
+  deleteProfile();
+  await vi.waitFor(() => expect(store.settings?.browserProfiles).toEqual([]));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[data-testid=browser-profile-error]')).toBeNull();
 });
 
 test('a failed profile erase retains the entry and a retry removes it only after erasure', async () => {
@@ -192,6 +201,7 @@ test('each profile, Default included, shows its engine with the choice checked, 
   expect(store.settings?.browserProfiles).toHaveLength(2);
   expect(document.querySelector('[data-profile=default] [data-testid=browser-user-agent-edit]')).toBeNull();
 });
+
 test('a profile name past 40 characters stays whole in the field and says why it cannot be added', () => {
   const save = showDeletableProfile();
   const input = query<HTMLInputElement>('[data-testid=browser-profile-name]');
@@ -209,4 +219,27 @@ test('a profile name past 40 characters stays whole in the field and says why it
   flushSync();
   expect(document.querySelector('[data-testid=browser-profile-too-long]')).toBeNull();
   expect(query<HTMLButtonElement>('[data-testid=browser-profile-add]').disabled).toBe(false);
+});
+
+test('a reserved name is refused at every Save, the typed name stays in the field and the profile keeps its own', async () => {
+  const save = showDeletableProfile({ browserProfiles: [{ id: 'p-one', name: 'Test Profile' }] });
+  query<HTMLButtonElement>('[data-testid=browser-profile-rename]').click();
+  flushSync();
+  await vi.waitFor(() => expect(document.activeElement).toBe(query('[data-testid=browser-profile-rename-input]')));
+  const field = query<HTMLInputElement>('[data-testid=browser-profile-rename-input]');
+  for (const attempt of [1, 2]) {
+    field.value = '';
+    for (const letter of 'Private') {
+      field.value += letter;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    query<HTMLFormElement>('form.rename').requestSubmit();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(query('[data-testid=browser-profile-error]').textContent, `attempt ${attempt}`).toContain('other than Default or Private');
+    });
+    expect(query<HTMLInputElement>('[data-testid=browser-profile-rename-input]').value).toBe('Private');
+  }
+  expect(save).not.toHaveBeenCalled();
+  expect(store.settings?.browserProfiles).toEqual([{ id: 'p-one', name: 'Test Profile' }]);
 });

@@ -128,7 +128,8 @@ Answers, plans and Markdown previews draw these blocks:
   A `steps`, `options`, `bars` or `stats` block copies its source only when
   the whole block is selected; a part of it copies the text you selected.
 - A diagram that cannot be read shows its code and the reason. A formula that
-  cannot be read stays underlined, with the reason as a tooltip.
+  cannot be read stays as written under a red wavy line, with the reason as a
+  tooltip.
 - `steps`, `options`, `bars` and `stats` are built from one line per item in
   answers, plans and Markdown previews (in reasoning they stay code):
   `title | detail`, or `label | value | note` for bars and figures. A line that

@@ -505,10 +505,20 @@ export function mediaOf(path: string): { kind: 'image' | 'video' | 'audio' | 'bi
   return MEDIA.get(extensionOf(path)) ?? { kind: 'binary', mime: 'application/octet-stream' };
 }
 
+/** The end of the last whole UTF-8 character in `data`, so a cut never splits one. */
+export function utf8Cut(data: Uint8Array): number {
+  let start = data.length;
+  while (start > 0 && data.length - start < 4 && ((data[start - 1] ?? 0) & 0xc0) === 0x80) start -= 1;
+  if (start === 0) return data.length;
+  const lead = data[start - 1] ?? 0;
+  const width = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  return data.length - (start - 1) >= width ? data.length : start - 1;
+}
+
 /**
- * Text comes inline; everything else comes as a url. A file over
- * `FILE_MAX_BYTES` takes the url too, whatever its extension says, so a
- * gigabyte of log never becomes one JSON frame.
+ * Text comes inline; everything else comes as a url. A text file over
+ * `FILE_MAX_BYTES` comes as its first `FILE_MAX_BYTES`, marked truncated, so
+ * a gigabyte of log never becomes one JSON frame and still reads.
  */
 async function readFileContent(core: Core, cwd: string, path: string, permit?: SharedFilePermit): Promise<FileContent> {
   const found = existingInside(cwd, path, 'file', 'files.read path');
@@ -519,8 +529,8 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
   let ticketIdentity: string | null = null;
   try {
     if (permit) permit.opened?.(found.real, await handle.stat({bigint: true}));
-    if (size <= FILE_MAX_BYTES && media.mime === 'application/octet-stream') {
-      const data = Buffer.alloc(size);
+    if (media.mime === 'application/octet-stream') {
+      const data = Buffer.alloc(Math.min(size, FILE_MAX_BYTES));
       let offset = 0;
       while (offset < data.length) {
         const { bytesRead } = await handle.read(data, offset, data.length - offset, offset);
@@ -530,12 +540,12 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
       const read = data.subarray(0, offset);
       permit?.inspect(read);
       if (!hasNul(read)) {
-        const cut = read.length > FILE_MAX_BYTES;
-        const text = new TextDecoder().decode(cut ? read.subarray(0, FILE_MAX_BYTES) : read);
+        const cut = size > FILE_MAX_BYTES;
+        const text = new TextDecoder().decode(cut ? read.subarray(0, utf8Cut(read)) : read);
         return {
           kind: 'text',
           path: found.relative,
-          bytes: read.length,
+          bytes: cut ? size : read.length,
           modifiedAt,
           text,
           truncated: cut,
