@@ -352,3 +352,20 @@ test('a browser has no updater to install by itself: the switch is not drawn', a
   flushSync();
   expect(one('app-update-auto')).toBeNull();
 });
+
+test("app updates the policy turns off hold the channel: both buttons are disabled beside the policy's lock", async () => {
+  const { updater } = await app(nightly('current'));
+  history.replaceState(null, '', '/?fake=1&policy=broken');
+  const here = new Store(); stores.push(here);
+  here.machineId = 'here';
+  here.attach(new FakeClient({ delayMs: 0, coreId: 'here', coreName: 'here' })); await here.connect();
+  here.localCore = true;
+  workspace.machines = [{ id: 'here', label: 'here', store: here }];
+  workspace.active = here;
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  await vi.waitFor(() => expect(here.policy?.values.updates?.app).toBe('off'));
+  flushSync();
+  expect(one<HTMLButtonElement>('app-update-nightly')!.disabled).toBe(true);
+  expect(one<HTMLButtonElement>('app-update-stable')!.disabled).toBe(true);
+  expect(document.querySelector('.channel-box [data-testid=policy-lock]')).not.toBeNull();
+});
