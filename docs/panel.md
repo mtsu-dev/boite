@@ -31,7 +31,7 @@ each surface.
 
 | Surface | What it shows |
 | --- | --- |
-| Changes | The working tree's changed files. Click one to see its diff. |
+| Changes | The working tree's changed files, or the files the agent changed in a folder without Git. Click one to see its diff. |
 | Files | The working directory as a tree, with a Filter field. |
 | File | One file: a text editor, an image viewer, or a video or sound player. |
 | Goal and todos | Goal and loop, Pull request watches, Agent tasks, Project todos. |
@@ -49,8 +49,12 @@ Linked threads, which lets other agents find and message this conversation
 
 ## Changes and files
 
-- If the conversation's folder is outside a Git repository, Changes shows that
-  in the panel. Refresh checks the folder again.
+- If the conversation's folder is outside a Git repository, Changes lists the
+  files this conversation's agent created, changed or deleted there, each with
+  its diff against what the file held before the agent touched it. A file
+  changed again after the agent's edits shows those edits alone, with a line
+  saying so. Refresh checks the folder again, and lists Git's changes once the
+  folder is a repository.
 - The Changes tab draws additions in green and deletions in red. On a narrow
   panel it shows the list or one diff, with All changes, Previous file and
   Next file to move between them.

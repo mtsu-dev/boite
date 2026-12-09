@@ -1,7 +1,7 @@
 /** A thread's working directory: files, git, the panel and published artifacts. */
 import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, PANEL_SURFACE_KINDS, ProofInputError, RpcErrorCode, VIEW_BLOCK_MAX_BYTES, VIEW_DEFAULT_HEIGHT,
   VIEW_MAX_BYTES, VIEW_TITLE_MAX, chatPreviewSizeProblem, deviceBound, proofPart, viewDocument, viewTitleOf,
-  type FileContent, type FileEntry, type GitDiff, type GitStatus, type Message, type MessagePart, type PanelSurface, type Thread } from '@boite/contracts';
+  type FileContent, type FileEntry, type GitChange, type GitDiff, type GitStatus, type Message, type MessagePart, type PanelSurface, type Thread, type ToolDocument } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { FAKE_CHANGES, FAKE_DIFFS, FAKE_MEDIA, FAKE_MEDIA_PATHS, fakeBytes, fakeLanguage } from './files';
 import { seededArtifact } from './agents-demo';
@@ -51,6 +51,43 @@ function isDirPath(ctx: FakeContext, path: string): boolean {
   if (path === '') return true;
   const prefix = `${path}/`;
   return [...ctx.files.keys(), ...FAKE_MEDIA_PATHS].some((full) => full.startsWith(prefix));
+}
+
+/** The core refuses Git reads in a folder outside a repository: the drafts folder, a project that is no repository. */
+function outsideGit(ctx: FakeContext, thread: Thread): void {
+  const project = ctx.projects.find(project => project.id === thread.projectId);
+  if (project && (project.kind === 'drafts' || project.repository === false)) {
+    throw refusal(`the working directory of thread ${thread.id} is not inside a git repository`, { reason: 'not-a-repository', threadId: thread.id });
+  }
+}
+
+function lineCount(text: string): number {
+  return text === '' ? 0 : text.replace(/\n$/, '').split('\n').length;
+}
+
+type DiffDocument = Extract<ToolDocument, { kind: 'diff' }>;
+
+/**
+ * The core's `files.changes` reads every finished call; the fake reads their
+ * diff documents only: per file inside the directory, its first and last.
+ */
+function agentWrites(ctx: FakeContext, thread: Thread): Map<string, { path: string; first: DiffDocument; last: DiffDocument }> {
+  const writes = new Map<string, { path: string; first: DiffDocument; last: DiffDocument }>();
+  for (const message of thread.messages) {
+    if (message.role !== 'assistant') continue;
+    for (const part of message.parts) {
+      if (part.type !== 'tool' || part.status !== 'done') continue;
+      for (const doc of part.documents ?? []) {
+        if (doc.kind !== 'diff') continue;
+        let path: string;
+        try { path = inside(ctx, thread, doc.path, 'path'); } catch { continue; }
+        if (!path) continue;
+        const seen = writes.get(path);
+        writes.set(path, { path, first: seen?.first ?? doc, last: doc });
+      }
+    }
+  }
+  return writes;
 }
 
 /**
@@ -313,6 +350,7 @@ export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'b
     },
     'git.status': async (params) => {
       const thread = ctx.thread(params.threadId);
+      outsideGit(ctx, thread);
       const branch = thread.branch ?? 'main';
       const status: GitStatus = {
         branch,
@@ -325,6 +363,7 @@ export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'b
     },
     'git.diff': async (params) => {
       const thread = ctx.thread(params.threadId);
+      outsideGit(ctx, thread);
       const path = inside(ctx, thread, params.path, 'git.diff path');
       const change = FAKE_CHANGES.find((one) => one.path === path);
       if (!change) throw ctx.notFound('change', path);
@@ -343,6 +382,22 @@ const ready = true;
       };
       const diff: GitDiff = { path: change.path, oldPath: change.oldPath, status: change.status, ...sides };
       return diff;
+    },
+    'files.changes': async (params) => {
+      const thread = ctx.thread(params.threadId);
+      const changes = [...agentWrites(ctx, thread).values()].map(({ path, first, last }): GitChange => {
+        const added = first.oldText === '';
+        return { path, status: added ? 'added' : 'modified', oldPath: null, staged: false, additions: added ? lineCount(last.newText) : null, deletions: added ? 0 : null };
+      });
+      return { changes: changes.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0) };
+    },
+    'files.changeDiff': async (params) => {
+      const thread = ctx.thread(params.threadId);
+      const path = inside(ctx, thread, params.path, 'files.changeDiff path');
+      const write = agentWrites(ctx, thread).get(path);
+      if (!write) throw refusal(`files.changeDiff: no call of this thread changed ${params.path}`, { field: 'path', path: params.path, expected: 'a path files.changes lists' });
+      const added = write.first.oldText === '';
+      return { path, oldPath: null, status: added ? 'added' : 'modified', oldText: added ? null : write.first.oldText, newText: write.last.newText, binary: false, truncated: false, partial: false };
     },
     'files.list': async (params) => {
       const thread = ctx.thread(params.threadId);

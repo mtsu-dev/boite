@@ -91,7 +91,7 @@ export interface PickPatch {
  * that asked prints instead. A refused path belongs to that surface, not to the
  * app's toast, so these calls hand the message back rather than raising it.
  */
-export type FileAnswer<T> = { ok: true; value: T } | { ok: false; error: string; inaccessible?: true };
+export type FileAnswer<T> = { ok: true; value: T } | { ok: false; error: string; inaccessible?: true; outside?: true };
 
 /** What the toast says, and how long it stays. */
 type ShownError = { message: () => string /* read when shown: it follows the language */; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean; device?: true };

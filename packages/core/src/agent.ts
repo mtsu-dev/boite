@@ -16,6 +16,7 @@ import type { Core } from './core.ts';
 import { refused } from './errors.ts';
 import { newToken } from './ids.ts';
 import { registerGitMethods } from './git.ts';
+import { registerAgentChangeMethods } from './agent-changes.ts';
 import { registerTodoMethods } from './todos.ts';
 import { existingInside, registerWorkdirMethods, resolveInside } from './workdir.ts';
 import { publishArtifact, publishProof, readArtifact } from './artifacts.ts';
@@ -342,6 +343,7 @@ export function registerAgentMethods(core: Core): void {
   });
   registerTodoMethods(core);
   registerGitMethods(core);
+  registerAgentChangeMethods(core);
   registerWorkdirMethods(core);
 
   // A manual archive stops its processes. Automatic merged-PR Done lets the

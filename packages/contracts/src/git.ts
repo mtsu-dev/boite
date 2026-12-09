@@ -14,7 +14,7 @@ export interface GitChange {
   /** The previous path of a rename or copy, named the same way. */
   oldPath: string | null;
   staged: boolean;
-  /** Null on a binary or untracked file. */
+  /** Null on a binary or untracked file, and from `files.changes` when the calls do not tell. */
   additions: number | null;
   deletions: number | null;
 }

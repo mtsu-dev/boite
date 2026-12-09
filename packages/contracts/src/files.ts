@@ -1,3 +1,4 @@
+import type { GitChange, GitDiff } from './git';
 import type { ThreadId, Timestamp } from './ids';
 
 export interface FileEntry {
@@ -28,6 +29,11 @@ export const FILE_MAX_BYTES = 2 * 1024 * 1024;
 export const DIFF_MAX_BYTES = 1024 * 1024;
 export const FILES_LIST_MAX = 2000;
 
+/** `files.changeDiff`: a `GitDiff` whose sides may be the calls' own edits rather than the whole file. */
+export interface AgentDiff extends GitDiff {
+  partial: boolean;
+}
+
 export interface FilesRpcMethods {
 
   /** One directory of the working directory, `path` relative to it or empty for the root. Directories first. */
@@ -41,6 +47,23 @@ export interface FilesRpcMethods {
    * `node_modules` left out. Empty when none does. Owner only.
    */
   'files.locate': { params: { threadId: ThreadId; path: string }; result: string[] };
+  /**
+   * For a working directory outside a Git repository, the files this thread's
+   * agent created, changed or deleted there, read from its own finished calls
+   * (diff documents, patch lists, write and edit inputs), sorted by path. A file
+   * whose content is back where it started is left out; a path outside the
+   * directory is never listed. `additions` and `deletions` are null when the
+   * file is binary or the calls do not tell what it held before.
+   */
+  'files.changes': { params: { threadId: ThreadId }; result: { changes: GitChange[] } };
+  /**
+   * One file of `files.changes`, its two sides: the file on disk now, and what
+   * it held before the thread's first change to it, rebuilt by undoing the
+   * calls' edits. When a later change outside those calls stops them from
+   * undoing, `partial` is true and the sides are the calls' own edits, before
+   * and after, one under the other. A path no call changed is refused by name.
+   */
+  'files.changeDiff': { params: { threadId: ThreadId; path: string }; result: AgentDiff };
   /** The editor's save. Owner only: the agent has its own hands on the disk. */
   'files.write': { params: { threadId: ThreadId; path: string; text: string }; result: { bytes: number; modifiedAt: Timestamp } };
 }
