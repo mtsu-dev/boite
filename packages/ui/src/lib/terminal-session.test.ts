@@ -177,3 +177,19 @@ test('Ctrl+Up goes to the oldest line kept when the prompt above has left the sc
     setup.cleanup();
   }
 });
+
+test('the scrollbar ruler gets a border colour xterm can read, not its white default', async () => {
+  const setup = mountedSession(false);
+  try {
+    await setup.mount();
+    const term = await vi.waitFor(() => {
+      const term = setup.terminal();
+      expect(term).toBeDefined();
+      return term!;
+    });
+    // xterm reads only an opaque colour or #rrggbb(aa) here; "transparent" falls back to white.
+    expect(term.options.theme?.overviewRulerBorder).toMatch(/^#[0-9a-f]{6}$/i);
+  } finally {
+    setup.cleanup();
+  }
+});

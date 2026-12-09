@@ -100,7 +100,9 @@ function theme() {
     scrollbarSliderBackground: token('--color-border'),
     scrollbarSliderHoverBackground: token('--color-edge'),
     scrollbarSliderActiveBackground: token('--color-edge'),
-    overviewRulerBorder: 'transparent'
+    // The line left of the scrollbar ruler, drawn in the screen's own colour so it does
+    // not show. xterm takes no transparent colour there and draws white instead.
+    overviewRulerBorder: hexColour(token('--color-terminal-background'), '#000000')
   };
 }
 
