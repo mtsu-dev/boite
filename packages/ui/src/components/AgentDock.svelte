@@ -6,7 +6,7 @@
   import Elapsed from './Elapsed.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import Spinner from './Spinner.svelte';
-  import { effortName } from '../lib/format';
+  import { agentModel } from '../lib/delegation-progress';
   import { machineAway } from '../lib/machine-away';
   import { inStrip } from '../lib/one-status';
   import { openAgent } from '../lib/open-agent';
@@ -63,13 +63,8 @@
   let items = $derived([
     ...active.map(agent => {
       const { thread, lastTurn } = agent;
-      const choice = lastTurn?.execution ?? thread;
-      const model = store.modelOf(choice);
-      const effort = choice.effort ?? model?.effort?.default;
       return {
-        id: thread.id, name: thread.title, provider: choice.providerId,
-        model: model?.name ?? choice.model,
-        effort: effort ? effortName(model, effort) : null,
+        id: thread.id, name: thread.title, ...agentModel(store, agent),
         since: lastTurn?.startedAt ?? lastTurn?.queuedAt ?? thread.createdAt,
         open: () => openAgent(store, agent)
       };

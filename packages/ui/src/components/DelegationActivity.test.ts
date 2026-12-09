@@ -24,7 +24,7 @@ function agent(id: string, title: string, turn: Partial<Turn> | null, background
 
 test('a failed or stopped subagent says why under its name, from its error, its interrupted work, or in words, and still opens its conversation', () => {
   const open = vi.fn(async () => undefined);
-  const store = { pendingQuestions: [], pendingPermissions: [], subagentQuestions: () => [], open } as unknown as Store;
+  const store = { pendingQuestions: [], pendingPermissions: [], subagentQuestions: () => [], modelOf: () => null, open } as unknown as Store;
   running = mount(DelegationActivity, { target: document.body, props: { store, agents: [
     agent('t-error', 'Fix the parser', { status: 'error', error: 'Rate limit reached\n  at request (sdk.js:12)' }),
     agent('t-cut', 'Build the preview release', { status: 'done' }, { state: 'interrupted', for: 'The build', reason: 'session-ended', at: AT + 30_000 }),
@@ -77,7 +77,7 @@ test('a cause reads on two lines across the row at a 390 px phone and on a deskt
   const css = rules('DelegationActivity.svelte');
   expect(css.match(/\.agent\.c \{([^}]*)\}/)?.[1]).toContain('display: grid');
   expect(css.match(/\.cause\.c \{([^}]*)\}/)?.[1]).toContain('grid-column: 2 / -1');
-  const store = { pendingQuestions: [], pendingPermissions: [], subagentQuestions: () => [], open: async () => undefined } as unknown as Store;
+  const store = { pendingQuestions: [], pendingPermissions: [], subagentQuestions: () => [], modelOf: () => null, open: async () => undefined } as unknown as Store;
   running = mount(DelegationActivity, { target: document.body, props: { store, agents: [
     agent('t-cut', 'Build the preview release', { status: 'done' }, { state: 'interrupted', for: 'Release build', reason: 'session-ended', at: AT + 30_000 })
   ] } });
@@ -86,4 +86,21 @@ test('a cause reads on two lines across the row at a 390 px phone and on a deskt
   expect(cause.classList.contains('cause')).toBe(true);
   expect(cause.closest('.name, .words')).toBeNull();
   expect(cause.textContent).toBe('Release build ended without reporting back: the agent was stopped');
+});
+
+test('a subagent row names its model and reasoning level, as the dock and the panel do', () => {
+  const store = {
+    pendingQuestions: [], pendingPermissions: [], subagentQuestions: () => [], open: async () => undefined,
+    modelOf: () => ({ name: 'Echo', effort: { default: 'medium', levels: [{ id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }] } })
+  } as unknown as Store;
+  const child = agent('t-run', 'Foot child', { status: 'running', finishedAt: null, execution: { providerId: 'claude', model: 'echo', effort: 'high' } } as Partial<Turn>);
+  running = mount(DelegationActivity, { target: document.body, props: { store, agents: [child, agent('t-plain', 'No level', { status: 'done' })] } });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=delegation-activity]')!.click();
+  flushSync();
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=delegation-agent]')];
+  expect(rows[0]!.querySelector('[data-testid=delegation-agent-model]')?.textContent).toBe('Echo');
+  expect(rows[0]!.querySelector('[data-testid=delegation-agent-effort]')?.textContent).toBe('High');
+  // Without a level of its own, the model's default reads, as in the dock.
+  expect(rows[1]!.querySelector('[data-testid=delegation-agent-effort]')?.textContent).toBe('Medium');
 });

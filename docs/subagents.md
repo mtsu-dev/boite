@@ -12,8 +12,9 @@ started it. Delegation is on by default, with nothing to set up.
    reasoning level, from any installed agent with a signed-in account: a Claude
    conversation can start a Codex reviewer.
 3. Your chat shows one "Started N subagents" row per launch, with the
-   completed, failed and stopped counts and the elapsed time. Click it to see
-   each child's model, task, status and result in the right panel.
+   completed, failed and stopped counts and the elapsed time. Click it to
+   unfold one row per child with its model, reasoning level, status and time.
+   The right panel shows each child's task and result too.
 4. When a child finishes, its final answer reaches the parent on its own.
    While the parent is idle and other children still work, the answers wait
    and reach it together when the last one finishes, 5 minutes at most after
