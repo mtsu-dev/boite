@@ -400,6 +400,20 @@ test('Ctrl+Enter sends without leaving an existing thread, and opens the next dr
   expect(store.defaultChoice()).toEqual(choice);
 });
 
+test('a click on Send while typed keys are still landing sends the whole message, not its start', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const send = vi.spyOn(store, 'send');
+  await type('AAAA BBBB');
+  await waitFor(() => !query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
+  query<HTMLButtonElement>('[data-testid=composer-send]').click();
+  // The webview delivers the keys it held back after the click.
+  await type('AAAA BBBB CCCC');
+  await type('AAAA BBBB CCCC DDDD');
+  await waitFor(() => send.mock.calls.length === 1);
+  expect(send.mock.calls[0]![0]).toBe('AAAA BBBB CCCC DDDD');
+  await waitFor(() => input().value === '');
+});
+
 test('on a touch keyboard Enter writes a new line and only the button sends', async ({ app: _app }) => {
   touchKeyboard();
   await openIdle('t-trace');

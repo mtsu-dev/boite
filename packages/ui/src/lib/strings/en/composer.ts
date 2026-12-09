@@ -127,6 +127,8 @@ export const strings = {
     installInSettings: 'Install in Settings',
     /** The effort chip and its slider: one short word, the levels say the rest. */
     effortTitle: 'Effort',
+    /** A chip's tooltip and name: what it sets and its value, read even when a narrow box hides the words. */
+    chipValue: '{name}: {value}',
     speed: 'Response speed',
     /** The reasoning chip of a model whose agent keeps its own level until one is picked. */
     effortDefault: 'Default',

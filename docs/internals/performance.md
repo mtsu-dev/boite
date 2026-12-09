@@ -1588,7 +1588,10 @@ limits expensive work while streaming, typing and scrolling:
   has a four-million-character cache bound, highlighted code a
   two-million-character one shared by every view of the same text. A diff
   document's rows are computed once per whitespace mode and kept with it.
-- The composer uses `field-sizing: content` where supported; IndexedDB draft
+- The composer uses `field-sizing: content` where supported. Elsewhere a key
+  that only adds text the box still fits reads the box's height and writes
+  none (`growHeight` in `lib/composer-size.ts`); a deletion, a paste over a
+  selection or a resize measures it again. IndexedDB draft
   writes wait for a typing pause. Bottom following runs after layout and before
   paint through `ResizeObserver`.
 - On a phone, the chat behind the thread or activity list gets

@@ -69,6 +69,9 @@ file is not there loses its underline.
 - Right-click a file link, or press and hold it on a phone, for Open and Copy
   path. Copy relative path appears for a file of the conversation's project,
   and Show in folder in the desktop app on the owner's computer.
+- Right-click a web link for Open and Copy link. In the desktop app, a right
+  click where Boite has no menu opens nothing, except in a text field or on
+  selected text, which keep Cut, Copy and Paste.
 - A relative path that is not found as written is looked up by its end, so
   `core.md` can open `.local/core.md`. When two files match, Boite names both
   instead of guessing.

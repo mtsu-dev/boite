@@ -11,7 +11,8 @@
   import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles } from '../lib/composer-attachments';
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
-  import { fitHeight, selfSizing } from '../lib/composer-size';
+  import { addedOnly, fitHeight, growHeight, selfSizing } from '../lib/composer-size';
+  import { sendAfterKeys } from '../lib/send-after-keys';
   import { bringsPictures, ResumedImages } from '../lib/resumed-images.svelte';
   import { editComposerInput, imageRefusalOf, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
   import { checkpoint, editKind, recordEdit, resetHistory, settled } from '../lib/composer-history';
@@ -290,9 +291,11 @@
   });
 
   let grown = ''; // Last value measured.
-  function grow() {
+  const keys = sendAfterKeys(); // A click on Send waits for the keys still landing.
+  /** `added`, a literal true and not a frame's time: the edit only put text in, so a key the box still fits lays nothing out. */
+  function grow(added?: unknown) {
     if (!box) return;
-    if (!sizesItself) fitHeight(box, MAX_LINES);
+    if (!sizesItself) (added === true ? growHeight : fitHeight)(box, MAX_LINES);
     grown = box.value; syncInput(); // The height can toggle the scrollbar, and the paint layer's gutter follows it.
   }
 
@@ -341,7 +344,7 @@
     }
     // A host whose undo could not be cancelled already rewrote the box: the old path keeps its references.
     const nativeUndo = input.inputType === 'historyUndo' || input.inputType === 'historyRedo';
-    const state = stateForInput(); noteTyping(store, key); closeDraftUndo();
+    const state = stateForInput(); noteTyping(store, key); closeDraftUndo(); keys.typed();
     const prior = { text: state.text, attachments: state.attachments.length };
     // Still writing: a send pressed while files were loading waits for the next Send.
     sendWhenLoaded = null;
@@ -356,7 +359,7 @@
     // Typing is proof the box has the keyboard, whatever the focus event did.
     focused = true;
     if (whole === null) track(); else caret = whole;
-    if (!sizesItself) grow(); else if (highlighted) syncInput();
+    if (!sizesItself) grow(grown === prior.text && addedOnly(prior.text, element.value)); else if (highlighted) syncInput();
   }
 
   /** Where the caret is now: read after every key (twice: input and keyup), click and input. An unmoved caret writes nothing. */
@@ -416,9 +419,7 @@
     return store.composerStates[key]!;
   }
 
-  function setText(value: string) {
-    store.editComposerText(key, value);
-  }
+  function setText(value: string) { store.editComposerText(key, value); }
 
   async function submit(nextDraft = false, asked = false) {
     if (stopped || imageWarning !== null || coldBusy(store, key)) return;
@@ -813,7 +814,7 @@
 
     <ComposerBar bind:this={toolbar} {store} {key} {bot} {botGone} {botRoute} {provider} canSend={sendable && !stopped && !accountGone} typed={!reply || text.trim().length > 0 || attachments.length > 0} waiting={sendWhenLoaded !== null} answering={reply} declining={!reply && !offline ? permission : null}
       onmention={!reply && mentionProject !== null ? startMention : undefined} oncommand={!reply && text.trim() === '' ? startCommand : undefined} bind:choice bind:picking bind:dictating
-      onsubmit={() => void submit()}
+      onsubmit={() => keys.send(() => void submit())}
       onfiles={(files) => void take(files)}
       onpreview={(text, status, error) => { speechPreview = text; speechStatus = status; speechError = error; }}
       ontranscript={(transcript) => {

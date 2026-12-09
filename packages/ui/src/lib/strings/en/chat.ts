@@ -386,6 +386,7 @@ export const strings = {
     openLink: 'Open',
     copyPath: 'Copy path',
     copyThreadAddress: 'Copy thread address',
+    copyLink: 'Copy link',
     /** A chat file link's click and menu (lib/file-open.svelte.ts). {machine} is a machine's name. */
     fileLink: {
       reveal: 'Show in folder',

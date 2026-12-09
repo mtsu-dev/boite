@@ -23,6 +23,7 @@ export const fr: Translation = {
       open: 'Ouvrir le fil',
     },
     moveTo: 'Déplacer vers un projet',
+    makeProject: 'Faire de son dossier un projet',
     archivedProject: '{project} (archivé)',
     noOtherProject: 'Aucun autre projet',
     stopFirst: 'Un fil enfant travaille ; arrêtez-le avant de déplacer ce fil',

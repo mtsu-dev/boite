@@ -527,3 +527,18 @@ test('file link lookups keep the newest entries within the per-store cache bound
   finishSlow({ ok: true, value: [] });
   await vi.waitFor(() => expect(query<HTMLAnchorElement>('a.file-link').hasAttribute('data-missing')).toBe(true));
 });
+
+test('a web link in an answer opens Open and Copy link on a right click', async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  const { store } = storeOf({});
+  show('Read https://example.com/docs first.', store);
+  const link = query<HTMLAnchorElement>('[data-testid=text-part] a[href^="https:"]');
+  const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 });
+  link.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(contextMenu.current?.items.map(item => [item.id, item.label])).toEqual([['open', 'Open'], ['copy', 'Copy link']]);
+  contextMenu.current!.onpick('copy');
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('https://example.com/docs'));
+  contextMenu.close();
+});

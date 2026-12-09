@@ -321,6 +321,7 @@ export const fr: Translation = {
     openLink: 'Ouvrir',
     copyPath: 'Copier le chemin',
     copyThreadAddress: "Copier l'adresse du fil",
+    copyLink: 'Copier le lien',
     fileLink: {
       reveal: 'Afficher dans le dossier',
       copyRelative: 'Copier le chemin relatif',

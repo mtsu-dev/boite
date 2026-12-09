@@ -610,3 +610,22 @@ test('the Mochis search lent to the header carries no thread display options, th
     expect(document.querySelector('[data-testid=mobile-grouping-options]')).toBeNull();
   } finally { release(); store.page = 'chat'; }
 });
+
+test('a phone\'s Recent heads its rows by day as the sidebar does; a project card keeps none', async () => {
+  await onPhone();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const listed = store.threads.filter(t => !t.parentThreadId && !t.archived && t.projectId !== null);
+  store.threads = store.threads.map(t => {
+    const index = listed.indexOf(t);
+    return index < 0 ? t : { ...t, pinned: false, lastUserMessageAt: today.getTime() + (index % 2 ? -6 : 6) * 3_600_000 - index * 1000 };
+  });
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.view = 'recent';
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const heads = () => [...document.querySelectorAll('.mobile-list [data-testid=list-day]')].map(head => head.textContent?.trim());
+  expect(heads()).toEqual(['Today', 'Yesterday']);
+  workspace.view = 'projects';
+  await settle();
+  expect(heads()).toEqual([]);
+});
