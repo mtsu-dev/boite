@@ -24,6 +24,9 @@
   const TIERS: ModelTier[] = [1, 2, 3];
   const TIER_NAMES = { 1: 'frontier', 2: 'mid', 3: 'small' } as const satisfies Record<ModelTier, keyof typeof strings.contacts.settings.tiers>;
 
+  /** An unknown policy said for what it is: no key to read it with, or a stored key that did not read it. */
+  const policyTip = $derived(tailscale.policy !== 'unknown' ? labels.stateTip[tailscale.policy] : tailscale.apiKey ? labels.stateTip.unread : labels.stateTip.noKey);
+
   let open = $state(false);
   let key = $state('');
   async function save() {
@@ -50,7 +53,7 @@
     <span class="ui-label-box"><span class="ui-label">{labels.title}</span><InfoTip topic={labels.title} text={labels.tip} /></span>
     <span class="hint mono" data-testid="contact-tailnet">{tailscale.fqdn ?? labels.noTailnet}</span>
   </span>
-  <span class="policy" data-policy={tailscale.policy} data-testid="contact-policy" title={labels.stateTip[tailscale.policy]}>
+  <span class="policy" data-policy={tailscale.policy} data-testid="contact-policy" title={policyTip}>
     <span class="pip"></span><span class="ui-label">{fill(labels.policyIs, { state: labels.state[tailscale.policy] })}</span>
   </span>
   <button type="button" class="ghost configure" aria-expanded={open} onclick={() => { open = !open; }} data-testid="contact-configure">
@@ -75,7 +78,7 @@
     <div class="switch-row">
       <span class="text">
         <span class="ui-label">{labels.policy}</span>
-        <span class="hint">{labels.stateTip[tailscale.policy]}</span>
+        <span class="hint" data-testid="contact-policy-tip">{policyTip}</span>
       </span>
       <a class="console" href={ADMIN} target="_blank" rel="noreferrer">{strings.contacts.invite.openConsole}<ExternalLink size={12} /></a>
     </div>

@@ -674,3 +674,24 @@ test('the Operator card links the mochi, lists the threads in touch with an End 
   one<HTMLButtonElement>('home-bot-open')!.click();
   expect(store.page).toBe('agents');
 });
+
+test('the policy line says a stored key that did not read the policy, not a missing key', async () => {
+  const store = await draw();
+  one<HTMLButtonElement>('contact-configure')!.click();
+  flushSync();
+  one<HTMLButtonElement>('contact-key-clear')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('contact-key-state')!.textContent).toBe(strings.contacts.tailscale.keyMissing); });
+  expect(one('contact-policy-tip')!.textContent).toBe(strings.contacts.tailscale.stateTip.noKey);
+  // A key of the right form the tailnet refuses: stored, the policy still unread.
+  const call = store.client!.call.bind(store.client!);
+  vi.spyOn(store.client!, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const result = await call(method as never, params as never);
+    return method === 'contacts.tailscaleKey' ? { ...(result as object), policy: 'unknown', policyFix: undefined } : result;
+  }) as never);
+  type(one<HTMLInputElement>('contact-key-input')!, 'tskey-api-k123456789012');
+  one<HTMLButtonElement>('contact-key-save')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('contact-key-state')!.textContent).toBe(strings.contacts.tailscale.keyStored); });
+  expect(one('contact-policy')!.dataset.policy).toBe('unknown');
+  expect(one('contact-policy-tip')!.textContent).toBe(strings.contacts.tailscale.stateTip.unread);
+  expect(one('contact-policy')!.title).toBe(strings.contacts.tailscale.stateTip.unread);
+});

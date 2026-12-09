@@ -197,7 +197,10 @@ export const strings = {
       stateTip: {
         restricted: 'Shared users reach only Boite\'s port on this machine.',
         open: 'A shared user may reach other ports of this machine. Add these lines to the tailnet policy.',
-        unknown: 'No API key, or the policy could not be read. Check it in the admin console.'
+        /** `unknown` without a stored key. */
+        noKey: 'No API key yet: store one above and Boite reads the policy with it.',
+        /** `unknown` with a stored key: the key did not read it. */
+        unread: 'The stored key could not read the policy. Check in the admin console that the key is valid and may read the policy file, or that this machine is on the tailnet.'
       },
       copy: 'Copy the lines',
       copied: 'Copied'

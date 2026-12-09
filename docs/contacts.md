@@ -47,7 +47,9 @@ other projects, your machines, your devices or your other contacts.
 - With a Tailscale API key (Tailscale, Configure), invitations share the
   machine themselves and Boite reads your tailnet policy. When the policy
   reads Open, a shared user may reach other ports of the machine: Copy the
-  lines and add them to the policy. Boite never writes it.
+  lines and add them to the policy. Boite never writes it. When a stored
+  key cannot read the policy, the Policy row says so: check the key in the
+  admin console.
 
 ## Share a project
 

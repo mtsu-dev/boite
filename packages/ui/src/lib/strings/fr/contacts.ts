@@ -176,7 +176,8 @@ export const fr: Translation = {
       stateTip: {
         restricted: 'Les utilisateurs partagés n\'atteignent que le port de Boite sur cette machine.',
         open: 'Un utilisateur partagé peut atteindre d\'autres ports de cette machine. Ajoutez ces lignes à la politique du tailnet.',
-        unknown: 'Pas de clé d\'API, ou la politique n\'a pas pu être lue. Vérifiez-la dans la console d\'administration.'
+        noKey: 'Pas encore de clé d\'API : enregistrez-en une ci-dessus et Boite lira la politique avec.',
+        unread: 'La clé enregistrée n\'a pas pu lire la politique. Vérifiez dans la console d\'administration que la clé est valide et peut lire le fichier de politique, ou que cette machine est bien sur le tailnet.'
       },
       copy: 'Copier les lignes',
       copied: 'Copié'
