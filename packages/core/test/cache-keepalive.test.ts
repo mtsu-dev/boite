@@ -104,7 +104,7 @@ describe('cache keepalive', () => {
       s.state.lastRequestMs = 0;
       AUTO_COMPACT.cacheMarginMs = 300_000 - 300;
       CACHE_KEEPALIVE.marginMs = 300_000 - 100;
-      await s.client.call('settings.set', { cacheKeepalive: { hours: 12 }, autoCompact: { tokens: 100_000, moments: ['cache-expiry'] } });
+      await s.client.call('settings.set', { cacheKeepalive: { hours: 12 }, autoCompact: { tokens: 100_000, moments: ['cache-expiry'], cacheExpiryMinTokens: null } });
       await s.spawn();
       const maintenance = s.client.next('turn.started', turn => turn.threadId === s.threadId
         && (turn.execution?.operation === 'compact' || turn.execution?.operation === 'keepalive'));
@@ -125,7 +125,7 @@ describe('cache keepalive', () => {
       s.state.lastRequestMs = 0;
       AUTO_COMPACT.cacheMarginMs = 300_000 - 500;
       CACHE_KEEPALIVE.marginMs = 300_000 - 250;
-      await s.client.call('settings.set', { cacheKeepalive: { hours: 12 }, autoCompact: { tokens: 100_000, moments: ['cache-expiry'] } });
+      await s.client.call('settings.set', { cacheKeepalive: { hours: 12 }, autoCompact: { tokens: 100_000, moments: ['cache-expiry'], cacheExpiryMinTokens: null } });
       await s.spawn();
       await s.turn();
       expect(h.core.threads.autoCompact.planned(s.threadId)).toBe(true);

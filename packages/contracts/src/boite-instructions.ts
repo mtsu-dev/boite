@@ -90,7 +90,7 @@ const lines = (...text: string[]) => text.join('\n');
 const SPAWN = {
   command: '- boite delegate spawn "<brief>" [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--worktree]',
   machineOption: ' [--machine <name> [--project <name>]]',
-  defaults: ': one bounded job each, on this conversation\'s model by default, standard speed without --speed (tiers: boite delegate models). ',
+  defaults: ': one bounded job each, on this conversation\'s model by default, standard speed without --speed (tiers: boite delegate models). --context light: a bounded read, search or review needing only its brief and file/shell tools, not the user\'s instructions or MCP. ',
   anyModel: 'Any model of boite delegate models works, any harness (Claude can run codex/<model>).',
   onlyModel: 'The owner allows only this model.',
   onlyModelProfiles: 'The owner allows only this model and the profiles.',
