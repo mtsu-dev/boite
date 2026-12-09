@@ -2,18 +2,20 @@
   // The composer's one "+": actions only, every way to add to the message
   // (files, a file mention, a command) and the draft's worktree switch, on
   // both widths. The permission and the context are items of the row.
-  import { AtSign, GitBranch, Paperclip, Plus, SquareSlash } from '@lucide/svelte';
+  import { AtSign, FolderUp, GitBranch, Paperclip, Plus, SquareSlash } from '@lucide/svelte';
   import { tick } from 'svelte';
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
   import { strings } from '../lib/strings';
   import SheetHead from './SheetHead.svelte';
 
-  let { worktree, canAttach, onattach, onworktree, onmention, oncommand }: {
+  let { worktree, canAttach, onattach, onattachfolder, onworktree, onmention, oncommand }: {
     /** The draft's worktree switch, or null where a thread keeps its folder. */
     worktree: boolean | null;
     canAttach: boolean;
     onattach: () => void;
+    /** Picks a whole folder, where the system chooser can: each file in it is attached. */
+    onattachfolder?: () => void;
     onworktree: () => void;
     onmention?: () => void;
     oncommand?: () => void;
@@ -64,6 +66,9 @@
       <SheetHead title={strings.composer.options} />
       {#if canAttach}
         <button class="row" role="menuitem" data-testid="composer-attach" onclick={() => run(onattach)}><Paperclip size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.attach}</span></button>
+        {#if onattachfolder}
+          <button class="row" role="menuitem" data-testid="composer-attach-folder" onclick={() => run(onattachfolder)}><FolderUp size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.attachFolder}</span></button>
+        {/if}
       {/if}
       {#if onmention}
         <button class="row" role="menuitem" data-testid="composer-mention" onclick={() => run(onmention)}><AtSign size={16} strokeWidth={1.75} /><span class="ui-label">{strings.composer.mentionFile}</span></button>

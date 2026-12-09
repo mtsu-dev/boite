@@ -21,6 +21,7 @@
   import { voice, VOICE_STORAGE_KEY } from '../lib/voice-prefs.svelte';
   import { controlMenu } from '../lib/controls';
   import { keepFocus } from '../lib/focus';
+  import { touchScreen } from '../lib/device';
   import { contextLevel, contextPercent } from '../lib/tokens';
   import { speedControl } from '../lib/model-speeds';
   import { desktopSettings, settingsDestination } from '../lib/settings-tabs';
@@ -122,6 +123,9 @@
     ? (answering.options.length > 0 ? strings.chat.questionPickOrType : strings.chat.questionTypeFirst) : null);
 
   let picker = $state<HTMLInputElement | undefined>(undefined);
+  let folderPicker = $state<HTMLInputElement | undefined>(undefined);
+  /** A desktop chooser picks a folder; a phone's has no such mode, so it keeps Attach files alone. */
+  const folders = typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype && !touchScreen();
   let bar = $state<HTMLDivElement | undefined>(undefined);
 
   let bound = $derived(store.openThread !== null);
@@ -313,7 +317,7 @@
 <div class="bar" bind:this={bar}>
   <!-- One "+" at the start: files, a file mention, a command and the draft's worktree. -->
   {#key `${key}:${store.draft?.projectId ?? ''}`}
-  <ComposerOptions bind:this={options} worktree={!answering && store.draft && draftRepository ? store.draft.worktree : null} {canAttach} onattach={() => picker?.click()} onworktree={() => store.setDraftWorktree(!store.draft?.worktree)} {onmention} {oncommand} />
+  <ComposerOptions bind:this={options} worktree={!answering && store.draft && draftRepository ? store.draft.worktree : null} {canAttach} onattach={() => picker?.click()} onattachfolder={folders ? () => folderPicker?.click() : undefined} onworktree={() => store.setDraftWorktree(!store.draft?.worktree)} {onmention} {oncommand} />
   {/key}
   <!-- The model chip stays named while the box answers a question: the next turn runs on it. -->
   <!-- One row on a phone as on a desktop: what runs the turn (model, effort), then how it runs (permission) with the context at the end. -->
@@ -361,6 +365,18 @@
       data-testid="composer-file"
       onchange={onchoose}
     />
+    {#if folders}
+      <input
+        bind:this={folderPicker}
+        class="file"
+        type="file"
+        webkitdirectory
+        tabindex="-1"
+        aria-hidden="true"
+        data-testid="composer-folder"
+        onchange={onchoose}
+      />
+    {/if}
   {/if}
 
   <!-- Dictation and the round button: at the row's end on a desktop, at the field's end on a phone (where the row gives its width to the chips' words). -->

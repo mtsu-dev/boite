@@ -6,8 +6,9 @@ page shows what each looks like and where its limits are.
 
 ## Attach files to a message
 
-1. Press Attach files under the message box, or drop files on the
-   conversation.
+1. Press + under the message box, then Attach files, or drop files on the
+   conversation. On a computer, Attach a folder in the same menu adds every
+   file of the folder you pick.
 2. Remove any file you added by mistake before you send.
 3. Send the message.
 
