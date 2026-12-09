@@ -445,7 +445,7 @@
               event.stopPropagation();
               void closeTabs(panel, 'close', surface.id);
             }}
-          ><X size={10} strokeWidth={2.5} /></button>
+          ><X size={8} strokeWidth={2.5} /></button>
         </div>
       {/each}
     </div>
@@ -674,8 +674,10 @@
     color: var(--color-foreground);
   }
 
+  /* The showing tab is raised like a segment that is on, with its edge: in the dark a fill alone read as the others' hover. */
   .tab.active {
-    background: var(--color-active);
+    background: var(--segment-on);
+    box-shadow: inset 0 0 0 1px var(--color-border);
     color: var(--color-foreground);
   }
 
@@ -684,14 +686,14 @@
   /* Its close, a small cross on its corner, under the pointer or a focused tab only; hidden, a tap there picks the tab. */
   .corner {
     position: absolute;
-    /* Inside the square: the strip clips what leaves it. */
-    top: 0;
-    right: 0;
+    /* Inside the square and its rounded corner: the strip clips what leaves it, and a circle on the corner read as a second tab. */
+    top: 2px;
+    right: 2px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 14px;
-    height: 14px;
+    width: 12px;
+    height: 12px;
     padding: 0;
     border: 1px solid var(--color-edge);
     border-radius: var(--radius-full);
@@ -701,6 +703,8 @@
     visibility: hidden; pointer-events: none;
   }
   .tab:hover .corner, .tab:focus-within .corner { opacity: 1; visibility: visible; pointer-events: auto; }
+  /* The glyph steps aside to the free corner while its close shows, so the cross never covers it. */
+  .tab:hover .glyph, .tab:focus-within .glyph { transform: translate(-3px, 3px) scale(0.86); }
   .corner:hover:not(:disabled) { background: var(--color-surface-2); }
 
   .chev {
