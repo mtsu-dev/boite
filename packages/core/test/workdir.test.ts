@@ -242,11 +242,22 @@ describe('files.read', () => {
     expect(posted.status).toBe(405);
   });
 
-  test('a text file over the cap takes a ticket too, rather than one enormous frame', async () => {
-    writeFileSync(join(harness.dataDir, 'huge.log'), 'x'.repeat(FILE_MAX_BYTES + 1));
+  test('a text file over the cap comes cut at the cap, read only, rather than one enormous frame', async () => {
+    writeFileSync(join(harness.dataDir, 'huge.log'), 'x'.repeat(FILE_MAX_BYTES - 1) + 'é' + 'y'.repeat(10));
     const content = await client.call('files.read', { threadId, path: 'huge.log' });
-    if (content.kind === 'text') throw new Error('a file over the cap must not come back as text');
-    expect(content.kind).toBe('binary');
+    if (content.kind !== 'text') throw new Error('a text file over the cap must still read as text');
+    expect(content.truncated).toBe(true);
+    expect(content.bytes).toBe(FILE_MAX_BYTES + 11);
+    // The cut falls before the two-byte character it would split.
+    expect(content.text).toBe('x'.repeat(FILE_MAX_BYTES - 1));
+  });
+
+  test('a binary file over the cap takes a ticket', async () => {
+    const data = new Uint8Array(FILE_MAX_BYTES + 1);
+    data.set([120, 120, 120, 120, 120]);
+    writeFileSync(join(harness.dataDir, 'huge.bin'), data);
+    const content = await client.call('files.read', { threadId, path: 'huge.bin' });
+    if (content.kind === 'text') throw new Error('bytes with a NUL must not come back as text');
     expect(content.mime).toBe('application/octet-stream');
     expect(content.bytes).toBe(FILE_MAX_BYTES + 1);
     const served = await fetch(`${harness.url}${content.url}`, { headers: { range: 'bytes=0-4' } });
