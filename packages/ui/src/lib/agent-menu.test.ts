@@ -55,7 +55,7 @@ test('the desktop menu has the thread menu\'s groups, words and glyphs, cut to w
   const items = agentMenuItems(alone(), agent(), { open: false });
   expect(items.map(item => item.id)).toEqual(['open', 'sep-open', 'rename', 'pin', 'edit', 'sep-archive', 'pause', 'archive', 'sep-tools', 'copy']);
   // Where a thread has the same action, the bot's row reads and looks the same.
-  const owner = { owner: true, retitling: [], composerStates: {}, threads: [], moveBlocked: () => false } as unknown as Store;
+  const owner = { owner: true, retitling: [], composerStates: {}, threads: [], projects: [], moveBlocked: () => false } as unknown as Store;
   const row = { id: 't1', title: 'Port', cwd: '/w', projectId: null, parentThreadId: null, agentSessionId: null, archived: false, incognito: false, pinned: false, status: 'idle' } as never;
   // A thread's Copy path sits in its named group, or on the first level when it is the group's only row.
   const thread = [...threadMenuItems(owner, row, { open: false }), ...threadToolItems(owner, row, { open: false })];
