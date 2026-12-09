@@ -31,8 +31,9 @@ arrow keys, Home and End move the one in focus. A phone shows a Mochis tab in
 its bottom bar.
 
 What a mochi asks you (a question, a permission, a change to approve) is
-listed in Activity with your other threads, on every machine; Answer or Allow
-once opens that mochi.
+listed in Activity with your other threads, on every machine. Answer opens
+that mochi; Deny and Allow once settle a permission right in the list, and
+Review opens the mochi for a command too long to read there.
 
 ## Create a mochi
 

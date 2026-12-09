@@ -27,7 +27,9 @@ export const strings = {
     /** Send while a permission waits and the box holds text: it denies the permission, stops the turn and sends the message as the next one. */
     declineSend: 'Decline and send',
     /** Its tooltip, the permission named by its title ("Push orbit/csv-import"). */
-    declineSendHint: 'Declines {title}, then sends your message',
+    declineSendHint: 'Declines “{title}”, then sends your message',
+    /** With several waiting, Send declines them all. */
+    declineSendHintMany: 'Declines the {count} waiting requests, then sends your message',
     declineSendHintFallback: 'Declines this request, then sends your message',
     switchTitle: 'Switch this thread to {provider}?',
     switchBody: '{provider} starts a new session that receives about 20K tokens of this thread: its last compaction summary, or excerpts of the opening, then the latest exchanges. The rest of the {tokens} tokens stays in the history, but {provider} does not read it. Nothing is compacted.',

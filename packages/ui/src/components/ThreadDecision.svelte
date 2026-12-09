@@ -266,7 +266,8 @@
     min-height: 0;
     max-height: var(--question-cap);
     overflow: hidden;
-    --question-cap: max(220px, calc(45dvh - 24px));
+    /* At most 45% of the chat card (App.svelte's `chat` container): a short card, under a terminal drawer, keeps the field and chips whole under it. */
+    --question-cap: min(max(220px, calc(45dvh - 24px)), 45cqh);
     /* The question is the card's title: one step over the body its choices read in (app.css `--text-title`). */
     --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-title); --dock-inset: 14px;
     --decision-fill: var(--color-composer-surface);
@@ -300,7 +301,7 @@
   .pager-line { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px 0 calc(var(--dock-inset) - 8px); }
   .up-next { flex: 1 1 auto; min-width: 0; contain: inline-size; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-subtle); font-size: var(--text-sm); }
   @media (max-width: 720px) {
-    .thread-decision { --dock-row: 30px; --dock-inset: 12px; --question-cap: max(200px, calc(50dvh - 40px)); }
+    .thread-decision { --dock-row: 30px; --dock-inset: 12px; --question-cap: min(max(200px, calc(50dvh - 40px)), 50cqh); }
     .activity-row { gap: 6px; }
     /* A finger's arrows; the next title waits for a wider screen. */
     .pager { --icon-button: 40px; gap: 2px; }

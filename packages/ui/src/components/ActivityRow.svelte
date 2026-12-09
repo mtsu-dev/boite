@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Machine } from '../lib/workspace.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import { feedOperation, feedQuestion, feedSecondary, feedVerbLabel, type FeedRow, type FeedVerb } from '../lib/activity-feed';
+  import { feedAllow, feedOperation, feedQuestion, feedSecondary, feedVerbLabel, type FeedRow, type FeedVerb } from '../lib/activity-feed';
   import { feedAsk, feedWhere } from '../lib/feed-row';
   import { leaveForAct } from '../lib/activity-return.svelte';
   import { ago, exactTime } from '../lib/format';
@@ -20,8 +20,8 @@
    * it ("Push orbit/csv-import"); the command of a permission in a mono block under them, both whole up to four
    * lines and folded behind "Show all" past them (ClampText.svelte), so nothing is decided on a cut line; each
    * sub-agent that asks the same as a line of its own (lib/activity-feed.ts: one event, one row). The decision pair (DecisionActions.svelte, the composer's) stands at
-   * the row's right edge: Deny or Skip outlined, settled here, then Allow or Answer solid, which opens the thread
-   * where it is done. Review is outlined alone. A command too long to read here turns Allow into Review, which
+   * the row's right edge: Deny or Skip outlined, settled here, then Allow once, settled here too, or Answer solid,
+   * which opens the thread where it is done. Review is outlined alone. A command too long to read here turns Allow into Review, which
    * opens the thread first. Acting leaves Activity for the thread; once the ask is settled, Activity comes back
    * where it was (lib/activity-return.svelte.ts).
    */
@@ -33,13 +33,15 @@
   /** The row's action is its own, else the first sub-agent's that asks, which opens that sub-agent. */
   const target = $derived(row.verb ? row : helpers.find(helper => helper.verb) ?? null);
   const kind = $derived((target ?? row).kind);
-  const verb = $derived<FeedVerb | null>(target?.verb === 'allow' && long ? 'review' : target?.verb ?? null);
+  /** Allow once approves here; a permission this machine's list does not hold, or one too long to read, is reviewed in its thread. */
+  const verb = $derived<FeedVerb | null>(target?.verb === 'allow' && (long || !feedAllow(target.machine.store, target.thread.id, 'allow')) ? 'review' : target?.verb ?? null);
   const secondary = $derived(target ? feedSecondary(target.machine.store, target.thread.id, verb) : null);
+  const allow = $derived(target ? feedAllow(target.machine.store, target.thread.id, verb) : null);
   let settling = $state(false);
-  async function settle() {
-    if (!secondary || settling) return;
+  async function settle(run = secondary?.run) {
+    if (!run || settling) return;
     settling = true;
-    try { await secondary.run(); } finally { settling = false; }
+    try { await run(); } finally { settling = false; }
   }
 </script>
 
@@ -58,7 +60,7 @@
     {#if target && verb}
       <DecisionActions>
         {#if secondary}<button type="button" class="secondary" data-testid="thread-verb-secondary" data-verb={secondary.kind} disabled={settling} onclick={() => void settle()}>{feedVerbLabel(secondary.kind)}</button>{/if}
-        <button type="button" class={verb === 'review' ? 'secondary' : 'primary'} data-testid="thread-verb" data-verb={verb} onclick={(event) => { leaveForAct(target.machine.store, target.thread.id, event.currentTarget); void workspace.select(target.machine.store, target.thread.id); }}>{feedVerbLabel(verb)}</button>
+        <button type="button" class={verb === 'review' ? 'secondary' : 'primary'} data-testid="thread-verb" data-verb={verb} disabled={allow !== null && settling} onclick={(event) => { if (allow) { void settle(allow); return; } leaveForAct(target.machine.store, target.thread.id, event.currentTarget); void workspace.select(target.machine.store, target.thread.id); }}>{feedVerbLabel(verb)}</button>
       </DecisionActions>
     {/if}
   {/snippet}

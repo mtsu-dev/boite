@@ -58,8 +58,18 @@ const LIFETIME_NOTES: Record<SecretLifetime, string> = {
   conversation: 'any number of uses until revoked or this conversation is archived',
 };
 
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+/** The machine's local time, as the card's receipt says it: the clock alone today, with the date on another day. */
+export function heldUntil(at: number, now = Date.now()): string {
+  const d = new Date(at), today = new Date(now);
+  const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  return sameDay ? clock : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${clock}`;
+}
+
 function heldLine(held: SecretHeld): string {
-  const until = held.expiresAt === null ? '' : `, until ${new Date(held.expiresAt).toISOString()}`;
+  const until = held.expiresAt === null ? '' : `, until ${heldUntil(held.expiresAt)}`;
   return `${held.ref} ${held.name}: ${LIFETIME_NOTES[held.lifetime]}${until}; used ${held.uses}x`;
 }
 

@@ -33,7 +33,9 @@ test('a waiting permission: the field says a message is the other way out, Send 
   expect(declineHint(push)).toBe('Declines this request, then sends your message');
   await import('./decision-title');
   await new Promise((resolve) => setTimeout(resolve));
-  expect(declineHint(push)).toBe('Declines Push orbit/csv-import, then sends your message');
+  expect(declineHint(push)).toBe('Declines “Push orbit/csv-import”, then sends your message');
+  // Send declines every waiting request of the thread: with two, the tooltip counts them rather than naming one.
+  expect(declineHint(push, 2)).toBe('Declines the 2 waiting requests, then sends your message');
   // Send does something else in those states: they keep their own words.
   expect(composerPlaceholder({ ...base, permission: push, offline: true })).toBe(fill(t.placeholderOffline, { machine: 'This PC' }));
   expect(composerPlaceholder({ ...base, permission: push, accountGone: true })).toBe(t.placeholderPickAccount);

@@ -785,11 +785,14 @@
     .cold-panel { position: absolute; inset: 0; width: 100% !important; max-width: none; z-index: 5; }
   }
 
+  /* A size container: the composer's docked cards cap themselves on this card's height (ThreadDecision), not the
+     window's, so a drawer that takes half the window leaves the message box in view. */
   .thread-chat {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    container: chat / size;
   }
 
   /* The frame: the cards keep `--frame-gap` from the window's right and bottom

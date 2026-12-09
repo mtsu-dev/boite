@@ -18,7 +18,7 @@
   import ThreadState from './ThreadState.svelte';
   import { wordFit } from '../lib/word-fit';
   import { threadState } from '../lib/thread-state';
-  import { feedOperation, feedQuestion, feedSecondary, feedVerbLabel, type FeedKind, type FeedVerb } from '../lib/activity-feed';
+  import { feedAllow, feedOperation, feedQuestion, feedSecondary, feedVerbLabel, type FeedKind, type FeedVerb } from '../lib/activity-feed';
   import { feedAsk } from '../lib/feed-row';
   import { ago, exactTime } from '../lib/format';
   import DecisionActions from './DecisionActions.svelte';
@@ -42,7 +42,7 @@
    * Its machine out of reach, "Offline" is said once: on the place line, unless the card above says it (`placed`). A sub-agent with the same ask is a line of its own (`helpers`), one
    * event per row, as on the desktop; `verb` names what a Needs you row asks: the decision pair after the content,
    * right-aligned as on the desktop (DecisionActions.svelte), Deny or Skip outlined and settled here, then the verb
-   * solid; Review, when the command is too long to read here, outlined alone.
+   * solid, Allow once settled here too; Review, when the command is too long to read here, outlined alone.
    * `onverb` opens what the verb is for, the row itself unless a sub-agent asks.
    * In the lists the row menu has no button of its own: a long press opens it, a slide left shows pin and archive,
    * and its trigger stays for the keyboard, drawn only while focused. An Activity card shows it at its kind line's
@@ -85,14 +85,16 @@
   /** Activity: the whole command the thread asks to run, read before Allow. */
   const operation = $derived(reason === undefined ? null : feedOperation(owner, thread.id));
   const long = $derived(!!operation && (operation.split('\n').length > 6 || operation.length > 480));
-  const action = $derived<FeedVerb | null>(verb === 'allow' && long ? 'review' : verb);
+  /** Allow once approves here, the row's own request only; one too long to read, or not held here, is reviewed in its thread. */
+  const action = $derived<FeedVerb | null>(verb === 'allow' && (long || reason === undefined || !feedAllow(owner, thread.id, 'allow')) ? 'review' : verb);
   /** The pair's other half, for the row's own request only: a sub-agent's is settled in its thread. */
   const secondary = $derived(reason === undefined ? null : feedSecondary(owner, thread.id, action));
+  const allow = $derived(reason === undefined ? null : feedAllow(owner, thread.id, action));
   let settling = $state(false);
-  async function settle() {
-    if (!secondary || settling) return;
+  async function settle(run = secondary?.run) {
+    if (!run || settling) return;
     settling = true;
-    try { await secondary.run(); } finally { settling = false; }
+    try { await run(); } finally { settling = false; }
   }
   let menu = $state<HTMLElement>();
   /** A long press, or Android's own, opens the row's menu where its hidden trigger stands. */
@@ -158,7 +160,7 @@
       <div class="verbs">
         <DecisionActions>
           {#if secondary}<button type="button" class="secondary" data-testid="thread-verb-secondary" data-verb={secondary.kind} disabled={settling} onclick={() => void settle()}>{feedVerbLabel(secondary.kind)}</button>{/if}
-          <button type="button" class={action === 'review' ? 'secondary' : 'primary'} data-testid="thread-verb" data-verb={action} onclick={onverb}>{feedVerbLabel(action)}</button>
+          <button type="button" class={action === 'review' ? 'secondary' : 'primary'} data-testid="thread-verb" data-verb={action} disabled={allow !== null && settling} onclick={(event) => { if (allow) void settle(allow); else onverb(event); }}>{feedVerbLabel(action)}</button>
         </DecisionActions>
       </div>
     {/if}

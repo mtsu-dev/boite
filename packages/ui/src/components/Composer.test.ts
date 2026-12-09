@@ -1246,7 +1246,7 @@ test('a message sent while a permission waits declines it and redirects, and Sen
   expect(send().classList.contains('primary')).toBe(false);
   expect(send().disabled).toBe(false);
   await waitFor(() => send().title !== 'Declines this request, then sends your message');
-  expect(send().title).toMatch(/^Declines .+, then sends your message$/);
+  expect(send().title).toMatch(/^Declines “.+”, then sends your message$/);
   send().click();
   await waitFor(() => asks().length === 0);
   expect(rpc.mock.calls.filter(([method]) => method === 'permissions.answer').map(([, params]) => (params as { decision: string }).decision)).toEqual(['deny']);

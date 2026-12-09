@@ -35,7 +35,7 @@ async function rows(command: string) {
   return { parent, child, groups };
 }
 
-test('a permission reads whole under its row, its sub-agent\'s question is a row of its own, and each row\'s one action opens its thread', async () => {
+test('a permission reads whole under its row and Allow once approves it there; its sub-agent\'s question is a row of its own', async () => {
   const command = 'git push --force-with-lease origin feature/a-branch-name-long-enough-to-wrap-in-the-row\n&& gh pr create --fill';
   const { parent, child, groups } = await rows(command);
   // One event, one row: a question is not the same ask as a permission, so the sub-agent does not ride its parent's row.
@@ -75,8 +75,13 @@ test('a permission reads whole under its row, its sub-agent\'s question is a row
   expect(deny.parentElement).toBe(verbs[0]!.parentElement);
   expect(deny.parentElement!.classList.contains('decision-actions')).toBe(true);
   expect(deny.compareDocumentPosition(verbs[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // Allow once does what it says, in place, as Deny does: the row read the command whole.
+  const opened = store.openThread?.id;
+  const allow = vi.spyOn(store, 'answer').mockResolvedValue(true);
   verbs[0]!.click(); await settle();
-  await vi.waitFor(() => expect(store.openThread?.id).toBe(parent.id));
+  expect(allow).toHaveBeenCalledWith('perm', 'allow');
+  expect(store.openThread?.id).toBe(opened);
+  allow.mockRestore();
   await unmount(mounted); document.body.innerHTML = '';
   // Opening the parent kept only its own requests; Activity holds every thread's (permissionRead 'all').
   store.pendingQuestions = [{ id: 'q', threadId: child.id, text: 'Which retry policy?', options: [], createdAt: Date.now() } as never];
@@ -91,7 +96,7 @@ test('a permission reads whole under its row, its sub-agent\'s question is a row
   expect([skip.textContent?.trim(), skip.dataset.verb]).toEqual(['Skip', 'skip']);
   skip.click(); await settle();
   expect(answer).toHaveBeenCalledWith(child.id, 'q');
-  expect(store.openThread?.id).toBe(parent.id);
+  expect(store.openThread?.id).toBe(opened);
 });
 
 test('Deny settles the permission in place, with the request the row shows', async () => {

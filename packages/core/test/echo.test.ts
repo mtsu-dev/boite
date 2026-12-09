@@ -505,7 +505,12 @@ describe('echo driver', () => {
     expect((await resolved).decision).toBe('deny');
     expect((await finished).status).toBe('stopped');
     expect(await client.call('permissions.list', {})).toEqual([]);
-    expect((await client.call('threads.get', { threadId })).status).toBe('idle');
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.status).toBe('idle');
+    // The card's own part is what a reloaded timeline draws: a live one would
+    // keep its buttons on a finished turn and answer nobody.
+    const cards = thread.messages.flatMap(message => message.parts).filter(part => part.type === 'permission');
+    expect(cards).toEqual([expect.objectContaining({ requestId: request.id, decision: 'deny' })]);
   });
 
   test('with two cards open, answering one keeps the thread waiting on the other', async () => {

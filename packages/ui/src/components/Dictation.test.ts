@@ -17,10 +17,12 @@ vi.mock('../lib/speech-recorder', () => ({
   },
   audioBase64: () => 'AQ==', microphoneError: (error: Error) => error.message,
 }));
+const shell = vi.hoisted(() => ({ linux: false }));
+vi.mock('../lib/shell-platform', async (original) => ({ ...await original<typeof import('../lib/shell-platform')>(), linuxShell: () => shell.linux }));
 let mounted: ReturnType<typeof mount> | undefined;
 // The recording's menu floats at the microphone, and jsdom has no ResizeObserver to follow it with.
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
-afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; vi.clearAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; vi.clearAllMocks(); vi.unstubAllGlobals(); shell.linux = false; });
 
 test('a microphone ending before speech status resolves finishes instead of sticking in recording', async () => {
   vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
@@ -117,4 +119,39 @@ test('HTTP capabilities boot a real Store and fake core, then finish mounted dic
     if (mounted) { await unmount(mounted); mounted = undefined; }
     store.detach(); client.close();
   }
+});
+
+test('the Linux app, whose webview grants no microphone, keeps the button off with the reason instead of failing in the composer', async () => {
+  shell.linux = true;
+  const call = vi.fn(async () => ({ ready: true, engine: 'local', revision: 'revision' }));
+  const onpreview = vi.fn();
+  mounted = mount(Dictation, { target: document.body, props: {
+    store: { client: { call }, connection: 'ready', owner: true } as unknown as Store,
+    ontext: vi.fn(), onbusy: vi.fn(), onpreview,
+  } });
+  flushSync();
+  const button = document.querySelector<HTMLButtonElement>('[data-testid="dictation-start"]')!;
+  expect(button.disabled).toBe(true);
+  expect(button.title).toContain('not available in the Linux app');
+  button.click();
+  for (let i = 0; i < 10; i++) { await Promise.resolve(); flushSync(); }
+  expect(call).not.toHaveBeenCalled();
+  expect(onpreview).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-testid="dictation-panel"]')).toBeNull();
+});
+
+test('closing the panel after a failed start clears the red line it left in the composer', async () => {
+  const call = vi.fn(async () => ({ ready: false, engine: 'local', revision: 'revision' }));
+  const onpreview = vi.fn();
+  mounted = mount(Dictation, { target: document.body, props: {
+    store: { client: { call }, connection: 'ready', owner: true } as unknown as Store,
+    ontext: vi.fn(), onbusy: vi.fn(), onpreview,
+  } });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid="dictation-start"]')!.click();
+  for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); }
+  expect(onpreview).toHaveBeenLastCalledWith('', expect.stringContaining('not set up'), true);
+  document.querySelector<HTMLButtonElement>('[data-testid="dictation-cancel"]')!.click();
+  flushSync();
+  expect(onpreview).toHaveBeenLastCalledWith('', '', false);
 });

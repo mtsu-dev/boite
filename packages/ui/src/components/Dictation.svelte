@@ -14,6 +14,7 @@
   import { fill, strings } from '../lib/strings';
   import { activeLocale } from '../lib/i18n.svelte';
   import { voice } from '../lib/voice-prefs.svelte';
+  import { linuxShell } from '../lib/shell-platform';
   let { store, ontext, onbusy, onpreview }: { store: Store; ontext: (text: string) => void; onbusy: (busy: boolean) => void; onpreview: (text: string, status: string, error: boolean) => void } = $props();
   let phase = $state<'idle' | 'opening' | 'recording' | 'transcribing' | 'error'>('idle');
   let seconds = $state(0);
@@ -137,11 +138,14 @@
   const busy = $derived(phase === 'opening' || phase === 'transcribing');
   const clock = $derived(`${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`);
   let microphone = $state<HTMLButtonElement>();
+  /** The Linux app's webview grants no microphone: the button says so instead of opening a panel that can only fail. */
+  const blocked = linuxShell();
   /**
    * The recording's own menu floats at the composer's corner beside the
    * microphone: under the composer, or above it when the window has no room
-   * below. Nothing in the composer moves while it runs, and the menu never
-   * covers the draft or the live transcript.
+   * below inside the chat's card (a terminal drawer under it keeps its tabs).
+   * Nothing in the composer moves while it runs, and the menu never covers the
+   * draft or the live transcript.
    */
   const panel = new Closing();
   $effect(() => { if (phase === 'idle') panel.hide(); else panel.show(); });
@@ -156,9 +160,9 @@
 <div class="dictation" data-testid="dictation" data-phase={phase}>
   <button type="button" class="icon-button microphone" class:listening={phase === 'recording'} class:busy bind:this={microphone}
     data-testid={phase === 'recording' ? 'dictation-stop' : 'dictation-start'}
-    title={phase === 'recording' ? `${strings.speech.stop} · ${engine === 'local' ? strings.speech.private : strings.speech.cloud}` : strings.speech.start}
-    aria-label={phase === 'recording' ? strings.speech.stop : strings.speech.start} aria-pressed={phase === 'recording'}
-    disabled={store.connection !== 'ready' || busy}
+    title={blocked ? strings.speech.linux : phase === 'recording' ? `${strings.speech.stop} · ${engine === 'local' ? strings.speech.private : strings.speech.cloud}` : strings.speech.start}
+    aria-label={blocked ? strings.speech.linux : phase === 'recording' ? strings.speech.stop : strings.speech.start} aria-pressed={phase === 'recording'}
+    disabled={blocked || store.connection !== 'ready' || busy}
     onclick={() => { if (phase === 'recording') void stop(); else { cancel(); void start(); } }}>
     {#if phase === 'recording'}<Check size={16} strokeWidth={2.25} />
     {:else if busy}<LoaderCircle size={16} class="spinner" />
@@ -167,7 +171,7 @@
   {#if phase === 'recording'}<span class="sr-only">{strings.speech.listening}</span>{/if}
   {#if panel.shown}
     <div class="panel" class:closing={panel.closing} class:failed={phase === 'error'} role="group" aria-label={strings.speech.heading} data-testid="dictation-panel"
-      use:panel.attach use:floating={{ anchor: () => microphone?.closest<HTMLElement>('.composer') ?? microphone ?? null, placement: 'bottom', align: 'end', sheet: false }} onanimationend={panel.end}>
+      use:panel.attach use:floating={{ anchor: () => microphone?.closest<HTMLElement>('.composer') ?? microphone ?? null, placement: 'bottom', floor: () => microphone?.closest<HTMLElement>('.thread-chat') ?? null, align: 'end', sheet: false }} onanimationend={panel.end}>
       {#if holding}
         <button type="button" class="icon ghost discard" data-testid="dictation-cancel" title={strings.speech.discard} aria-label={strings.speech.discard} onclick={cancel}><Trash2 size={15} strokeWidth={1.75} /></button>
       {:else}

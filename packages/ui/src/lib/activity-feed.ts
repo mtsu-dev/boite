@@ -64,6 +64,17 @@ export function feedSecondary(owner: Answering, threadId: ThreadSummary['id'], v
   return null;
 }
 
+/**
+ * Allow once on a row whose permission is held here approves that request in place, as Deny refuses it: the row reads
+ * the command whole, so the button does what it says. Null when the request is not held here; that row's verb turns
+ * to Review, which opens the thread.
+ */
+export function feedAllow(owner: Answering, threadId: ThreadSummary['id'], verb: FeedVerb | null): (() => Promise<boolean>) | null {
+  if (verb !== 'allow') return null;
+  const permission = owner.pendingPermissions.find(p => p.threadId === threadId);
+  return permission ? () => owner.answer(permission.id, 'allow') : null;
+}
+
 /** A verb's words on its button: an approval reads "Allow once", the thread's own decision word, so the scope is the same everywhere. */
 export function feedVerbLabel(verb: FeedVerb | FeedSecondary): string {
   return verb === 'allow' ? strings.chat.allowOnce : strings.mobile.feed.verb[verb];

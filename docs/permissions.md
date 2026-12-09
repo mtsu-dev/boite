@@ -8,25 +8,29 @@ box, and the agent asks in the chat for anything the mode does not cover.
 
 | Mode | What the agent may do without asking |
 | --- | --- |
-| Ask | Reads freely, asks before editing a file or running a command |
+| Ask first | Reads freely, asks before editing a file or running a command |
 | Edit freely | Edits files without asking, asks before running a command |
 | Auto | Runs everything without asking, anywhere on this computer |
-| YOLO | Approves every tool request; your hooks still run |
+| No limits | Approves every tool request; your hooks still run |
 
 - The chip offers these four on most agents. Codex offers three and pi none
-  (see Per agent below). Plan (plan only, no changes) and Auto-deny (deny
-  anything that would need asking) also exist. Claude can enter Plan by
-  itself. On Codex, Auto-deny gives full access and never asks.
-- Auto keeps a warning colour on its chip, since it reaches the whole
-  computer. Boite asks for no confirmation.
+  (see Per agent below).
+- Plan (plans only, changes nothing) and Auto-deny (refuses anything that
+  would need asking) are not offered on the chip. Claude can enter Plan by
+  itself, and a conversation set to Plan or Auto-deny by an older version
+  shows it on its chip until you pick another mode. On Codex, Auto-deny gives
+  full access and never asks.
+- Auto and No limits keep their chip in the warning ink rather than the
+  muted one, since they reach the whole computer. Boite asks for no
+  confirmation.
 - Claude Code still raises its own safety checks in Auto, such as an `rm -rf`
   on a variable that may be empty. Auto does not show a card for them: the
   call is refused with Claude Code's reason, and the agent runs it in a safe
   form, here `"${DIR:?}"`. A hook of yours that asks still shows its card.
-- YOLO picks the agent's most permissive mode and also accepts every request
+- No limits picks the agent's most permissive mode and also accepts every request
   that still reaches Boite, without a card. Your own hooks and plugin hooks
   still run.
-- A mode never answers a question for you. YOLO does not fill in a form or
+- A mode never answers a question for you. No limits does not fill in a form or
   complete a sign-in.
 
 ## Change the mode
@@ -46,7 +50,7 @@ new mode, in the same conversation.
 | Codex | No Edit freely. Its default reads This folder: it edits and runs commands in the folder without asking, and asks to go beyond it. |
 | Muse Code | Edit freely approves a file write inside the conversation's folder once, without a card. |
 | OpenCode, Grok and other ACP agents | Boite picks the agent's own mode with the same meaning. An agent that has no such mode runs the turn anyway. |
-| Antigravity | YOLO uses the agent's own option to skip permissions. |
+| Antigravity | No limits uses the agent's own option to skip permissions. |
 | pi | No Permissions chip. pi never asks, so no mode can hold it back. |
 
 ## Approve a request
