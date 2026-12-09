@@ -73,3 +73,12 @@ test("a mochi's chip on a device that cannot change it reads its mode, and a cli
   flushSync();
   expect(chip().getAttribute('aria-expanded')).toBe('false');
 });
+
+test('a mode that reaches the whole computer keeps the caution ink on its chip at rest; Ask does not', () => {
+  for (const [active, caution] of [['yolo', true], ['bypassPermissions', true], ['default', false]] as const) {
+    mounted = mount(PermissionChip, { target: document.body, props: { items: [...ITEMS, { ...ITEMS[0]!, id: 'bypassPermissions', label: 'Auto' }], active, onpick() {} } });
+    flushSync();
+    expect(chip().classList.contains('caution')).toBe(caution);
+    void unmount(mounted); mounted = undefined; document.body.innerHTML = '';
+  }
+});

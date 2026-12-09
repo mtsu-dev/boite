@@ -49,8 +49,13 @@ export function composerPlaceholder(input: {
   return fill(input.replying ? t.replyPlaceholder : t.placeholder, { name });
 }
 
-/** Send's tooltip while a permission waits and the box holds text: it declines that permission, named by its title, then sends. */
-export function declineHint(permission: Pick<PermissionRequest, 'toolName' | 'input'>): string {
+/**
+ * Send's tooltip while a permission waits and the box holds text: it declines that permission, named by its title in
+ * quotes (a title is a sentence of its own, "Use its fake_tool tool"), then sends. With several waiting, Send declines
+ * them all (`permissionRedirect`), so the tooltip counts them instead of naming one.
+ */
+export function declineHint(permission: Pick<PermissionRequest, 'toolName' | 'input'>, waiting = 1): string {
+  if (waiting > 1) return fill(strings.composer.declineSendHintMany, { count: String(waiting) });
   const title = decisionSubject(permission, SUBJECT_MAX);
   return title ? fill(strings.composer.declineSendHint, { title }) : strings.composer.declineSendHintFallback;
 }

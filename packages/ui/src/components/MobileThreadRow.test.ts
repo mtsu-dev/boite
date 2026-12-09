@@ -1,7 +1,7 @@
 import type { PermissionRequest } from '@boite/contracts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
@@ -55,6 +55,16 @@ test('a phone row that needs you says it beside its dot, and an Activity row rea
   // The desktop's pair: Deny outlined, then Allow solid, right-aligned under the content.
   const deny = document.querySelector<HTMLElement>('[data-testid=thread-verb-secondary]')!;
   expect([deny.dataset['verb'], deny.classList.contains('secondary'), deny.parentElement!.classList.contains('decision-actions')]).toEqual(['deny', true, true]);
+  // Allow once approves the request in place, as Deny refuses it; nothing opens.
+  const answer = vi.spyOn(store, 'answer').mockResolvedValue(true);
+  let opened = false;
+  await unmount(mounted);
+  mounted = mount(MobileThreadRow, { target: document.body, props: { ...props, compact: true, reason: 'Wants to run:', at: Date.now(), verb: 'allow', kind: 'permission', onverb: () => { opened = true; } } });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-verb]')!.click();
+  await Promise.resolve(); flushSync();
+  expect(answer).toHaveBeenCalledWith('perm', 'allow');
+  expect(opened).toBe(false);
 });
 
 test('a phone list row says its state in a word after its mark, before its time: Needs you, Failed; work counts its own time', async () => {

@@ -40,6 +40,8 @@
   let current = $derived(items.find((item) => item.id === active) ?? null);
   let Glyph = $derived(current?.icon);
   let name = $derived(current ? `${strings.composer.mode}: ${current.label}` : strings.composer.mode);
+  /** Auto and No limits reach the whole computer: their chip keeps the caution ink at rest, not the muted one. */
+  let caution = $derived(active === 'bypassPermissions' || active === 'yolo');
 
   function rows(): HTMLButtonElement[] {
     return list ? [...list.querySelectorAll<HTMLButtonElement>('[data-row]:not(:disabled)')] : [];
@@ -106,13 +108,13 @@
 
 <div class="permission" bind:this={root}>
   {#if readonly}
-    <button type="button" class="ui-chip trigger readonly" data-testid="composer-mode" title={hint || name} aria-label={hint ? `${name}, ${hint}` : name} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
+    <button type="button" class="ui-chip trigger readonly" class:caution data-testid="composer-mode" title={hint || name} aria-label={hint ? `${name}, ${hint}` : name} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
       {#if Glyph}<Glyph size={14} strokeWidth={1.75} />{/if}
       <span class="ui-label word" data-testid="composer-mode-value">{current?.label ?? ''}</span>
     </button>
     {#if note.shown && hint}<ChipNote {note} anchor={() => trigger ?? null} text={hint} testid="composer-mode-note" />{/if}
   {:else}
-    <button type="button" class="ui-chip trigger" aria-haspopup="menu" aria-expanded={popover.open} aria-label={name} title={hint || (current?.title ?? strings.composer.mode)} data-testid="composer-mode" {disabled} bind:this={trigger} onclick={toggle} {onkeydown}>
+    <button type="button" class="ui-chip trigger" class:caution aria-haspopup="menu" aria-expanded={popover.open} aria-label={name} title={hint || (current?.title ?? strings.composer.mode)} data-testid="composer-mode" {disabled} bind:this={trigger} onclick={toggle} {onkeydown}>
       {#if Glyph}<Glyph size={14} strokeWidth={1.75} />{/if}
       <span class="ui-label word" data-testid="composer-mode-value">{current?.label ?? ''}</span>
       <!-- The chevron the model chip has: all three read as controls that open. -->
@@ -139,6 +141,7 @@
   .permission { position: relative; display: inline-flex; min-width: 0; }
   .trigger { cursor: pointer; height: var(--control-sm); }
   .trigger.readonly { cursor: default; }
+  .trigger.caution { color: var(--color-caution); }
   .trigger[aria-expanded='true'] { background: var(--control-glaze) var(--color-control-hover); color: var(--color-foreground); }
   @media (hover: hover) { .trigger:not(.readonly):hover { background: var(--control-glaze) var(--color-control-hover); color: var(--color-foreground); } }
   /* Every menu's one edge, radius, shadow and insets. Wide enough for a mode's line to stay whole, and each row a
