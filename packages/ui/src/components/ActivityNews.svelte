@@ -20,7 +20,8 @@
    * marked through the app's updater (lib/announcements.svelte.ts). Unread
    * cards carry the accent dot, and nothing here adds to the Needs you count.
    * The newest one and every unread one show; the older ones wait behind a
-   * fold. Nothing to list, no section.
+   * fold. Nothing to list, no section, unless the admin policy stops the fetch:
+   * then the section says so even empty, so the reader knows why no news comes.
    */
   let { store }: { store: Store } = $props();
   $effect(() => { announcements.follow(store.client, store.connection === 'ready', store.returns); });
@@ -55,7 +56,7 @@
   }
 </script>
 
-{#if announcements.available && items.length > 0}
+{#if announcements.available && (items.length > 0 || current?.blocked)}
   <section class="activity-news" aria-labelledby="{uid}-heading" data-testid="activity-news" data-unread={announcements.unread}>
     <h2 class="section-label" id="{uid}-heading">{strings.announcements.heading}</h2>
     {#if current?.blocked}
