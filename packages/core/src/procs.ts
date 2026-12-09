@@ -8,7 +8,7 @@ import type { MemoryProcess } from './memory-guard-logic.ts';
 import { registryPlatform } from './platform/index.ts';
 import { type KnownProcess, type ProcessIdentity, unseenIdentity } from './process-identity.ts';
 import type { CapturedProcessTree, GuardStatus, NativeProcessExit, NativeProcessInfo, ProcessPlatform, SubtreeLineage } from './platform/types.ts';
-import { bunUsage, inheritedPeak, ResourceCollection } from './resource-usage.ts';
+import { bunUsageOf, ResourceCollection } from './resource-usage.ts';
 import { traceWrite } from './trace-writes.ts';
 import { orphansOf, parentAtStart } from './process-orphans.ts';
 import { forgetOnMissing, resolveSpawnCommand, startResolved } from './spawn-command.ts';
@@ -197,7 +197,6 @@ export class ProcRegistry {
     const [command, env] = launchOf(protectedLaunch?.command ?? cmd,
       protectedLaunch?.env ?? (opts.envIsComplete ? opts.env ?? {} : { ...process.env, ...opts.env }));
     const extra = Math.max(0, Math.floor(opts.extraPipes ?? 0));
-    const inherited = inheritedPeak();
     const proc = startResolved(command, env, (executable) => this.#start({
       cmd: [executable, ...(protectedLaunch?.args ?? args)],
       cwd: protectedLaunch?.cwd ?? opts.cwd,
@@ -215,7 +214,7 @@ export class ProcRegistry {
       startup: opts.startup === true,
       kill,
       running: running(proc),
-      usage: () => bunUsage(proc, inherited),
+      usage: bunUsageOf(proc),
     });
 
     const exited = proc.exited.then((code) => {
@@ -253,7 +252,6 @@ export class ProcRegistry {
     const protectedLaunch = this.protection.launch(threadId, cmd, args, opts);
     const [command, env] = launchOf(protectedLaunch?.command ?? cmd, protectedLaunch?.env ?? opts.env ?? process.env);
     const extra = Math.max(0, Math.floor(opts.extraPipes ?? 0));
-    const inherited = inheritedPeak();
     const proc = startResolved(command, env, (executable) => this.#start({
       cmd: [executable, ...(protectedLaunch?.args ?? args)],
       cwd: protectedLaunch?.cwd ?? opts.cwd,
@@ -268,7 +266,7 @@ export class ProcRegistry {
       startup: opts.startup === true,
       kill,
       running: running(proc),
-      usage: () => bunUsage(proc, inherited),
+      usage: bunUsageOf(proc),
     });
 
     const exited = proc.exited.then((code) => { this.onExit(threadId, record.pid, code, undefined, record); return code; });
@@ -283,7 +281,6 @@ export class ProcRegistry {
   spawnTerminal(threadId: ThreadId, cmd: string, args: string[], opts: TerminalSpawnOptions): SpawnedTerminal {
     opts = this.#admitted(opts);
     this.protection.assertTerminal(threadId);
-    const inherited = inheritedPeak();
     const proc = Bun.spawn({
       cmd: [cmd, ...args],
       cwd: opts.cwd,
@@ -307,7 +304,7 @@ export class ProcRegistry {
       root: false,
       running: running(proc),
       kill: () => hangUpShell(this.platform, threadId, proc.pid, signal => proc.kill(signal), proc.exited),
-      usage: () => bunUsage(proc, inherited),
+      usage: bunUsageOf(proc),
     });
 
     const exited = proc.exited.then((code) => {

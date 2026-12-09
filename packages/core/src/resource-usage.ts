@@ -29,6 +29,12 @@ export function bunUsage(proc: { resourceUsage(): { cpuTime: { total: number | b
   return { cpuMs: Math.round(Number(usage.cpuTime.total) / 1000), peakMemoryBytes: inherited > 0 && peak <= inherited + INHERITED_SLACK ? null : peak };
 }
 
+/** A just-started child's counters, read against the core's peak at its start (`inheritedPeak`). */
+export function bunUsageOf(proc: Parameters<typeof bunUsage>[0]): () => ReturnType<typeof bunUsage> {
+  const inherited = inheritedPeak();
+  return () => bunUsage(proc, inherited);
+}
+
 /** Detailed OS counters are collected only while at least one visible client asks. */
 export class ResourceWatches {
   readonly #leases = new Map<string, number>();
