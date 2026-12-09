@@ -78,7 +78,8 @@ conversation and leaves the tabs open.
   included. A page that cannot be reached shows the browser's error page,
   and the address bar keeps the address you entered to correct it.
 - The preview fits your screen. Use Display to change the shared page size
-  to Phone, Tablet or your own dimensions. The agent sees that page size too.
+  to Phone, Tablet or your own dimensions, from 240 to 3840 pixels on each
+  side. The agent sees that page size too.
 - On a machine without a graphics card, such as most servers, the agent's
   browser draws each page at its own size to stay light. On a dense screen,
   text can look a little softer than on a computer with a graphics card.

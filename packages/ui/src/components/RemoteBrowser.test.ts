@@ -135,6 +135,33 @@ test('phone resolution waits for a new frame; preview zoom stays local', async (
   expect(calls).not.toHaveBeenCalled();
 });
 
+test('Display says which page sizes it accepts and marks a size out of range', async () => {
+  client = new FakeClient({ delayMs: 0, missing: OLD_CORE, principal: 'session' }); store = new Store(); store.attach(client); await store.connect();
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: any) => {
+    if (method === 'browser.remoteFrame') return Promise.resolve({ id: 'f', tabId: 'browser:test', title: 'Desktop', width: 800, height: 600, at: Date.now(), base64: '' });
+    if (method === 'browser.remoteInput') return Promise.resolve({ ok: true });
+    return original(method as never, params as never);
+  }) as typeof client.call);
+  vi.useFakeTimers();
+  app = mount(RemoteBrowser, { target: document.body, props: { store, threadId: 't-trace' } }); await settle();
+  await vi.advanceTimersByTimeAsync(1); await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=remote-browser-display]')!.click(); await settle();
+  const range = document.querySelector('[data-testid=remote-browser-size-range]')!;
+  const width = document.querySelector<HTMLInputElement>('[data-testid=remote-browser-width]')!;
+  expect(range.textContent).toBe('Width and height: 240 to 3840 pixels.');
+  expect(range.classList.contains('invalid')).toBe(false);
+  expect(width.getAttribute('aria-describedby')).toBe(range.id);
+  for (const value of ['0', '-500', '99999']) {
+    width.value = value; width.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+    expect(range.classList.contains('invalid')).toBe(true);
+    expect(width.getAttribute('aria-invalid')).toBe('true');
+  }
+  width.value = '1024'; width.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  expect(range.classList.contains('invalid')).toBe(false);
+  expect(width.getAttribute('aria-invalid')).toBe('false');
+});
+
 const frameAt = (id: string, extra: Record<string, unknown> = {}) => ({ id, tabId: 'browser:test', title: 'Desktop', width: 780, height: 600, at: Date.now(), base64: id === 'same' ? 'AAAA' : btoa(id), url: 'https://example.test/', ...extra });
 
 test('the watched tab reaches every frame request; a refused frame says why, backs off and recovers', async () => {

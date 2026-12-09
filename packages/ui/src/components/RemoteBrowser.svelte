@@ -2,11 +2,11 @@
   import { errorText } from '../lib/errors';
   import { onMount, untrack } from 'svelte';
   import { Pause, Play, ArrowUp, ArrowDown, Copy, Keyboard, MonitorSmartphone, Send } from '@lucide/svelte';
-  import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker } from '@boite/contracts';
+  import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, REMOTE_VIEWPORT_SIZE, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker } from '@boite/contracts';
   import { browserKey, hasKeyboard, liveInput, writeClipboardLater } from '../lib/live-input';
   import { keyCap } from '../lib/keybindings';
   import type { Store } from '../lib/store.svelte';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import BrowserNav from './BrowserNav.svelte';
   import { normalizeUrl } from '../lib/browser-bridge';
   import { policySearch } from '../lib/policy';
@@ -18,6 +18,7 @@
    * active tab. AgentBrowserSurface keys this viewer by tab and profile.
    */
   let { store, threadId, tabId }: { store: Store; threadId: string; tabId?: string } = $props();
+  const uid = $props.id();
   let paused = $state(false), busy = $state(false), error = $state(''), text = $state('');
   let frame = $state.raw<RemoteBrowserFrame | null>(null), picture = $state<HTMLCanvasElement>();
   // Input must name a frame from the current stream. Use local time for its
@@ -70,7 +71,8 @@
   const requestWidth = $derived(frame ? frame.width * (zoom || Math.min(areaWidth / frame.width, areaHeight / frame.height)) : areaWidth);
   // The screen's density, which changes when the window moves to another screen or the page is zoomed.
   let pixelRatio = $state(window.devicePixelRatio || 1);
-  const validSize = $derived([viewportWidth, viewportHeight].every(n => typeof n === 'number' && Number.isInteger(n) && n >= 240 && n <= 3840));
+  const sizeOk = (n: number | null | undefined) => typeof n === 'number' && Number.isInteger(n) && n >= REMOTE_VIEWPORT_SIZE.min && n <= REMOTE_VIEWPORT_SIZE.max;
+  const validSize = $derived(sizeOk(viewportWidth) && sizeOk(viewportHeight));
   const fromCurrentStream = (target: RemoteBrowserFrame) => received.get(target)?.generation === streamGeneration;
   const usable = $derived(!!frame && fromCurrentStream(frame) && frameClient === store.client && !paused && !busy && !error && store.connection === 'ready');
   function stop() {
@@ -507,10 +509,12 @@
         <button class="small" disabled={!usable || !frame} onclick={() => frame && resize(frame.height, frame.width)}><span class="ui-label">{strings.remoteBrowser.rotate}</span></button>
       </div>
       <form onsubmit={e => { e.preventDefault(); if (validSize) resize(viewportWidth!, viewportHeight!); }}>
-        <label>{strings.remoteBrowser.width}<input type="number" min="240" max="3840" step="1" required bind:value={viewportWidth} /></label>
-        <label>{strings.remoteBrowser.height}<input type="number" min="240" max="3840" step="1" required bind:value={viewportHeight} /></label>
+        <label>{strings.remoteBrowser.width}<input type="number" min={REMOTE_VIEWPORT_SIZE.min} max={REMOTE_VIEWPORT_SIZE.max} step="1" required aria-invalid={!sizeOk(viewportWidth)} aria-describedby="{uid}-size" data-testid="remote-browser-width" bind:value={viewportWidth} /></label>
+        <label>{strings.remoteBrowser.height}<input type="number" min={REMOTE_VIEWPORT_SIZE.min} max={REMOTE_VIEWPORT_SIZE.max} step="1" required aria-invalid={!sizeOk(viewportHeight)} aria-describedby="{uid}-size" data-testid="remote-browser-height" bind:value={viewportHeight} /></label>
         <button class="small" type="submit" disabled={!usable || !validSize}><span class="ui-label">{strings.remoteBrowser.apply}</span></button>
       </form>
+      <!-- The range, always: an out-of-range size says why Apply waits. -->
+      <small id="{uid}-size" class:invalid={!validSize} data-testid="remote-browser-size-range">{fill(strings.remoteBrowser.sizeRange, { min: String(REMOTE_VIEWPORT_SIZE.min), max: String(REMOTE_VIEWPORT_SIZE.max) })}</small>
       <small>{strings.remoteBrowser.sharedSize}</small>
       <button class="small ghost restore" disabled={!usable} onclick={() => void input({ kind: 'reset-viewport' })}><span class="ui-label">{strings.remoteBrowser.restoreSize}</span></button>
       <strong>{strings.remoteBrowser.previewZoom}</strong>
@@ -572,6 +576,7 @@
   .display-settings input { width: 100%; height: var(--control-sm); font-size: var(--text-sm); }
   .display-settings form { display: flex; gap: 6px; align-items: flex-end; }
   .display-settings .restore { justify-self: start; }
+  .display-settings small.invalid { color: var(--color-danger); }
   .options [aria-pressed=true] { color: var(--color-foreground); border-color: var(--color-muted-foreground); background: var(--color-active); }
   .screen { flex: none; margin: 0 auto auto; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; touch-action: none; cursor: default; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
   .screen:hover:not(:disabled) { background: transparent; }
