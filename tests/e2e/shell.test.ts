@@ -2,10 +2,11 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFile
 import { release, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import type { Subprocess } from 'bun';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { clickAddProject } from './lib/views.ts';
-import { describeShell, TAURI_READY, waitForShellPage, type ShellUnderTest } from './lib/shell-diagnosis.ts';
+import { describeShell, TAURI_READY, waitForShellPage, withShellState, type ShellUnderTest } from './lib/shell-diagnosis.ts';
 import { freshDataDir, killProcessTree, removeDirectory, startCore } from './lib/core.ts';
 import { shellProvenanceProblem } from '../../apps/shell/scripts/shell-artifact.ts';
 import { shellTarget } from '../../apps/shell/scripts/targets.ts';
@@ -238,6 +239,11 @@ function parentOf(pid: number): number | null {
  * port is only passed when the test drives the page.
  */
 function spawnHiddenShell(ownDataDir: string, debugPort?: number, resident = false): number {
+  return spawnHiddenShellProcess(ownDataDir, debugPort, resident).pid;
+}
+
+/** `spawnHiddenShell` with the process handle, for a test that reports the shell's exit code. */
+function spawnHiddenShellProcess(ownDataDir: string, debugPort?: number, resident = false): Subprocess {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) env[key] = value;
@@ -259,7 +265,7 @@ function spawnHiddenShell(ownDataDir: string, debugPort?: number, resident = fal
     // Keep the hidden WebView responsive, as BrowserPage.launch does for Chrome.
     env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${debugPort} --remote-allow-origins=* --mute-audio --use-angle=d3d11 --lang=en-US --accept-lang=en-US --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding`;
   }
-  return Bun.spawn({ cmd: [EXE], env, stdout: 'ignore', stderr: 'ignore', windowsHide: true }).pid;
+  return Bun.spawn({ cmd: [EXE], env, stdout: 'ignore', stderr: 'ignore', windowsHide: true });
 }
 
 /**
@@ -310,8 +316,9 @@ shellTest('a resident core finishes agent work after shell exit, is adopted, and
   const ownDataDir = freshDataDir();
   let shellPid = 0; let found: CoreFile | undefined; let ownPage: BrowserPage | undefined;
   let client: Awaited<ReturnType<typeof connect>> | undefined;
+  let shell: Subprocess | undefined;
   try {
-    const port = await freePort(); shellPid = spawnHiddenShell(ownDataDir, port, true);
+    const port = await freePort(); shell = spawnHiddenShellProcess(ownDataDir, port, true); shellPid = shell.pid;
     found = await waitForHealthyCore(ownDataDir, shellPid);
     client = await connect(`http://127.0.0.1:${found.port}`, found.token);
     const account = (await client.call('accounts.list', {})).find(a => a.providerId === 'echo')!;
@@ -352,13 +359,17 @@ shellTest('a resident core finishes agent work after shell exit, is adopted, and
     expect((await finished).status).toBe('done');
     expect((await client.call('agents.snapshot', {})).status.find(status => status.agentId === agent.id)?.state).toBe('idle');
     await ownPage.close(); ownPage = undefined;
-    const secondPort = await freePort(); shellPid = spawnHiddenShell(ownDataDir, secondPort, true);
+    const secondPort = await freePort(); shell = spawnHiddenShellProcess(ownDataDir, secondPort, true); shellPid = shell.pid;
     ownPage = await attachShell(secondPort, ownDataDir, shellPid); await shellReady(ownPage);
     await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('core_endpoint')`);
     expect((await waitForHealthyCore(ownDataDir, shellPid)).pid).toBe(found.pid);
     expect(await client.call('core.shutdown', {})).toEqual({ ok: true });
     await waitUntil(() => !pidAlive(found!.pid), RESIDENT_SHUTDOWN_TIMEOUT_MS);
     expect(pidAlive(found.pid)).toBe(false);
+  } catch (error) {
+    // A WebView2 lost near the close (1006, "the browser is closed") said nothing of the shell: its state, exit code and close records follow the failure.
+    if (shellPid === 0) throw error;
+    throw withShellState(error, { dataDir: ownDataDir, pid: shellPid, child: shell }, ownPage, found?.pid);
   } finally {
     client?.close(); await ownPage?.close();
     if (shellPid) killProcessTree(shellPid);

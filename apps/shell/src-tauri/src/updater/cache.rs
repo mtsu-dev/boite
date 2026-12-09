@@ -10,8 +10,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 // The largest current package is about 150 MB. A bad server response cannot
 // fill the data volume or be read into an unbounded allocation.
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
+/// A manifest carries the release notes: v2.0.0's weighed 131 KB.
+const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
 
-fn header(update: &Update) -> String {
+pub(super) fn header(update: &Update) -> String {
     use std::fmt::Write as _;
     let mut header = format!("{}\n", update.version);
     for byte in Sha256::digest(update.signature.as_bytes()) {
@@ -54,7 +56,68 @@ pub(super) fn remove_installed(path: &Path, version: &str) {
         let mut line = String::new();
         BufReader::new(file).take(256).read_line(&mut line).is_ok() && line == format!("{version}\n")
     });
-    if installed { let _ = std::fs::remove_file(path); }
+    if installed {
+        let _ = std::fs::remove_file(path);
+        prune_manifests(path, None);
+    }
+}
+
+/// The signed manifest of a cached package sits beside it, so a check that
+/// cannot reach GitHub can still offer the package after a restart (#1390).
+/// Its name carries the package identity: a download stopped between writing
+/// the next manifest and replacing the package leaves the cached package
+/// with its own manifest.
+fn manifest_path(path: &Path, identity: &str) -> std::path::PathBuf {
+    let digest = Sha256::digest(identity.as_bytes());
+    let name: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("verified-update");
+    path.with_file_name(format!("{stem}.{name}.json"))
+}
+
+/// Deletes the manifests beside `path`, except `keep`.
+fn prune_manifests(path: &Path, keep: Option<&Path>) {
+    let (Some(directory), Some(stem)) = (path.parent(), path.file_stem().and_then(|stem| stem.to_str())) else { return; };
+    let Ok(entries) = std::fs::read_dir(directory) else { return; };
+    let prefix = format!("{stem}.");
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue; };
+        if name.starts_with(&prefix) && name.ends_with(".json") && keep != Some(entry.path().as_path()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Keeps the manifest of a verified package for `path`, written whole before
+/// it is visible.
+pub(super) async fn remember(path: &Path, update: &Update) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&update.raw_json).map_err(|error| error.to_string())?;
+    let target = manifest_path(path, &header(update));
+    let temporary = target.with_extension("json.partial");
+    let written = match tokio::fs::write(&temporary, bytes).await {
+        Ok(()) => tokio::fs::rename(&temporary, &target).await,
+        Err(error) => Err(error),
+    };
+    written.map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        format!("Cannot keep the manifest of the verified update: {error}")
+    })
+}
+
+/// The manifest `remember` kept for the package cached at `path`. It is not
+/// trusted: the updater reads it with `restore_update`, which requires the
+/// package signature to name its version, and `load` verifies the package
+/// against it.
+pub(super) fn manifest(path: &Path) -> Option<serde_json::Value> {
+    let mut identity = String::new();
+    let mut file = BufReader::new(File::open(path).ok()?).take(256);
+    for _ in 0..2 {
+        if file.read_line(&mut identity).ok()? == 0 { return None; }
+    }
+    let mut bytes = Vec::new();
+    File::open(manifest_path(path, &identity)).ok()?.take(MAX_MANIFEST + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_MANIFEST { return None; }
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn strong_etag(value: &str) -> Option<&str> {
@@ -144,8 +207,10 @@ pub(super) async fn download(path: &Path, update: &Update, mut progress: impl Fn
         let _ = tokio::fs::remove_file(&temporary).await;
         return Err("Downloaded update did not match its signed package".into());
     };
+    remember(path, update).await?;
     tokio::fs::rename(&temporary, path).await.map_err(|error| format!("Cannot cache verified update: {error}"))?;
     let _ = tokio::fs::remove_file(&tag_path).await;
+    prune_manifests(path, Some(&manifest_path(path, &identity)));
     Ok(verified)
 }
 
@@ -163,6 +228,24 @@ mod tests {
         assert!(path.is_file());
         remove_installed(&path, "first");
         assert!(!path.is_file());
+    }
+
+    #[test]
+    fn a_cached_package_reads_the_manifest_named_for_its_identity() {
+        let directory = std::env::temp_dir().join(format!("boite-update-manifests-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("verified-update.bin");
+        let (first, second) = ("1.0.0\naaaa\n", "1.0.1\nbbbb\n");
+        std::fs::write(&path, format!("{first}payload")).unwrap();
+        std::fs::write(manifest_path(&path, first), r#"{"version":"1.0.0"}"#).unwrap();
+        // The next download wrote its manifest, then stopped before replacing the package.
+        std::fs::write(manifest_path(&path, second), r#"{"version":"1.0.1"}"#).unwrap();
+        assert_eq!(manifest(&path), Some(serde_json::json!({ "version": "1.0.0" })));
+        std::fs::write(&path, format!("{second}payload")).unwrap();
+        prune_manifests(&path, Some(&manifest_path(&path, second)));
+        assert_eq!(manifest(&path), Some(serde_json::json!({ "version": "1.0.1" })));
+        assert!(!manifest_path(&path, first).exists());
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]

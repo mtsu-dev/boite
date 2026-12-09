@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { connect } from '../src/client.ts';
 import { Cdp } from '../src/browser/cdp.ts';
-import { waitForEndpoint } from '../src/browser/chromium.ts';
+import { gpuArgs, renderScale, waitForEndpoint } from '../src/browser/chromium.ts';
 import { createBrowserFixture, jpegSize, picture } from './browser/fixture.ts';
 import { waitFor } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -288,8 +288,10 @@ real('the desktop app on this machine hosts the agent tabs: the core drives them
     // A viewer elsewhere still gets frames, taken through the host.
     await evaluate("document.title = 'ready for the viewer'");
     const frame = await picture(owner.call('browser.remoteFrame', { threadId }));
-    // Asked for without a width, a frame has every pixel the browser drew: two for each CSS pixel.
-    expect(jpegSize(frame.base64)).toEqual({ width: frame.width * 2, height: frame.height * 2 });
+    // Asked for without a width, a frame has every pixel the host drew: the stand-in host is started with
+    // Linux's options, so two for each CSS pixel where this machine has a render node, one without.
+    const hostScale = renderScale(gpuArgs('linux'));
+    expect(jpegSize(frame.base64)).toEqual({ width: frame.width * hostScale, height: frame.height * hostScale });
     const calls: string[] = [];
     const off = host.app.on('browser.hostMessage', ({ message }) => calls.push(JSON.parse(message).method));
     try {
@@ -361,8 +363,8 @@ real('a viewer on another device watches and drives the tab, and hears it come a
     expect(await thrown(phone.call('browser.command', { threadId, tabId, action: { kind: 'profile-switch', profile: 'private' } }))).toThrow('owner only');
     const frame = await picture(phone.call('browser.remoteFrame', { threadId }));
     expect(frame).toMatchObject({ tabId, title: 'Fixture', url: url() });
-    // Asked for without a width, a frame has every pixel the browser drew: two for each CSS pixel.
-    expect(jpegSize(frame.base64)).toEqual({ width: frame.width * 2, height: frame.height * 2 });
+    // Asked for without a width, a frame has every pixel the browser drew: two for each CSS pixel on a GPU, one in software.
+    expect(jpegSize(frame.base64)).toEqual({ width: frame.width * renderScale(), height: frame.height * renderScale() });
     await Bun.sleep(150);
     // A narrow viewer gets a frame no wider than it shows, of the same page.
     const small = await picture(phone.call('browser.remoteFrame', { threadId, tabId, maxWidth: 400, quality: 40 }));

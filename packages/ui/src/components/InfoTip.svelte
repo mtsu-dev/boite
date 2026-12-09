@@ -14,8 +14,9 @@
    * other "i" of its card says, and those step aside (app.css), so a section
    * carries one "i" rather than one a row. The "i" beside a settings card's
    * title gathers on its own.
+   * `lines`: the text's line breaks stay, for a tip that lists one fact a line.
    */
-  let { text, topic, testid, icon: Icon = Info, gather = false }: { text: string; topic: string; testid?: string; icon?: typeof Info; gather?: boolean } = $props();
+  let { text, topic, testid, icon: Icon = Info, gather = false, lines = false }: { text: string; topic: string; testid?: string; icon?: typeof Info; gather?: boolean; lines?: boolean } = $props();
   let titled = $state(false);
   let gathering = $derived(gather || titled);
   /** A plain "i" its section's tip may gather: a lock or another mark stays on its row. */
@@ -118,6 +119,7 @@
     {id}
     class="info-bubble tooltip-surface"
     class:closing={tip.closing}
+    class:lines
     role="tooltip"
     data-testid="{testid ?? 'info-tip'}-text"
     bind:this={bubble}
@@ -165,6 +167,8 @@
   .lead, .gathered { display: block; }
   .lead + .gathered, .gathered + .gathered { margin-top: var(--space-2); }
   .gathered strong { font-weight: 600; }
+
+  .info-bubble.lines { white-space: pre-line; }
 
   .info-bubble.closing {
     animation: pop-out var(--motion-duration) var(--motion-curve);

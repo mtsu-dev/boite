@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { AgentBrowser } from '../src/browser.ts';
-import { chromiumArgs, findChromium, trimProfile } from '../src/browser/chromium.ts';
+import { chromiumArgs, findChromium, renderScale, trimProfile } from '../src/browser/chromium.ts';
 import { BrowserEngines } from '../src/browser/engines.ts';
 import { BrowserHost } from '../src/browser/host.ts';
 import type { Cdp } from '../src/browser/cdp.ts';
@@ -58,14 +58,16 @@ test('the browser is found where each OS installs it, and BOITE_BROWSER alone wh
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-// Pages at twice their CSS size on every system; where they are drawn is `gpuArgs` (browser-challenge.test.ts).
-test('the browser draws at a device scale of 2 and never with software WebGL', () => {
+// Pages on a GPU at twice their CSS size, in software at theirs; where they are drawn is `gpuArgs` (browser-challenge.test.ts).
+test('the browser draws at a device scale of 2 on a GPU, of 1 in software, and never with software WebGL', () => {
   for (const platform of ['linux', 'darwin', 'win32'] as const) {
-    const args = chromiumArgs('/profile', platform);
-    expect(args).toEqual(expect.arrayContaining(['--disable-software-rasterizer', '--force-device-scale-factor=2']));
-    for (const gone of ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=gl-egl']) expect(args).not.toContain(gone);
-    expect(chromiumArgs('/profile', platform, undefined, ['--disable-gpu', '--disable-software-rasterizer'])).toContain('--disable-gpu');
+    for (const gone of ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=gl-egl']) expect(chromiumArgs('/profile', platform)).not.toContain(gone);
+    // The page's screen stays 1920 by 1080 CSS pixels at either scale.
+    expect(chromiumArgs('/profile', platform, undefined, ['--disable-software-rasterizer'])).toEqual(expect.arrayContaining(['--disable-software-rasterizer', '--force-device-scale-factor=2', '--screen-info={7680x4320}']));
+    expect(chromiumArgs('/profile', platform, undefined, ['--disable-gpu', '--disable-software-rasterizer'])).toEqual(expect.arrayContaining(['--disable-gpu', '--force-device-scale-factor=1', '--screen-info={1920x1080}']));
   }
+  expect(renderScale(['--disable-gpu', '--disable-software-rasterizer'])).toBe(1);
+  expect(renderScale(['--use-angle=vulkan', '--disable-software-rasterizer'])).toBe(2);
 });
 
 test('a profile loses its downloaded components and caches once, never its cookies, logins or Local State', () => {

@@ -18,6 +18,7 @@ import { echoThread, holdAccountTurns, startTestCore, waitFor } from './harness.
 import { lockDataDir } from '../src/data-lock.ts';
 import { thrown } from './settle.ts';
 import { runCli } from '../src/cli.ts';
+const FEED = 'https://raw.githubusercontent.com/mtsu-dev/boite/refs/heads/desktop-feed-';
 
 /** A publisher key and a Minisign packet over `bytes`, in the shape Tauri publishes. */
 function publisher() {
@@ -51,8 +52,8 @@ test('publisher signatures reject altered bytes, a different key and changed tru
 
 test('an offer is taken from the release under the old or the new owner, never another repository', async () => {
   const offered = (url: string) => {
-    const fetcher = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: string | URL | Request) => String(input).startsWith('https://api.github.com/')
-      ? Response.json([{ tag_name: 'v2.0.0', draft: false, published_at: '2026-10-19T00:00:00Z' }])
+    const fetcher = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: string | URL | Request) => String(input).startsWith(FEED) ? new Response('404: Not Found', { status: 404 })
+      : String(input).startsWith('https://api.github.com/') ? Response.json([{ tag_name: 'v2.0.0', draft: false, published_at: '2026-10-19T00:00:00Z' }])
       : Response.json({ version: '2.0.0', platforms: { 'linux-x86_64-server': { url, signature: 'c2ln' } } }), { preconnect: fetch.preconnect }));
     return findServerOffer('1.0.0', 'stable', 'x64', new AbortController().signal).finally(() => fetcher.mockRestore());
   };
@@ -405,6 +406,7 @@ test('a server offers the newest build of its chosen channel whatever its number
   const offered = (current: string, channel: 'stable' | 'nightly', releases = listed) => {
     const fetcher = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: string | URL | Request) => {
       const url = String(input);
+      if (url.startsWith(FEED)) return new Response('404: Not Found', { status: 404 });
       if (url.startsWith('https://api.github.com/')) return Response.json(releases);
       const version = /\/v([^/]+)\/latest\.json$/.exec(url)![1]!;
       return Response.json({ version, ...(schemas[version] === undefined ? {} : { journal_schema: schemas[version] }), platforms: { 'linux-x86_64-server': {
@@ -456,6 +458,7 @@ test('a Release behind a full page of nightlies is found on the next page of the
   const pages: string[] = [];
   const fetcher = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: string | URL | Request) => {
     const url = String(input);
+    if (url.startsWith(FEED)) return new Response('404: Not Found', { status: 404 });
     if (url.startsWith('https://api.github.com/')) {
       const page = new URL(url).searchParams.get('page') ?? '1';
       pages.push(page);
@@ -472,6 +475,45 @@ test('a Release behind a full page of nightlies is found on the next page of the
     pages.length = 0;
     expect(await findServerOffer('2.1.0-nightly.20261201.1', 'nightly', 'x64', new AbortController().signal)).toMatchObject({ version: '2.1.0-nightly.20261203.100' });
     expect(pages).toEqual(['1']);
+  } finally { fetcher.mockRestore(); }
+});
+
+test('the channel feed names the release, so the listing, which outgrew 4 MB a page, is not read', async () => {
+  const feeds: Record<string, unknown> = { stable: { tag: 'v2.0.0' }, nightly: { tag: 'v2.1.0-nightly.20261207.2' } };
+  const releases: Record<string, unknown> = {};
+  const asked: string[] = [];
+  const fetcher = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: string | URL | Request) => {
+    const url = String(input);
+    asked.push(url);
+    if (url.startsWith(FEED)) return Response.json(feeds[url.slice(FEED.length).split('/')[0]!]);
+    if (url.startsWith('https://api.github.com/repos/mtsu-dev/boite/releases/tags/')) {
+      const tag = url.split('/').pop()!;
+      return Response.json(releases[tag] ?? { tag_name: tag, draft: false, published_at: '2026-12-07T00:00:00Z' });
+    }
+    // The real listing of 2026-12-07: 96 releases of 26 assets each.
+    if (url.startsWith('https://api.github.com/')) return new Response('x'.repeat(5_097_741));
+    const version = /\/v([^/]+)\/latest\.json$/.exec(url)![1]!;
+    return Response.json({ version, journal_schema: SCHEMA_VERSION, server_channel: true, platforms: { 'linux-x86_64-server': {
+      url: `https://github.com/mtsu-dev/boite/releases/download/v${version}/boite-server_${version}_x64.zip`, signature: 'c2ln' } } });
+  }, { preconnect: fetch.preconnect }));
+  const find = (current: string, channel: 'stable' | 'nightly') => findServerOffer(current, channel, 'x64', new AbortController().signal);
+  try {
+    expect(await find('2.1.0-nightly.20261207.1', 'nightly')).toMatchObject({ version: '2.1.0-nightly.20261207.2', publishedAt: '2026-12-07T00:00:00Z' });
+    expect(await find('2.0.0', 'nightly')).toMatchObject({ version: '2.1.0-nightly.20261207.2' });
+    expect(await find('2.1.0-nightly.20261207.1', 'stable')).toMatchObject({ version: '2.0.0', keepsChannel: true });
+    expect(await find('2.0.0', 'stable')).toBeNull();
+    expect(asked.some(url => url.includes('?per_page='))).toBe(false);
+    // A feed naming the other channel, or a tag without a published release, is refused rather than offered.
+    feeds.stable = { tag: 'v2.1.0-nightly.20261207.2' };
+    expect(await thrown(find('1.0.0', 'stable'))).toThrow('must be a stable version tag');
+    feeds.stable = { tag: 'v2.0.1' };
+    releases['v2.0.1'] = { tag_name: 'v2.0.1', draft: true, published_at: '2026-12-07T00:00:00Z' };
+    expect(await thrown(find('1.0.0', 'stable'))).toThrow('v2.0.1 must name a published release');
+    // Without a feed the listing is read, and a page past 4 MB still fails loudly.
+    feeds.stable = undefined;
+    fetcher.mockImplementation(Object.assign(async (input: string | URL | Request) => String(input).startsWith(FEED) ? new Response('404: Not Found', { status: 404 })
+      : new Response('x'.repeat(5_097_741)), { preconnect: fetch.preconnect }));
+    expect(await thrown(find('1.0.0', 'stable'))).toThrow('Update metadata exceeds 4 MB');
   } finally { fetcher.mockRestore(); }
 });
 

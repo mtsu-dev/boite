@@ -2,12 +2,26 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect } from 'bun:test';
 import type { Options, Query, SDKMessage, SDKUserMessage, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
+import { LIGHT_TOOLS } from '@boite/contracts';
 import type { CoreClient } from '../../src/client.ts';
 import { createClaudeDriver } from '../../src/drivers/claude.ts';
 import type { ClaudeDeps, QueryFn } from '../../src/drivers/claude/query.ts';
 import { setDriver } from '../../src/drivers/index.ts';
 import { scriptedClaude, startTestCore } from '../harness.ts';
 import type { TestCore } from '../harness.ts';
+
+/** Claude Code's own tools a Boite conversation never offers the model, pinned so the list only changes on purpose. */
+export const DISALLOWED_TOOLS = ['Agent', 'Task', 'Workflow', 'ReportFindings', 'SendMessage', 'DesignSync', 'EnterWorktree', 'PushNotification'];
+
+/** Tools Boite renders, schedules or answers itself, and the way out of a native worktree a resumed session may be in. */
+export const BOITE_TOOLS = [...LIGHT_TOOLS, 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'TodoWrite', 'AskUserQuestion',
+  'EnterPlanMode', 'ExitPlanMode', 'ToolSearch', 'Skill', 'ScheduleWakeup', 'Monitor', 'TaskStop', 'CronCreate', 'CronDelete', 'CronList', 'ExitWorktree'];
+
+/** The query's tool switches: exactly the pinned list off, and nothing Boite relies on. */
+export function expectNativeTools(options: Options): void {
+  expect(options.disallowedTools).toEqual(DISALLOWED_TOOLS);
+  expect(BOITE_TOOLS.filter(tool => options.disallowedTools?.includes(tool))).toEqual([]);
+}
 
 export let harness: TestCore;
 let restore: (() => void) | null = null;

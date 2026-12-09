@@ -1,12 +1,16 @@
 # Analytics
 
 Boite can report usage counts through a Cloudflare Worker to PostHog EU.
-Basic counters are enabled on new hosts. Enhanced analytics start disabled and
-are offered in the onboarding tour. Skipping the tour leaves enhanced mode
-disabled. The host preserves any saved choice, including Off.
-The tour's privacy step has three answers: the "NO! Just the basic counters"
-row keeps the counters, the "DEAL" row turns on enhanced mode, and the "turn
-usage analytics off" link under both rows saves Off. Each one closes the tour.
+A new host sends nothing until its owner picks a mode in the onboarding tour or
+in Settings: `telemetry.json` does not exist yet, `telemetry.state` reports
+`mode: "off"` with `undecided: true`, and no event is queued. Skipping the tour
+is not a pick. The first pick, Off included, writes `telemetry.json`; Basic or
+Enhanced then counts `first_run`, `app_launched` and `ping`. A host that already
+has `telemetry.json` keeps its saved mode, including Off.
+The tour's privacy step has three answers: the "DEAL" row turns on enhanced
+mode, the "NO! Just the basic counters" row under it keeps the counters, and the
+small "turn usage analytics off" button under both rows saves Off. Each one
+closes the tour.
 Settings > General > Privacy and analytics has two switches. On a phone connected
 as the owner, they are under This phone > Privacy.
 Paired guest devices and agents cannot read or change these settings.
@@ -17,8 +21,8 @@ second installation or duplicate conversation events.
 ## Modes
 
 - Off: no usage events are queued or sent. Previously requested deletion can
-  still contact the relay until it succeeds. An explicitly selected choice can
-  send the anonymous receipt described below, including a refusal.
+  still contact the relay until it succeeds. Choosing Off sends no choice
+  receipt either.
 - Anonymous counters: a local random UUID is hashed by the relay for daily
   installation pings. Other events use a daily HMAC of the source IP and
   User-Agent. No PostHog person profile is created. The ping identifier remains
@@ -39,16 +43,23 @@ by the relay can still finish during withdrawal; deletion is not instantaneous.
 
 ## Anonymous choice counts
 
-The tour and privacy settings disclose that Basic, Enhanced and Off choices are
-counted anonymously, including refusals. Only an explicit selection from a UI
+The tour and privacy settings disclose that Basic and Enhanced choices are
+counted anonymously and that Off sends nothing, not even the choice. Only an explicit selection from a UI
 showing this notice sets `countChoice: true` on `telemetry.configure`. Starting
 the host, loading saved preferences, skipping the tour and older clients do not
-report a choice. A fresh host's default Basic mode is not a response.
-Keeping a saved Off mode when replaying the tour's Basic row reports no new
-refusal. Builds without a configured relay never create a choice receipt.
+report a choice. A fresh host that never picked has nothing to report.
+Keeping a saved Off mode when replaying the tour's Basic row reports nothing.
+Builds without a configured relay never create a choice receipt.
 
-The host sends `POST /consent` with only the selected mode and a random receipt
-UUID. The relay emits `consent_choice` with `choice` and `receipt_id`, a constant
+The UI never asks to count Off, so an older core reports nothing either, and
+the host ignores `countChoice` for Off. Choosing Off drops the last Basic or
+Enhanced receipt, sent or not, so leaving Off counts the next choice again. A pending Off receipt
+saved by an older build is deleted without being sent. The relay acknowledges
+an Off receipt from an older host with `accepted: 0` so it stops retrying, and
+records nothing.
+
+For Basic and Enhanced, the host sends `POST /consent` with only the selected
+mode and a random receipt UUID. The relay emits `consent_choice` with `choice` and `receipt_id`, a constant
 `anonymous-consent` identity and person profiles disabled. No installation ID,
 usage event, version, OS, country, IP or User-Agent identity accompanies it in
 PostHog. The source IP is processed only for request rate limits.
@@ -57,11 +68,11 @@ The receipt persists in `telemetry.json` until acknowledged and keeps the same
 UUID on retry or restart. Re-selecting the last recorded mode creates no new
 receipt; a later changed mode does. Changing a choice before upload replaces
 the unsent receipt. Deletion failures do not block this independent anonymous
-count. Off sends no usage events after its choice is counted.
+count.
 
-The dashboard counts distinct receipt IDs for Base, Plus and Refus. These are
+The dashboard counts distinct receipt IDs for Base and Plus. These are
 choices, not unique people or current installation preferences: a changed mode
-can add another choice. Earlier refusals cannot be reconstructed. A separate
+can add another choice. Refusals are not counted. A separate
 Base/Plus chart counts observed active installations over 30 days; a mode change
 can place an installation in both groups.
 

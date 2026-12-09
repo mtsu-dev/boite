@@ -15,12 +15,12 @@ import type {
   TurnId,
 } from '@boite/contracts';
 import { agentEnvOf } from '../agent.ts';
-import { agentGuide, SHORT_ANSWERS } from '../agent-guide.ts';
+import { agentGuide } from '../agent-guide.ts';
 import { nativeSkillFiles } from '../brain.ts';
 import { takesSystemGuide } from '../drivers/index.ts';
 import { piCatalogOf } from './selection.ts';
 import { catalogIdentity } from '../providers/catalog-identity.ts';
-import { effectiveCompaction, contextRulesBlock, featureRuns, type CompactionPolicy } from '@boite/contracts';
+import { boiteInstruction, effectiveCompaction, contextRulesBlock, featureRuns, type CompactionPolicy } from '@boite/contracts';
 import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
 import { continuationInput, switchBackInput, tailInput, type HistoryInput, type PartPlace } from '../continuation.ts';
 import { recordHandover } from './switch-notice.ts';
@@ -104,7 +104,7 @@ export class TurnContexts {
     const skills = thread.agentSessionId ? [...mochiSkills(this.#core.dataDir, warn), ...written.filter(skill => skill.name !== PROVE_IT_SKILL.name)]
       : member ? written.filter(skill => skill.name !== COUNCIL_SKILL.name && skill.name !== PROVE_IT_SKILL.name) : written;
     const plugins = pluginGuideLines(this.#core.plugins.installedPlugins(), message => { try { this.#core.logs.warn(message, { source: 'plugins', event: 'plugins.skill-write-failed' }); } catch { /* The guide is built without that skill. */ } });
-    return agentGuide(provider.protocol !== 'echo' && settings.asyncQuestions !== false, logAccess, skills, !!thread.agentSessionId, goalTrack, plugins, !thread.parentThreadId && !thread.agentSessionId, featureRuns('teams', this.#core.version));
+    return agentGuide(provider.protocol !== 'echo' && settings.asyncQuestions !== false, logAccess, skills, !!thread.agentSessionId, goalTrack, plugins, !thread.parentThreadId && !thread.agentSessionId, featureRuns('teams', this.#core.version), settings.boiteInstructions);
   }
 
   /**
@@ -561,6 +561,8 @@ export class TurnContexts {
         const inject = !((operation && sessionId !== null) || nativeCommandPrompt(body));
         // Echo treats "question" as a test directive, including in injected help.
         const guideEnabled = !noGuides && this.#core.brain.config().boiteGuide !== false;
+        // The owner's edits to Boite's text, read as each prompt is composed (`boite-instructions.ts`).
+        const edits = this.#core.settings.get().boiteInstructions;
         // Said when a session starts and when the user changes app or computer, not on every turn.
         // Boite's own text, so the guide switch turns it off with the rest.
         const said = origin && inject && guideEnabled && (sessionId === null || !sameOrigin(origin, this.#sentFromBefore(threadId, origin.messageId)))
@@ -570,14 +572,15 @@ export class TurnContexts {
         const request = operation ? '' : requestBody;
         const delegationText = inject && !bare && !noGuides ? this.#core.delegation.instructions(threadId, request, guideEnabled, sessionId) : '';
         const delegationGuide = coordinationGuideFor(this.#core, thread, sessionId, turn.id, delegationText, 'delegation');
-        const reminder = delegationText && !delegationGuide && !thread.parentThreadId && !this.#core.delegation.remote.parentOf(threadId) ? delegationReminder(request) : '';
+        const reminder = delegationText && !delegationGuide && !thread.parentThreadId && !this.#core.delegation.remote.parentOf(threadId) ? delegationReminder(request, edits) : '';
         // A driver that takes the guide in its system prompt keeps it there, compaction included.
         const guide = inject && sessionId === null && guideEnabled && systemGuide === undefined ? this.#boiteGuide(thread, provider) : '';
         // Custom rules still apply when the guide is off.
         const rules = inject && sessionId === null && mode?.rules ? `${contextRulesBlock(mode.rules)}\n\n` : '';
         // Every turn, not once a session: a style said once fades after a few answers.
         // Boite's own text, so the guide switch turns it off with the rest.
-        const style = inject && guideEnabled && !bare && this.#core.settings.get().shortAnswers !== false ? `${SHORT_ANSWERS}\n\n` : '';
+        const shortAnswers = this.#core.settings.get().shortAnswers !== false ? boiteInstruction(edits, 'every.shortAnswers') : '';
+        const style = inject && guideEnabled && !bare && shortAnswers ? `${shortAnswers}\n\n` : '';
         // A persistent agent's identity: whole on a fresh session or once it changed, else nothing (`agents/context.ts`).
         const agent = bare || nativeCommandPrompt(body) ? '' : this.#core.workforce.contextFor(thread, sessionId, turn.id);
         // The brain's instructions: whole on a fresh session or once they changed, else nothing (`brain-context.ts`).

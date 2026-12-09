@@ -1,5 +1,6 @@
 import type { RpcMethodName, RpcMethods } from './index.ts';
 import { checkSettingsPatch } from './settings-validation.ts';
+import { withBoiteInstruction } from './boite-instructions.ts';
 import { streamChannelsProblem } from './stream-channels.ts';
 import { presenceParamsProblem } from './presence.ts';
 import { markReadProblem } from './announcements.ts';
@@ -39,6 +40,11 @@ const RPC_PARAMS: { readonly [M in RpcMethodName]?: (params: unknown) => RpcPara
   'settings.set': params => {
     const checked = checkSettingsPatch(params);
     return checked.ok ? { ok: true, params: checked.patch } : checked;
+  },
+  // The id and text alone; the core checks the total on the edits it holds.
+  'settings.boiteInstruction': params => {
+    const checked = withBoiteInstruction({}, params);
+    return checked.ok ? { ok: true, params: params as { id: string; text: string | null } } : checked;
   },
   // Nightly only on the owner's confirmation: a client that skips the dialog, or predates it, cannot move a server there.
   'core.updateChannel': params => {

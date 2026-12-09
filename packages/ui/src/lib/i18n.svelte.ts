@@ -232,6 +232,18 @@ function stamp(): void {
  * (or in the one the screen holds, when English cannot load either).
  */
 let latest: LocaleSetting | null = null;
+const switched = new Set<() => void>();
+
+/**
+ * Runs `listener` each time a language pick lands on screen, for a sentence
+ * saved as data rather than read from the catalogue (this computer's default
+ * name). Returns the function that stops it.
+ */
+export function onLocaleSwitch(listener: () => void): () => void {
+  switched.add(listener);
+  return () => switched.delete(listener);
+}
+
 export function setLocaleSetting(setting: LocaleSetting): Promise<void> {
   latest = setting;
   const apply = () => {
@@ -240,6 +252,7 @@ export function setLocaleSetting(setting: LocaleSetting): Promise<void> {
     state.setting = setting;
     writeLocaleSetting(setting);
     stamp();
+    for (const listener of switched) listener();
   };
   const target = setting === 'system' ? machineLocale : setting;
   if (catalogues[target]) {

@@ -13,7 +13,6 @@ export const strings = {
       question: 'Deal?',
       video: 'Trade offer meme',
       basic: 'NO! Just the basic counters',
-      basicDefault: '(default)',
       basicHint: 'Anonymous counters, no profile.',
       deal: 'DEAL',
       dealHint: 'Also the models and settings you use. Thank you!',

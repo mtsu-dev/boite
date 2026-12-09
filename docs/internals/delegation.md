@@ -56,7 +56,10 @@ disable provider-native subagents.
 `--context light|neutral`, `--keep`, `--drop`, `--tools` and `--rules` or
 `--rules-file` start a child without part of the user's setup, with rules of
 its own; the child's row and header then carry a badge. A small Haiku chore
-fits `light`, a neutral review `neutral`. [Context modes](context-modes.md)
+fits `light`, a neutral review `neutral`. The parent's guide tells it to pick
+`light` for a bounded read, search or review that needs only its brief and
+file and shell tools, and to keep the default when the child must follow the
+user's instructions or needs MCP servers. [Context modes](context-modes.md)
 lists the presets, the fields and what each provider honours.
 
 ## Native provider subagents
@@ -70,6 +73,13 @@ Muse Code turns its own off only through `run.subagent_delegation_mode` in the
 user's `settings.json`, which Boite does not rewrite, so a Muse conversation
 keeps its native subagents. Other harnesses keep whatever native agents they
 have.
+
+Claude also starts without the tools that only serve its own subagents
+(`SendMessage`, `ReportFindings`) and without those whose job Boite already does:
+`EnterWorktree` (a thread's worktree), `PushNotification` (notifications) and
+`DesignSync` (the UI). Each disallowed tool leaves the request the CLI sends on
+every model call. `ExitWorktree` stays: a session that entered a native
+worktree before resumes inside it, and that tool is its way out.
 
 Subagents shows native agents' reported names, tasks, models, status and bounded
 results. Active agents contribute to the count above the composer. Ask the main agent to steer
@@ -185,6 +195,53 @@ The final text of a child turn returns to the parent automatically, capped at
 cut, so nothing past it is lost. Tool output and reasoning stay in the child conversation.
 There is no model call to summarize the result. Send another brief to an
 existing child to reuse its session.
+
+### Results for an idle parent
+
+Every parent turn rereads the whole context, so results that come minutes apart
+should not each open one. A child's result (`origin: 'result'`) to an idle
+parent waits while another of its children is still at work: `queued`,
+`running` or `waiting`, or settling its worktree, here or on another machine of
+the group as that machine last reported it (a worktree still `active` after
+its turn). A stopped, paused or failed child
+is not at work, and the children that sent the waiting results do not count.
+The results go in one turn when:
+
+- the last child at work finishes;
+- 5 minutes passed since the oldest one came (`RESULT_HOLD.maxMs`);
+- the parent's prompt cache (`promptCache.at + ttlSeconds`) would lapse
+  sooner, minus the minute automatic compaction keeps before it
+  (`AUTO_COMPACT.cacheMarginMs`), so the wake still reads a warm cache; a cache
+  already cold when the first result came does not shorten the wait;
+- other mail comes for the parent (a question, a child's message, the user's
+  steering), which delivers at once and carries the waiting results in the
+  same prompt;
+- the parent starts a turn for another reason, which takes them, or a running
+  parent's next tool boundary, as before.
+
+A prompt still carries four letters at most (`mailBatch`): other mail first,
+then the newest letter, so the one that ended the hold, then the oldest
+results. The inbox reads the 100 oldest letters plus, beyond them, every
+letter that is not a result and the newest one (`inboxLetters`), so a long
+queue of held results never hides a question. Results a full prompt left over
+go in the parent's next turn when it ends, without a new hold, even while a
+sibling still works: a waiting result before a letter already delivered to the
+parent, in inbox order (`created_at`, then insertion), counts as left over. A
+quiet letter, delivered to the chat when journaled without reaching the model,
+does not.
+
+A waiting result stays `received`, its `error` reading "Held until the other
+subagents finish, 5 min at most", which the letter's status mark reads in its
+tooltip and label (`AgentDiscussion.svelte`). The
+hold keeps no state in memory: `#deliver` reads it again from the letters'
+`createdAt` and the children's rows at each delivery tick, so nothing is lost
+or delivered twice across a restart. After a restart handoff (an update) the
+children go on and the hold resumes where it was, the cap still counted from
+`createdAt`. After a crash the team is paused (`restart`) and its results wait
+with it until the owner or the parent resumes the team; the hold is then read
+again, so results older than the cap go at once. The rule is `holdResults`
+in `delegation/pending-mail.ts`; a child whose parent is on another machine sends
+its result there, where the same rule applies.
 
 ## Controls and usage
 

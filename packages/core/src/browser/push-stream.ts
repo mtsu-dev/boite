@@ -13,13 +13,28 @@ import { jpegWidth, shrunkJpeg } from './shrink.ts';
 
 /** Chromium is acknowledged a picture no sooner than this after it came. It keeps two unacknowledged, so it draws some twenty pictures a second. */
 export const SCREENCAST_ACK_PACE_MS = 100;
+/**
+ * While a viewer drives the page, and this long after its last input, the
+ * pace is `SCREENCAST_DRIVEN_PACE_MS`: what the input does shows as soon as
+ * the page draws it, at up to sixty pictures a second. A page watched and not
+ * driven keeps the slower pace, and its processor.
+ */
+export const SCREENCAST_DRIVEN_MS = 1000;
+export const SCREENCAST_DRIVEN_PACE_MS = 33;
 /** A page that sent nothing for this long is at rest: it is shown a still, and scrolling is over. */
 export const SCREENCAST_SETTLE_MS = 200;
 /** This many pictures within the window, while the viewer scrolls, is motion. */
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
-/** The JPEG quality of the half-size pictures sent in motion, at most. */
+/** The JPEG quality of the smaller pictures sent in motion, at most. */
 const SCREENCAST_MOTION_QUALITY = 50;
+/** Pictures in motion are no narrower than this: a page shown in a panel scrolls as sharp as it rests. */
+export const SCREENCAST_MOTION_MIN_WIDTH = 960;
+
+/** The scale of the pictures sent while the viewer scrolls: half, never under `SCREENCAST_MOTION_MIN_WIDTH`, and whole (no motion) for a picture no wider. */
+export function motionScale(maxWidth: number): number {
+  return maxWidth <= SCREENCAST_MOTION_MIN_WIDTH ? 1 : Math.max(0.5, SCREENCAST_MOTION_MIN_WIDTH / maxWidth);
+}
 /** Pictures and messages that may wait for a viewer's socket; a picture past it is dropped, and acknowledged. */
 export const VIEWER_OUTPUT_LIMIT = 64;
 /** The JPEG quality of a page at rest when the viewer names none. */
@@ -47,6 +62,7 @@ export class PushStream {
   // Chromium may drop the final frame during a burst; a still is sent when it settles.
   #framesInFlight = 0;
   #mayHaveDropped = false;
+  #lastData: string | undefined;
   #motion = false;
   #recentFrames: number[] = [];
   #params: Promise<void> = Promise.resolve();
@@ -62,6 +78,7 @@ export class PushStream {
   #options: PushOptions;
   /** When the viewer last scrolled the page: only then are pictures sent smaller. */
   scrolledAt = 0;
+  #drivenAt = -Infinity;
   closed = false;
 
   constructor(private cdp: StreamCdp, private targetId: string, options: PushOptions, private capture: Capture) {
@@ -113,14 +130,18 @@ export class PushStream {
     const session = this.#session;
     if (this.closed || !session || typeof frame.data !== 'string') return;
     this.#started = true;
-    if (this.#framesInFlight > 0) this.#mayHaveDropped = true;
+    // The same picture again shows nothing new: Chromium draws one on every screencast of the tab for a
+    // still any viewer takes. Taken for a burst, two viewers of a page at rest would take stills for each other.
+    const repeat = frame.data === this.#lastData;
+    this.#lastData = frame.data;
+    if (this.#framesInFlight > 0 && !repeat) this.#mayHaveDropped = true;
     this.#framesInFlight += 1;
     const arrivedAt = Date.now();
     this.#recentFrames.push(arrivedAt);
     while (this.#recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) this.#recentFrames.shift();
-    if (!this.#motion && this.#recentFrames.length >= SCREENCAST_MOTION_FRAMES && arrivedAt - this.scrolledAt < SCREENCAST_MOTION_WINDOW_MS) {
+    if (!this.#motion && this.#recentFrames.length >= SCREENCAST_MOTION_FRAMES && arrivedAt - this.scrolledAt < SCREENCAST_MOTION_WINDOW_MS && motionScale(this.#options.maxWidth) < 1) {
       this.#motion = true;
-      void this.#startScreencast(0.5);
+      void this.#startScreencast(motionScale(this.#options.maxWidth));
     } else if (this.#motion && arrivedAt - this.scrolledAt > SCREENCAST_SETTLE_MS) {
       this.#motion = false;
       this.#recentFrames.length = 0;
@@ -145,9 +166,22 @@ export class PushStream {
       ack: () => {
         if (acked) return;
         acked = true;
-        this.#acknowledge(arrivedAt + SCREENCAST_ACK_PACE_MS, frame.sessionId, session);
+        this.#acknowledge(arrivedAt + (arrivedAt - this.#drivenAt < SCREENCAST_DRIVEN_MS ? SCREENCAST_DRIVEN_PACE_MS : SCREENCAST_ACK_PACE_MS), frame.sessionId, session);
       },
     });
+  }
+
+  /**
+   * A viewer's input is on its way to the page: the pictures Chromium waits
+   * on are acknowledged now, so the one that shows the input is not held back
+   * behind them, and the next come at the driven pace.
+   */
+  drove(): void {
+    if (this.closed) return;
+    const now = Date.now();
+    this.#drivenAt = now;
+    for (const ack of this.#acks) ack.due = Math.min(ack.due, now);
+    if (this.#acks.length > 0) this.#sendDueAcks();
   }
 
   /** Queues Chromium's acknowledgement for `due`, behind any due no later. */

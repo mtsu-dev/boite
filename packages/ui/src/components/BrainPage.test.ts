@@ -129,3 +129,17 @@ test('another folder chosen elsewhere reads that folder again, not only its swit
   configured!(second.config);
   await vi.waitFor(() => { flushSync(); expect(document.body.textContent).not.toContain('OLD-AGENTS.md'); });
 });
+
+test('the Boite instructions card shows only on a core that announces it', async () => {
+  const call = vi.fn(async () => ({ config: { path: null, enabled: false }, entries: [], problems: [], git: null, lastSync: null, links: [] }));
+  const older = { client: client(call), owner: true, connection: 'ready', settings: {}, core: { features: { settingsHome: true } } } as unknown as Store;
+  mounted = mount(BrainPage, { target: document.body, props: { store: older } });
+  flushSync();
+  // An older core has no settings.boiteInstruction: its editor would fail every Save.
+  expect(document.querySelector('[data-testid="boite-instructions"]')).toBeNull();
+  unmount(mounted, { outro: false });
+  const current = { client: client(call), owner: true, connection: 'ready', settings: {}, core: { features: { boiteInstructions: true } } } as unknown as Store;
+  mounted = mount(BrainPage, { target: document.body, props: { store: current } });
+  flushSync();
+  expect(document.querySelector('[data-testid="boite-instructions"]')).not.toBeNull();
+});

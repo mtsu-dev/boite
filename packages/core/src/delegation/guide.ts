@@ -1,5 +1,5 @@
 /** What an agent reads about its team: the mail Boite hands it and the manual of a parent. */
-import type { AgentLetter, DelegationConfig } from '@boite/contracts';
+import { boiteInstruction, defaultInstruction, delegateSpawnLine, subagentRoleText, type AgentLetter, type BoiteInstructions, type DelegationConfig } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { sessionHoldsGuide } from '../threads/coordination-context.ts';
 import type { TurnOrigin } from '../threads/turn-origin.ts';
@@ -29,41 +29,40 @@ export function delegationPrompt(letters: AgentLetter[], relation: (letter: Agen
 /** A request about handing work out, in the languages the app speaks. */
 export const DELEGATION_WORDS = /delegat|d[ée]l[èée]gu|sub-?agent|sous-agent|parall|team of agents|[ée]quipe d'agents/i;
 
-const WORKFLOW_LINE = 'Workflow (steps with dependencies): boite workflow help, then boite workflow check plan.json and boite workflow run plan.json. "forEach" runs a step per item, "when" skips one, "repeat" reruns steps until a condition holds, boite workflow extend <run-id> <steps> adds steps. Steps run on this conversation\'s model unless they set "model"/"effort". Report the run ID; results return in one message.';
-/** The council (`docs/internals/council.md`). */
-const COUNCIL_LINE = 'Council (several models answer one request alone and read-only, each with a score; code or anything else, with or without git): when the user says council, read the boite-council skill, then boite delegate council "<request>". The answers return in one message.';
 const COUNCIL_WORDS = /council|conseil d|d[ée]bat/i;
 
 /** A parent that already has its guide needs only the command relevant to this request. */
-export function delegationReminder(request: string): string {
-  if (/workflow/i.test(request)) return '\nWorkflow commands: boite workflow help.\n';
-  if (DELEGATION_WORDS.test(request) || COUNCIL_WORDS.test(request)) return '\nDelegation commands: boite delegate help.\n';
-  return '';
+export function delegationReminder(request: string, edits?: BoiteInstructions): string {
+  const text = /workflow/i.test(request) ? boiteInstruction(edits, 'delegation.reminderWorkflow')
+    : DELEGATION_WORDS.test(request) || COUNCIL_WORDS.test(request) ? boiteInstruction(edits, 'delegation.reminderDelegate') : '';
+  return text ? `\n${text}\n` : '';
 }
 
-/** The whole manual a parent needs, short enough for every fresh session. `machines`: this machine has others in its group. */
-export function subagentGuide(config: DelegationConfig, machines = false): string {
+/**
+ * The whole manual a parent needs, short enough for every fresh session.
+ * `machines`: this machine has others in its group. `edits`: the owner's
+ * `Settings.boiteInstructions`; the spawn line and the pause carry live data and stay Boite's.
+ */
+export function subagentGuide(config: DelegationConfig, machines = false, edits?: BoiteInstructions): string {
   const profiles = config.profiles.map(p => `${p.id}=${p.providerId}/${p.model}${p.effort ? `:${p.effort}` : ''}`).join(', ');
-  const head = 'Boite subagents (native Agent/Task/spawn_agent tools do not exist here):';
-  if (!config.enabled) return `${head} the owner turned them off for this conversation; work alone and point the user to Subagents > Settings if they asked for some.\n${WORKFLOW_LINE}\n${COUNCIL_LINE}`;
+  const text = (id: Parameters<typeof boiteInstruction>[1]) => boiteInstruction(edits, id);
+  const head = text('delegation.head');
+  const item = (line: string) => line ? `- ${line}` : '';
+  if (!config.enabled) return [[head, text('delegation.off')].filter(Boolean).join(' '), text('delegation.workflow'), text('delegation.council')].filter(Boolean).join('\n');
   return [
     head,
-    `- boite delegate spawn "<brief>" [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--worktree]${machines ? ' [--machine <name> [--project <name>]]' : ''}: one bounded job each, on this conversation's model by default, standard speed without --speed (tiers: boite delegate models). ${anyModel(config) ? 'Any model of boite delegate models works, any harness (Claude can run codex/<model>).' : `The owner allows only this model${profiles ? ' and the profiles' : ''}.`}${profiles ? ` --profile: ${profiles}.` : ''}${machines ? ' --machine runs it on another machine of your group (boite delegate models --machine <name> lists its models), in its project named like this one unless --project names another.' : ''}`,
-    '- The brief is all a child sees: goal, files it owns, limits, how to verify. Shared checkout: give parallel children distinct files, or --worktree (a branch from your last commit; its result names it).',
-    '- Results return as messages: keep working or end your turn, never poll. Follow: boite delegate list; steer with boite delegate send <id> <text>; boite delegate stop|resume [id].',
-    `- ${WORKFLOW_LINE}`,
-    `- ${COUNCIL_LINE}`,
+    delegateSpawnLine(anyModel(config), profiles, machines),
+    item(text('delegation.brief')),
+    item(text('delegation.results')),
+    item(text('delegation.workflow')),
+    item(text('delegation.council')),
     ...(config.paused ? [pauseLine({ by: config.pausedBy, at: config.pausedAt })] : []),
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 /** Kept in a child's opening brief even when its context mode drops guides. */
-export function subagentRole(parentId: string, worktree: { path: string; branch: string } | undefined, machine?: string): string {
-  const checkout = worktree ? `Own worktree ${worktree.path} on branch ${worktree.branch}: commit before your final answer; ${machine ? 'the branch stays on this machine.' : 'the parent merges it.'}` : 'Shared checkout: change only the files your task names.';
-  const parent = machine ? `for parent agent ${parentId} on ${machine}, another machine of the user's` : `of ${parentId}`;
-  const limits = machine ? 'You cannot start subagents or threads. You cannot start workflows.' : 'You cannot start subagents or workflows.';
-  return `You are a Boite subagent ${parent}. If blocked, run boite delegate send ${parentId} "<what blocks you>" and keep going where possible. Your final answer returns automatically; include what you found or changed, paths and checks. ${limits} For PRs, use boite pr watch; each wake starts your next turn and reports back. ${checkout}`;
-}
+// Built from the fragments the Boite instructions card shows (`boite-instructions.ts` in contracts).
+export const subagentRole = subagentRoleText;
 
 /**
  * Native subagent tools are off in Boite, so a parent learns the Boite way on
@@ -77,10 +76,10 @@ export function teamInstructions(core: Core, threadId: string, request: string |
   if (workflow) return workflow;
   // A memory pass's or a `/goal2` checklist pass's prompt says everything it needs; it neither delegates nor writes mail.
   if (thread.parentThreadId && (core.workforce.memory.owns(threadId) || core.activity.ownsTracker(threadId))) return '';
-  if (thread.parentThreadId && core.activity.ownsReviewer(threadId)) return '\nYou are a Boite goal reviewer. Your final answer and its VERDICT line go to the goal automatically; do not message the parent, start subagents or edit project files.\n';
-  if (thread.parentThreadId && core.council.owns(threadId)) return '\nYou sit on a Boite council, read-only. Each prompt is one full review, alone: you never read the other members. Your final answer is collected automatically. Do not message the parent, start subagents, run commands that change anything or edit files.\n';
+  if (thread.parentThreadId && core.activity.ownsReviewer(threadId)) return `\n${defaultInstruction('delegation.reviewer')}\n`;
+  if (thread.parentThreadId && core.council.owns(threadId)) return `\n${defaultInstruction('delegation.councilMember')}\n`;
   // A routine's pass run apart: its prompt says the rest, and its token reaches reads only (`agents/apart.ts`).
-  if (thread.parentThreadId && core.workforce.apart.owns(threadId)) return '\nYou run a mochi\'s routine apart, for Boite: you look and do not act. Your final answer is collected automatically. Do not message the parent or start subagents.\n';
+  if (thread.parentThreadId && core.workforce.apart.owns(threadId)) return `\n${defaultInstruction('delegation.routineApart')}\n`;
   const link = core.delegation.remote.parentOf(threadId);
   if (link || thread.parentThreadId) {
     if (!link && !config.enabled) return '';
@@ -92,5 +91,5 @@ export function teamInstructions(core: Core, threadId: string, request: string |
   const mochi = thread.agentSessionId != null;
   if ((!guideEnabled || (mochi && !config.enabled)) && !asked && !config.paused
     && !(mochi && sessionHoldsGuide(core, thread, sessionId, 'delegation'))) return '';
-  return `\n${subagentGuide(config, core.group.peers().length > 0)}\n`;
+  return `\n${subagentGuide(config, core.group.peers().length > 0, core.settings.get().boiteInstructions)}\n`;
 }

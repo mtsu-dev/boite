@@ -1,10 +1,11 @@
 import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, isThreadTerminal, protectedThreadIdsError, threadActive, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
 import { noteUserMessage } from './checklist';
+import { fakeContextModeOn } from './context-mode';
 import { startAutoGoal, startsAutoGoal } from './activity';
 import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
 import { trustContactMail } from './contact-hold';
 import { dismissMergedPr } from './merged-pr-archive';
-import { agentDoneMethods } from './agent-done';
+import { agentDoneMethods, markThreadRead, readAgentDone } from './agent-done';
 import { assertIdleFamily } from './completion';
 import { DEFAULT_THREAD_DONE_RETENTION_DAYS, DEFAULT_THREAD_DELETION_RETENTION_DAYS, attachmentError, imageAttachmentBlocker, previewReferencesError, MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES, RpcErrorCode, type AgentProfile, type AgentWhere, type Attachment, type Message, type MessageId, type MoveEnd, type PreviewReference, type RpcParams, type Thread } from '@boite/contracts';
 import { steerUser } from './user-steering';
@@ -406,6 +407,7 @@ export function threadMethods(ctx: FakeContext) {
         thread.unread = snapshot.unread = false;
         if (interruptionAt !== undefined) thread.interruptionReadAt = snapshot.interruptionReadAt = interruptionAt;
         ctx.touch(thread);
+        readAgentDone(ctx, thread);
       }
       const opened = params.open.requests === false ? {} : {
         permissions: [...ctx.pendingPermissions.values()].map(item => item.request).filter(item => item.threadId === thread.id).sort((a, b) => a.createdAt - b.createdAt),
@@ -508,12 +510,11 @@ export function threadMethods(ctx: FakeContext) {
         if (!account || !provider?.available || account.status === 'unauthenticated') {
           throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the selected account is unavailable' });
         }
-        const restored = savedAccountSession(thread, account);
+        const restored = savedAccountSession(thread, account), contextMode = fakeContextModeOn(ctx, thread, provider);
         if (params.requireSavedSession === true && !restored) throw refusal('the saved session can no longer resume; review the account switch again', { field: 'accountId', expected: 'an account with a resumable session' });
         rememberAccountSession(thread);
         if (thread.background?.length) ctx.setBackground(thread, [], 'session-ended');
-        thread.accountId = account.id;
-        thread.providerId = account.providerId;
+        Object.assign(thread, { accountId: account.id, providerId: account.providerId, contextMode });
         thread.model = params.model === undefined ? defaultModel(provider) : params.model;
         thread.effort = null; thread.speed = null;
         thread.sessionId = restored?.sessionId ?? null;
@@ -564,6 +565,7 @@ export function threadMethods(ctx: FakeContext) {
       thread.archived = params.archived ?? true;
       thread.doneAt = thread.archived && params.onlyIfIdle === true ? thread.doneAt ?? Date.now() : null;
       thread.archivedAt = thread.archived ? (was ? thread.archivedAt ?? null : Date.now()) : null;
+      thread.agentDoneAt = null;
       if (thread.archived) {
         delete thread.archiveReason;
         thread.pullRequestWatches = [];
@@ -666,10 +668,7 @@ export function threadMethods(ctx: FakeContext) {
           thread.interruptionReadAt = params.interruptionAt;
           ctx.touch(thread);
         }
-      } else if (thread.unread) {
-        thread.unread = false;
-        ctx.touch(thread);
-      }
+      } else if (thread.unread) markThreadRead(ctx, thread);
       return { ok: true };
     },
     'threads.trustContactHistory': async (params) => {

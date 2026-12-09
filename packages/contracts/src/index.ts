@@ -118,6 +118,7 @@ export * from './coordination';
 export * from './group';
 export * from './delegation';
 export * from './brain';
+export * from './boite-instructions';
 export * from './settings-sync';
 export * from './hooks';
 export * from './terminals';
@@ -308,7 +309,7 @@ export {
   clampViewHeight, viewFrameHeight, viewThemeFragment, readViewMessage, viewDocument, viewTitleOf,
   type InlineView, type ViewCheckCapture, type ViewTheme, type ViewHostMessage, } from './view.ts';
 
-export { effectiveCompaction, type CompactionTarget, type CompactionPolicy } from './settings';
+export { CACHE_EXPIRY_MIN_TOKENS, cacheExpiryMinTokens, compactionTarget, effectiveCompaction, type CompactionTarget, type CompactionPolicy } from './settings';
 
 export { composerBatch } from './composer-batch';
 export { composerActivity, isComposerActivity, stableComposerValue } from './composer-activity';

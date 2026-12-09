@@ -62,6 +62,8 @@ export interface CoreInfo {
     sharedProjects?: 1;
     /** contacts.sendHuman preserves a contact's human provenance without owner authority. */
     contactHumanLetters?: 1;
+    /** `Settings.boiteInstructions` and `settings.boiteInstruction`: the owner edits the instructions Boite adds to agents. */
+    boiteInstructions?: boolean;
     /** `group.settingsHome` and `Group.settingsHome`: one member's settings, chosen for the whole group, that the others follow. */
     settingsHome?: boolean;
     /** `group.botsHome` and `Group.botsHome`: the member that hosts the bots and the group's contacts. */

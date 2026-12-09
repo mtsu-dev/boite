@@ -2331,6 +2331,38 @@ draws WebGL on the machine's GPU where it has one and has no software WebGL
 otherwise ([which browser](browser.md#which-browser)); they were not measured
 again.
 
+### On a server without a GPU
+
+Since 2026-12-07 a browser drawn in software renders at a device scale of 1,
+a viewer's input lets the held picture go at once and paces the stream at
+33 ms for a second, scrolling under 960 px stays at full size, two viewers
+of a page at rest no longer take stills for each other, and a click leaves
+as one batch ([watching it](browser.md#watching-it)). Measured on 2026-12-07
+with `bun bench/server-browser.ts --idle`, `--relay` and `--shapes`, on
+`6a19ac100` and on the branch, on a Windows 11 desktop with the core and its
+Chromium held to four cores, Chrome 158, the production UI as the viewer
+([results](../../bench/results/2026-12-07-server-browser.md)):
+
+| Median, ms or % of a core | Before | After |
+| --- | --- | --- |
+| Click to picture, animated page, default panel, density 2 | 124 | 36 |
+| Click to picture, animated page, panel maximized, density 2 | 208 | 68 |
+| Click to picture, text page, phone | 38 | 16 |
+| Key to picture, form, panel maximized, density 2 | 102 | 27 |
+| Chromium, animated page, panel maximized, density 2 | 176 % | 73 % |
+| Page's own frames a second there | 33 | 60 |
+| Drag on a pad, pictures a second | 12 to 20 | 33 to 39 |
+| Awake tab, nobody watching | 22 % | 10 % |
+
+Scrolling sends 23 to 32 → 44 to 54 pictures a second, each at full size
+under 960 px instead of half: 1.5 to 9 times the bytes while the page moves. A busy
+page (its scripts take 30 ms in every 50) still answers a click in 59 to
+112 ms, most of it Chromium's own work and the page read each picture
+carries. Sent as WebCodecs video instead, the same pages would take 4 to
+100 times fewer bytes and 40 to 90 % more of Chromium's processor without
+a GPU ([prototype results](../../bench/results/2026-12-07-server-browser-video.md));
+nothing of it is wired.
+
 ## Browser tabs nobody uses
 
 The agent browser runs every tab as shown, focused and unthrottled, so a page
@@ -2679,6 +2711,9 @@ prompt, and only the 320-row task wrote fewer new tokens (27,462 then 22,051).
 ```sh
 bun bench/ademark/run.ts --ade boite            # ADEMark's Track A on Linux; ADEMARK_DIR and BOITE_E2E_BROWSER set
 bun bench/remote-browser-frames.ts --rtt 0,80,200   # frames a second a viewer gets from the agent's browser
+bun bench/server-browser.ts --idle --relay        # gesture to picture by step, fps, bytes, CPU per panel size, browser in software
+bun bench/server-browser.ts --sizes= --shapes <dir>   # proportions of every picture two viewers paint, with a capture per step
+bun bench/server-browser-video.ts --scale 1          # the same pages as WebCodecs video against the JPEG screencast: bytes, CPU, delay
 bun bench/browser-agent.ts --repeat 3             # CLI calls, bytes and call times of eight scripted browser tasks
 bun run build:ui
 bun run bench/bandwidth.ts --rtt 150          # bytes and time per scenario behind a delayed relay
@@ -2751,6 +2786,8 @@ Results: [bench/results/2026-10-15-perf-runtime.md](../../bench/results/2026-10-
 [bench/results/2026-10-15-perf-drivers.md](../../bench/results/2026-10-15-perf-drivers.md),
 [bench/results/2026-10-05-rpc-actions.md](../../bench/results/2026-10-05-rpc-actions.md),
 [bench/results/2026-11-14-ademark.md](../../bench/results/2026-11-14-ademark.md),
+[bench/results/2026-12-07-server-browser.md](../../bench/results/2026-12-07-server-browser.md),
+[bench/results/2026-12-07-server-browser-video.md](../../bench/results/2026-12-07-server-browser-video.md),
 [bench/results/2026-11-11-remote-browser-stream.md](../../bench/results/2026-11-11-remote-browser-stream.md),
 [bench/results/2026-10-05-remote-browser-frames.md](../../bench/results/2026-10-05-remote-browser-frames.md),
 [bench/results/2026-10-03-remote-browser-frames.md](../../bench/results/2026-10-03-remote-browser-frames.md),

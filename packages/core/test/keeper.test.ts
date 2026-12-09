@@ -135,6 +135,38 @@ describe.skipIf(!keeperEnabled({ BOITE_KEEPER: '1' }))('keeper', () => {
     }
   }, 60_000);
 
+  test('a core is ready once the shells it took back hold what they printed', async () => {
+    const h = await startTestCore({ onShutdown: () => undefined });
+    let core: Core | null = null;
+    let id = '';
+    try {
+      const client = await h.connect();
+      const { threadId } = await echoThread(h, client);
+      id = threadTerminalId(threadId);
+      const out = watch(client, id);
+      await client.call('terminals.open', { threadId, cols: 80, rows: 24 });
+      const pidFile = join(h.dataDir, 'shell.pid');
+      h.core.terminals.write(id, `echo $$ > ${pidFile}; echo kept-$((3+4))\r`);
+      await waitFor(() => out.text().includes('kept-7') && existsSync(pidFile), SHELL_MS);
+      shellPids.push(Number(readFileSync(pidFile, 'utf8').trim()));
+      keeperPids.push(h.core.terminals.keeper!.keeperPid!);
+      sockets.push(h.core.terminals.keeper!.socketPath);
+      await restart(h);
+
+      // Opened in the tick `ready` settles: no keeper frame can arrive in between.
+      core = new Core({ dataDir: h.dataDir, token: h.token, onShutdown: () => undefined });
+      await core.terminals.ready;
+      const state = await core.terminals.openThreadKept(threadId, 100, 30);
+      expect(state.output).toContain('kept-7');
+    } finally {
+      // The shell goes first: its keeper, holding nothing, then exits and takes its socket with it.
+      await core?.terminals.close(id);
+      await core?.close();
+      delete process.env.BOITE_DATA_DIR;
+      await removeDir(h.dataDir);
+    }
+  }, 60_000);
+
   test('a kept shell closed before the next core has taken it back stays closed', async () => {
     const h = await startTestCore({ onShutdown: () => undefined });
     let next: Next | null = null;

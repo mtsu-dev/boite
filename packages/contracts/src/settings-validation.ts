@@ -1,5 +1,6 @@
 import type { GoalTrackerModel, ModelFavorite, ModelFavorites, Settings, SubscriptionProxy, TitleModel } from './index.ts';
 import { BROWSER_ENGINES, BROWSER_PROFILE_NAME_MAX, BROWSER_PROFILES_MAX, browserProfileIdError, browserProfileNameError, browserUserAgentError, DEFAULT_BROWSER_PROFILE, type BrowserBuiltinProfiles, type BrowserEngine, type BrowserProfile } from './browser';
+import { checkBoiteInstructions } from './boite-instructions';
 import { SYNC_KEY_PATTERN, SYNC_OVERRIDES_MAX } from './settings-sync';
 import { TRANSCRIPT_DAYS_MAX, TRANSCRIPT_MODES, TRANSCRIPT_POLICY_FIELDS, transcriptPolicyValid } from './transcripts';
 import { AGENT_BOT_CREATION, COORDINATION_REACH, type AgentBotCreation, type CoordinationReach } from './settings';
@@ -94,6 +95,15 @@ export interface AutoCompact {
   tokens: number | null;
   /** Each listed once. Empty is allowed when a token limit supplies its own trigger. */
   moments: AutoCompactMoment[];
+  /**
+   * The smallest context the `cache-expiry` moment compacts, and a mochi's
+   * cold wake without it: below it the summary saves less than it costs, and
+   * a conversation nobody reopens pays for a summary nobody reads. Null
+   * compacts at any size. Absent: the type's default
+   * (`CACHE_EXPIRY_MIN_TOKENS`), so a later default still reaches a rule
+   * saved without one.
+   */
+  cacheExpiryMinTokens?: number | null;
 }
 
 /**
@@ -244,7 +254,7 @@ function browserProfilesRule(value: unknown): BrowserProfile[] | Refusal {
 
 function autoCompactRule(value: unknown): AutoCompact | null | Refusal {
   if (value === null) return null;
-  const { tokens, moments } = (record(value) ?? {}) as Partial<AutoCompact>;
+  const { tokens, moments, cacheExpiryMinTokens: floor } = (record(value) ?? {}) as Partial<AutoCompact>;
   const TOKENS = AUTO_COMPACT_TOKENS, MOMENTS: readonly AutoCompactMoment[] = AUTO_COMPACT_MOMENTS;
   if (!(tokens === null || (Number.isInteger(tokens) && tokens! >= TOKENS.min && tokens! <= TOKENS.max))) {
     return refuse(`autoCompact.tokens must be null or an integer between ${TOKENS.min} and ${TOKENS.max}`);
@@ -252,7 +262,10 @@ function autoCompactRule(value: unknown): AutoCompact | null | Refusal {
   if (!(Array.isArray(moments) && (moments.length > 0 || tokens !== null) && moments.every(moment => MOMENTS.includes(moment)))) {
     return refuse(`autoCompact.moments must list only ${MOMENTS.join(', ')}; an empty list requires a token limit`);
   }
-  return { tokens: tokens as number | null, moments: MOMENTS.filter(moment => moments.includes(moment)) };
+  if (!(floor === undefined || floor === null || (Number.isInteger(floor) && floor >= TOKENS.min && floor <= TOKENS.max))) {
+    return refuse(`autoCompact.cacheExpiryMinTokens must be absent, null or an integer between ${TOKENS.min} and ${TOKENS.max}`);
+  }
+  return { tokens: tokens as number | null, moments: MOMENTS.filter(moment => moments.includes(moment)), ...(floor === undefined ? {} : { cacheExpiryMinTokens: floor }) };
 }
 
 function compactionSummaryRule(value: unknown): string | null | Refusal {
@@ -347,6 +360,10 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   promptSuggestions: bool('promptSuggestions') as FieldRule<'promptSuggestions'>,
   toolSummaries: bool('toolSummaries') as FieldRule<'toolSummaries'>,
   agentLogAccess: bool('agentLogAccess') as FieldRule<'agentLogAccess'>,
+  boiteInstructions: value => {
+    const checked = checkBoiteInstructions(value);
+    return checked.ok ? checked.value : refuse(checked.message);
+  },
   autoResumeLimitedThreads: bool('autoResumeLimitedThreads') as FieldRule<'autoResumeLimitedThreads'>,
   backgroundCompaction: bool('backgroundCompaction') as FieldRule<'backgroundCompaction'>,
   deviceStream: bool('deviceStream') as FieldRule<'deviceStream'>,

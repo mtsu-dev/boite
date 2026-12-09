@@ -82,6 +82,37 @@ A mochi gets a longer guide of its own instead, the same for every mochi: who
 it is, how it talks, its memory, its wakes and its settings. With the switch
 off it keeps that guide, less the part on Boite's tools.
 
+## Boite instructions
+
+Settings, Instructions and skills, Boite instructions shows every block of
+text Boite adds to what agents read, grouped by when it is sent: Every
+message, Conversation start, Mochi prompt, Subagents and Coordination. Each
+block shows the text agents get now.
+
+- **Edit** opens the block in a text box; **Save** keeps your text. The block
+  then carries an **Edited** mark.
+- Save an empty block to leave it out: agents no longer get it.
+- **Reset** puts one block back to Boite's text. **Reset all**, at the top of
+  the card, puts every block back after you confirm.
+- Blocks marked **Read-only** are written by Boite itself and cannot be
+  edited. Each shows its whole text; a highlighted part, such as the parent
+  thread or a skill's path, is a value Boite fills in for each conversation.
+  A block whose text changes with the case, such as a subagent whose parent
+  runs on another machine, lists each other form under the case that brings
+  it. When coordination is paused, the pause notice stays even if you empty the
+  Coordination guide.
+
+A block that is only sent in some cases, such as Automatic goals or Teams,
+says when under its name. Your text replaces Boite's in those same cases.
+
+Edits apply to conversations you start after saving. Short answers and the
+Subagents and Coordination blocks also reach open conversations on their next
+message. The Conversation start and Mochi prompt blocks reach an open
+conversation when its agent starts a new session. Each block holds up to
+4,000 characters.
+The Boite guide switch still turns the Conversation start blocks and Short
+answers off as a whole.
+
 ## Hooks
 
 A hook is a script an agent runs on its own events, such as before a tool

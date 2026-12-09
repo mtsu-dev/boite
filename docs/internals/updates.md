@@ -239,7 +239,13 @@ preference is rewritten and the marker is created with `create_new`, so a later
 start never replaces it. The rule names no version: every nightly that carries
 it applies it at its first start, so an owner who updates a month later moves
 too. A consent keeps Nightly, so the move never fires for an owner who
-confirmed. It runs only where the updater is supported: Boite Dev, debug
+confirmed. A first start counts as consent: when the data directory has
+neither `update-channel.json` nor the core's `journal.db`, nobody but the
+owner chose this nightly, since they downloaded and installed it. The shell
+then records `nightly-consent.json` and the preference `"nightly"` and logs
+`shell.update.consent-installed`, so a fresh nightly never downgrades itself
+to the last Release, which on Linux would also open an administrator password
+prompt before the window shows. It runs only where the updater is supported: Boite Dev, debug
 builds, hidden test shells and packages the updater cannot replace keep their
 preference.
 
@@ -299,14 +305,32 @@ answer is under five minutes old reuses that answer, and a check asked while
 one of that channel runs waits for its result. A 403 or 429 that is GitHub's
 rate limit holds automatic checks for the time it names (`Retry-After`, else
 `X-RateLimit-Reset`), or for one minute doubled per refusal in a row when it
-names none, always between one minute and one hour. The card shows the wait,
+names none, always between one minute and one hour. The card shows the wait
+when the refusal blocks the lookup and no cached package can be restored (a
+refused tag lookup after the feed reads the manifest instead, without a wait),
 and the log gets one `shell.update.limited` warning per refusal instead of an
 error. Check for updates and a channel change always ask GitHub
-(`apps/shell/src-tauri/src/update_throttle.rs`). A release found is announced at once and downloads only when asked:
+(`apps/shell/src-tauri/src/update_throttle.rs`). A check reads the channel's
+tag from its `desktop-feed-<channel>` branch on `raw.githubusercontent.com`,
+which counts against no API quota, then asks the API for that release's notes.
+When the API refuses that one call for its rate limit, the check reads the
+release's `latest.json` from its download URL instead and offers the release
+without notes (#1390). A release found is announced at once and downloads only when asked:
 an automatic download first held the announcement back for as long as the
 download took. Install and restart downloads it after the confirmation and
 installs as soon as it is verified. A ready update is kept until installation
 or a channel change, without downloading the same version every six hours.
+The verified package stays on disk with its manifest beside it
+(`verified-update.bin` and `verified-update.<identity>.json` in the shell's
+data directory, the identity hashing the package's version and signature). A
+download writes the new manifest before it replaces the package, so a stop
+between the two leaves the old package with its own manifest. When a check fails, after a restart included, the shell reads that
+manifest back with the updater's `restore_update`, which requires the package
+signature to name the manifest's version, verifies the package again and
+offers it as ready if it is still an update on the checked channel; the log
+gets one `shell.update.restored` warning. A failed check that finds none shows
+its error with a Download it manually link: the page of the release found, else
+`releases/latest` on Release and the releases list on Nightly.
 
 No request has a total deadline, because an installer on a slow link may take
 minutes. Each one gets 15 seconds to connect and fails after 30 seconds without

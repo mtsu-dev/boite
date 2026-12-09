@@ -1,7 +1,7 @@
 // Boite telemetry Worker
 // =========================
 // Endpoints:
-//   POST /consent           - Anonymous explicit choice receipt
+//   POST /consent           - Anonymous explicit Basic or Enhanced choice receipt
 //   POST /track             - Mode A or B events (batch)
 //   POST /forget            - GDPR art. 17, Mode B only
 //   POST /export            - GDPR art. 20, Mode B only
@@ -224,6 +224,8 @@ async function handleConsent(request: Request, env: Env, ctx: ExecutionContext):
   if (payload instanceof Response) return payload;
   if (!payload || typeof payload.mode !== "string" || !["off", "basic", "enhanced"].includes(payload.mode)) return json({ error: "bad_mode" }, 400);
   if (!isUuidV4(payload.receipt_id)) return json({ error: "bad_receipt_id" }, 400);
+  // Off leaves no trace. Older hosts still send it: acknowledge so they stop retrying, record nothing.
+  if (payload.mode === "off") return json({ ok: true, accepted: 0 });
   const overGlobal = await enforceGlobalLimit(env, "/consent", ctx);
   if (overGlobal) return overGlobal;
   const sent = await posthogCapture(env, [{
