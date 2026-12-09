@@ -3,6 +3,8 @@ import type { ThreadSummary } from '@boite/contracts';
 import { FakeClient } from './fake-client';
 import { Store } from './store.svelte';
 import { canMarkDone, groupWorkingThread, markDone, RecentPreferences, RECENT_STORAGE_KEY } from './recent.svelte';
+import { pickThreadAction } from './thread-menu';
+import { undo } from './undo.svelte';
 
 let client: FakeClient;
 let store: Store;
@@ -35,6 +37,19 @@ test('Mark done accepts a draft synchronized from another device', async () => {
     expect((await client.call('threads.get', { threadId: thread.id })).archived).toBe(true);
     expect(store.error).toBeNull();
   } finally { peer.close(); }
+});
+
+test('the row menu\'s Mark done and Archive each name their own move in the Undo toast', async () => {
+  client = new FakeClient({ delayMs: 0 }); store = new Store(); store.attach(client); await store.connect();
+  const view = { rename: () => {} };
+  const done = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo', title: 'Finish' });
+  await expect.poll(() => store.threads.some(thread => thread.id === done.id)).toBe(true);
+  pickThreadAction(store, done, 'done', view);
+  await expect.poll(() => undo.current?.message).toBe('Marked "Finish" done');
+  const put = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo', title: 'Away' });
+  await expect.poll(() => store.threads.some(thread => thread.id === put.id)).toBe(true);
+  pickThreadAction(store, put, 'archive', view);
+  await expect.poll(() => undo.current?.message).toBe('Archived "Away"');
 });
 
 test('grouping preferences retain each other, migrate the working choice and ignore invalid storage', () => {
