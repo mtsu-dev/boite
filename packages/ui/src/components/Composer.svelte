@@ -11,7 +11,7 @@
   import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles } from '../lib/composer-attachments';
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
-  import { fitHeight, selfSizing } from '../lib/composer-size';
+  import { addedOnly, fitHeight, growHeight, selfSizing } from '../lib/composer-size';
   import { bringsPictures, ResumedImages } from '../lib/resumed-images.svelte';
   import { editComposerInput, imageRefusalOf, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
   import { checkpoint, editKind, recordEdit, resetHistory, settled } from '../lib/composer-history';
@@ -290,9 +290,11 @@
   });
 
   let grown = ''; // Last value measured.
-  function grow() {
+  /** `added`: the edit only put text in, so the box can only grow, which a key that still fits does without laying the page out. */
+  function grow(added?: unknown) {
     if (!box) return;
-    if (!sizesItself) fitHeight(box, MAX_LINES);
+    // A frame callback hands its time in: only a literal true is an edit that added text.
+    if (!sizesItself) (added === true ? growHeight : fitHeight)(box, MAX_LINES);
     grown = box.value; syncInput(); // The height can toggle the scrollbar, and the paint layer's gutter follows it.
   }
 
@@ -356,7 +358,7 @@
     // Typing is proof the box has the keyboard, whatever the focus event did.
     focused = true;
     if (whole === null) track(); else caret = whole;
-    if (!sizesItself) grow(); else if (highlighted) syncInput();
+    if (!sizesItself) grow(grown === prior.text && addedOnly(prior.text, element.value)); else if (highlighted) syncInput();
   }
 
   /** Where the caret is now: read after every key (twice: input and keyup), click and input. An unmoved caret writes nothing. */

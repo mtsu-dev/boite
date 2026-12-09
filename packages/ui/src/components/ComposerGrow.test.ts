@@ -6,8 +6,9 @@ import { closeTour } from '../lib/onboarding.svelte';
 
 /**
  * Where the engine sizes the box itself (`field-sizing: content`), a keystroke
- * reads no layout at all. Elsewhere the composer measures its height once per
- * keystroke, and again only when the text came from elsewhere.
+ * reads no layout at all. Elsewhere a keystroke reads the box's height once and
+ * writes it only when the text no longer fits or was taken out; text from
+ * elsewhere is measured again.
  */
 
 let running: Record<string, unknown> | null = null;
@@ -68,6 +69,7 @@ test('without field-sizing a keystroke measures the composer once, a preview ins
   const field = await openComposer();
   let measures = 0;
   Object.defineProperty(field, 'scrollHeight', { configurable: true, get: () => { measures += 1; return 40; } });
+  Object.defineProperty(field, 'clientHeight', { configurable: true, get: () => 40 });
   await settle();
 
   for (const text of ['h', 'he', 'hel']) {
@@ -92,4 +94,39 @@ test('without field-sizing a keystroke measures the composer once, a preview ins
   await waitFor(() => field.value.includes('@Save'));
   await settle();
   expect(measures).toBeGreaterThan(0);
+});
+
+test('without field-sizing a key that adds text the box still fits lays out nothing more; a deletion fits the box again', async () => {
+  const supports = CSS.supports.bind(CSS) as (...args: string[]) => boolean;
+  vi.spyOn(CSS, 'supports').mockImplementation(((...args: string[]) => args[0] === 'field-sizing' ? false : supports(...args)) as typeof CSS.supports);
+  const field = await openComposer();
+  let tall = 40;
+  Object.defineProperty(field, 'scrollHeight', { configurable: true, get: () => tall });
+  Object.defineProperty(field, 'clientHeight', { configurable: true, get: () => 40 });
+  Object.defineProperty(field, 'offsetHeight', { configurable: true, get: () => 40 });
+  const heights: string[] = [];
+  const style = field.style;
+  const set = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'height')?.set;
+  let shown = '';
+  Object.defineProperty(style, 'height', { configurable: true, get: () => shown, set: (value: string) => { heights.push(value); shown = value; set?.call(style, value); } });
+  const key = async (text: string) => {
+    field.focus();
+    field.value = text;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+  };
+  await key('h');
+  heights.length = 0;
+  // Fast typing: no `auto` write, which is what laid the whole page out twice per key.
+  for (const text of ['he', 'hel', 'hell', 'hello']) await key(text);
+  expect(heights).toEqual([]);
+  // A new line no longer fits: the box grows.
+  tall = 60;
+  await key('hello\nw');
+  expect(heights).toEqual(['auto', '60px']);
+  // A deletion can shrink it, so it is measured from scratch.
+  heights.length = 0;
+  tall = 40;
+  await key('hello');
+  expect(heights).toEqual(['auto', '40px']);
 });
