@@ -558,7 +558,7 @@ describe('echo driver', () => {
     const requested = client.next('permission.requested', (request) => request.threadId === threadId, 10000);
     const first = await startTurn(client, threadId, '[permission]', 10000);
     const request = await requested;
-    await expect(client.call('permissions.answer', { requestId: request.id, decision: 'deny', always: true })).rejects.toThrow(/always goes with allow/);
+    expect(await thrown(client.call('permissions.answer', { requestId: request.id, decision: 'deny', always: true }))).toThrow(/always goes with allow/);
     await client.call('permissions.answer', { requestId: request.id, decision: 'allow', always: true });
     expect((await first.finished).status).toBe('done');
 
