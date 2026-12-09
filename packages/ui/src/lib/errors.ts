@@ -19,5 +19,11 @@ export function errorText(error: unknown, machine?: string): string {
   if (olderCore(error)) return machine ? fill(strings.errors.olderCore, { machine }) : strings.errors.olderCoreHere;
   // The transport's own "not connected" names the machine instead of reading as a bug.
   if (wasClosed(error)) return machine ? fill(strings.errors.notConnected, { machine }) : strings.errors.notConnectedHere;
+  // A call with no answer in time reads in the app's language; the log keeps the method it was.
+  if (unanswered(error)) return machine ? fill(strings.errors.unanswered, { machine }) : strings.errors.unansweredHere;
   return error instanceof Error ? error.message : String(error);
+}
+
+function unanswered(error: unknown): boolean {
+  return error instanceof RpcFailure && (error.data as { transport?: unknown } | undefined)?.transport === 'unanswered';
 }
