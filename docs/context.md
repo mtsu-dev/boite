@@ -180,6 +180,12 @@ Claude Code, Codex and pi can resume their saved sessions when the edit keeps
 a completed turn with its session history. Other edits carry the retained
 conversation into a new session.
 
+To take back only the last exchange, type `/undo` in the empty box once the
+agent has finished and nothing is queued. Boite removes your last message and
+everything after it, restores the files those turns changed as an edit does,
+and puts the message back in the box: Send runs it again, and clearing the box
+leaves it out.
+
 ## Going further
 
 - [Models](models.md): what carries over when you change model.

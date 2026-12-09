@@ -8,6 +8,9 @@ export const strings = {
     sentAway: 'Message sent',
     sentAwayDetail: 'Its thread works on it while you write the next one.',
     openSent: 'Open thread',
+    /** The `/undo` row of the slash menu, and the error when the thread has nothing it can take back. */
+    undoDescription: 'Take back the last exchange and the file changes it made; its message returns to the box',
+    undoNothing: 'Nothing to undo: wait for the agent to finish, and send or remove the queued messages first.',
     draftCleared: 'Draft cleared',
     draftReplaced: 'Draft replaced',
     editUnavailable: "This thread's provider is unavailable. Reconnect it before editing a sent message.",

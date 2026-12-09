@@ -10,6 +10,8 @@ import { AGENT_PREFIX, isAgentCommand } from './commands.svelte';
 import type { PaletteItem } from './palette';
 import { strings } from './strings';
 
+export { undoablePrompt } from './undo-turn';
+
 /** A command the composer runs itself: the testid of the chip whose menu it opens, and its line. */
 export type ChipCommand = { testid: string; description: string };
 export const SKILL_PREFIX = 'skill:';
@@ -60,10 +62,11 @@ export function agentSlashItems(commands: AgentCommand[]): PaletteItem[] {
  * Only actions for the current prompt. Application navigation stays in the
  * command palette rather than competing with the agent's slash commands.
  */
-/** `keyOf` names the key of a chip's command, printed at the row's end when it has one. */
-export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestions = false, keyOf: (name: string) => string | null = () => null): PaletteItem[] {
+/** `keyOf` names the key of a chip's command, printed at the row's end when it has one. `undo`: the thread has a last exchange `/undo` can take back. */
+export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestions = false, keyOf: (name: string) => string | null = () => null, undo = false): PaletteItem[] {
   return [
     ...(sideQuestions ? [{ id: 'btw', kind: 'command' as const, label: '/btw', hint: '<question>', description: strings.btw.description }] : []),
+    ...(undo ? [{ id: 'undo', kind: 'command' as const, label: '/undo', description: strings.composer.undoDescription }] : []),
     { id: 'goal', kind: 'command', label: '/goal', description: strings.activity.goalDescription },
     { id: 'goal2', kind: 'command', label: '/goal2', description: strings.activity.goal2Description },
     { id: 'loop', kind: 'command', label: '/loop', description: strings.activity.loopDescription },

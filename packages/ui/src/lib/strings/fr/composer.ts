@@ -8,6 +8,8 @@ export const fr: Translation = {
     sentAway: 'Message envoyé',
     sentAwayDetail: 'Son fil le traite pendant que vous écrivez le suivant.',
     openSent: 'Ouvrir le fil',
+    undoDescription: 'Annule le dernier échange et ses modifications de fichiers ; son message revient dans la zone de message',
+    undoNothing: 'Rien à annuler : attendez que l’agent ait fini, et envoyez ou retirez d’abord les messages en attente.',
     draftCleared: 'Brouillon effacé',
     draftReplaced: 'Brouillon remplacé',
     editUnavailable: "Le fournisseur de ce fil est indisponible. Reconnectez-le avant de modifier un message envoyé.",
