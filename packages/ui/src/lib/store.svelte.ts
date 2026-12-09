@@ -104,19 +104,15 @@ export class Store {
   readonly #ctx = new StoreContext(this);
   machineId = '';
   visible = $state(true);
-  /** `message` of a reported failure is read when shown, so its sentence follows the app's language. */
-  #error = $state<{ message: string | (() => string); severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean } | null>(null);
+  #error = $state<{ message: () => string /* read when shown: it follows the language */; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean } | null>(null);
   errorThreadId = $state<string | null>(null);
 
-  get error(): string | null {
-    const message = this.#error?.message;
-    return typeof message === 'function' ? message() : message ?? null;
-  }
+  get error(): string | null { return this.#error?.message() ?? null; }
   get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
   /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
   get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
   set error(value: string | null) {
-    this.#error = value === null ? null : { message: value, severity: 'major', offline: false };
+    this.#error = value === null ? null : { message: () => value, severity: 'major', offline: false };
     this.errorThreadId = null;
   }
 
