@@ -3,6 +3,7 @@ export const strings = {
   quotas: {
     pin: 'Pin model quotas',
     unpin: 'Unpin model quotas',
+    pinHint: 'A card over the app with the limits of the model in use',
     pinnedTitle: 'Model quotas',
     pinnedEmpty: 'No quota reading for this model provider.',
     position: 'Move quota card',
