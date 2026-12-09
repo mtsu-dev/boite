@@ -120,7 +120,7 @@ function mountedSession(autofocus: boolean) {
 
 const PROMPT = '\x1b]133;A\x07$ ';
 const lines = (count: number) => Array.from({ length: count }, (_, index) => `${index + 1}\r\n`).join('');
-const integrated = { id: 'term', cwd: '/workspace', shell: { name: 'bash', integrated: true } } as const;
+const integrated = { id: 'term', cwd: '/workspace', shell: { name: 'bash', kind: 'posix', integrated: true } } as const;
 
 test('keys typed before the screen has loaded reach the shell once it attaches', async () => {
   const setup = mountedSession(true);
