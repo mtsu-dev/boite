@@ -130,6 +130,8 @@ export const fr: Translation = {
     language: 'Langue',
     languageSystem: 'Système',
     languageNames: { en: 'English', fr: 'Français' },
+    clock: 'Format de l\'heure',
+    clockNames: { system: 'Système', '12': '12 heures', '24': '24 heures' },
     theme: 'Thème',
     /** Under the title of a page with a machine's settings; the name is the picker when there are several. */
     scopeMachine: 'Les réglages des agents s\'appliquent sur {machine}',

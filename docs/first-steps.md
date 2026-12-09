@@ -52,10 +52,12 @@ button for Hide this button.
 1. Open Settings, Appearance.
 2. At the top, pick the language: System, English or Français. System follows
    your operating system, and any other language falls back to English.
-3. Pick the theme: System, Dark or Light. The same page has the Text font,
+3. Under it, pick the time format: System, 12-hour or 24-hour. System follows
+   your machine's region.
+4. Pick the theme: System, Dark or Light. The same page has the Text font,
    the Code font, the Interface size and the Chat width.
 
-The language is saved on this device only, and changes everywhere at once,
+The language and the time format are saved on this device only, and changes everywhere at once,
 with no reload. Dates and numbers follow the language, in your machine's
 region. App update errors stay in English.
 

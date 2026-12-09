@@ -9,7 +9,7 @@
   import { percent } from '../lib/format';
   import { currentZoom, inShell, setZoom, stepZoom, subscribeZoom, wantedZoom, ZOOM_DEFAULT, ZOOM_STEPS } from '../lib/zoom';
   import { effectiveGlass, hasMaterialChoice, readGlass, setGlass, supportedGlass, type Glass } from '../lib/glass';
-  import { fill, LOCALES, localeSetting, setLocaleSetting, strings, type LocaleSetting } from '../lib/i18n.svelte';
+  import { clockSetting, fill, LOCALES, localeSetting, setClockSetting, setLocaleSetting, strings, type ClockSetting, type LocaleSetting } from '../lib/i18n.svelte';
   import { readTheme, setTheme, THEME_STORAGE_KEY, type Theme } from '../lib/theme';
   import { COLORS_EVENT } from '../lib/theme-colors';
   import { readChatWidth, setChatWidth, type ChatWidth } from '../lib/chat-width';
@@ -127,6 +127,7 @@
 
   // Follows the language set anywhere (another window, a script); a pick lights at once, before its catalogue loads.
   let locale = $derived<LocaleSetting>(localeSetting());
+  const CLOCKS: readonly ClockSetting[] = ['system', '12', '24'];
   function pickLocale(next: LocaleSetting) {
     locale = next;
     setLocaleSetting(next);
@@ -175,6 +176,17 @@
           {#each LOCALES as id (id)}
             <button type="button" class:on={locale === id} aria-pressed={locale === id} data-testid="locale-{id}" onclick={() => pickLocale(id)}>
               <span class="ui-label">{strings.settings.languageNames[id]}</span>
+            </button>
+          {/each}
+        </div>
+      {/snippet}
+    </SettingField>
+    <SettingField title={strings.settings.clock} field={false}>
+      {#snippet control()}
+        <div class="segmented" role="group" aria-label={strings.settings.clock} data-testid="clock-current">
+          {#each CLOCKS as id (id)}
+            <button type="button" class:on={clockSetting() === id} aria-pressed={clockSetting() === id} data-testid="clock-{id}" onclick={() => setClockSetting(id)}>
+              <span class="ui-label">{strings.settings.clockNames[id]}</span>
             </button>
           {/each}
         </div>

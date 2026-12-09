@@ -152,6 +152,38 @@ const state = $state<{ setting: LocaleSetting }>({ setting: readLocaleSetting() 
  */
 const machineLocale = detectLocale();
 
+/** The clock times are written with: 12 or 24 hours, or `system`, the region's or the desktop's own. */
+export type ClockSetting = 'system' | '12' | '24';
+
+export const CLOCK_STORAGE_KEY = 'boite.clock';
+
+function readClockSetting(): ClockSetting {
+  try {
+    const raw = window.localStorage.getItem(CLOCK_STORAGE_KEY);
+    return raw === '12' || raw === '24' ? raw : 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+const clock = $state<{ setting: ClockSetting }>({ setting: readClockSetting() });
+
+/** The clock picked on this device, `system` when none is. */
+export function clockSetting(): ClockSetting {
+  return clock.setting;
+}
+
+/** Stores the clock, and every time on screen is written again with it. */
+export function setClockSetting(setting: ClockSetting): void {
+  clock.setting = setting;
+  try {
+    if (setting === 'system') window.localStorage.removeItem(CLOCK_STORAGE_KEY);
+    else window.localStorage.setItem(CLOCK_STORAGE_KEY, setting);
+  } catch {
+    /* a browser that refuses storage keeps the clock for this session */
+  }
+}
+
 /** What the user picked, `system` included. The settings control reads this one. */
 export function localeSetting(): LocaleSetting {
   return state.setting;
@@ -173,7 +205,8 @@ export function activeLocale(): Locale {
  * shell tag without a region means none; a missing or unparsable one falls
  * back to the webview, where it is the region of a machine language matching
  * the app's, then of the first one carrying any. A clock the shell names
- * explicitly (12 or 24 hours) overrides the region's.
+ * explicitly (12 or 24 hours) overrides the region's, and the one picked in
+ * Appearance (`clockSetting`) overrides both.
  * The last answer is kept and checked by reference, since every formatted row
  * asks with the same inputs: the browser hands back the same
  * `navigator.languages` array until the languages change.
@@ -184,14 +217,16 @@ export function formatLocale(): string {
   const shell = typeof window === 'undefined' ? undefined : window.__BOITE_REGION__;
   const languages = typeof navigator === 'undefined' ? undefined : navigator.languages;
   const language = typeof navigator === 'undefined' ? undefined : navigator.language;
-  const inputs = [activeLocale(), shell?.locale, shell?.hour12, languages, language];
+  const picked = clock.setting;
+  const inputs = [activeLocale(), shell?.locale, shell?.hour12, languages, language, picked];
   if (last.tag === '' || inputs.some((input, at) => input !== last.inputs[at])) {
-    last = { inputs, tag: formatTag(activeLocale(), shell, [...(languages ?? []), language]) };
+    const hour12 = picked === 'system' ? shell?.hour12 : picked === '12';
+    last = { inputs, tag: formatTag(activeLocale(), shell, [...(languages ?? []), language], hour12) };
   }
   return last.tag;
 }
 
-function formatTag(active: Locale, shell: Window['__BOITE_REGION__'], machine: unknown[]): string {
+function formatTag(active: Locale, shell: Window['__BOITE_REGION__'], machine: unknown[], hour12: boolean | null | undefined): string {
   const shellTag = parse(shell?.locale);
   let region: string | undefined;
   if (shellTag) {
@@ -202,9 +237,9 @@ function formatTag(active: Locale, shell: Window['__BOITE_REGION__'], machine: u
     region = parsed.find((locale) => locale?.language === active && locale.region)?.region
       ?? parsed.find((locale) => locale?.region)?.region;
   }
-  const clock = typeof shell?.hour12 === 'boolean' ? `-u-hc-${shell.hour12 ? 'h12' : 'h23'}` : '';
+  const cycle = typeof hour12 === 'boolean' ? `-u-hc-${hour12 ? 'h12' : 'h23'}` : '';
   try {
-    return Intl.getCanonicalLocales(`${active}${region ? `-${region}` : ''}${clock}`)[0] ?? active;
+    return Intl.getCanonicalLocales(`${active}${region ? `-${region}` : ''}${cycle}`)[0] ?? active;
   } catch {
     return active;
   }

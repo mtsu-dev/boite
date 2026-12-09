@@ -287,6 +287,7 @@
     ['appearance', 'theme', strings.settings.accent],
     ['appearance', 'theme', strings.settings.material],
     ['appearance', 'theme', strings.settings.language],
+    ['appearance', 'theme', strings.settings.clock],
     ['appearance', 'theme', strings.features.whip.title],
     ...(experimentOn('draft-backdrop') ? [['appearance', 'theme', strings.settings.backdrop] as [SettingsTab, string, string]] : []),
     ['advanced', 'details', strings.features.edgeScrollbars.title],
