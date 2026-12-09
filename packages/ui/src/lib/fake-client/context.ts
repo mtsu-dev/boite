@@ -543,7 +543,7 @@ export class FakeContext {
           return { refused: `agents.move.machine: no machine ${machine} in this group; ${names.length === 0 ? 'it has no other machine' : `the others are ${names.join(', ')}`}` };
         }
         const member = fakeCore(core.coreId);
-        return { coreId: core.coreId, name: core.name, botMove: member?.core.features?.botMove === true, agents: member?.agents };
+        return { coreId: core.coreId, name: core.name, botMove: member?.core.features?.botMove === true, botMoveBrain: member?.core.features?.botMoveBrain === true, agents: member?.agents };
       },
       selfName: () => this.identity.name,
       // As the core's `ContactBotHome.retire`: the group's own Contacts bot stays; a copy beside it goes.
@@ -661,7 +661,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMerge: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,

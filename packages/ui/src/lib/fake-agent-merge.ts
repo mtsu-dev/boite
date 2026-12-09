@@ -1,6 +1,6 @@
 import {
-  AGENT_DAILY_BUDGET, AGENT_NOTEBOOKS_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
-  agentFaceAvatar, mergedAgentRights, nextAgentOccurrence, notebookName, RpcErrorCode, spentAgentRoutine, strictestPermissionMode,
+  AGENT_BRAIN_RULES, AGENT_DAILY_BUDGET, AGENT_NOTEBOOKS_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
+  agentFaceAvatar, domainRulesLines, mergedAgentRights, mergedRulesFile, nextAgentOccurrence, notebookName, RpcErrorCode, rulesTogether, spentAgentRoutine, strictestPermissionMode,
   type AgentAccountGrant, type AgentBrain, type AgentEntrustment, type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams,
   type AgentMergePlan, type AgentMergeProblem, type AgentMergeResult, type AgentMergeUndoBlock, type AgentProfile, type AgentRecord, type AgentRoutine,
   type AgentRuntimeConfig, type AgentWatch, type RpcParams, type RpcResult,
@@ -30,6 +30,8 @@ const MERGE_PROMPT = 'You were just made by merging other mochis, now archived. 
   + 'Then list your routines (`boite mochi routines`): those of the old mochis carry their names. Propose, one line each, which could be combined or removed, and change none until the user says which.';
 
 const byCreation = (a: AgentRecord, b: AgentRecord) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+/** What a turn reads of a mochi's brain rules (the core's `RULES_MAX` in `agents/merge.ts`). */
+const RULES_MAX = 32_000;
 
 /** What a merge did, by the merged mochi, as the core's `agents:merge:` setting keeps it for the undo. */
 interface FakeMerge {
@@ -121,9 +123,16 @@ export class FakeAgentMerges {
       return take('refused' in notebookName(base) ? 'mochi' : base);
     });
     const day = new Date().toISOString().slice(0, 10);
+    // Brain rules (AGENTS.md), counted and written by the code the core uses (`agent-merge-rules.ts` in contracts): Boite's start, the marked
+    // blocks and sections several hold kept once, each one's own under its name. Past what a turn reads, each one's own go to its domain's notebook.
+    const sources = olds.map((agent, index) => ({ agent, slug: slugs[index]!, rules: h.brains.get(agent.id)?.instructions ?? agent.instructions }));
+    const ruled = rulesTogether(sources, AGENT_BRAIN_RULES, RULES_MAX);
+    // A domain's notebook is one notebook here: the fake does not split a long one into parts as the core does.
+    const rules = mergedRulesFile(ruled, AGENT_BRAIN_RULES, RULES_MAX, source => [source.slug]);
     const books = olds.map((agent, index) => ({ name: slugs[index]!, from: agent.name, text: [
       `# ${slugs[index]}: domain of ${agent.name}`, '', `${agent.name} was merged into ${name} on ${day}. This is what ${agent.name} was for, how it worked and what it knew: follow its instructions for this domain.`,
-      '', '## Role', '', agent.domain.trim() || '(none written)', '', '## Instructions', '', agent.instructions.trim() || '(none written)', '', '## Memory', '', h.brains.get(agent.id)?.memory.trim() || '(empty)', '',
+      '', '## Role', '', agent.domain.trim() || '(none written)', '', '## Instructions', '', agent.instructions.trim() || '(none written)', ...domainRulesLines(ruled, sources[index]!),
+      '', '## Memory', '', h.brains.get(agent.id)?.memory.trim() || '(empty)', '',
     ].join('\n') }));
     const own = olds.flatMap((agent, index) => h.notebooks.list(agent.id).notebooks.map(book => ({ entry: book.name, slug: slugs[index]!, agent, text: h.notebooks.get(agent.id, { name: book.name }).text })));
     for (const book of own) {
@@ -147,16 +156,19 @@ export class FakeAgentMerges {
     for (const list of AGENT_RIGHTS_LISTS) if ((rights?.[list].length ?? 0) > AGENT_RIGHTS_LINES_MAX) problems.push({ kind: 'rights', list, lines: rights![list].length, max: AGENT_RIGHTS_LINES_MAX });
     const counts = { notebooks: [books.length, AGENT_NOTEBOOKS_MAX], routines: [routines.filter(routine => !spentAgentRoutine(routine.from)).length, AGENT_ROUTINES_MAX], triggers: [triggers.length, AGENT_TRIGGERS_MAX], mailboxes: [h.mail.list().filter(box => order.includes(box.agentId)).length, AGENT_MAILBOXES_MAX], projects: [projects.length, 50] } as const;
     for (const [kind, [count, max]] of Object.entries(counts) as [keyof typeof counts, readonly [number, number]][]) if (count > max) problems.push({ kind, count, max });
+    // Even with each one's own in its notebook, what they share may not fit.
+    if (rules.length > RULES_MAX) problems.push({ kind: 'rules', characters: rules.length, max: RULES_MAX });
     const plan: AgentMergePlan = {
       agentIds: [...order], into: order[0]!, notebooks: books.map(book => ({ name: book.name, from: book.from, characters: book.text.length })),
       projects: projects.length, routines: counts.routines[0], triggers: triggers.length, threads: threads.size,
-      connectors: h.connectors(order), budgetUsd: budget, problems,
+      connectors: h.connectors(order), budgetUsd: budget,
+      rules: { characters: ruled.together.length, max: RULES_MAX, shared: ruled.shared.length, split: ruled.split }, problems,
     };
     const map = [
       `# ${name}: map`, '', `${name} was made on ${day} from ${olds.map(agent => agent.name).join(', ')}. Each one's role, instructions and memory are now its notebook: read it with \`boite mochi memory --domain <name>\` when its subject comes up.`,
       '', '## Domains', '', ...olds.map((agent, index) => `- ${agent.name}${agent.domain.trim() ? ` (${agent.domain.trim().split('\n')[0]!.slice(0, 120)})` : ''}: notebook ${slugs[index]}`), '',
     ].join('\n');
-    return { plan, olds, slugs, books, routines, triggers, projects, rights, map };
+    return { plan, olds, slugs, books, routines, triggers, projects, rights, map, rules };
   }
 
   merge(p: AgentMergeParams): AgentMergeResult {
@@ -199,7 +211,7 @@ export class FakeAgentMerges {
       subagents: { ...base.subagents, enabled: configs.every(c => c.subagents.enabled), paused: configs.some(c => c.subagents.paused), anyModel: configs.every(c => c.subagents.anyModel !== false) },
       addProjects: configs.every(c => c.addProjects === true), dailyBudgetUsd: layout.plan.budgetUsd,
     });
-    h.brains.set(agent.id, { path: '', instructions: '', memory: layout.map, revision: '1' });
+    h.brains.set(agent.id, { path: '', instructions: layout.rules, memory: layout.map, revision: '1' });
     for (const book of layout.books) h.notebooks.put(agent.id, book.name, book.text);
     h.grants = h.grants.map(grant => grant.agentIds !== null && (order.every(id => grant.agentIds!.includes(id)) || (grant.accountId === agent.selection.accountId && grant.agentIds.includes(into.id)))
       ? { ...grant, agentIds: [...grant.agentIds, agent.id] } : grant);

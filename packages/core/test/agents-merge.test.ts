@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { AGENT_MORNING_NAME, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_MAX, parseOpenItems, type AgentProfile, type AgentRights, type AgentTrigger, type PermissionMode } from '@boite/contracts';
 import { MEMORY_ARCHIVE } from '../src/agents/context.ts';
-import { MERGE_PROMPT } from '../src/agents/merge.ts';
+import { MERGE_PROMPT, MERGE_RULES_PROMPT } from '../src/agents/merge.ts';
 import { ARCHIVE_HEADER } from '../src/agents/open-items.ts';
 import { BRAIN_FILES } from '../src/agents/resident.ts';
 import { connect, type CoreClient } from '../src/client.ts';
@@ -177,6 +177,8 @@ test('three mochis become one: a light map, a notebook each, their open items, s
     agentIds: ids, into: s.ops.id,
     notebooks: ['ops', 'docs', 'garden', 'ops-deploy', 'infra', 'docs-deploy', 'garden-garden'].map(name => expect.objectContaining({ name })),
     projects: 2, routines: 4, triggers: 2, threads: 3, connectors: ['Tracker'], budgetUsd: 10, problems: [],
+    // Their rules together fit what a mochi reads: AGENTS.md takes them whole, as before.
+    rules: { characters: expect.any(Number), max: 32_000, shared: 0, split: false },
   });
   expect((await owner.call('agents.merge.preview', { agentIds: [s.ops.id] })).plan).toBeNull();
 
@@ -463,4 +465,86 @@ test('the merged mochi wakes once to introduce itself and list its routines', as
   h.core.workforce.setLimits({ paused: false });
   await waitFor(() => (driver!.prompts.get(threadId) ?? []).some(prompt => prompt.includes(MERGE_PROMPT)), 10_000);
   expect((driver!.prompts.get(threadId) ?? []).filter(prompt => prompt.includes(MERGE_PROMPT))).toHaveLength(1);
+  // Their rules fit AGENTS.md together: nothing about rules split by domain.
+  expect((driver!.prompts.get(threadId) ?? []).some(prompt => prompt.includes(MERGE_RULES_PROMPT))).toBe(false);
+});
+
+test('rules past what AGENTS.md holds: what they share kept once, each one\'s own whole in its domain notebook, a first turn asked for short common rules, and the undo', async () => {
+  const { h, owner } = await start();
+  const ws = h.core.workforce;
+  // A block the owner keeps the same in both brains, a section both hold, then each one's own rules, every line its own.
+  const house = `<!-- house -->\n## House rules\n\n${Array.from({ length: 60 }, (_, line) => `- House rule ${line + 1}: ask before deleting anything.`).join('\n')}\n<!-- /house -->`;
+  const commits = `## Commit style\n\n${Array.from({ length: 10 }, (_, line) => `- Commit rule ${line + 1}: one change per commit.`).join('\n')}`;
+  const own = (name: string) => Array.from({ length: 12 }, (_, section) => `## ${name} rules ${section + 1}\n\n${Array.from({ length: 36 }, (_, line) => `- ${name} rule ${section + 1}.${line + 1}: keep it as written.`).join('\n')}`).join('\n\n');
+  const ada = await mochi(h, owner, 'Ada');
+  const bob = await mochi(h, owner, 'Bob');
+  const texts = new Map<string, string>();
+  for (const agent of [ada, bob]) {
+    const text = `${agent.name} keeps its part of the work.\n\n${house}\n\n${commits}\n\n${own(agent.name)}\n`;
+    put(join(brainOf(h, agent.id), 'AGENTS.md'), text);
+    texts.set(agent.id, text);
+  }
+  const ids = [ada.id, bob.id];
+  const before = Object.fromEntries(ids.map(id => [id, held(h, id)]));
+
+  // Before the click: no problem, the line that says where the rules go.
+  const plan = (await owner.call('agents.merge.preview', { agentIds: ids, into: ada.id })).plan!;
+  expect(plan.problems).toEqual([]);
+  expect(plan.rules).toEqual({ characters: expect.any(Number), max: 32_000, shared: 2, split: true });
+  expect(plan.rules!.characters).toBeGreaterThan(32_000);
+  expect(plan.notebooks.map(notebook => notebook.name)).toEqual(['ada', 'bob']);
+
+  const done = await owner.call('agents.merge', { agentIds: ids, into: ada.id, name: 'Duo' });
+  const brain = brainOf(h, done.agentId);
+  const rules = readFileSync(join(brain, 'AGENTS.md'), 'utf8');
+  expect(rules.length).toBeLessThanOrEqual(32_000);
+  expect(rules.startsWith(BRAIN_FILES['AGENTS.md']!)).toBe(true);
+  // What they share, once; where each one's own went, one line each.
+  expect(rules.split('<!-- house -->')).toHaveLength(2);
+  expect(rules.split('## Commit style')).toHaveLength(2);
+  expect(rules).toContain('## Rules Ada and Bob shared');
+  expect(rules).toContain('- Ada\'s rules (domain ada): notebook ada');
+  expect(rules).toContain('- Bob\'s rules (domain bob): notebook bob');
+  expect(rules).not.toContain('Ada rule 1.1:');
+  // Nothing cut: every line of each one's own rules is in the notebook of its domain, under "Brain rules".
+  for (const agent of [ada, bob]) {
+    const slug = agent.name.toLowerCase();
+    const book = readdirSync(join(brain, 'notebooks')).filter(name => new RegExp(`^${slug}(-\\d+)?\\.md$`).test(name)).map(name => readFileSync(join(brain, 'notebooks', name), 'utf8')).join('\n');
+    expect(book).toContain('## Brain rules');
+    const lines = texts.get(agent.id)!.split('\n').filter(line => line.startsWith(`- ${agent.name} rule `));
+    expect(lines).toHaveLength(12 * 36);
+    for (const line of lines) expect(book).toContain(line);
+    expect(book).not.toContain('<!-- house -->');
+    expect(book).not.toContain('Commit rule 1:');
+  }
+
+  // Its first turn reads where the rules are and proposes short common ones, writing nothing.
+  ws.setLimits({ paused: false });
+  await waitFor(() => (driver!.prompts.get(done.threadId) ?? []).some(prompt => prompt.includes(MERGE_PROMPT)), 10_000);
+  const first = driver!.prompts.get(done.threadId)!.find(prompt => prompt.includes(MERGE_PROMPT))!;
+  expect(first).toContain(MERGE_RULES_PROMPT);
+  await waitFor(() => settled(h, done.threadId));
+  ws.setLimits({ paused: true });
+
+  // The undo puts both back as they were, their own AGENTS.md untouched.
+  expect(await owner.call('agents.merge.undo', { agentId: done.agentId })).toEqual({ agentIds: ids });
+  for (const id of ids) {
+    expect(held(h, id)).toEqual(before[id]!);
+    expect(readFileSync(join(brainOf(h, id), 'AGENTS.md'), 'utf8')).toBe(texts.get(id)!);
+  }
+});
+
+test('their rules are counted as the merged AGENTS.md would hold them: one character past what a turn reads sends them to the domain notebooks, not one before', async () => {
+  const { h, owner } = await start();
+  const ada = await mochi(h, owner, 'Ada');
+  const bea = await mochi(h, owner, 'Bea');
+  // The texts the fake client's twin test counts (`AgentMergeDialog.test.ts` in packages/ui): a marked block and a section both hold, then each one's own.
+  const house = '<!-- house -->\n## House\n\nAsk before deleting anything.\n<!-- /house -->';
+  const rules = (name: string, fill: string, length: number) => `${house}\n\n## Sources\n\nCite them.\n\n## ${name}\n\n${fill.repeat(length)}\n`;
+  put(join(brainOf(h, bea.id), 'AGENTS.md'), rules('Bea', 'b', 15_000));
+  for (const [length, characters, split] of [[16_675, 32_001, true], [16_674, 32_000, false]] as const) {
+    put(join(brainOf(h, ada.id), 'AGENTS.md'), rules('Ada', 'a', length));
+    const plan = (await owner.call('agents.merge.preview', { agentIds: [ada.id, bea.id], into: ada.id })).plan!;
+    expect(plan.rules).toEqual({ characters, max: 32_000, shared: 2, split });
+  }
 });

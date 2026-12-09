@@ -94,6 +94,66 @@ test('the merge screen checks the menu mochi, greys a built-in one with its reas
   }
 });
 
+test('rules past what a mochi reads are a line of the plan, not a problem: each one\'s go to its domain\'s notebook, shared blocks kept once', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const mochi = (name: string) => client.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'paused' } });
+  const rules = async (agentId: string, instructions: string) => {
+    const brain = await client.call('agents.brain.get', { agentId });
+    await client.call('agents.brain.save', { agentId, expectedRevision: brain.revision, instructions, memory: brain.memory });
+  };
+  const ada = await mochi('Ada'), bea = await mochi('Bea'), cy = await mochi('Cy');
+  await rules(ada.id, `## Sources\n\nCite sources. ${'a'.repeat(20_000)}`);
+  await rules(bea.id, `Keep it short. ${'b'.repeat(20_000)}`);
+  // Cy holds Ada's section word for word: kept once, under both names.
+  await rules(cy.id, `## Sources\n\nCite sources. ${'a'.repeat(20_000)}`);
+  await client.settled();
+  const component = mount(AgentMergeDialog, { target: document.body, props: { store, agentId: ada.id, onclose: () => {} } });
+  try {
+    await vi.waitFor(() => { flushSync(); expect(row(bea.id)).not.toBeNull(); });
+    expect(find('merge-rules')).toBeNull();
+    box(bea.id).click();
+    await vi.waitFor(() => { flushSync(); expect(find('merge-plan')).not.toBeNull(); });
+    const two = (await client.call('agents.merge.preview', { agentIds: [ada.id, bea.id], into: ada.id })).plan!;
+    expect(two.rules).toMatchObject({ max: 32_000, shared: 0, split: true });
+    expect(two.rules!.characters).toBeGreaterThan(40_000);
+    const line = find('merge-rules')!;
+    expect(line.querySelector('dt')!.textContent).toBe(words.rulesLabel);
+    expect(line.querySelector('dd')!.textContent!.trim()).toBe(fill(words.rulesSplit, { count: count(two.rules!.characters), max: count(32_000) }));
+    // Nothing in red: the merge may go.
+    expect(find('merge-problems')).toBeNull();
+    expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(false);
+
+    box(cy.id).click();
+    const three = (await client.call('agents.merge.preview', { agentIds: [ada.id, bea.id, cy.id], into: ada.id })).plan!;
+    // The same characters but for the heading: Ada's section is shared with Cy instead of kept by Ada alone.
+    expect(three.rules).toMatchObject({ characters: two.rules!.characters - ' kept (domain ada)'.length + ' and Cy shared'.length, shared: 1, split: true });
+    await vi.waitFor(() => { flushSync(); expect(find('merge-rules')!.textContent).toContain(words.rulesSharedOne); });
+    expect(find('merge-problems')).toBeNull();
+  } finally {
+    await unmount(component);
+    document.body.innerHTML = '';
+  }
+});
+
+test('the fake counts their rules as the core does: Boite\'s start, shared blocks and sections once, each one\'s own; one character past the cap splits them, not one before', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const mochi = (name: string) => client.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'paused' } });
+  const save = async (agentId: string, instructions: string) => {
+    const brain = await client.call('agents.brain.get', { agentId });
+    await client.call('agents.brain.save', { agentId, expectedRevision: brain.revision, instructions, memory: brain.memory });
+  };
+  const ada = await mochi('Ada'), bea = await mochi('Bea');
+  // The texts and counts of the core's twin test (`agents-merge.test.ts` in packages/core).
+  const house = '<!-- house -->\n## House\n\nAsk before deleting anything.\n<!-- /house -->';
+  const rules = (name: string, fill: string, length: number) => `${house}\n\n## Sources\n\nCite them.\n\n## ${name}\n\n${fill.repeat(length)}\n`;
+  await save(bea.id, rules('Bea', 'b', 15_000));
+  for (const [length, characters, split] of [[16_675, 32_001, true], [16_674, 32_000, false]] as const) {
+    await save(ada.id, rules('Ada', 'a', length));
+    const plan = (await client.call('agents.merge.preview', { agentIds: [ada.id, bea.id], into: ada.id })).plan!;
+    expect(plan.rules).toEqual({ characters, max: 32_000, shared: 2, split });
+  }
+});
+
 test('a refused merge says why under the button and merges nothing', async ({ ready }) => {
   const { store, client } = await ready({ delayMs: 0 });
   const ada = await client.call('agents.profile.save', { value: { name: 'Ada', domain: '', instructions: '', avatar: '', selection, status: 'active' } });

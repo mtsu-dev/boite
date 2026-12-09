@@ -420,12 +420,36 @@ On the desktop, right click the mochi at the head of the sidebar and pick Move
 to a machine, or use the Machine row of its settings. The destination needs a
 signed-in account with a model; it keeps the mochi's provider when it is signed
 in there.
-Its memory, notes, routines and the end of its conversation go along; the old
-conversation stays archived where it was. A mochi at work moves once its turn
-and the threads it started are done. Its `skills/` and `notebooks/` folders
-and its choice of connectors stay behind. Its triggers and mailboxes do not
-move: Boite removes them, the Gmail server stays in MCP Servers, and the mochi
-sets up again there those it still needs, a mailbox on your card.
+Its whole brain folder goes along, file for file: memory and rules, notebooks,
+skills, open list and any other file. Its routines and the end of its
+conversation go too. Before you confirm, the window counts what goes and what
+does not follow. A mochi at work moves once its turn and the threads it started
+are done.
+
+What does not follow:
+
+- Its triggers and mailboxes: Boite removes them, the Gmail server stays in MCP
+  Servers, and the mochi sets up again there those it still needs, a mailbox on
+  your card.
+- Its choice of connectors (those of the destination apply), its decision cards,
+  its account grants and the threads on its desk. It can watch again a thread of
+  one of its projects there.
+- Its earlier conversations: they stay archived on the machine it left, and the
+  mochi cannot search them from its new machine.
+- For a merged mochi, the Undo the merge entry: the old mochis stay archived on
+  the machine it left.
+
+A brain holds at most 4 MB, 1 MB in one file, 2,000 files and 2,000 folders. Larger files,
+such as logs or data, belong in a project; the window names the largest. A file
+name Windows cannot write, such as `aux.md`, a name ending in a dot or two names
+that differ only by case, is refused when the destination runs Windows. Rename
+it and move again.
+
+A destination with an older Boite takes only the memory and rules. A mochi with
+more in its brain, such as notebooks or skills, does not move there: update
+Boite on that machine first.
+
+On the machine it left, its brain folder is renamed, not deleted.
 
 ## Merge mochis into one
 
@@ -440,6 +464,11 @@ merged mochi gets, and how many mochis you will have after.
   role, instructions and memory, read only when that subject comes up. Their
   notebooks and skills come along; two with the same name get the old mochi's
   name in front.
+- Its rules keep what they share once. When their rules together are too long
+  for one mochi, the Rules line says so: each one's rules go whole to the
+  notebook of its domain, nothing is cut, and the merged mochi proposes short
+  common rules for you to approve. Only when the rules they share are too long
+  on their own does the merge stop, the reason in red under the plan.
 - It keeps every project, routine, event trigger (same address and secret),
   connected mailbox, thread on their desks and team place. A Mail trigger keeps
   its mailbox and reads on from where it was, so no mail is lost or comes
@@ -451,7 +480,9 @@ merged mochi gets, and how many mochis you will have after.
 
 A built-in mochi, one at work, one waiting on your answer, one moving to
 another machine or in a team another machine holds is greyed, with the reason
-beside it.
+beside it. For a team another machine holds, take the mochi out of that team on
+that machine, or merge the mochis before moving them: a merged mochi moves with
+its team places.
 
 Undo, right after the merge or later from the merged mochi's menu with Undo the
 merge, brings the old mochis back as they were and archives the merged one.
