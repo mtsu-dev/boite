@@ -2,7 +2,11 @@ export const strings = {
 
   brain: {
     heading: 'Instructions and skills',
-    folder: 'Brain folder', pathHint: 'Folder path', save: 'Connect folder', browse: 'Browse', useFolder: 'Choose this folder',
+    folder: 'Brain folder', pathHint: 'Folder path',
+    /** Under the folder field when Connect folder is refused; the field's next edit clears it. */
+    pathMissing: 'This folder does not exist or cannot be read on this machine.',
+    pathNotAbsolute: 'Enter the full path of the folder, from the root of the disk.',
+    save: 'Connect folder', browse: 'Browse', useFolder: 'Choose this folder',
     enabled: 'Share instructions automatically', enabledHint: 'Adds instructions and the skill catalog to each turn. Manual /skill commands stay available while the folder is connected.',
     disconnect: 'Disconnect', sync: 'Synchronize', working: 'Working',
     empty: 'Connect your brain', emptyHint: 'Choose the folder with your instructions and skills.',

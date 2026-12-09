@@ -2,6 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import BrainPage from './BrainPage.svelte';
 import type { Store } from '../lib/store.svelte';
+import { RpcErrorCode } from '@boite/contracts';
+import { RpcFailure } from '../lib/client';
 
 let mounted: Record<string, unknown> | null = null;
 
@@ -142,4 +144,27 @@ test('the Boite instructions card shows only on a core that announces it', async
   mounted = mount(BrainPage, { target: document.body, props: { store: current } });
   flushSync();
   expect(document.querySelector('[data-testid="boite-instructions"]')).not.toBeNull();
+});
+
+test('a folder the core cannot read is refused under the field in the user\'s words, and editing the field clears it', async () => {
+  const call = vi.fn(async (method: string) => {
+    if (method === 'brain.configure') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'brain.path /does/not/exist: expected an existing, readable folder' });
+    return { config: { path: null, enabled: false }, entries: [], problems: [], git: null, lastSync: null };
+  });
+  const store = { client: client(call), owner: true, connection: 'ready' } as unknown as Store;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-path"]')).not.toBeNull(); });
+  const field = document.querySelector<HTMLInputElement>('[data-testid="brain-path"]')!;
+  field.value = '/does/not/exist';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid="brain-save"]')!.click();
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-path-error"]')?.textContent).toBe('This folder does not exist or cannot be read on this machine.'); });
+  // The page-wide line stays quiet: the field says it, without the setting's key.
+  expect(document.querySelector('[data-testid="brain-error"]')).toBeNull();
+  expect(document.body.textContent).not.toContain('brain.path');
+  field.value = '';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(document.querySelector('[data-testid="brain-path-error"]')).toBeNull();
 });
