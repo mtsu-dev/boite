@@ -98,7 +98,7 @@ it, and the menu's last row, Choose the buttons, leads back to the switches.
 | Desk     | one      | a mochi's panel, beside its own thread only, one tab at a time: Activity (now, today, work), Screen (its browser, live) and Info (routines, triggers, memory); see [mochis.md](mochis.md#the-page) |
 | Browser  | one      | the conversation's browser, the one its agent drives: a webview of the Windows desktop app on its own core, frames from the thread's machine elsewhere, covered until Show except a tab the owner opens there; see [browser.md](browser.md) |
 | Preview  | many     | a `boite preview` page, in a shell child webview with persistent cookies, where preview comments pick elements; test fixtures use an iframe |
-| Changes  | one      | `git.status` of the working directory, a file's diff on click                 |
+| Changes  | one      | `git.status` of the working directory, a file's diff on click; outside Git, `files.changes` |
 | Files    | one      | the working directory as a tree, with directory lists cached per connection   |
 | File     | per path | a text editor with save, an image viewer with zoom and pan, a video or audio player |
 | Tasks    | one      | goal and loop, pull request watches, the agent's tasks, the project's todo list |
@@ -371,6 +371,19 @@ above it. The path the list shows is the one `git.diff` takes, and a `../`
 one is refused there like any path outside the directory: the list shows that
 change, but its diff is not read. `files.write` also refuses a link to nothing,
 since the write would create its target.
+
+Outside a repository `git.status` is refused with `reason: 'not-a-repository'`,
+and the Changes tab asks `files.changes` instead (`packages/core/src/agent-changes.ts`):
+the files the thread's own finished calls changed inside its directory, read
+from the journal (diff documents, Codex patch lists, write and edit inputs).
+`files.changeDiff` undoes those edits, newest first, on the file as it is now,
+which gives back what it held before the thread's first change, and diffs the
+whole file against that. A call that wrote the file whole first makes it new.
+When an edit's text is no longer in the file, or a call did not say what it
+did, the answer is `partial`: the calls' own edits, before and after, and the
+tab says so above the diff. Changes made by a shell command and no edit call
+are not seen. A core without `files.changes` leaves the tab on the line saying
+the folder is outside Git.
 
 The Changes tab reads the same checkout the agent writes in, so its git runs
 with `GIT_OPTIONAL_LOCKS=0` and counts lines with `git diff-index`, neither of

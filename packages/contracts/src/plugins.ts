@@ -127,7 +127,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
     events: [],
   },
   // The working trees: changed files, their diffs, any file, and the folders of this machine.
-  'files.read': { methods: ['git.status', 'git.diff', 'files.list', 'files.read', 'projects.browse'], events: [] },
+  'files.read': { methods: ['git.status', 'git.diff', 'files.changes', 'files.changeDiff', 'files.list', 'files.read', 'projects.browse'], events: [] },
   // Answers the cards agents raise, tool permissions included: what the agent then runs, the owner did not approve.
   'questions.write': { methods: ['permissions.answer', 'questions.answer', 'questions.openPage', 'questions.skip'], events: [], danger: true },
   // What an agent's browser, a phone emulator or a desktop window shows.

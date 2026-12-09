@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { GitDiff, GitStatus } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
+import { FAKE_DRAFTS_PATH } from '../lib/fake-client/shared';
 import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
 import { Store, type FileAnswer } from '../lib/store.svelte';
 import { strings } from '../lib/strings';
@@ -226,5 +227,66 @@ test('every changed file reads as one document, each diff read once it nears the
     if (component) await unmount(component);
     store.detach(); client.close(); document.body.innerHTML = '';
     globalThis.IntersectionObserver = native;
+  }
+});
+
+/** A thread in the drafts folder, outside any repository, whose agent edited one file. */
+async function draftWithEdit(client: FakeClient, store: Store): Promise<string> {
+  const drafts = await client.call('projects.add', { path: FAKE_DRAFTS_PATH });
+  const account = (await client.call('accounts.list', {})).find((one) => one.providerId === 'echo')!;
+  const thread = await client.call('threads.create', { projectId: drafts.id, providerId: 'echo', accountId: account.id });
+  await client.call('turns.start', { threadId: thread.id, prompt: '[diff]' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: thread.id })).turns.some((turn) => turn.status === 'done')).toBe(true), { timeout: 10_000 });
+  await store.open(thread.id);
+  return thread.id;
+}
+
+test('outside Git, the panel lists the files the conversation changed, each with its diff', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  let component;
+  try {
+    await store.connect();
+    const threadId = await draftWithEdit(client, store);
+    expect(await store.gitStatus(threadId)).toMatchObject({ ok: true, value: { branch: null, own: true } });
+    const surface: Surface = { id: 'changes', kind: 'changes' };
+    const panel = { update() {} } as unknown as BoundPanel;
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface, panel } });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=changes-own]')?.textContent).toBe(strings.changes.agentChanges));
+    const row = document.querySelector('[data-testid=changes-row]');
+    expect(row?.getAttribute('data-path')).toBe('src/app.ts');
+    expect(row?.getAttribute('data-status')).toBe('modified');
+    expect(document.querySelector('[data-testid=changes-error]')).toBeNull();
+    // Without an observer only the file asked for is read: ask for it as the menu does.
+    surface.path = 'src/app.ts';
+    await unmount(component);
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface, panel } });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=diff-view]')?.getAttribute('data-path')).toBe('src/app.ts'));
+    expect(document.querySelectorAll('[data-testid=diff-row][data-kind=add]').length).toBe(2);
+    expect(document.querySelectorAll('[data-testid=diff-row][data-kind=remove]').length).toBe(1);
+    expect(document.querySelector('[data-testid=changes-diff-error]')).toBeNull();
+  } finally {
+    if (component) await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = '';
+  }
+});
+
+test('outside Git, a core without the conversation\'s list still says the folder has no repository', async () => {
+  const client = new FakeClient({ delayMs: 0, missing: ['files.changes'] });
+  const store = new Store();
+  store.attach(client);
+  let component;
+  try {
+    await store.connect();
+    await draftWithEdit(client, store);
+    const surface: Surface = { id: 'changes', kind: 'changes' };
+    const panel = { update() {} } as unknown as BoundPanel;
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface, panel } });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=changes-error]')?.textContent).toBe(strings.changes.outsideRepository));
+    expect(document.querySelector('[data-testid=changes-own]')).toBeNull();
+  } finally {
+    if (component) await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = '';
   }
 });

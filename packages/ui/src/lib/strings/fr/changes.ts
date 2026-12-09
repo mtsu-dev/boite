@@ -14,6 +14,9 @@ export const fr: Translation = {
     truncated: "Ce fichier a été tronqué : le diff ci-dessous n'est pas le fichier entier.",
     loading: 'Lecture de la copie de travail',
     outsideRepository: 'Ce dossier se trouve hors d’un dépôt Git.',
+    agentChanges: 'Pas de dépôt Git ici : voici les fichiers que cette conversation a modifiés.',
+    agentClean: 'Cette conversation n’a encore modifié aucun fichier',
+    partial: 'Ce fichier a changé après les modifications de l’agent : voici ses modifications seules, pas le fichier entier.',
     renamedFrom: 'Renommé depuis {path}',
     fileList: 'Fichiers modifiés',
     status: {

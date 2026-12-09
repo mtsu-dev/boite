@@ -169,18 +169,30 @@ export class Workbench {
     }
   }
 
-  gitStatus(threadId: ThreadId): Promise<FileAnswer<GitStatus>> {
-    return this.#fileCall('git.status', { threadId }, this.#gitReadError);
+  /**
+   * Outside a repository, the files the thread's agent changed, read from its
+   * own calls, stand in for git's list, marked `own`. A core without that list
+   * leaves the refusal.
+   */
+  async gitStatus(threadId: ThreadId): Promise<FileAnswer<GitStatus & { own?: true }>> {
+    const answer = await this.#fileCall('git.status', { threadId }, this.#gitReadError);
+    if (answer.ok || !answer.outside) return answer;
+    const own = await this.#fileCall('files.changes', { threadId }, () => answer);
+    return own.ok ? { ok: true, value: { branch: null, upstream: null, ahead: 0, behind: 0, changes: own.value.changes, own: true } } : own;
   }
 
-  /** `oldPath` is the origin `git.status` gave the path, null for none; undefined lets the core ask git. */
-  gitDiff(threadId: ThreadId, path: string, ref?: string, oldPath?: string | null): Promise<FileAnswer<GitDiff>> {
+  /**
+   * `oldPath` is the origin `git.status` gave the path, null for none; undefined lets the core ask git.
+   * `own` reads a file of the agent's own list instead: the file now and what it held before its calls.
+   */
+  gitDiff(threadId: ThreadId, path: string, ref?: string, oldPath?: string | null, own = false): Promise<FileAnswer<GitDiff & { partial?: boolean }>> {
+    if (own) return this.#fileCall('files.changeDiff', { threadId, path });
     return this.#fileCall('git.diff', { threadId, path, ...(ref === undefined ? {} : { ref }), ...(oldPath === undefined ? {} : { oldPath }) }, this.#gitReadError);
   }
 
-  #gitReadError = (error: unknown): { ok: false; error: string } => {
+  #gitReadError = (error: unknown): { ok: false; error: string; outside?: true } => {
     const outside = error instanceof RpcFailure && (error.data as Partial<GitOutsideRepository> | undefined)?.reason === 'not-a-repository';
-    return { ok: false, error: outside ? strings.changes.outsideRepository : this.ctx.reason(error) };
+    return outside ? { ok: false, error: strings.changes.outsideRepository, outside: true } : { ok: false, error: this.ctx.reason(error) };
   };
 
   listFiles(threadId: ThreadId, path?: string): Promise<FileAnswer<FileEntry[]>> {

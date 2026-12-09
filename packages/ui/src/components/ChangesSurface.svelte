@@ -30,6 +30,8 @@
 
   let status = $state<GitStatus | null>(null);
   let error = $state<string | null>(null);
+  /** Outside a Git repository the list is what the thread's agent changed, read from its own calls. */
+  let own = $state(false);
   let loading = $state(false);
 
   let threadId = $derived(store.openThread?.id ?? null);
@@ -73,12 +75,14 @@
     const clientGeneration = store.clientGeneration;
     loading = true;
     try {
+      // Outside a repository the answer is the agent's own list, marked `own`.
       const answer = await store.gitStatus(id);
       // The thread may have changed, or a newer read gone out, while the call
       // was out: an answer about another working tree must not land in this list.
       if (mine === latest && threadId === id && round === readRound && clientGeneration === store.clientGeneration) {
         status = answer.ok ? answer.value : null;
         error = answer.ok ? null : answer.error;
+        own = answer.ok && answer.value.own === true;
       }
     } finally {
       if (mine === latest) loading = false;
@@ -136,12 +140,12 @@
   }
 
   /** A read diff, with the text pair it is drawn from: one object per answer, so its rows and counts are read once. */
-  type Read = { diff: GitDiff; source: DiffSource | null } | { error: string; source: null };
+  type Read = { diff: GitDiff & { partial?: boolean }; source: DiffSource | null } | { error: string; source: null };
   let diffs = $state.raw<Record<string, Read>>({});
   /** The files whose diff is wanted: seen near the screen. The file asked for always is. */
   let wanted = $state<Record<string, true>>({});
   /** The last read of each file: which round of triggers, with which origin. */
-  const reads = new Map<string, { round: string; from: string | null | undefined; seq: number }>();
+  const reads = new Map<string, { round: string; from: string | null | undefined; own: boolean; seq: number }>();
   let diffSeq = 0;
   /** The thread the diffs on screen belong to. */
   let diffThread: ThreadId | null = null;
@@ -178,6 +182,7 @@
       listed = id;
       status = null;
       error = null;
+      own = false;
     }
     if (id !== null && round !== null) void refresh(id, round);
   });
@@ -210,16 +215,18 @@
     const paths = new Set(Object.keys(wanted));
     if (selected !== null) paths.add(selected);
     const clientGeneration = store.clientGeneration;
+    const agent = own;
     for (const path of paths) {
       const from = originOf(path);
       // A status that lands re-runs this. The read of this round still holds when
       // it went out with the same origin, or with none (the core then asked git
       // itself): only an origin that moved, a rename staged meanwhile, is read again.
       const last = reads.get(path);
-      if (last && last.round === round && (last.from === from || last.from === undefined || from === undefined)) continue;
+      // A list that turned out to be the agent's own reads its diffs from the same source.
+      if (last && last.round === round && last.own === agent && (last.from === from || last.from === undefined || from === undefined)) continue;
       const mine = ++diffSeq;
-      reads.set(path, { round, from, seq: mine });
-      void store.gitDiff(id, path, undefined, from).then((answer) => {
+      reads.set(path, { round, from, own: agent, seq: mine });
+      void store.gitDiff(id, path, undefined, from, agent).then((answer) => {
         if (reads.get(path)?.seq !== mine || threadId !== id || round !== readRound || clientGeneration !== store.clientGeneration) return;
         if (!answer.ok) {
           diffs = { ...diffs, [path]: { error: answer.error, source: null } };
@@ -292,7 +299,7 @@
       <span class="total" data-testid="changes-count">{strings.changes.loading}</span>
     {/if}
     <span class="spacer"></span>
-    {#if status}<DiffOptions split={codeWidth >= SPLIT_MIN_WIDTH} branch={{ name: status.branch ?? strings.changes.noBranch, title: branchTitle, hint: tracking || undefined }} />{/if}
+    {#if status}<DiffOptions split={codeWidth >= SPLIT_MIN_WIDTH} branch={own ? undefined : { name: status.branch ?? strings.changes.noBranch, title: branchTitle, hint: tracking || undefined }} />{/if}
     <button
       type="button"
       class="icon-button refresh"
@@ -311,8 +318,11 @@
   <div class="detail" bind:this={body} bind:clientWidth={codeWidth} onwheel={release} ontouchstart={release} onpointerdown={release} onkeydown={release}>
     {#if error}
       <p class="empty" role="status" data-testid="changes-error">{error}</p>
-    {:else if status && status.changes.length === 0 && entries.length === 0}
-      <EmptyState compact testid="changes-empty" line={strings.changes.clean} />
+    {:else if status && own}
+      <p class="notice" data-testid="changes-own">{strings.changes.agentChanges}</p>
+    {/if}
+    {#if !error && status && status.changes.length === 0 && entries.length === 0}
+      <EmptyState compact testid="changes-empty" line={own ? strings.changes.agentClean : strings.changes.clean} />
     {/if}
     {#each entries as { path, change } (path)}
       {@const read = diffs[path]}
@@ -356,6 +366,9 @@
           {:else if read.diff.binary}
             <EmptyState compact testid="changes-binary" line={strings.changes.binary} />
           {:else}
+            {#if read.diff.partial}
+              <p class="notice" data-testid="changes-partial">{strings.changes.partial}</p>
+            {/if}
             {#if read.diff.truncated}
               <p class="notice" data-testid="changes-truncated">{strings.changes.truncated}</p>
             {/if}
