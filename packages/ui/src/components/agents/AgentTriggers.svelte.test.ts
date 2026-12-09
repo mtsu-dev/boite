@@ -263,6 +263,10 @@ test('the owner connects a mailbox from the Mail form, pasting a client when Boi
     await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
     expect(String(opened.mock.calls[0]![0])).toMatch(/^https:\/\/auth\.example\.test\/authorize\?.*scope=https%3A%2F%2Fwww\.googleapis\.com%2Fauth%2Fgmail\.readonly/);
     expect(element('trigger-mail-client-hint')).toBeNull();
+    // Until Google's page finishes, the mailbox is not read: it never says read-only.
+    await view.refresh();
+    flushSync();
+    expect(element('trigger-mailbox').textContent).toBe('Gmail, not connected');
     await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-mail-disconnect')).not.toBeNull(); }, { timeout: 4000 });
     expect(element('trigger-mailbox').textContent).toBe('Gmail, read-only');
 
@@ -283,6 +287,7 @@ test('the owner connects a mailbox from the Mail form, pasting a client when Boi
     await view.call('agents.mail.disconnect', { mailboxId });
     flushSync();
     expect(element('trigger-mailbox-state').textContent).toBe('Mailbox not connected: no mail wakes the mochi.');
+    expect(card.textContent).not.toContain('read-only');
     click('trigger-mail-connect');
     await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-mailbox-state')).toBeNull(); }, { timeout: 4000 });
     expect(opened).toHaveBeenCalledTimes(1);

@@ -50,6 +50,8 @@ export const fr: Translation = {
       conflict: 'Ce déclencheur a été modifié ailleurs. Rouvrez-le pour voir les derniers réglages.',
       mailbox: 'Boîte',
       mailboxConnector: '{connector}, en lecture seule',
+      mailboxConnectorWaiting: '{connector}, non connectée',
+      mailboxConnectorLost: '{connector}, accès perdu',
       mailboxNone: 'Pas encore connectée',
       mailboxWaiting: 'Boîte non connectée : aucun mail ne réveille le mochi.',
       mailboxLost: 'Le connecteur Gmail a perdu l’accès à cette boîte. Reconnectez-le ici ou dans Serveurs MCP.',
