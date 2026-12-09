@@ -43,9 +43,14 @@ What Boite measures for the whole machine depends on the system:
 ## One conversation's processes
 
 The panel's Processes surface lists the processes of the conversation on screen,
-running ones first, then recent starts. Expand a row for its command, path,
-process IDs, CPU time and I/O. The header says All child processes tracked on
-Windows, or Limited process tracking elsewhere.
+running ones first, then recent starts. Each row shows its command under the
+program's name, how long it ran and its peak memory; on Linux a process whose
+peak stayed under Boite's own shows none, since the system cannot tell the two
+apart. The same command that ended the same way several times is one row,
+marked with its number of runs. Expand a row for its command, path, process
+IDs, CPU time and I/O. The header says All child processes tracked on Windows,
+or Limited process tracking elsewhere; open it to read what this machine can
+see.
 
 ## Protect the machine
 

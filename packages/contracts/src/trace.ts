@@ -129,8 +129,19 @@ export interface TraceCapability {
   os: Os;
   /** 'events' means exact (Windows job completion port); 'poll' may miss sub-second processes. */
   mode: 'events' | 'poll' | 'none';
+  /**
+   * Why, for the sentence a client shows in its own language: `jobs` every
+   * process of the thread in a Windows Job Object, reported as it starts and
+   * ends; `port-failed` the same grouping with starts and exits polled;
+   * `jobs-unavailable` Windows without Job Objects; `children` the direct
+   * children only (Linux, macOS). Absent from an older core: read `mode`.
+   */
+  reason?: TraceCapabilityReason;
+  /** The core's own detail, in English, for logs and diagnostics. */
   note: string;
 }
+
+export type TraceCapabilityReason = 'jobs' | 'port-failed' | 'jobs-unavailable' | 'children';
 
 export interface TraceRpcMethods {
 
