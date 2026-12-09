@@ -12,6 +12,41 @@ export const strings = {
     projects: 'Projects',
     /** Extra words a project row answers to: picking one starts a thread there. */
     newThreadWords: 'new thread start draft',
+    /**
+     * Extra words each command row answers to, never shown: the ways people
+     * name what the row does. Written per language, so a French query finds
+     * French words; accents never count.
+     */
+    keywords: {
+      newThread: 'draft start',
+      addProject: 'folder open',
+      importSession: 'transcript history resume',
+      pin: 'favourite top',
+      rename: 'title',
+      retitle: 'title agent name',
+      find: 'search text',
+      copyAnswer: 'clipboard reply response',
+      exportThread: 'download markdown html transcript save',
+      panel: 'browser surface',
+      subagents: 'subagent agent team workflow steps graph plan run',
+      changes: 'git diff working tree',
+      files: 'tree directory explorer',
+      tasks: 'todo goal loop',
+      trace: 'processes load',
+      terminal: 'shell console powershell cmd bash',
+      stash: 'composer aside later draft',
+      sendAndDraft: 'composer submit',
+      settings: 'preferences options',
+      appearance: 'theme material buttons toolbar',
+      taskManager: 'cpu gpu ram memory disk storage network processes usage',
+      archived: 'archive restore unarchive old hidden',
+      reopen: 'undo closed restore unarchive last',
+      providers: 'accounts login install',
+      pair: 'phone link devices',
+      tour: 'onboarding guide tour intro',
+      archive: 'close remove',
+      plugin: 'plugin extension'
+    },
     find: 'Find in this thread',
     terminal: 'Show or hide the terminal',
     commands: 'Commands',

@@ -661,6 +661,20 @@
     put(stashed);
   }
 
+  /** The palette's Stash and Send rows: each ask runs once, on the composer of the store that asked. */
+  let composerAsk = untrack(() => ({ store, serial: store.composerRequest.serial }));
+  $effect(() => {
+    const owner = store;
+    const request = owner.composerRequest;
+    const fresh = composerAsk.store === owner && request.serial !== composerAsk.serial;
+    composerAsk = { store: owner, serial: request.serial };
+    if (!fresh) return;
+    untrack(() => {
+      if (request.command === 'stash') stash();
+      else submitAndDraft();
+    });
+  });
+
   /** Prompt commands complete the box; other commands execute and close the menu. */
   function pickSlash(item: PaletteItem) {
     const completion = slashCompletion(item);

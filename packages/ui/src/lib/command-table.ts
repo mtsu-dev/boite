@@ -26,6 +26,11 @@ export function drawerCommandAvailable(store: Store): boolean {
   return store.owner || store.boardAvailable();
 }
 
+function requestComposer(store: Store, command: 'stash' | 'send-and-draft'): void {
+  store.showChat();
+  store.composerRequest = { command, serial: store.composerRequest.serial + 1 };
+}
+
 // Labels are read when requested so a language change reaches keyboard settings.
 const commandTable: readonly CommandDefinition[] = [
   { id: 'new-thread', label: () => strings.palette.newThread, run: (store) => {
@@ -43,8 +48,9 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'tasks', label: () => strings.keyboard.commands.tasks, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('tasks'); } },
   { id: 'close-surface', label: () => strings.keyboard.commands.closeSurface },
   { id: 'settings', label: () => strings.palette.settings, run: (store) => { store.showSettings(); } },
-  { id: 'stash', label: () => strings.keyboard.commands.stash },
-  { id: 'send-and-draft', label: () => strings.keyboard.commands.sendAndDraft },
+  // A chord reaches the composer's own handler first; the palette asks the open composer (`composerRequest`).
+  { id: 'stash', label: () => strings.keyboard.commands.stash, run: (store) => { requestComposer(store, 'stash'); } },
+  { id: 'send-and-draft', label: () => strings.keyboard.commands.sendAndDraft, run: (store) => { requestComposer(store, 'send-and-draft'); } },
   // A paired device adds too once its core allows it (`deviceProjects`).
   { id: 'add-project', label: () => strings.palette.addProject, run: (store) => { if (store.addsProjects) store.projectPickerOpen = true; } },
   { id: 'pin', label: () => strings.keyboard.commands.pin, run: (store) => { const open = store.openThread; if (open) void store.pin(open.id, !open.pinned); } },

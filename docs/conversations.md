@@ -141,6 +141,11 @@ Mentions in messages shows the best matching message in each conversation,
 including archives. Put a phrase in double quotes to find its words together.
 Choose a mention to open the conversation at that message.
 
+The same list runs commands, found by their name or by other words for what
+they do, in the app's language: in French, `parametres` finds Open settings.
+With a conversation or a draft open, it also holds Send the message and Stash
+the composer text, which act on the message box as their shortcuts do.
+
 ## Drafts without a project
 
 The preset you chose in the tour decides where a new device opens: Drafts,

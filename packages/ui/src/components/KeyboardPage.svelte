@@ -9,6 +9,7 @@
   import { openOwnFile } from '../lib/links';
   import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordParts, commandsMeet, isMac } from '../lib/keybindings';
   import { recordingWheel } from '../lib/zoom';
+  import { experimentOn } from '../lib/experiments.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -38,6 +39,8 @@
     return COMMAND_GROUPS.map((group) => ({
       id: group.id,
       rows: group.commands
+        // Import a session is an experiment: off, it has nothing to run, as the palette offers it nothing.
+        .filter((id) => id !== 'import-session' || experimentOn('session-import'))
         .map((id) => ({ id, label: commandLabel(id), parts: partsOf(id), custom: store.bindings[id].custom, wheel: isWheelCommand(id) }))
         .filter((row) => needle === '' || row.label.toLowerCase().includes(needle) || row.id.includes(needle) || (row.parts?.join('+').toLowerCase().includes(needle) ?? false))
     })).filter((group) => group.rows.length > 0);
