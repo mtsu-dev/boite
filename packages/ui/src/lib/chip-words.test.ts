@@ -1,0 +1,53 @@
+import { afterEach, expect, test } from 'vitest';
+import { CHIPS_TIGHT, fitChipWords } from './chip-words';
+
+/** A row whose widths jsdom does not lay out: the test says them, words shown or not. */
+function row(widths: { row: number; box: number; label: number; labelBox: number; tightRow?: number }): HTMLElement {
+  const node = document.createElement('div');
+  node.innerHTML = '<div class="picker"><button class="trigger"><span class="label">Echo</span></button></div><div class="effort"><button class="trigger"><span class="ui-label">Effort High</span></button></div>';
+  const label = node.querySelector<HTMLElement>('.label')!;
+  const tight = () => node.classList.contains(CHIPS_TIGHT);
+  Object.defineProperty(node, 'scrollWidth', { get: () => tight() ? widths.tightRow ?? widths.row : widths.row });
+  Object.defineProperty(node, 'clientWidth', { get: () => widths.box });
+  Object.defineProperty(label, 'scrollWidth', { get: () => widths.label });
+  Object.defineProperty(label, 'clientWidth', { get: () => widths.labelBox });
+  document.body.append(node);
+  return node;
+}
+
+afterEach(() => { document.body.innerHTML = ''; });
+
+test('a narrow row whose words fit keeps them', () => {
+  const node = row({ row: 380, box: 420, label: 40, labelBox: 40 });
+  const stop = fitChipWords(node);
+  expect(node.classList.contains(CHIPS_TIGHT)).toBe(false);
+  stop();
+});
+
+test('a row the words overflow drops them', () => {
+  const node = row({ row: 520, box: 420, label: 40, labelBox: 40, tightRow: 300 });
+  const stop = fitChipWords(node);
+  expect(node.classList.contains(CHIPS_TIGHT)).toBe(true);
+  stop();
+});
+
+test('a model name cut short by the words drops them', () => {
+  const node = row({ row: 420, box: 420, label: 180, labelBox: 60 });
+  const stop = fitChipWords(node);
+  expect(node.classList.contains(CHIPS_TIGHT)).toBe(true);
+  stop();
+});
+
+test('the words come back once the row is wide enough again, measured shown', async () => {
+  const widths = { row: 520, box: 420, label: 40, labelBox: 40, tightRow: 300 };
+  const node = row(widths);
+  const stop = fitChipWords(node);
+  expect(node.classList.contains(CHIPS_TIGHT)).toBe(true);
+  widths.box = 600;
+  // A word changed: the row is read again on the next frame.
+  node.querySelector('.ui-label')!.textContent = 'Effort Low';
+  await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(node.classList.contains(CHIPS_TIGHT)).toBe(false);
+  stop();
+});

@@ -28,6 +28,7 @@
   import { machineAway } from '../lib/machine-away';
   import { declineHint } from '../lib/composer-placeholder';
   import { repliesOf } from '../lib/question-reply.svelte';
+  import { fitChipWords } from '../lib/chip-words';
   import { workspace } from '../lib/workspace.svelte';
   import PluginSlotButtons from './PluginSlotButtons.svelte';
 
@@ -325,7 +326,7 @@
   {/key}
   <!-- The model chip stays named while the box answers a question: the next turn runs on it. -->
   <!-- One row on a phone as on a desktop: what runs the turn (model, effort), then how it runs (permission) with the context at the end. -->
-  <div class="chips">
+  <div class="chips" {@attach fitChipWords}>
     <div class="line runs">
     <!-- A bot's model is its own setting: a pick saves it there, as its settings page does. -->
     <ModelPicker bind:this={chip} {store} {choice} disabled={picking} readonly={botLocked} hint={botHint} onpick={pick} />
@@ -541,14 +542,14 @@
   @container composer (max-width: 480px) {
     .bar, .tools { gap: 6px; }
   }
-  /* A desktop composer under 520 px, too narrow for "Effort High" and the mode's
-     words beside the model, keeps the effort and mode chips to their icons and
-     tooltips: the words would wrap the row and drop send half a row below the
-     chips. A phone's chips keep their words. */
+  /* A desktop composer under 520 px keeps the effort and mode chips' words while
+     the row holds them, and drops them to their icons and tooltips only once it
+     cannot (`fitChipWords` sets tight): the words would wrap the row and drop
+     send half a row below the chips. A phone's chips keep their words. */
   @media (min-width: 721px) {
     @container composer (max-width: 520px) {
-      .chips :global(:is(.effort, .permission) > .trigger > .ui-label) { display: none; }
-      .bar .chips :global(:is(.effort, .permission) > .trigger) { padding: 0 9px; }
+      .chips:global(.tight) :global(:is(.effort, .permission) > .trigger > .ui-label) { display: none; }
+      .bar .chips:global(.tight) :global(:is(.effort, .permission) > .trigger) { padding: 0 9px; }
     }
     /* Under that the row never wraps: a wrapped chip took a row of its own between the field and the buttons,
        starting past the "+". The model is the one value with words left, so it is the one that gives: its name
