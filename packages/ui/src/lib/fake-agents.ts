@@ -1,6 +1,8 @@
 import { savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
 import { FakeNotebooks, notedMemory } from './fake-client/notebooks';
+import { FakeDomains } from './fake-client/domains';
+import { FakeReceipts } from './fake-client/receipts';
 import { FakeOpenItems } from './fake-client/open-items';
 import type {
   AgentAccountGrant, AgentBuiltin, AgentSchedule, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
@@ -69,6 +71,8 @@ export class FakeAgents {
   /** Each mochi's open list, in its brain, and the tidy's notes (fake-client/open-items.ts). */
   private openItems = new FakeOpenItems(agentId => this.getBrain(agentId).path, message => this.refuse(message), threadId => this.ownerOf(threadId), agentId => { const c = this.runtime(agentId); return c.autoMemory !== false && c.nightlyTidy !== false; });
   private notebooks = new FakeNotebooks(agentId => `${this.getBrain(agentId).path}/notebooks`, message => this.refuse(message), threadId => this.ownerOf(threadId), agentId => this.openItems.archived(agentId));
+  /** A merged mochi's domains and its `domains.json` (fake-client/domains.ts). */
+  private domains = new FakeDomains({ profile: id => this.profile(id), find: id => this.profiles.get(id), routines: agentId => [...this.routines.values()].filter(routine => routine.agentId === agentId), merged: agentId => this.merges.info(agentId), notebooks: this.notebooks, bump: () => this.bump() });
   private grants: AgentAccountGrant[] = [];
   private entrusted: AgentEntrustment[] = [];
   private limits: AgentsSnapshot['limits'] = { paused: false };
@@ -85,7 +89,7 @@ export class FakeAgents {
   private brainFolder: string | null = null;
   /** Each agent's folder under a chosen root, named after it the first time it was placed there. */
   private placed = new Map<string, string>();
-  private receipts = new Map<string, { fingerprint: string; result: unknown }>();
+  private receipts = new FakeReceipts(message => this.refuse(message));
   private merges: FakeAgentMerges = this.mergeHost();
   private revision = 0;
   private sequence = 0;
@@ -362,6 +366,7 @@ export class FakeAgents {
     'agents.brain.root': p => this.moveBrains(p),
     'agents.memory.note': p => this.note(p),
     ...this.notebooks.handlers,
+    ...this.domains.handlers,
     ...this.openItems.handlers,
     'agents.routine.save': p => this.saveRoutine(p),
     'agents.routine.remove': p => this.removeRoutine(p),
@@ -384,8 +389,8 @@ export class FakeAgents {
       return { cancelled };
     },
     'agents.merge.preview': p => this.merges.preview(p),
-    'agents.merge': p => p.requestId === undefined ? this.merges.merge(p) : this.once(p.requestId, { agentIds: p.agentIds, into: p.into, name: p.name }, () => this.merges.merge(p)),
-    'agents.merge.undo': p => p.requestId === undefined ? this.merges.undo(p.agentId) : this.once(p.requestId, { agentId: p.agentId }, () => this.merges.undo(p.agentId)),
+    'agents.merge': p => p.requestId === undefined ? this.merges.merge(p) : this.receipts.once(p.requestId, { agentIds: p.agentIds, into: p.into, name: p.name }, () => this.merges.merge(p)),
+    'agents.merge.undo': p => p.requestId === undefined ? this.merges.undo(p.agentId) : this.receipts.once(p.requestId, { agentId: p.agentId }, () => this.merges.undo(p.agentId)),
   };
 
   /** The core's `agents.move.queue`: the same checks now, the move once the bot's threads are all idle, at once for an idle one. */
@@ -433,6 +438,7 @@ export class FakeAgents {
       ...(this.pictures.has(agent.avatar.trim()) ? { picture: this.pictures.get(agent.avatar.trim())! } : {}),
       notebooks: this.notebooks.list(agent.id).notebooks.map(book => ({ name: book.name, text: this.notebooks.get(agent.id, { name: book.name }).text })),
       open: { file: this.openItems.file(agent.id), archived: this.openItems.archived(agent.id) },
+      ...(this.domains.file(agent.id) ? { domains: this.domains.file(agent.id)! } : {}),
     };
     const landed = found.agents.receive(parcel, found.name);
     for (const [id, session] of [...this.sessions]) {
@@ -443,7 +449,7 @@ export class FakeAgents {
     for (const [id, routine] of [...this.routines]) if (routine.agentId === agent.id) this.routines.delete(id);
     for (const store of [this.triggers, this.mail]) store.removeForAgent(agent.id);
     // As the core, which moves its brain folder out: nothing of the bot stays on the machine it left, its notebooks, open list and desk included.
-    for (const store of [this.notebooks, this.openItems]) store.forget(agent.id);
+    for (const store of [this.notebooks, this.openItems, this.domains]) store.forget(agent.id);
     this.watches = this.watches.filter(watch => watch.agentId !== agent.id);
     this.entrusted = this.entrusted.filter(entry => entry.agentId !== agent.id);
     for (const map of [this.profiles, this.brains, this.configs, this.problems, this.unread, this.spend, this.passes, this.placed, this.queued]) map.delete(agent.id);
@@ -495,6 +501,7 @@ export class FakeAgents {
     // Its whole brain folder, as a machine with `features.botMoveBrain` takes it.
     for (const book of parcel.notebooks ?? []) this.notebooks.put(agent.id, book.name, book.text);
     if (parcel.open) this.openItems.adopt(agent.id, parcel.open.file, parcel.open.archived);
+    if (parcel.domains) this.domains.put(agent.id, parcel.domains);
     if (parcel.config) this.configs.set(agent.id, parcel.config);
     for (const routine of parcel.routines) {
       const copy = { ...this.stamp(routine, undefined, 'routine'), lastTurnId: null };
@@ -762,7 +769,7 @@ export class FakeAgents {
     return { removed: true };
   }
   private runRoutine(p: RpcParams<'agents.routine.run'>): RpcResult<'agents.routine.run'> {
-    return this.once(p.requestId, p, () => {
+    return this.receipts.once(p.requestId, p, () => {
       const routine = this.routines.get(p.routineId);
       if (!routine) this.refuse(`routineId: unknown routine ${p.routineId}`);
       if (this.profile(routine.agentId).status === 'archived') this.refuse('routine: its agent is archived');
@@ -847,6 +854,7 @@ export class FakeAgents {
       get profiles() { return agents.profiles; },
       get brains() { return agents.brains; },
       get notebooks() { return agents.notebooks; },
+      get domains() { return agents.domains; },
       get routines() { return agents.routines; },
       get triggers() { return agents.triggers; },
       get mail() { return agents.mail; },
@@ -886,15 +894,5 @@ export class FakeAgents {
     const reaches = projectId !== null && (this.profiles.get(agentId)?.projectIds ?? []).includes(projectId);
     this.watches = this.watches.flatMap(w => w.agentId !== agentId || w.threadId !== threadId || w.origin !== 'entrusted' ? [w]
       : reaches ? [{ ...w, origin: 'followed' as const }] : []);
-  }
-  private once<T>(requestId: string, value: unknown, run: () => T): T {
-    if (!/^[A-Za-z0-9_-]{8,128}$/.test(requestId)) this.refuse('requestId: expected 8 to 128 letters, numbers, underscores or hyphens');
-    const fingerprint = JSON.stringify(value);
-    const previous = this.receipts.get(requestId);
-    if (previous) {
-      if (previous.fingerprint !== fingerprint) this.refuse('requestId already used with different input');
-      return structuredClone(previous.result) as T;
-    }
-    const result = run(); this.receipts.set(requestId, { fingerprint, result: structuredClone(result) }); return result;
   }
 }

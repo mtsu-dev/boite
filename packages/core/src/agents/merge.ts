@@ -32,10 +32,10 @@
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  AGENT_DAILY_BUDGET, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOK_NAME_MAX, AGENT_NOTEBOOKS_MAX, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_ITEMS_MAX, AGENT_OPEN_MAX,
+  AGENT_DAILY_BUDGET, AGENT_DOMAINS_FILE, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOK_NAME_MAX, AGENT_NOTEBOOKS_MAX, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_ITEMS_MAX, AGENT_OPEN_MAX,
   AGENT_OPEN_TEXT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
-  mergedAgentRights, agentFaceAvatar, notebookName, openItemLine, parseOpenItem, domainRulesLines, mergedRulesFile, rulesTogether, spentAgentRoutine, strictestPermissionMode,
-  type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams, type AgentMergePlan, type AgentMergePreview, type AgentMergeProblem,
+  mergedAgentRights, mergedInstructions, mergedRole, agentFaceAvatar, notebookName, openItemLine, parseOpenItem, domainRulesLines, mergedRulesFile, rulesTogether, spentAgentRoutine, strictestPermissionMode,
+  type AgentDomainsFile, type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams, type AgentMergePlan, type AgentMergePreview, type AgentMergeProblem,
   type AgentMergeResult, type AgentMergeUndoBlock, type AgentOpenItem, type AgentProfile, type AgentRoutine, type AgentRuntimeConfig, type AgentSession,
   type AgentTrigger, type RpcParams, type RpcResult,
 } from '@boite/contracts';
@@ -61,15 +61,14 @@ const MERGED_INTO = 'agents:merged-into:';
 /** What a turn reads of AGENTS.md (`AGENTS_MD_MAX` in `context.ts`) and the skills its context lists (`SKILLS_MAX`). */
 const RULES_MAX = 32_000;
 const SKILLS_MAX = 50;
-/** The projects a profile holds (`saveProfile`), its name and domain. */
+/** The projects a profile holds (`saveProfile`) and its name. */
 const PROJECTS_MAX = 50;
 const NAME_MAX = 100;
-const DOMAIN_MAX = 500;
 /** An old mochi's notebook name, short enough for `-<part>` and for the names it prefixes. */
 const SLUG_MAX = 24;
 const ORDER: Record<AgentOpenItem['state'], number> = { 'waits user': 0, doing: 1, 'waits other': 2 };
 /** The brain entries the merge writes itself; any other is copied. */
-const OWN = new Set(['agents.md', 'memory.md', AGENT_OPEN_FILE.toLowerCase(), MEMORY_ARCHIVE.toLowerCase(), NOTEBOOKS, 'skills', 'runs']);
+const OWN = new Set(['agents.md', 'memory.md', AGENT_OPEN_FILE.toLowerCase(), MEMORY_ARCHIVE.toLowerCase(), AGENT_DOMAINS_FILE, NOTEBOOKS, 'skills', 'runs']);
 /** A temporary file `rewriteBrainFile` left behind. */
 const TEMPORARY = TEMPORARY_FILE;
 
@@ -430,6 +429,12 @@ export class BotMerges {
       });
       domainParts.set(source, partNames);
     }
+    // The list of its domains, a card each in its settings (`agents/domains.ts`).
+    const domainList: AgentDomainsFile = { v: 1, at, domains: sources.map(source => ({
+      notebook: source.slug, parts: domainParts.get(source)!.slice(1), name: source.agent.name, from: source.agent.name, agentId: source.agent.id,
+      avatar: agentFaceAvatar(source.agent.id, source.agent.avatar), routineIds: routines.filter(routine => source.routines.includes(routine.from)).map(routine => routine.id),
+    })) };
+    texts.set(AGENT_DOMAINS_FILE, `${JSON.stringify(domainList, null, 2)}\n`);
 
     // Their own notebooks, a name two of them share taken apart.
     const ownNotebooks = place(sources, source => source.notebooks, entry => entry, shelf);
@@ -655,15 +660,11 @@ export class BotMerges {
     const permissionMode = strictestPermissionMode(olds.map(agent => agent.selection.permissionMode));
     const selection = { ...into.selection, permissionMode };
     const rights = mergedAgentRights(olds.map(agent => agent.rights));
-    const domain = olds.map(agent => agent.domain.trim() ? `${agent.name}: ${agent.domain.trim().split('\n')[0]}` : agent.name).join('; ');
-    const instructions = [
-      `You are ${name}, made on ${day(at)} from ${names(olds.map(agent => agent.name))}, which are archived.`,
-      'Each one\'s role, instructions and memory are now its notebook:',
-      ...sources.map(source => `- ${source.agent.name}: notebook ${source.slug} (\`boite mochi memory --domain ${source.slug}\`)`),
-      'When a subject of one of those domains comes up, read its notebook first and follow the instructions there for that domain.',
-    ].join('\n');
+    // Its role starts as its domains' names; each one's role stays in its notebook. Its instructions start with where each notebook is.
+    const domain = mergedRole(olds.map(agent => agent.name));
+    const instructions = mergedInstructions(name, day(at), sources.map(source => ({ from: source.agent.name, notebook: source.slug })));
     const profile = records.adopt('profile', agentId, {
-      name, domain: domain.length > DOMAIN_MAX ? `${domain.slice(0, DOMAIN_MAX - 1)}…` : domain, instructions,
+      name, domain, instructions,
       avatar: agentFaceAvatar(into.id, into.avatar), selection, status: olds.every(agent => agent.status === 'paused') ? 'paused' : 'active',
       projectIds: this.#projects(olds),
       ...(into.pinned === true ? { pinned: true } : {}),

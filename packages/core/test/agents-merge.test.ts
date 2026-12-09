@@ -193,7 +193,8 @@ test('three mochis become one: a light map, a notebook each, their open items, s
   // 1, 9, 10: a new mochi, its own thread; face, route and account of the menu mochi, the strictest mode, the sum of the budgets.
   const merged = ws.records.get('profile', result.agentId);
   expect(merged).toMatchObject({ name: 'Atelier', avatar: '🦊', status: 'active', projectIds: [s.site.id, s.handbook.id], selection: { ...s.ops.selection, permissionMode: 'default' } });
-  expect(merged.domain).toBe('Ops: Ops domain; Docs: Docs domain; Garden: Garden domain');
+  // Its role is its domains' names; each one's own stays in its notebook.
+  expect(merged.domain).toBe('Ops, Docs, Garden');
   expect(merged.instructions).toContain('- Docs: notebook docs (`boite mochi memory --domain docs`)');
   expect(ws.sessionOf(merged.id)!.threadId).toBe(result.threadId);
   expect(h.core.journal.getThread(result.threadId)!.archived).toBe(false);

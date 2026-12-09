@@ -27,7 +27,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { AGENT_OPEN_FILE, notebookName, parseOpenItem, type AgentMovePreview, type Os } from '@boite/contracts';
+import { AGENT_DOMAINS_FILE, AGENT_OPEN_FILE, notebookName, parseOpenItem, type AgentMovePreview, type Os } from '@boite/contracts';
 import { refused } from '../errors.ts';
 import { checkBrainPath, createBrainFile, readBrainBytes, rewriteBrainFile, TEMPORARY_FILE } from './brain-files.ts';
 import { MEMORY_ARCHIVE } from './context.ts';
@@ -261,7 +261,8 @@ export function brainCounts(files: readonly BrainFile[], open: string | null): A
   const skills = new Set<string>(), runs = new Set<string>();
   for (const { path } of files) {
     const names = path.split('/');
-    if (names.length === 1 && (PLAIN_FILES.includes(path) || path === AGENT_OPEN_FILE)) continue;
+    // `domains.json` lists a merged mochi's domains, which its notebooks hold: counted with them, not as a file of its own.
+    if (names.length === 1 && (PLAIN_FILES.includes(path) || path === AGENT_OPEN_FILE || path === AGENT_DOMAINS_FILE)) continue;
     if (names[0] === NOTEBOOKS && names.length === 2 && path.endsWith('.md')) {
       const name = names[1]!.slice(0, -3);
       const checked = notebookName(name);

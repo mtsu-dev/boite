@@ -1,6 +1,6 @@
 import {
   AGENT_BRAIN_RULES, AGENT_DAILY_BUDGET, AGENT_NOTEBOOKS_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
-  agentFaceAvatar, domainRulesLines, mergedAgentRights, mergedRulesFile, nextAgentOccurrence, notebookName, RpcErrorCode, rulesTogether, spentAgentRoutine, strictestPermissionMode,
+  agentFaceAvatar, domainRulesLines, mergedAgentRights, mergedInstructions, mergedRole, mergedRulesFile, nextAgentOccurrence, notebookName, RpcErrorCode, rulesTogether, spentAgentRoutine, strictestPermissionMode,
   type AgentAccountGrant, type AgentBrain, type AgentEntrustment, type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams,
   type AgentMergePlan, type AgentMergeProblem, type AgentMergeResult, type AgentMergeUndoBlock, type AgentProfile, type AgentRecord, type AgentRoutine,
   type AgentRuntimeConfig, type AgentWatch, type RpcParams, type RpcResult,
@@ -8,6 +8,7 @@ import {
 import { RpcFailure } from './client';
 import type { FakeAgentMailboxes } from './fake-agent-mail';
 import type { FakeAgentTriggers } from './fake-agent-triggers';
+import type { FakeDomains } from './fake-client/domains';
 import type { FakeNotebooks } from './fake-client/notebooks';
 
 /** The core's merge texts (`agents/merge.ts`): why a mochi is not merged now, why an undo is refused, and the merged mochi's first wake. */
@@ -52,6 +53,7 @@ export interface FakeMergeHost {
   readonly profiles: Map<string, AgentProfile>;
   readonly brains: Map<string, AgentBrain>;
   readonly notebooks: FakeNotebooks;
+  readonly domains: FakeDomains;
   readonly routines: Map<string, AgentRoutine>;
   readonly triggers: FakeAgentTriggers;
   readonly mail: FakeAgentMailboxes;
@@ -168,7 +170,7 @@ export class FakeAgentMerges {
       `# ${name}: map`, '', `${name} was made on ${day} from ${olds.map(agent => agent.name).join(', ')}. Each one's role, instructions and memory are now its notebook: read it with \`boite mochi memory --domain <name>\` when its subject comes up.`,
       '', '## Domains', '', ...olds.map((agent, index) => `- ${agent.name}${agent.domain.trim() ? ` (${agent.domain.trim().split('\n')[0]!.slice(0, 120)})` : ''}: notebook ${slugs[index]}`), '',
     ].join('\n');
-    return { plan, olds, slugs, books, routines, triggers, projects, rights, map, rules };
+    return { plan, olds, slugs, books, routines, triggers, projects, rights, map, rules, day };
   }
 
   merge(p: AgentMergeParams): AgentMergeResult {
@@ -189,15 +191,14 @@ export class FakeAgentMerges {
       if (blocked) h.refuse(`agentIds: ${agent.name} cannot be merged now: ${MERGE_BLOCKS[blocked]}`);
     }
     const layout = this.#layout(order, name);
+    const at = Date.now();
     if (layout.plan.problems.length) h.refuse('agents.merge: the merged mochi would pass what a mochi holds; nothing was merged');
     const into = layout.olds[0]!;
     const permissionMode = strictestPermissionMode(layout.olds.map(agent => agent.selection.permissionMode));
-    const domain = layout.olds.map(agent => agent.domain.trim() ? `${agent.name}: ${agent.domain.trim().split('\n')[0]}` : agent.name).join('; ');
+    // As the core: its role starts as its domains' names, its instructions with where each one's notebook is.
     const agent = h.stamp({
-      name, domain: domain.length > 500 ? `${domain.slice(0, 499)}…` : domain, avatar: agentFaceAvatar(into.id, into.avatar), selection: { ...into.selection, permissionMode },
-      instructions: [`You are ${name}, made from ${layout.olds.map(old => old.name).join(', ')}, which are archived.`, 'Each one\'s role, instructions and memory are now its notebook:',
-        ...layout.olds.map((old, index) => `- ${old.name}: notebook ${layout.slugs[index]} (\`boite mochi memory --domain ${layout.slugs[index]}\`)`),
-        'When a subject of one of those domains comes up, read its notebook first and follow the instructions there for that domain.'].join('\n'),
+      name, domain: mergedRole(layout.olds.map(old => old.name)), avatar: agentFaceAvatar(into.id, into.avatar), selection: { ...into.selection, permissionMode },
+      instructions: mergedInstructions(name, layout.day, layout.olds.map((old, index) => ({ from: old.name, notebook: layout.slugs[index]! }))),
       status: layout.olds.every(old => old.status === 'paused') ? 'paused' as const : 'active' as const, projectIds: layout.projects,
       ...(into.pinned === true ? { pinned: true } : {}), ...(into.notify !== undefined ? { notify: into.notify } : {}), ...(into.watchMinutes != null ? { watchMinutes: into.watchMinutes } : {}),
       ...(layout.rights !== null ? { rights: layout.rights } : {}),
@@ -216,12 +217,18 @@ export class FakeAgentMerges {
     h.grants = h.grants.map(grant => grant.agentIds !== null && (order.every(id => grant.agentIds!.includes(id)) || (grant.accountId === agent.selection.accountId && grant.agentIds.includes(into.id)))
       ? { ...grant, agentIds: [...grant.agentIds, agent.id] } : grant);
     h.gatherConnectors(agent.id, order);
+    const copied = new Map<string, string[]>();
     for (const routine of layout.routines) {
       const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, ...kept } = routine.from;
       const nextAt = !routine.enabled ? null : kept.nextAt ?? (kept.schedule.kind === 'once' ? null : nextAgentOccurrence(kept.schedule, Date.now()));
       const copy = h.stamp({ ...kept, agentId: agent.id, name: routine.name, enabled: routine.enabled, lastTurnId: null, nextAt, ...(routine.morning ? { builtin: 'morning' as const } : {}) }, undefined, 'routine') as AgentRoutine;
       h.routines.set(copy.id, copy);
+      copied.set(routine.from.agentId, [...copied.get(routine.from.agentId) ?? [], copy.id]);
     }
+    // Its list of domains, a card each in its settings, as the core's `domains.json`.
+    h.domains.put(agent.id, { v: 1, at, domains: layout.olds.map((old, index) => ({
+      notebook: layout.slugs[index]!, parts: [], name: old.name, from: old.name, agentId: old.id, avatar: agentFaceAvatar(old.id, old.avatar), routineIds: copied.get(old.id) ?? [],
+    })) });
     const triggers = layout.triggers.map(trigger => ({ id: trigger.id, agentId: trigger.agentId, enabled: trigger.enabled }));
     for (const trigger of layout.triggers) h.triggers.handOver(trigger.id, agent.id, trigger.enabled && h.profile(trigger.agentId).status === 'active');
     const mailboxes = h.mail.list().filter(box => order.includes(box.agentId)).map(box => ({ id: box.id, agentId: box.agentId }));
@@ -239,7 +246,7 @@ export class FakeAgentMerges {
       this.#mergedInto.set(old.id, agent.id);
     }
     this.#merges.set(agent.id, {
-      at: Date.now(), agentId: agent.id, into: into.id, from: layout.olds.map(old => ({ agentId: old.id, name: old.name, status: old.status === 'paused' ? 'paused' : 'active' })),
+      at, agentId: agent.id, into: into.id, from: layout.olds.map(old => ({ agentId: old.id, name: old.name, status: old.status === 'paused' ? 'paused' : 'active' })),
       triggers, mailboxes, entrusted, follows: [...desk.keys()],
     });
     if (agent.status === 'active') h.wake(agent.id, MERGE_PROMPT, 'event', 'Just merged');

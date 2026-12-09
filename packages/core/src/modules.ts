@@ -3,6 +3,7 @@ import type { Core } from './core.ts';
 import { requireAgent } from './threads/agentless.ts';
 import { registerPersistentAgents } from './agents/store.ts';
 import { registerNotebookMethods } from './agents/notebooks.ts';
+import { registerDomainMethods } from './agents/domains.ts';
 import { registerOpenMethods } from './agents/open-items.ts';
 import { registerTidyMethods } from './agents/tidy.ts';
 import { approveAgent, createAgent } from './agents/create.ts';
@@ -76,6 +77,7 @@ export function registerModules(core: Core): void {
   core.router.register('core.desktopUpdateStatus', () => core.desktopUpdates.snapshot());
   registerPersistentAgents(core);
   registerNotebookMethods(core);
+  registerDomainMethods(core);
   registerOpenMethods(core);
   registerTidyMethods(core);
   core.router.register('brain.status', () => core.brain.status());
