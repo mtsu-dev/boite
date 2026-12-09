@@ -4,6 +4,7 @@ import { runCommand } from './commands.svelte';
 import { errorText } from './errors';
 import { closeTabs } from './panel-close';
 import { holdingPaletteKeys, holdPaletteKeys, takePaletteKeys } from './palette-typeahead';
+import { pressedInTerminal, terminalKey } from './keybindings';
 import { isQuitChord, type QuitHold } from './quit-hold';
 import type { Store } from './store.svelte';
 import { setZoom, stepZoom, wantedZoom, ZOOM_DEFAULT, zoomKey } from './zoom';
@@ -110,7 +111,8 @@ export function handleAppKey(event: KeyboardEvent, deps: AppKeyDependencies): vo
   if (handleShellKey(event, deps)) return;
   // Each modal answers its own keys during capture before this window listener.
   if (deps.modal) return;
-  const command = deps.store.commandForKey(event);
+  // From a terminal's screen the page runs what that key reaches there: a key limited to a terminal, never one kept outside it.
+  const command = pressedInTerminal(event) ? terminalKey(deps.store.bindings, event).page : deps.store.commandForKey(event);
   if (command === null) {
     handleEscape(event, deps.store);
     return;

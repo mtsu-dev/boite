@@ -6,7 +6,9 @@ import {
   SYNCED_SETTINGS,
   RpcErrorCode,
   type BrainStatus,
+  sameKeybindingEntry,
   type KeybindingCommand,
+  type KeybindingEntry,
   type Keybindings,
   type Settings
 } from '@boite/contracts';
@@ -102,13 +104,13 @@ async function copyKeybindings(source: Client, target: Client, kept: ReadonlySet
     optional(target.call('keybindings.get', {}))
   ]);
   if (from === null || to === null) return null;
-  const write = (command: KeybindingCommand, chord: string | null | undefined) =>
+  const write = (command: KeybindingCommand, chord: KeybindingEntry | undefined) =>
     chord === undefined ? target.call('keybindings.reset', { command }) : target.call('keybindings.set', { command, chord });
   const changed: KeybindingCommand[] = [];
   let result = to;
   try {
     for (const command of KEYBINDING_COMMANDS) {
-      if (from.bindings[command] === to.bindings[command] || kept.has(`keybinding:${command}`)) continue;
+      if (sameKeybindingEntry(from.bindings[command], to.bindings[command]) || kept.has(`keybinding:${command}`)) continue;
       signal?.throwIfAborted();
       changed.push(command);
       result = await write(command, from.bindings[command]);

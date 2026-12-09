@@ -118,6 +118,34 @@ test('Ctrl+J opens the shell of the thread under the chat, hides it again, and i
   expect(store.terminalShown(threadId)).toBe(false);
 });
 
+test('a key limited to a terminal answers only there, and one kept outside a terminal leaves the press to the shell', async ({ app: _app }) => {
+  await waitFor(() => store.openThread !== null);
+  const id = `terminal:${store.openThread!.id}`;
+  await store.client!.call('keybindings.set', { command: 'settings', chord: [{ key: 'mod+,', when: 'outside-terminal' }, { key: 'f7', when: 'terminal' }] });
+  await waitFor(() => store.bindings.settings.keys.length === 2);
+  const chord = (key: string) => new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true });
+  const f7 = () => new KeyboardEvent('keydown', { key: 'F7', code: 'F7', bubbles: true, cancelable: true });
+
+  // On the page, F7 is nobody's.
+  document.body.dispatchEvent(f7());
+  flushSync();
+  expect(store.page).toBe('chat');
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true, cancelable: true }));
+  await waitFor(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true);
+  const screen = document.activeElement!;
+  const keys = vi.spyOn(store, 'writeTerminal');
+  // Ctrl+, works everywhere but here: the page leaves it to the shell and Settings stays shut.
+  screen.dispatchEvent(chord(','));
+  flushSync();
+  await Promise.resolve();
+  expect(store.page).toBe('chat');
+  // F7 works here only, ahead of the shell.
+  expect(screen.dispatchEvent(f7())).toBe(false);
+  await waitFor(() => store.page === 'settings');
+  expect(keys.mock.calls.filter(([terminal]) => terminal === id)).toEqual([]);
+  keys.mockRestore();
+});
+
 test('a marked shell shows where it is and how its last command ended, and Ctrl+Shift+H brings a past command back to the prompt', async ({ app: _app }) => {
   await waitFor(() => store.openThread !== null);
   const thread = store.openThread!;

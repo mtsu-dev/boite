@@ -59,8 +59,28 @@ itself.
   Shift only, is typing and is refused. Function keys work alone.
 - Escape cancels the recording, and the row says the shortcut did not change.
 - Ctrl+Q and the zoom keys are refused, see below.
-- Back to the default resets one command, Remove the shortcut leaves it with
-  no key, and Reset all resets everything once you confirm.
+- Back to the default resets one command, Remove the shortcut takes that key
+  away, and Reset all resets everything once you confirm.
+
+### Several shortcuts, and where each works
+
+A command can have more than one shortcut. Click Add another shortcut at the
+end of its row and press the new keys; each shortcut gets its own line, with
+its own Remove the shortcut.
+
+Beside each shortcut, Where it works sets where it applies:
+
+- Everywhere, the default. In a terminal, the terminal's own shortcuts come
+  first.
+- In a terminal: only while a terminal has the keyboard, and there ahead of
+  the shortcuts that work everywhere, the way the terminal's own do.
+- Outside a terminal: everywhere else, so a terminal gets those keys and the
+  program in it receives them.
+
+Two shortcuts may share keys when they never work in the same place, such as
+one in a terminal and one outside it. Ctrl+J, the way out of the terminal,
+always works there. The Terminal section's commands work in a terminal only and
+the wheel's takes one shortcut, so their rows offer no Where it works.
 
 ### Resize the interface with the wheel
 
@@ -86,16 +106,22 @@ path when this device cannot open it. It maps command ids to keys, or to `null` 
 ```json
 {
   "new-thread": "mod+shift+n",
-  "palette": "mod+p",
+  "palette": ["mod+p", { "key": "mod+shift+p", "when": "terminal" }],
   "sidebar": null
 }
 ```
 
+A list gives a command several shortcuts. A shortcut written as
+`{ "key": ..., "when": "terminal" }` works in a terminal only, and
+`"when": "outside-terminal"` everywhere but there; a plain string works
+everywhere.
+
 `mod` is Ctrl on Windows and Linux and Cmd on macOS. Each command's id shows
 on the Keyboard page. Boite applies a save at once, without a restart. Lines
 it cannot read appear under Refused on the Keyboard page, and the others still
-apply. An entry on keys another command already has appears there too: that
-command keeps the keys, and the refused one keeps its default. A file that is
+apply. An entry on keys another command already has where it would work appears
+there too: that command keeps the keys, and the refused one keeps its other
+shortcuts, or its default when it has none left. A file that is
 not valid JSON applies nothing until you fix it.
 
 ## What you cannot change
