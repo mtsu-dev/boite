@@ -21,7 +21,7 @@
  */
 import { isAbsolute } from 'node:path';
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk/unstable';
-import type { NativeAgentUpdate, ProviderDescriptor, ToolStatus } from '@boite/contracts';
+import type { NativeAgentUpdate, ProviderDescriptor, ThreadContextMode, ToolStatus } from '@boite/contracts';
 import { compareVersions } from '../providers/install-latest.ts';
 
 export function isAntigravity(provider: ProviderDescriptor): boolean {
@@ -45,10 +45,20 @@ export const ANTIGRAVITY_CLIENT_INFO = { name: 'zed', version: '0.0.0' } as cons
  * The `_meta` of a `session/new` or `session/load`. From 1.4.2 the agent
  * writes `skills/system/run-workflow/SKILL.md` into the project unless its
  * `run_workflow` tool is off, so it goes off for every release that has it.
+ * A context mode's tool list (Antigravity's own names, `light` resolves to
+ * `ANTIGRAVITY_LIGHT_TOOLS`) goes as `enabledTools`, which keeps those
+ * built-ins alone; an empty one keeps none. Leaving out `invoke_subagent`
+ * also drops the browser subagent and its MCP server. An older or unnamed
+ * release takes no `_meta`, and would start with every tool, so a list there
+ * refuses the session instead.
  */
-export function antigravitySessionMeta(version: string | null): { antigravity: { disabledTools: string[] } } | undefined {
-  if (version === null || !/^\d+\.\d+\.\d+/.test(version) || compareVersions(version, '1.4.2') < 0) return undefined;
-  return { antigravity: { disabledTools: ['run_workflow'] } };
+export function antigravitySessionMeta(version: string | null, mode?: ThreadContextMode | null): { antigravity: { disabledTools: string[]; enabledTools?: string[] } } | undefined {
+  const tools = mode?.tools;
+  if (version === null || !/^\d+\.\d+\.\d+/.test(version) || compareVersions(version, '1.4.2') < 0) {
+    if (tools) throw new Error(`context.tools: Antigravity ${version === null ? 'of an unknown version' : version} cannot start with only some of its tools; that needs 1.4.2 or later`);
+    return undefined;
+  }
+  return { antigravity: { disabledTools: ['run_workflow'], ...(tools ? { enabledTools: tools.filter(tool => tool !== 'run_workflow') } : {}) } };
 }
 
 /** A tool's text is bounded at this, the tail kept: the end of a log is the part that matters. */

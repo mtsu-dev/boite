@@ -1,4 +1,4 @@
-import { CONTEXT_TRIMMABLE_PROTOCOLS, GOAL_TRACKER_DEFAULTS, defaultTrackerModel } from '@boite/contracts';
+import { contextTrimsAll, GOAL_TRACKER_DEFAULTS, defaultTrackerModel } from '@boite/contracts';
 import type { GoalChecklist, ThreadActivity, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { messageOf, refused } from './errors.ts';
@@ -300,7 +300,7 @@ export class GoalTracker {
   #create(parent: ThreadSummary, goal: Goal, list: GoalChecklist, route: ChildRoute): string {
     const provider = this.#core.providers.require(route.providerId);
     // No guides, servers or hooks where the agent can leave them out, and one harmless tool: a pass reads only its prompt.
-    const context = CONTEXT_TRIMMABLE_PROTOCOLS.includes(provider.protocol) ? { preset: 'neutral', tools: ['Read'], rules: TRACKER_RULES } : { drop: ['guides'], rules: TRACKER_RULES };
+    const context = contextTrimsAll(provider) ? { preset: 'neutral', tools: ['Read'], rules: TRACKER_RULES } : { drop: ['guides'], rules: TRACKER_RULES };
     const id = this.#core.delegation.createChild(parent, route, `Checklist · ${goal.objective}`.replace(/\s+/g, ' ').slice(0, 120), child => { this.#trackers.set(child, parent.id); }, context);
     Object.assign(list, { threadId: id, model: `${route.providerId}/${route.model ?? 'default'}`, effort: route.effort ?? null });
     return id;

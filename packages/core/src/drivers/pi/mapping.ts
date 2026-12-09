@@ -101,9 +101,14 @@ export function sessionDirOf(ctx: { account: Pick<SessionContext['account'], 'is
 /**
  * What a thread in a context mode leaves out on pi's command line. pi has no
  * approval gate in RPC mode, so a thread with no tool (`TOOL_FREE_CONTEXT`)
- * starts with none at all. Extensions, pi's way to MCP servers and hooks, go
- * with either; its context files, skills and prompt templates with instructions.
- * A mode a request may ask of pi drops guides alone, which leaves all of this.
+ * starts with none at all, and a tool list becomes `--tools` (pi's own names;
+ * `light` resolves to `PI_LIGHT_TOOLS`). `--no-mcp` turns off pi's built-in
+ * MCP extension alone, so `light` keeps the user's hook extensions;
+ * `--no-extensions` drops every discovered extension, while the ones Boite
+ * passes with `--extension` still load. Instructions go with the context
+ * files, skills and prompt templates, and an empty `--append-system-prompt`
+ * stands in for `APPEND_SYSTEM.md`, which pi reads only when no such flag is
+ * given (`resource-loader.ts`).
  *
  * `mochi`: a mochi's own turn drops the instructions too. Its extensions stay:
  * one module can bring an MCP server, a hook and a guard at once, and pi
@@ -111,10 +116,12 @@ export function sessionDirOf(ctx: { account: Pick<SessionContext['account'], 'is
  */
 export function contextArgs(mode: ThreadContextMode | null | undefined, mochi = false): string[] {
   if (!mode && !mochi) return [];
+  const tools = mode?.tools ?? null;
   return [
-    ...(mode?.tools?.length === 0 ? ['--no-tools'] : []),
-    ...(!mode || (mode.mcp && mode.hooks) ? [] : ['--no-extensions']),
-    ...(mode?.instructions !== false && !mochi ? [] : ['--no-context-files', '--no-skills', '--no-prompt-templates']),
+    ...(tools === null ? [] : tools.length === 0 ? ['--no-tools'] : ['--tools', tools.join(',')]),
+    ...(mode?.mcp === false ? ['--no-mcp'] : []),
+    ...(mode?.hooks === false ? ['--no-extensions'] : []),
+    ...(mode?.instructions !== false && !mochi ? [] : ['--no-context-files', '--no-skills', '--no-prompt-templates', '--append-system-prompt', '']),
   ];
 }
 

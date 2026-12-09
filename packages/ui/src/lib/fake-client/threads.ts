@@ -1,5 +1,6 @@
 import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, isThreadTerminal, protectedThreadIdsError, threadActive, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
 import { noteUserMessage } from './checklist';
+import { fakeContextModeOn } from './context-mode';
 import { startAutoGoal, startsAutoGoal } from './activity';
 import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
 import { trustContactMail } from './contact-hold';
@@ -509,12 +510,11 @@ export function threadMethods(ctx: FakeContext) {
         if (!account || !provider?.available || account.status === 'unauthenticated') {
           throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the selected account is unavailable' });
         }
-        const restored = savedAccountSession(thread, account);
+        const restored = savedAccountSession(thread, account), contextMode = fakeContextModeOn(ctx, thread, provider);
         if (params.requireSavedSession === true && !restored) throw refusal('the saved session can no longer resume; review the account switch again', { field: 'accountId', expected: 'an account with a resumable session' });
         rememberAccountSession(thread);
         if (thread.background?.length) ctx.setBackground(thread, [], 'session-ended');
-        thread.accountId = account.id;
-        thread.providerId = account.providerId;
+        Object.assign(thread, { accountId: account.id, providerId: account.providerId, contextMode });
         thread.model = params.model === undefined ? defaultModel(provider) : params.model;
         thread.effort = null; thread.speed = null;
         thread.sessionId = restored?.sessionId ?? null;

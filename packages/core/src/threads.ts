@@ -57,6 +57,7 @@ import { SideQuestions } from './threads/side-questions.ts';
 import { messagePage, threadSnapshot, type MessagePage } from './threads/snapshot.ts';
 import { checkEffort, checkModel, checkSpeed, defaultModel, selectionFor } from './threads/selection.ts';
 import { TurnContexts } from './threads/turn-context.ts';
+import { checkContextOn } from './context-mode.ts';
 import { TurnRunner } from './threads/turn-runner.ts';
 import { markQueuedStopped } from './threads/turn-settlement.ts';
 import { stopThreadWork } from './threads/stop-work.ts';
@@ -361,14 +362,11 @@ export class ThreadStore {
       }
       assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account, () => this.#core.providers.launcherScriptOnly(provider.id));
       next.accountId = account.id;
+      if (provider.id !== thread.providerId) next.contextMode = checkContextOn(provider, thread.contextMode, this.#core.providers.get(thread.providerId)?.name ?? thread.providerId);
       next.providerId = provider.id;
       next.model = checkModel(provider, account.id, params.model === undefined ? defaultModel(provider) : params.model);
-      next.effort = null;
-      next.speed = null;
-      next.sessionId = null;
-      next.sessionResumeAt = null;
-      next.sessionGeneration = (thread.sessionGeneration ?? 0) + 1;
-      next.context = null;
+      // A new provider starts a fresh session on its own effort and speed.
+      Object.assign(next, { effort: null, speed: null, sessionId: null, sessionResumeAt: null, sessionGeneration: (thread.sessionGeneration ?? 0) + 1, context: null });
     }
     if (params.model !== undefined && (params.model !== thread.model || switched)) {
       // A new model starts on its own default unless the call says otherwise.
