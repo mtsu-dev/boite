@@ -317,8 +317,10 @@ shellTest('a resident core finishes agent work after shell exit, is adopted, and
   let shellPid = 0; let found: CoreFile | undefined; let ownPage: BrowserPage | undefined;
   let client: Awaited<ReturnType<typeof connect>> | undefined;
   let shell: Subprocess | undefined;
-  // What the test's own core said around the close click, beside the page's decision on `shell.quit`: test IDs, statuses and a count only.
-  const atClick: { turn?: string; started?: string; thread?: string; listed?: number; at?: number; finished?: string } = {};
+  // What the test's own core said around the close click, beside the page's decision on `shell.quit`: test IDs, statuses, a count and times only.
+  const atClick: { turn?: string; started?: string; clicked?: number; thread?: string; listed?: number; sampled?: number; finished?: string } = {};
+  let sample: Promise<void> | undefined;
+  const clock = (at: number | undefined) => at === undefined ? 'never' : new Date(at).toISOString().slice(11, 23);
   try {
     const port = await freePort(); shell = spawnHiddenShellProcess(ownDataDir, port, true); shellPid = shell.pid;
     found = await waitForHealthyCore(ownDataDir, shellPid);
@@ -333,13 +335,17 @@ shellTest('a resident core finishes agent work after shell exit, is adopted, and
     await ownPage.waitFor(`document.querySelector('.app.ready') && document.querySelector('[data-testid=titlebar] .close')`);
     const started = client.next('turn.started', turn => turn.threadId === threadId, 10000);
     const finished = client.next('turn.finished', turn => turn.threadId === threadId, 30000);
-    void finished.then(turn => { atClick.finished = `${turn.id} ${turn.status} at ${new Date().toISOString().slice(11, 23)}`; }, () => {});
+    void finished.then(turn => { atClick.finished = `${turn.id} ${turn.status} at ${clock(Date.now())}`; }, () => {});
     atClick.turn = (await client.call('turns.start', { threadId, prompt: '[sleep:12000] finish after closing the window' })).id;
     atClick.started = (await started).id;
     await ownPage.waitFor(`document.querySelector('[data-testid=titlebar] .close')`);
-    const listed = await client.call('threads.list', { includeArchived: true });
-    atClick.thread = listed.find(thread => thread.id === threadId)?.status ?? 'absent';
-    atClick.listed = listed.length; atClick.at = Date.now();
+    // Read beside the click, never before it: an awaited read would delay the click and could hide the race.
+    sample = client.call('threads.list', { includeArchived: true }).then(listed => {
+      atClick.sampled = Date.now();
+      atClick.thread = listed.find(thread => thread.id === threadId)?.status ?? 'absent';
+      atClick.listed = listed.length;
+    }, () => {});
+    atClick.clicked = Date.now();
     await ownPage.evaluate(`document.querySelector('[data-testid=titlebar] .close').click()`);
     await ownPage.waitFor(`document.querySelector('[data-testid=confirm-dialog]')`);
     expect(pidAlive(shellPid)).toBe(true);
@@ -375,9 +381,10 @@ shellTest('a resident core finishes agent work after shell exit, is adopted, and
   } catch (error) {
     // A WebView2 lost near the close (1006, "the browser is closed") said nothing of the shell: its state, exit code and close records follow the failure.
     if (shellPid === 0) throw error;
-    const clicked = atClick.at === undefined ? 'not clicked' : `clicked at ${new Date(atClick.at).toISOString().slice(11, 23)}, thread ${atClick.thread}, ${atClick.listed} threads listed`;
+    await Promise.race([sample, Bun.sleep(1_000)]);
+    const read = atClick.sampled === undefined ? 'no answer' : `thread ${atClick.thread}, ${atClick.listed} threads listed, answered at ${clock(atClick.sampled)}`;
     throw withShellState(error, { dataDir: ownDataDir, pid: shellPid, child: shell }, ownPage, found?.pid,
-      [`Turn under test ${atClick.turn ?? 'not started'}, turn.started ${atClick.started ?? 'not seen'}: ${clicked}; finished ${atClick.finished ?? 'not before the failure'}`]);
+      [`Turn under test ${atClick.turn ?? 'not started'}, turn.started ${atClick.started ?? 'not seen'}: clicked at ${clock(atClick.clicked)}; test core read beside the click: ${read}; finished ${atClick.finished ?? 'not before the failure'}`]);
   } finally {
     client?.close(); await ownPage?.close();
     if (shellPid) killProcessTree(shellPid);
