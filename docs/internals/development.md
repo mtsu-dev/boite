@@ -612,9 +612,12 @@ when this PC's own core has queued, running or waiting turns. The check reads a
 fresh thread list, including agent sessions and delegated children, and asks
 too when that core cannot answer. Another machine's agents keep working after
 the window closes, so its turns and its reachability never hold the app open
-(`closingStores` in `lib/shell-quit.ts`). Close to tray still hides the window without
-quitting. The warning distinguishes resident engines, which keep working, from
-engines configured to stop with the shell.
+(`closingStores` in `lib/shell-quit.ts`). Until the boot lists the machines
+(`workspace-boot.ts`), a frame drawn from the saved copy can already take a
+close: the machine the window opens on stands for this PC then, and a window
+that does not know it yet asks as if the core could not answer. Close to tray
+still hides the window without quitting. The warning distinguishes resident
+engines, which keep working, from engines configured to stop with the shell.
 
 ### Merged pull requests
 
