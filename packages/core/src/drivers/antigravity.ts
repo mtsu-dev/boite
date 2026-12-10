@@ -45,12 +45,13 @@ export const ANTIGRAVITY_CLIENT_INFO = { name: 'zed', version: '0.0.0' } as cons
  * The `_meta` of a `session/new` or `session/load`. From 1.4.2 the agent
  * writes `skills/system/run-workflow/SKILL.md` into the project unless its
  * `run_workflow` tool is off, so it goes off for every release that has it.
- * A context mode's tool list (Antigravity's own names, `light` resolves to
- * `ANTIGRAVITY_LIGHT_TOOLS`) goes as `enabledTools`, which keeps those
- * built-ins alone; an empty one keeps none. Leaving out `invoke_subagent`
- * also drops the browser subagent and its MCP server. An older or unnamed
- * release takes no `_meta`, and would start with every tool, so a list there
- * refuses the session instead.
+ * `invoke_subagent` goes off too: Boite subagents replace the agent's own, as
+ * they do Claude's and Codex's, and that also drops the browser subagent and
+ * its MCP server. A context mode's tool list (Antigravity's own names, `light`
+ * resolves to `ANTIGRAVITY_LIGHT_TOOLS`) goes as `enabledTools`, which keeps
+ * those built-ins alone; an empty one keeps none. An older or unnamed release
+ * takes no `_meta`, and would start with every tool, so a list there refuses
+ * the session instead.
  */
 export function antigravitySessionMeta(version: string | null, mode?: ThreadContextMode | null): { antigravity: { disabledTools: string[]; enabledTools?: string[] } } | undefined {
   const tools = mode?.tools;
@@ -58,8 +59,11 @@ export function antigravitySessionMeta(version: string | null, mode?: ThreadCont
     if (tools) throw new Error(`context.tools: Antigravity ${version === null ? 'of an unknown version' : version} cannot start with only some of its tools; that needs 1.4.2 or later`);
     return undefined;
   }
-  return { antigravity: { disabledTools: ['run_workflow'], ...(tools ? { enabledTools: tools.filter(tool => tool !== 'run_workflow') } : {}) } };
+  return { antigravity: { disabledTools: [...ANTIGRAVITY_OFF_TOOLS], ...(tools ? { enabledTools: tools.filter(tool => !ANTIGRAVITY_OFF_TOOLS.includes(tool)) } : {}) } };
 }
+
+/** The built-ins every Antigravity session starts without, from 1.4.2. */
+const ANTIGRAVITY_OFF_TOOLS: readonly string[] = ['run_workflow', 'invoke_subagent'];
 
 /** A tool's text is bounded at this, the tail kept: the end of a log is the part that matters. */
 const TEXT_LIMIT = 8_000;

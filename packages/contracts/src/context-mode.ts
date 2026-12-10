@@ -217,10 +217,11 @@ export const OPENCODE_LIGHT_TOOLS: readonly string[] = ['bash', 'read', 'edit', 
 
 /**
  * Antigravity's built-in tools (`BuiltinTools`, agy_acp_server 1.5.2) but
- * `run_workflow`, which Boite always turns off, and what `light` keeps of them.
+ * `run_workflow` and `invoke_subagent`, which Boite always turns off, and what
+ * `light` keeps of them.
  */
 export const ANTIGRAVITY_TOOLS: readonly string[] = ['list_directory', 'search_directory', 'find_file', 'view_file', 'create_file', 'edit_file', 'run_command',
-  'ask_question', 'invoke_subagent', 'generate_image', 'search_web', 'read_url_content', 'schedule', 'finish'];
+  'ask_question', 'generate_image', 'search_web', 'read_url_content', 'schedule', 'finish'];
 export const ANTIGRAVITY_LIGHT_TOOLS: readonly string[] = ['run_command', 'view_file', 'create_file', 'edit_file', 'find_file', 'search_directory', 'list_directory'];
 
 const ALL: ContextAbility = { instructions: 'all', mcp: 'all', hooks: 'all', tools: 'subset', light: LIGHT_TOOLS };

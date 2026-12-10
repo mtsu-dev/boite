@@ -158,10 +158,9 @@ How each one does it:
   tool list goes as `_meta.antigravity.enabledTools` on `session/new` and
   `session/load`, from 1.4.2; an older or unnamed release refuses the session
   rather than start with every tool. `light` keeps `run_command, view_file,
-  create_file, edit_file, find_file, search_directory, list_directory`, and
-  leaving out `invoke_subagent` also drops the browser subagent and its MCP
-  server. The agent always reads the workspace's `AGENTS.md`, `.agents/rules/`
-  and skills, and has no switch for its `config/mcp_config.json` or
+  create_file, edit_file, find_file, search_directory, list_directory`;
+  `invoke_subagent` is off in every session and no list can name it. The
+  agent always reads the workspace's `AGENTS.md`, `.agents/rules/` and skills, and has no switch for its `config/mcp_config.json` or
   `hooks.json`. Its `GEMINI_HOME` is the account's own folder, so only a shadow
   one per thread could drop them, which Boite does not build. Boite's own MCP
   servers still go, hence `partly`.
