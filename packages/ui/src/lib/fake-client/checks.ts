@@ -174,11 +174,12 @@ export function checkRunnable(provider: ProviderSummary | undefined, account: Ac
  * What the core's session check reads on a new or rechecked account: a
  * provider with no sign-in runs as is, an account at the provider's own
  * location is the user's own login, and an isolated one is signed in only
- * once a login finished in it.
+ * once a login finished in it, unless its agent needs none.
  */
 export function sessionStatus(provider: ProviderSummary | undefined, account: Account, signedIn: boolean): Account['status'] {
   if (provider === undefined) return 'error';
   if (provider.login === false || account.isolationDir === null || signedIn) return 'ok';
-  if (provider.protocol === 'pi') return 'unknown';
+  // Keys may come from elsewhere (pi), or the agent runs free models with no login at all.
+  if (provider.protocol === 'pi' || provider.signInOptional === true) return 'unknown';
   return 'unauthenticated';
 }

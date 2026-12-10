@@ -93,6 +93,10 @@ computer is picked up on its own.
    type `/login` and choose your sign-in method.
 5. Press Use followed by the agent's name. The text you were typing stays.
 
+OpenCode skips the sign-in: once installed it reads ready on its free models,
+and a new conversation opens on it. Sign in for more models lets you add your
+own plan or key later.
+
 A device not connected as the owner shows No AI connected instead: connect
 the agent from the computer that runs Boite. [Supported agents](supported-agents.md) lists every
 agent and [accounts](accounts.md) covers several accounts.

@@ -331,3 +331,17 @@ test('every account card lays out the same: name and state first with its sign-i
   }
   expect(cards[1]!.querySelector('.account-line [data-testid="account-login"]')?.textContent).toContain('Sign in');
 });
+
+test('an agent that runs free models with no account reads ready, with its sign-in beside the row', async ({ createStore }) => {
+  const { store, client } = createStore({ delayMs: 0, uninstalled: true, freeAgent: true });
+  store.attach(client);
+  await store.connect();
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  // The OpenCode family row speaks for OpenCode 2, the member that runs.
+  expect(row('opencode')?.getAttribute('data-step')).toBe('ready');
+  expect(row('opencode')?.querySelector('[data-testid=provider-state]')?.textContent?.trim()).toBe('Ready · free models');
+  expect(row('opencode')?.querySelector('[data-testid=provider-sign-in-more]')).not.toBeNull();
+  expect(row('opencode')?.querySelector('[data-testid=provider-sign-in]')).toBeNull();
+  expect(row('opencode')?.querySelector('[data-testid=provider-needs]')).toBeNull();
+});

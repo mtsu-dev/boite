@@ -14,6 +14,9 @@ agents through a subscription gateway.
    press Send. Codex works the other way: Boite shows a code and you enter it
    on the sign-in page.
 
+OpenCode needs no sign-in for its free models: its row reads Ready · free
+models as soon as it is installed. Sign in only to use your own plan or key.
+
 OpenCode, Grok, Hermes Agent, Mistral Vibe and pi open a terminal under the
 row. In pi, type `/login` and choose your sign-in method. In Hermes Agent,
 choose a model and enter its key. Follow the terminal's prompts, then press

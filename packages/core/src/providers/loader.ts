@@ -126,6 +126,7 @@ export function summarize(
     executable,
     login: loginSummary(entry.descriptor.login, entry.descriptor.protocol),
     alwaysIsolated: entry.descriptor.isolation?.alwaysIsolated === true,
+    ...(entry.descriptor.auth.optional === true ? { signInOptional: true } : {}),
     models: entry.descriptor.models,
     capabilities: entry.descriptor.capabilities,
     ...(acpSteeringKind(entry.descriptor) !== null ? { acpSteering: true } : {}),

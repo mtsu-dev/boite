@@ -200,6 +200,7 @@ export class Connection {
             activityDemo: params.get('activity') === '1',
             folderGoneDemo: params.get('folderGone') === '1',
             uninstalled: params.get('uninstalled') === '1',
+            freeAgent: params.get('free') === '1',
             ...(params.get('version') ? { version: params.get('version')! } : {}),
             ...(params.get('coreid') ? { coreId: params.get('coreid')! } : {}),
             ...(params.get('principal') === 'session' ? { principal: 'session' as const } : {}),

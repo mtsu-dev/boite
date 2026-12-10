@@ -20,7 +20,7 @@
   import { confirm } from '../lib/confirm.svelte';
   import { bytes, percent } from '../lib/format';
   import { providerGroups, type ProviderRow } from '../lib/provider-family';
-  import { connected, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { connected, freeOnly, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -150,6 +150,7 @@
       const gateway = store.gatewayOf(provider.id);
       if (gateway) return `${strings.providerSettings.step.ready} · ${fill(strings.subscriptionProxy.via, { name: gateway.name })}`;
       const signedIn = store.accountsOf(provider.id).filter((account) => account.status === 'ok');
+      if (freeOnly(provider, store.accountsOf(provider.id))) return `${strings.providerSettings.step.ready} · ${strings.providerSettings.freeModels}`;
       return signedIn.length > 1
         ? `${strings.providerSettings.step.ready} · ${strings.providerSettings.accountsCount.replace('{count}', String(signedIn.length))}`
         : strings.providerSettings.step.ready;
@@ -174,7 +175,8 @@
     if (provider.id === 'echo') return null;
     const accounts = store.accountsOf(provider.id);
     if (!connected(provider, accounts)) return null;
-    return accounts.find((account) => account.status === 'ok') ?? null;
+    // An agent on its free models keeps its default model under the account it runs on.
+    return accounts.find((account) => account.status === 'ok') ?? (freeOnly(provider, accounts) ? store.usableAccountOf(provider.id) : null);
   }
 
   async function signIn(provider: ProviderSummary, another = false) {
@@ -373,6 +375,10 @@
     {/if}
   {:else if step === 'sign-in'}
     <button class="small" class:primary={main} data-testid="provider-sign-in" disabled={busy !== null} onclick={() => void signIn(provider)}><span class="ui-label">{strings.accounts.login}</span></button>
+  {:else if step === 'ready' && provider.login && freeOnly(provider, store.accountsOf(provider.id))}
+    <!-- Ready with no account: a sign-in only adds models, so it waits beside the row, never in front of it. -->
+    <button class="quiet small" data-testid="provider-sign-in-more" disabled={busy !== null} onclick={() => void signIn(provider)}><span class="ui-label">{strings.accounts.login}</span></button>
+    <InfoTip topic={provider.name} text={fill(strings.providerSettings.freeHint, { provider: provider.name })} testid="provider-free-hint" />
   {/if}
   {#if step === 'manual' || step === 'external'}
     <button class="quiet small" data-testid="providers-refresh" disabled={detecting} onclick={() => void detect()}><span class="ui-label">{strings.providerSettings.refresh}</span></button>

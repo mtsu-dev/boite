@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, vi } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, vi } from 'vitest';
 import { test } from '../test/fake-client';
 import { machineKey } from '../test/machine-key';
 import { INITIAL_PAGE_BYTES, PROTOCOL_VERSION, resumeAnchor, RpcErrorCode, TRACE_LIMIT, type ProcessRecord, type RpcMethodName, type RpcParams, type Thread, type ThreadStatus, type ThreadSummary } from '@boite/contracts';
@@ -1170,6 +1170,30 @@ test('uninstalled setup starts without account-dependent demo state', async ({ c
   expect(store.projects).toEqual([]);
   expect(store.draft).toEqual({ projectId: null, worktree: false, id: expect.any(String), createdAt: expect.any(Number) });
   expect((await client.call('sessions.list', {})).length).toBeGreaterThan(0);
+});
+
+test('a fresh install opens on an agent that needs no sign-in, not on the test agent, and its turn runs', async ({ createStore }) => {
+  // A fresh install remembers no agent from an earlier send.
+  const saved = Object.entries(localStorage);
+  localStorage.clear();
+  onTestFinished(() => { localStorage.clear(); for (const [key, value] of saved) localStorage.setItem(key, value); });
+  const { client, store } = createStore({ delayMs: 0, uninstalled: true, freeAgent: true });
+  store.attach(client);
+  await store.connect();
+  await store.openWhereLeft();
+  // OpenCode 2 is there and nobody signed in: its account is not signed out, so nothing waits on a sign-in.
+  expect(store.accounts.find((account) => account.providerId === 'opencode-v2')?.status).toBe('unknown');
+  expect(store.defaultChoice()).toMatchObject({ providerId: 'opencode-v2', accountId: 'a-opencode-v2' });
+  expect(store.useProvider('opencode-v2')).toBe(true);
+  // The first message goes out on it, with no sign-in in between.
+  const spy = vi.spyOn(client, 'call');
+  await store.submit('Hello', store.defaultChoice()!);
+  expect(spy.mock.calls.find(([method]) => method === 'threads.create')?.[1]).toMatchObject({ providerId: 'opencode-v2', accountId: 'a-opencode-v2' });
+  const start = spy.mock.calls.findIndex(([method]) => method === 'turns.start');
+  expect(start).toBeGreaterThan(-1);
+  await expect(spy.mock.results[start]!.value).resolves.toBeDefined();
+  expect(store.openThread?.providerId).toBe('opencode-v2');
+  expect(store.openThread?.status).not.toBe('error');
 });
 
 test('a drafts folder asked of a machine left since fails there, not on the new one', async ({ store, client }) => {

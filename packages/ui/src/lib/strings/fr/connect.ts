@@ -9,7 +9,9 @@ export const fr: Translation = {
     more: 'Autres agents',
     plan: {
       claude: 'Avec un forfait Claude Pro ou Max',
-      codex: 'Avec un forfait ChatGPT'
+      codex: 'Avec un forfait ChatGPT',
+      opencode: 'Modèles gratuits, sans compte',
+      'opencode-v2': 'Modèles gratuits, sans compte'
     },
     otherPlan: 'Avec votre compte {provider}',
     install: 'Installer {provider}',
@@ -21,6 +23,8 @@ export const fr: Translation = {
     external: '{provider} se connecte depuis sa propre fenêtre. Connectez-vous là-bas, puis vérifiez à nouveau.',
     checkAgain: 'Vérifier à nouveau',
     ready: '{provider} est connecté.',
+    readyFree: '{provider} est prêt avec ses modèles gratuits. Aucun compte nécessaire.',
+    signInMore: 'Se connecter pour plus de modèles',
     use: 'Utiliser {provider}',
     back: 'Retour',
     device: "Aucune IA n'est encore connectée sur l'ordinateur qui fait tourner Boite. Connectez-en une depuis cet ordinateur.",
