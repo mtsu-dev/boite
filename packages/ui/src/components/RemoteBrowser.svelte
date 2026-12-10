@@ -72,7 +72,13 @@
   let pixelRatio = $state(window.devicePixelRatio || 1);
   const validSize = $derived([viewportWidth, viewportHeight].every(n => typeof n === 'number' && Number.isInteger(n) && n >= 240 && n <= 3840));
   const fromCurrentStream = (target: RemoteBrowserFrame) => received.get(target)?.generation === streamGeneration;
-  const usable = $derived(!!frame && fromCurrentStream(frame) && frameClient === store.client && !paused && !busy && !error && store.connection === 'ready');
+  /**
+   * The frame shown when an input that moves the page (a size, an address, history, a reload) went:
+   * the agent's machine retires it with every frame of the tab, then sends the page again. Until it
+   * comes nothing is aimed at that frame, and the screen takes no tap, so none is refused for naming it.
+   */
+  let retired = $state.raw<RemoteBrowserFrame | null>(null);
+  const usable = $derived(!!frame && frame !== retired && fromCurrentStream(frame) && frameClient === store.client && !paused && !busy && !error && store.connection === 'ready');
   function stop() {
     generation++; clearTimeout(timer);
     if (stream) { stream.stop(); stream = null; streamGeneration++; fresh = false; }
@@ -80,7 +86,7 @@
   }
   function blank() { frame = null; frameClient = null; painter.clear(); }
   /** Whether input may still name `target`: the page a live stream shows is the page; any other frame is good for five seconds. */
-  const aged = (target: RemoteBrowserFrame) => !fromCurrentStream(target) ||
+  const aged = (target: RemoteBrowserFrame) => target === retired || !fromCurrentStream(target) ||
     (!(stream?.live && target === frame) && performance.now() - (received.get(target)?.at ?? -Infinity) > 5000);
   const widest = () => frameMaxWidth(requestWidth, pixelRatio);
   function showFrame(next: RemoteBrowserFrame, client: NonNullable<Store['client']>) {
@@ -214,14 +220,15 @@
     // A stream stays open across a resize: the frame this input names lives with it, and the page's new size comes on it.
     const reopened = resizing && !stream;
     if (resizing) { if (reopened) stop(); if (closing) displaySettings = false; if (pointer) release(pointer); pointer = undefined; }
-    const run = generation;
+    const run = generation, shown = frame;
     busy = true;
     try {
       const reply = await client.call('browser.remoteInput', { threadId, frameId: target.id, input: value });
       if (alive && run === generation && client === store.client && value.kind === 'text') text = '';
       if (alive && run === generation && client === store.client && value.kind === 'tap' && reply?.picker) open(reply.picker, value);
-      // Those retire the frame on the agent's machine: show it as stale until the next one.
-      if (moving) fresh = false;
+      // Those retire the frame on the agent's machine: show it as stale until the next one, which a page
+      // that came meanwhile already is.
+      if (moving) { fresh = false; if (frame === shown) retired = shown; }
       return true;
     }
     catch (cause) { if (alive && run === generation && client === store.client) error = errorText(cause); return false; }

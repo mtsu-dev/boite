@@ -234,3 +234,38 @@ test('a view that closes leaves the page at its size, and one opened again on it
   await wait(1000);
   expect(sent()).toHaveLength(1);
 });
+
+test('the picture a follow retired takes no tap: the page comes at its new size first, and takes it', async () => {
+  const tabId = await agentTab();
+  vi.useFakeTimers();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 700, height: 500, right: 700, bottom: 500, x: 0, y: 0, toJSON() {} } as DOMRect);
+  const screen = () => document.querySelector<HTMLButtonElement>('[data-view="desk"] .screen')!;
+  const tap = () => {
+    for (const type of ['pointerdown', 'pointerup']) {
+      const event = new MouseEvent(type, { clientX: 350, clientY: 250, button: 0, bubbles: true });
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+      screen().dispatchEvent(event);
+    }
+  };
+  const taps = () => (calls.mock.calls as [string, { input?: RemoteBrowserInput }][]).filter(([method, params]) => method === 'browser.remoteInput' && params.input!.kind === 'tap').length;
+  const replies: string[] = [];
+  let retired: { disabled: boolean; taps: number } | undefined;
+  const original = FakeClient.prototype.call.bind(client);
+  calls.mockImplementation(((method: string, params: { input?: RemoteBrowserInput }) => {
+    const reply = original(method as never, params as never);
+    if (method === 'browser.remoteInput' && params.input?.kind === 'tap') void reply.then(() => replies.push('ok'), (error: Error) => replies.push(error.message));
+    // Right after the agent's machine resized the page, before its stream brings the page at that size: no timer runs meanwhile.
+    if (method === 'browser.remoteInput' && params.input?.kind === 'viewport' && !retired) void reply.then(async () => { await settle(); tap(); await settle(); retired = { disabled: screen().disabled, taps: taps() }; });
+    return reply;
+  }) as typeof client.call);
+  open('desk', tabId, { width: 700, height: 500 });
+  await wait(400);
+  expect(sent()).toEqual([{ kind: 'viewport', width: 700, height: 500, fit: true, follow: true }]);
+  // A tap on the picture of the page at its old size would be refused: it is not sent.
+  expect(retired).toEqual({ disabled: true, taps: 0 });
+  await wait(200);
+  expect(screen().disabled).toBe(false);
+  tap(); await wait(50);
+  expect(taps()).toBe(1);
+  expect(replies).toEqual(['ok']);
+});

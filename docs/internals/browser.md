@@ -987,6 +987,15 @@ height (`visualViewport`): a panel whose height alone changes with it is not
 followed, while a turn (a new width) or the app's own layout on an unchanged
 screen is. A closing view leaves the page at its size.
 
+A size, an address, history or a reload sent from a view retires on the
+agent's machine every frame of the tab that came before; the page comes again
+on the stream once it is drawn at its new size or address. Until then the view
+counts the frame it showed when the input left as retired (`RemoteBrowser.svelte`):
+its screen takes no tap and queued input aimed at it is dropped, where a tap on
+it would have been refused with "refresh the live browser". A follow sent as a
+view opens makes that gap right when a person may tap, which the desktop check
+in `tests/e2e/agent-browser-core.test.ts` first met on a Windows runner.
+
 **Display** sends `viewport` without `fit` when the user picks a size (a
 device, its width and height, or **Rotate**), and `reset-viewport` for
 **Restore the browser window’s size**: both pin the page, and viewers leave it
