@@ -146,12 +146,13 @@ real('desktop and phone reveal background browser tabs, and their taps reach the
         throw error;
       }
       if (!phone) {
-        // Nobody sized the page: the desktop's view gives it the size of its panel, without a gesture.
-        const panel = await page.evaluate<[number, number]>(`(() => { const area = document.querySelector('${id('remote-browser-frame')}').closest('.screen-area'); return [area.clientWidth, area.clientHeight]; })()`);
+        // Nobody sized the page: the desktop's view gives it the size of its panel, without a gesture. The panel
+        // is read again each time, as the view does, so a layout still settling is not taken for its size.
+        const panel = () => page.evaluate<[number, number]>(`(() => { const area = document.querySelector('${id('remote-browser-frame')}').closest('.screen-area'); return [area.clientWidth, area.clientHeight]; })()`);
         const inner = async () => (await owner.call('browser.command', { threadId: thread.id, tabId, action: { kind: 'evaluate', expression: '[innerWidth, innerHeight]' } })).value;
         const fitDeadline = Date.now() + 10_000;
-        while (JSON.stringify(await inner()) !== JSON.stringify(panel) && Date.now() < fitDeadline) await Bun.sleep(100);
-        expect(await inner()).toEqual(panel);
+        while (JSON.stringify(await inner()) !== JSON.stringify(await panel()) && Date.now() < fitDeadline) await Bun.sleep(100);
+        expect(await inner()).toEqual(await panel());
         await page.waitFor(frameShown(true), 20_000);
       }
       const before = await button(tabId);
