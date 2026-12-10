@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
-import { setDriver } from '../src/drivers/index.ts';
+import { assertDriverRunnable, setDriver } from '../src/drivers/index.ts';
 import { withQuotaProbe } from '../src/quotas.ts';
 import { startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
@@ -646,7 +646,7 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     } finally { await restarted.close(); }
   });
 
-  test('the default opencode account reads its own login, an isolated one reads unauthenticated', async () => {
+  test('the default opencode account reads its own login, an isolated one with none still runs free models', async () => {
     const client = await harness.connect();
     const isolated = await client.call('accounts.add', {
       providerId: 'opencode',
@@ -655,7 +655,13 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     });
     // XDG_DATA_HOME points at the account directory, so opencode would write
     // its auth.json under <isolationDir>/opencode/, and nothing is there yet.
-    expect(isolated.status).toBe('unauthenticated');
+    // OpenCode serves free models with no login, so the account is not signed out.
+    expect(isolated.status).toBe('unknown');
+    mkdirSync(join(isolated.isolationDir ?? '', 'opencode'), { recursive: true });
+    writeFileSync(join(isolated.isolationDir ?? '', 'opencode', 'auth.json'), '{}', 'utf8');
+    expect((await client.call('accounts.check', { accountId: isolated.id })).status).toBe('ok');
+    rmSync(join(isolated.isolationDir ?? '', 'opencode', 'auth.json'));
+    expect((await client.call('accounts.check', { accountId: isolated.id })).status).toBe('unknown');
     expect(harness.core.accounts.accountEnv(harness.core.accounts.require(isolated.id), harness.core.providers.require('opencode'))).toEqual({
       XDG_DATA_HOME: isolated.isolationDir ?? '',
       XDG_CONFIG_HOME: isolated.isolationDir ?? '',
@@ -671,6 +677,20 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
       return;
     }
     expect(fallback.status).toBe('ok');
+  });
+
+  test('an agent that runs free models with no login is offered without a sign-in', async () => {
+    const client = await harness.connect();
+    const providers = (await client.call('providers.list', {})).loaded;
+    for (const providerId of ['opencode', 'opencode-v2']) {
+      expect(providers.find((provider) => provider.id === providerId)?.signInOptional).toBe(true);
+      const account = await client.call('accounts.add', { providerId, label: `Free ${providerId}`, useDefaultLocation: false });
+      expect(account.status).toBe('unknown');
+      // Nothing refuses a turn on it: the driver check passes with no login on disk.
+      expect(() => assertDriverRunnable('acp', { ...providers.find((provider) => provider.id === providerId)!, available: true }, harness.core.accounts.require(account.id), () => null)).not.toThrow();
+    }
+    // A provider that needs its login keeps reading signed out.
+    expect(providers.find((provider) => provider.id === 'claude')?.signInOptional).toBeUndefined();
   });
 
   test('an isolated account gets its own directory and is unauthenticated until the session file exists', async () => {

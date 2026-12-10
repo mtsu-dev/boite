@@ -8,7 +8,9 @@ export const strings = {
     more: 'Other agents',
     plan: {
       claude: 'Uses a Claude Pro or Max plan',
-      codex: 'Uses a ChatGPT plan'
+      codex: 'Uses a ChatGPT plan',
+      opencode: 'Free models, no account needed',
+      'opencode-v2': 'Free models, no account needed'
     },
     otherPlan: 'Uses your {provider} account',
     install: 'Install {provider}',
@@ -20,6 +22,8 @@ export const strings = {
     external: '{provider} signs in from its own window. Sign in there, then check again.',
     checkAgain: 'Check again',
     ready: '{provider} is connected.',
+    readyFree: '{provider} is ready on its free models. No account needed.',
+    signInMore: 'Sign in for more models',
     use: 'Use {provider}',
     back: 'Back',
     device: 'No AI is connected on the computer running Boite yet. Connect one from that computer.',

@@ -637,7 +637,7 @@ describe('providers', () => {
 
   test('the opencode-v2 profile launches acp bare, isolates the state home and signs in without the background service', () => {
     const descriptor = harness.core.providers.require('opencode-v2');
-    expect(descriptor.auth).toEqual({ kind: 'oauth-cli', sqlite: { file: 'opencode/opencode.db', tables: ['credential', 'account', 'control_account'] } });
+    expect(descriptor.auth).toEqual({ kind: 'oauth-cli', sqlite: { file: 'opencode/opencode.db', tables: ['credential', 'account', 'control_account'] }, optional: true });
     expect(descriptor.login).toEqual({ command: ['opencode2', 'auth', 'login', '--standalone'], terminal: true });
     for (const os of ['windows', 'linux', 'macos'] as const) {
       const profile = descriptor.profiles[os];
@@ -666,7 +666,7 @@ describe('providers', () => {
     const profile = descriptor.profiles[currentOs()];
     expect(profile?.launch?.args).toEqual(['acp', '--port', '0']);
     expect(profile?.isolation).toEqual({ XDG_DATA_HOME: '{isolationDir}', XDG_CONFIG_HOME: '{isolationDir}' });
-    expect(descriptor.auth).toEqual({ kind: 'oauth-cli', session: ['opencode/auth.json'] });
+    expect(descriptor.auth).toEqual({ kind: 'oauth-cli', session: ['opencode/auth.json'], optional: true });
     expect(descriptor.login?.command).toEqual(['opencode', 'auth', 'login']);
   });
 

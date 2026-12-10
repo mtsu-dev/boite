@@ -7,7 +7,7 @@
   import { mobileOverlay } from '../lib/mobile-history';
   import { focusInitial } from '../lib/focus';
   import { bytes, percent } from '../lib/format';
-  import { nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { freeOnly, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -289,8 +289,13 @@
               <p>{fill(strings.connect.external, { provider: provider.name })}</p>
               <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}><span class="ui-label">{strings.connect.checkAgain}</span></button>
             {:else if step === 'ready'}
-              <p class="done" role="status"><Check size={16} /><span class="ui-label">{fill(strings.connect.ready, { provider: provider.name })}</span></p>
-              <button type="button" class="primary" data-testid="connect-use" onclick={use}><span class="ui-label">{fill(strings.connect.use, { provider: provider.name })}</span></button>
+              {@const free = freeOnly(provider, accounts)}
+              <p class="done" role="status"><Check size={16} /><span class="ui-label">{fill(free ? strings.connect.readyFree : strings.connect.ready, { provider: provider.name })}</span></p>
+              <div class="row-actions">
+                <button type="button" class="primary" data-testid="connect-use" onclick={use}><span class="ui-label">{fill(strings.connect.use, { provider: provider.name })}</span></button>
+                <!-- No account needed: a sign-in only adds models, offered after the way to start. -->
+                {#if free && provider.login}<button type="button" class="quiet" data-testid="connect-sign-in-more" disabled={busy} onclick={() => void signIn()}><span class="ui-label">{strings.connect.signInMore}</span></button>{/if}
+              </div>
             {/if}
           </div>
         {/if}

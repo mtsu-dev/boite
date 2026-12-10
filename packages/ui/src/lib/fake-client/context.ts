@@ -159,6 +159,11 @@ export interface FakeClientOptions {
   loadTickMs?: number;
   /** A fresh machine with no agents, accounts or projects, for the setup flow. */
   uninstalled?: boolean;
+  /**
+   * With `uninstalled`: OpenCode 2 is there with nobody signed in, as a fresh
+   * install finds it, and the test agent Echo stays. `?fake=1&uninstalled=1&free=1`.
+   */
+  freeAgent?: boolean;
   /** Adds a deterministic active team for visual checks on `?fake=1&team=1`. */
   delegationDemo?: boolean;
   /** That team's workflow is a fix and review loop in its second round instead, on `?fake=1&team=1&loop=1`. */

@@ -9,8 +9,8 @@ with the account you already pay for, and shows its work in one app.
 | --- | --- | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/setup) | Anthropic | Boite installs it | Install it yourself | From Boite |
 | [Codex](https://developers.openai.com/codex/cli) | OpenAI | Boite installs it | Install it yourself | From Boite |
-| [OpenCode 2](https://opencode.ai/v2/docs/) | OpenCode | Boite installs it | Install it yourself | From Boite |
-| [OpenCode 1](https://opencode.ai/docs/) (obsolete, replaced by OpenCode 2) | OpenCode | Boite installs it | Install it yourself | From Boite |
+| [OpenCode 2](https://opencode.ai/v2/docs/) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
+| [OpenCode 1](https://opencode.ai/docs/) (obsolete, replaced by OpenCode 2) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
 | [Muse Code](https://developer.meta.com/ai/products/muse-code/) | Meta | Boite installs it | Install it yourself | From Boite |
 | Antigravity | Google | Boite installs it on x64 | Boite installs it on Apple Silicon Macs and x64 Linux | From Boite, with a Google account |
 | [Grok](https://grok.com/build) | xAI | Install it yourself | Install it yourself | From Boite |
@@ -32,7 +32,10 @@ with the account you already pay for, and shows its work in one app.
 4. Start a conversation and pick the agent and model under the message box.
 
 An agent you already use in a terminal shows up as ready, with your existing
-sign-in. [Accounts](accounts.md) explains how to add a second account for the
+sign-in. OpenCode needs no account at all for its free models: once it is
+installed, its row reads Ready · free models and a new conversation can start
+on it right away. Its Sign in button stays beside the row to add the models of
+your own plan or key. [Accounts](accounts.md) explains how to add a second account for the
 same agent.
 
 OpenCode 2 is on by default when you have made no choice in Providers. OpenCode

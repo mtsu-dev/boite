@@ -15,14 +15,16 @@ export const fr: Translation = {
       ready: 'Prêt'
     },
     accountsCount: '{count} comptes',
+    freeModels: 'modèles gratuits',
+    freeHint: '{provider} répond avec ses modèles gratuits, sans compte. Connectez-vous pour utiliser votre abonnement ou votre clé.',
     thenSignIn: 'La connexion démarre à la fin du téléchargement.',
     manualHint: '{provider} vient avec son propre installateur. Lancez-le, puis revenez : Boite le trouve tout seul.',
     externalHint: '{provider} se connecte depuis sa propre application. Connectez-vous là-bas, puis vérifiez à nouveau.',
     needs: {
       claude: 'Demande un abonnement Claude ou une clé d\'API Anthropic.',
       codex: 'Demande un abonnement ChatGPT ou une clé d\'API OpenAI.',
-      opencode: 'Demande une connexion ou une clé d\'un fournisseur de modèles qu\'il prend en charge.',
-      'opencode-v2': 'Demande une connexion ou une clé d\'un fournisseur de modèles qu\'il prend en charge.',
+      opencode: 'Fait tourner des modèles gratuits sans compte. Une connexion ou une clé en ajoute d\'autres.',
+      'opencode-v2': 'Fait tourner des modèles gratuits sans compte. Une connexion ou une clé en ajoute d\'autres.',
       muse: 'Demande une connexion, lancée depuis Boite.',
       antigravity: 'Demande un compte Google.',
       grok: 'Demande une connexion xAI, lancée depuis Boite.',

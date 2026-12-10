@@ -53,7 +53,7 @@
       "close": { "processes": ["opencode"] }
     }
   },
-  "auth": { "kind": "oauth-cli", "session": ["opencode/auth.json"] },
+  "auth": { "kind": "oauth-cli", "session": ["opencode/auth.json"], "optional": true },
   "login": { "command": ["opencode", "auth", "login"], "terminal": true },
   "shared": [
     {

@@ -393,7 +393,12 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
   the isolation directory and the `tables` that hold them. The account reads
   `ok` once one of those tables has a row, `unauthenticated` while none does or
   the file is not there yet, and `unknown` when the file will not open. The
-  core opens it read-only and never writes it. `auth.identity` says where the
+  core opens it read-only and never writes it. `auth.optional: true` says the
+  agent runs without any login, on the models it serves for free: an account
+  with no login then reads `unknown` instead of `unauthenticated`, so turns
+  start on it, and the summary carries `signInOptional`. The Providers page and
+  the connect dialog show such a provider as ready, with the sign-in as an
+  extra. Both OpenCode descriptors set it. `auth.identity` says where the
   account name comes from.
 - `login` is either `command`, the argv of the provider's own login command plus
   an optional `env`, or `acp: { methodId }`, the `authenticate` method of an ACP

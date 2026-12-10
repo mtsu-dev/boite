@@ -853,6 +853,12 @@ export class AccountStore {
   }
 
   #sessionStatus(account: Pick<Account, 'isolationDir'>, provider: ProviderDescriptor): Account['status'] {
+    const status = this.#loginStatus(account, provider);
+    // An agent that runs free models with no login is usable without one: a missing login proves nothing is out of reach.
+    return status === 'unauthenticated' && provider.auth.optional === true ? 'unknown' : status;
+  }
+
+  #loginStatus(account: Pick<Account, 'isolationDir'>, provider: ProviderDescriptor): Account['status'] {
     if (activeSubscriptionProxy(this.#core, provider)) return 'ok';
     if (provider.auth.kind === 'none') return 'ok';
     const { session, sqlite, mayBeExternal } = providerSessionFiles(provider);

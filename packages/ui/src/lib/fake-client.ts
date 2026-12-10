@@ -179,11 +179,14 @@ export class FakeClient implements ObservableClient {
       Object.assign(ctx.thread('t-descriptors'), { agentDoneAt: Date.now() - 120_000 });
     }
     if (options.uninstalled) {
-      ctx.providers = ctx.providers.filter(provider => provider.id !== 'echo').map(provider => ({
+      // A fresh install that found OpenCode 2: the agent is there, its default account holds no login and runs free models.
+      const kept = (id: string) => options.freeAgent === true && (id === 'echo' || id === 'opencode-v2');
+      ctx.providers = ctx.providers.filter(provider => provider.id !== 'echo' || kept(provider.id)).map(provider => kept(provider.id) ? provider : ({
         ...provider, available: false, executable: null,
         install: RELEASES[provider.id] ? { state: 'absent', ...RELEASES[provider.id]! } : null,
       }));
-      ctx.accounts = [];
+      ctx.accounts = ctx.accounts.filter(account => kept(account.providerId))
+        .map(account => account.providerId === 'opencode-v2' ? { ...account, status: 'unknown' as const, identity: null } : account);
       // A first launch: no folder opened yet, so the app lands in the drafts.
       ctx.projects = [];
       ctx.threads.clear();

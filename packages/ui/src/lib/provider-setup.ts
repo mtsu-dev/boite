@@ -12,7 +12,8 @@ import { providerEnabled, type Account, type ProviderInstallState, type Provider
  * - `signing-in`: a login Boite started is running.
  * - `sign-in`: the agent is there, no account is logged in, Boite can log one in.
  * - `external`: same, but the agent only logs in from its own interface.
- * - `ready`: at least one account is logged in.
+ * - `ready`: at least one account is logged in, or the agent runs its free
+ *   models with no login (`signInOptional`) on an account not signed out.
  */
 export type SetupStep =
   | 'installing'
@@ -40,13 +41,25 @@ export function setupStep(
     return install.state === 'installed' ? 'repair' : 'install';
   }
   if (accounts.some((account) => loggingIn(account.id))) return 'signing-in';
-  if (accounts.some((account) => account.status === 'ok')) return 'ready';
+  if (accounts.some((account) => account.status === 'ok') || freeOnly(provider, accounts)) return 'ready';
   return provider.login ? 'sign-in' : 'external';
 }
 
-/** A provider something can run on right now: it is turned on, its agent is there and an account is signed in. */
+/**
+ * True when the provider runs on its free models alone: no account is signed
+ * in, yet the agent needs no login and one account is not signed out. A
+ * sign-in is then an extra the row still offers, never a step before use.
+ */
+export function freeOnly(provider: ProviderSummary, accounts: Account[]): boolean {
+  return provider.signInOptional === true
+    && !accounts.some((account) => account.status === 'ok')
+    && accounts.some((account) => account.status !== 'unauthenticated');
+}
+
+/** A provider something can run on right now: it is turned on, its agent is there and an account is signed in, or needs none. */
 export function connected(provider: ProviderSummary, accounts: Account[]): boolean {
-  return providerEnabled(provider) && provider.available && accounts.some((account) => account.providerId === provider.id && account.status === 'ok');
+  const own = accounts.filter((account) => account.providerId === provider.id);
+  return providerEnabled(provider) && provider.available && (own.some((account) => account.status === 'ok') || freeOnly(provider, own));
 }
 
 /** Offer maintained providers first, keeping the listed order within each group. */

@@ -210,6 +210,13 @@ export interface ProviderAuth {
    * OpenCode 2 stores every sign-in in the `credential` table of `opencode.db`.
    */
   sqlite?: { file: string; tables: string[] };
+  /**
+   * True when the agent runs without any login, on the models it offers for
+   * free: an account with no login then reads `unknown`, never
+   * `unauthenticated`, so a turn starts on it at once, and a sign-in only adds
+   * the models a login unlocks. OpenCode serves free models to anyone.
+   */
+  optional?: boolean;
   /** Where the account identity is read from, and the shape it must have. */
   identity?: { source: { file: string; field: string } | { command: string[] }; format: string };
 }
@@ -466,6 +473,12 @@ export interface ProviderSummary {
   acpSteering?: boolean;
   /** True when the provider cannot use its default login location. */
   alwaysIsolated: boolean;
+  /**
+   * The descriptor's `auth.optional`: the agent runs some models with no
+   * account signed in, so it is ready once installed and a sign-in is an extra.
+   * Missing reads as false.
+   */
+  signInOptional?: true;
   /** Where the managed install stands, null when this profile has no `install` block. */
   install: ProviderInstallState | null;
   /** True when this provider's agent writes thread titles: what Settings offers for `titleModel`. Missing on older cores. */

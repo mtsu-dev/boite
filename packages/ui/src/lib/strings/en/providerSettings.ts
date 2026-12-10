@@ -13,6 +13,8 @@ export const strings = {
       ready: 'Ready'
     },
     accountsCount: '{count} accounts',
+    freeModels: 'free models',
+    freeHint: '{provider} answers on its free models with no account. Sign in to use a plan or a key of yours.',
     thenSignIn: 'Sign-in starts when the download finishes.',
     manualHint: '{provider} comes with its own installer. Run it, then come back: Boite finds it on its own.',
     externalHint: '{provider} signs in from its own app. Sign in there, then check again.',
@@ -20,8 +22,8 @@ export const strings = {
     needs: {
       claude: 'Needs a Claude plan or an Anthropic API key.',
       codex: 'Needs a ChatGPT plan or an OpenAI API key.',
-      opencode: 'Needs a sign-in or a key from a model provider it supports.',
-      'opencode-v2': 'Needs a sign-in or a key from a model provider it supports.',
+      opencode: 'Runs free models with no account. A sign-in or a key adds more.',
+      'opencode-v2': 'Runs free models with no account. A sign-in or a key adds more.',
       muse: 'Needs a sign-in, started from Boite.',
       antigravity: 'Needs a Google account.',
       grok: 'Needs an xAI sign-in, started from Boite.',
