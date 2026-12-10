@@ -64,17 +64,24 @@ pub(crate) fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
+/// What the page's close decision counted (`QuitDecision` in
+/// `packages/ui/src/lib/shell-quit.ts`): counters and a flag only.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct QuitDecision { owners: u32, ready: u32, listed: u32, active: u32, unknown: bool }
+
 /// Quits the client. The resident engine has a separate authenticated stop action.
 /// `tests/e2e/shell.test.ts` invokes this.
 #[tauri::command]
-pub(crate) fn quit_shell(app: AppHandle, webview: Webview) -> Result<(), String> {
+pub(crate) fn quit_shell(app: AppHandle, webview: Webview, decision: Option<QuitDecision>) -> Result<(), String> {
     quota_window::only_ui(&webview)?;
-    quit(&app);
+    quit_with(&app, decision.map_or_else(|| serde_json::json!({}), |decision| serde_json::json!(decision)));
     Ok(())
 }
 
-pub(crate) fn quit<R: Runtime>(app: &AppHandle<R>) {
-    crate::shell_log::info("shell", "shell.quit", "quitting the shell", serde_json::json!({}));
+pub(crate) fn quit<R: Runtime>(app: &AppHandle<R>) { quit_with(app, serde_json::json!({})); }
+
+fn quit_with<R: Runtime>(app: &AppHandle<R>, data: serde_json::Value) {
+    crate::shell_log::info("shell", "shell.quit", "quitting the shell", data);
     if let Some(state) = app.try_state::<CoreState>() {
         state.kill_child();
     }

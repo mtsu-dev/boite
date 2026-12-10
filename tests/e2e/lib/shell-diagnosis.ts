@@ -38,7 +38,8 @@ const CLOSE_EVENTS: Record<string, Record<string, CloseField>> = {
   'shell.quit-requested': { confirm: 'boolean' },
   'shell.quit-confirm-timeout': {},
   'shell.quit-confirm-failed': {},
-  'shell.quit': {},
+  // The page's close decision (`QuitDecision`), when the page asked for the quit.
+  'shell.quit': { owners: 'integer', ready: 'integer', listed: 'integer', active: 'integer', unknown: 'boolean' },
   'shell.exit': { uptimeMs: 'integer' },
   'shell.panic': {},
   'shell.webview.process-failed': { kind: WEBVIEW_KINDS, kindCode: 'integer', reason: WEBVIEW_REASONS, exitCode: 'integer' },
@@ -69,8 +70,9 @@ function closeValue(value: unknown, field: CloseField): string {
  * Times are UTC, as in the log. A step that fails adds a line and never
  * replaces the failure. No process tree: listing it takes a PowerShell call
  * of seconds, which a failure near the test's deadline cannot wait for.
+ * `facts` are the test's own lines, printed last.
  */
-export function withShellState(error: unknown, shell: { dataDir: string; pid: number; child?: Subprocess }, page?: BrowserPage, corePid?: number): Error {
+export function withShellState(error: unknown, shell: { dataDir: string; pid: number; child?: Subprocess }, page?: BrowserPage, corePid?: number, facts: string[] = []): Error {
   let report: string;
   try {
     report = closeReport(shell, Date.now(), page, corePid);
@@ -79,7 +81,7 @@ export function withShellState(error: unknown, shell: { dataDir: string; pid: nu
     report = `The shell diagnosis failed (${diagnosisError instanceof Error ? diagnosisError.name : typeof diagnosisError})`;
   }
   // bun test prints the cause after it, with its own code frame and stack.
-  return new Error(`${errorText(error)}\n${report}`, { cause: error });
+  return new Error([errorText(error), report, ...facts].join('\n'), { cause: error });
 }
 
 function closeReport(shell: { dataDir: string; pid: number; child?: Subprocess }, failedAt: number, page?: BrowserPage, corePid?: number): string {

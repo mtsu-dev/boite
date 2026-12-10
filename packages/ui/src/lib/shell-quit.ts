@@ -29,11 +29,19 @@ async function quitState(store: Store) {
       timer = setTimeout(() => reject(new Error('quit state timed out')), QUIT_CHECK_TIMEOUT_MS);
     });
     const threads = await Promise.race([store.client.call('threads.list', { includeArchived: true }), unavailable]);
-    return { threads, unknown: false };
+    return { threads, unknown: false, ready: true };
   } catch {
-    return { threads: store.threads, unknown: true };
+    return { threads: store.threads, unknown: true, ready: store.connection === 'ready' };
   } finally { clearTimeout(timer); }
 }
+
+/**
+ * What the close decision counted, for the shell's `shell.quit` record:
+ * counters and a flag, never a thread's ID or title. Machines asked
+ * (`owners`), those connected (`ready`), threads their fresh reads returned
+ * (`listed`), the active ones counted and whether any read failed.
+ */
+export interface QuitDecision { owners: number; ready: number; listed: number; active: number; unknown: boolean }
 
 /**
  * The machines whose work the close question counts: this PC's own core. An
@@ -45,9 +53,9 @@ export function closingStores(machines: Machine[]): Store[] {
 }
 
 export function desktopQuit(stores: () => Store[], closed: () => void): (options?: { reveal?: boolean }) => Promise<void> {
-  return shellQuit(stores, async () => {
+  return shellQuit(stores, async (decision) => {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('quit_shell');
+    await invoke('quit_shell', { decision });
     closed();
   }, async () => {
     const { invoke } = await import('@tauri-apps/api/core');
@@ -76,7 +84,7 @@ export function installQuitGuard(request: () => Promise<void>, failed: (error: u
 /** All exit gestures share one pending check and confirmation. */
 export function shellQuit(
   stores: () => Store[],
-  quit: () => Promise<void>,
+  quit: (decision: QuitDecision) => Promise<void>,
   reveal?: () => Promise<void>,
 ): (options?: { reveal?: boolean }) => Promise<void> {
   let pending: Promise<void> | null = null;
@@ -87,6 +95,13 @@ export function shellQuit(
     const snapshots = await Promise.all(owners.map(quitState));
     const count = snapshots.reduce((n, s) => n + s.threads.filter(t => threadActive(t.status)).length, 0);
     const unknown = snapshots.some(s => s.unknown);
+    const decision: QuitDecision = {
+      owners: owners.length,
+      ready: snapshots.filter(s => s.ready).length,
+      listed: snapshots.reduce((n, s) => n + (s.unknown ? 0 : s.threads.length), 0),
+      active: count,
+      unknown,
+    };
     if (count || unknown) {
       asking = true;
       if (shouldReveal) void reveal?.().catch(() => {});
@@ -94,7 +109,7 @@ export function shellQuit(
       const body = [count ? count === 1 ? words.quitWorkingOne : fill(words.quitWorkingMany, { count: formatCount(count) }) : '', unknown ? words.quitUnknownBody : '', words.quitResidentBody].filter(Boolean).join('\n\n');
       if (!await confirm.ask({ title: words.quitTitle, body, confirmLabel: words.quitConfirm, cancelLabel: words.quitCancel, danger: true })) return;
     }
-    await quit();
+    await quit(decision);
   }
   return (options) => {
     const want = options?.reveal ?? true;

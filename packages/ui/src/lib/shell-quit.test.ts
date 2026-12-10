@@ -23,14 +23,19 @@ test('idle machines close without asking; work on another machine requires confi
   await shellQuit(() => [idle], quit)();
   expect(quit).toHaveBeenCalledTimes(1);
   expect(ask).not.toHaveBeenCalled();
+  // The shell logs what the decision counted, so a run that quit without asking says why.
+  expect(quit).toHaveBeenLastCalledWith({ owners: 1, ready: 1, listed: 2, active: 0, unknown: false });
+  await shellQuit(() => [], quit)();
+  expect(quit).toHaveBeenLastCalledWith({ owners: 0, ready: 0, listed: 0, active: 0, unknown: false });
   const busy = machine(['queued', 'running', 'waiting']);
   const request = shellQuit(() => [idle, busy, busy], quit);
   await request();
   expect(ask).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('3'), danger: true }));
-  expect(quit).toHaveBeenCalledTimes(1);
+  expect(quit).toHaveBeenCalledTimes(2);
   ask.mockResolvedValue(true);
   await request();
-  expect(quit).toHaveBeenCalledTimes(2);
+  expect(quit).toHaveBeenCalledTimes(3);
+  expect(quit).toHaveBeenLastCalledWith({ owners: 2, ready: 2, listed: 5, active: 3, unknown: false });
   expect(busy.client!.call).toHaveBeenCalledWith('threads.list', { includeArchived: true });
 });
 
