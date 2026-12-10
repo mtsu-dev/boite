@@ -12,7 +12,7 @@ const browserFixture = createBrowserFixture();
 const { real, url, evaluate, fakeHost } = browserFixture;
 
 real('switching the cookies reloads the same tab in an isolated profile', async () => {
-  const { owner, agent, threadId } = browserFixture;
+  const { harness, owner, agent, threadId } = browserFixture;
   await owner.call('threads.subscribe', { threadId });
   await agent.call('browser.command', { threadId, action: { kind: 'profile-add', name: 'Second account' } });
   const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } });
@@ -37,8 +37,13 @@ real('switching the cookies reloads the same tab in an isolated profile', async 
   await owner.call('browser.command', { threadId, tabId, action: { kind: 'profile-switch', profile: 'default' } });
   expect(await evaluate('document.cookie', tabId)).toBe('account=first');
   expect(await evaluate('[innerWidth, innerHeight]', tabId)).toEqual([700, 500]);
-  // The size the viewer chose stays chosen on the new profile.
-  expect(await picture(owner.call('browser.remoteFrame', { threadId, tabId }))).toMatchObject({ width: 700, height: 500, sizing: 'pinned' });
+  // The size the viewer chose stays chosen on the new profile, as another device's view sees it: the owner's
+  // connection asked for a frame moments ago, and the core spaces one connection's requests (`remote-drive.ts`).
+  const other = await harness.connect();
+  try {
+    await other.call('threads.subscribe', { threadId });
+    expect(await picture(other.call('browser.remoteFrame', { threadId, tabId }))).toMatchObject({ width: 700, height: 500, sizing: 'pinned' });
+  } finally { other.close(); }
 }, 150_000);
 
 real('a frame asked for before a profile change cannot reopen the retired screencast', async () => {
