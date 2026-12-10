@@ -14,6 +14,7 @@ export const appViews = {
   TerminalView: new LazyComponent(() => import('../components/TerminalView.svelte')),
   BoardDrawer: new LazyComponent(() => import('../components/BoardDrawer.svelte')),
   PluginUpdateNotice: new LazyComponent(() => import('../components/PluginUpdateNotice.svelte')),
+  TelemetryAsk: new LazyComponent(() => import('../components/TelemetryAsk.svelte')),
   MemoryCorner: new LazyComponent(() => import('../components/MemoryCorner.svelte')),
   PluginUiHost: new LazyComponent(() => import('../components/PluginUiHost.svelte')),
 };

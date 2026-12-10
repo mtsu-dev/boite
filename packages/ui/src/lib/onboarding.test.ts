@@ -46,19 +46,16 @@ test('a record that is not one reads as never seen', () => {
   expect(onboardingSeen()).toBe(true);
 });
 
-test('seven screens explain the app, the second asking who is using it', () => {
+test('six screens explain the app, the second asking who is using it, and none asks about analytics', () => {
   const shown = steps();
 
   expect(shown[0]).toBe('welcome');
-  expect(shown.at(-1)).toBe('privacy');
-  expect(shown).toEqual(['welcome', 'profile', 'agents', 'usage', 'reach', 'quiet', 'privacy']);
+  expect(shown).toEqual(['welcome', 'profile', 'agents', 'usage', 'reach', 'quiet']);
   // A fresh array every call: the caller keeps its own and may not change ours.
   expect(steps()).not.toBe(shown);
-  expect(steps(false)).not.toContain('privacy');
 });
 
-test('a phone gets two screens, whoever holds it, and none that sets up the computer', () => {
-  expect(steps(true, true)).toEqual(['welcome', 'reach']);
-  expect(steps(false, true)).toEqual(['welcome', 'reach']);
-  expect(steps(true, true)).not.toBe(steps(true, true));
+test('a phone gets two screens, and none that sets up the computer', () => {
+  expect(steps(true)).toEqual(['welcome', 'reach']);
+  expect(steps(true)).not.toBe(steps(true));
 });

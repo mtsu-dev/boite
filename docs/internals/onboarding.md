@@ -1,7 +1,9 @@
 # The tour
 
-Boite opens a seven-screen tour on a new owner device, six on a paired guest,
-and two on a phone ([below](#on-a-phone)).
+Boite opens a six-screen tour on a new computer, owner or paired guest, and
+two on a phone ([below](#on-a-phone)). It is a card beside the workspace, not
+a modal ([below](#beside-the-workspace)), and asks nothing about analytics:
+that question comes later, on its own ([analytics.md](analytics.md)).
 It waits for a connected core. Animated miniatures with SVG controls explain the features without
 calling live providers, reading quotas or navigating away from the tour.
 
@@ -18,14 +20,13 @@ persist immediately and remain editable there.
 | Usage | A named provider, a five-hour limit, used percentage and reset time | An illustrated taskbar hover, no live account list |
 | Reach | The host keeps working while the phone shows the same conversation | An animated desktop-to-phone illustration |
 | Quiet | Agents work without taking over the screen or speakers | Notifications, close to tray, focus guard, mute |
-| Privacy | The trade offer: anonymous counters, or the deal | Two consent rows that also close the tour, owner only |
 
 Localized miniatures use real provider marks and theme tokens. Scenes play
 within four seconds, conversation demos within five, then rest 2.4 s on their
 last frame and play again, like a GIF. A scene runs only while it is on screen
 in a shown window: one scrolled out of view or behind a hidden window holds its
-frame and starts where it stopped. Reduced motion does not stop the scenes or
-the trade offer clip, which are the tour's pictures; their timing comes from
+frame and starts where it stopped. Reduced motion does not stop the scenes,
+which are the tour's pictures; their timing comes from
 `--dur-demo-step` and `--dur-demo-word`, which reduced motion leaves alone, and
 only the glow around a scene stops. The conversation screen chains three parts,
 agent switching, dictation and diffs, as one demonstration: under the scene a
@@ -40,25 +41,9 @@ answer. While playing, a scene has an inner accent glow and
 hover/focus pause/replay controls; touch always shows controls. Pause holds the
 scene and its loop until resumed. Step dots provide progress.
 
-The privacy screen is Boite Legacy's: a title that turns red over ten seconds,
-the trade offer clip, and two rows. In a panel 520 px wide or more it has two
-columns: the clip at full column width with the sentence on what leaves the
-machine as its caption, and beside it the title, "Deal?", the two rows stacked,
-the line saying the choice itself is counted, and the opt-out, all on one left
-edge and centred in the panel's height. Narrower, it is one column with the
-title first. A WebView that cannot decode WebM (a Linux desktop without the
-GStreamer VP9 plugin) shows each clip's still frame in its place. "NO! Just the basic counters" keeps the
-anonymous counters (or a saved opt-out on a replay), swaps to the refusal clip
-and closes the tour two seconds later, at once under reduced motion. "Deal" turns
-on enhanced analytics and closes it. The "turn everything off" link under both
-rows saves Off and closes it. That screen has no Next button; Escape and the
-cross leave the counters as they are. On a window under 640 px tall the clip
-shrinks, and the line saying what is counted stays. Each row says what it
-counts in one line; the full list of both tiers sits behind the "i" beside
-"Deal?", and "What is collected" links the analytics page. Export and deletion
-management remain in Settings.
+The last screen's button, "Let's Boite", closes the tour.
 
-In the shell the scrim starts under the title bar, so the window can be dragged,
+In the shell the card starts under the title bar, so the window can be dragged,
 minimized or closed during the tour.
 
 ## On a phone
@@ -71,28 +56,40 @@ host's profile, permissions, resource limits, focus, audio or analytics consent.
 `onPhone()` in `lib/onboarding.ts` selects the layout when the tour opens.
 Resizing keeps that choice. The desktop shell always shows its full tour.
 
-## The window it opens in
+## Beside the workspace
 
-The tour is a 600 x 600 panel. Every screen fits it in English and French,
-the conversation demonstrations included, and the end-to-end suite fails a
-screen that scrolls on a computer. A window shorter than the panel shrinks it,
-and the screen then scrolls inside it. Every screen takes that same height, so
-Next stays in one place from screen to screen. The privacy clip sits above its
-caption in the wide layout, and beside it in a panel narrower than 520 px.
+On a computer (wider than 720 px) the tour is a card docked at the window's
+right edge, from under the title bar to the bottom, `--tour-width` wide
+(`clamp(340px, 32vw, 440px)` in `styles/tokens.css`). While it is up,
+`App.svelte` reserves that room on the right of the workspace (`.body.touring`),
+so the conversation and its message box reflow beside the card instead of
+under it, and the notification corner moves out to its left
+(`lib/notify-corner.css`, keyed on `data-tour-docked`). Every screen fits the
+card in English and French at a 1100 px window, the conversation
+demonstrations included, and the end-to-end suite fails a screen that scrolls
+on a computer. Every screen takes the card's height, so Next stays in one
+place from screen to screen. A shorter window lets the screen scroll inside
+the card.
+
+On a phone the card drops from the top, at most `min(560px, 58dvh)` tall, and
+its screen scrolls inside it; the message box stays free below.
+
+It is not a dialog: no scrim, no `aria-modal`, no focus trap. At first launch
+it takes no focus, so the message box keeps the keyboard and the app's keys,
+the palette included, keep working. One click on the cross closes it. Escape
+closes it only from inside the card, so an Escape in the message box or a menu
+stays theirs, and Tab moves out of it like any other part of the page. Asked
+for again from the palette or Settings, the card takes the keyboard, and
+closing it from its own buttons gives the keyboard back where it was. The dots
+at the bottom walk the screens and read as steps to a screen reader. Leaving at
+the first screen counts as much as finishing the last one: the tour is not
+asked twice.
 
 The shell opens its main window at 70% of the primary monitor's work area in
 width and 80% in height, kept between 1200 x 720 and 1600 x 1000 and centred
 (`centred` in `apps/shell/src-tauri/src/window.rs`). A 1920 x 1080 screen gets
 1344 x 826 and a 2560 x 1440 one 1600 x 1000. On a screen too small for the
-floor the window takes 92% of the work area. The 720 floor holds the panel, the
-scrim's margins and the 44 px title bar.
-
-The scrim uses a flat tint. [Frame measurements](../../bench/results/2026-09-30-ui-frames.md)
-record the cost of window-wide blur in the animated scenes.
-
-Escape leaves, the cross leaves, Tab stays inside. The dots at the bottom walk
-the screens and read as steps to a screen reader. Leaving at the first screen
-counts as much as finishing the last one: the tour is not asked twice.
+floor the window takes 92% of the work area.
 
 ## The question
 
@@ -152,7 +149,7 @@ not-a-developer preset without its permission change.
 Closing it writes `boite.onboarding` in `localStorage`:
 
 ```json
-{ "version": 7, "at": 1789660000000 }
+{ "version": 8, "at": 1789660000000 }
 ```
 
 A browser that refuses storage shows the tour on every launch.
@@ -166,7 +163,7 @@ tour" in the command palette. Neither forgets anything that was set.
 
 `App.svelte` loads the component the first time the tour is due, the way it
 loads the palette and the dialogs, so a device that has seen it never downloads
-it again. Until it has loaded the tour holds no key: offline with a cold cache
+it again. Until it has loaded nothing is reserved for it: offline with a cold cache
 the app stays usable and asks again on the next launch.
 
 ## In the end-to-end suite
@@ -187,8 +184,8 @@ Voice polls `speech.status` only while its part of the demonstration plays. The 
 start or cancel the local engine download there; no download starts without a
 click. Moving to another part, leaving the step or closing the tour stops
 polling, but a requested download continues in the core. The tour never requests
-microphone access or sends a prompt. Privacy and the quiet switches use the
-same host settings and shell command as Settings.
+microphone access or sends a prompt. The quiet switches use the same host
+settings and shell command as Settings.
 
 ## Adding a screen
 

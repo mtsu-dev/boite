@@ -219,8 +219,9 @@ export class CoreSettings {
   // Telemetry
   // -------------------------------------------------------------------------
 
-  telemetryState(): Promise<TelemetryState> {
-    return this.#telemetryCall('telemetry.state', {});
+  /** `toast` off for a read the user did not ask for, such as the quiet-moment question's (TelemetryAsk.svelte). */
+  telemetryState(toast = true): Promise<TelemetryState> {
+    return this.#telemetryCall('telemetry.state', {}, toast);
   }
 
   configureTelemetry(mode: TelemetryState['mode'], countChoice = true): Promise<TelemetryState> {

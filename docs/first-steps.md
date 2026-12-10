@@ -6,7 +6,9 @@ opening a project and sending your first message.
 
 ## The tour
 
-On a computer the tour has seven screens. Each choice applies at once and
+On a computer the tour has six screens, in a card at the right edge of the
+window. It does not cover the app: the message box stays in view beside it, and
+you can type and send while the tour is open. Each choice applies at once and
 stays editable in Settings afterwards.
 
 | Screen | What it shows | What you choose |
@@ -17,18 +19,25 @@ stays editable in Settings afterwards.
 | Usage | A subscription limit and when it resets | Nothing |
 | Reach | Following a conversation from your phone | Nothing |
 | Quiet | Agents that do not take over the screen or speakers | Notifications, close to tray, focus guard, mute |
-| Privacy | Anonymous usage counters | Basic counters, more data, or off |
 
-- The privacy screen has no Next button: picking one of its rows closes the
-  tour. [Privacy](privacy.md) explains each choice.
-- Escape or the cross leaves the tour. Leaving early counts as seen, and
-  nothing you already chose is lost. Left before the privacy choice, a toast
-  says analytics stay off; its Choose button opens that card in Settings.
-- A paired device sees six screens, without the privacy one. A phone sees two:
-  Welcome and Reach.
+- One click on the cross closes the tour; Escape does too while the tour has
+  the keyboard. Leaving early counts as seen, and nothing you already chose is
+  lost.
+- A paired device sees the same six screens. A phone sees two, Welcome and
+  Reach, in a card at the top of the screen with the message box free below.
 - The tour opens once per device. To see it again, use Settings, General,
   Getting started, Replay the tour, or Show the tour again in the command
   palette.
+
+### Usage analytics
+
+The tour does not ask about analytics. Later, once an agent has answered your
+first message and the conversation has been quiet for a few seconds, a card in
+the corner asks "Help improve Boite?" with three answers: Counters only,
+Counters and models, or No analytics. Its cross puts the question away on this
+device and sends nothing; the choice stays in Settings, General, Privacy and
+analytics. Only the owner's devices are asked, never a paired one.
+[Privacy](privacy.md) explains each choice.
 
 ### The preset question
 
