@@ -118,6 +118,12 @@ export const strings = {
       /** The name of the morning brief's routine when it is turned on here. */
       morningName: 'Morning brief',
     },
+    /** A mochi's work folder as the move window and the merge screen count it. */
+    workFolder: {
+      filesOne: '1 file', filesMany: '{count} files',
+      /** Past what one look reads: both counts are floors. */
+      more: 'more than {count} files and folders', atLeast: 'at least {size}',
+    },
     /** Moving a mochi to another machine of the group, from its settings or its row's menu. */
     move: {
       label: 'Machine',
@@ -175,7 +181,16 @@ export const strings = {
         grantsOne: '1 account grant', grantsMany: '{count} account grants',
         picture: 'its picture (too large to travel)',
         messagesOne: '1 message older than the excerpts', messagesMany: '{count} messages older than the excerpts',
+        /** The folder its thread ran in, which stays here: `{files}` and `{size}` from `workFolder`. */
+        workFolder: 'its work folder ({files}, {size})',
       },
+      /** Its routines that run a command: they go, and the command runs there in a new work folder. */
+      checksOne: '1 routine runs a command: check it on {machine}.',
+      checksMany: '{count} routines run a command: check them on {machine}.',
+      /** After `checksOne` or `checksMany` when both machines' systems are known and differ. */
+      checksOs: '{source} runs {here}, {machine} runs {there}.',
+      /** The systems a machine runs, by `Os`. */
+      os: { windows: 'Windows', linux: 'Linux', macos: 'macOS' },
       /** It was made by a merge that can still be undone on the machine it leaves. */
       merged: 'Once moved, its merge of {names} can no longer be undone. They stay archived on {source}.',
       /** Its conversations before the move stay on the machine it leaves. */
@@ -223,6 +238,11 @@ export const strings = {
       none: 'none',
       oldLabel: 'The old ones',
       old: 'archived, not deleted: you can undo',
+      /** Their work folders, which stay where they are: `{files}` and `{size}` from `workFolder`. */
+      workLabel: 'Work folders',
+      work: '{files}, {size} stay in their folders; {name} starts in an empty one',
+      /** Its routines that run a command, which runs in its new folder from then on. */
+      checksOne: '1 routine runs a command: check it', checksMany: '{count} routines run a command: check them',
       submit: 'Merge',
       merging: 'Merging…',
       pickTwo: 'Check at least two mochis.',

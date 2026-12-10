@@ -113,6 +113,46 @@ test('the move dialog counts the whole brain that goes, and says in one line wha
   await run;
 });
 
+test('the work folder that stays and the routines whose command to check on the target are one line each, with the systems when they differ', async () => {
+  const { first, second, mochi, view } = await setup();
+  const move = strings.agents.move, parts = move.brain, left = move.left, folder = strings.agents.workFolder;
+  const brain: AgentMovePreview['brain'] = { files: 2, bytes: 900, notebooks: 0, skills: 0, openItems: 0, runs: 0, others: 0 };
+  const whole = fill(move.whole, { ...names, brain: parts.memory, size: bytes(900) });
+  const work = { path: 'C:\\Users\\you\\AppData\\Local\\boite2\\agent-workspaces\\a1\\agent-a1', files: 1851, bytes: 470 * 1024 * 1024, more: false };
+  let preview: AgentMovePreview = { brain, plain: true, left: { ...nothingLeft, triggers: 1, workFolder: work, checks: ['Sunday', 'Watch'] }, problem: null };
+  counting(first.client, () => preview);
+
+  // Both run Windows: no word of the systems.
+  let run = moveBot(view, mochi, 'second');
+  expect(await paragraphs()).toEqual([
+    whole,
+    fill(move.stays, { items: [fill(left.removed, { items: left.triggersOne }), fill(left.workFolder, { files: fill(folder.filesMany, { count: '1,851' }), size: bytes(470 * 1024 * 1024) })].join(', ') }),
+    fill(move.checksMany, { ...names, count: '2' }),
+    fill(move.recall, names),
+  ]);
+  await run;
+
+  // The target runs Linux: the line says so. One routine is singular; past the bound, both counts are floors.
+  second.store.core = { ...second.store.core!, os: 'linux' };
+  preview = { brain, plain: true, left: { ...nothingLeft, workFolder: { ...work, files: 20_000, bytes: 590 * 1024 * 1024, more: true }, checks: ['Sunday'] }, problem: null };
+  run = moveBot(view, mochi, 'second');
+  expect(await paragraphs()).toEqual([
+    whole,
+    fill(move.stays, { items: fill(left.workFolder, { files: fill(folder.more, { count: '20,000' }), size: fill(folder.atLeast, { size: bytes(590 * 1024 * 1024) }) }) }),
+    `${fill(move.checksOne, names)} ${fill(move.checksOs, { ...names, here: 'Windows', there: 'Linux' })}`,
+    fill(move.recall, names),
+  ]);
+  await run;
+
+  // A new core with an empty folder and no command, as an older one that counts neither: no line.
+  for (const shape of [{ ...nothingLeft, checks: [] }, nothingLeft]) {
+    preview = { brain, plain: true, left: shape, problem: null };
+    run = moveBot(view, mochi, 'second');
+    expect(await paragraphs()).toEqual([whole, fill(move.recall, names)]);
+    await run;
+  }
+});
+
 test('a brain that cannot go as it is, or that a target taking only memory and rules would refuse, is told in the toast with no dialog', async () => {
   const { first, second, mochi, view } = await setup();
   const move = strings.agents.move;

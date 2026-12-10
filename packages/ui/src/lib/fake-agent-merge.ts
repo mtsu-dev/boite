@@ -3,9 +3,10 @@ import {
   agentFaceAvatar, domainRulesLines, mergedAgentRights, mergedInstructions, mergedRole, mergedRulesFile, nextAgentOccurrence, notebookName, RpcErrorCode, rulesTogether, spentAgentRoutine, strictestPermissionMode,
   type AgentAccountGrant, type AgentBrain, type AgentEntrustment, type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams,
   type AgentMergePlan, type AgentMergeProblem, type AgentMergeResult, type AgentMergeUndoBlock, type AgentProfile, type AgentRecord, type AgentRoutine,
-  type AgentRuntimeConfig, type AgentWatch, type RpcParams, type RpcResult,
+  type AgentRuntimeConfig, type AgentWatch, type RpcParams, type RpcResult, type WorkFolderCount,
 } from '@boite/contracts';
 import { RpcFailure } from './client';
+import { fakeCountBudget, type FakeCountBudget } from './fake-agent-move';
 import type { FakeAgentMailboxes } from './fake-agent-mail';
 import type { FakeAgentTriggers } from './fake-agent-triggers';
 import type { FakeDomains } from './fake-client/domains';
@@ -55,6 +56,8 @@ export interface FakeMergeHost {
   readonly notebooks: FakeNotebooks;
   readonly domains: FakeDomains;
   readonly routines: Map<string, AgentRoutine>;
+  /** A mochi's work folder, which stays where it is, and what it holds within the look's bound (the core's `countWorkFolder`). */
+  workFolder(agentId: string, budget: FakeCountBudget): { path: string; work: WorkFolderCount | null };
   readonly triggers: FakeAgentTriggers;
   readonly mail: FakeAgentMailboxes;
   readonly configs: Map<string, AgentRuntimeConfig>;
@@ -160,15 +163,31 @@ export class FakeAgentMerges {
     for (const [kind, [count, max]] of Object.entries(counts) as [keyof typeof counts, readonly [number, number]][]) if (count > max) problems.push({ kind, count, max });
     // Even with each one's own in its notebook, what they share may not fit.
     if (rules.length > RULES_MAX) problems.push({ kind: 'rules', characters: rules.length, max: RULES_MAX });
+    // Their work folders stay where they are, counted within one bound for the whole look; the routines that run a command run in the new one.
+    const budgetOfLook = fakeCountBudget();
+    const folders = olds.map(agent => h.workFolder(agent.id, budgetOfLook));
+    const held = folders.flatMap(folder => folder.work === null ? [] : [folder.work]);
+    const checks = routines.filter(routine => !spentAgentRoutine(routine.from) && routine.from.check?.trim()).length;
     const plan: AgentMergePlan = {
       agentIds: [...order], into: order[0]!, notebooks: books.map(book => ({ name: book.name, from: book.from, characters: book.text.length })),
       projects: projects.length, routines: counts.routines[0], triggers: triggers.length, threads: threads.size,
       connectors: h.connectors(order), budgetUsd: budget,
       rules: { characters: ruled.together.length, max: RULES_MAX, shared: ruled.shared.length, split: ruled.split }, problems,
+      ...(held.length === 0 ? {} : { workFolders: { files: held.reduce((sum, work) => sum + work.files, 0), bytes: held.reduce((sum, work) => sum + work.bytes, 0), more: held.some(work => work.more), mochis: held.length } }),
+      ...(checks === 0 ? {} : { checks }),
     };
     const map = [
       `# ${name}: map`, '', `${name} was made on ${day} from ${olds.map(agent => agent.name).join(', ')}. Each one's role, instructions and memory are now its notebook: read it with \`boite mochi memory --domain <name>\` when its subject comes up.`,
-      '', '## Domains', '', ...olds.map((agent, index) => `- ${agent.name}${agent.domain.trim() ? ` (${agent.domain.trim().split('\n')[0]!.slice(0, 120)})` : ''}: notebook ${slugs[index]}`), '',
+      '', '## Domains', '', ...olds.map((agent, index) => `- ${agent.name}${agent.domain.trim() ? ` (${agent.domain.trim().split('\n')[0]!.slice(0, 120)})` : ''}: notebook ${slugs[index]}`),
+      '', '## Before the merge', '',
+      ...olds.map(agent => { const threadId = h.threadOf(agent.id); return `- ${agent.name}'s conversation is archived${threadId ? ` (thread ${threadId})` : ''}; \`boite mochi recall\` finds what it said.`; }),
+      ...olds.flatMap((agent, index) => {
+        const named = routines.filter(routine => routine.from.agentId === agent.id && routine.from.check?.trim() && !spentAgentRoutine(routine.from)).map(routine => `"${routine.name}"`);
+        const folder = folders[index]!.work === null ? null : `${agent.name}'s work folder stays at ${folders[index]!.path}, and you work in a new one.`;
+        const commands = named.length === 0 ? null : `${folder === null ? `${agent.name}'s` : 'Its'} routines that run a command: ${named.join(', ')}; check that each works from your work folder before its next run.`;
+        return folder === null && commands === null ? [] : [`- ${[folder, commands].filter(Boolean).join(' ')}`];
+      }),
+      '',
     ].join('\n');
     return { plan, olds, slugs, books, routines, triggers, projects, rights, map, rules, day };
   }

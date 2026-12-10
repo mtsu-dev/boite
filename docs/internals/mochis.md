@@ -2149,6 +2149,13 @@ source keeps `groupBots` on.
 The target runs the mochi on its signed-in account of the same provider, with
 the same model and effort when it lists them and that provider's defaults
 otherwise; without one, on its own default route, as a new built-in mochi gets.
+The models it lists are those it read since it started, else the list it saved
+last (`knownModels` in `threads/selection.ts`), so a target that just restarted
+keeps the mochi's model and effort. With neither, it starts reading them
+(`ProviderProbe`) and refuses: "agents.move: <machine> has not read the models
+<provider> offers there since it started; it is reading them now, so move
+<mochi> again in a moment" (`reason: 'models-unread'`). A provider that lists
+no model even then refuses with "check <provider> in Settings > Providers there".
 With no signed-in account at all it refuses: "agents.move: <machine> has no
 signed-in account to run <mochi>; sign in there first". It also refuses a mochi id
 it already holds from another request, and a built-in mochi whose kind it
@@ -2176,11 +2183,27 @@ holds on the source only and that the merge can no longer be undone.
 `MEMORY.md` itself is not rewritten. A source without `left` (an older one)
 gives the note of before.
 
+The work folder does not move: `agent-workspaces/<id>/agent-<id>` in the data
+folder, the mochi thread's working directory, where its routines' commands
+(`check`) run. `left.workFolder` counts it (`agents/work-folder.ts`): its path,
+files and bytes, absent when the folder is missing, is itself a link, or holds
+no file. A link or junction inside counts as one file of no size and is never
+followed. One look reads at most `WORK_FOLDER_COUNT_MAX` (20,000) entries,
+files, folders and links together; past that, `more` is set and both counts
+are floors. `left.checks` names its routines with a `check`, disabled ones too.
+The note says where the folder stayed and what it holds, that the mochi starts
+from an empty one, and names those routines to check before their next run,
+with both machines' systems when the group view knows them and they differ.
+The target reads `left` field by field and leaves out a field it does not
+know, so a source that sends these moves to a target that predates them, and a
+source that does not gives the note without those lines.
+
 `agents.move.preview` (`{agentId, machine?}`, owner only) answers what the Move
 window shows before the click (`AgentMovePreview`): the brain counted by kind
 (`files`, `bytes`, `notebooks`, `skills`, `openItems`, `runs`, `others`),
 `plain` when it holds only the three files an older target takes, `left` with
-the same counts as the note, and `problem`, the reason the brain cannot go as
+the same counts as the note (the work folder and the routines that run a
+command included), and `problem`, the reason the brain cannot go as
 it is, naming the file, with the name rules of `machine`'s system (Windows when
 the group view does not say). The window refuses an older target ("update
 Boite on <machine>") from that machine's `features` before any request.
@@ -2350,7 +2373,11 @@ the machine (`candidates`: name, domain, face, status, characters of memory
 and notebooks, `blocked`) and, with two or more that may join, the `plan`: the
 notebooks the merged brain would hold, the counts of projects, routines (spent
 one-shots left out), triggers and desk threads, the connectors any of them
-reaches, the daily budget and the `problems`. `into` is the mochi whose menu
+reaches, the daily budget, their work folders (`workFolders`: files, bytes
+and `more` summed within one `WORK_FOLDER_COUNT_MAX` for the whole look, and
+how many hold files; absent when none does, and the screen's Work folders line
+with it), how many of the routines it
+keeps run a command (`checks`, absent when none) and the `problems`. `into` is the mochi whose menu
 opened the screen, first in `agentIds`. A mochi is `blocked` when it is
 built-in (`builtin`); when its thread or a thread below it runs or is queued,
 or a memory pass or the nightly tidy runs on it (`busy`); when a question, a
@@ -2398,7 +2425,11 @@ its own id, thread and conversation:
 The brain is new (`reserveBrain`):
 
 - `MEMORY.md` is a map: one line per old mochi with its notebook, and where
-  its archived conversation is;
+  its archived conversation is; for each old mochi whose work folder holds
+  files or whose routines run a command, its folder's path and those routines
+  by their new names, to check from the merged mochi's own folder before their
+  next run. Work folders stay where they are: nothing is copied, linked or
+  moved, and the undo leaves them as they were;
 - each old mochi becomes the notebook `<slug>` (its role, instructions,
   memory and routines), split into `<slug>-2`… past `AGENT_NOTEBOOK_MAX`;
 - its own notebooks, skills, run checkpoints and any other file are copied,

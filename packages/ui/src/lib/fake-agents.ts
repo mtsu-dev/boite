@@ -1,5 +1,5 @@
 import { savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
-import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
+import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED, builtinName } from './fake-client/builtin-bots';
 import { FakeNotebooks, notedMemory } from './fake-client/notebooks';
 import { FakeDomains } from './fake-client/domains';
 import { FakeReceipts } from './fake-client/receipts';
@@ -10,7 +10,7 @@ import type {
 import { RpcFailure } from './client';
 import { FakeAgentMailboxes } from './fake-agent-mail';
 import { FakeAgentMerges } from './fake-agent-merge';
-import { fakeMovePreview, fakeOlderTargetRefusal } from './fake-agent-move';
+import { fakeMovePreview, fakeOlderTargetRefusal, FakeWorkFolders } from './fake-agent-move';
 import { FakeAgentPictures } from './fake-agent-pictures';
 import type { AgentRunner, BotParcel } from './fake-agent-runner';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
@@ -51,6 +51,8 @@ export class FakeAgents {
   private queued = new Map<string, AgentQueuedMove>();
   private sessions = new Map<string, AgentSession>();
   private routines = new Map<string, AgentRoutine>();
+  /** Each mochi's work folder, which a move or a merge leaves where it is (`fake-agent-move.ts`). */
+  readonly workFolders = new FakeWorkFolders();
   /** Each mochi's mailboxes (fake-agent-mail.ts); the cards that set one up are fake-client/agent-mail.ts's. */
   readonly mail = new FakeAgentMailboxes(() => this.bump());
   private triggers = new FakeAgentTriggers({
@@ -473,7 +475,7 @@ export class FakeAgents {
       triggers: this.triggers.list().filter(trigger => trigger.agentId === agent.id).length, mailboxes: this.mail.list(agent.id).length,
       connectors: this.runner?.connectors?.([agent.id]).length ?? 0,
       threads: new Set([...this.watches.filter(watch => watch.agentId === agent.id).map(watch => watch.threadId), ...this.entrusted.filter(entry => entry.agentId === agent.id).map(entry => entry.threadId)]).size,
-      grants: this.grants.filter(grant => grant.agentIds?.includes(agent.id) === true).length, merge: this.merges.info(agent.id), problem: agent.status === 'archived' ? `agents.move: ${agent.name} is archived; restore it before moving it` : null,
+      grants: this.grants.filter(grant => grant.agentIds?.includes(agent.id) === true).length, merge: this.merges.info(agent.id), ...this.workFolders.left(agent.id, this.routines.values()), problem: agent.status === 'archived' ? `agents.move: ${agent.name} is archived; restore it before moving it` : null,
     });
   }
 
@@ -572,7 +574,7 @@ export class FakeAgents {
     const shipped = Object.hasOwn(BUILTIN_BOTS, p.kind) ? BUILTIN_BOTS[p.kind] : undefined;
     if (!shipped) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `kind: expected one of ${Object.keys(BUILTIN_BOTS).join(', ')}`, data: { field: 'kind' } });
     if (p.kind === 'contacts') this.runner?.assertContacts?.();
-    const name = this.builtinName(p.name, shipped.name);
+    const name = builtinName(p.name, shipped.name);
     const live = this.builtin(p.kind);
     if (live) return live;
     // Archived before (it should not happen): it comes back as it was.
@@ -597,7 +599,7 @@ export class FakeAgents {
     if (!previous.builtin) this.refuse(`agentId: ${previous.name} is not a built-in mochi; only a built-in mochi is reset`);
     if (previous.builtin === 'contacts') this.runner?.assertContacts?.();
     const shipped = BUILTIN_BOTS[previous.builtin];
-    const name = this.builtinName(p.name, shipped.name);
+    const name = builtinName(p.name, shipped.name);
     // Its default settings come back too: the machine's default route, unless the client named one.
     const selection = p.selection ? this.builtinRoute(p.selection, previous.selection) : this.runner?.defaultRoute?.() ? this.builtinRoute(undefined) : previous.selection;
     const agent = this.stamp({ ...previous, name, avatar: '', domain: shipped.domain, instructions: shipped.instructions, selection, status: previous.status === 'archived' ? 'active' as const : previous.status }, previous, 'agent') as AgentProfile;
@@ -619,11 +621,6 @@ export class FakeAgents {
     this.wake(agent.id, `You were just reset. Introduce yourself in two sentences, read your instructions, create the routines they call for, then say what you will do and when.\n\nYour instructions:\n${agent.instructions}`, 'event', 'Just created');
     this.bump();
     return structuredClone(agent);
-  }
-  private builtinName(given: unknown, fallback: string): string {
-    if (given === undefined) return fallback;
-    if (typeof given !== 'string' || !given.trim() || given.trim().length > 100) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'name: expected 1 to 100 characters' });
-    return given.trim();
   }
   /** A route named for a built-in is checked like any bot's; none named takes the core's default for a new thread. */
   private builtinRoute(given: AgentSelection | undefined, previous?: AgentSelection): AgentSelection {
@@ -856,6 +853,7 @@ export class FakeAgents {
       get notebooks() { return agents.notebooks; },
       get domains() { return agents.domains; },
       get routines() { return agents.routines; },
+      workFolder: (agentId, budget) => this.workFolders.read(agentId, budget),
       get triggers() { return agents.triggers; },
       get mail() { return agents.mail; },
       get configs() { return agents.configs; },

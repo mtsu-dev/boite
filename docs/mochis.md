@@ -423,7 +423,8 @@ compaction is off. The divider in its thread says `auto`.
 On the desktop, right click the mochi at the head of the sidebar and pick Move
 to a machine, or use the Machine row of its settings. The destination needs a
 signed-in account with a model; it keeps the mochi's provider when it is signed
-in there.
+in there. A destination that does not know that provider's models yet starts
+reading them and asks you to move the mochi again in a moment.
 Its whole brain folder goes along, file for file: memory and rules, notebooks,
 skills, open list and any other file. Its routines and the end of its
 conversation go too. Before you confirm, the window counts what goes and what
@@ -442,6 +443,11 @@ What does not follow:
   mochi cannot search them from its new machine.
 - For a merged mochi, the Undo the merge entry: the old mochis stay archived on
   the machine it left.
+- Its work folder, where it runs commands and keeps the files it makes: it
+  stays on the machine it left, and the mochi starts from an empty one. The
+  window counts its files and how many of its routines run a command, to check
+  on the destination; the mochi gets the folder's path and those routines' names
+  when it arrives.
 
 A brain holds at most 4 MB, 1 MB in one file, 2,000 files and 2,000 folders. Larger files,
 such as logs or data, belong in a project; the window names the largest. A file
@@ -479,6 +485,10 @@ merged mochi gets, and how many mochis you will have after.
   twice. A mochi keeps at most 3 mailboxes. Its rights and permission mode are the
   strictest of theirs; its daily budget is the sum of theirs, or none if one of
   them had no cap.
+- Their work folders stay where they are and nothing is copied: the merged
+  mochi starts in an empty one. When one holds files, the Work folders line
+  counts them, with how many routines run a command to check; the merged mochi's
+  map names each old folder and those routines.
 - The old mochis are archived, not deleted. Their conversations stay readable in
   Archived threads, in Settings, General.
 

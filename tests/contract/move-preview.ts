@@ -39,9 +39,21 @@ export const MOVE_PREVIEW_SCENARIOS: Record<string, Scenario> = {
       const { left } = preview;
       check(left.triggers === 0 && left.mailboxes === 0 && left.connectors === 0 && left.decisions === 0 && left.threads === 0 && left.grants === 0
         && left.picture === false && left.merged.length === 0 && left.messages === 0, `what a new mochi leaves: ${JSON.stringify(left)}`);
+      // Its work folder holds nothing yet, and no routine runs a command: neither line.
+      check(left.workFolder === undefined && left.checks?.length === 0, `a new mochi's work folder and commands: ${JSON.stringify({ workFolder: left.workFolder, checks: left.checks })}`);
       // Nothing was written: it is still here, as it was.
       const after = (await env.call('agents.snapshot', {})).profiles.find(profile => profile.id === agentId);
       check(after?.status === 'paused' && after.revision === made.revision, `the mochi after the preview: ${JSON.stringify(after && { status: after.status, revision: after.revision })}`);
+
+      // Its routines that run a command are named, disabled ones too, in the order they were made; the others are not.
+      const routine = (name: string, extra: { check?: string; enabled?: boolean }) => env.call('agents.routine.save', {
+        value: { agentId, name, prompt: `Do ${name}.`, schedule: { kind: 'interval', everyMinutes: 60 }, enabled: extra.enabled ?? true, nextAt: null, lastTurnId: null, lastScheduledAt: null, ...(extra.check === undefined ? {} : { check: extra.check }) },
+      });
+      await routine('Sunday', { check: 'git status --short' });
+      await routine('Plain', {});
+      await routine('Watch', { check: 'ls', enabled: false });
+      const checks = (await env.call('agents.move.preview', { agentId })).left.checks;
+      check(checks?.join() === 'Sunday,Watch', `the routines that run a command: ${JSON.stringify(checks)}`);
 
       // A mochi never asks, for itself or any other.
       const { threadId } = await env.call('agents.open', { agentId });
