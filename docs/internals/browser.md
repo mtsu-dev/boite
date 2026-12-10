@@ -135,7 +135,11 @@ user agent, and each tab gets the same user agent and the high-entropy client
 hints through `Emulation.setUserAgentOverride`: the flag alone sends those as
 empty strings, `Sec-CH-UA-Platform-Version: ""` where Chrome with a window
 sends `"19.0.0"` (measured on 2026-12-09 with Chrome stable 158 and Chrome for
-Testing 156 and 158 on Windows). The browser
+Testing 156 and 158 on Windows). On Linux, Chrome with a window sends `""` for
+the platform version too (`GetPlatformVersion` in Chromium's
+`components/embedder_support/user_agent_utils.cc`), so a check that must tell
+the two apart on every system reads `Sec-CH-UA-Full-Version-List`, which the
+flag alone sends empty. The browser
 also runs with `--disable-blink-features=AutomationControlled`, which leaves
 `navigator.webdriver` false, `--test-type`, which hides the warning bar that
 flag adds and that took 56 pixels of the page, and `--screen-info`: a page

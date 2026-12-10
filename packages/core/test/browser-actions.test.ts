@@ -218,10 +218,10 @@ real('a window that joins slowly sends the client hints its page sends from its 
   const status = async () => ((await agent.call('browser.command', { threadId, action: { kind: 'status' } })).value as { tabs: { url: string }[] }).tabs;
   await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/asks-hints') } });
   for (let i = 0; i < 50 && !clientHints.has('/asks-hints/image'); i++) await Bun.sleep(100);
-  // The page's own request after the site asked: what Chrome with a window sends, never an empty value.
+  // The page's own request after the site asked: what Chrome with a window sends, each brand with its full version.
   const sent = clientHints.get('/asks-hints/image');
-  expect(sent).toMatch(/^"\d+\.\d+\.\d+"$/);
-  // A window whose adoption takes 700 ms: the `--user-agent` flag alone would send `""` for each detailed hint.
+  expect(sent).toMatch(/"Chromium";v="\d+\.\d+\.\d+\.\d+"/);
+  // A window whose adoption takes 700 ms: the `--user-agent` flag alone would send an empty list.
   harness.core.browser.joining.delayMs = 700;
   try {
     expect(await evaluate("window.open('/popup?hints', 'hints') !== null")).toBe(true);
