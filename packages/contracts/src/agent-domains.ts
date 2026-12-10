@@ -84,6 +84,25 @@ export interface AgentDomainSaveParams {
   rules?: string;
 }
 
+/** The domains' methods, part of `AgentsRpcMethods`. */
+export interface AgentDomainsRpcMethods {
+  /**
+   * A merged mochi's domains: one per mochi it was made of, with the role,
+   * instructions and brain rules its notebook holds; none for a mochi that is
+   * not merged. Writes nothing. Owner and paired devices.
+   */
+  'agents.domains.list': { params: { agentId: string }; result: AgentDomains };
+  /**
+   * One domain's card: its name (what its card shows; its notebook, heading and
+   * routines keep theirs) in `domains.json`, and its role, instructions and brain
+   * rules rewritten in its notebook, over the parts it has. Refused with an
+   * `AgentDomainRefusal` as `reason`: `changed` when a part changed since
+   * `expectedRevision`, `busy` while a memory pass, tidy or move runs, `full`
+   * past what its parts hold (`characters`, `max`). Owner only.
+   */
+  'agents.domain.save': { params: AgentDomainSaveParams; result: AgentDomain };
+}
+
 const listed = (list: readonly string[]): string => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
 
 /** A new merged mochi's role: its domains' names, which say it in any language. */

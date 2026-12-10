@@ -3,7 +3,7 @@ import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettin
 import type { AgentRights } from './agent-rights.ts';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
 import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
-import type { AgentDomain, AgentDomains, AgentDomainSaveParams } from './agent-domains';
+import type { AgentDomainsRpcMethods } from './agent-domains';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
 import type { AgentMailbox, AgentMailFilter, AgentMailItem, AgentMailTriage } from './agent-mail';
 
@@ -633,7 +633,7 @@ export interface AgentsSnapshot {
 export interface AgentBrainRoot { path: string; custom: boolean }
 export type AgentDraft<T extends AgentRecord> = Omit<T, keyof AgentRecord>;
 export type AgentSave<T extends AgentRecord> = { id?: string; expectedRevision?: number; value: AgentDraft<T> };
-export interface AgentsRpcMethods {
+export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
   /**
    * `desk` narrows `watches` to one agent's desk, or to none with null: the
    * Agents page asks only the open agent's. Absent: every desk it may read.
@@ -755,21 +755,6 @@ export interface AgentsRpcMethods {
    * conversation. Refused with `AgentMergeUndoBlock` as `reason`. Owner only.
    */
   'agents.merge.undo': { params: { agentId: string; requestId?: string }; result: { agentIds: string[] } };
-  /**
-   * A merged mochi's domains (`agent-domains.ts`): one per mochi it was made
-   * of, with the role, instructions and brain rules its notebook holds; none
-   * for a mochi that is not merged. Writes nothing. Owner and paired devices.
-   */
-  'agents.domains.list': { params: { agentId: string }; result: AgentDomains };
-  /**
-   * One domain's card: its name (what its card shows; its notebook, heading and
-   * routines keep theirs) in `domains.json`, and its role, instructions and brain
-   * rules rewritten in its notebook, over the parts it has. Refused with an
-   * `AgentDomainRefusal` as `reason`: `changed` when a part changed since
-   * `expectedRevision`, `busy` while a memory pass, tidy or move runs, `full`
-   * past what its parts hold (`characters`, `max`). Owner only.
-   */
-  'agents.domain.save': { params: AgentDomainSaveParams; result: AgentDomain };
   /** The agent's thread, created again if it was lost. */
   'agents.open': { params: { agentId: string }; result: { threadId: string } };
   'agents.runtime.get': { params: { agentId: string }; result: AgentRuntimeConfig };
