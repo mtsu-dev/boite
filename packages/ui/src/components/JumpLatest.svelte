@@ -1,8 +1,8 @@
 <script lang="ts">
   // The way back to the end of the timeline while the reader is scrolled up
-  // (`lib/latest.svelte.ts`): a pill centred over the last lines of the
-  // timeline, an arrow and its name, or what arrived meanwhile. It floats, so
-  // it takes no room between the last message and the composer.
+  // (`lib/latest.svelte.ts`): a pill centred in the strip above the composer
+  // (`ComposerStrip.svelte`), an arrow and its name, or what arrived meanwhile.
+  // It stands under the timeline, never over its last lines.
   import { ArrowDown } from '@lucide/svelte';
   import { latest } from '../lib/latest.svelte';
   import { fill, strings } from '../lib/strings';
@@ -19,12 +19,8 @@
 
 <style>
   .jump {
-    position: absolute;
-    left: 50%;
-    bottom: 12px;
-    z-index: 2;
-    /* The entrance animates transform; centering must survive every frame. */
-    translate: -50% 0;
+    position: relative;
+    flex: none;
     max-width: calc(100% - 24px);
     padding: 0 12px 0 9px;
     gap: 6px;

@@ -445,3 +445,33 @@ test('a row growing above a reader just off the bottom leaves the reader there',
   await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: box.x, y: box.y, deltaX: 0, deltaY: notch });
   await page.waitFor(`!document.querySelector('${jump}')`, 2_000);
 }, 30_000);
+
+test('the way back to the latest message stands under the timeline, never over its last lines, desktop and phone', async () => {
+  for (const [name, width, mobile] of [['desktop', 1280, false], ['phone', 390, true]] as const) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile });
+    await page.navigate(url);
+    await page.waitFor('window.__boiteTest?.workspace.active.booted');
+    await page.evaluate(`window.__boiteTest.workspace.active.open('t-long')`);
+    await page.waitFor(`document.querySelectorAll('${timeline} [data-mid]').length > 3`);
+    await settled();
+    // At rest the strip above the composer takes no room: the last message sits on the composer.
+    expect(await page.evaluate<number>(`document.querySelector('[data-testid=composer-strip]').getBoundingClientRect().height`)).toBe(0);
+    const box = await page.evaluate<{ x: number; y: number }>(`(() => { const r = document.querySelector('${timeline}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    // One notch up: the reader leaves the bottom with the last lines still in view.
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: box.x, y: box.y, deltaX: 0, deltaY: -30 });
+    await page.waitFor(`document.querySelector('${jump}')`);
+    await settled();
+    const read = `(() => {
+      const list = document.querySelector('${timeline}').getBoundingClientRect();
+      const pill = document.querySelector('${jump}').getBoundingClientRect();
+      return { listBottom: list.bottom, pillTop: pill.top };
+    })()`;
+    const off = await page.evaluate<{ listBottom: number; pillTop: number }>(read);
+    await page.screenshot(join(artifacts, `jump-latest-${name}.png`));
+    expect(off.pillTop).toBeGreaterThanOrEqual(off.listBottom);
+    await page.click(jump);
+    await page.waitFor(`!document.querySelector('${jump}')`, 2_000);
+    await settled();
+    expect(await page.evaluate<number>(`document.querySelector('[data-testid=composer-strip]').getBoundingClientRect().height`)).toBe(0);
+  }
+}, 60_000);

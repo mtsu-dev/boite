@@ -21,6 +21,9 @@ Numbered lists in replies keep counting across blank lines between items and
 start at the first number written.
 Your message stays near the top while the reply fits below it. When the reply
 outgrows that space, the chat follows the latest text until you scroll up.
+Scrolled up, the chat shows Jump to newest, or how many messages arrived
+meanwhile, between the conversation and the message box, never over its last
+lines. Press it to go back to the end.
 Once the thread is done, its last reply ends on one quiet line, Worked for and
 the time. Point at the reply, or move the keyboard into it, to see when it
 finished, the tokens it spent and its buttons (Copy, and Retry or Fork where
