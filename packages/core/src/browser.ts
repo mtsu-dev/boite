@@ -8,7 +8,6 @@
 import {
   browserActionError,
   browserCookiesError,
-  browserProfileIdError,
   browserPresetSize,
   browserProfilesOf,
   DEFAULT_BROWSER_PROFILE,
@@ -43,7 +42,7 @@ import { TabRecorder } from './browser/recorder.ts';
 import { freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
 import { BrowserHost } from './browser/host.ts';
 import { BrowserEngines } from './browser/engines.ts';
-import { addProfile, profileName, pruneProfiles } from './browser/profiles.ts';
+import { addProfile, importedProfile, profileName, pruneProfiles } from './browser/profiles.ts';
 import { RemoteDrive, type StreamHandle, type StreamPeer } from './browser/remote-drive.ts';
 import { shrunkScreenshot } from './browser/shrink.ts';
 import type { Engine, Tab } from './browser/types.ts';
@@ -810,20 +809,7 @@ export class AgentBrowser {
     const problem = browserCookiesError(cookies);
     if (problem) throw refused(problem);
     if (this.#closed) throw refused('the core is shutting down');
-    const id = profile.id;
-    if (id === PRIVATE_BROWSER_PROFILE) throw refused('a private tab keeps nothing: copy sign-ins into a named profile or the default one');
-    if (id !== DEFAULT_BROWSER_PROFILE) {
-      const idProblem = browserProfileIdError(id);
-      if (idProblem) throw refused(idProblem);
-      const settings = this.#core.settings.get(), { profiles } = browserProfilesOf(settings);
-      if (!profiles.some(known => known.id === id)) {
-        const wanted = typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : id;
-        const taken = new Set(profiles.map(known => known.name.toLowerCase()));
-        let name = wanted;
-        for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${wanted} ${n}`;
-        this.#core.settings.set({ browserProfiles: [...profiles, { id, name }] });
-      }
-    }
+    const id = importedProfile(this.#core, profile);
     this.#watch();
     const engine = await this.#engines.get(id);
     clearTimeout(engine.idle);

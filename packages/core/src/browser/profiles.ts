@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { browserProfileIdError, browserProfilesOf, BROWSER_PROFILES_MAX, findBrowserProfile, DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, type Settings } from '@boite/contracts';
+import { browserProfileIdError, browserProfilesOf, BROWSER_PROFILES_MAX, findBrowserProfile, DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, type RpcParams, type Settings } from '@boite/contracts';
 import { refused } from '../errors.ts';
 import type { Core } from '../core.ts';
 import type { BrowserEngines } from './engines.ts';
@@ -54,4 +54,27 @@ export function addProfile(core: Core, wanted: string): { id: string; name: stri
   const id = `p-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
   core.settings.set({ browserProfiles: [...profiles, { id, name }] });
   return { id, name, created: true };
+}
+
+/**
+ * The profile the owner's desktop copies sign-ins into (`browser.importCookies`):
+ * never `private`, and added under the desktop's id and name, made unique,
+ * when this machine does not list it yet. Answers its id.
+ */
+export function importedProfile(core: Core, profile: RpcParams<'browser.importCookies'>['profile']): string {
+  const id = profile.id;
+  if (id === PRIVATE_BROWSER_PROFILE) throw refused('a private tab keeps nothing: copy sign-ins into a named profile or the default one');
+  if (id !== DEFAULT_BROWSER_PROFILE) {
+    const idProblem = browserProfileIdError(id);
+    if (idProblem) throw refused(idProblem);
+    const settings = core.settings.get(), { profiles } = browserProfilesOf(settings);
+    if (!profiles.some(known => known.id === id)) {
+      const wanted = typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : id;
+      const taken = new Set(profiles.map(known => known.name.toLowerCase()));
+      let name = wanted;
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${wanted} ${n}`;
+      core.settings.set({ browserProfiles: [...profiles, { id, name }] });
+    }
+  }
+  return id;
 }
