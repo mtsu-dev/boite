@@ -1,4 +1,52 @@
-import { MOVE_BRAIN_MAX, type AgentBrain, type AgentMergeInfo, type AgentMovePreview } from '@boite/contracts';
+import { MOVE_BRAIN_MAX, WORK_FOLDER_COUNT_MAX, type AgentBrain, type AgentMergeInfo, type AgentMovePreview, type AgentRecord, type AgentRoutine, type WorkFolderCount } from '@boite/contracts';
+import { DATA_DIR } from './fake-client/shared';
+
+/** What the fake seeds in a mochi's work folder: files only, no folder or link. */
+export interface FakeWorkFolder { files: number; bytes: number }
+
+/** One look's bound on the entries it reads, shared by every work folder of that look (the core's `countBudget`). */
+export interface FakeCountBudget { left: number }
+export const fakeCountBudget = (): FakeCountBudget => ({ left: WORK_FOLDER_COUNT_MAX });
+
+/**
+ * A work folder counted as the core's `countWorkFolder` counts it: null when it
+ * holds nothing; past what the budget has left, the files it read and their
+ * share of the size, with `more`. The fake's folders hold files of one size.
+ */
+export function fakeWorkFolderCount(folder: FakeWorkFolder | undefined, budget: FakeCountBudget): WorkFolderCount | null {
+  if (folder === undefined || folder.files === 0) return null;
+  const files = Math.min(folder.files, budget.left);
+  budget.left -= files;
+  if (files === 0) return { files: 0, bytes: 0, more: true };
+  return files === folder.files ? { files, bytes: folder.bytes, more: false } : { files, bytes: Math.floor(folder.bytes * files / folder.files), more: true };
+}
+
+const byCreation = (a: AgentRecord, b: AgentRecord) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/**
+ * The fake core's work folders, by mochi: where its thread runs (the thread's
+ * cwd in `fake-client/threads.ts`) and what each holds, which a test seeds.
+ * They stay where they are when a mochi moves or merges.
+ */
+export class FakeWorkFolders {
+  readonly #held = new Map<string, FakeWorkFolder>();
+
+  seed(agentId: string, folder: FakeWorkFolder): void { this.#held.set(agentId, { ...folder }); }
+
+  /** Its path, and what it holds within what the look has left to read. */
+  read(agentId: string, budget: FakeCountBudget): { path: string; work: WorkFolderCount | null } {
+    return { path: `${DATA_DIR}/agent-workspaces/${agentId}/agent-${agentId}`, work: fakeWorkFolderCount(this.#held.get(agentId), budget) };
+  }
+
+  /** What the move window reads: the folder, null when it holds nothing, and its routines that run a command, disabled ones too, in the order they were made. */
+  left(agentId: string, routines: Iterable<AgentRoutine>): Pick<FakeMoveSource, 'workFolder' | 'checks'> {
+    const { path, work } = this.read(agentId, fakeCountBudget());
+    return {
+      workFolder: work === null ? null : { path, ...work },
+      checks: [...routines].filter(routine => routine.agentId === agentId && routine.check?.trim()).sort(byCreation).map(routine => routine.name),
+    };
+  }
+}
 
 /** What the fake `agents.move.preview` reads of one mochi (`fake-agents.ts`). */
 export interface FakeMoveSource {
@@ -17,6 +65,10 @@ export interface FakeMoveSource {
   threads: number;
   grants: number;
   merge: AgentMergeInfo | null;
+  /** Its work folder, which stays here, and what it holds; null when it holds nothing. */
+  workFolder: (WorkFolderCount & { path: string }) | null;
+  /** The names of its routines that run a command, in the order they were made. */
+  checks: string[];
   /** Why it cannot move now (archived), as the core's preview says it; its brain is then not counted. */
   problem: string | null;
 }
@@ -44,6 +96,7 @@ export function fakeMovePreview(source: FakeMoveSource): AgentMovePreview {
     left: {
       triggers: source.triggers, mailboxes: source.mailboxes, connectors: source.connectors, decisions: 0, threads: source.threads, grants: source.grants,
       picture: false, merged: undoable ? merge.from.map(old => old.name) : [], messages: 0,
+      ...(source.workFolder === null ? {} : { workFolder: { ...source.workFolder } }), checks: [...source.checks],
     },
     problem: source.problem,
   };

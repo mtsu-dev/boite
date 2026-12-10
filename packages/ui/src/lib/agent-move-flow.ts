@@ -1,5 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
-import type { AgentMovePreview, AgentProfile, AgentQueuedMove, Project } from '@boite/contracts';
+import type { AgentMovePreview, AgentProfile, AgentQueuedMove, Os, Project } from '@boite/contracts';
 import { moveEnded, moveRefusedForGood, moveRequestId, moveResumable } from './agent-move';
 import { openAgent, statusOf, type AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
@@ -12,6 +12,7 @@ import type { Store } from './store.svelte';
 import { fill, strings } from './strings';
 import { listNames } from './teams.svelte';
 import { listedName, workspace, type Machine } from './workspace.svelte';
+import { workFolderWords } from './work-folder';
 
 /**
  * The Bots page's one way to move a bot, from the Machine row of its settings
@@ -164,10 +165,12 @@ function counted(n: number, one: string, many: string, slots: Record<string, str
 
 /**
  * The dialog's lines once its machine counted the move: the whole brain and
- * its size, what does not follow, the merge the move ends, and where its
- * earlier conversations stay. `projects` sit after what goes.
+ * its size, what does not follow, its routines whose command to check there,
+ * the merge the move ends, and where its earlier conversations stay.
+ * `projects` sit after what goes. `os`: the system each machine runs, when
+ * known, named beside those routines only when they differ.
  */
-function countedReport(preview: AgentMovePreview, names: { name: string; machine: string; source: string }, projects: string[]): string[] {
+function countedReport(preview: AgentMovePreview, names: { name: string; machine: string; source: string }, projects: string[], os: { here?: Os; there?: Os } = {}): string[] {
   const labels = strings.agents.move;
   const parts = labels.brain;
   const { brain, left } = preview;
@@ -189,11 +192,16 @@ function countedReport(preview: AgentMovePreview, names: { name: string; machine
     ...counted(left.grants, stays.grantsOne, stays.grantsMany),
     ...(left.picture ? [stays.picture] : []),
     ...counted(left.messages, stays.messagesOne, stays.messagesMany),
+    ...(left.workFolder ? [fill(stays.workFolder, workFolderWords(left.workFolder))] : []),
   ];
+  const checks = left.checks?.length ?? 0;
+  const differ = os.here !== undefined && os.there !== undefined && os.here !== os.there
+    ? ` ${fill(labels.checksOs, { ...names, here: labels.os[os.here], there: labels.os[os.there] })}` : '';
   return [
     fill(labels.whole, { ...names, brain: held.join(', '), size: bytes(brain.bytes) }),
     ...projects,
     ...(items.length ? [fill(labels.stays, { items: items.join(', ') })] : []),
+    ...counted(checks, labels.checksOne, labels.checksMany, names).map(line => `${line}${differ}`),
     ...(left.merged.length ? [fill(labels.merged, { ...names, names: listNames(left.merged) })] : []),
     fill(labels.recall, names),
   ];
@@ -224,7 +232,7 @@ export async function moveBot(view: AgentsView, agent: Pick<AgentProfile, 'id' |
   const whole = target.store.core?.features?.botMoveBrain === true;
   if (preview && !preview.plain && !whole) { report.error = fill(labels.brainOlder, names); return false; }
   const projects = projectsReport(store, target, coreId, agent.projectIds ?? [], names);
-  const lines = preview && whole ? countedReport(preview, names, projects)
+  const lines = preview && whole ? countedReport(preview, names, projects, { here: here?.store.core?.os, there: target.store.core?.os })
     : [fill(labels.body, names), ...projects, ...(holdsTriggers(view, agent.id) ? [fill(labels.triggers, names)] : [])];
   const ok = await confirm.ask({
     title: fill(labels.title, names),

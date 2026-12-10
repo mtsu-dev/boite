@@ -64,9 +64,11 @@ individual switches.
 - Native fork and rewind can resume the agent's saved session at a turn
   boundary. Other cuts carry the retained conversation into a new session.
 
-When Antigravity starts helpers (`/swarm` or its own subagents) and pauses to
-wait for them, the conversation keeps working until they report and Antigravity
-writes its answer. Stop ends Antigravity and its helpers.
+Antigravity starts without its own subagents, as Claude and Codex do: Boite's
+[subagents](subagents.md) take their place, so `/swarm` cannot add workers
+either. A release older than 1.4.2 keeps them: when it starts helpers and pauses
+to wait for them, the conversation keeps working until they report and
+Antigravity writes its answer. Stop ends Antigravity and its helpers.
 
 Every agent keeps its conversation when you close and reopen Boite, and you can
 [switch agent or model](models.md) in the middle of a conversation.

@@ -257,6 +257,11 @@ export class FakeClient implements ObservableClient {
     this.#ctx.brainLinkPermission = denied;
   }
 
+  /** Test fixture: files in a mochi's work folder, which the move window and the merge screen count. */
+  seedWorkFolder(agentId: string, folder: { files: number; bytes: number }): void {
+    this.#ctx.agents.workFolders.seed(agentId, folder);
+  }
+
   /** Test fixture: no provider turn is started. */
   holdAfterRestart(threadId: ThreadId, prompt: string) {
     return holdAfterRestart(this.#ctx, threadId, prompt);

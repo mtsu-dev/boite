@@ -232,6 +232,29 @@ export function profileIdentity(identity: BrowserIdentity, setting?: BrowserUser
   return { ...identity, userAgent: setting.mode === 'suffix' ? `${identity.userAgent} ${value}` : value };
 }
 
+/** The brand Chrome adds to its list so that no site matches it exactly: "Not.A/Brand", "Not:A-Brand"… */
+const GREASE_BRAND = /not.?a.?brand/i;
+
+/**
+ * The browser its client hints name: "Google Chrome", "Microsoft Edge"… and
+ * its full version. `vendor` is false for one that names only "Chromium", as
+ * Chrome for Testing and Chromium builds do: some sites refuse those. Null when
+ * the identity names no brand.
+ */
+export function browserBrand(identity: BrowserIdentity): { name: string; version: string; vendor: boolean } | null {
+  const listed = (key: string) => (Array.isArray(identity.metadata[key]) ? identity.metadata[key] as unknown[] : [])
+    .filter((entry): entry is { brand: string; version: string } => typeof (entry as { brand?: unknown })?.brand === 'string' && typeof (entry as { version?: unknown }).version === 'string')
+    .filter(entry => !GREASE_BRAND.test(entry.brand));
+  const brands = [...listed('fullVersionList'), ...listed('brands')];
+  const named = brands.find(entry => entry.brand !== 'Chromium') ?? brands[0];
+  return named ? { name: named.brand, version: named.version, vendor: named.brand !== 'Chromium' } : null;
+}
+
+/** What the agent hears when a site refused a browser that names no vendor, and what the owner can do. */
+export function vendorlessAdvice(brand: { name: string; version: string }): string {
+  return `this machine's browser is ${brand.name} ${brand.version}, which names no vendor, as Chrome for Testing does, and some sites refuse it: once Google Chrome stable is installed there, Boite uses it unless BOITE_BROWSER names another`;
+}
+
 /**
  * Read in a page of the browser itself, without `--user-agent`: that flag
  * alone empties the high-entropy client hints (`fullVersionList`, the
