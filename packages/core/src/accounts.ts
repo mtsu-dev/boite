@@ -14,8 +14,8 @@ import { AccountOperations } from './account-operations.ts';
 import { openCodeBackgroundCompaction } from './providers/opencode.ts';
 import { activeSubscriptionProxy, subscriptionProxyEnv } from './subscription-proxy.ts';
 import { agentEnv, hostAgentsEnabled, profileFor, resolveLaunch } from './providers/resolve.ts';
-import { sqliteHasRows } from './providers/sqlite-login.ts';
-import { providerLoginHome, providerSessionFiles } from './providers/session-paths.ts';
+import { providerLoginHome } from './providers/session-paths.ts';
+import { accountSessionStatus } from './account-session-status.ts';
 import { browserNoopPath, browserNoopScript, currentOs, homePath } from './paths.ts';
 import { shareKeys, shareProfile, unshareProfile, type ShareProblem } from './profile-share.ts';
 import type { SpawnedPipedProcess } from './procs.ts';
@@ -853,25 +853,7 @@ export class AccountStore {
   }
 
   #sessionStatus(account: Pick<Account, 'isolationDir'>, provider: ProviderDescriptor): Account['status'] {
-    const status = this.#loginStatus(account, provider);
-    // An agent that runs free models with no login is usable without one: a missing login proves nothing is out of reach.
-    return status === 'unauthenticated' && provider.auth.optional === true ? 'unknown' : status;
-  }
-
-  #loginStatus(account: Pick<Account, 'isolationDir'>, provider: ProviderDescriptor): Account['status'] {
-    if (activeSubscriptionProxy(this.#core, provider)) return 'ok';
-    if (provider.auth.kind === 'none') return 'ok';
-    const { session, sqlite, mayBeExternal } = providerSessionFiles(provider);
-    if (session.length === 0 && sqlite === undefined) return 'unknown';
-    const base = account.isolationDir ?? this.defaultLocation(provider);
-    if (base === null) return 'unknown';
-    if (sqlite !== undefined) {
-      // A database the agent keeps its sign-ins in: one row is a login, a file that will not open says nothing.
-      const rows = sqliteHasRows(join(base, sqlite.file), sqlite.tables);
-      if (rows !== false || session.length === 0) return rows === null ? 'unknown' : rows ? 'ok' : 'unauthenticated';
-    }
-    if (session.every((file) => existsSync(join(base, file)))) return 'ok';
-    return mayBeExternal ? 'unknown' : 'unauthenticated';
+    return accountSessionStatus(this.#core, account, provider, (entry) => this.defaultLocation(entry));
   }
 
   /**
