@@ -518,8 +518,8 @@ restored one of the old mochis yourself.
 - If the mochi wrote in that notebook while the card was open, Save writes
   nothing and says so: press Reload to see the notebook as it is now. While
   its memory is being rewritten, by a memory pass, a tidy or a move, Save asks
-  you to save again once that ends. When the text no longer fits its notebook, it says how many characters
-  it holds and how many fit.
+  you to save again once that ends. When the text no longer fits its notebook,
+  it says how many characters it holds and how many fit.
 - Common rules holds what holds for every domain. What Boite wrote at the merge,
   who the mochi is and the notebook of each domain, is folded below it under
   What Boite wrote at the merge, read only: the mochi reads both, as before.
