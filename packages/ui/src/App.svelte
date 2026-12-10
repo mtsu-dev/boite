@@ -225,10 +225,10 @@
     for (const name of prefetchNames(names, { tourSeen: tourSeen(), owner: store.owner })) need(name);
   }
   // Once the first load has landed rather than against it, and the rest only on a
-  // link that can spare the bytes (lib/prefetch.ts). The plugin update notice reads its own list, so it loads on any link.
+  // link that can spare the bytes (lib/prefetch.ts). The plugin update notice reads its own list, so it loads on any link, as does the analytics question that waits for a quiet moment.
   $effect(() => {
     if (!booted || earlyPairing) return;
-    return whenIdle(() => { need('PluginUiHost'); if (!prefetchAllowed()) return need('PluginUpdateNotice'); needAll(); prefetchParts(); warmPages(store, experimentOn('resident-agents')); });
+    return whenIdle(() => { need('PluginUiHost'); if (store.owner) need('TelemetryAsk'); if (!prefetchAllowed()) return need('PluginUpdateNotice'); needAll(); prefetchParts(); warmPages(store, experimentOn('resident-agents')); });
   });
   // With the first open thread, so the corner is there before a stop lands in it; a stop elsewhere asks for it too.
   $effect(() => { if (store.openThread || store.memoryStop) need('MemoryCorner'); });
@@ -545,8 +545,8 @@
   // A machine with no AI shows its one action first: the tour waits for something to show.
   let tour = $derived(store.booted && store.connection === 'ready' && (tourRequested() || (!tourSeen() && !needsAnAI(store))));
 
-  /** A modal holds app shortcuts. The tour only counts once it is drawn. */
-  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || snoozePicker.request !== null || agentMerge.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
+  /** A modal holds app shortcuts. The tour is no modal: the workspace beside it keeps its keys and its message box. */
+  let modal = $derived(confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || snoozePicker.request !== null || agentMerge.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
 
   /** The keyboard table also drives palette hints and tooltips. Quit hold stays fixed. */
   function onkeydown(event: KeyboardEvent) {
@@ -586,7 +586,7 @@
   {/if}
   <TitleBar {store} edge={!desktopReady || listFolded} listless={listGone} desktop={desktopReady} />
 
-  <div class="body" class:under-settings={phoneSettings} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded}>
+  <div class="body" class:under-settings={phoneSettings} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded} class:touring={tour && appViews.Onboarding.current !== undefined}>
     {#if !frameReady}
       <p class="empty boot" class:long={compacting}>{compacting ? strings.app.compacting : strings.app.loading}</p>
     {:else if earlyPairing}
@@ -704,9 +704,7 @@
   {/if}
   <Toasts onerror={(error) => (store.error = errorText(error))} />
   {#if (store.page === 'chat' || store.memoryStop) && appViews.MemoryCorner.current}{@const MemoryCorner = appViews.MemoryCorner.current}<MemoryCorner {store} chat={store.page === 'chat'} />{/if}
-  {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}
-    <WhipOverlay onerror={(error) => (store.error = errorText(error))} />
-  {/if}
+  {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}<WhipOverlay onerror={(error) => (store.error = errorText(error))} />{/if}
 </div>
 
 {#snippet loadingFrame(name?: AppView)}
@@ -722,6 +720,7 @@
 <MoveMachinePicker />
 <DragGhost />
 {#if tour && appViews.Onboarding.current}{@const Onboarding = appViews.Onboarding.current}<Onboarding {store} />{:else if appViews.PluginUpdateNotice.current}{@const PluginUpdateNotice = appViews.PluginUpdateNotice.current}<PluginUpdateNotice />{/if}
+{#if appViews.TelemetryAsk.current}{@const TelemetryAsk = appViews.TelemetryAsk.current}<TelemetryAsk {store} covered={modal || store.paletteOpen} touring={tour} />{/if}
 {#if appViews.PluginUiHost.current}{@const PluginUiHost = appViews.PluginUiHost.current}<PluginUiHost />{/if}
 {#if appViews.ProjectPicker.current}{@const ProjectPicker = appViews.ProjectPicker.current}<ProjectPicker {store} />{:else if store.projectPickerOpen}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
 <ConfirmDialog />

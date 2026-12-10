@@ -31,17 +31,38 @@ beforeAll(async () => {
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1`, showTour: true });
 }, 60_000);
 afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
-test('a new device gets the tour on its own, holds the app keys under it, and never again once closed', async () => {
+/** Whether the message box is drawn whole, beside the tour and not under it. */
+const COMPOSER_FREE = `(() => {
+  const input = document.querySelector('[data-testid=composer-input]');
+  if (!input) return 'no composer';
+  const r = input.getBoundingClientRect(), tour = document.querySelector('[data-testid=onboarding]')?.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + 12, r.top + 12);
+  const apart = !tour || r.right <= tour.left || r.top >= tour.bottom;
+  return r.width > 0 && r.bottom <= innerHeight && apart && (hit === input || !!input.parentElement?.contains(hit));
+})()`;
+test('a new device gets the tour on its own, beside a usable workspace, and never again once closed', async () => {
   // The app loads the tour on demand: this proves the loader, not the component.
   await page.waitFor(`document.querySelector('[data-testid=onboarding-step]')?.dataset.step === 'welcome'`);
   await capture('onboarding-welcome.png');
 
-  // The palette chord belongs to the app, and nothing of the app fires under a
-  // modal. Every palette that opens from here on is noted with whether the tour
-  // was up, and the check waits for the one the same chord opens once the tour
-  // is gone: a palette the blocked chord let through would be drawn before it.
+  // The tour is a card beside the workspace, not a modal: the message box stays
+  // in view, takes a click and the keyboard, and the app's own keys still work.
+  expect(await page.evaluate(`(() => { const tour = document.querySelector('[data-testid=onboarding]'); return [tour.getAttribute('role'), tour.getAttribute('aria-modal'), !!document.querySelector('[data-testid=onboarding] .scrim')].join(); })()`)).toBe(',,false');
+  expect(await page.evaluate(COMPOSER_FREE)).toBe(true);
+  await page.click('[data-testid=composer-input]');
+  await page.evaluate(`document.execCommand('insertText', false, 'hello')`);
+  expect(await page.evaluate(`document.activeElement?.dataset.testid + ':' + document.activeElement?.value`)).toBe('composer-input:hello');
+  expect(await page.evaluate(`!!document.querySelector('[data-testid=onboarding]')`)).toBe(true);
+  await page.evaluate(`(() => { const input = document.querySelector('[data-testid=composer-input]'); input.focus(); input.select(); document.execCommand('delete'); })()`);
+
+  // Every palette that opens from here on is noted with whether the tour was up.
   await page.evaluate(WATCH_PALETTE);
   await page.evaluate(PALETTE_CHORD);
+  await page.waitFor(`document.querySelector('[data-testid=palette]')`);
+  await page.evaluate(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+  await page.waitFor(`!document.querySelector('[data-testid=palette]')`);
+  // The Escape was the palette's: the tour is still there.
+  expect(await page.evaluate(`!!document.querySelector('[data-testid=onboarding]')`)).toBe(true);
 
   await page.click('[data-testid=onboarding-dot-agents]');
   await page.click('[data-testid=onboarding-example-panel]');
@@ -51,20 +72,21 @@ test('a new device gets the tour on its own, holds the app keys under it, and ne
 
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await capture('onboarding-panel-phone.png');
-  const bounds = await page.evaluate<{ left: number; right: number; bottom: number }>(`(() => { const r = document.querySelector('[data-testid=onboarding] [role=dialog]').getBoundingClientRect(); return { left: r.left, right: r.right, bottom: r.bottom }; })()`);
+  const bounds = await page.evaluate<{ left: number; right: number; bottom: number }>(`(() => { const r = document.querySelector('[data-testid=onboarding]').getBoundingClientRect(); return { left: r.left, right: r.right, bottom: r.bottom }; })()`);
   expect(bounds.left).toBeGreaterThanOrEqual(0);
   expect(bounds.right).toBeLessThanOrEqual(390);
   expect(bounds.bottom).toBeLessThanOrEqual(844);
   await page.send('Emulation.clearDeviceMetricsOverride', {});
 
+  // One click on its X closes it.
   await page.click('[data-testid=onboarding-skip]');
   await page.waitFor(`!document.querySelector('[data-testid=onboarding]')`);
   expect(await page.evaluate<number>(`JSON.parse(localStorage.getItem('boite.onboarding')).version`)).toBeGreaterThan(0);
 
-  // The same chord, with the tour gone, is the app's again, and it is the only one that opened the palette.
+  // The same chord, with the tour gone, opens the palette as it did beside it.
   await page.evaluate(PALETTE_CHORD);
   await page.waitFor(`document.querySelector('[data-testid=palette]')`);
-  expect(await page.evaluate(`window.__paletteOpens`)).toEqual([false]);
+  expect(await page.evaluate(`window.__paletteOpens`)).toEqual([true, false]);
   await page.evaluate(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
   await page.waitFor(`!document.querySelector('[data-testid=palette]')`);
 
@@ -86,9 +108,9 @@ test('a new device gets the tour on its own, holds the app keys under it, and ne
   }
 }, 45_000);
 
-/** On a computer every screen fits the panel: a tour that scrolls hides its own demonstration. */
+/** On a computer every screen fits the card: a tour that scrolls hides its own demonstration. */
 const FITS = `(() => { const screen = document.querySelector('[data-testid=onboarding-step]'); return screen.scrollHeight <= screen.clientHeight; })()`;
-test('seven screens fit both languages and widths, without leaving the tour', async () => {
+test('six screens fit both languages and widths, the message box free beside them', async () => {
   await page.evaluate(`localStorage.removeItem('boite.onboarding')`);
   await page.reload();
   await page.waitFor(`document.querySelector('[data-testid=onboarding]')`);
@@ -98,17 +120,19 @@ test('seven screens fit both languages and widths, without leaving the tour', as
     for (const width of [1100, 390]) {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width === 390 });
       let panelHeight: number | undefined;
-      for (const step of ['welcome', 'profile', 'agents', 'usage', 'reach', 'quiet', 'privacy']) {
+      for (const step of ['welcome', 'profile', 'agents', 'usage', 'reach', 'quiet']) {
         await page.click(`[data-testid=onboarding-dot-${step}]`);
         await page.waitFor(`document.querySelector('[data-testid=onboarding-step]')?.dataset.step === '${step}'`);
         await capture(`tour-${locale}-${width}-${step}.png`);
-        if (width > 390 || step === 'privacy') expect(await page.evaluate(FITS)).toBe(true);
-        const height = await page.evaluate<number>(`document.querySelector('[data-testid=onboarding] [role=dialog]').getBoundingClientRect().height`);
-        expect(height).toBeLessThanOrEqual(width === 390 ? step === 'privacy' ? 868 : 640 : 600);
-        // Privacy is the final action, and uses the phone's height to expose every choice.
-        if (panelHeight !== undefined && !(width === 390 && step === 'privacy')) expect(height).toBe(panelHeight);
+        if (width > 390) expect(await page.evaluate(FITS)).toBe(true);
+        // A computer docks the card at the right edge, the full height; a phone drops it
+        // from the top and keeps the lower part of the screen for the message box.
+        const height = await page.evaluate<number>(`document.querySelector('[data-testid=onboarding]').getBoundingClientRect().height`);
+        expect(height).toBeLessThanOrEqual(width === 390 ? 560 : 900);
+        if (width > 390 && panelHeight !== undefined) expect(height).toBe(panelHeight);
         panelHeight = height;
-        if (step !== 'profile' && step !== 'privacy') {
+        expect(await page.evaluate(COMPOSER_FREE)).toBe(true);
+        if (step !== 'profile') {
           // The measures come with a failure: the controls' place depends on the pointer the machine reports.
           expect(await page.evaluate(`(() => {
             const scene = document.querySelector('[data-testid=onboarding-scene]');
@@ -118,8 +142,7 @@ test('seven screens fit both languages and widths, without leaving the tour', as
           })()`)).toMatchObject({ below: true });
         }
         expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
-        // Privacy ends on its consent rows, every other screen on Next.
-        expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-${step === 'privacy' ? 'back' : 'next'}]').getBoundingClientRect().bottom <= innerHeight`)).toBe(true);
+        expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-next]').getBoundingClientRect().bottom <= innerHeight`)).toBe(true);
         expect(await page.evaluate(`document.querySelector('[data-testid=onboarding] header .count') === null`)).toBe(true);
         // The question is its own picture: two answers, no scene.
         expect(await page.evaluate(`!document.querySelector('[data-testid=onboarding-scene]')?.textContent.includes('Illustration')`)).toBe(true);
@@ -142,25 +165,26 @@ test('seven screens fit both languages and widths, without leaving the tour', as
   await capture('tour-reduced-motion.png');
 }, 120_000);
 
-test('light theme and a short phone viewport keep consent and navigation reachable', async () => {
+test('light theme and a short phone viewport keep navigation and the message box reachable', async () => {
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await page.evaluate(`localStorage.removeItem('boite.onboarding')`);
-  // The seven screens open at a computer's width; a page that boots phone-wide gets the two-screen tour.
+  // The six screens open at a computer's width; a page that boots phone-wide gets the two-screen tour.
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.reload();
   await page.waitFor(`document.querySelector('[data-testid=onboarding]')`);
   await page.click('[data-testid=onboarding-dot-welcome]');
   await page.click('[data-testid=onboarding-theme-light]');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 640, deviceScaleFactor: 1, mobile: true });
-  await page.click('[data-testid=onboarding-dot-privacy]');
-  await page.waitFor(`document.querySelector('[data-testid=onboarding-telemetry-enhanced]')`);
-  await page.evaluate(`document.querySelector('[data-testid=onboarding-telemetry-enhanced]').scrollIntoView({block:'center'})`);
+  await page.click('[data-testid=onboarding-dot-quiet]');
+  await page.waitFor(`document.querySelector('[data-testid=onboarding-step]')?.dataset.step === 'quiet'`);
   await capture('tour-light-short-phone.png');
   expect(await page.evaluate(`document.documentElement.dataset.theme`)).toBe('light');
-  expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-back]').getBoundingClientRect().bottom <= innerHeight`)).toBe(true);
-  expect(await page.evaluate(`(() => { const r = document.querySelector('[data-testid=onboarding-telemetry-enhanced]').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`)).toBe(true);
+  expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-next]').getBoundingClientRect().bottom <= innerHeight`)).toBe(true);
+  // No analytics question in the tour: it comes later, on its own.
+  expect(await page.evaluate(`document.querySelectorAll('[data-testid^=onboarding-telemetry]').length`)).toBe(0);
+  expect(await page.evaluate(COMPOSER_FREE)).toBe(true);
   const exits = await page.evaluate<Array<{ name: string; duration: number }>>(`(() => {
-    return [...document.querySelectorAll('[data-testid=onboarding], [data-testid=onboarding] [role=dialog]')].map(element => {
+    return [...document.querySelectorAll('[data-testid=onboarding]')].map(element => {
       element.classList.add('closing');
       const style = getComputedStyle(element);
       const exit = { name: style.animationName, duration: parseFloat(style.animationDuration) };
@@ -168,20 +192,21 @@ test('light theme and a short phone viewport keep consent and navigation reachab
       return exit;
     });
   })()`);
-  expect(exits).toHaveLength(2);
+  expect(exits).toHaveLength(1);
   for (const exit of exits) {
     expect(exit.name).not.toBe('none');
     expect(exit.duration).toBeGreaterThan(0);
     expect(exit.duration).toBeLessThanOrEqual(0.001);
   }
-  await page.click('[data-testid=onboarding-telemetry-enhanced]');
+  // The last screen's button closes the tour.
+  await page.click('[data-testid=onboarding-next]');
   await page.waitFor(`!document.querySelector('[data-testid=onboarding]')`);
 }, 15_000);
 
 test('the demo parts are its progress, play in a row and hold on pause', async () => {
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await page.evaluate(`localStorage.removeItem('boite.onboarding')`);
-  // The seven screens open at a computer's width; a page that boots phone-wide gets the two-screen tour.
+  // The six screens open at a computer's width; a page that boots phone-wide gets the two-screen tour.
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.reload();
   await page.waitFor(`document.querySelector('[data-testid=onboarding]')`);

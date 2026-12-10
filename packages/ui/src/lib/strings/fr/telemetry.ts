@@ -14,6 +14,14 @@ export const fr: Translation = {
     "pending": "Suppression en attente. Boite réessaie en arrière-plan. PostHog supprime les événements après acceptation de la demande.",
     "export": "Exporter mes statistiques",
     "retry": "Réessayer la suppression",
-    "relayDown": "Le relais statistique n'a pas répondu. Boite continue d'essayer en arrière-plan ; réessayez plus tard."
+    "relayDown": "Le relais statistique n'a pas répondu. Boite continue d'essayer en arrière-plan ; réessayez plus tard.",
+    "ask": {
+      "title": "Aider à améliorer Boite ?",
+      "body": "Des compteurs anonymes nous disent quoi corriger en premier. Vos messages, fichiers et comptes ne quittent jamais cet ordinateur. Rien n'est envoyé tant que vous n'avez pas choisi.",
+      "label": "Statistiques d'usage",
+      "basic": "Compteurs seulement",
+      "enhanced": "Compteurs et modèles",
+      "off": "Aucune statistique"
+    }
   }
 };

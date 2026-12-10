@@ -188,6 +188,8 @@
   /* A framed card's corner, and the frame between two cards and the window edge. */
   --radius-frame: 12px;
   --frame-gap: 8px;
+  /* The first-launch tour's card, docked at the window's right edge beside the workspace (Onboarding.svelte). */
+  --tour-width: clamp(340px, 32vw, 440px);
   /* How far a scroll area fades its edge while content runs past it (`.scroll-edges`): under half a line, so
      the row passing the edge keeps its glyphs readable and only its last sliver dissolves. */
   --scroll-edge: 10px;

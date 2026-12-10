@@ -6,25 +6,6 @@ export const strings = {
    * it up are the same pass.
    */
   onboarding: {
-    /** Boite Legacy's trade offer: picking a row is the tour's last click. */
-    privacy: {
-      title: 'SELL YOUR SOUL TO BOITE!',
-      intro: 'A few anonymous stats tell us what to fix first. Your messages, files and accounts never leave your machine.',
-      question: 'Deal?',
-      video: 'Trade offer meme',
-      basic: 'NO! Just the basic counters',
-      basicHint: 'Anonymous counters, no profile.',
-      deal: 'DEAL',
-      dealHint: 'Also the models and settings you use. Thank you!',
-      details: 'Basic: active installs under a hashed random ID, and launches, conversations and turn outcomes under IDs that change every day. No profile. Deal adds the public models you pick, reasoning level, speed and permission modes, durations and token volumes, under a stable random ID; private models count as "other". The app works the same either way, and Settings changes it anytime.',
-      optOut: "If you REALLY don't want to help Boite:",
-      offLabel: 'turn usage analytics off :c',
-      doc: 'What is collected',
-      /** A toast when the tour closes before a privacy row was picked: nothing is sent until a choice, and its button opens the card in Settings. */
-      unansweredTitle: 'Analytics stay off',
-      unansweredDetail: 'Nothing is sent until you choose in Settings, General, Privacy and analytics.',
-      unansweredAction: 'Choose'
-    },
     demo: {
       pause: 'Pause', play: 'Replay', resume: 'Resume',
       record: 'Click the microphone', speak: 'Speak your message', review: 'Review before sending',
@@ -43,7 +24,7 @@ export const strings = {
       installVoice: 'Install local dictation', downloadVoice: 'About 200 MB. Audio stays on this computer.', installingVoice: 'Downloading voice engine', cancelVoice: 'Cancel download', readyVoice: 'Dictation is ready. Use the microphone in the composer.',
     },
     label: 'Getting started',
-    skip: 'Skip',
+    skip: 'Close the tour',
     back: 'Back',
     next: 'Next',
     done: "Let's Boite",

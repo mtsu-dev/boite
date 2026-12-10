@@ -35,3 +35,10 @@
 @media (max-width: 720px) {
   .notify-corner { right: 12px; bottom: calc(12px + max(var(--corner-lift), env(safe-area-inset-bottom))); }
 }
+
+/* The first-launch tour docks at a computer's right edge (Onboarding.svelte): the corner moves out beside it. */
+@media (min-width: 721px) {
+  :root:has([data-tour-docked]) :is(.notify-corner, .toast-slot):not([data-slot='bottom']) {
+    right: calc(var(--tour-width) + 2 * var(--frame-gap) + 8px);
+  }
+}

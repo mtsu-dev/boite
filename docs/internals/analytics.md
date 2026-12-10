@@ -1,16 +1,23 @@
 # Analytics
 
 Boite can report usage counts through a Cloudflare Worker to PostHog EU.
-A new host sends nothing until its owner picks a mode in the onboarding tour or
+A new host sends nothing until its owner picks a mode in the analytics card or
 in Settings: `telemetry.json` does not exist yet, `telemetry.state` reports
-`mode: "off"` with `undecided: true`, and no event is queued. Skipping the tour
-is not a pick. The first pick, Off included, writes `telemetry.json`; Basic or
+`mode: "off"` with `undecided: true`, and no event is queued. Putting the card
+away is not a pick. The first pick, Off included, writes `telemetry.json`; Basic or
 Enhanced then counts `first_run`, `app_launched` and `ping`. A host that already
 has `telemetry.json` keeps its saved mode, including Off.
-The tour's privacy step has three answers: the "DEAL" row turns on enhanced
-mode, the "NO! Just the basic counters" row under it keeps the counters, and the
-small "turn usage analytics off" button under both rows saves Off. Each one
-closes the tour.
+The tour does not ask. `components/TelemetryAsk.svelte` asks later, at a quiet
+moment, in the notification corner: on an owner device, with the tour closed,
+the conversation page in front and nothing over it, once a turn has come back
+since the app started and the open conversation has been idle for six seconds
+(`calm()` and `CALM_MS` in `lib/telemetry-ask.ts`). It then reads
+`telemetry.state` without a toast and shows only while `undecided` is still true
+and the build has a relay. A policy that locks analytics holds it back. The card,
+"Help improve Boite?", has three answers: Counters only (basic), Counters and
+models (enhanced, disabled when a policy forbids it) and No analytics (Off).
+Its cross writes `boite.telemetryAsk` in `localStorage` and sends nothing; the
+device is not asked again.
 Settings > General > Privacy and analytics has two switches. On a phone connected
 as the owner, they are under This phone > Privacy.
 Paired guest devices and agents cannot read or change these settings.
@@ -33,9 +40,9 @@ second installation or duplicate conversation events.
   Failed deletions remain on disk and retry after restart. Re-enabling enhanced
   mode immediately creates a new identifier without cancelling earlier deletion
   requests.
-  Pending deletions block usage uploads until accepted; consent switches and onboarding
-  navigation remain available. Settings contains export and deletion status;
-  the onboarding tour does not.
+  Pending deletions block usage uploads until accepted; consent switches remain
+  available. Settings contains export and deletion status; the analytics card
+  does not.
 
 Export downloads up to 10,000 enhanced events as JSON. PostHog processes event
 deletion asynchronously after accepting the request. A batch already received
@@ -43,12 +50,11 @@ by the relay can still finish during withdrawal; deletion is not instantaneous.
 
 ## Anonymous choice counts
 
-The tour and privacy settings disclose that Basic and Enhanced choices are
+The analytics card and privacy settings disclose that Basic and Enhanced choices are
 counted anonymously and that Off sends nothing, not even the choice. Only an explicit selection from a UI
 showing this notice sets `countChoice: true` on `telemetry.configure`. Starting
-the host, loading saved preferences, skipping the tour and older clients do not
+the host, loading saved preferences, putting the card away and older clients do not
 report a choice. A fresh host that never picked has nothing to report.
-Keeping a saved Off mode when replaying the tour's Basic row reports nothing.
 Builds without a configured relay never create a choice receipt.
 
 The UI never asks to count Off, so an older core reports nothing either, and
