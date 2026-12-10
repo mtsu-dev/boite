@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { SpawnedProcess, SpawnOptions } from '../procs.ts';
 import { Cdp } from './cdp.ts';
-import { chromiumArgs, clearActivePort, IDENTITY_SCRIPT, pipesDevTools, trimProfile, waitForEndpoint, windowedUserAgent, type BrowserIdentity } from './chromium.ts';
+import { browserBrand, chromiumArgs, clearActivePort, IDENTITY_SCRIPT, pipesDevTools, trimProfile, vendorlessAdvice, waitForEndpoint, windowedUserAgent, type BrowserIdentity } from './chromium.ts';
 
 /** A browser process the core started and speaks to. `kill` resolves once it and what it started ended. */
 export interface Started { cdp: Cdp; kill(): Promise<void>; exited: Promise<unknown> }
@@ -54,15 +54,23 @@ export async function startChromium(spawn: SpawnBrowser, path: string, dir: stri
   }
 }
 
+/** A build of an executable: its real path, size and modification time, or the path when it cannot be read. */
+function buildKey(path: string): string {
+  try { const real = realpathSync(path), file = statSync(real); return `${real}\n${file.size}\n${file.mtimeMs}`; } catch { return path; }
+}
+
 /**
  * What each browser executable says it is with a window, by path and file
  * version. The first launch of a build reads it in a throwaway browser
  * started without `--user-agent`, since that flag empties the high-entropy
  * client hints; later launches reuse the answer. A browser whose answer
- * cannot be read gets null, and starts as it is, with a warning.
+ * cannot be read gets null, and starts as it is, with a warning. One that
+ * names no vendor is started too, with a warning that some sites refuse it.
  */
 export class BrowserIdentities {
   #known = new Map<string, Promise<BrowserIdentity | null>>();
+  /** The answers read so far, for `browser status`. */
+  #answers = new Map<string, BrowserIdentity | null>();
   /** The throwaway folders being read, which a profile cleanup leaves alone. */
   readonly #reading = new Set<string>();
 
@@ -75,15 +83,21 @@ export class BrowserIdentities {
 
   holds(dir: string): boolean { return this.#reading.has(dir); }
 
+  /** What `path` says it is, once a launch has read it: undefined before, null when it could not be read. */
+  known(path: string): BrowserIdentity | null | undefined { return this.#answers.get(buildKey(path)); }
+
   of(path: string): Promise<BrowserIdentity | null> {
-    let key = path;
-    try { const real = realpathSync(path), file = statSync(real); key = `${real}\n${file.size}\n${file.mtimeMs}`; } catch { /* the start will say */ }
+    const key = buildKey(path);
     let identity = this.#known.get(key);
     if (!identity) {
-      identity = this.#read(path).catch(error => {
+      identity = this.#read(path).then(read => {
+        const brand = read && browserBrand(read);
+        if (brand && !brand.vendor) this.warn(`the agent browser ${path}: ${vendorlessAdvice(brand)} (docs/server.md)`);
+        return read;
+      }, error => {
         this.warn(`the agent browser could not read what ${path} says it is with a window, so sites see headless Chrome: ${error instanceof Error ? error.message : String(error)}`);
         return null;
-      });
+      }).then(read => { this.#answers.set(key, read); return read; });
       this.#known.set(key, identity);
     }
     return identity;
