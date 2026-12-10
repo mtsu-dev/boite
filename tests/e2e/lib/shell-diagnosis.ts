@@ -70,9 +70,8 @@ function closeValue(value: unknown, field: CloseField): string {
  * Times are UTC, as in the log. A step that fails adds a line and never
  * replaces the failure. No process tree: listing it takes a PowerShell call
  * of seconds, which a failure near the test's deadline cannot wait for.
- * `facts` are the test's own lines, printed last.
  */
-export function withShellState(error: unknown, shell: { dataDir: string; pid: number; child?: Subprocess }, page?: BrowserPage, corePid?: number, facts: string[] = []): Error {
+export function withShellState(error: unknown, shell: { dataDir: string; pid: number; child?: Subprocess }, page?: BrowserPage, corePid?: number): Error {
   let report: string;
   try {
     report = closeReport(shell, Date.now(), page, corePid);
@@ -81,7 +80,18 @@ export function withShellState(error: unknown, shell: { dataDir: string; pid: nu
     report = `The shell diagnosis failed (${diagnosisError instanceof Error ? diagnosisError.name : typeof diagnosisError})`;
   }
   // bun test prints the cause after it, with its own code frame and stack.
-  return new Error([errorText(error), report, ...facts].join('\n'), { cause: error });
+  return new Error(`${errorText(error)}\n${report}`, { cause: error });
+}
+
+/**
+ * `withShellState` taken at once, then the test's own lines once `facts`
+ * settles. The shell's state stays the one at the failure, even if it exits
+ * while those lines are read.
+ */
+export async function withShellStateThen(error: unknown, shell: { dataDir: string; pid: number; child?: Subprocess }, page: BrowserPage | undefined, corePid: number | undefined, facts: () => Promise<string[]>): Promise<Error> {
+  const state = withShellState(error, shell, page, corePid);
+  const lines = await facts().catch(() => ['The test facts failed']);
+  return new Error([state.message, ...lines].join('\n'), { cause: error });
 }
 
 function closeReport(shell: { dataDir: string; pid: number; child?: Subprocess }, failedAt: number, page?: BrowserPage, corePid?: number): string {
