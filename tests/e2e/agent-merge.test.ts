@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findChromium } from '../../packages/core/src/browser/chromium.ts';
 import { makeAgent, scripted } from '../../packages/core/test/agent-fixture.ts';
@@ -63,6 +64,11 @@ real('a mochi\'s menu merges two mochis into one: the new one in the sidebar, th
   const ada = await makeAgent(harness, owner, { name: 'Ada', domain: 'The website and its quotes' });
   const bea = await makeAgent(harness, owner, { name: 'Bea', domain: 'The games on Steam' });
   const cy = await makeAgent(harness, owner, { name: 'Cy', domain: 'Bills and reminders' });
+  // Ada's work folder holds 25 pages of 4 KB, and one of her routines runs a command there: the screen counts both, and they stay.
+  const pages = join(harness.dataDir, 'agent-workspaces', ada.agent.id, `agent-${ada.agent.id}`, 'pages');
+  mkdirSync(pages, { recursive: true });
+  for (let n = 0; n < 25; n++) writeFileSync(join(pages, `page-${n}.html`), 'x'.repeat(4096));
+  await owner.call('agents.routine.save', { value: { agentId: ada.agent.id, name: 'Quotes check', prompt: 'Check the quotes page.', schedule: { kind: 'interval', everyMinutes: 60 }, enabled: true, check: 'git status --short', nextAt: null, lastTurnId: null, lastScheduledAt: null } });
   // A merged mochi's first turn is held until the test lets it end.
   intro = scripted(ctx => ({ text: 'Noted.', hold: ctx.prompt.includes('You were just made by merging') }));
   page = await BrowserPage.launch({ url: `${harness.url}/?token=${harness.token}`, windowSize: { width: DESKTOP.width, height: DESKTOP.height } });
@@ -86,6 +92,8 @@ real('a mochi\'s menu merges two mochis into one: the new one in the sidebar, th
   await page.waitFor(`document.querySelector('${id('merge-plan')}') && !document.querySelector('${id('merge-submit')}').disabled`);
   await page.type(id('merge-name'), 'Atelier');
   expect(await page.text(id('merge-tally'))).toContain('→');
+  const work = await page.text(id('merge-work'));
+  for (const part of ['Work folders', '25 files, 100 kB stay in their folders; Atelier starts in an empty one', '1 routine runs a command: check it']) expect(work).toContain(part);
   await capture('screen-desktop.png');
   await page.click(id('merge-submit'));
   await page.waitFor(`document.querySelector('${id('merge-done-name')}')?.textContent === 'Atelier'`, 15_000);
@@ -156,6 +164,7 @@ real('a mochi\'s menu merges two mochis into one: the new one in the sidebar, th
     await page.waitFor(`document.querySelector('${id('merge-plan')}') && !document.querySelector('${id('merge-submit')}').disabled`);
     // One column, nothing wider than the phone.
     expect(await page.evaluate(`(() => { const d = document.querySelector('${id('merge-dialog')}').getBoundingClientRect(); return d.width <= innerWidth && document.documentElement.scrollWidth <= innerWidth; })()`)).toBe(true);
+    expect(await page.text(id('merge-work'))).toContain('25 files, 100 kB stay in their folders; Cy starts in an empty one');
     await capture('screen-phone.png');
     await page.click(id('merge-submit'));
     await page.waitFor(`document.querySelector('${id('merge-done-name')}')?.textContent === 'Cy'`, 15_000);

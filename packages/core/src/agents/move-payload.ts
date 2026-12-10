@@ -6,7 +6,8 @@
 import { createHash } from 'node:crypto';
 import {
   AGENT_BUILTINS, AGENT_DAILY_BUDGET, AGENT_NOTIFY, AGENT_PICTURE_MAX_BYTES, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, AGENT_WATCH_MINUTES,
-  checkAgentRights, MOVE_BRAIN_MAX, type AgentBuiltin, type AgentMovePreview, type AgentMoveResult, type AgentNotify, type AgentRights, type AgentSchedule, type AgentSelection,
+  checkAgentRights, MOVE_BRAIN_MAX, WORK_FOLDER_COUNT_MAX, type AgentBuiltin, type AgentMovePreview, type AgentMoveResult, type AgentNotify, type AgentRights, type AgentSchedule, type AgentSelection,
+  type Os, type WorkFolderCount,
 } from '@boite/contracts';
 import { invalidParams } from '../errors.ts';
 import { checkMoveHistory, type MoveHistory } from '../threads/move-history.ts';
@@ -184,12 +185,33 @@ function movedTree(v: 1 | 2, rawTree: unknown, rawLeft: unknown): { tree?: Moved
     object(rawLeft, 'bot.move.left');
     const count = (field: string) => integer(rawLeft[field], `bot.move.left.${field}`, 0, 1_000_000);
     if (!Array.isArray(rawLeft.merged) || rawLeft.merged.length > 50) throw invalidParams('bot.move.left.merged: expected at most 50 names');
+    // Read field by field: a field a newer core adds is left out, never refused.
     out.left = {
       triggers: count('triggers'), mailboxes: count('mailboxes'), connectors: count('connectors'), decisions: count('decisions'), threads: count('threads'), grants: count('grants'),
       picture: boolean(rawLeft.picture, 'bot.move.left.picture'), merged: rawLeft.merged.map((name: unknown, index: number) => text(name, `bot.move.left.merged[${index}]`, 100)), messages: count('messages'),
+      ...movedWorkFolder(rawLeft.workFolder),
+      ...(rawLeft.checks === undefined ? {} : { checks: movedChecks(rawLeft.checks) }),
     };
   }
   return out;
+}
+
+/** The work folder that stayed on the source, as its `left` names it; a source older than the count sends none. */
+function movedWorkFolder(raw: unknown): { workFolder?: NonNullable<MoveLeft['workFolder']> } {
+  if (raw === undefined) return {};
+  object(raw, 'bot.move.left.workFolder');
+  return {
+    workFolder: {
+      path: text(raw.path, 'bot.move.left.workFolder.path', 4096), files: integer(raw.files, 'bot.move.left.workFolder.files', 0, WORK_FOLDER_COUNT_MAX),
+      bytes: integer(raw.bytes, 'bot.move.left.workFolder.bytes', 0, Number.MAX_SAFE_INTEGER), more: boolean(raw.more, 'bot.move.left.workFolder.more'),
+    },
+  };
+}
+
+/** The names of its routines that run a command. */
+function movedChecks(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.length > AGENT_ROUTINES_MAX) throw invalidParams(`bot.move.left.checks: expected at most ${AGENT_ROUTINES_MAX} routine names`);
+  return raw.map((name: unknown, index: number) => text(name, `bot.move.left.checks[${index}]`, AGENT_ROUTINE_NAME_MAX));
 }
 
 /** Counts a thing in English: `1 trigger`, `2 triggers`. */
@@ -206,8 +228,9 @@ function listed(words: readonly string[]): string {
  * The note a moved bot's next prompt carries: what came with it, what stayed
  * on the machine it left, and that its older conversations stay there.
  * `brain` null: a source older than the whole brain sent only its three files.
+ * `os`: the system each end runs, the source's unknown from an older core.
  */
-export function moveNote(move: { from: string; to: string; at: number; machine: string; brain: ReturnType<typeof brainCounts> | null; left: MoveLeft | undefined }): string {
+export function moveNote(move: { from: string; to: string; at: number; machine: string; brain: ReturnType<typeof brainCounts> | null; left: MoveLeft | undefined; os?: { from: Os | undefined; to: Os } }): string {
   const lines = [`You moved from ${move.from} to ${move.to} on ${new Date(move.at).toISOString()}.`];
   if (move.brain === null) {
     lines.push(`Your memory and rules (AGENTS.md, MEMORY.md, memories-archive.md), your routines and the end of your conversation came with you. ${move.from} runs an older Boite, so any other file of your brain (notebooks, skills, open list) stayed there, in your old brain folder.`);
@@ -240,12 +263,32 @@ export function moveNote(move: { from: string; to: string; at: number; machine: 
     ];
     if (stayed.length) lines.push(`Stayed on ${move.from}: ${listed(stayed)}.`);
     if (left.triggers || left.mailboxes) lines.push('Your triggers and mailboxes were removed there and the mailboxes\' access revoked: set up again here those you still need, a mailbox on the user\'s card.');
+    if (left.workFolder !== undefined) lines.push(`Your work folder stayed on ${move.from}, at ${left.workFolder.path} (${workFolderText(left.workFolder)}): here you start from an empty one.`);
+    if (left.checks?.length) lines.push(checksLine(left.checks, move.from, move.os));
   }
   lines.push(`Your conversations from before this move stay archived on ${move.from}: \`boite mochi recall\` does not find them from here.`);
   if (left !== undefined && left.merged.length) {
     lines.push(`Your MEMORY.md says the conversations of ${listed(left.merged)} are archived and that \`boite mochi recall\` finds what they said: that holds on ${move.from} only, not here. Your merge can no longer be undone; they stay archived there.`);
   }
   return `${lines.join(' ')}\n\n`;
+}
+
+const OS_NAMES: Record<Os, string> = { windows: 'Windows', linux: 'Linux', macos: 'macOS' };
+
+/** A work folder in a note: `1851 files, 470 MB`; past the look's bound, floors. */
+export function workFolderText(count: WorkFolderCount): string {
+  return count.more
+    ? `more than ${WORK_FOLDER_COUNT_MAX} files and folders, at least ${sizeText(count.bytes)}`
+    : `${plural(count.files, 'file')}, ${sizeText(count.bytes)}`;
+}
+
+/** Its routines that run a command, to check where it arrived; the two systems named only when both are known and differ. */
+function checksLine(names: readonly string[], from: string, os: { from: Os | undefined; to: Os } | undefined): string {
+  const quoted = listed(names.map(name => `"${name}"`));
+  const differ = os?.from !== undefined && os.from !== os.to ? ` ${from} runs ${OS_NAMES[os.from]}, this machine ${OS_NAMES[os.to]}.` : '';
+  return names.length === 1
+    ? `Your routine ${quoted} runs a command written for ${from}: check that it works here before its next run.${differ}`
+    : `Your routines ${quoted} run commands written for ${from}: check that each works here before its next run.${differ}`;
 }
 
 /** The three lists a moving mochi carries, checked as a profile save checks them. */
