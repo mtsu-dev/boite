@@ -9,9 +9,13 @@ it to see where your quota goes and to get warned before you run out.
 Open Settings, Usage.
 
 1. Pick the range, 7, 30 or 90 days, and the measure: Tokens, API estimate or
-   Turns. Every card follows them.
-2. The page opens on All machines. Pick one machine, one project or one
-   provider from the menus to narrow it.
+   Turns. Every card follows them. A turn is one message sent to an agent and
+   its whole reply.
+2. Pick one project or one provider from the menus to narrow the page; the
+   providers that ran turns in the range come first. With more than one
+   machine connected, a machine menu appears and the page opens on All
+   machines. A chosen project or provider shows at the top of the overview;
+   its cross clears it. The page keeps your choices until Boite restarts.
 3. Read the overview for the total, each provider's share and the chart by
    day, Biggest threads for the ten threads that spent the most, Projects for
    what each project spent, and Breakdown for each model or each day.
@@ -30,7 +34,8 @@ Open Settings, Usage.
 - Each provider keeps its own colour on every chart. On a conversation's
   page its biggest model takes that colour and its other models their own.
 - A machine that is not connected is named above the page and left out of
-  the totals.
+  the totals. When a read fails, Try again reads it again; the page also reads
+  again by itself once the connection comes back.
 - On a phone, Usage and Limits are separate entries under Agents in Settings.
 
 ## The API estimate

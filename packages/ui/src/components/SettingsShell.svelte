@@ -563,7 +563,7 @@
       {:else if page === 'browser'}
         <BrowserPage />
       {:else if page === 'usage'}
-        <UsagePage {store} showTitle={false} />
+        <UsagePage {store} showTitle={false} {onopenthread} />
       {:else if page === 'limits'}
         <LimitsPage store={target} showTitle={false} />
       {:else if page === 'task-manager'}

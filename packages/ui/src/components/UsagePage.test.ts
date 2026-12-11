@@ -389,10 +389,162 @@ test('a selected removed project keeps its name and can be cleared in an empty r
   expect(call.mock.lastCall?.[1]).not.toHaveProperty('projectId');
 });
 
-test('a period with no turn says no cost so far, not a missing price', async () => {
+test('a period with no turn says there is none yet, not a missing price', async () => {
   const call = vi.fn(async (_method: string, params: { edges: number[] }) => ({ edges: params.edges, threads: [], rows: [] }) as UsageHistory);
   mounted = page({ store: store(call) });
   await settle();
-  expect(document.querySelector('.hero small')?.textContent).toContain('No cost so far');
-  expect(document.querySelector('.hero small')?.textContent).not.toContain('No price');
+  expect(document.querySelector('.hero small')?.textContent).toBe('No turn yet');
+  click('[data-testid=usage-metric-cost]');
+  await settle();
+  expect(document.querySelector('.hero small')?.textContent).toBe('No turn yet');
+});
+
+/** One finished turn of Echo, counted but with no price. */
+const echoTurn = (edges: number[]): UsageHistory => ({
+  edges,
+  threads: [{ threadId: 'echo-thread', projectId: 'drafts', title: 'Echo thread', providerId: 'echo', archived: false, turns: 1, usage: { inputTokens: 1200, outputTokens: 600, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } }],
+  projects: [{ projectId: 'drafts', name: 'Drafts', removed: false, turns: 1, usage: { inputTokens: 1200, outputTokens: 600, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } }],
+  rows: [{ bucket: edges.length - 2, providerId: 'echo', model: null, turns: 1, reported: 1, priced: 0, usage: { inputTokens: 1200, outputTokens: 600, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null } }]
+});
+const providerStore = (call: unknown) => ({ ...(store(call) as object), providers: [
+  { id: 'claude', name: 'Claude', models: [] },
+  { id: 'codex', name: 'Codex', models: [] },
+  { id: 'echo', name: 'Echo', models: [] }
+] }) as unknown as Store;
+
+test('the line under the total counts one turn in the singular and leaves the price out where the total is the price', async () => {
+  mounted = page({ store: store(vi.fn(async (_method: string, params: { edges: number[] }) => echoTurn(params.edges))) });
+  await settle();
+  const line = () => document.querySelector('[data-testid=usage-summary]')?.textContent?.replace(/\s+/g, ' ');
+  expect(line()).toBe('1 turn · 1.8K tokens · No price');
+  click('[data-testid=usage-metric-cost]');
+  await settle();
+  expect(document.querySelector('[data-testid=usage-total]')?.textContent).toBe('No price');
+  expect(line()).toBe('1 turn · 1.8K tokens');
+});
+
+test('API estimate keeps Projects beside Biggest threads when nothing is priced, each saying it has nothing to rank', async () => {
+  mounted = page({ store: store(vi.fn(async (_method: string, params: { edges: number[] }) => echoTurn(params.edges))) });
+  await settle();
+  click('[data-testid=usage-metric-cost]');
+  await settle();
+  expect(document.querySelector('#settings-usage-threads')?.textContent).toContain('No threads to rank for this measure.');
+  expect(document.querySelector('#settings-usage-projects')?.textContent).toContain('No projects to rank for this measure.');
+  expect(document.querySelector('[data-testid=usage-metric-cost]')?.getAttribute('title')).toContain('public API rates');
+});
+
+test('the provider menu leads with the providers that ran turns, and a picked provider shows in the scope line with its clear button', async () => {
+  const call = vi.fn(async (_method: string, params: { edges: number[]; providerId?: string }) => echoTurn(params.edges));
+  mounted = page({ store: providerStore(call) });
+  await settle();
+  click('[data-testid=usage-provider-filter]');
+  await settle();
+  const labels = [...document.querySelectorAll('[data-testid=usage-provider-filter-menu] [data-row]')].map((row) => row.textContent?.trim());
+  expect(labels.slice(0, 2)).toEqual(['All providers', 'Echo']);
+  click('[data-testid=usage-provider-filter-menu] [data-value=echo]');
+  await settle();
+  expect(document.querySelector('.scope-name > span:last-child')?.textContent).toBe('Echo');
+  click('[data-testid=usage-provider-clear]');
+  await settle();
+  expect(call.mock.lastCall?.[1]).not.toHaveProperty('providerId');
+  expect(document.querySelector('[data-testid=usage-provider-clear]')).toBeNull();
+});
+
+test('the range, measure and filters stay as picked when the page is left and opened again', async () => {
+  const owner = store(vi.fn(async (_method: string, params: { edges: number[] }) => echoTurn(params.edges)));
+  mounted = page({ store: owner });
+  await settle();
+  click('[data-testid=usage-range-90]');
+  click('[data-testid=usage-metric-turns]');
+  await settle();
+  click('[data-testid=usage-projects] button');
+  await settle();
+  await unmount(mounted);
+  await unmount(band!);
+  mounted = page({ store: owner });
+  await settle();
+  expect(document.querySelector('[data-testid=usage-range-90]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(document.querySelector('[data-testid=usage-metric-turns]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(document.querySelector('[data-testid=usage-project-filter]')?.textContent).toContain('Drafts');
+  // Another machine's page starts from the defaults.
+  await unmount(mounted);
+  await unmount(band!);
+  mounted = page({ store: store(vi.fn(async (_method: string, params: { edges: number[] }) => echoTurn(params.edges))) });
+  await settle();
+  expect(document.querySelector('[data-testid=usage-range-30]')?.getAttribute('aria-pressed')).toBe('true');
+});
+
+test('a failed read offers Try again, and the page reads again once its connection is back', async () => {
+  const call = vi.fn(async (_method: string, params: { edges: number[] }) => echoTurn(params.edges));
+  call.mockRejectedValueOnce(new Error('Core away'));
+  const owner = Object.assign(Object.create({}), store(call), { connection: 'ready' });
+  const live = new RealStore();
+  // The connection flips on a real store's state; the page watches it there.
+  Object.defineProperty(owner, 'connection', { get: () => live.connection });
+  live.connection = 'ready';
+  mounted = page({ store: owner as Store });
+  await settle();
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('Core away');
+  click('[data-testid=usage-retry]');
+  await settle();
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  expect(document.querySelector('[data-testid=usage-retry]')).toBeNull();
+
+  call.mockRejectedValueOnce(new Error('Core away'));
+  click('[data-testid=usage-refresh]');
+  await settle();
+  expect(document.querySelector('[role=alert]')).not.toBeNull();
+  live.connection = 'reconnecting';
+  await settle();
+  live.connection = 'ready';
+  await settle();
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  expect(document.querySelector('[data-testid=usage-total]')).not.toBeNull();
+});
+
+test('a refresh asked by hand turns its icon at least once, however fast the read answers', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    mounted = page({ store: store(vi.fn(async (_method: string, params: { edges: number[] }) => echoTurn(params.edges))) });
+    await settle();
+    const button = () => document.querySelector('[data-testid=usage-refresh]')!;
+    expect(button().getAttribute('aria-busy')).toBe('false');
+    click('[data-testid=usage-refresh]');
+    await settle();
+    expect(button().getAttribute('aria-busy')).toBe('true');
+    expect(button().querySelector('.spinning')).not.toBeNull();
+    vi.advanceTimersByTime(1000);
+    await settle();
+    expect(button().getAttribute('aria-busy')).toBe('false');
+  } finally { vi.useRealTimers(); }
+});
+
+test('Open the conversation on a thread page leaves the phone list for the conversation', async () => {
+  const usage = { inputTokens: 1200, outputTokens: 600, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null };
+  const call = vi.fn(async (method: string, params: { edges: number[] }) => method === 'usage.thread' ? {
+    thread: { threadId: 'echo-thread', projectId: 'drafts', title: 'Echo thread', providerId: 'echo', archived: false, turns: 2, usage },
+    turns: [
+      { turnId: 'turn-1', finishedAt: params.edges[params.edges.length - 2]! + 1, providerId: 'echo', model: null, usage, price: null },
+      { turnId: 'turn-2', finishedAt: params.edges[params.edges.length - 2]! + 2, providerId: 'echo', model: null, usage, price: null }
+    ],
+    reported: 2, priced: 0, truncated: false, children: []
+  } : echoTurn(params.edges));
+  const owner = Object.assign(store(call) as object, { threads: [{ id: 'echo-thread' }], open: vi.fn(async () => {}) }) as unknown as Store;
+  const onopenthread = vi.fn();
+  mounted = mount(UsagePage, { target: document.body, props: { store: owner, onopenthread } });
+  await settle();
+  click('[data-testid=usage-threads] li button');
+  await settle();
+  // Tokens per turn carry their unit; an unpriced thread has no price per turn either.
+  expect(document.querySelector('[data-testid=usage-thread-per-turn]')?.textContent).toBe('900 tokens');
+  click('[data-testid=usage-metric-cost]');
+  await settle();
+  expect(document.querySelector('[data-testid=usage-thread-total]')?.textContent).toBe('No price');
+  expect(document.querySelector('[data-testid=usage-thread-per-turn]')?.textContent).toBe('No price');
+  expect(document.querySelector('[data-testid=usage-thread-chart-empty]')?.textContent).toBe('No price for echo: no public rate and no reported cost.');
+  // A time today keeps its clock on one line.
+  expect(document.querySelector('[data-testid=usage-thread-turns] tbody td .clock')).not.toBeNull();
+  click('[data-testid=usage-thread-open]');
+  expect(onopenthread).toHaveBeenCalledOnce();
+  expect(owner.open).toHaveBeenCalledWith('echo-thread');
 });

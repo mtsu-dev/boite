@@ -340,7 +340,7 @@
       {:else if shown === 'appearance'}
         <AppearancePage {store} phone />
       {:else if shown === 'usage'}
-        <UsagePage {store} showTitle={false} />
+        <UsagePage {store} showTitle={false} {onopenthread} />
       {:else if shown === 'limits'}
         <LimitsPage store={target} showTitle={false} />
       {:else if shown === 'task-manager'}
