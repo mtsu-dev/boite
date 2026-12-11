@@ -63,7 +63,6 @@ export const fr: Translation = {
     /** A thread whose provider is off: the composer's chip and the sentence behind it. */
     threadOff: '{provider} est désactivé. Activez-le dans Réglages > Fournisseurs pour continuer ce fil.',
     defaultModel: 'Modèle par défaut',
-    autoUpdate: 'Mises à jour automatiques',
     checkUpdates: 'Rechercher des mises à jour',
     updating: 'Mise à jour en cours'
   }

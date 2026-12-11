@@ -62,7 +62,6 @@ export const strings = {
     /** A thread whose provider is off: the composer's chip and the sentence behind it. */
     threadOff: '{provider} is turned off. Turn it on in Settings > Providers to continue this conversation.',
     defaultModel: 'Default model',
-    autoUpdate: 'Automatic updates',
     checkUpdates: 'Check for updates',
     updating: 'Updating'
   }

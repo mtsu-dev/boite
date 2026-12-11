@@ -113,8 +113,11 @@ for that machine and find the Agent updates card:
 - Each agent shows its installed and available version, with Update and Skip.
 - Skip stops offering that version. A later one is offered again, and Offer
   it again brings back the skipped one.
-- Automatic updates makes that machine update its agents by itself. It is off
-  by default.
+- Check for updates reads the versions again; each agent then says Up to
+  date, shows the newer version with Update, or says Checks by itself when
+  only its own updater knows.
+- Update agents automatically makes that machine update its agents by
+  itself. It is off by default.
 - An agent installed with npm that no longer starts after its update is
   reinstalled at the version it had before, and the broken version is
   skipped. If that reinstall fails too, the agent shows the error. An agent

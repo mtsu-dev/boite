@@ -37,7 +37,7 @@ machine at once ([update everything](updates.md#update-everything)).
   update row offers no Update for a copy Boite downloaded earlier: that copy
   is not what runs, and the version shown is the one the update reads.
 
-`Automatic updates` under each machine's agents makes that core update by
+`Update agents automatically` under each machine's agents makes that core update by
 itself, pausing running turns the same way and also waiting for the work
 agents left running in the background ([Background work](#background-work)).
 It is off by default. `Check for updates` reads its versions again.
