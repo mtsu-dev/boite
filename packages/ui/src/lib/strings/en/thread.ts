@@ -95,14 +95,6 @@ export const strings = {
     onMachine: 'on',
     /** Under a desktop draft's heading, before the folder's whole path: where the agent works. The box says the rest. */
     startIn: 'in',
-    draftMode: {
-      default: 'with approval requests',
-      acceptEdits: 'with edits allowed',
-      bypassPermissions: 'with all permissions',
-      yolo: 'with tool approvals bypassed',
-      plan: 'in plan mode',
-      dontAsk: 'with automatic denial of approval requests'
-    },
     changeProject: 'Change project',
     /** The project dropdown's search field and what it says when no project matches. */
     searchProjects: 'Search projects',

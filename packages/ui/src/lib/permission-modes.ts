@@ -53,11 +53,6 @@ export function modeHint(mode: PermissionMode, provider: ProviderSummary | null 
   return strings.permissionModeLong[mode];
 }
 
-/** The draft heading's words for the mode, as this agent actually applies it. */
-export function modePhrase(mode: PermissionMode, provider: ProviderSummary | null | undefined): string {
-  return strings.thread.draftMode[shownMode(mode, provider)];
-}
-
 /** One glyph per mode, shared by the chip and the menu row: four distinct ones, so the level reads from the icon alone. */
 type ModeGlyph = Component<{ size?: number; strokeWidth?: number }>;
 const GLYPHS: Record<PermissionMode, ModeGlyph> = {

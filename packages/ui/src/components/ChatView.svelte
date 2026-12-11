@@ -10,7 +10,6 @@
   import { ChevronDown, FolderOpen, VenetianMask } from '@lucide/svelte';
   import { strings } from '../lib/strings';
   import Spinner from './Spinner.svelte';
-  import { modePhrase } from '../lib/permission-modes';
   import { projectName } from '../lib/format';
   import type { Store } from '../lib/store.svelte';
   import { DRAFT_STASH_KEY } from '../lib/prefs';
@@ -105,8 +104,6 @@
     if (id && !agentSession && !teamChat) untrack(() => void store.loadCoordination(id, false));
   });
   let project = $derived(store.openProject);
-  let draftChoice = $derived(store.defaultChoice());
-  let draftProvider = $derived(draftChoice ? store.providerOf(draftChoice.providerId) : null);
   /** The machine the draft's project is on: the heading ends with it, one machine or several. */
   let machine = $derived(workspace.machinesOr(store).find((entry) => entry.store === store) ?? null);
 
@@ -178,7 +175,6 @@
             <span class="project-choice"><ProjectChoice {store} testid="mobile-draft-project" phone>{#if project}<ProjectTile {project} {store} />{:else}<FolderOpen size={15} />{/if}<span class="project-label ui-label">{project ? projectName(project) : strings.drafts.name}</span><ChevronDown size={14} /></ProjectChoice></span>
             {#if machine}<span class="ui-label">{strings.thread.onMachine}</span><span class="machine" data-testid="mobile-draft-machine"><span class="ui-label">{machineName(machine)}</span></span>{/if}
           </span>
-          {#if draftChoice}<small>{modePhrase(draftChoice.permissionMode, draftProvider)}</small>{/if}
           {#if store.draft?.worktree}<small>{strings.thread.inWorktree}</small>{/if}
         </div>
         <div class="draft-heading" data-testid="draft-sentence" data-backdrop-calm>
