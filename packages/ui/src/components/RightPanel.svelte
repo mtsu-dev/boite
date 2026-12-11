@@ -806,7 +806,8 @@
 
   @media (max-width: 720px) {
     /* One back arrow, the thread's title, then the door that names the panel and switches it. */
-    .panel-close { order: -1; margin-left: -2px; }
+    /* A finger's target, as the chat header's back beside it. */
+    .panel-close { order: -1; margin: 0; width: var(--touch-target); height: var(--touch-target); }
     .tabs, .chev, .spacer { display: none; }
     .strip { gap: 6px; }
     .strip :global(.panel-door) { margin-left: auto; }
