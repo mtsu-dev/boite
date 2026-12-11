@@ -246,7 +246,7 @@ test('every machine has its card, and the one picked lists its agents', async ({
     expect(card('desk').querySelector('[data-testid="task-manager-machine-cpu"]')!.textContent).toMatch(/\d+%/);
     expect(card('desk').querySelector('[data-testid="task-manager-machine-storage"]')!.textContent).toContain('C:');
     expect(card('desk').textContent).toContain('AMD Radeon RX 6750 XT');
-    // The line under the name is cut to the card: hovering it reads it whole.
+    // The line under the name wraps on a narrow card; hovering it reads it whole too.
     const details = card('desk').querySelector<HTMLElement>('.name small')!;
     expect(details.title).toBe(details.textContent);
     expect(card('https://laptop.test').textContent).toContain(strings.taskManager.machine.unsupported);
@@ -274,4 +274,53 @@ test('the subtitle sits under the title in one block, like the other settings pa
   const header = element('[data-testid="task-manager"] > header');
   expect(header.children).toHaveLength(1);
   expect([...header.firstElementChild!.children].map((child) => child.tagName)).toEqual(['H1', 'P']);
+});
+
+test('one machine is plain content, its storage reads free of total, and a reconnect keeps what was read', async ({ store, client }) => {
+  visibility();
+  const original = client.call.bind(client);
+  const machineRead = vi.fn((method: string, params: unknown) => original(method as never, params as never));
+  vi.spyOn(client, 'call').mockImplementation((method, params) => machineRead(method, params) as never);
+  mounted = mount(TaskManager, { target: document.body, props: { store } });
+  await settle();
+  const card = element('[data-testid="task-manager-machine"]');
+  // Alone, the card picks nothing: no button, no pressed state.
+  expect(card.tagName).toBe('DIV');
+  expect(card.hasAttribute('aria-pressed')).toBe(false);
+  const machine = await original('resources.machine', {});
+  const volume = machine.volumes[0]!;
+  expect(card.querySelector('[data-testid="task-manager-machine-storage"]')!.textContent).toContain(strings.taskManager.machine.free(bytes(volume.freeBytes), bytes(volume.totalBytes)));
+  expect(card.querySelector('[data-testid="task-manager-machine-memory"]')!.textContent).toContain(strings.taskManager.machine.agents(bytes(machine.memory.agentBytes)));
+  expect(rows().length).toBeGreaterThan(0);
+  // The same machine's link drops and comes back: its card and list keep their last reading meanwhile.
+  store.connection = 'connecting'; await settle();
+  expect(card.querySelector('[data-testid="task-manager-machine-cpu"]')).not.toBeNull();
+  expect(card.textContent).toContain(strings.taskManager.machine.connecting);
+  expect(rows().length).toBeGreaterThan(0);
+  store.connection = 'ready'; await settle();
+  expect(card.querySelector('[data-testid="task-manager-machine-cpu"]')).not.toBeNull();
+  expect(card.textContent).not.toContain(strings.taskManager.machine.reading);
+  expect(rows().length).toBeGreaterThan(0);
+});
+
+test('a search with nothing running keeps saying nothing runs, and the chosen order stays for the session', async ({ store, client }) => {
+  visibility();
+  const snapshot = await client.call('resources.usage', {});
+  const original = client.call.bind(client);
+  let agents = snapshot.agents;
+  vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'resources.usage' ? Promise.resolve({ ...snapshot, agents }) as ReturnType<typeof client.call> : original(method, params as never));
+  agents = [];
+  mounted = mount(TaskManager, { target: document.body, props: { store } });
+  await settle();
+  const search = element('[data-testid="task-manager-search"]') as HTMLInputElement;
+  search.value = 'alice'; search.dispatchEvent(new Event('input')); await settle();
+  expect(element('[data-testid="task-manager-empty"]').textContent).toBe(strings.resources.empty);
+  await click(element('[data-testid="task-manager-sort"]'));
+  await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find(item => item.textContent?.includes(strings.taskManager.sort.cpu))!);
+  expect(element('[data-testid="task-manager-sort"]').textContent).toContain(strings.taskManager.sort.cpu);
+  await unmount(mounted);
+  mounted = mount(TaskManager, { target: document.body, props: { store } });
+  await settle();
+  expect(element('[data-testid="task-manager-sort"]').textContent).toContain(strings.taskManager.sort.cpu);
+  expect((element('[data-testid="task-manager-search"]') as HTMLInputElement).value).toBe('');
 });

@@ -9,10 +9,11 @@ speakers.
 
 1. Open Settings, Task manager. A card shows each connected machine: CPU and
    GPU over the last minute, memory with the share Boite's agents hold, and
-   the free space of each fixed disk, in red when less than 10% is free.
-   Hover the line under the machine's name to read its full system, processor
-   and GPU names.
-2. Pick a machine's card to list its live processes, grouped by agent.
+   the free space and size of each fixed disk, in red when less than 10% is
+   free. The line under the machine's name gives its system, processor and GPU
+   names.
+2. The list below shows the live processes of a machine, grouped by agent.
+   With several machines, pick a machine's card to list its own.
 3. Use Find an agent to search (its X clears the search), and Sort by usage to order them by Most
    memory, Most CPU, Most disk activity or Most network activity. Most GPU
    is added on a machine that measures each agent's GPU share.

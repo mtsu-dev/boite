@@ -14,9 +14,11 @@
    * its own machine's core every two seconds while the page is visible, and
    * hands each reading up so the page can add the machines together.
    */
-  let { machine, selected, onselect, onreading }: {
+  let { machine, selected, pickable, onselect, onreading }: {
     machine: Machine;
     selected: boolean;
+    /** Several machines: the card picks whose agents the page lists. Alone, it is plain content. */
+    pickable: boolean;
     onselect: () => void;
     onreading: (reading: MachineResourceSnapshot | null) => void;
   } = $props();
@@ -35,24 +37,29 @@
   const share = (part: number, whole: number) => whole > 0 ? `${Math.min(100, Math.max(0, part / whole * 100)).toFixed(1)}%` : '0%';
   const pct = (value: number | null | undefined) => value === null || value === undefined ? strings.resources.unknown : `${Math.round(value)}%`;
 
-  /** A line and its shaded area under it, in a 100 by 24 box the SVG stretches. */
-  function spark(values: number[]): { line: string; area: string } {
-    if (values.length < 2) return { line: '', area: '' };
+  /** A line and its shaded area under it, in a 100 by 24 box the SVG stretches; `idle` when every sample is 0. */
+  function spark(values: number[]): { line: string; area: string; idle: boolean } {
+    if (values.length < 2) return { line: '', area: '', idle: false };
     const step = 100 / (POINTS - 1);
     const start = (POINTS - values.length) * step;
     const points = values.map((value, index) => `${(start + index * step).toFixed(1)} ${(23 - Math.min(100, value) / 100 * 22).toFixed(1)}`);
     const line = `M${points.join(' L')}`;
-    return { line, area: `${line} L100 24 L${start.toFixed(1)} 24 Z` };
+    return { line, area: `${line} L100 24 L${start.toFixed(1)} 24 Z`, idle: values.every(value => value === 0) };
   }
   const cpuSpark = $derived(spark(cpuHistory));
   const gpuSpark = $derived(spark(gpuHistory));
 
+  /** The client the reading on screen came from: a reconnect of the same one keeps it until the next. */
+  let readFrom: unknown = null;
   $effect(() => {
     const client = store.client;
     const ready = store.connection === 'ready';
-    reading = null; cpuHistory = []; gpuHistory = []; failure = null;
-    // The parent's callback is not what this reading depends on.
-    untrack(() => onreading(null));
+    if (client !== readFrom || !client || store.connection === 'closed') {
+      readFrom = client;
+      reading = null; cpuHistory = []; gpuHistory = []; failure = null;
+      // The parent's callback is not what this reading depends on.
+      untrack(() => onreading(null));
+    }
     if (!client || !ready) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -83,7 +90,7 @@
   });
 </script>
 
-<button class="machine card" class:selected aria-pressed={selected} aria-label={strings.taskManager.machine.show(machineName(machine))} data-testid="task-manager-machine" data-machine-id={machine.id} onclick={onselect}>
+<svelte:element this={pickable ? 'button' : 'div'} class="machine card" class:pickable class:selected={pickable && selected} aria-pressed={pickable ? selected : undefined} aria-label={pickable ? strings.taskManager.machine.show(machineName(machine)) : undefined} data-testid="task-manager-machine" data-machine-id={machine.id} onclick={pickable ? onselect : undefined}>
   <span class="head">
     <span class="icon"><MachineIcon icon={machine.icon} os={store.core?.os} size={18} /></span>
     <span class="name"><span class="ui-label">{machineName(machine)}</span>{#if details}<small title={details}>{details}</small>{/if}</span>
@@ -92,38 +99,40 @@
   {#if reading}
     <span class="metric" data-testid="task-manager-machine-cpu">
       <span class="line"><span>{strings.taskManager.machine.cpu}</span><b>{pct(reading.cpu.percent)}</b></span>
-      <svg class="spark cpu" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={cpuSpark.area} /><path d={cpuSpark.line} /></svg>
+      <svg class="spark cpu" class:idle={cpuSpark.idle} viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={cpuSpark.area} /><path d={cpuSpark.line} /></svg>
     </span>
     <span class="metric" data-testid="task-manager-machine-gpu">
       {#if gpu}
         <span class="line"><span>{strings.taskManager.machine.gpu}{#if gpu.memoryUsedBytes !== null && gpu.memoryTotalBytes !== null}<small>{strings.taskManager.machine.vram(bytes(gpu.memoryUsedBytes), bytes(gpu.memoryTotalBytes))}</small>{/if}</span><b>{pct(gpu.percent)}</b></span>
-        {#if gpu.percent !== null}<svg class="spark gpu" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={gpuSpark.area} /><path d={gpuSpark.line} /></svg>{/if}
+        {#if gpu.percent !== null}<svg class="spark gpu" class:idle={gpuSpark.idle} viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={gpuSpark.area} /><path d={gpuSpark.line} /></svg>{/if}
       {:else}
         <span class="line"><span>{strings.taskManager.machine.gpu}</span><small class="none">{reading.gpus === null ? strings.taskManager.machine.gpuUnmeasured : strings.taskManager.machine.noGpu}</small></span>
       {/if}
     </span>
     <span class="metric" data-testid="task-manager-machine-memory">
-      <span class="line"><span>{strings.taskManager.machine.memory}<small>{strings.taskManager.machine.boite(bytes(reading.memory.agentBytes))}</small></span><b>{used === null ? bytes(reading.memory.totalBytes) : strings.taskManager.machine.of(bytes(used), bytes(reading.memory.totalBytes))}</b></span>
+      <span class="line"><span>{strings.taskManager.machine.memory}<small>{strings.taskManager.machine.agents(bytes(reading.memory.agentBytes))}</small></span><b>{used === null ? bytes(reading.memory.totalBytes) : strings.taskManager.machine.of(bytes(used), bytes(reading.memory.totalBytes))}</b></span>
       <span class="track"><span class="boite" style:width={share(reading.memory.agentBytes, reading.memory.totalBytes)}></span>{#if used !== null}<span class="rest" style:width={share(Math.max(0, used - reading.memory.agentBytes), reading.memory.totalBytes)}></span>{/if}</span>
     </span>
     <span class="metric" data-testid="task-manager-machine-storage">
       <span class="line"><span>{strings.taskManager.machine.storage}</span></span>
       {#each reading.volumes as volume (volume.name)}
         {@const low = volume.freeBytes < volume.totalBytes * 0.1}
-        <span class="volume" title={low ? strings.taskManager.machine.lowSpace : undefined}><span class="ui-label">{volume.name}</span><span class="track"><span class="disk" class:low style:width={share(volume.totalBytes - volume.freeBytes, volume.totalBytes)}></span></span><span class="free" class:low>{strings.taskManager.machine.free(bytes(volume.freeBytes))}</span></span>
+        <span class="volume" title={low ? strings.taskManager.machine.lowSpace : undefined}><span class="ui-label">{volume.name}</span><span class="track"><span class="disk" class:low style:width={share(volume.totalBytes - volume.freeBytes, volume.totalBytes)}></span></span><span class="free" class:low>{strings.taskManager.machine.free(bytes(volume.freeBytes), bytes(volume.totalBytes))}</span></span>
       {:else}
         <small class="none">{strings.taskManager.machine.noVolumes}</small>
       {/each}
     </span>
-  {:else}
+  {/if}
+  {#if !reading || store.connection !== 'ready'}
     <span class="state hint">{store.connection !== 'ready' ? (store.connection === 'closed' ? strings.taskManager.machine.offline : strings.taskManager.machine.connecting) : failure === 'unsupported' ? strings.taskManager.machine.unsupported : failure === 'failed' ? strings.taskManager.machine.failed : strings.taskManager.machine.reading}</span>
   {/if}
-</button>
+</svelte:element>
 
 <style>
-  /* A button for the keyboard and screen readers, a card to the eye: none of a control's fixed height, centring or single line. */
-  .machine { display: grid; align-content: start; justify-content: stretch; gap: 12px; min-width: 0; height: auto; padding: 12px; text-align: left; color: inherit; font: inherit; font-weight: 400; white-space: normal; cursor: pointer; transition: border-color var(--dur-2) var(--ease-out-quint); }
-  .machine:hover:not(:disabled) { border-color: var(--color-edge); background: var(--color-surface); }
+  /* With several machines a button for the keyboard and screen readers, a card to the eye: none of a control's fixed height, centring or single line. */
+  .machine { display: grid; align-content: start; justify-content: stretch; gap: 12px; min-width: 0; height: auto; padding: 12px; text-align: left; color: inherit; font: inherit; font-weight: 400; white-space: normal; transition: border-color var(--dur-2) var(--ease-out-quint); }
+  .machine.pickable { cursor: pointer; }
+  .machine.pickable:hover:not(:disabled) { border-color: var(--color-edge); background: var(--color-surface); }
   .machine.selected { border-color: var(--color-muted-foreground); }
   .machine:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
   .head { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -131,7 +140,8 @@
   .name { display: grid; flex: 1; min-width: 0; gap: 2px; }
   .name > span { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small, .count, .state, .volume, .line > span { color: var(--color-muted-foreground); font-size: var(--text-xs); }
-  .name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The system, processor and GPU names wrap rather than hide behind a hover a touch screen does not have. */
+  .name small { overflow-wrap: anywhere; }
   .count { flex: none; }
   .metric { display: grid; gap: 4px; min-width: 0; }
   /* A label and its value share a line while both fit whole; on a narrow card the value wraps under it, at the right, instead of cutting the label's share. */
@@ -150,10 +160,13 @@
   .spark.cpu .area { fill: var(--series-1); }
   .spark.gpu path { stroke: var(--series-2); }
   .spark.gpu .area { fill: var(--series-2); }
+  /* Every sample at 0%: a thin, faint line on the plot, not a rule between two rows. */
+  .spark.idle path { stroke-width: 1; opacity: 0.45; }
   .track { display: flex; height: 6px; overflow: hidden; border-radius: var(--radius-sm); background: var(--color-surface-3); }
   .track > span { height: 100%; transition: width var(--dur-2) var(--ease-out-quint); }
   .boite { background: var(--series-3); }
-  .rest { background: color-mix(in oklch, var(--series-3) 40%, transparent); }
+  /* The rest of the memory in use is the machine's, not the agents': a neutral tone beside their colour. */
+  .rest { background: color-mix(in oklch, var(--color-muted-foreground) 35%, transparent); }
   .disk { background: var(--series-4); }
   .disk.low { background: var(--color-danger); }
   .volume { display: grid; grid-template-columns: minmax(28px, auto) minmax(0, 1fr) auto; align-items: center; gap: 8px; }
