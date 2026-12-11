@@ -202,14 +202,19 @@
     }
     return machines;
   });
-  /** Recent's line under the title starts with where the row lives, once the tiles alone may not tell rows apart. */
+  /** Recent's line under the title starts with where the row lives: a phone's tile is one letter, so the project is
+      named in words on every row, unless the list is filtered to one project. */
   /** This app's own machine goes unsaid on Recent's place line and on the cards: the other machines are named. */
   const home = $derived(machines.find(m => m.store === workspace.primary));
   const places = $derived(rowPlaces(rows, home?.id));
   /** The line under a row's title: Recent's place, or where an Activity decision comes from (lib/feed-row.ts). */
   function rowWhere(row: typeof rows[number], grouped: boolean): RowPlace | undefined {
     if (listScreen === 'activity' && row.place !== undefined) return feedWhere({ ...row, place: row.place }, several);
-    return !grouped && inRecent ? places(row) : undefined;
+    if (grouped || !inRecent) return undefined;
+    const place = places(row);
+    if (place || selected || !row.project) return place;
+    const project = projectName(row.project);
+    return { project, text: project };
   }
   const recentGroups = $derived(selected ? [selected] : groups);
   const groupWorking = $derived(inRecent && recentPreferences.groupWorking && !query);
