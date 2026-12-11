@@ -124,3 +124,34 @@ test("unread news puts a dot on the list foot's Activity, never a number, and on
   await vi.waitFor(async () => { await settle(); expect(dot()).toBeNull(); });
   expect(document.getElementById('nav-activity-news')).toBeNull();
 });
+
+test("the list foot counts the conversations and subagents at work on every machine, and hides at rest", async () => {
+  const [local, remote] = [await machine('local'), await machine('home')];
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
+  workspace.active = local;
+  const rest = (store: Store) => store.threads.map(thread => ({ ...thread, status: 'idle' as const, openQuestions: 0, backgroundWork: null, backgroundWait: null, unread: false }));
+  for (const store of stores) store.threads = rest(store);
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await settle();
+  const chip = () => document.querySelector<HTMLElement>('[data-testid=foot-work]');
+  expect(chip()).toBeNull();
+
+  // One conversation at work on each machine, and a subagent under the local one.
+  for (const store of stores) store.threads = rest(store).map(thread => thread.id === 't-trace' ? { ...thread, status: 'running' as const } : thread);
+  const parent = local.threads.find(thread => thread.id === 't-trace')!;
+  local.threads = [...local.threads, { ...parent, id: 't-helper', title: 'Helper', parentThreadId: parent.id }];
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('2');
+  expect(chip()?.querySelector('[data-testid=foot-work-subagents]')?.textContent).toBe('1');
+  expect(chip()!.getAttribute('aria-label')).toBe('2 at work, 1 subagent');
+
+  // The subagent done: no empty subagent number beside the conversations still at work.
+  local.threads = local.threads.map(thread => thread.id === 't-helper' ? { ...thread, status: 'idle' as const } : thread);
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-subagents]')).toBeNull();
+  expect(chip()!.getAttribute('aria-label')).toBe('2 at work');
+
+  for (const store of stores) store.threads = rest(store);
+  await settle();
+  expect(chip()).toBeNull();
+});

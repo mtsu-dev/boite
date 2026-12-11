@@ -86,7 +86,7 @@ Add a project with Add a project at the bottom of the sidebar. The sidebar
 lists threads by project or by recent activity: on a desktop, switch between
 Projects and Recent under View in the Filter menu; on a phone, in the list's
 title. On a desktop, your mochis and teams head the sidebar, above the threads
-([mochis](mochis.md)), and Activity, Contacts, machines, updates, limits and
+([mochis](mochis.md)), and Activity, Contacts, the work at hand, machines, updates, limits and
 Settings sit in a compact bar at its foot. The two arrows at the start of the
 list's head go back and forward through the conversations and pages you opened,
 as a mouse's side buttons do.
@@ -114,7 +114,9 @@ updates it when it checks again.
 
 The Threads tab on a phone shows how many threads are at work across your
 machines. When subagents are at work too, a second, lighter number beside it
-counts them.
+counts them. On a desktop, the same two numbers sit in the sidebar's foot,
+after Contacts: a ring for the threads at work, a bot for their subagents. They
+show only while something runs; point at them to read them in words.
 
 Activity lists four things: News from Boite, the questions and permissions
 that wait on you, failures you have not opened, and the threads their agent put

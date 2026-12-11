@@ -1,6 +1,6 @@
 <script lang="ts">
   import PrivateText from './PrivateText.svelte';
-  import { Inbox, Settings, UsersRound } from '@lucide/svelte';
+  import { Bot, Inbox, Settings, UsersRound } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { count } from '../lib/format';
@@ -12,6 +12,7 @@
   import { threadsNeedingYou } from '../lib/app-rail';
   import { feedThread, inbox } from '../lib/inbox.svelte';
   import { activityFeed, readableThreads } from '../lib/activity-feed';
+  import { subagentsAtWork, threadsAtWork, workCountLabel } from '../lib/work-counts';
   import MachineStatus, { type MachineLine } from './MachineStatus.svelte';
   import { whipEntry } from '../lib/whip-entry.svelte';
   import Deferred from './Deferred.svelte';
@@ -19,8 +20,8 @@
   import { parts } from '../lib/deferred-parts';
 
   /**
-   * The sidebar's compact desktop foot: Activity and Contacts on the left,
-   * then machines, updates, limits and Settings on the right. The mochis are
+   * The sidebar's compact desktop foot: Activity and Contacts on the left, then
+   * the conversations and subagents at work on every machine, then machines, updates, limits and Settings on the right. The mochis are
    * at the list's head (SidebarMochis.svelte). Every button opens its own tooltip card above
    * it so nothing clips past the window's left edge, and every popover opens
    * beside the sidebar column.
@@ -33,6 +34,10 @@
 
   const waiting = $derived(threadsNeedingYou(stores) + inbox.contacts);
   const waitingLabel = $derived(waiting === 1 ? strings.app.rail.waitingOne : fill(strings.app.rail.waitingMany, { count: String(waiting) }));
+  /** The conversations at work, as the projects' Working counts read them, and their subagents: the phone's Threads tab counts the same. */
+  const working = $derived(threadsAtWork(stores));
+  const helpers = $derived(subagentsAtWork(stores));
+  const busyLabel = $derived(workCountLabel(working, helpers));
   const tally = (value: number) => value > 99 ? '99+' : count(value);
 
   const onActivity = $derived(store.page === 'chat' && inbox.open);
@@ -110,6 +115,15 @@
           <UsersRound size={17} strokeWidth={1.75} />
         </button>
         {@render railName(strings.contacts.heading)}
+      </div>
+    {/if}
+    {#if busyLabel}
+      <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. -->
+      <div class="slot">
+        <span class="work" role="img" aria-label={busyLabel} data-testid="foot-work"
+          >{#if working}<span class="part"><span class="work-ring" aria-hidden="true"></span><span data-testid="foot-work-threads">{tally(working)}</span></span>{/if}{#if helpers}<span class="part helpers"><Bot size={12} strokeWidth={2} aria-hidden="true" /><span data-testid="foot-work-subagents">{tally(helpers)}</span></span>{/if}</span
+        >
+        {@render railName(busyLabel)}
       </div>
     {/if}
   </div>
@@ -214,6 +228,24 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* The work at hand: the accent the working rows wear, the subagents a shade lighter as the row chip reads them. */
+  .work {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: var(--foot-btn);
+    padding: 0 7px;
+    color: var(--color-accent);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    cursor: default;
+  }
+  .part { display: inline-flex; align-items: center; gap: 4px; }
+  .part.helpers { color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
+  .work-ring { box-sizing: border-box; width: 10px; height: 10px; border: 1.5px solid currentColor; border-top-color: transparent; border-radius: var(--radius-full); transform: rotate(45deg); }
+
   /* Tooltip cards open above the button, aligned to its left edge so nothing clips off the window's left edge. */
   .rail-name {
     position: absolute;
@@ -260,6 +292,10 @@
   @container sidebar (max-width: 239px) {
     .sidebar-foot { --foot-btn: 28px; margin: 0 8px; }
     .group { gap: 0; }
+    /* The narrowest list keeps 32 px buttons (controls.css): the subagents give way to the threads' number, and stay in
+       its words on hover. */
+    .work { padding: 0 2px; }
+    .part.helpers:not(:only-child) { display: none; }
   }
   @media (max-width: 720px) {
     .sidebar-foot { display: none; }
