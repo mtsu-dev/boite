@@ -47,6 +47,8 @@
   let { store }: { store: Store } = $props();
   const view = AgentsView.of(untrack(() => store));
   const narrow = new MediaQuery('(max-width: 720px)');
+  /** A phone held sideways, or any window too short to give the desk room beside the conversation. */
+  const short = new MediaQuery('(max-height: 500px)');
   const labels = $derived(strings.agents);
   let focus = $state<AgentFocus | null>(null);
   let pane = $state<AgentPane | null>(null);
@@ -154,11 +156,11 @@
       if (wanted?.agentId === id) wanted = null;
     });
   });
-  // The first time an agent opens on a wide window, its desk opens beside the conversation.
+  // The first time an agent opens on a wide and tall enough window, its desk opens beside the conversation.
   // A panel already in use keeps the visit unspent: the desk opens the next time it is free.
   $effect(() => {
     const id = agentId;
-    if (!id || !threadId || narrow.current) return;
+    if (!id || !threadId || narrow.current || short.current) return;
     untrack(() => { if (!store.panel.isOpen && store.panel.surfaces.length === 0 && firstDeskVisit(id)) store.panel.open('desk'); });
   });
   // The window's rail asks for a new bot, a new team, a team's chat or edit, or the engine settings: the page owns those forms.

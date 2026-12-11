@@ -133,6 +133,31 @@ test('a desk kept shut by an open panel opens on the next visit: the first visit
   }
 });
 
+test('a phone held sideways opens the conversation with the desk shut, the visit left for a taller window', async ({ ready }) => {
+  localStorage.clear();
+  rightPanel.load();
+  let page: ReturnType<typeof mount> | null = null;
+  const origMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query.includes('max-height: 500px'), media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  try {
+    const { store } = await ready({ delayMs: 0, agentsDemo: true });
+    const view = AgentsView.of(store);
+    await view.refresh();
+    await openAgent(store, agentRows(view.snapshot)[0]!.profile.id);
+    page = mount(AgentsPage, { target: document.body, props: { store } });
+    flushSync();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(store.openThread?.agentSessionId).toBeTruthy();
+    expect(store.panel.surfaces).toEqual([]);
+  } finally {
+    if (page) unmount(page);
+    window.matchMedia = origMatchMedia;
+  }
+});
+
 test('a default mochi that cannot be opened offers a retry instead of loading forever', async ({ ready }) => {
   let page: ReturnType<typeof mount> | null = null;
   try {
