@@ -272,6 +272,40 @@ test('a card moved or added shows at once while the machine is slow to answer', 
   }
 });
 
+test('a card waits in progress while its conversation is made: a drag or menu move back to To do does nothing meanwhile', async () => {
+  const { store, client } = await ready();
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  try {
+    await settle();
+    const release = holdCalls(client, 'todos.update');
+    await pick('Export invoices as CSV', 'move:doing');
+    const starting = card('Export invoices as CSV');
+    expect(texts('doing')).toContain('Export invoices as CSV');
+    expect(starting.getAttribute('draggable')).toBe('false');
+    starting.querySelector<HTMLButtonElement>('[data-testid=board-card-menu]')!.click();
+    await settle();
+    expect(document.querySelector<HTMLButtonElement>('[data-value="move:todo"]')!.disabled).toBe(true);
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await settle();
+    // A drop on To do while it starts is not taken: one column, one card.
+    starting.dispatchEvent(new Event('dragstart', { bubbles: true }));
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    document.querySelector('[data-column=todo]')!.dispatchEvent(drop);
+    await settle();
+    expect(texts('todo')).not.toContain('Export invoices as CSV');
+    release();
+    await settle();
+    vi.restoreAllMocks();
+    await settle();
+    expect(texts('todo')).not.toContain('Export invoices as CSV');
+    expect([...texts('doing'), ...texts('review')].filter(text => text === 'Export invoices as CSV')).toHaveLength(1);
+    expect(store.todos[store.openThread!.projectId!]!.find(todo => todo.text === 'Export invoices as CSV')!.goalThreadId).toBeTruthy();
+  } finally {
+    vi.restoreAllMocks();
+    unmount(component);
+  }
+});
+
 test('a removed card leaves the board and the panel alike, comes back with Undo, and goes once the Undo expires, board closed or not', async () => {
   const { store, client } = await ready();
   let component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });

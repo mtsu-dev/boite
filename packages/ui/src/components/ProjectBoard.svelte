@@ -95,7 +95,8 @@
   let columns = $derived(COLUMNS.map((column) => ({ column, cards: todos.filter((todo) => columnOf(todo) === column) })));
 
   async function move(todo: Todo, to: Column): Promise<void> {
-    if (columnOf(todo) === to) return;
+    // A card whose conversation is being made waits for it: a second move would race the link the start writes.
+    if (columnOf(todo) === to || starting.includes(todo.id)) return;
     if (pager) goTo(COLUMNS.indexOf(to));
     if (scope && todo.shared) {
       error = '';
@@ -139,7 +140,7 @@
   function actions(todo: Todo): MenuItem[] {
     const here = columnOf(todo);
     return [
-      ...COLUMNS.filter((column) => column !== here).map((column) => ({ id: `move:${column}`, label: fill(strings.board.moveTo, { column: strings.board.columns[column] }), disabled: Boolean(scope && !shared?.authorityAvailable && (column === 'doing' || column === 'todo' && todo.shared?.card.assignment)) })),
+      ...COLUMNS.filter((column) => column !== here).map((column) => ({ id: `move:${column}`, label: fill(strings.board.moveTo, { column: strings.board.columns[column] }), disabled: starting.includes(todo.id) || Boolean(scope && !shared?.authorityAvailable && (column === 'doing' || column === 'todo' && todo.shared?.card.assignment)) })),
       ...(todo.goalThreadId ? [separator('sep-thread'), ...(stalled(todo) && localWorker(todo) ? [{ id: 'resume', label: strings.board.resume, glyph: Play }] : []),
         { id: 'open', label: strings.board.openThread, glyph: MessagesSquare, disabled: !localWorker(todo) && !foreignWorker(todo) }] : []),
       separator('sep-remove'),
@@ -243,7 +244,7 @@
           {@const listed = todo.goal?.checklist?.items.filter((item) => item.status !== 'cancelled') ?? []}
           {@const ticked = listed.filter((item) => item.status === 'done').length}
           {@const open = unfolded.includes(todo.id) && todo.goal?.checklist}
-          <li class="card" class:done={column === 'done'} class:lifted={dragged === todo.id} draggable={!pager}
+          <li class="card" class:done={column === 'done'} class:lifted={dragged === todo.id} draggable={!pager && !starting.includes(todo.id)}
             data-testid="board-card" data-todo={todo.id}
             ondragstart={(event) => { dragged = todo.id; event.dataTransfer?.setData('text/plain', todo.id); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; }}
             ondragend={() => { dragged = null; over = null; }}>
