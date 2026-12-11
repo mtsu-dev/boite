@@ -281,7 +281,7 @@
       </ul>
     </header>
 
-    <div class="timeline" bind:this={scroller} onscroll={measure} data-testid="council-posts">
+    <div class="timeline scroll-edges" bind:this={scroller} onscroll={measure} data-testid="council-posts">
       {#if rounds.length === 0}<p class="placeholder" data-testid="council-empty">{labels.empty}</p>{/if}
       {#each rounds as { round, entries } (round)}
         <div class="divider fade" role="separator" data-testid="council-divider" data-round={round}><span>{divider(round)}</span></div>
@@ -395,6 +395,14 @@
   .member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .timeline { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+  /* Under the member chips a line scrolled out fades whole, as the conversation's does (MessageList.svelte), never cut through its letters.
+     The edges are flex items: they give back the gap the column puts after and before them. */
+  .timeline { --scroll-edge-top: 12px; --scroll-edge-bottom: 12px; }
+  @supports (animation-timeline: scroll()) {
+    .timeline.scroll-edges::before { --top-edge: calc(var(--scroll-edge) * 3); height: var(--top-edge); margin-bottom: calc(-1 * var(--top-edge) - 12px);
+      animation-range: var(--scroll-edge-top) calc(var(--scroll-edge-top) + var(--top-edge)); }
+    .timeline.scroll-edges::after { margin-top: calc(-1 * var(--scroll-edge) - 12px); }
+  }
   /* A maximized panel keeps answers at the conversation's reading width. */
   .timeline > *, .foot > * { width: 100%; max-width: var(--content); margin-inline: auto; }
   .divider { display: flex; align-items: center; gap: 8px; color: var(--color-muted-foreground); font-size: var(--text-xs); text-align: center; }
@@ -454,6 +462,8 @@
   }
 
   @media (max-width: 720px) {
+    /* The phone's panel is a sheet on the surface ground (RightPanel.svelte). */
+    .timeline { --scroll-edge-ground: var(--color-surface); }
     .members { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
     .member { flex: none; max-width: 70vw; }
     textarea { font-size: var(--text-md); min-height: var(--touch-target); }
