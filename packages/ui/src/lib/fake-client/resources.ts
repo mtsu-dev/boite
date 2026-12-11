@@ -100,10 +100,11 @@ export function resourceMethods(ctx: FakeContext) {
     'resources.memoryStatus': async () => {
       const totalMb = 32768;
       const budget = Math.floor(totalMb * ctx.settings.agentMemoryBudgetPercent / 100);
+      const availableMb = ctx.memoryState === 'critical' ? 2048 : 16384;
       return {
-        state: ctx.settings.memoryProtection === false ? 'ok' : ctx.memoryState,
+        state: ctx.settings.memoryProtection === false ? 'ok' : ctx.settings.memoryReserveMb > availableMb ? 'critical' : ctx.memoryState,
         agentBytes: resources(ctx).reduce((sum, thread) => sum + thread.load.memoryBytes, 0),
-        availableBytes: (ctx.memoryState === 'critical' ? 2048 : 16384) * 1048576,
+        availableBytes: availableMb * 1048576,
         limits: {
           budgetMb: ctx.settings.memoryProtection === false ? 0 : budget,
           threadMemoryCapMb: ctx.settings.memoryProtection === false ? 0 : Math.min(ctx.settings.threadMemoryCapMb || Math.floor(budget / 2), budget),

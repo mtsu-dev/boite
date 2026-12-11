@@ -96,7 +96,15 @@ These are in Settings, Memory and processes, Resource limits.
   page says so. A plugin's desktop app is not a conversation: only the budget
   and the reserve apply to it.
 - Memory reserved for other apps, MB: 0 uses 10% of RAM, at least 3072 MB.
-  Below 12288 MB of RAM it uses 25%.
+  Below 12288 MB of RAM it uses 25%. A reserve above the memory free now is
+  flagged under the field, and the protection status reads Memory limit
+  crossed until that much is free.
+
+The lines under the fields give the result in MB for the saved values: while
+a field holds a new value, they wait for it to be saved. A typed value is
+saved when you leave the field, after a short pause, or when the window
+closes. With protection off, the Memory table shows the agents' use and the
+available memory without a budget or a reserve.
 
 When Boite stops a process, a card "A process was stopped to free memory"
 appears in the notification corner, with the reason and a Memory settings

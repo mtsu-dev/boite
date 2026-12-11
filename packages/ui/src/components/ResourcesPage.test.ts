@@ -3,7 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { strings } from '../lib/strings';
-import { bytes } from '../lib/format';
+import { bytes, count } from '../lib/format';
 import ResourcesPage from './ResourcesPage.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -28,9 +28,9 @@ async function setup() {
 
 test('shows resolved automatic limits, live totals and largest conversations first', async () => {
   await setup();
-  expect(document.querySelector('[data-testid=memory-budget-resolved]')?.textContent).toBe(strings.resources.resolved(19660));
-  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9830));
-  expect(document.querySelector('[data-testid=memory-reserve-auto]')?.textContent).toBe(strings.resources.auto(3276.8));
+  expect(document.querySelector('[data-testid=memory-budget-resolved]')?.textContent).toBe(strings.resources.resolved(count(19660)));
+  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(count(9830)));
+  expect(document.querySelector('[data-testid=memory-reserve-auto]')?.textContent).toBe(strings.resources.auto(count(3277)));
   const reading = document.querySelector('[data-testid=memory-status]')!.textContent;
   expect(reading).toContain(`${bytes(store.memory!.agentBytes)} / ${bytes(19660 * 1048576)}`);
   expect(reading).toContain(`${bytes(16384 * 1048576)} / ${bytes(3276.8 * 1048576)}`);
@@ -62,13 +62,13 @@ test('saves a percentage by itself and can return the quota and reserve to auto'
   await settle();
   expect(save).toHaveBeenLastCalledWith({ agentCpuCapPercent: 75, agentMemoryBudgetPercent: 25, threadMemoryCapMb: 4096, memoryReserveMb: 3072 });
   expect(await client.call('settings.get', {})).toMatchObject({ agentMemoryBudgetPercent: 25, threadMemoryCapMb: 4096, memoryReserveMb: 3072 });
-  expect(document.querySelector('[data-testid=memory-budget-resolved]')?.textContent).toBe(strings.resources.resolved(8192));
+  expect(document.querySelector('[data-testid=memory-budget-resolved]')?.textContent).toBe(strings.resources.resolved(count(8192)));
   input('budget', 60); input('cap', 0); input('reserve', 0);
   // Leaving the last field saves the card: there is no Save button.
   document.querySelector('[data-testid=memory-reserve]')!.dispatchEvent(new Event('change', { bubbles: true }));
   await settle();
   expect(store.memory!.limits).toEqual({ budgetMb: 19660, threadMemoryCapMb: 9830, memoryReserveMb: 3276.8 });
-  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9830));
+  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(count(9830)));
 });
 
 test('a field left out of its range says so under itself, goes back to the saved value, and the others keep saving', async () => {
@@ -107,7 +107,7 @@ test('memory protection toggles immediately, keeps configured values and explain
   expect(toggle.checked).toBe(true);
   // The explanation sits behind the switch's "i", and a field left at 0 shows what it resolved to.
   expect(toggle.closest('label')!.querySelector('[data-testid=info-tip]')!.getAttribute('aria-label')).toContain(strings.settings.memoryProtection);
-  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9830));
+  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(count(9830)));
   await store.saveSettings({ threadMemoryCapMb: 4096, memoryReserveMb: 512 });
   const budget = document.querySelector<HTMLInputElement>('[data-testid=memory-budget]')!;
   budget.value = '5'; budget.dispatchEvent(new Event('input', { bubbles: true }));
@@ -155,12 +155,51 @@ test('the per-conversation cap shows the automatic value inside the field, says 
   const cap = document.querySelector<HTMLInputElement>('[data-testid=memory-cap]')!;
   // 0 means automatic: the field shows what that is, not a 0 that reads as no limit.
   expect(cap.value).toBe('');
-  expect(cap.placeholder).toBe(strings.resources.auto(9830));
+  expect(cap.placeholder).toBe(strings.resources.auto(count(9830)));
   expect(document.querySelector('[data-testid=memory-last-stop]')?.textContent)
     .toBe(strings.resources.lastStop(`chromium, ${bytes(43 * 1048576)}`, strings.resources.killReason['thread-quota'](bytes(256 * 1048576))));
   cap.value = '30000'; cap.dispatchEvent(new Event('input', { bubbles: true })); await settle();
-  expect(document.querySelector('[data-testid=memory-cap-capped]')?.textContent).toBe(strings.resources.capped(19660));
+  expect(document.querySelector('[data-testid=memory-cap-capped]')?.textContent).toBe(strings.resources.capped(count(19660)));
   cap.value = ''; cap.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   expect(document.querySelector('[data-testid=memory-cap-capped]')).toBeNull();
-  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9830));
+  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(count(9830)));
+});
+
+test('MB lines follow the saved value, a reserve above the free memory is flagged, and labels drop what no longer applies', async () => {
+  await setup();
+  const field = (name: string) => document.querySelector<HTMLInputElement>(`[data-testid=${name}]`)!;
+  const line = (name: string) => document.querySelector(`[data-testid=${name}]`)?.textContent ?? null;
+  // Grouped digits, the way the language writes them.
+  expect(line('memory-budget-resolved')).toBe(`${count(19660)} MB`);
+  // While the field holds an unsaved value, no line speaks for the old one.
+  field('memory-budget').value = '80'; field('memory-budget').dispatchEvent(new Event('input', { bubbles: true }));
+  field('memory-reserve').value = '100000'; field('memory-reserve').dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(line('memory-budget-resolved')).toBeNull();
+  expect(line('memory-cap-auto')).toBeNull();
+  expect(line('memory-reserve-auto')).toBeNull();
+  expect(line('memory-reserve-above')).toBe(strings.resources.reserveAbove(bytes(store.memory!.availableBytes!)));
+  field('memory-reserve').dispatchEvent(new Event('change', { bubbles: true }));
+  await settle(); await store.refreshMemory(); await settle();
+  expect(line('memory-budget-resolved')).toBe(strings.resources.resolved(count(26214)));
+  expect(document.querySelector('[data-testid=memory-status]')!.textContent).toContain(strings.resources.states.critical);
+  document.querySelector<HTMLInputElement>('[data-testid=setting-memory-protection]')!.click(); await settle();
+  const status = document.querySelector('[data-testid=memory-status]')!.textContent!;
+  expect(status).toContain(strings.resources.agentsOnly);
+  expect(status).not.toContain(strings.resources.agents);
+  expect(status).not.toContain(strings.resources.available);
+  // The live dot says what it is.
+  const dot = document.querySelector('.live-dot')!;
+  expect(dot.getAttribute('aria-label')).toBe(strings.taskManager.live);
+  expect(dot.getAttribute('title')).toBe(strings.taskManager.live);
+});
+
+test('a typed limit is sent when the window hides, before the typing pause ends', async () => {
+  await setup();
+  const save = vi.spyOn(store, 'saveSettings');
+  const field = document.querySelector<HTMLInputElement>('[data-testid=memory-budget]')!;
+  field.value = '70'; field.dispatchEvent(new Event('input', { bubbles: true }));
+  window.dispatchEvent(new Event('pagehide'));
+  await settle();
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ agentMemoryBudgetPercent: 70 }));
 });

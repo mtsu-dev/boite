@@ -26,7 +26,10 @@ export class MemoryGuard {
 
   status(): MemoryStatus {
     if (this.#limits === null) throw new Error('Memory limits have not been initialized');
-    return { state: this.state, agentBytes: this.#agentBytes, availableBytes: this.#platform.machineMemory()?.availableBytes ?? null, limits: { ...this.#limits } };
+    const availableBytes = this.#platform.machineMemory()?.availableBytes ?? null;
+    // With no agent running nothing is decided, yet a reserve above the free memory is already crossed.
+    const underReserve = this.#enabled && availableBytes !== null && availableBytes < this.#limits.memoryReserveMb * 1024 * 1024;
+    return { state: underReserve ? 'critical' : this.state, agentBytes: this.#agentBytes, availableBytes, limits: { ...this.#limits } };
   }
 
   applySettings(settings: Settings): void {
