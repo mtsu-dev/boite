@@ -429,6 +429,13 @@
   .chip .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip :global(input[role='switch']) { margin-left: 2px; }
   @media (hover: hover) { .chip:not(.on):hover { background: var(--color-hover); color: var(--color-foreground); } }
+  /* A label beside its segments keeps a readable width: where the two no longer fit side by side
+     (the narrowest window, a short landscape phone), the segments wrap under the label instead of
+     squeezing it to a word a line. */
+  @media (min-width: 721px) {
+    .page :global(.switch-row:has(> .segmented)) { flex-wrap: wrap; row-gap: var(--space-3); }
+    .page :global(.switch-row:has(> .segmented) > .text) { flex: 1 1 12rem; }
+  }
   /* Scoped under the page so it outranks the shared row, which centres its children.
      On a phone a label sits above its choices: side by side, a French label was
      squeezed to one word a line and ran under the three-option control. */

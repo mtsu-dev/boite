@@ -166,7 +166,8 @@
   .palette { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 6px; height: auto; min-width: 0; padding: var(--space-1); border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-muted-foreground); font-size: var(--text-sm); font-weight: 400; transition: transform var(--motion-duration) var(--motion-curve); }
   /* The picture keeps its proportions as the row widens: 46 px tall at the narrowest. */
   .palette .tile { width: 100%; height: auto; aspect-ratio: 1.8; }
-  .palette .ui-label { text-align: center; }
+  /* A button keeps its words on one line; a name longer than its picture ("Tous les thèmes" at the narrowest window) wraps under it instead of running past the row. */
+  .palette .ui-label { text-align: center; white-space: normal; }
   /* A tile lifts under the pointer: a picture invites the click. */
   @media (hover: hover) { .palette:hover { background: var(--color-hover); color: var(--color-foreground); transform: translateY(-1px); } }
   .palette .tile { transition: box-shadow var(--motion-duration) var(--motion-curve); }
