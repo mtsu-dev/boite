@@ -507,9 +507,13 @@
   .metadata > :global(.branch) { margin-left: auto; }
   .has-bot .metadata > :is(.project-name, :global(.branch)) { flex: 1 1 0; overflow: hidden; }
   .has-bot .metadata > :global(.branch) { justify-content: flex-end; }
+  /* The field takes the row's place and box: its text starts where the row's title did, past the row's side (8),
+     the agent's mark (14) and its gap (8), less the field's border. */
   .rename {
+    display: block;
     width: 100%;
-    height: 32px;
+    height: 34px;
+    padding-inline: calc(8px + 14px + 8px - 1px) 8px;
   }
   /* A phone has no pointer to wait for: the buttons always show, and the title's line always ends before them. */
   @media (max-width: 720px) {
