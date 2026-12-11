@@ -46,7 +46,7 @@
       <RefreshCw size={14} strokeWidth={1.75} />
     </button>
   </SurfaceHead>
-  {#snippet totals()}<span class="totals" data-testid="trace-totals">{store.trace.length} {strings.trace.recorded} · {active} {strings.trace.active}</span>{/snippet}
+  {#snippet totals()}<span class="totals" data-testid="trace-totals">{strings.trace.recorded(store.trace.length)} · {strings.trace.active(active)}</span>{/snippet}
   {#if inStrip || load}
     <div class="load" class:strip={inStrip}>
     {#if inStrip}{@render totals()}{/if}
