@@ -31,6 +31,9 @@ export const strings = {
     /** A call the machine did not answer in time: it may still have done it. */
     unanswered: '{machine} did not answer in time. Check the conversation before trying again: it may have been done.',
     unansweredHere: 'This machine did not answer in time. Check the conversation before trying again: it may have been done.',
+    /** A read the machine did not answer in time: nothing was done, so it is simply asked again. */
+    unansweredRead: '{machine} did not answer in time, so this could not be read. Try again in a moment.',
+    unansweredReadHere: 'This machine did not answer in time, so this could not be read. Try again in a moment.',
     /** A call the connection lost before its answer: it may have been done. */
     dropped: 'The connection to {machine} was lost before it answered. Check whether it was done before trying again.',
     droppedHere: 'The connection to this machine was lost before it answered. Check whether it was done before trying again.',

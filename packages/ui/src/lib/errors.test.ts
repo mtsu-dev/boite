@@ -77,6 +77,15 @@ test('a call the machine did not answer in time reads in the app language, witho
   expect(failure.message).toContain('todos.update timed out');
 });
 
+test('a read the machine did not answer in time says to try again, not to check what was done', async () => {
+  const failure = unansweredFailure('git.status');
+  expect(errorText(failure, 'studio')).toBe('studio did not answer in time, so this could not be read. Try again in a moment.');
+  expect(errorText(failure)).not.toContain('may have been done');
+  await setLocaleSetting('fr');
+  expect(errorText(failure)).toBe("Cette machine n'a pas répondu à temps : la lecture n'a pas abouti. Réessayez dans un instant.");
+  await setLocaleSetting('en');
+});
+
 test('a call the connection lost reads as plain words in the app language, not as a chat note', async () => {
   const failure = droppedFailure('connection lost; check the conversation before resending');
   expect(errorText(failure)).toBe('The connection to this machine was lost before it answered. Check whether it was done before trying again.');

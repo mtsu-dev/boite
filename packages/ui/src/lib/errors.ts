@@ -44,7 +44,11 @@ export function errorText(error: unknown, machine?: string): string {
   // The transport's own "not connected" names the machine instead of reading as a bug.
   if (wasClosed(error)) return machine ? fill(strings.errors.notConnected, { machine }) : strings.errors.notConnectedHere;
   // A call with no answer in time reads in the app's language; the log keeps the method it was.
-  if (unanswered(error)) return machine ? fill(strings.errors.unanswered, { machine }) : strings.errors.unansweredHere;
+  // A read that ran out of time changed nothing: it says to try again, not to check what was done.
+  if (unanswered(error)) {
+    if (READS.has(String(((error as RpcFailure).data as { method?: unknown }).method))) return machine ? fill(strings.errors.unansweredRead, { machine }) : strings.errors.unansweredReadHere;
+    return machine ? fill(strings.errors.unanswered, { machine }) : strings.errors.unansweredHere;
+  }
   // So does a call the connection lost before its answer, whatever surface made it.
   if (wasDropped(error)) return machine ? fill(strings.errors.dropped, { machine }) : strings.errors.droppedHere;
   // The core says why in English for logs and agents; the person reads what the folder recovery card says.
@@ -92,6 +96,9 @@ export function usageError(message: () => string): Error {
 export function minorFailure(error: unknown): boolean {
   return error instanceof Error && (error as { minor?: unknown }).minor === true;
 }
+
+/** The panel's reads (Changes, Files): one that times out has done nothing to check. */
+const READS = new Set(['git.status', 'git.diff', 'files.list', 'files.read', 'files.changes', 'files.changeDiff']);
 
 function unanswered(error: unknown): boolean {
   return error instanceof RpcFailure && (error.data as { transport?: unknown } | undefined)?.transport === 'unanswered';
