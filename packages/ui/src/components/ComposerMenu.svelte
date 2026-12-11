@@ -3,6 +3,7 @@
   import { floating } from '../lib/floating';
   import { fitMenu } from '../lib/menu-fit';
   import type { PaletteItem } from '../lib/palette';
+  import { moreBelow } from '../lib/scroll-cue';
 
   /**
    * The list that pops over the composer: the slash menu and the mention menu
@@ -72,6 +73,7 @@
     use:popover.attach
     use:floating={{ anchor: () => list?.closest<HTMLElement>('[data-testid=composer]') ?? list?.parentElement ?? null, placement: 'top', sheet: false, matchWidth: true, cap: 420, fit: fitMenu }}
     onanimationend={popover.end}
+    {@attach moreBelow}
   >
     {#each items as item, index (item.id)}
       {@const title = heading(index)}
@@ -98,7 +100,7 @@
           {/if}
         </span>
         {#if item.description}
-          <span class="description ui-label">{item.description}</span>
+          <span class="description ui-label" title={item.description}>{item.description}</span>
         {/if}
       </button>
     {/each}
@@ -114,7 +116,8 @@
   /* Above the composer, in the overlay card every menu wears (app.css), with
      the same entrance. Eight rows fit, the rest scrolls; a shorter
      window gets a shorter list, or the list under the box when that side has
-     more room (`lib/menu-fit.ts`). */
+     more room (`lib/menu-fit.ts`). A list with more below fades at its fold
+     (`lib/scroll-cue.ts`), and a cut description keeps its whole text as its tooltip. */
   .menu {
     position: absolute;
     bottom: calc(100% + 6px);
