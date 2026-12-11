@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { Check, ChevronDown, ChevronRight, MessageCircleQuestionMark, Paperclip } from '@lucide/svelte';
+  import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircleQuestionMark, Paperclip } from '@lucide/svelte';
   import type { QuestionAnswer, QuestionOption } from '@boite/contracts';
   import { keepFocus } from '../lib/focus';
   import { glides } from '../lib/motion';
@@ -98,6 +98,8 @@
    */
   let list = $state<HTMLDivElement | undefined>(undefined);
   let below = $state(0);
+  /** The rows over the list's top edge once it scrolled: Tab onto a lower choice scrolls the list too. */
+  let above = $state(0);
   /** Where each row ends, from the list's top with no scroll. */
   function ends(): number[] {
     if (!list) return [];
@@ -128,9 +130,14 @@
   }
   /** The rows under the list's edge, counted from where it is scrolled. */
   function measure(): void {
-    if (!list || !list.style.maxHeight) { below = 0; return; }
+    if (!list || !list.style.maxHeight) { below = 0; above = 0; return; }
     const edge = list.scrollTop + list.clientHeight + 1;
     below = ends().filter((end) => end > edge).length;
+    above = hidden().length;
+  }
+  function hidden(): Element[] {
+    const top = list!.getBoundingClientRect().top - 1;
+    return Array.from(list!.children).filter((row) => row.getBoundingClientRect().top < top);
   }
   $effect(() => {
     void options.length;
@@ -148,6 +155,9 @@
   function more(): void {
     const next = Array.from(list?.children ?? []).find((option) => option.getBoundingClientRect().bottom > list!.getBoundingClientRect().bottom + 1);
     next?.scrollIntoView({ block: 'nearest', behavior: glides() ? 'smooth' : 'auto' });
+  }
+  function earlier(): void {
+    hidden().at(-1)?.scrollIntoView({ block: 'nearest', behavior: glides() ? 'smooth' : 'auto' });
   }
 
   function toggle(id: string): void {
@@ -291,6 +301,8 @@
       </div>
       {#if below > 0}
         <button type="button" class="ghost more" data-testid="question-more" onmousedown={keepFocus} onclick={more}><span class="ui-label">{below === 1 ? strings.chat.questionMoreOne : fill(strings.chat.questionMore, { count: String(below) })}</span><ChevronDown size={14} strokeWidth={2} aria-hidden="true" /></button>
+      {:else if above > 0}
+        <button type="button" class="ghost more" data-testid="question-earlier" onmousedown={keepFocus} onclick={earlier}><span class="ui-label">{above === 1 ? strings.chat.questionEarlierOne : fill(strings.chat.questionEarlier, { count: String(above) })}</span><ChevronUp size={14} strokeWidth={2} aria-hidden="true" /></button>
       {/if}
     {/if}
     <!-- The decision's pair closes the card: Skip question, then the card's own Answer when the composer's Send is not the commit. -->

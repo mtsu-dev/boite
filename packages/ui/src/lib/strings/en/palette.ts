@@ -9,6 +9,10 @@ export const strings = {
     matchFields: { project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent thread:' },
     /** A heading over threads in one state: at work, a turn that ended, marked done, archived. */
     groups: { running: 'Running', finished: 'Finished', done: 'Done', archived: 'Archived' },
+    /** Beside a heading cut at its cap: how many rows it left out, and how to reach them. */
+    moreOne: '1 more',
+    more: '{count} more',
+    moreHint: 'Type a name to find the others',
     projects: 'Projects',
     machines: 'Machines',
     /** Extra words a machine row answers to. */

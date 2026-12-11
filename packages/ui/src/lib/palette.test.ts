@@ -152,5 +152,7 @@ describe('paletteSections', () => {
     const sections = paletteSections('', [...many, thread('f', 'finished', 1)]);
     expect(sections.map((section) => [section.id, section.items.length])).toEqual([['running', 8], ['finished', 1]]);
     expect(sections[0]!.items[0]!.id).toBe('r19');
+    // The heading counts what its cap left out; a group shown whole counts nothing.
+    expect(sections.map((section) => section.more)).toEqual([12, undefined]);
   });
 });

@@ -44,7 +44,7 @@ Subagents is one list and nothing else: the conversation's
 [workflow](workflows.md) runs, then the Boite subagents, then the provider's
 own. With nothing handed out it is empty. A run opens its graph in place and a
 subagent its conversation, each with a way back to the list. The header shows
-Off or Paused only in those states, Stop all while something runs, and the
+Off or Paused only in those states, Stop subagents while something runs, and the
 owner's gear. The tab opens from the side panel, the title's menu and the
 palette's "Show the subagents"; the header has no button for it. Workflows run
 with delegation off, and only a paused team holds them. Communication between
@@ -280,7 +280,7 @@ sent while the socket was down reach no client.
 
 ### Stop, pause and resume
 
-Stop all pauses the team and cancels queued and running children. Stopping or
+Stop subagents pauses the team and cancels queued and running children. Stopping or
 archiving the parent does the same. A parent turn that fails or that the system
 cuts (a provider error, an agent update) pauses nothing: the children keep
 working, and their results reach the parent at its next prompt. A team with

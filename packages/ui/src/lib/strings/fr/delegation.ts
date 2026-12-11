@@ -33,7 +33,6 @@ export const fr: Translation = {
     pause: 'Mettre les sous-agents en pause',
     resume: 'Reprendre les sous-agents',
     backToTeam: 'Retour aux sous-agents',
-    stopAll: 'Tout arrêter',
     send: 'Envoyer au sous-agent',
     groupOne: '1 sous-agent',
     group: '{count} sous-agents',
@@ -46,6 +45,7 @@ export const fr: Translation = {
     stopped: '{count} arrêtés',
     stoppedOne: '{count} arrêté',
     elapsed: 'Temps écoulé',
+    effortTitle: 'Niveau de raisonnement : {level}',
     rowState: { working: 'Au travail', asking: 'Vous attend', done: 'Terminé', failed: 'Échec', stopped: 'Arrêté' },
     waitingOne: "En attente d'un sous-agent",
     waiting: 'En attente de {count} sous-agents',
@@ -61,8 +61,9 @@ export const fr: Translation = {
     resumeAgent: 'Reprendre',
     resumeAgentHint: 'Demander à ce sous-agent de vérifier comment son travail en arrière-plan s’est terminé et de finir sa tâche',
     resumeAgentText: 'Ton travail en arrière-plan ({what}) s’est arrêté sans te réveiller : {reason}. Vérifie comment il s’est terminé, puis finis ta tâche.',
+    resultLabel: 'Résultat',
     activeSection: 'En cours',
-    finishedSection: 'Terminés',
+    finishedSection: 'Plus en cours',
     runsOn: 'Tourne sur {machine}',
     machineAway: "{machine} n'est pas connectée ici. Connectez-la dans Réglages, Machines et mises à jour pour ouvrir ce sous-agent."
   }

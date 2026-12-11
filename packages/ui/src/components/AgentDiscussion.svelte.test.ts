@@ -5,6 +5,7 @@ import AgentDiscussion from './AgentDiscussion.svelte';
 import { agentMailFor, discussionsOf } from '../lib/agent-mail';
 import type { Store } from '../lib/store.svelte';
 import { agentDirectory } from '../lib/agent-directory.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (component) await unmount(component); component = undefined; document.body.innerHTML = ''; });
@@ -149,4 +150,18 @@ test('a letter across a contact link names the contact this core knows, in a rem
 test('letters between one owner\'s machines carry no remote chip', () => {
   const view = show([letter('plain', 0, true)]);
   expect(view.querySelector('[data-testid=agent-remote-chip]')).toBeNull();
+});
+
+test('a subagent in the drafts names them in the reader\'s language, as the sidebar does', async () => {
+  const child = { coreId: 'core-local', threadId: 't-child' };
+  const from = { ...child, title: 'Shape child', machine: 'This PC', resources: '', status: 'idle' as const, mode: 'brief' as const };
+  const store = { coordination: { self, config: { mode: 'brief', resources: '', remote: true, paused: false }, messages: [letter('l1', 1, true, { from })], sent: 0, sendLimit: null, wakes: 0, wakeLimit: null },
+    delegation: null, threads: [{ id: 't-child', projectId: 'p-drafts', title: 'Shape child' }, { id: 't-current', projectId: 'p-drafts', title: 'Current agent' }],
+    projects: [{ id: 'p-drafts', name: 'Drafts', kind: 'drafts' }] } as unknown as Store;
+  await setLocaleSetting('fr');
+  try {
+    const mail = agentMailFor(store, self.threadId);
+    expect(mail[0]!.projectName).toBe('Brouillons');
+    expect(discussionsOf(mail, store)[0]!.project).toBe('Brouillons');
+  } finally { await setLocaleSetting('en'); }
 });

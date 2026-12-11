@@ -31,7 +31,6 @@ export const strings = {
     pause: 'Pause subagents',
     resume: 'Resume subagents',
     backToTeam: 'Back to the subagents',
-    stopAll: 'Stop all',
     send: 'Send to the subagent',
     /** The grouped row where subagents started: how many, then where they stand, one count per state. */
     groupOne: '1 subagent',
@@ -46,6 +45,8 @@ export const strings = {
     stoppedOne: '{count} stopped',
     elapsed: 'Elapsed time',
     /** One subagent's mark in the unfolded list. */
+    /** The tooltip of the chip beside a subagent's model, so the two read apart. */
+    effortTitle: 'Reasoning level: {level}',
     rowState: { working: 'Working', asking: 'Needs you', done: 'Done', failed: 'Failed', stopped: 'Stopped' },
     /** The line above the composer while the thread waits on work it sent, before the names. */
     waitingOne: 'Waiting on 1 subagent',
@@ -65,8 +66,9 @@ export const strings = {
     resumeAgentHint: 'Ask this subagent to check how its background work ended and finish its task',
     /** What Resume sends the interrupted subagent. */
     resumeAgentText: 'Your background work ({what}) ended without waking you: {reason}. Check how it ended, then finish your task.',
+    resultLabel: 'Result',
     activeSection: 'Active',
-    finishedSection: 'Finished',
+    finishedSection: 'Ended',
     /** A subagent started on another machine of the group: the chip's tooltip. */
     runsOn: 'Runs on {machine}',
     /** Why that subagent's row does not open: this window has no connection to its machine. */

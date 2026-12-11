@@ -169,8 +169,16 @@ test('a stopped turn says so on its line at rest, not the words of a finished on
   running = mount(TurnSummary, { target: document.body, props: { turn: turn({ status: 'stopped' }) } });
   flushSync();
   expect(text('turn-elapsed')).toBe('Stopped after 4m 41s');
-  expect(text('turn-finished-at')).toBe(`stopped ${clockTime(STARTED + 281_000)}`);
+  // "Stopped after" said it: the time follows alone, never "stopped" twice.
+  expect(text('turn-finished-at')).toBe(clockTime(STARTED + 281_000));
   expect(document.querySelector('[data-testid=turn-summary]')?.classList.contains('settled')).toBe(false);
+});
+
+test('a stopped turn with no time of its own still says it stopped, beside the time it did', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn({ status: 'stopped', startedAt: null }) } });
+  flushSync();
+  expect(document.querySelector('[data-testid=turn-elapsed]')).toBeNull();
+  expect(text('turn-finished-at')).toBe(`stopped ${clockTime(STARTED + 281_000)}`);
 });
 
 test('a turn that carries on after monitoring counts from the user request, its own share on hover', () => {

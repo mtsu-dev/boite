@@ -20,7 +20,7 @@
   import type { FieldName } from '../lib/palette-search';
   import { projectThread } from '../lib/thread-rows';
   import { threadState } from '../lib/thread-state';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { desktopSettings } from '../lib/settings-tabs';
@@ -501,7 +501,7 @@
         {#each sections as section, at (section.id)}
           {@const first = offset(at)}
           <div class="section" data-testid="palette-section" data-section={section.id}>
-            <div class="section-label" data-testid="palette-heading">{headingOf(section)}</div>
+            <div class="section-label" data-testid="palette-heading">{headingOf(section)}{#if section.more}<span class="more" data-testid="palette-more" title={strings.palette.moreHint}>{section.more === 1 ? strings.palette.moreOne : fill(strings.palette.more, { count: String(section.more) })}</span>{/if}</div>
             {#each section.items as item, n (item.id)}
               {@const index = first + n}
               {@const mention = mentionRows.get(item.id)}
@@ -689,6 +689,8 @@
     background: var(--overlay-surface);
     color: var(--color-subtle);
   }
+  /* A heading cut at its cap counts the rest, so a missing row never reads as gone. */
+  .section-label .more { margin-inline-start: var(--space-2); font-weight: 400; }
 
   .row {
     scroll-snap-align: start;

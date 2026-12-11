@@ -9,6 +9,7 @@
   // Screen readers get it as the button's description while it is shown, and
   // the button names what it explains, so nothing hides from them.
   import { Info } from '@lucide/svelte';
+  import type { Snippet } from 'svelte';
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
   import { fill, strings } from '../lib/strings';
@@ -20,8 +21,9 @@
    * carries one "i" rather than one a row. The "i" beside a settings card's
    * title gathers on its own.
    * `lines`: the text's line breaks stay, for a tip that lists one fact a line.
+   * `children`: words beside the mark, inside the same button, so a press on them opens the tip too.
    */
-  let { text, topic, testid, icon: Icon = Info, gather = false, lines = false }: { text: string; topic: string; testid?: string; icon?: typeof Info; gather?: boolean; lines?: boolean } = $props();
+  let { text, topic, testid, icon: Icon = Info, gather = false, lines = false, children }: { text: string; topic: string; testid?: string; icon?: typeof Info; gather?: boolean; lines?: boolean; children?: Snippet } = $props();
   let titled = $state(false);
   let gathering = $derived(gather || titled);
   /** A plain "i" its section's tip may gather: a lock or another mark stays on its row. */
@@ -107,7 +109,9 @@
 
 <button
   type="button"
-  class="info-tip ghost icon"
+  class="info-tip ghost"
+  class:icon={!children}
+  class:worded={!!children}
   aria-label={fill(strings.common.moreInfo, { topic })}
   aria-expanded={tip.open}
   aria-describedby={tip.shown ? id : undefined}
@@ -123,7 +127,7 @@
   onfocus={(event) => { if (event.currentTarget.matches(':focus-visible')) open(); }}
   onblur={() => { if (!pinned) tip.hide(); }}
 >
-  <Icon size={14} strokeWidth={1.75} />
+  <Icon size={14} strokeWidth={1.75} />{@render children?.()}
 </button>
 {#if tip.shown}
   <span
@@ -153,6 +157,8 @@
   }
 
   .info-tip[hidden] { display: none; }
+  /* With words: the chip around it keeps its size, the whole of it a press target. */
+  .info-tip.worded { width: auto; height: auto; min-height: 0; margin: 0; padding: 0; gap: inherit; border-radius: inherit; color: inherit; font: inherit; }
 
   .info-tip[aria-expanded='true'] {
     color: var(--color-foreground);

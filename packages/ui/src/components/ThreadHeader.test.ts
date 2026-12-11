@@ -261,6 +261,20 @@ test('removing a linked PR lets both views discover its replacement in the same 
   }
 });
 
+test("a subagent's header on a phone names its parent under its title, as the desktop's parent / child does", async () => {
+  vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), {
+    media, matches: true, onchange: null, addListener() {}, removeListener() {}
+  }));
+  client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  store = new Store(); store.attach(client); await store.connect();
+  const child = store.threads.find(row => row.id === 't-team-running')!;
+  const parent = store.threads.find(row => row.id === child.parentThreadId)!;
+  await store.open(child.id);
+  mounted = mount(ThreadHeader, { target: document.body, props: { store } });
+  await settle();
+  expect(document.querySelector('[data-testid=thread-place-parent]')?.textContent).toBe(parent.title);
+});
+
 test("a phone's header is back, the title, one menu of the thread's actions and the panel button; no panel in the menu, no contact requests", async () => {
   vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), {
     media, matches: true, onchange: null, addListener() {}, removeListener() {}

@@ -114,13 +114,14 @@
   .discussion.in:hover { background: color-mix(in oklch, var(--color-accent) 10%, var(--received)); border-color: var(--color-accent); }
   .discussion.resident { border-color: color-mix(in oklch, var(--color-resident) 45%, transparent); }
   .body { min-width: 0; display: grid; gap: 3px; }
-  /* Which way and with whom, on one line at every width: the name gives way first, then the place. */
+  /* Which way and with whom, on one line at every width: the place and the tag give way first, then the name. */
   .top { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); line-height: 18px; }
   .kicker { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--color-muted-foreground); font-weight: 600; white-space: nowrap; }
   .kicker :global(svg) { flex: none; }
-  .in .kicker { color: var(--color-accent); }
+  /* The accent turned toward the ink, so the word reads on the tint under it (the accent alone measured 1.6:1 there). */
+  .in .kicker { color: color-mix(in oklch, var(--color-accent) 45%, var(--color-foreground)); }
   .title { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-foreground); font-weight: 600; }
-  .tag { flex: none; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-active); color: var(--color-muted-foreground); font-weight: 500; }
+  .tag { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-active); color: var(--color-muted-foreground); font-weight: 500; }
   .resident .tag { background: var(--color-resident-soft); color: var(--color-resident); }
   .where { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The message is the content: full ink at the reading size of a row, two lines at most. */

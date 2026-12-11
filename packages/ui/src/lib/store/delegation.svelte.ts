@@ -352,6 +352,24 @@ export class Delegation {
     }
   }
 
+  /** Resume subagents: lifts the owner's pause and continues the children it stopped, as `boite delegate resume` does. */
+  async resumeDelegation(): Promise<void> {
+    const s = this.ctx.store;
+    const client = this.ctx.client;
+    const threadId = this.#delegationRootId();
+    if (!client || !threadId || !s.owner || this.delegationSaving) return;
+    this.delegationSaving = true;
+    this.delegationError = null;
+    try {
+      await client.call('delegation.resume', { threadId });
+      if (client === this.ctx.client && this.delegation?.rootThreadId === threadId) await s.loadDelegation(s.openThread?.id);
+    } catch (error) {
+      if (client === this.ctx.client && this.delegation?.rootThreadId === threadId) this.delegationError = this.ctx.reason(error);
+    } finally {
+      if (client === this.ctx.client) this.delegationSaving = false;
+    }
+  }
+
   async stopDelegatedAgent(agentId?: ThreadId): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;

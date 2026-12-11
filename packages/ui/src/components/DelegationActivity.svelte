@@ -3,8 +3,9 @@
   import type { DelegatedAgent } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { agentModel, agentProgress, teamProgress } from '../lib/delegation-progress';
+  import { agentModel, agentProgress, askingAgents, teamProgress } from '../lib/delegation-progress';
   import { openAgent } from '../lib/open-agent';
+  import { revealFold } from '../lib/fold-reveal';
   import { agentFailure } from '../lib/failure-cause';
   import { wordFit } from '../lib/word-fit';
   import ActivityCard from './ActivityCard.svelte';
@@ -25,13 +26,7 @@
   const team = $derived(teamProgress(agents));
 
   type RowState = 'working' | 'asking' | 'done' | 'failed' | 'stopped';
-  /** Asked something of the user: a question or a permission open in its conversation, or one its core reports by name. */
-  let asking = $derived(new Set([
-    ...agents.filter(agent => agent.needsInput?.length).map(agent => agent.thread.id),
-    ...store.pendingQuestions.map(ask => ask.threadId),
-    ...store.pendingPermissions.map(ask => ask.threadId),
-    ...(agents[0]?.thread.parentThreadId ? store.subagentQuestions(agents[0].thread.parentThreadId).map(child => child.threadId) : [])
-  ]));
+  let asking = $derived(askingAgents(store, agents));
   let rows = $derived(agents.map(agent => {
     const progress = agentProgress(agent);
     const state: RowState = progress.active ? (asking.has(agent.thread.id) ? 'asking' : 'working')
@@ -59,10 +54,17 @@
   let more = $derived(agents.length - marks.length);
 
   let expanded = $state(false);
+  /** Unfolded at the bottom of the chat, its rows would open under the message box: the chat follows them (lib/fold-reveal.ts). */
+  let stopReveal: (() => void) | undefined;
+  function toggle(header: HTMLElement): void {
+    stopReveal?.();
+    expanded = !expanded;
+    stopReveal = expanded ? revealFold(header) : undefined;
+  }
 </script>
 
 <ActivityCard live={team.active} tone={rows.some(row => row.state === 'failed') ? 'failed' : rows.some(row => row.state === 'done') ? 'done' : undefined} heading={agents.length === 1 ? strings.delegation.groupOne : fill(strings.delegation.group, { count: String(agents.length) })}
-  timing={team} {expanded} onclick={() => { expanded = !expanded; }} data-testid="delegation-activity" data-count={agents.length} progressTestId="delegation-progress">
+  timing={team} {expanded} onclick={(event) => toggle(event.currentTarget)} data-testid="delegation-activity" data-count={agents.length} progressTestId="delegation-progress">
   {#snippet mark()}
     <span class="stack">
       {#each marks as agent (agent.thread.id)}<span class="logo"><ProviderLogo providerId={agent.thread.providerId} size={16} /></span>{/each}
@@ -75,7 +77,7 @@
       <li>
         <button type="button" class="ghost agent" data-testid="delegation-agent" data-state={row.state} title={row.agent.thread.title} onclick={() => openAgent(store, row.agent)}>
           <span class="glyph" aria-hidden="true"><ProviderLogo providerId={row.agent.thread.providerId} size={13} /></span>
-          <span class="who"><span class="name" dir="auto">{row.agent.thread.title}</span>{#if row.model}<span class="model ui-label" data-testid="delegation-agent-model">{row.model}</span>{/if}{#if row.effort}<span class="effort ui-label" data-testid="delegation-agent-effort">{row.effort}</span>{/if}</span>
+          <span class="who"><span class="name" dir="auto">{row.agent.thread.title}</span>{#if row.model}<span class="model ui-label" data-testid="delegation-agent-model">{row.model}</span>{/if}{#if row.effort}<span class="effort ui-label" data-testid="delegation-agent-effort" title={fill(strings.delegation.effortTitle, { level: row.effort })}>{row.effort}</span>{/if}</span>
           <span class="state" data-state={row.state} role="img" aria-label={strings.delegation.rowState[row.state]} title={strings.delegation.rowState[row.state]}>
             {#if row.state === 'working'}<Spinner size={11} />
             {:else if row.state === 'asking'}<span class="dot"></span>

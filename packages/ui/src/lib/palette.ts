@@ -203,7 +203,7 @@ export function paletteSections(query: string, items: readonly PaletteItem[]): P
       || (b.item.at ?? 0) - (a.item.at ?? 0) || a.order - b.order);
     else section.rows.sort((a, b) => b.score - a.score || a.order - b.order);
     const rows = section.rows.slice(0, caps[id] ?? PALETTE_LIMIT).map((row) => row.item);
-    if (rows.length > 0) out.push({ id, kind: section.kind, items: rows });
+    if (rows.length > 0) out.push({ id, kind: section.kind, items: rows, ...(section.rows.length > rows.length ? { more: section.rows.length - rows.length } : {}) });
   }
   // A query that is a row's whole name, such as a command's label typed out, puts that row first: Enter runs it.
   const exact = typed ? fold(query.trim()) : '';
@@ -221,4 +221,6 @@ export interface PaletteSection {
   id: string;
   kind: PaletteKind;
   items: PaletteItem[];
+  /** The rows the heading's cap left out: its heading counts them, and a query finds them. */
+  more?: number;
 }
