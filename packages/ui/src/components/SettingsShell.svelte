@@ -384,8 +384,9 @@
     if (words.length === 0) return [];
     return reachable.filter((entry) => {
       const text = fold(`${entry.label} ${entry.trail} ${entry.family}`);
+      // Every match is listed: the page scrolls, and a cap would hide whole pages' worth.
       return words.every((word) => text.includes(word));
-    }).slice(0, 12);
+    });
   });
   let searching = $derived(query.trim() !== '');
 
@@ -626,6 +627,13 @@
   .result .label { flex: 0 1 auto; max-width: 60%; white-space: normal; overflow-wrap: anywhere; }
   .result .trail { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .result :global(svg) { flex: none; color: var(--color-subtle); }
+  /* A phone puts the page and section under the setting, at the row's full width, so each row cuts it at the same place. */
+  @media (max-width: 720px) {
+    .result { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); row-gap: 2px; }
+    .result .label { max-width: none; }
+    .result .trail { grid-row: 2; grid-column: 1; }
+    .result :global(svg) { grid-row: 1 / span 2; grid-column: 2; }
+  }
 
   .framed > :global([data-testid='experiments-page'] > header) { display: none; }
   .framed > :global(.page > .quota-actions) { justify-content: flex-end; }
