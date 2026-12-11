@@ -114,10 +114,11 @@
     <span class="text ui-label-box"><span class="ui-label">{strings.settings.colors.title}</span><InfoTip topic={strings.settings.colors.title} text={strings.settings.colors.hint} /></span>
     {@render edits()}
   </div>
-  <!-- Each palette by its picture, its name under it, the one in use checked; edited colours check none. -->
+  <!-- Each palette by its picture, its name under it, the one in use checked; edited colours check none.
+       The second click of a double click picks nothing: on "All themes" it lands on the palette revealed under it. -->
   <div class="palettes" role="group" aria-label={strings.settings.colors.palette} data-testid="palette-current" bind:this={grid}>
     {#each front as choice (choice.id)}
-      <button type="button" class="palette" aria-pressed={choice.id === matching} data-testid="palette-{choice.id}" onclick={() => pick(choice.id)}>
+      <button type="button" class="palette" aria-pressed={choice.id === matching} data-testid="palette-{choice.id}" onclick={(event) => { if (event.detail < 2) pick(choice.id); }}>
         {@render tile(choice.id)}
         {#if choice.id === matching}<span class="picked" aria-hidden="true"><Check size={12} strokeWidth={2.5} /></span>{/if}
         <span class="ui-label">{choice.name}</span>
