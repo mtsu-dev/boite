@@ -3,6 +3,7 @@ import { test } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
 import { DEFAULT_DELEGATION_CONFIG, type AgentLetter, type Message, type MessagePart, type Turn } from '@boite/contracts';
 import { strings } from '../lib/strings';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import MessageList from './MessageList.svelte';
 import JumpLatest from './JumpLatest.svelte';
 import { OVERSCAN, slotClasses, windowStats } from '../lib/message-window';
@@ -332,6 +333,26 @@ test('cache pings are one quiet line between the turns they sit in, with no answ
   expect(document.querySelectorAll('[data-testid="message"]')).toHaveLength(2);
   expect(document.querySelector('[data-testid="timeline"]')?.textContent).not.toContain('ok');
   expect(document.querySelector('[data-testid="message-system"]')).toBeNull();
+});
+
+test('the turn that brings a council round back to its thread names it in the reader\'s language and opens its salon', async () => {
+  await setLocaleSetting('fr');
+  onTestFinished(() => setLocaleSetting('en'));
+  stubLayout(400);
+  const turn = { id: 'turn-round', threadId: 't-short', status: 'done', queuedAt: 2, startedAt: 2, finishedAt: 3, usage: null, error: null, execution: { operation: 'delegation', automatic: true } };
+  const messages: Message[] = [
+    { id: 'm-answer', threadId: 't-short', turnId: 'turn-real', role: 'assistant', state: 'complete', createdAt: 1, parts: [{ type: 'text', text: 'Started the council' }] },
+    { id: 'm-round', threadId: 't-short', turnId: 'turn-round', role: 'system', state: 'complete', createdAt: 20, parts: [{ type: 'text', text: 'Council cnl_1, round 1: the answers.', displayText: 'Council round 1: Review the plan', council: { councilId: 'cnl_1', topic: 'Review the plan', round: 1 } }] },
+  ];
+  const openCouncil = vi.fn();
+  const council = { ...store, composerStates: {}, panel: { openCouncil }, openThread: { id: 't-short', cwd: '/work', turns: [turn], messages } } as unknown as Store;
+  running = mount(MessageList, { target: document.body, props: { store: council, threadId: 't-short', messages } });
+  flushSync();
+  const marker = document.querySelector<HTMLElement>('[data-testid="wake-marker"]')!;
+  expect(marker.textContent).toContain('Conseil, tour 1 : Review the plan');
+  expect(marker.textContent).not.toContain('Council round');
+  marker.querySelector<HTMLButtonElement>('[data-testid="wake-council-open"]')!.click();
+  expect(openCouncil).toHaveBeenCalledWith('cnl_1', 'Review the plan');
 });
 
 test('an agent thread folds a finished turn\'s steps behind the count on its summary line and a quiet wake to one line, each opening on a click', async ({ ready }) => {

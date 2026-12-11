@@ -12,6 +12,8 @@ export const fr: Translation = {
     stopped: 'Arrêté',
     failed: 'Échec',
     open: 'Ouvrir le salon',
+    delivered: 'Conseil, tour {round} : {topic}',
+    deliveredEnd: 'Fin du conseil : {topic}',
     you: 'Vous',
     members: 'Qui participe',
     divider: 'Tour {round} · chacun relit seul',

@@ -16,6 +16,9 @@ export const strings = {
     stopped: 'Stopped',
     failed: 'Failed',
     open: 'Open the salon',
+    /** The divider of the turn that brings a round's answers, or the council's end, back to its thread. */
+    delivered: 'Council round {round}: {topic}',
+    deliveredEnd: 'Council ended: {topic}',
     you: 'You',
     members: 'Who takes part',
     /** The line over a round's answers: no member reads another's. */

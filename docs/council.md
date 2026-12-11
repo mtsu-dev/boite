@@ -22,7 +22,9 @@ come from your instructions to the agent.
    between two turns, such as with `boite delegate council` in the
    conversation's terminal, puts its card after the last turn.
 3. When every member has answered, the agent gets one message with each answer
-   and its score, then a table of scores by round.
+   and its score, then a table of scores by round. The conversation marks it
+   with a "Council round" line that has its own Open the salon button, so the
+   salon opens from the end of the conversation too.
 4. The agent can ask the same members for another round. They review the
    whole work again from scratch.
 
@@ -38,7 +40,7 @@ the project's folder, not your conversation.
 
 ## Follow it in the salon
 
-Press Open the salon on the card. It opens in the right panel on a desktop and
+Press Open the salon on the card or on a round's line. It opens in the right panel on a desktop and
 full screen on a phone. It shows each round, each member's answer with its
 score, and the table of rounds under them. A conversation has one salon tab:
 opening another council's salon moves the tab to that council, and the tab's

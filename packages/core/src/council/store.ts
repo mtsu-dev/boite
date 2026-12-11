@@ -9,6 +9,7 @@ import { assertDriverRunnable } from '../drivers/index.ts';
 import { askFinal, childEnd, taskTurn, unwoken } from '../delegation/completion.ts';
 import { catalog, providersNamed, type ChildRoute } from '../delegation/routes.ts';
 import { withLoad } from '../threads/records.ts';
+import type { TurnInput } from '../threads/turn-origin.ts';
 import { modelsFor } from '../threads/selection.ts';
 import { clip, endedMessage, hasScoreLine, roundMessage, roundPrompt, scoreOf } from './prompt.ts';
 
@@ -771,14 +772,14 @@ export class CouncilStore {
   }
 
   /** What the parent reads: the round's answers and the table, or why there is none. */
-  #message(council: Stored): { prompt: string; display: string } {
+  #message(council: Stored): TurnInput {
     const topic = council.request.replace(/\s+/g, ' ').slice(0, 120);
     if (council.legacy) {
       const summary = this.#posts(council.id, 'AND author = ?', COUNCIL_LEGACY_SUMMARY).at(-1)?.text;
       return { prompt: `${endedMessage(council)}${summary ? `\n\n${clip(summary, 4000)}` : ''}`, display: `Debate ended: ${topic}` };
     }
     // A council that stopped or failed had no round left to report; one closed between rounds still has its last.
-    if ((council.status !== 'waiting' && council.status !== 'done') || council.roundsDone === 0) return { prompt: endedMessage(council), display: `Council ended: ${topic}` };
+    if ((council.status !== 'waiting' && council.status !== 'done') || council.roundsDone === 0) return { prompt: endedMessage(council), display: `Council ended: ${topic}`, council: { councilId: council.id, topic } };
     const round = council.roundsDone;
     const posts = this.#rows(council.id, 'AND round = ?', round);
     const answers = council.members.map(member => {
@@ -788,7 +789,7 @@ export class CouncilStore {
       return { member, text: post?.text ?? null, turnIds: turnIds.slice(0, turnIds.indexOf(post?.turn_id ?? '') + 1) };
     });
     const notes = posts.filter(row => row.author === COUNCIL_SYSTEM).map(row => row.text);
-    return { prompt: roundMessage(council, answers, notes), display: `Council round ${round}: ${topic}` };
+    return { prompt: roundMessage(council, answers, notes), display: `Council round ${round}: ${topic}`, council: { councilId: council.id, topic, round } };
   }
 
   /** The round's answers, or why there are none, as one turn of the parent once it is idle; its next finished turn retries. */
@@ -818,7 +819,9 @@ export class CouncilStore {
    * still opens from the thread. A conversation that never ran a turn has nowhere to put it.
    */
   #card(parent: ThreadSummary, councilId: string, topic: string): void {
-    const turn = this.#core.journal.runningTurn(parent.id) ?? this.#core.journal.lastTurn(parent.id, true);
+    // A keepalive ping is never drawn: a card on it would be lost from the thread.
+    const running = this.#core.journal.runningTurn(parent.id);
+    const turn = running && running.execution?.operation !== 'keepalive' ? running : this.#core.journal.lastTurn(parent.id, true);
     if (turn === null) return;
     const message: Message = { id: newId('msg_'), threadId: parent.id, turnId: turn.id, role: 'assistant', parts: [{ type: 'council', councilId, topic: topic.slice(0, 300) }], state: 'complete', createdAt: Date.now() };
     this.#core.journal.append({ type: 'message.started', threadId: parent.id, version: 1, payload: message }, () => this.#core.journal.putMessage(message));

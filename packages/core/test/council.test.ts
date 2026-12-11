@@ -123,6 +123,25 @@ test('a council the owner starts between turns, from the app or a terminal, stil
   expect(card?.turnId).toBe(last.id);
 });
 
+test('a council started while a cache keepalive runs puts its card on the last turn the thread draws', async () => {
+  const d = driver(run => run.prompt.includes('ping') ? null : 'Fine.\nScore: 8/10');
+  const { h, threadId, start } = await setup();
+  h.core.threads.startTurn(threadId, 'First');
+  await waitFor(() => d.runs.some(run => run.threadId === threadId && run.status === 'done'));
+  await waitFor(() => h.core.journal.runningTurn(threadId) === null);
+  const last = h.core.journal.lastTurn(threadId, true)!;
+  h.core.threads.startTurn(threadId, 'ping', { kind: 'keepalive' });
+  await waitFor(() => h.core.journal.runningTurn(threadId)?.execution?.operation === 'keepalive');
+  const council = await start();
+  const card = h.core.journal.listMessages(threadId).find(message => message.parts.some(part => part.type === 'council'));
+  expect(card?.turnId).toBe(last.id);
+  d.runs.find(run => run.prompt.includes('ping'))?.finish();
+  // Each round reaches the thread on a turn whose prompt names the council, so the salon opens from the thread's end.
+  await waitFor(() => h.core.journal.listMessages(threadId).some(message => message.parts.some(part => part.type === 'text' && part.council)));
+  const delivered = h.core.journal.listMessages(threadId).flatMap(message => message.parts).find(part => part.type === 'text' && part.council);
+  expect(delivered?.type === 'text' && delivered.council).toEqual({ councilId: council.id, topic: REQUEST, round: 1 });
+});
+
 test('a member\'s guide lists neither the council skill nor the one about proving a change; its parent\'s lists both', async () => {
   const d = driver(() => 'Fine.\nScore: 8/10');
   const { h, owner, threadId, start } = await setup();

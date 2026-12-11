@@ -75,6 +75,13 @@ export interface MoveEnd {
 }
 
 /**
+ * The council a turn reports on, on the prompt of the turn that delivers a round's answers
+ * (`round`) or its end (no `round`) to the conversation that started it: a client names it
+ * in its own language and opens the salon from it. Missing on older cores and on debates.
+ */
+export interface CouncilDelivery { councilId: string; topic: string; round?: number }
+
+/**
  * Carried by the first user message after `threads.move`: where the thread
  * came from and where it works now. `note` is the plain sentence the core
  * put before the prompt for the agent; the UI shows a marker line instead.
@@ -172,7 +179,7 @@ export type MessagePart =
    * prompt carries it until a turn that received it answers, so a history a
    * new session reads leaves it out.
    */
-  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; backgroundLost?: true }
+  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; backgroundLost?: true; council?: CouncilDelivery }
   /**
    * An image the user sent with the prompt, journalled with the message. A page
    * asked with `compactImages` leaves a large one's `data` empty, with
