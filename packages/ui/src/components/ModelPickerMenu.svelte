@@ -167,8 +167,13 @@
   let refreshingFavorites = $state(false);
   /** The refresh reads the view on screen: the favorites', or the shown provider's column. */
   let refreshing = $derived(favoritesOpen ? refreshingFavorites : probing);
+  /** The view whose refresh was pressed: its icon turns round once at least, as a read can end before a frame shows. */
+  let pressed = $state<string | null>(null);
+  let view = $derived(favoritesOpen ? 'favorites' : `${shown?.id}::${shownAccountId}`);
+  let turning = $derived(pressed === view);
 
   async function refreshModels() {
+    pressed = view;
     if (favoritesOpen) {
       refreshingFavorites = true;
       try {
@@ -417,7 +422,7 @@
   {onkeydown}
 >
   {#snippet refresh()}
-    <button class="refresh" type="button" data-testid="picker-refresh" aria-label={strings.composer.refreshModels} title={strings.composer.refreshModels} disabled={disabled || refreshing || pickPending || (!favoritesOpen && needsInstall)} onclick={() => void refreshModels()}><RefreshCw size={14} class={refreshing || pickPending ? 'spin' : ''} /></button>
+    <button class="refresh" type="button" data-testid="picker-refresh" aria-label={strings.composer.refreshModels} title={strings.composer.refreshModels} disabled={disabled || refreshing || pickPending || (!favoritesOpen && needsInstall)} onclick={() => void refreshModels()} onanimationiteration={() => { if (!refreshing) pressed = null; }}><RefreshCw size={14} class={refreshing || pickPending || turning ? 'spin' : ''} /></button>
   {/snippet}
   {#if single}
     {@render refresh()}
@@ -696,6 +701,8 @@
   .single .main-models .head { padding-right: 44px; }
   .single .refresh { position: absolute; top: 4px; right: 4px; margin: 0; width: var(--control); height: var(--control); padding: 0; border: none; background: transparent; }
   .refresh { position: relative; z-index: 3; display: grid; place-items: center; width: var(--control-lg); height: var(--control-lg); margin-top: 2px; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-muted-foreground); }
+  .refresh :global(.spin) { animation: spin 1s steps(60) infinite var(--loops); }
+  @media (prefers-reduced-motion: reduce) { .refresh :global(.spin) { animation: none; } }
   @media (hover: hover) { .refresh:hover:not(:disabled) { background: linear-gradient(var(--color-hover) 0 0), var(--color-surface); color: var(--color-foreground); } }
   .head {
     display: flex;

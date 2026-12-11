@@ -492,7 +492,12 @@ test('in the favorites, the refresh follows their reads, not the hidden column o
   await waitFor(() => refresh().disabled);
   expect(spins()).toBe(true);
   held.clear();
-  await waitFor(() => !refresh().disabled && !spins());
+  await waitFor(() => !refresh().disabled);
+  // Read, the icon ends the turn it is on before it stops.
+  expect(spins()).toBe(true);
+  refresh().querySelector('svg')!.dispatchEvent(new Event('animationiteration', { bubbles: true }));
+  flushSync();
+  expect(spins()).toBe(false);
 });
 
 test('a provider with one model beside a long rail: the menu keeps one size, the rail scrolls under a fade, the current fill spans its star', async () => {
