@@ -16,7 +16,7 @@ export class PageScope {
   readonly #base: () => ScopeKind | null;
   readonly #picker: () => Snippet<[string]> | undefined;
 
-  /** `base`: the page's own scope, or null for a page that saves no setting of its own; it settles a tie. `picker`: the machine picker, given the words around it. */
+  /** `base`: the page's own scope, or null for a page that saves no setting of its own; it speaks while no card has said its own. `picker`: the machine picker, given the words around it. */
   constructor(base: () => ScopeKind | null, picker: () => Snippet<[string]> | undefined) {
     this.#base = base;
     this.#picker = picker;
@@ -29,11 +29,15 @@ export class PageScope {
     return { id, remove: () => untrack(() => { this.#cards = this.#cards.filter((card) => card.id !== id); }) };
   }
 
-  /** The scope the line under the title states: the one most cards share, else the page's own. */
+  /**
+   * The scope the line under the title states: the one most cards share. As many
+   * cards of each make no majority: each card then says its own, in a pair, and
+   * the line says nothing. A page with no card yet states its own.
+   */
   get line(): ScopeKind | null {
     const machines = this.#cards.filter((card) => card.kind === 'machine').length;
     const devices = this.#cards.length - machines;
-    if (devices === machines) return this.#base() ?? (devices > 0 ? 'device' : null);
+    if (devices === machines) return devices > 0 ? null : this.#base();
     return devices > machines ? 'device' : 'machine';
   }
 
