@@ -877,6 +877,19 @@ test('Tab walks round the open picker and never reaches the chips under it', asy
   expect(document.activeElement).toBe(after);
 });
 
+test('the rail offers the favorites only once a model is starred', async () => {
+  await mountAt('recent');
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu] [data-model]') !== null);
+  expect(document.querySelector('[data-provider=favorites]')).toBeNull();
+  query<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-testid=model-favorite]').click();
+  await waitFor(() => document.querySelector('[data-provider=favorites]') !== null);
+  // The star says what it does under the pointer, as the rail's tiles do.
+  expect(query<HTMLElement>('[data-testid=model-favorite]').title).toBe(strings.composer.unfavorite);
+  query<HTMLButtonElement>('[data-testid=model-favorite]').click();
+  await waitFor(() => store.favorites.length === 0);
+});
+
 test('opened from the message box on the favorites, which have no search field, the picker takes the keys', async () => {
   await mountAt('recent');
   const model = store.modelsOf(store.openThread!.providerId, store.openThread!.accountId)[0]!;

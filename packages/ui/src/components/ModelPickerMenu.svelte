@@ -423,7 +423,7 @@
     {@render refresh()}
   {:else}
     <div class="rail-cell">
-      <ProviderTiles {store} {choice} {locked} current={shown?.id ?? null} {favoritesOpen} onfavorites={() => { favoritesOpen = true; modelQuery = ''; }} onpick={pickTile} onmore={providersReachable ? openInstall : undefined} foot={refresh} />
+      <ProviderTiles {store} {choice} {locked} current={shown?.id ?? null} {favoritesOpen} onfavorites={favorites.length > 0 || favoritesOpen ? () => { favoritesOpen = true; modelQuery = ''; } : undefined} onpick={pickTile} onmore={providersReachable ? openInstall : undefined} foot={refresh} />
     </div>
   {/if}
 
@@ -452,7 +452,7 @@
         {/if}
       </button>
       {#if store.owner}
-        <button type="button" class="favorite-button" data-testid="model-favorite" data-favorite-model={model.id} aria-label={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} aria-pressed={favorite(model)} onclick={() => { if (shown && shownAccountId) store.toggleFavorite(shown.id, shownAccountId, model); }}><Star size={14} fill={favorite(model) ? 'currentColor' : 'none'} /></button>
+        <button type="button" class="favorite-button" data-testid="model-favorite" data-favorite-model={model.id} aria-label={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} title={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} aria-pressed={favorite(model)} onclick={() => { if (shown && shownAccountId) store.toggleFavorite(shown.id, shownAccountId, model); }}><Star size={14} fill={favorite(model) ? 'currentColor' : 'none'} /></button>
       {:else if favorite(model)}
         <span class="favorite-button favorite-mark" aria-hidden="true"><Star size={14} fill="currentColor" /></span>
       {/if}
@@ -480,7 +480,7 @@
             <ProviderLogo providerId={entry.providerId} size={16} /><span class="name">{entry.model.name}{#if entry.effort}<span class="account-label">{entry.model.effort?.levels.find(level => level.id === entry.effort)?.label ?? entry.effort}</span>{/if}{#if modelSource(entry.model)}<span class="account-label">{modelSource(entry.model)}</span>{/if}{#if favorites.some(other => other.providerId === entry.providerId && other.model.id === entry.model.id && other.accountId !== entry.accountId)}<span class="account-label">{store.accountOf(entry.accountId)?.label}</span>{/if}</span>
           </button>
           {#if store.owner}
-            <button type="button" class="favorite-button" aria-label={strings.composer.unfavorite} onclick={() => store.removeFavorite(entry)}><Star size={14} fill="currentColor" /></button>
+            <button type="button" class="favorite-button" aria-label={strings.composer.unfavorite} title={strings.composer.unfavorite} onclick={() => store.removeFavorite(entry)}><Star size={14} fill="currentColor" /></button>
           {:else}
             <span class="favorite-button favorite-mark" aria-hidden="true"><Star size={14} fill="currentColor" /></span>
           {/if}
@@ -591,7 +591,7 @@
                 <span class="name ui-label">{model.name}</span>
               </button>
               {#if store.owner}
-                <button type="button" class="favorite-button" tabindex={legacyOpen ? 0 : -1} aria-label={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} aria-pressed={favorite(model)} onclick={() => { if (shown && shownAccountId) store.toggleFavorite(shown.id, shownAccountId, model); }}><Star size={14} fill={favorite(model) ? 'currentColor' : 'none'} /></button>
+                <button type="button" class="favorite-button" tabindex={legacyOpen ? 0 : -1} aria-label={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} title={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} aria-pressed={favorite(model)} onclick={() => { if (shown && shownAccountId) store.toggleFavorite(shown.id, shownAccountId, model); }}><Star size={14} fill={favorite(model) ? 'currentColor' : 'none'} /></button>
               {:else if favorite(model)}
                 <span class="favorite-button favorite-mark" aria-hidden="true"><Star size={14} fill="currentColor" /></span>
               {/if}
@@ -620,7 +620,8 @@
   /* The current model's effort levels, under its row: one line of small chips, wrapping on a narrow column. */
   .levels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 8px 6px 30px; margin: 0; }
   .levels-label { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
-  .levels .level.active { background: var(--color-accent-soft); color: var(--color-accent); }
+  /* The level in use reads in the ink on the accent's tint: the accent itself on its own tint was the faintest word of the row. */
+  .levels .level.active { background: var(--color-accent-soft); color: var(--color-foreground); }
   .levels.none { font-size: var(--text-xs); }
   .levels-mark { display: inline-flex; margin-left: auto; padding-left: 8px; color: var(--color-muted-foreground); }
   .account-label { margin-left: 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
@@ -846,15 +847,9 @@
       border-bottom: 1px solid var(--color-border);
     }
 
-    /* The rail is the finger's first stop on a phone, so its tiles (ProviderTiles)
-       and the refresh button take a full touch target like every other control. */
     .main-models { grid-area: 2 / 1; border-left: none; }
-    .row { min-height: 48px; padding: 8px 10px; font-size: var(--text-reading); }
-    .favorite-button { width: var(--touch-target); height: var(--touch-target); }
     /* The refresh ends the logo strip on its ground, no box of its own. */
     .refresh {
-      width: var(--touch-target);
-      height: var(--touch-target);
       margin: 0;
       border: none;
       border-radius: var(--radius-md);
@@ -863,8 +858,17 @@
     .popover.single { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: auto; max-height: min(520px, 68dvh); }
     .single .main-models { grid-area: 1 / 1; }
     .single .main-models .head { padding-right: calc(var(--touch-target) + 8px); }
-    /* Show all and Legacy models are rows a finger takes like any other. */
-    .fold { min-height: 48px; }
     .single .refresh { top: 0; right: 0; }
+  }
+
+  /* A finger's sizes on a phone held either way: turned sideways it keeps the desktop popover, never its hit
+     sizes. The rows, the star, the levels and the refresh take a full touch target like every other control;
+     Show all and Legacy models are rows a finger takes like any other. */
+  @media (max-width: 720px), (pointer: coarse) {
+    .row { min-height: 48px; padding: 8px 10px; font-size: var(--text-reading); }
+    .favorite-button { width: var(--touch-target); height: var(--touch-target); }
+    .levels .level { height: var(--touch-target); padding: 0 14px; }
+    .refresh { width: var(--touch-target); height: var(--touch-target); }
+    .fold { min-height: 48px; }
   }
 </style>
