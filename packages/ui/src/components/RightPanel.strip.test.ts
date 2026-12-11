@@ -204,6 +204,9 @@ test('the panel head says what the surface holds and carries its actions, then m
   expect(controls.at(-2)?.dataset.testid).toBe('panel-maximize');
   query<HTMLButtonElement>('[data-testid=panel-titlebar] [data-testid=panel-maximize]')!.click(); await settle();
   expect(rightPanel.maximized).toBe(true);
+  // Its tooltip and name follow the state: Restore once maximized.
+  expect(query('[data-testid=panel-titlebar] [data-testid=panel-maximize]')!.getAttribute('title')).toBe('Restore the panel');
+  expect(query('[data-testid=panel-titlebar] [data-testid=panel-maximize]')!.getAttribute('aria-label')).toBe('Restore the panel');
   rightPanel.maximized = false;
   store.panel.openFiles(); await settle();
   expect(query('[data-testid=changes-refresh]')).toBeNull();
