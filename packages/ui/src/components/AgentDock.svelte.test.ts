@@ -137,6 +137,36 @@ test('the work a thread waits on reads "Waiting on N" with its names, and Stop s
   expect(line()).toBeNull();
 });
 
+test('the line names its count and View in words, unfolds its rows over itself, and marks a child that waits on the user', async () => {
+  client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  store = new Store();
+  store.attach(client);
+  await store.connect();
+  const parent = store.threads.find(thread => thread.id === 't-team-running')!.parentThreadId!;
+  await store.open(parent);
+  const props = $state({ store, threadId: parent, open: false, ontoggle: () => { props.open = !props.open; } });
+  component = mount(AgentDock, { target: document.body, props });
+  await vi.waitFor(() => expect(line()?.dataset.count).toBe('2'));
+  const fold = document.querySelector<HTMLButtonElement>('[data-testid=composer-foot-fold]')!;
+  // Cut short on a narrow line, the count keeps its whole words in the tooltip.
+  expect(fold.title).toBe('Waiting on 3 subagents and workflows · Show each one');
+  const view = document.querySelector<HTMLButtonElement>('[data-testid=agent-dock-panel]')!;
+  expect(view.textContent?.trim()).toBe('View subagents');
+  store.delegation!.agents.find(agent => agent.thread.id === 't-team-waiting')!.needsInput = [{} as never];
+
+  fold.click();
+  await tick();
+  const rows = document.querySelector<HTMLElement>('[data-testid=agent-dock-rows]')!;
+  // Over the line: a second click on the same spot folds it rather than opening the row that took its place.
+  expect(rows.compareDocumentPosition(line()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const asking = [...rows.querySelectorAll('[data-testid=agent-dock-row]')].filter(row => row.querySelector('[data-testid=agent-dock-asking]'));
+  expect(asking.map(row => row.getAttribute('title'))).toEqual([store.delegation!.agents.find(agent => agent.thread.id === 't-team-waiting')!.thread.title]);
+  expect(asking[0]!.querySelector('[data-testid=agent-dock-asking]')!.getAttribute('aria-label')).toBe('Needs you');
+  fold.click();
+  await tick();
+  expect(document.querySelector('[data-testid=agent-dock-rows]')).toBeNull();
+});
+
 test('a command\'s own agent keeps the line up without a Stop that could never reach it', async () => {
   client = new FakeClient({ delayMs: 0, delegationDemo: true });
   store = new Store();

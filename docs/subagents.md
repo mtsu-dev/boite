@@ -37,9 +37,10 @@ usage. It starts in the parent's project, folder and permission mode.
   "View subagents" beside Stop, from the side panel, the title's menu or
   the palette's "Show the subagents".
 - Click the count above the message box to unfold the active subagents and
-  running workflows. Each row shows its elapsed time, with the known model and
-  reasoning level when they fit. Narrow rows hide the reasoning level first,
-  then the model.
+  running workflows over it; click it again to fold them. Each row shows its
+  elapsed time, with the known model and reasoning level when they fit, and an
+  orange dot on a child that waits on you. Narrow rows hide the reasoning level
+  first, then the model. A long list scrolls.
 - Click a child to open its conversation. Its header reads "parent title /
   child title"; the parent's title takes you back.
 - In the sidebar, the parent's row carries a chip such as "2 sub-agents at
@@ -74,10 +75,11 @@ The gear in the Subagents tab opens its settings:
 | Suggested models | Press Add a model to give a model and reasoning level a name, such as `reviewer`. The agent sees them by that name |
 | Pause subagents | Stops the children at work and holds the team. Resume subagents lifts the pause and continues the children that stopped or failed |
 
-Stop all, in the tab's header, pauses the team and cancels the children that
-run or wait to start. Stopping or archiving the parent does the same. The agent
-can lift a pause it set itself; after your Stop it can resume only once you
-write to it again, and it can never lift your Pause.
+Stop subagents, in the tab's header as on the line over the message box, pauses
+the team and cancels the children that run or wait to start. Stopping or
+archiving the parent does the same. The agent can lift a pause it set itself;
+after your Stop it can resume only once you write to it again, and it can never
+lift your Pause.
 
 ## Context modes
 

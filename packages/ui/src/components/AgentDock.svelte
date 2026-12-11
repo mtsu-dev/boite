@@ -7,7 +7,7 @@
   import Elapsed from './Elapsed.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import Spinner from './Spinner.svelte';
-  import { agentModel } from '../lib/delegation-progress';
+  import { agentModel, agentProgress, askingAgents } from '../lib/delegation-progress';
   import { machineAway } from '../lib/machine-away';
   import { inStrip } from '../lib/one-status';
   import { openAgent } from '../lib/open-agent';
@@ -61,17 +61,19 @@
   /** Each run once, the way to its own view when it has one. */
   // A provider's own subagent runs on the thread's provider; a workflow has no model of its own (`provider: null`, its glyph).
   let own = $derived(store.threads.find(row => row.id === threadId)?.providerId ?? store.openThread?.providerId ?? null);
+  /** A child waiting on the user stands out in its row, as on the chat's card and in the panel. */
+  let asking = $derived(askingAgents(store, active));
   let items = $derived([
     ...active.map(agent => {
-      const { thread, lastTurn } = agent;
+      const { thread } = agent;
       return {
-        id: thread.id, name: thread.title, ...agentModel(store, agent),
-        since: lastTurn?.startedAt ?? lastTurn?.queuedAt ?? thread.createdAt,
+        id: thread.id, name: thread.title, ...agentModel(store, agent), asking: asking.has(thread.id),
+        since: agentProgress(agent).startedAt,
         open: () => openAgent(store, agent)
       };
     }),
-    ...native.map(agent => ({ id: agent.id, name: agent.name ?? agent.task ?? agent.id, provider: own, model: agent.model, effort: agent.effort, since: agent.startedAt, open: null })),
-    ...runs.map(run => ({ id: run.id, name: run.name, provider: null, model: null, effort: null, since: run.createdAt, open: () => { store.panel.openWorkflow(run.id); } }))
+    ...native.map(agent => ({ id: agent.id, name: agent.name ?? agent.task ?? agent.id, provider: own, model: agent.model, effort: agent.effort, asking: false, since: agent.startedAt, open: null })),
+    ...runs.map(run => ({ id: run.id, name: run.name, provider: null, model: null, effort: null, asking: false, since: run.createdAt, open: () => { store.panel.openWorkflow(run.id); } }))
   ]);
   let names = $derived(items.map(item => item.name).join(', '));
   /** The marks the pill holds before "+N". */
@@ -130,32 +132,12 @@
     {#if item.model}<span class="model ui-label" data-testid="agent-dock-model">{item.model}</span>{/if}
     {#if item.effort}<span class="effort ui-label" data-testid="agent-dock-effort">{item.effort}</span>{/if}
   </span>
+  {#if item.asking}<span class="asking" data-testid="agent-dock-asking" role="img" aria-label={strings.delegation.rowState.asking} title={strings.delegation.rowState.asking}></span>{/if}
   <span class="since"><Elapsed startedAt={item.since} finishedAt={null} active={!away} /></span>
 {/snippet}
 
 {#if drawn}
-  <div class="foot-row waiting" data-testid="agent-dock" data-count={agents} data-runs={runs.length} role="status">
-    {#if foldable}
-      <button type="button" class="ghost pill fold" data-testid="composer-foot-fold" aria-expanded={open} title={open ? strings.composer.stripClose : strings.composer.stripOpen} onclick={ontoggle}>
-        {@render words()}
-        <ChevronDown size={14} class={open ? 'chevron turned' : 'chevron'} aria-hidden="true" />
-      </button>
-    {:else}
-      <span class="pill" class:bare={count === 0}>{@render words()}</span>
-    {/if}
-    <div class="actions">
-      {#if count > 0}
-        <button type="button" class="icon-button" data-testid="agent-dock-panel" aria-label={strings.delegation.showTeam} title={strings.delegation.showTeam} onclick={() => store.showTeam()}>
-          <UsersRound size={16} strokeWidth={1.75} aria-hidden="true" />
-        </button>
-      {/if}
-      {#if stoppable}
-        <button type="button" class="small ghost stop" data-testid="agent-dock-stop" title={strings.composer[`${stopKey}Hint`]} disabled={stopping} onclick={(event) => void stop(event)}>
-          <span class="stop-mark" aria-hidden="true"></span><span class="ui-label">{strings.composer[stopKey]}</span>
-        </button>
-      {/if}
-    </div>
-  </div>
+  <!-- Over the line, never under it: the line stays where it was clicked, so a second click folds it rather than opening the row that took its place. -->
   {#if open && items.length}
     <ul class="runs" data-testid="agent-dock-rows">
       {#each items as item (item.id)}
@@ -167,11 +149,34 @@
       {/each}
     </ul>
   {/if}
+  <div class="foot-row waiting" data-testid="agent-dock" data-count={agents} data-runs={runs.length} role="status">
+    {#if foldable}
+      <button type="button" class="ghost pill fold" data-testid="composer-foot-fold" aria-expanded={open} title={`${working} · ${open ? strings.composer.stripClose : strings.composer.stripOpen}`} onclick={ontoggle}>
+        {@render words()}
+        <ChevronDown size={14} class={open ? 'chevron' : 'chevron turned'} aria-hidden="true" />
+      </button>
+    {:else}
+      <span class="pill" class:bare={count === 0} title={working}>{@render words()}</span>
+    {/if}
+    <div class="actions">
+      {#if count > 0}
+        <button type="button" class="small ghost view" data-testid="agent-dock-panel" aria-label={strings.delegation.showTeam} title={strings.delegation.showTeam} onclick={() => store.showTeam()}>
+          <UsersRound size={16} strokeWidth={1.75} aria-hidden="true" /><span class="ui-label">{strings.delegation.showTeam}</span>
+        </button>
+      {/if}
+      {#if stoppable}
+        <button type="button" class="small ghost stop" data-testid="agent-dock-stop" title={strings.composer[`${stopKey}Hint`]} disabled={stopping} onclick={(event) => void stop(event)}>
+          <span class="stop-mark" aria-hidden="true"></span><span class="ui-label">{strings.composer[stopKey]}</span>
+        </button>
+      {/if}
+    </div>
+  </div>
 {/if}
 
 <style>
-  /* The line stands a little taller than the strip's other rows: it holds a framed pill. */
-  div.foot-row.waiting { height: auto; min-height: calc(var(--foot-row) + 8px); padding-left: 0; color: var(--color-muted-foreground); }
+  /* The line stands a little taller than the strip's other rows: it holds a framed pill. On the chat card's
+     ground, its rows too, so a transcript line under a short pane never shows through them. Its width hides View's words first (below). */
+  div.foot-row.waiting { container: dock / inline-size; height: auto; min-height: calc(var(--foot-row) + 8px); padding-left: 0; background: var(--color-background); color: var(--color-muted-foreground); }
   /* The pill: one framed button on the page's ground, the line's words in the foreground ink, small. */
   .pill { display: inline-flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; height: var(--control); padding: 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); color: var(--color-foreground); font: inherit; font-size: var(--text-sm); text-align: left; }
   button.pill { justify-content: flex-start; transition: background var(--motion-duration) var(--motion-curve), border-color var(--motion-duration) var(--motion-curve); }
@@ -192,16 +197,19 @@
   .label::before { content: attr(data-text); height: 0; padding-right: 2px; overflow: hidden; visibility: hidden; }
   .since { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
   .actions { display: flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; }
-  .stop { flex: none; gap: 5px; }
+  .stop, .view { flex: none; gap: 5px; }
+  /* A narrow desktop line keeps its count's words before View's: the icon stays, named by its tooltip. A phone wraps the actions onto a line of their own instead. */
+  @media (min-width: 721px) { @container dock (max-width: 520px) { .view .ui-label { display: none; } } }
   .pill > :global(svg.chevron) { flex: none; color: var(--color-subtle); transition: transform var(--motion-duration) var(--motion-curve); }
   .pill > :global(svg.turned) { transform: rotate(180deg); }
   @media (prefers-reduced-motion: reduce) { button.pill, .pill > :global(svg.chevron) { transition: none; } }
   /* A media stop, the square in a ring, drawn here: a bare square reads as a checkbox, and an icon would weigh on the first load. */
   .stop-mark { position: relative; flex: none; width: 14px; height: 14px; border: 1.5px solid currentColor; border-radius: var(--radius-full); }
   .stop-mark::after { content: ''; position: absolute; inset: 3px; background: currentColor; }
-  /* One row per run under the pill. */
-  .runs { display: flex; flex-direction: column; margin: 0; padding: 0 0 4px; list-style: none; }
-  li.foot-row.run { height: auto; padding-left: 4px; }
+  /* One row per run over the pill. Four and a half rows at most, or a quarter of the chat card on a short
+     window, so the message box stays in view; the half row says the list scrolls. */
+  .runs { display: flex; flex-direction: column; max-height: min(calc(var(--control) * 4.5 + 4px), 25cqh); margin: 0; padding: 4px 0 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: var(--color-background); list-style: none; }
+  li.foot-row.run { flex: none; height: auto; padding-left: 4px; }
   .open { display: flex; flex: 1 1 auto; gap: 8px; min-width: 0; height: var(--control); padding: 0 8px; align-items: center; justify-content: flex-start; border: none; border-radius: var(--radius-sm); color: var(--color-muted-foreground); font: inherit; }
   .open .logo { box-shadow: none; }
   @media (hover: hover) { button.open:hover { background: var(--color-surface-2); color: var(--color-foreground); } }
@@ -212,6 +220,8 @@
   /* Keep the width of the full name in the wrap calculation after word-fit cuts it. */
   .words::before { display: block; content: attr(data-text); height: 0; padding-inline-end: 2px; overflow: hidden; visibility: hidden; }
   .model { flex: none; color: var(--color-subtle); }
+  /* A child waiting on the user, as the chat's card and the panel mark it. */
+  .asking { flex: none; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--color-live); }
   .effort { flex: none; margin-block: 0; padding: 2px 6px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); }
   @media (max-width: 720px) {
     .pill:not(.bare) { height: 36px; padding-inline: 6px; gap: 4px; }
@@ -221,6 +231,7 @@
     .pill > .since { display: none; }
     .pill.bare { padding-left: 12px; }
     .open { height: 40px; }
+    .runs { max-height: min(calc(40px * 4.5 + 4px), 25cqh); }
     .stop { position: relative; }
     .stop:not(:first-child) { padding-inline: 4px; }
     .stop::after { content: ''; position: absolute; inset: -8px -2px; }

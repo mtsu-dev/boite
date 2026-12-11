@@ -3,7 +3,7 @@
   import type { DelegatedAgent } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { agentModel, agentProgress, teamProgress } from '../lib/delegation-progress';
+  import { agentModel, agentProgress, askingAgents, teamProgress } from '../lib/delegation-progress';
   import { openAgent } from '../lib/open-agent';
   import { agentFailure } from '../lib/failure-cause';
   import { wordFit } from '../lib/word-fit';
@@ -25,13 +25,7 @@
   const team = $derived(teamProgress(agents));
 
   type RowState = 'working' | 'asking' | 'done' | 'failed' | 'stopped';
-  /** Asked something of the user: a question or a permission open in its conversation, or one its core reports by name. */
-  let asking = $derived(new Set([
-    ...agents.filter(agent => agent.needsInput?.length).map(agent => agent.thread.id),
-    ...store.pendingQuestions.map(ask => ask.threadId),
-    ...store.pendingPermissions.map(ask => ask.threadId),
-    ...(agents[0]?.thread.parentThreadId ? store.subagentQuestions(agents[0].thread.parentThreadId).map(child => child.threadId) : [])
-  ]));
+  let asking = $derived(askingAgents(store, agents));
   let rows = $derived(agents.map(agent => {
     const progress = agentProgress(agent);
     const state: RowState = progress.active ? (asking.has(agent.thread.id) ? 'asking' : 'working')
