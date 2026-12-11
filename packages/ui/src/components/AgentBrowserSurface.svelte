@@ -87,6 +87,12 @@
   const canManage = $derived(store.owner);
   const drafted = $derived(drafting || (canManage && tabs.length === 0));
   $effect(() => { if (drafting && field) field.focus(); });
+  // A strip too narrow for its tabs scrolls; the tab on show, or the draft, stays in view.
+  let strip = $state<HTMLElement>();
+  $effect(() => {
+    void [watched?.tabId, drafted, tabs.length];
+    strip?.querySelector('.tab.selected')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  });
   /** A full strip says so in the app's language rather than opening a draft the core refuses. */
   function newTab() {
     if (tabs.length >= BROWSER_TABS_PER_THREAD) { failure = fill(strings.agentBrowser.tabLimit, { count: String(BROWSER_TABS_PER_THREAD) }); return; }
@@ -105,7 +111,8 @@
     const before = picked;
     try {
       const reply = await client.call('browser.command', { threadId, action: { kind: 'open', url, manual: true } });
-      drafting = false; address = ''; failure = '';
+      // The address stays for the draft that comes back if the page goes at once, its browser stopped.
+      drafting = false; failure = '';
       if (reply.tabId && picked === before) picked = reply.tabId;
       // The user opened it himself: no cover over his own page.
       liveViews.show('agent-browser', key);
@@ -124,6 +131,18 @@
     }
   }
   function pick(tab: AgentBrowserTab) { picked = tab.tabId; drafting = false; failure = ''; }
+  /** The strip is one stop for Tab: the arrows, Home and End move along it and show the tab they land on. */
+  function tabKeys(event: KeyboardEvent) {
+    const from = tabs.findIndex((tab) => tab.tabId === watched?.tabId), last = tabs.length - 1;
+    const to = { ArrowRight: from + 1, ArrowLeft: from - 1, Home: 0, End: last }[event.key];
+    if (to === undefined || (event.target as HTMLElement).getAttribute('role') !== 'tab' || last < 0) return;
+    event.preventDefault();
+    const next = to > last ? 0 : to < 0 ? last : to;
+    pick(tabs[next]!);
+    strip?.querySelectorAll<HTMLElement>('[data-testid=agent-browser-tab]')[next]?.focus();
+  }
+  /** A wheel without a sideways part scrolls a strip too narrow for its tabs. */
+  function stripWheel(event: WheelEvent) { if (strip && !event.deltaX) strip.scrollLeft += event.deltaY; }
 
   // Follows the agent's tabs on the client that owns the conversation, again after a reconnect.
   $effect(() => {
@@ -176,13 +195,13 @@
     </div>
   {:else}
     <div class="strip">
-      <div class="tabs" role="tablist" aria-label={strings.agentBrowser.tabs}>
+      <div class="tabs" role="tablist" tabindex="-1" aria-label={strings.agentBrowser.tabs} bind:this={strip} onkeydown={tabKeys} onwheel={stripWheel}>
         {#each tabs as tab (tab.tabId)}
           {@const label = name(tab)}
           {@const closing = fill(strings.agentBrowser.closeTab, { name: label })}
           {@const selected = !drafting && tab.tabId === watched?.tabId}
           <div class="tab" class:selected title={tab.url}>
-            <button type="button" role="tab" class="pick" aria-selected={selected} data-testid="agent-browser-tab" onclick={() => pick(tab)}>
+            <button type="button" role="tab" class="pick" aria-selected={selected} tabindex={tab.tabId === watched?.tabId ? 0 : -1} data-testid="agent-browser-tab" onclick={() => pick(tab)}>
               <Globe size={13} strokeWidth={1.75} /><span class="label">{label}</span>
             </button>
             {#if canManage}
@@ -222,10 +241,12 @@
         <Globe size={22} strokeWidth={1.5} />
         <p class="muted">{fill(strings.agentBrowser.newTabHint, { machine })}</p>
         <div class="omnibox">
-          <input bind:this={field} bind:value={address} data-testid="agent-browser-start-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} />
+          <input bind:this={field} bind:value={address} oninput={() => { failure = ''; }} data-testid="agent-browser-start-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} />
           <button type="submit" class="primary small" disabled={!address.trim() || opening}><span class="ui-label">{strings.common.open}</span></button>
         </div>
-        {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
+        <!-- A browser that starts takes a second or two: the draft says the page is on its way. -->
+        {#if opening}<p class="opening" role="status"><LoaderCircle size={13} class="spin" />{strings.agentBrowser.pageLoading}</p>
+        {:else if failure}<p class="failure" role="alert">{failure}</p>{/if}
       </form>
     {:else if watched && !shown}
       <div class="cover" data-testid="agent-browser-cover">
@@ -273,7 +294,9 @@
   /* A browser's tab strip: the selected tab joins the toolbar under it. */
   .strip { display: flex; align-items: flex-end; gap: 2px; height: 36px; padding: 0 6px; flex: none; background: var(--color-background); }
   .strip > .ghost { align-self: center; flex: none; }
-  .cookies { align-self: center; max-width: 42%; min-width: 0; }
+  /* The pill keeps its size and shortens its name; the tabs give way and scroll. */
+  .cookies { align-self: center; flex: none; max-width: 42%; min-width: 0; }
+  .cookies > :global(.menu) { max-width: 100%; min-width: 0; }
   .cookies :global(.trigger), .cookie-label { display: flex; align-items: center; min-width: 0; max-width: 100%; gap: 4px; padding-inline: 7px; border-radius: var(--radius-full); font-size: var(--text-xs); }
   .cookies :global(svg) { flex: none; }
   .cookies span span, .cookies :global(.trigger > span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -298,6 +321,8 @@
   .start .omnibox:focus-within { border-color: var(--color-muted-foreground); }
   .start input { flex: 1; min-width: 0; height: var(--control-sm); padding: 0; border: 0; background: transparent; box-shadow: none; font-size: var(--text-sm); outline: none; }
   .failure { color: var(--color-danger); font-size: var(--text-sm); }
+  .opening { display: inline-flex; align-items: center; gap: 5px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .opening :global(.spin) { animation: spin 1s steps(60) infinite var(--loops); }
   .failure.banner { margin: 0; padding: 6px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
   .page-health { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 10px; font-size: var(--text-sm); color: var(--color-muted-foreground); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
   .page-health span { display: inline-flex; align-items: center; gap: 5px; }

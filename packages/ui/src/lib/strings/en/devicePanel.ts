@@ -3,7 +3,9 @@ export const strings = {
   devicePanel: {
     cover: 'This agent controls a device on {machine}', coverHint: 'Nothing streams to this device until you show it.',
     show: 'Show', hide: 'Hide', hideHint: 'Stop watching and cover the view again',
-    empty: 'No device is open in this thread. An agent opens one with boite device open, or press Open on a device below.',
+    /** `empty` with devices listed under it to open; `emptyNone` when none is, the lines below saying what the machine lacks. */
+    empty: 'No device is open in this thread. Press Open on a device below, or ask the agent to open one.',
+    emptyNone: 'No device is open in this thread.',
     /** What the machine lacks for a platform, `{machine}` its name, in the user's words; Refresh reads it again once installed. */
     missing: {
       'android-sdk': 'Android: Android Studio is not installed on {machine}. Install it there, then press Refresh.',

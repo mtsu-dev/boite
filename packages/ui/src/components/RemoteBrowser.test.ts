@@ -486,6 +486,21 @@ test('a computer drives the page itself: keys in order, the wheel, a paste and a
     expect(wheel.defaultPrevented).toBe(true);
     expect(inputs.at(-1)).toEqual({ kind: 'scroll', x: 0, y: 120 });
 
+    // A ring says the page has the keyboard; Escape twice gives it back, the first one still reaching the page.
+    const area = screen.closest('.screen-area')!;
+    await settle();
+    expect(area.classList.contains('page-keys')).toBe(true);
+    const before = inputs.length;
+    expect(key('Escape')).toBe(true);
+    expect(key('Escape')).toBe(true);
+    await settle();
+    expect(inputs.slice(before)).toEqual([{ kind: 'press', keys: ['Escape'] }]);
+    expect(area.classList.contains('page-keys')).toBe(false);
+    expect(key('h')).toBe(false);
+    screen.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+    await settle();
+    expect(area.classList.contains('page-keys')).toBe(true);
+
     // The address bar takes the keyboard and the clipboard back.
     const address = document.querySelector<HTMLInputElement>('[data-testid=remote-browser-address]')!, sent = inputs.length;
     address.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));

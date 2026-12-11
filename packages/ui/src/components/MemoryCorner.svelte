@@ -2,7 +2,7 @@
   import type { MemoryEvent } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { notifyCorner } from '../lib/notify-corner';
-  import { sameNotice } from '../lib/memory-timeline';
+  import { sameNotice, STOP_EPISODE_MS } from '../lib/memory-timeline';
   import MemoryRow from './MemoryRow.svelte';
 
   /**
@@ -20,7 +20,7 @@
   const history = new Map<string, number>();
   let dismissed = $state<string[]>([]);
   const thread = $derived(chat ? store.openThread : null);
-  /** The latest stop and the ones just before it that read the same, as the timeline merges them. */
+  /** The latest stop and the ones less than a minute before it that read the same, as the timeline merges them. */
   const group = $derived.by(() => {
     // A thread from the list carries no stops yet: its history is only known once its snapshot lands.
     const events = thread?.memoryEvents;
@@ -30,10 +30,12 @@
     const since = history.get(thread.id)!;
     if (!last || last.at <= since) return [];
     const run: MemoryEvent[] = [last];
-    for (let at = events.length - 2; at >= 0 && events[at]!.at > since && sameNotice(events[at], run[0]!); at -= 1) run.unshift(events[at]!);
+    for (let at = events.length - 2; at >= 0 && events[at]!.at > since && sameNotice(events[at], run[0]!)
+      && run[0]!.at - events[at]!.at < STOP_EPISODE_MS; at -= 1) run.unshift(events[at]!);
     return run;
   });
-  const key = $derived(thread && group.length ? `${thread.id}:${group.at(-1)!.at}` : null);
+  /** Named by the run's first stop: one put away stays away while the same stops keep coming. */
+  const key = $derived(thread && group.length ? `${thread.id}:${group[0]!.at}` : null);
 
   /** The machine's last stop, kept until it is put away: on another page, or before the thread's history lands, only this card can say it. */
   const stop = $derived(store.memoryStop);

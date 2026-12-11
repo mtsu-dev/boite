@@ -4,7 +4,8 @@ export const fr: Translation = {
   devicePanel: {
     cover: 'Cet agent contrôle un appareil sur {machine}', coverHint: 'Rien n’est diffusé vers cet appareil avant que vous l’affichiez.',
     show: 'Afficher', hide: 'Masquer', hideHint: 'Arrêter de regarder et recouvrir la vue',
-    empty: "Aucun appareil n'est ouvert dans ce fil. Un agent en ouvre un avec boite device open, ou appuyez sur Ouvrir sur un appareil ci-dessous.",
+    empty: "Aucun appareil n'est ouvert dans ce fil. Appuyez sur Ouvrir sur un appareil ci-dessous, ou demandez à l'agent d'en ouvrir un.",
+    emptyNone: "Aucun appareil n'est ouvert dans ce fil.",
     missing: {
       'android-sdk': "Android : Android Studio n'est pas installé sur {machine}. Installez-le sur cette machine, puis appuyez sur Actualiser.",
       'android-platform-tools': "Android : le SDK Android de {machine} n'a pas les Platform-Tools. Ajoutez-les dans le SDK Manager d'Android Studio, puis appuyez sur Actualiser.",

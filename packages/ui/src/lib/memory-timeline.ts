@@ -9,6 +9,18 @@ function noticeKey(event: MemoryEvent): string {
   return event.kind === 'throttled' ? `throttled:${event.limitBytes}` : event.kind;
 }
 
+/**
+ * Stops of one program less than this apart are one episode: the core stops it
+ * at most three times in a row (`memory-guard-logic.ts`), and the user hears of
+ * the episode once.
+ */
+export const STOP_EPISODE_MS = 60_000;
+
+/** Whether a stop continues the episode of an earlier one: same thread, same program, within a minute. */
+export const sameEpisode = (before: MemoryEvent | null, event: MemoryEvent): boolean =>
+  before !== null && before.kind === 'killed' && event.kind === 'killed' && before.threadId === event.threadId
+  && before.exe === event.exe && event.at - before.at < STOP_EPISODE_MS;
+
 /** Back-to-back notices that would read the same become one card, whatever time passed between them. */
 export const sameNotice = (before: MemoryEvent | undefined, event: MemoryEvent): boolean =>
   before !== undefined && noticeKey(before) === noticeKey(event);

@@ -24,6 +24,7 @@ import { untrack } from 'svelte';
 import { fill, strings } from '../strings';
 import { undo, UNDO_MS } from '../undo.svelte';
 import { RpcFailure } from '../rpc-error';
+import { sameEpisode } from '../memory-timeline';
 import { coreHref } from '../endpoint';
 import { titleFrom } from '../format';
 import type { FileAnswer } from '../store.svelte';
@@ -54,6 +55,8 @@ export class Workbench {
    * news about the machine.
    */
   memoryStop = $state.raw<MemoryEvent | null>(null);
+  /** The last stop of the episode the user put away: the same program stopped again soon after stays away. */
+  private putAway: MemoryEvent | null = null;
   /** Whether the machine is held awake and can be; null until read, or from a core without `resources.keepAwake`. */
   keepAwake = $state.raw<KeepAwakeStatus | null>(null);
   private memoryRevision = 0;
@@ -65,16 +68,20 @@ export class Workbench {
     this.memory = null;
     this.memoryState = null;
     this.memoryStop = null;
+    this.putAway = null;
     this.keepAwake = null;
   }
 
   memoryEvent(event: MemoryEvent): void {
     this.memoryRevision++;
     this.memoryState = event.state;
-    if (event.kind === 'killed') this.memoryStop = event;
+    if (event.kind !== 'killed') return;
+    if (sameEpisode(this.putAway, event)) this.putAway = event;
+    else this.memoryStop = event;
   }
 
   dismissMemoryStop(): void {
+    this.putAway = this.memoryStop;
     this.memoryStop = null;
   }
 

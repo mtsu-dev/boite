@@ -74,19 +74,26 @@ conversation and leaves the tabs open.
 
 - On a computer, click the page, then type. Drag to select, double-click a
   word, scroll with the wheel. Copy, cut and paste use your own clipboard.
+  A ring around the page shows it has your keyboard. Press Escape twice, or
+  click elsewhere, to give the keyboard back to the app; Tab then moves on.
 - On a touch screen, tap to click and drag to scroll. Use the keyboard button
   to show or hide the typing controls. Double-tap a word, then press Copy.
 - A list opens on your screen, and your pick reaches the page.
 - Press **+** to open a tab of your own, then enter an address. The agent sees
-  it and can use it. A tab's close button closes it, the agent's tabs
+  it and can use it. While the browser starts, the new tab says the page is
+  loading; if the page goes at once, its address stays to try again. A tab's close button closes it, the agent's tabs
   included. A page that cannot be reached shows the browser's error page,
   and the address bar keeps the address you entered to correct it.
+- Tabs narrow to share the bar; past that, the tabs scroll with the wheel
+  while **+** and the cookies pill stay in place. The left and right arrows,
+  Home and End move between tabs.
 - The preview fits your screen. Use Display to change the shared page size
   to Phone, Tablet or your own dimensions, from 240 to 3840 pixels on each
   side. The agent sees that page size too. Escape or a click outside closes
   Display. While the view is paused, resume it to change the size.
-- Preview zoom enlarges the preview on your device only. Drag it, with the
-  mouse or a finger, to see another part; the page itself does not move.
+- Preview zoom enlarges the preview on your device only, around the middle
+  of what you were looking at. Drag it, with the mouse or a finger, to see
+  another part; the page itself does not move.
 - Escape in the address bar drops what you typed and shows the page's
   address again. Pause keeps the address in the bar and says Paused over the
   page.

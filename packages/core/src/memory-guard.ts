@@ -1,7 +1,7 @@
 import type { MemoryEvent, MemoryState, MemoryStatus, Settings } from '@boite/contracts';
 import { totalmem } from 'node:os';
 import type { Bus } from './bus.ts';
-import { decideMemory, initialMemoryPolicy, type MemoryProcess } from './memory-guard-logic.ts';
+import { decideMemory, initialMemoryPolicy, REPEATED_STOPS, type MemoryProcess } from './memory-guard-logic.ts';
 import { resolveMemoryLimits } from './memory-limits.ts';
 import { calmThrottle, decideThrottle, type ThrottlePolicy } from './memory-throttle-logic.ts';
 import type { CgroupMemory } from './platform/linux-cgroup.ts';
@@ -61,6 +61,10 @@ export class MemoryGuard {
     for (const threadId of result.nothingKillable) this.#bus.emit('core.log', {
       level: 'warn', at, message: `Memory guard: thread ${threadId} has no process worth stopping; root agent processes are protected and smaller helpers free too little.`,
       source: 'memory-guard', event: 'memory.nothing-killable', threadId, data: { agentMb: Math.round(agentBytes / 1048576) },
+    });
+    for (const process of result.leftRunning) this.#bus.emit('core.log', {
+      level: 'warn', at, message: `Memory guard: ${process.exe} in thread ${process.threadId} came back after ${REPEATED_STOPS} stops in a row; it is left running until the thread stays under its limit for a minute.`,
+      source: 'memory-guard', event: 'memory.left-running', threadId: process.threadId, data: { pid: process.pid, mb: Math.round(process.bytes / 1048576) },
     });
     for (const { process: victim, reason, limitBytes } of result.kills) {
       if (kill(victim)) this.#bus.emit('resources.memory', {

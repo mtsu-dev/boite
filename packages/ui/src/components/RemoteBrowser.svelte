@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
-  import { onMount, untrack, type Snippet } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { Pause, Play, ArrowUp, ArrowDown, Copy, Keyboard, MonitorSmartphone, Send } from '@lucide/svelte';
   import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, REMOTE_VIEWPORT_SIZE, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker } from '@boite/contracts';
   import { browserKey, hasKeyboard, liveInput, writeClipboardLater } from '../lib/live-input';
@@ -10,7 +10,7 @@
   import BrowserNav from './BrowserNav.svelte';
   import { normalizeUrl } from '../lib/browser-bridge';
   import { policySearch } from '../lib/policy';
-  import { dragScroll, FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay, shownSize } from '../lib/remote-browser-view';
+  import { dragScroll, FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay, shownSize, zoomScroll } from '../lib/remote-browser-view';
   import { framePainter, frameStream, jpegBlob, type FrameStream, type PictureSize } from '../lib/remote-browser-stream';
   /**
    * One tab of the browser the conversation's agent drives on the machine that
@@ -21,6 +21,8 @@
   let { store, threadId, tabId, below }: { store: Store; threadId: string; tabId?: string; below?: Snippet } = $props();
   const uid = $props.id();
   let paused = $state(false), busy = $state(false), error = $state(''), text = $state('');
+  /** Whether the page has the keyboard (`liveInput`): its ring says so. */
+  let pageKeys = $state(false);
   let frame = $state.raw<RemoteBrowserFrame | null>(null), picture = $state<HTMLCanvasElement>();
   // Input must name a frame from the current stream. Use local time for its
   // age, including when a pointer gesture still holds an earlier frame.
@@ -87,6 +89,20 @@
   const aged = (target: RemoteBrowserFrame) => !fromCurrentStream(target) ||
     (!(stream?.live && target === frame) && performance.now() - (received.get(target)?.at ?? -Infinity) > 5000);
   const widest = () => frameMaxWidth(requestWidth, pixelRatio);
+  /** A new preview zoom keeps the middle of what the view showed in the middle. */
+  function zoomTo(scale: number) {
+    displaySettings = false;
+    if (scale === zoom) return;
+    const from = shown && { width: shown.width * previewScale, height: shown.height * previewScale };
+    zoom = scale;
+    if (!from || !area) return;
+    const view = { left: area.scrollLeft, top: area.scrollTop, width: area.clientWidth, height: area.clientHeight };
+    void tick().then(() => {
+      if (!area || !shown) return;
+      const to = zoomScroll(view, from, { width: shown.width * previewScale, height: shown.height * previewScale });
+      area.scrollLeft = to.left; area.scrollTop = to.top;
+    });
+  }
   function showFrame(next: RemoteBrowserFrame, client: NonNullable<Store['client']>) {
     const receipt = { at: performance.now(), generation: streamGeneration };
     if (frame && fromCurrentStream(frame)) received.set(frame, receipt);
@@ -323,6 +339,7 @@
       copy: selection,
       cut() { direct({ kind: 'press', keys: ['Backspace'] }); },
       failed(reason) { say(reason); },
+      armed(on) { pageKeys = on; },
     });
     return () => { live.destroy(); clearTimeout(noteTimer); };
   });
@@ -549,12 +566,12 @@
       <button class="small ghost restore" disabled={!usable} onclick={() => void input({ kind: 'reset-viewport' })}><span class="ui-label">{strings.remoteBrowser.restoreSize}</span></button>
       <strong>{strings.remoteBrowser.previewZoom}</strong>
       <div class="options">
-        <button class="small" aria-pressed={zoom === 0} onclick={() => { zoom = 0; displaySettings = false; }}><span class="ui-label">{strings.remoteBrowser.fit}</span></button>
-        {#each [1, 1.5, 2] as scale}<button class="small" aria-pressed={zoom === scale} onclick={() => { zoom = scale; displaySettings = false; }}><span class="ui-label">{scale * 100}%</span></button>{/each}
+        <button class="small" aria-pressed={zoom === 0} onclick={() => zoomTo(0)}><span class="ui-label">{strings.remoteBrowser.fit}</span></button>
+        {#each [1, 1.5, 2] as scale}<button class="small" aria-pressed={zoom === scale} onclick={() => zoomTo(scale)}><span class="ui-label">{scale * 100}%</span></button>{/each}
       </div>
     </section>
   {/if}
-  <div class="screen-area" class:zoomed={zoom > 0} title={desk && frame ? strings.remoteBrowser.deskHint : undefined} bind:this={area} bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}>
+  <div class="screen-area" class:zoomed={zoom > 0} class:page-keys={pageKeys && !!frame} title={desk && frame ? strings.remoteBrowser.deskHint : undefined} bind:this={area} bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}>
     {#if frame}
       <button bind:this={screen} type="button" class="screen" style:width={`${(shown?.width ?? frame.width) * previewScale}px`} style:height={`${(shown?.height ?? frame.height) * previewScale}px`} class:stale={paused || error} class:desk aria-label={desk ? strings.remoteBrowser.interactDesk : strings.remoteBrowser.interact} aria-describedby={desk ? hintId : undefined} disabled={!usable} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={cancel} oncontextmenu={e => e.preventDefault()}>
         <canvas bind:this={picture} width="0" height="0" aria-label={strings.remoteBrowser.image} data-testid="remote-browser-frame"></canvas>
@@ -616,6 +633,8 @@
   .screen:disabled { opacity: 1; } .screen.stale { opacity: .55; }
   /* The viewer clips what overflows it: the ring is drawn inside the page. */
   .screen:focus-visible { outline-offset: -2px; }
+  /* The page has the keyboard: a ring the whole time, until a click elsewhere or Escape twice. */
+  .screen-area.page-keys { outline: var(--focus-ring); outline-offset: -2px; }
   canvas { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-select: none; user-select: none; }
   .picker { position: absolute; z-index: 4; overflow: auto; padding: 4px; display: flex; flex-direction: column; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overscroll-behavior: contain;
     /* Placed under the page's select: reduced motion's blanket transition would slide it there. */
@@ -632,6 +651,8 @@
   .keys { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
   .keys::-webkit-scrollbar { display: none; }
   .keys button { flex: none; }
+  /* A thumb gets the app's touch size on the typing keys and in Display. */
+  @media (pointer: coarse) { .keys button, .display-settings button { min-height: var(--touch-target); } .keys button.icon { min-width: var(--touch-target); } }
   footer form { display: flex; gap: 4px; align-items: center; margin: 0; }
   footer input { min-width: 0; flex: 1; height: var(--control); border-radius: var(--radius-full); padding: 0 12px; font-size: var(--text-md); }
   .error { padding: 6px 12px; border-bottom: 1px solid var(--color-border); } .error p { margin: 0; font-size: var(--text-sm); color: var(--color-danger); max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
