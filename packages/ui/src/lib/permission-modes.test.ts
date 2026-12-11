@@ -35,10 +35,10 @@ describe('permission modes', () => {
     // Each line says what the agent then does, as a consequence.
     expect(modeLabel('default', provider('claude-sdk'))).toBe('Asks before it edits a file or runs a command');
     expect(modeLabel('acceptEdits', provider('claude-sdk'))).toBe('Edits files on its own, asks before commands');
-    expect(modeLabel('bypassPermissions', provider('claude-sdk'))).toBe('Runs everything without asking');
+    expect(modeLabel('bypassPermissions', provider('claude-sdk'))).toBe('Runs everything without asking, except what the agent still checks');
     expect(modeHint('bypassPermissions', null)).toContain('anywhere on this computer');
     // A plain name; the technical one stays in the hint.
-    expect(modeLabel('yolo', provider('claude-sdk'))).toBe('Approves every request, without exception');
+    expect(modeLabel('yolo', provider('claude-sdk'))).toBe('Approves everything, even what Auto still checks');
     expect(modeHint('yolo', null)).toContain('(YOLO)');
     expect(modeHint('yolo', null)).toContain('your hooks still run');
   });

@@ -43,8 +43,9 @@ Review opens the mochi for a command too long to read there.
 2. Give it a name and, under What it does, its standing instructions, for
    example "every morning, read the new issues and sum them up in five lines".
 3. Its robot, model and projects come filled in; change them if you like. It
-   starts on Full access; pick another permission mode before Create if you
-   want it to ask.
+   starts on Auto, which runs everything without asking (the line under
+   Permissions says what the chosen mode allows); pick another permission
+   mode before Create if you want it to ask.
 4. Press Create. Its conversation opens: it introduces itself, reads its
    instructions, sets up the routines they call for and tells you its plan.
    It also looks at the last four weeks of its projects (threads, pull

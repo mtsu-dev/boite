@@ -7,7 +7,7 @@
   import { agentPictures, pictureDataUrl } from '../../lib/agent-pictures.svelte';
   import { Autosave, TYPING_MS } from '../../lib/autosave.svelte';
   import { fill, strings } from '../../lib/strings';
-  import { modeLabel, modeWord } from '../../lib/permission-modes';
+  import { modeHint, modeLabel, modeWord } from '../../lib/permission-modes';
   import { confirmArchive } from '../../lib/agent-menu';
   import { openAgent, resetBuiltin, type AgentsView } from '../../lib/agents.svelte';
   import type { Store } from '../../lib/store.svelte';
@@ -407,7 +407,8 @@
             <span class="agent-row-label">{labels.permissions}</span>
             <div class="agent-row-value">
               <Menu placement="bottom" label={labels.permissions} items={PERMISSIONS.map(id => ({ id, label: modeWord(id, provider), hint: modeLabel(id, provider), checked: selection.permissionMode === id, radio: true }))} onpick={id => { selection.permissionMode = id as ExecutionSelection['permissionMode']; }}><span class="ui-label">{modeWord(selection.permissionMode, provider)}</span></Menu>
-              {#if provider?.capabilities.approvals === false}<span class="hint">{labels.noApprovals}</span>{/if}
+              {#if provider?.capabilities.approvals === false}<span class="hint">{labels.noApprovals}</span>
+              {:else}<span class="hint" data-testid="agent-permission-hint">{modeHint(selection.permissionMode, provider)}</span>{/if}
             </div>
           </div>
         {:else}<p class="hint">{labels.noAccount}</p>{/if}

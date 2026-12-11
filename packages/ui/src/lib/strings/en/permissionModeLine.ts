@@ -4,8 +4,8 @@ export const strings = {
   permissionModeLine: {
     default: 'Asks before it edits a file or runs a command',
     acceptEdits: 'Edits files on its own, asks before commands',
-    bypassPermissions: 'Runs everything without asking',
-    yolo: 'Approves every request, without exception',
+    bypassPermissions: 'Runs everything without asking, except what the agent still checks',
+    yolo: 'Approves everything, even what Auto still checks',
     plan: 'Plans only, changes nothing',
     dontAsk: 'Refuses anything that needs asking'
   }
