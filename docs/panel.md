@@ -9,7 +9,7 @@ that runs it.
 
 ## Open the panel
 
-1. Press Panel in the conversation header.
+1. Press the panel icon at the right of the conversation header, or Ctrl+Alt+B.
 2. Pick a surface in the panel's menu. Its search field takes what you type:
    a few letters keep the surfaces that match, and Enter opens the first.
    An empty panel shows a card per surface with its letter in the corner;
