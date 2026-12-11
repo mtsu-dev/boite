@@ -8,9 +8,11 @@ agent works, or to finish a sign-in that asks questions in a terminal.
 
 The shortcuts on this page use Ctrl. On macOS, press Cmd instead.
 
-1. Press `Ctrl+J`, or the terminal button in the conversation header. The
-   shell takes the keyboard at once: what you type while it starts is sent to
-   it. Press `Ctrl+J` again to hide the drawer and go back to the message box.
+1. Press `Ctrl+J`, or press Panel in the conversation header and pick
+   Terminal in its menu. On a computer, the menu lists Terminal once Settings,
+   Appearance, Buttons shows it; on a phone it is always there. The shell
+   takes the keyboard at once: what you type while it starts is sent to it.
+   Press `Ctrl+J` again to hide the drawer and go back to the message box.
 2. Drag the drawer's top edge to set its height. Each device keeps its own.
 3. Hiding the drawer stops nothing. The cross ends the shell that has the
    keyboard, and a tab's cross ends every shell of that tab.

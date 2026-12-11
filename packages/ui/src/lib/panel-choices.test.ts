@@ -62,11 +62,18 @@ test('one list holds every panel once in named groups, the showing panel checked
 });
 
 test('a phone, a mochi or a team thread lists what it can open, and an unreachable kind says why', () => {
-  // A phone runs no terminal; a mochi's thread has its desk first and its Linked threads, where a Pause stops its letters.
+  // A mochi's thread has its desk first and its Linked threads, where a Pause stops its letters, and no terminal.
   const bot = ids(panelChoices(stub(), thread({ agentSessionId: 's1' }), { phone: true, available: () => true }));
   expect(bot).toContain('desk');
   expect(bot).not.toContain('terminal-toggle');
   expect(bot).toContain('coordination');
+  // The owner's phone has the terminal whatever the buttons say, since it has no Buttons settings, and no Customize row leading there.
+  work.showPreset('everyday');
+  const phone = ids(panelChoices(stub(), thread(), { phone: true, available: () => true }));
+  expect(phone).toContain('terminal-toggle');
+  expect(phone).not.toContain('customize');
+  expect(ids(panelChoices(stub(), thread(), { available: () => true }))).not.toContain('terminal-toggle');
+  expect(ids(panelChoices(stub({ owner: false }), thread(), { phone: true, available: () => true }))).not.toContain('terminal-toggle');
   expect(ids(panelChoices(stub(), thread({ agentSessionId: 's1' }), { available: () => true }))).toContain('coordination');
   const team = ids(panelChoices(stub(), thread({ teamId: 'team-1' } as Partial<ThreadSummary>), { available: () => true }));
   expect(team).not.toContain('terminal-toggle');

@@ -128,7 +128,8 @@ machine's project cannot be added to this machine's message.
   or Changes.
 - Settings, Appearance, Buttons, Side panel menu hides surfaces you never use.
   A right click on a card in the menu does the same, and the menu's last row,
-  Customize, leads back there.
+  Customize, leads back there. A phone has no Buttons settings and no
+  Customize row.
 
 A hidden surface still opens from the command palette, its shortcut, or when
 the agent opens it.
