@@ -3,6 +3,7 @@
   import type { Store } from '../lib/store.svelte';
   import { dayClock } from '../lib/format';
   import { fill, strings } from '../lib/strings';
+  import { go } from '../lib/view-history.svelte';
   import InfoTip from './InfoTip.svelte';
 
   /**
@@ -29,6 +30,14 @@
     return row.uses === 0 ? s.heldNoUse : row.uses === 1 ? s.heldUse : fill(s.heldUses, { count: String(row.uses) });
   }
 
+  /** The project whose menu opened this section (Manage project > Keys for agents), none from Settings. */
+  let from = $derived(store.settingsSection?.id === 'secrets' ? store.settingsSection.project : undefined);
+
+  /** Back to the view the menu was picked over, or to the threads when none is left. */
+  async function back(): Promise<void> {
+    if (!await go(-1)) store.showChat();
+  }
+
   async function revoke(row: SecretHeld): Promise<void> {
     if (busy) return;
     busy = row.ref;
@@ -38,6 +47,10 @@
 
 <section class="card" id="settings-secrets" data-testid="secrets-card">
   <h2 class="ui-label-box"><span class="ui-label">{s.heading}</span><InfoTip topic={s.heading} text={s.info} /></h2>
+  {#if from}
+    <p class="from" data-testid="secrets-from"><span>{fill(s.sharedByProjects, { project: from })}</span>
+      <button type="button" class="ghost" data-testid="secrets-from-back" onclick={back}><span class="ui-label">{s.back}</span></button></p>
+  {/if}
   <p class="muted" data-testid="secrets-storage" data-storage="memory">{s.transit}</p>
   {#if store.secrets.heldSecrets.length === 0}
     <p class="muted empty" data-testid="secrets-held-empty">{s.heldEmpty}</p>
@@ -60,6 +73,8 @@
 
 <style>
   .empty { margin-top: var(--space-3); }
+  .from { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+  .from button { height: var(--control-sm); font-size: var(--text-sm); }
   .held { display: flex; flex-direction: column; list-style: none; margin: var(--space-3) 0 0; padding: 0; }
   /* A line between every two rows, as between a card's settings (styles/settings.css). */
   .held li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: var(--space-3) 0; }

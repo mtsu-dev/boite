@@ -136,7 +136,8 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
       }
       if (action === 'secrets') {
         if (workspace.active !== owner) await workspace.select(owner);
-        owner.showSettings('general', 'secrets', { here: true });
+        // The keys are every project's: the section says so, naming the project the user came from.
+        owner.showSettings('accounts', 'secrets', { here: true, project: projectName(project) });
       }
       if (action === 'refresh-icon') await owner.refreshProjectIcon(project.id);
       if (action === 'import') {

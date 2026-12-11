@@ -3,6 +3,7 @@ import { confirm } from '../lib/confirm.svelte';
 import { store } from '../lib/store.svelte';
 import { projectMenu } from '../lib/project-menu';
 import { actionNotice } from '../lib/action-notice.svelte';
+import { projectName } from '../lib/format';
 import { query, test, type, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
@@ -194,4 +195,17 @@ test('Copy path says in a toast that the path is on the clipboard', async ({ app
     actionNotice.dismiss();
     delete (navigator as { clipboard?: unknown }).clipboard;
   }
+});
+
+test('Keys for agents from Manage project says the keys are every project\'s and leads back', async ({ app: _app }) => {
+  const project = store.projects.find(p => p.id === 'p-boite')!;
+  projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=secrets]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=secrets]').click();
+  await waitFor(() => document.querySelector('[data-testid=secrets-from]') !== null);
+  expect(query('[data-testid=secrets-from]').textContent).toContain(`shared by every project, ${projectName(project)} included`);
+  query<HTMLButtonElement>('[data-testid=secrets-from-back]').click();
+  await waitFor(() => store.page !== 'settings');
 });

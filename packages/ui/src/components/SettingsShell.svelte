@@ -120,7 +120,7 @@
   $effect(() => {
     const section = store.settingsSection;
     const page = section && movedTo(store.settingsTab, section.id);
-    if (page && section) untrack(() => store.showSettings(page, section.id, { flash: section.flash === true }));
+    if (page && section) untrack(() => store.showSettings(page, section.id, { flash: section.flash === true, ...(section.project ? { project: section.project } : {}) }));
   });
   const narrow = new MediaQuery('(max-width: 720px)');
   const inShell = desktopShell();
