@@ -42,7 +42,7 @@ each surface.
 | Goal and todos | Goal and loop, Pull request watches, Agent tasks, Project todos. |
 | Processes | The processes of this conversation ([task manager](task-manager.md)). The menu lists it once Customize shows it. |
 | Browser | The browser the agent drives ([the agent's browser](browser.md)). |
-| Preview | A local page the agent opened for you, in a tab named after the page. |
+| Preview | A local page the agent opened for you, in a tab named after the page. It opens by itself when the agent shares the page, and is not in the menu. |
 | Device | Simulators and emulators ([devices](devices.md)). |
 | Window | A desktop window an agent watches ([devices](devices.md)). It opens by itself when an agent starts watching, and is not in the menu. |
 | Subagents | The conversation's subagents and workflow runs ([subagents](subagents.md)). |
