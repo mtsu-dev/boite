@@ -1,12 +1,12 @@
 // Validates remote viewers and owns their captures, saved frames and page input.
 import { randomBytes } from 'node:crypto';
 import {
-  BROWSER_STREAM_ROUTE, BrowserStreamClose, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, REMOTE_PICKER_MAX, REMOTE_SELECTION_MAX, REMOTE_URL_MAX, REMOTE_WATCH_MS,
+  BROWSER_STREAM_ROUTE, BrowserStreamClose, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, REMOTE_PICKER_MAX, REMOTE_SELECTION_MAX, REMOTE_WATCH_MS,
   type AgentBrowserStatus, type RemoteBrowserFrame, type RemoteBrowserPicker, type RemoteBrowserSelection, type RemoteBrowserStream, type RemoteBrowserUnchanged, type RemoteStreamMessage, type RpcParams, type ThreadId,
 } from '@boite/contracts';
 import type { Connection } from '../router.ts';
 import { refused } from '../errors.ts';
-import { captureFrame, ViewerStream, type PageInfo, type StreamOptions } from './frames.ts';
+import { captureFrame, frameUrl, ViewerStream, type PageInfo, type StreamOptions } from './frames.ts';
 import { DEFAULT_MAX_WIDTH, DEFAULT_QUALITY, MAX_SOCKET_BUFFER_BYTES, PushStream, StreamWire, type Picture, type PushOptions } from './push-stream.ts';
 import { chooseScript, EDITABLE_SCRIPT, KEY_CODES, PAGE_INFO_SCRIPT, selectionScript, tapPickerScript } from './scripts.ts';
 import { press } from './automation.ts';
@@ -176,7 +176,7 @@ export class RemoteDrive {
   }
 
   #capture(tab: Tab, maxWidth: number | undefined, quality: number): Promise<{ frame: RemoteBrowserFrame; page: PageInfo }> {
-    return this.#context.screen(tab, () => captureFrame(tab.id, { evaluate: (script, ms) => this.#context.evaluate(tab, script, ms), send: (method, params, ms) => tab.engine.cdp.send(method, params ?? {}, tab.sessionId, ms) }, maxWidth, quality));
+    return this.#context.screen(tab, () => captureFrame(tab, { evaluate: (script, ms) => this.#context.evaluate(tab, script, ms), send: (method, params, ms) => tab.engine.cdp.send(method, params ?? {}, tab.sessionId, ms) }, maxWidth, quality));
   }
 
   /** A profile switch keeps the public tab ID but retires its target, even during a wake. */
@@ -301,7 +301,7 @@ export class RemoteDrive {
     try { this.#viewer(viewer.threadId, viewer.connection); } catch { this.#endPush(viewer, BrowserStreamClose.Refused, 'not subscribed'); return; }
     // Between two documents the page answers nothing yet: this picture is dropped, and a still follows.
     if (!page) { viewer.wire.acked(); viewer.stream.refresh(); return; }
-    const title = String(page.title ?? '').slice(0, 200), url = String(page.href ?? '').slice(0, REMOTE_URL_MAX);
+    const title = String(page.title ?? '').slice(0, 200), url = frameUrl(page.href, viewer.tab.url);
     const current = viewer.frames.at(-1);
     try {
       if (!current || current.page.width !== page.width || current.page.height !== page.height || current.page.href !== page.href || current.page.origin !== page.origin || current.frame.title !== title) {
@@ -373,7 +373,7 @@ export class RemoteDrive {
       if (!next || !page) throw refused('the page is loading; ask for the next frame');
       const frame: RemoteBrowserFrame = {
         id: crypto.randomUUID(), tabId: tab.id, title: String(page.title ?? '').slice(0, 200), width: page.width, height: page.height,
-        base64: next.data, at: Date.now(), url: String(page.href ?? '').slice(0, REMOTE_URL_MAX), waitedMs: Date.now() - started,
+        base64: next.data, at: Date.now(), url: frameUrl(page.href, tab.url), waitedMs: Date.now() - started,
       };
       this.#keep(viewer, { frame: { ...frame, base64: '' }, page, seq: next.seq });
       return frame;
