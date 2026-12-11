@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
-  import { onMount, untrack, type Snippet } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { Pause, Play, ArrowUp, ArrowDown, Copy, Keyboard, MonitorSmartphone, Send } from '@lucide/svelte';
   import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, REMOTE_VIEWPORT_SIZE, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker } from '@boite/contracts';
   import { browserKey, hasKeyboard, liveInput, writeClipboardLater } from '../lib/live-input';
@@ -10,7 +10,7 @@
   import BrowserNav from './BrowserNav.svelte';
   import { normalizeUrl } from '../lib/browser-bridge';
   import { policySearch } from '../lib/policy';
-  import { dragScroll, FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay, shownSize } from '../lib/remote-browser-view';
+  import { dragScroll, FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay, shownSize, zoomScroll } from '../lib/remote-browser-view';
   import { framePainter, frameStream, jpegBlob, type FrameStream, type PictureSize } from '../lib/remote-browser-stream';
   /**
    * One tab of the browser the conversation's agent drives on the machine that
@@ -89,6 +89,20 @@
   const aged = (target: RemoteBrowserFrame) => !fromCurrentStream(target) ||
     (!(stream?.live && target === frame) && performance.now() - (received.get(target)?.at ?? -Infinity) > 5000);
   const widest = () => frameMaxWidth(requestWidth, pixelRatio);
+  /** A new preview zoom keeps the middle of what the view showed in the middle. */
+  function zoomTo(scale: number) {
+    displaySettings = false;
+    if (scale === zoom) return;
+    const from = shown && { width: shown.width * previewScale, height: shown.height * previewScale };
+    zoom = scale;
+    if (!from || !area) return;
+    const view = { left: area.scrollLeft, top: area.scrollTop, width: area.clientWidth, height: area.clientHeight };
+    void tick().then(() => {
+      if (!area || !shown) return;
+      const to = zoomScroll(view, from, { width: shown.width * previewScale, height: shown.height * previewScale });
+      area.scrollLeft = to.left; area.scrollTop = to.top;
+    });
+  }
   function showFrame(next: RemoteBrowserFrame, client: NonNullable<Store['client']>) {
     const receipt = { at: performance.now(), generation: streamGeneration };
     if (frame && fromCurrentStream(frame)) received.set(frame, receipt);
@@ -552,8 +566,8 @@
       <button class="small ghost restore" disabled={!usable} onclick={() => void input({ kind: 'reset-viewport' })}><span class="ui-label">{strings.remoteBrowser.restoreSize}</span></button>
       <strong>{strings.remoteBrowser.previewZoom}</strong>
       <div class="options">
-        <button class="small" aria-pressed={zoom === 0} onclick={() => { zoom = 0; displaySettings = false; }}><span class="ui-label">{strings.remoteBrowser.fit}</span></button>
-        {#each [1, 1.5, 2] as scale}<button class="small" aria-pressed={zoom === scale} onclick={() => { zoom = scale; displaySettings = false; }}><span class="ui-label">{scale * 100}%</span></button>{/each}
+        <button class="small" aria-pressed={zoom === 0} onclick={() => zoomTo(0)}><span class="ui-label">{strings.remoteBrowser.fit}</span></button>
+        {#each [1, 1.5, 2] as scale}<button class="small" aria-pressed={zoom === scale} onclick={() => zoomTo(scale)}><span class="ui-label">{scale * 100}%</span></button>{/each}
       </div>
     </section>
   {/if}

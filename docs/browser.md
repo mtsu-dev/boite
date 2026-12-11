@@ -90,8 +90,9 @@ conversation and leaves the tabs open.
   to Phone, Tablet or your own dimensions, from 240 to 3840 pixels on each
   side. The agent sees that page size too. Escape or a click outside closes
   Display. While the view is paused, resume it to change the size.
-- Preview zoom enlarges the preview on your device only. Drag it, with the
-  mouse or a finger, to see another part; the page itself does not move.
+- Preview zoom enlarges the preview on your device only, around the middle
+  of what you were looking at. Drag it, with the mouse or a finger, to see
+  another part; the page itself does not move.
 - Escape in the address bar drops what you typed and shows the page's
   address again. Pause keeps the address in the bar and says Paused over the
   page.
