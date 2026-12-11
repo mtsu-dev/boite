@@ -15,7 +15,8 @@ see the exact counts:
 - Used, and the tokens available before the model's limit, or before
   auto-compaction when you set a token limit.
 - Input, Cached input and Output, when the agent reports that breakdown.
-- Compactions and Messages sent in this conversation.
+- Compactions and Messages sent in this conversation. Messages sent counts what
+  you sent: not compactions, nor the repeats of a loop or a goal.
 
 The numbers come from the agent itself: Boite never estimates them. The ring
 stays empty until the agent sends a first measurement. After a compaction, on
@@ -37,7 +38,8 @@ smaller. A compaction can count as usage.
 The button is off while a turn runs and before the first message. An agent
 with no compaction of its own, such as Antigravity, is asked for a summary
 instead: its next turn starts from that summary and the messages after it. Stop cancels it. A compaction shows in
-the chat with the token counts before and after. When the conversation is still
+the chat as a Compact context note, then a line with the token counts before and after. It is not a message of
+yours: `/undo` passes over it. When the conversation is still
 too short to summarize, or was just summarized, a line says so and nothing changes.
 
 ### Automatic compaction

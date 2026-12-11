@@ -37,3 +37,21 @@ test('thread stats count every compaction and prompt of the conversation, not to
     expect(await thrown(owner.call('threads.stats', { threadId: 'thr_missing' }))).toThrow('thr_missing');
   } finally { paired.close(); agent.close(); owner.close(); }
 });
+
+// "Messages sent" counted a compaction asked by hand, which once opened on a user row, and every repeat of a loop.
+test('thread stats count neither a compaction asked by hand nor the repeats of a loop or a goal', async () => {
+  h = await startTestCore();
+  const owner = await h.connect();
+  const { threadId } = await echoThread(h, owner);
+  const message = (id: string, role: Message['role'], createdAt: number, parts: MessagePart[]): Message =>
+    ({ id, threadId, turnId: `trn_${id}`, role, state: 'complete', createdAt, parts });
+  h.core.journal.putMessage(message('p1', 'user', 1_000, [{ type: 'text', text: 'fix the badge' }]));
+  h.core.journal.putTurn({ id: 'trn_c1', threadId, status: 'done', queuedAt: 2_000, startedAt: 2_000, finishedAt: 2_100, usage: null, error: null, execution: { operation: 'compact' } as never });
+  h.core.journal.putMessage(message('c1', 'user', 2_000, [{ type: 'text', text: '/compact' }]));
+  h.core.journal.putMessage(message('l1', 'user', 3_000, [{ type: 'text', text: '/loop 5m tick', activity: { kind: 'loop', iteration: 1 } }]));
+  h.core.journal.putMessage(message('l2', 'user', 4_000, [{ type: 'text', text: '/loop 5m tick', activity: { kind: 'loop', iteration: 2 } }]));
+  h.core.journal.putMessage(message('g2', 'user', 5_000, [{ type: 'text', text: '/goal ship it', activity: { kind: 'goal', iteration: 2 } }]));
+
+  expect(await owner.call('threads.stats', { threadId })).toEqual({ threadId, compactions: 0, prompts: 2 });
+  owner.close();
+});

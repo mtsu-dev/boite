@@ -90,10 +90,10 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
     threadId,
     turnId: turn.id,
     // A compaction the fake core opened by itself is Boite's message, as the core's is.
-    role: automatic || operation === 'pull-request' || operation === 'resume' ? 'system' : 'user',
+    role: automatic || operation === 'compact' || operation === 'pull-request' || operation === 'resume' ? 'system' : 'user',
     // The images ride after the text, the order the core journals them in.
     parts: [
-      userPart(thread, prompt, previewReferences, automatic, activityKind, moved, label),
+      userPart(thread, prompt, previewReferences, automatic, activityKind, moved, label, operation),
       ...attachments.map(attachmentPart)
     ],
     state: 'complete',
@@ -184,12 +184,13 @@ function turnExecution(thread: Thread, operation: FakeOperation | undefined, aut
   };
 }
 
-function userPart(thread: Thread, prompt: string, previewReferences: PreviewReference[], automatic: boolean, activityKind: 'goal' | 'loop' | undefined, moved: Thread['moveNote'] | undefined, label?: string): MessagePart {
+function userPart(thread: Thread, prompt: string, previewReferences: PreviewReference[], automatic: boolean, activityKind: 'goal' | 'loop' | undefined, moved: Thread['moveNote'] | undefined, label?: string, operation?: FakeOperation): MessagePart {
   const part: Extract<MessagePart, { type: 'text' }> = {
     type: 'text',
     text: activityKind ? activityPrompt(thread, activityKind, prompt) : previewPrompt(prompt, previewReferences),
   };
   if (automatic) part.displayText = 'Automatic compaction';
+  else if (operation === 'compact') part.displayText = 'Compact context';
   if (label) part.displayText = label;
   if (previewReferences.length) {
     part.displayText = prompt;

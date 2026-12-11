@@ -32,7 +32,7 @@ import { AgentState } from './threads/agent-state.ts';
 import { ThreadBranching } from './threads/branching.ts';
 import { CodeCheckpoints } from './threads/code-checkpoints.ts';
 import { ThreadCards } from './threads/cards.ts';
-import { AUTO_COMPACT_LABEL, AutoCompaction } from './threads/auto-compact.ts';
+import { AUTO_COMPACT_LABEL, AutoCompaction, MANUAL_COMPACT_LABEL } from './threads/auto-compact.ts';
 import { BackgroundCompaction } from './threads/background-compact.ts';
 import { SummaryCompaction } from './threads/summary-compact.ts';
 import { compactRefusal } from './threads/compact-refusal.ts';
@@ -585,7 +585,7 @@ export class ThreadStore {
     const refusal = this.compactRefusal(thread);
     if (refusal !== null) throw refused(refusal, { threadId });
     const protocol = this.#core.providers.require(thread.providerId).protocol;
-    return this.startTurn(threadId, { prompt: protocol === 'echo' ? '[compact]' : '/compact', ...(automatic ? { display: AUTO_COMPACT_LABEL } : {}) }, { kind: 'compact', automatic }, { expectedSelectionVersion });
+    return this.startTurn(threadId, { prompt: protocol === 'echo' ? '[compact]' : '/compact', display: automatic ? AUTO_COMPACT_LABEL : MANUAL_COMPACT_LABEL }, { kind: 'compact', automatic }, { expectedSelectionVersion });
   }
 
   /** Why this thread's agent cannot compact, or null (`threads/compact-refusal.ts`). */
@@ -700,9 +700,10 @@ export class ThreadStore {
       id: newId('msg_'),
       threadId,
       turnId: turn.id,
-      role: systemOperation(operation) || automatic ? 'system' : 'user',
+      // A compaction opens on Boite's request, by hand too: no bubble the user never typed, nothing for /undo to take back.
+      role: systemOperation(operation) || automatic || operation === 'compact' ? 'system' : 'user',
       parts: [
-        { type: 'text', text: previewPrompt(prompt, previewReferences), ...(previewReferences.length ? { displayText: prompt, previewReferences } : {}), ...(systemOperation(operation) ? { displayText: displayText ?? SYSTEM_LABEL[operation] } : {}), ...(automatic ? { displayText } : {}), ...(activity ? { activity } : {}), ...(moved ? { moved } : {}), ...(startedBy ? { displayText: displayText ?? prompt, startedBy } : {}), ...(sentFrom && !operation ? { sentFrom } : {}), ...(byPlugin ? { byPlugin } : {}), ...(council ? { council } : {}) },
+        { type: 'text', text: previewPrompt(prompt, previewReferences), ...(previewReferences.length ? { displayText: prompt, previewReferences } : {}), ...(systemOperation(operation) ? { displayText: displayText ?? SYSTEM_LABEL[operation] } : {}), ...(automatic || operation === 'compact' ? { displayText } : {}), ...(activity ? { activity } : {}), ...(moved ? { moved } : {}), ...(startedBy ? { displayText: displayText ?? prompt, startedBy } : {}), ...(sentFrom && !operation ? { sentFrom } : {}), ...(byPlugin ? { byPlugin } : {}), ...(council ? { council } : {}) },
         ...attachments.map((attachment): MessagePart => attachment.kind === 'file' ? { type: 'file', mimeType: attachment.mimeType, data: attachment.data, name: attachment.name } : ({
           type: 'image',
           mimeType: attachment.mimeType,

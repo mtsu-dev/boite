@@ -39,7 +39,11 @@ export function threadStats(db: Database, threadId: string): { compactions: numb
       FROM messages m LEFT JOIN message_compactions c ON c.message_id = m.id
       WHERE m.thread_id = ?1 AND m.role <> 'user' AND c.message_id IS NULL`).run(threadId, COMPACTION);
     const compacted = db.query('SELECT COALESCE(SUM(count), 0) AS count FROM message_compactions WHERE thread_id = ?').get(threadId) as { count: number };
-    const prompts = db.query("SELECT COUNT(*) AS count FROM messages WHERE thread_id = ? AND role = 'user'").get(threadId) as { count: number };
+    // What the user sent: not a compaction asked by hand before it opened on a system message, nor the repeats a
+    // loop or a goal sends on its own after its first iteration. The JSON is read only on rows that carry an activity.
+    const prompts = db.query(`SELECT COUNT(*) AS count FROM messages m LEFT JOIN turns t ON t.id = m.turn_id
+      WHERE m.thread_id = ? AND m.role = 'user' AND COALESCE(json_extract(t.execution, '$.operation'), '') <> 'compact'
+        AND CASE WHEN instr(m.parts, '"activity":{') = 0 THEN 1 ELSE COALESCE(json_extract(m.parts, '$[0].activity.iteration'), 1) END <= 1`).get(threadId) as { count: number };
     return { compactions: compacted.count, prompts: prompts.count };
   })();
 }
