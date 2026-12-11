@@ -69,16 +69,33 @@
     }
   }
 
+  /** The quota page a gateway serves beside its API, read from the API's address. */
+  function dashboardOf(baseUrl: string, kind: SubscriptionProxy['kind']): string {
+    return `${baseUrl.replace(/\/v1\/?$/, '').replace(/\/$/, '')}${kind === 'douane' ? '/admin/#quotas' : '/management.html#/quota'}`;
+  }
+
   function choose(kind: SubscriptionProxy['kind']) {
     const oldDefault = config.kind === 'douane' ? 'http://127.0.0.1:8787' : 'http://127.0.0.1:8317';
     const baseUrl = config.baseUrl === oldDefault ? (kind === 'douane' ? 'http://127.0.0.1:8787' : 'http://127.0.0.1:8317') : config.baseUrl;
-    config = { ...config, kind, baseUrl, dashboardUrl: `${baseUrl.replace(/\/v1\/?$/, '').replace(/\/$/, '')}${kind === 'douane' ? '/admin/#quotas' : '/management.html#/quota'}` };
+    // A dashboard address typed by hand stays; only the one the form derived follows the gateway.
+    const derived = !config.dashboardUrl || config.dashboardUrl === dashboardOf(config.baseUrl, config.kind);
+    config = { ...config, kind, baseUrl, dashboardUrl: derived ? dashboardOf(baseUrl, kind) : config.dashboardUrl };
     result = '';
+  }
+
+  /** The address field the save refused, said under it in the app's language: the webview's own bubble is English. */
+  let badField = $state<'baseUrl' | 'dashboardUrl' | null>(null);
+  let baseInput = $state<HTMLInputElement>();
+  let dashboardInput = $state<HTMLInputElement>();
+  function webAddress(value: string): boolean {
+    try { return ['http:', 'https:'].includes(new URL(value.trim()).protocol); } catch { return false; }
   }
 
   async function save() {
     const client = store.client;
     if (!client || !store.owner || busy || blocked) return;
+    badField = local ? null : !webAddress(config.baseUrl) ? 'baseUrl' : !webAddress(config.dashboardUrl) ? 'dashboardUrl' : null;
+    if (badField) { (badField === 'baseUrl' ? baseInput : dashboardInput)?.focus(); return; }
     busy = true; result = ''; failed = false;
     try {
       const checked = checkSettingsPatch({ subscriptionProxy: { ...config } });
@@ -120,15 +137,17 @@
       </div>
     {/if}
   {/if}
-  <form onsubmit={(event) => { event.preventDefault(); void save(); }}>
+  <form novalidate onsubmit={(event) => { event.preventDefault(); void save(); }}>
     {#if !local}
       <!-- Which gateway answers at that address: the one segmented control of Settings, not two loose buttons. -->
       <div class="segmented kinds" role="group" aria-label={strings.subscriptionProxy.heading}>
         <button type="button" aria-pressed={config.kind === 'douane'} onclick={() => choose('douane')} data-testid="subscription-proxy-douane"><span class="ui-label">Douane</span></button>
         <button type="button" aria-pressed={config.kind === 'cliproxyapi'} onclick={() => choose('cliproxyapi')} data-testid="subscription-proxy-cliproxyapi"><span class="ui-label">CLIProxyAPI</span></button>
       </div>
-      <label><span class="ui-label">{strings.subscriptionProxy.baseUrl}</span><input type="url" bind:value={config.baseUrl} required data-testid="subscription-proxy-url" /></label>
-      <label><span class="ui-label">{strings.subscriptionProxy.dashboardUrl}</span><input type="url" bind:value={config.dashboardUrl} required data-testid="subscription-proxy-dashboard" /></label>
+      <label><span class="ui-label">{strings.subscriptionProxy.baseUrl}</span><input type="url" bind:value={config.baseUrl} bind:this={baseInput} required aria-invalid={badField === 'baseUrl'} aria-describedby={badField === 'baseUrl' ? 'subscription-proxy-url-error' : undefined} oninput={() => { if (badField === 'baseUrl') badField = null; }} data-testid="subscription-proxy-url" /></label>
+      {#if badField === 'baseUrl'}<p class="hint error" id="subscription-proxy-url-error" data-testid="subscription-proxy-url-error">{strings.subscriptionProxy.badUrl}</p>{/if}
+      <label><span class="ui-label">{strings.subscriptionProxy.dashboardUrl}</span><input type="url" bind:value={config.dashboardUrl} bind:this={dashboardInput} required aria-invalid={badField === 'dashboardUrl'} aria-describedby={badField === 'dashboardUrl' ? 'subscription-proxy-dashboard-error' : undefined} oninput={() => { if (badField === 'dashboardUrl') badField = null; }} data-testid="subscription-proxy-dashboard" /></label>
+      {#if badField === 'dashboardUrl'}<p class="hint error" id="subscription-proxy-dashboard-error" data-testid="subscription-proxy-dashboard-error">{strings.subscriptionProxy.badUrl}</p>{/if}
     {/if}
     <label><span class="ui-label-box"><span class="ui-label">{strings.subscriptionProxy.key}</span><InfoTip topic={strings.subscriptionProxy.key} text={strings.subscriptionProxy.keyHint} /></span><input type="password" bind:value={key} autocomplete="new-password" disabled={clearKey} data-testid="subscription-proxy-key" /></label>
     <label class="clear-key"><input type="checkbox" bind:checked={clearKey} /><span class="ui-label">{strings.subscriptionProxy.clearKey}</span></label>

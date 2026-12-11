@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { test } from '../test/fake-client';
 import SubscriptionProxySettings from './SubscriptionProxySettings.svelte';
 import { phoneWidth } from '../test/phone-width';
+import { strings } from '../lib/strings';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
@@ -77,4 +78,46 @@ test('without the plugin installed the card says so and leads to Plugins', async
   expect(q('subscription-proxy-plugin')?.textContent).toContain('The Douane plugin is not installed on this machine.');
   q('subscription-proxy-open-plugins')!.click();
   expect(show).toHaveBeenCalledWith('plugins');
+});
+
+test('switching the gateway keeps a dashboard address typed by hand, and follows only the one it derived', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  mounted = mount(SubscriptionProxySettings, { target: document.body, props: { store } });
+  flushSync();
+  q('subscription-proxy-enabled')!.click();
+  flushSync();
+  const dashboard = () => q<HTMLInputElement>('subscription-proxy-dashboard')!;
+  q('subscription-proxy-cliproxyapi')!.click();
+  flushSync();
+  expect(dashboard().value).toBe('http://127.0.0.1:8317/management.html#/quota');
+  dashboard().value = 'https://quotas.example.test/board';
+  dashboard().dispatchEvent(new Event('input', { bubbles: true }));
+  q('subscription-proxy-douane')!.click();
+  flushSync();
+  expect(dashboard().value).toBe('https://quotas.example.test/board');
+});
+
+test('an address that is not one is refused under its own field, in the app\'s words, and nothing is saved', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const call = vi.spyOn(client, 'call');
+  mounted = mount(SubscriptionProxySettings, { target: document.body, props: { store } });
+  flushSync();
+  q('subscription-proxy-enabled')!.click();
+  flushSync();
+  const url = q<HTMLInputElement>('subscription-proxy-url')!;
+  url.value = 'not a link';
+  url.dispatchEvent(new Event('input', { bubbles: true }));
+  q('subscription-proxy-save')!.click();
+  flushSync();
+  expect(q('subscription-proxy-url-error')?.textContent).toBe(strings.subscriptionProxy.badUrl);
+  expect(url.getAttribute('aria-invalid')).toBe('true');
+  expect(url.getAttribute('aria-describedby')).toBe('subscription-proxy-url-error');
+  expect(document.activeElement).toBe(url);
+  expect(q<HTMLInputElement>('subscription-proxy-dashboard')!.getAttribute('aria-invalid')).toBe('false');
+  expect(call).not.toHaveBeenCalledWith('subscriptionProxy.configure', expect.anything());
+  // Typing again takes the refusal away.
+  url.value = 'http://127.0.0.1:8787';
+  url.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(q('subscription-proxy-url-error')).toBeNull();
 });
