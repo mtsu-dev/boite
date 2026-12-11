@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import * as os from 'node:os';
 import { MachineResources } from '../src/machine-resources.ts';
 import { linuxOsLabel, linuxVolumes, macosVolumes, parseNvidiaSmi } from '../src/platform/posix-machine.ts';
 import { engineLoads } from '../src/platform/windows/gpu.ts';
@@ -106,4 +107,27 @@ test('Linux and macOS list each disk once, and nvidia-smi reads in MiB', () => {
   expect(parseNvidiaSmi('NVIDIA GeForce RTX 4070, 12, 2048, 12282\n')).toEqual([{ name: 'NVIDIA GeForce RTX 4070', percent: 12, memoryUsedBytes: 2048 * 1048576, memoryTotalBytes: 12282 * 1048576 }]);
   expect(parseNvidiaSmi('NVIDIA T4, [N/A], 10, 15360\n')[0]!.percent).toBeNull();
   expect(linuxOsLabel('NAME="Debian"\nPRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\n')).toBe('Debian GNU/Linux 12 (bookworm)');
+});
+
+test('a CPU read with no time passed since the last keeps the last percentage instead of none', async () => {
+  let idle = 0;
+  let total = 0;
+  const cpus = spyOn(os, 'cpus').mockImplementation(() => [{ model: 'CPU', speed: 1, times: { user: total - idle, nice: 0, sys: 0, idle, irq: 0 } }]);
+  try {
+    let now = 1000;
+    const platform = { machineMemory: () => ({ totalBytes: 100, availableBytes: 40 }) } as unknown as ProcessPlatform;
+    const machine = new MachineResources(platform, 'linux', () => ({ pids: new Map(), memoryBytes: 0 }), () => now);
+    const first = machine.read();
+    // The first read waits for its own short interval: a quarter of it was busy.
+    idle = 75; total = 100;
+    expect((await first).cpu.percent).toBe(25);
+    now += 2000;
+    // The system's counters have not moved since: the reading stays 25%, not unmeasured.
+    expect((await machine.read()).cpu.percent).toBe(25);
+    now += 2000;
+    idle = 125; total = 200;
+    expect((await machine.read()).cpu.percent).toBe(50);
+  } finally {
+    cpus.mockRestore();
+  }
 });
