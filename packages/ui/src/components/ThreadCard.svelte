@@ -191,6 +191,7 @@
     onclick={pick}
     onauxclick={(event) => { if (event.button === 1 && tabbable(owner, thread)) { event.preventDefault(); openInTab(owner, thread.id); } }}
     onmousedown={(event) => { if (event.button === 1) event.preventDefault(); }}
+    onmouseup={(event) => { if (event.button === 1) event.preventDefault(); }}
     ondblclick={() => void openToWrite()}
     onkeydown={rowKey}
   >

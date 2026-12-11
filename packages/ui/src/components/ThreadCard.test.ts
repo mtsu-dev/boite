@@ -527,3 +527,17 @@ test('an unreachable machine is said once: by the card head above, by its place,
   const host = hostMark(machine.label, 'offline');
   expect(await showRow({ where: { project: project.name, host, text: `${project.name} ${host.text}` } })).toMatchObject({ chips: 0, places: 1 });
 });
+
+test('a middle click on a row keeps its release from pasting the primary selection into the message box', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  const row = document.querySelector<HTMLElement>('[data-testid=thread-row]')!;
+  for (const type of ['mousedown', 'mouseup']) {
+    const event = new MouseEvent(type, { button: 1, bubbles: true, cancelable: true });
+    row.dispatchEvent(event);
+    expect(event.defaultPrevented, type).toBe(true);
+  }
+  const left = new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true });
+  row.dispatchEvent(left);
+  expect(left.defaultPrevented).toBe(false);
+});

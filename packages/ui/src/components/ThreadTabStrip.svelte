@@ -84,6 +84,7 @@
           onclick={() => { if (!active) showTab(tab); }}
           onauxclick={(event) => middle(event, tab)}
           onmousedown={(event) => { if (event.button === 1) event.preventDefault(); }}
+          onmouseup={(event) => { if (event.button === 1) event.preventDefault(); }}
           onkeydown={(event) => onkey(event, index)}>
           {#if row.unread && !active}<span class="dot" aria-hidden="true"></span>{/if}
           <span class="name ui-label">{title}</span>
