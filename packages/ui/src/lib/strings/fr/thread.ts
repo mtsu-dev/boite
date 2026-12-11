@@ -47,6 +47,7 @@ export const fr: Translation = {
     cacheChipCold: 'Cache de prompt froid',
     cacheColdNote: 'Le fournisseur ne garde plus cette conversation : le prochain message paie à nouveau toute son entrée.',
     cacheCold: 'froid',
+    cacheColdChip: 'cache froid',
     cacheLeft: (left: string) => `encore ${left}`,
     cacheMaybe: (left: string) => `peut-être · ${left}`,
     cacheSwitched: 'Modèle ou compte changé.',
