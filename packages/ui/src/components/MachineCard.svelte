@@ -90,7 +90,7 @@
   });
 </script>
 
-<svelte:element this={pickable ? 'button' : 'div'} class="machine card" class:pickable class:selected={pickable && selected} aria-pressed={pickable ? selected : undefined} aria-label={pickable ? strings.taskManager.machine.show(machineName(machine)) : undefined} data-testid="task-manager-machine" data-machine-id={machine.id} onclick={pickable ? onselect : undefined}>
+<svelte:element this={pickable ? 'button' : 'div'} role={pickable ? undefined : 'group'} class="machine card" class:pickable class:selected={pickable && selected} aria-pressed={pickable ? selected : undefined} aria-label={pickable ? strings.taskManager.machine.show(machineName(machine)) : undefined} data-testid="task-manager-machine" data-machine-id={machine.id} onclick={pickable ? onselect : undefined}>
   <span class="head">
     <span class="icon"><MachineIcon icon={machine.icon} os={store.core?.os} size={18} /></span>
     <span class="name"><span class="ui-label">{machineName(machine)}</span>{#if details}<small title={details}>{details}</small>{/if}</span>
