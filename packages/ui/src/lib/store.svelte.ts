@@ -1,5 +1,5 @@
 import { startDiagnosticsReport } from './diagnostics-report';
-import { RpcErrorCode, type AgentShape, type Message, type MessageId, type PermissionMode, type ProjectId, type ProviderId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { RpcErrorCode, type AgentShape, type Message, type MessageId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Client } from './client';
 import { RpcFailure, wasClosed, wasDropped, wasUnreachable } from './rpc-error';
 import { strings } from './strings';
@@ -30,68 +30,11 @@ import type { DisplayImages } from './store/display-images';
 import type { Threads } from './store/threads.svelte';
 import type { Workbench } from './store/workbench.svelte';
 import type { Workflows } from './store/workflows.svelte';
+import type { Draft } from './store/types';
 
 export type Page = 'chat' | 'settings' | 'agents' | 'home';
 export type { SettingsTab } from './settings-tabs';
-
-/** A login process the core runs for one account, as `account.login` reports it. */
-export interface LoginState {
-  state: 'running' | 'failed';
-  /** The last line the provider CLI printed. */
-  output: string;
-  /** The first https link it printed, once there is one. */
-  url: string | null;
-  exitCode: number | null;
-}
-
-/** A thread that exists only in the UI until its first message is sent. */
-export interface Draft {
-  /** Which draft this is: a project can hold several. Absent only on drafts made before ids existed, keyed by their project. */
-  id?: string;
-  /** When the draft was opened, which orders the list of drafts, newest first. */
-  createdAt?: number;
-  /**
-   * Null is the drafts project before the core made it: the first send asks
-   * for it with `projects.drafts`, so opening the app writes nothing to disk.
-   */
-  projectId: ProjectId | null;
-  /** The first send starts the thread in a git worktree of the project, on a branch of its own. */
-  worktree: boolean;
-  /** The composer switch was chosen explicitly; project changes preserve it. */
-  worktreeExplicit?: true;
-  /**
-   * The first send starts an incognito conversation. Only in the drafts: the
-   * draft drops it on its way to a project, and it is never saved on the device.
-   */
-  incognito?: true;
-}
-
-/** What the composer sends a message with. */
-export interface Choice {
-  providerId: ProviderId;
-  accountId: string;
-  permissionMode: PermissionMode;
-  model: string | null;
-  /** A level id of that model, or null for the model's own default. */
-  effort: string | null;
-  speed?: string | null;
-}
-
-/** What the picker hands back: the instance and model together, or an effort alone. */
-export interface PickPatch {
-  providerId?: ProviderId;
-  accountId?: string;
-  model?: string | null;
-  effort?: string | null;
-  speed?: string | null;
-}
-
-/**
- * What one `files.*` call answers with: the value, or the sentence the surface
- * that asked prints instead. A refused path belongs to that surface, not to the
- * app's toast, so these calls hand the message back rather than raising it.
- */
-export type FileAnswer<T> = { ok: true; value: T } | { ok: false; error: string; inaccessible?: true; outside?: true };
+export type { Choice, Draft, FileAnswer, LoginState, PickPatch } from './store/types';
 
 /** What the toast says, and how long it stays. */
 type ShownError = { message: () => string /* read when shown: it follows the language */; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean; device?: true };
