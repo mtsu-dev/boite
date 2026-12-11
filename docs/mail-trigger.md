@@ -47,15 +47,19 @@ In the mochi's settings, open **Triggers**, then **Add trigger** and **Mail**:
    ([below](#create-your-own-google-client)) and shows the redirect address
    it must accept; paste them from the local app or over an encrypted
    connection. Google's page opens in your browser and the mailbox shows as
-   **Gmail, not connected**; once you allow access, it shows as **Gmail,
+   **Gmail, not connected**, with **Open the sign-in page** and **Cancel**
+   until you finish; once you allow access, it shows as **Gmail,
    read-only**. If the Gmail server is already
-   connected, **Connect** links the mailbox at once.
+   connected, **Connect** links the mailbox at once. The client is the Gmail
+   server's: you enter it once, here or in **Connectors**.
 3. Under **Which mails**, choose **All** or **All but Gmail's Promotions**.
 4. Under **Sorting**, keep **Each mail wakes the mochi**, or choose **A small
    model sorts first** and pick the **Sorting model**
    ([below](#let-a-small-model-sort-first)).
-5. Fill in **What should the mochi do?** and the **Cooldown (seconds)**, then
-   **Save**.
+5. Fill in **What should the mochi do?** and the **Cooldown (seconds)**, the
+   least time between two wakes, then **Save**. Save waits until a mailbox
+   is connected or waiting for its sign-in; **Escape** or **Cancel** drops
+   the form, asking first if you typed in it.
 
 **Test** wakes the mochi with a sample mail and reads nothing from your
 mailbox.

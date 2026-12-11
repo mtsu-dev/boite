@@ -1,16 +1,18 @@
 <script lang="ts">
-  import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailFilter, type AgentMailTriage, type AgentMailTriageModel, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource } from '@boite/contracts';
-  import { Files, GitPullRequest, Mail, Webhook } from '@lucide/svelte';
-  import { untrack } from 'svelte';
+  import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailFilter, type AgentMailTriage, type AgentMailTriageModel, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource, type McpAuthStatus } from '@boite/contracts';
+  import { Check, Copy, Files, GitPullRequest, LogIn, Mail, Webhook } from '@lucide/svelte';
+  import { tick, untrack } from 'svelte';
   import { accountName } from '../../lib/account-name';
   import { mailboxLabel, triggerPatterns } from '../../lib/agent-trigger';
   import type { AgentsView } from '../../lib/agents.svelte';
+  import { copyText } from '../../lib/clipboard';
   import { confirm } from '../../lib/confirm.svelte';
   import { errorText } from '../../lib/errors';
+  import { besideCore } from '../../lib/gateway-dashboard';
   import { openExternal } from '../../lib/links';
   import { lockedBy } from '../../lib/policy';
   import { RpcFailure } from '../../lib/rpc-error';
-  import { fill, strings } from '../../lib/strings';
+  import { strings } from '../../lib/strings';
   import Menu from '../Menu.svelte';
   import PolicyLock from '../PolicyLock.svelte';
 
@@ -26,6 +28,7 @@
   const openedRevision = initial?.revision;
   const source = initial?.source;
   const t = $derived(strings.agents.triggers);
+  const uid = $props.id();
   const granted = $derived(view.snapshot?.profiles.find(agent => agent.id === agentId)?.projectIds ?? []);
   const projects = $derived(view.store.projects.filter(project => granted.includes(project.id) && !project.archived));
   const mailboxes = $derived((view.snapshot?.mailboxes ?? []).filter(box => box.agentId === agentId));
@@ -57,7 +60,31 @@
   let clientId = $state('');
   let clientSecret = $state('');
   let connecting = $state(false);
-  let signingIn = $state(false);
+  /** A refusal of the pasted client, said under its fields and gone once they change. */
+  let clientError = $state('');
+  let copied = $state(false);
+  let formEl = $state<HTMLFormElement>();
+  /**
+   * The mailbox's Gmail server sign-in, as Connectors shows it (`mcp.oauth.status`): one pending state for both,
+   * with its page and its Cancel, so a second Connect never starts a second sign-in.
+   */
+  let signIn = $state.raw<McpAuthStatus | null>(null);
+  const signInServer = $derived(kind === 'mail' && mailbox?.status !== 'connected' ? mailbox?.serverId ?? null : null);
+  const signingIn = $derived(signIn?.state === 'pending' && signIn.id === signInServer);
+  const signInPage = $derived(signingIn && signIn?.url !== undefined && /^https?:\/\//i.test(signIn.url) ? signIn.url : undefined);
+  $effect(() => {
+    const client = view.store.client;
+    const id = signInServer;
+    signIn = null;
+    if (!client || !id || !view.store.owner) return;
+    let live = true;
+    const refresh = () => void client.call('mcp.oauth.status', { id }).then(next => { if (live) signIn = next; }, () => undefined);
+    const off = client.on('mcp.changed', refresh);
+    refresh();
+    return () => { live = false; off(); };
+  });
+  /** What was typed: Escape asks before it drops the form. */
+  const typed = $derived(name !== (initial?.name ?? '') || prompt !== (initial?.prompt ?? '') || !!clientId.trim() || !!clientSecret.trim());
   /** The sort: a model the mochi may run reads each mail first (`agents.mail.models`, small families first). */
   let sorting = $state(source?.kind === 'mail' && source.triage !== undefined);
   let triage = $state<AgentMailTriage | null>(source?.kind === 'mail' ? source.triage ?? null : null);
@@ -111,6 +138,7 @@
     if (!client || connecting) return;
     connecting = true;
     view.error = '';
+    clientError = '';
     const pasted = askClient ? { client: { clientId: clientId.trim(), clientSecret: clientSecret.trim() } } : {};
     try {
       const result = await client.call('agents.mail.connect', mailbox ? { mailboxId: mailbox.id, ...pasted } : { agentId, ...pasted });
@@ -118,26 +146,60 @@
       askClient = false;
       clientId = '';
       clientSecret = '';
-      if (result.url !== undefined) {
-        await openExternal(result.url);
-        signingIn = true;
-      }
+      if (result.url !== undefined) await openExternal(result.url);
       await view.refresh();
+      return true;
     } catch (error) {
       const data = error instanceof RpcFailure ? error.data as { field?: unknown; redirectUri?: unknown } | undefined : undefined;
       if (typeof data?.redirectUri === 'string') redirectUri = data.redirectUri;
       if (data?.field === 'client' && !askClient) askClient = true;
+      else if (data?.field === 'client') clientError = clientRefusal(errorText(error));
       else view.error = errorText(error);
+      return false;
     } finally {
       connecting = false;
+      // The Gmail server it installs grows Connectors above: the form stays in view.
+      await tick();
+      formEl?.scrollIntoView?.({ block: 'nearest' });
     }
+  }
+
+  /** The core names the field for its logs (`client.clientId: ...`); the form says what to enter. */
+  function clientRefusal(message: string): string {
+    if (message.startsWith('client.clientId:')) return t.clientIdInvalid;
+    if (message.startsWith('client.clientSecret:')) return t.clientSecretInvalid;
+    return message.replace(/^client(\.\w+)?: /, '');
+  }
+
+  async function copyRedirect() {
+    copied = await copyText(redirectUri);
+  }
+
+  /** Cancels the sign-in in progress, here as in Connectors; an earlier connection of the server stays. */
+  async function cancelSignIn() {
+    const client = view.store.client;
+    if (!client || !signInServer) return;
+    try { await client.call('mcp.oauth.disconnect', { id: signInServer }); }
+    catch (error) { view.error = errorText(error); }
+  }
+
+  async function cancel() {
+    if (typed && !await confirm.ask({ title: t.discardTitle, body: t.discardBody, confirmLabel: t.discard, cancelLabel: strings.common.cancel, danger: true })) return;
+    oncancel();
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+    // The form, not the sheet or the panel around it.
+    event.preventDefault();
+    event.stopPropagation();
+    void cancel();
   }
 
   async function disconnect() {
     if (!mailbox) return;
     const yes = await confirm.ask({ title: t.disconnectTitle, body: t.disconnectBody, confirmLabel: t.disconnect, cancelLabel: strings.common.cancel, danger: true });
     if (!yes) return;
-    signingIn = false;
     await view.call('agents.mail.disconnect', { mailboxId: mailbox.id });
   }
 
@@ -155,6 +217,8 @@
       source = { kind, projectId: selectedProjectId, events };
     } else if (kind === 'mail' && mailbox) {
       if (sorting && !triage) return;
+      // A client pasted but not sent yet goes first: Save never drops it.
+      if (askClient && mailbox.status !== 'connected' && clientId.trim() && clientSecret.trim() && !await connect()) return;
       source = { kind, mailboxId: mailbox.id, filter, ...(sorting && triage ? { triage } : {}) };
     } else if (kind !== 'webhook') return;
     if (initial?.hasSecret && kind !== 'webhook') {
@@ -167,7 +231,9 @@
   }
 </script>
 
-<form class="card agents-form agent-schedule" onsubmit={event => { event.preventDefault(); void save(); }} data-testid="trigger-form">
+<!-- Escape cancels the form as Cancel does; an open menu inside keeps its own Escape. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<form bind:this={formEl} class="card agents-form agent-schedule" onsubmit={event => { event.preventDefault(); void save(); }} onkeydown={keydown} data-testid="trigger-form">
   <fieldset class="agent-field">
     <legend>{t.source}</legend>
     <div class="segmented" role="group" aria-label={t.source}>
@@ -211,7 +277,7 @@
         {#if mailboxes.length > 1}
           <Menu placement="bottom" label={t.pickMailbox} testid="trigger-mailbox"
             items={mailboxes.map(box => ({ id: box.id, label: mailboxLabel(box), checked: mailbox?.id === box.id, radio: true }))}
-            onpick={id => { mailboxId = id; signingIn = false; }}>
+            onpick={id => { mailboxId = id; }}>
             {mailbox ? mailboxLabel(mailbox) : t.pickMailbox}
           </Menu>
         {:else}
@@ -219,6 +285,9 @@
         {/if}
         {#if mailbox?.status === 'connected'}
           <button type="button" class="small ghost" disabled={view.pending} onclick={() => void disconnect()} data-testid="trigger-mail-disconnect">{t.disconnect}</button>
+        {:else if signingIn}
+          {#if signInPage}<a class="button small" href={signInPage} target="_blank" rel="noreferrer" data-testid="trigger-mail-open"><LogIn size={14} />{strings.mcp.signIn.open}</a>{/if}
+          <button type="button" class="small ghost" onclick={() => void cancelSignIn()} data-testid="trigger-mail-cancel">{strings.common.cancel}</button>
         {:else}
           <button type="button" class="small" disabled={connecting || mailLocked || (askClient && (!clientId.trim() || !clientSecret.trim()))}
             onclick={() => void connect()} data-testid="trigger-mail-connect">{mailbox?.status === 'lost' ? t.reconnect : t.connect}</button>
@@ -226,17 +295,27 @@
         {/if}
       </div>
       {#if mailbox?.status === 'lost'}<p class="hint failed">{t.mailboxLost}</p>{/if}
-      {#if askClient && mailbox?.status !== 'connected'}
+      {#if askClient && mailbox?.status !== 'connected' && !signingIn}
         <p class="hint" data-testid="trigger-mail-client-hint">{t.clientHint}</p>
-        {#if redirectUri}<p class="hint redirect-uri" data-testid="trigger-mail-redirect">{fill(t.clientRedirect, { redirect: redirectUri })}</p>{/if}
+        {#if redirectUri}
+          <div class="agent-field"><span>{t.clientRedirect}</span>
+            <div class="redirect-line">
+              <code class="redirect-uri" data-testid="trigger-mail-redirect">{redirectUri}</code>
+              <button type="button" class="small ghost icon" title={copied ? t.copied : t.copyRedirect} aria-label={copied ? t.copied : t.copyRedirect} onclick={() => void copyRedirect()} data-testid="trigger-mail-redirect-copy">
+                {#if copied}<Check size={14} strokeWidth={1.75} />{:else}<Copy size={14} strokeWidth={1.75} />{/if}
+              </button>
+            </div>
+          </div>
+        {/if}
         <label class="agent-field">{t.clientId}
-          <input type="text" bind:value={clientId} autocomplete="off" spellcheck="false" data-testid="trigger-mail-client-id" />
+          <input type="text" bind:value={clientId} oninput={() => { clientError = ''; }} autocomplete="off" spellcheck="false" data-testid="trigger-mail-client-id" />
         </label>
         <label class="agent-field">{t.clientSecret}
-          <input type="password" bind:value={clientSecret} autocomplete="off" data-testid="trigger-mail-client-secret" />
+          <input type="password" bind:value={clientSecret} oninput={() => { clientError = ''; }} autocomplete="off" data-testid="trigger-mail-client-secret" />
         </label>
+        {#if clientError}<p class="hint failed" role="alert" data-testid="trigger-mail-client-error">{clientError}</p>{/if}
       {/if}
-      <p class="hint">{signingIn && mailbox?.status !== 'connected' ? t.signInOpened : t.signInHint}</p>
+      <p class="hint" data-testid="trigger-mail-sign-in-hint">{signingIn ? (besideCore(view.store) ? t.signInOpened : strings.mailAccess.elsewhere) : t.signInHint}</p>
     </div>
     <div class="agent-field"><span>{t.filter}</span>
       <Menu placement="bottom" label={t.filter} testid="trigger-mail-filter"
@@ -275,15 +354,17 @@
     {/if}
   {/if}
   <label class="agent-field">{t.task}
-    <textarea rows="2" bind:value={prompt} required maxlength={4000} data-testid="trigger-prompt"></textarea>
+    <textarea rows="2" bind:value={prompt} required maxlength={4000} placeholder={t.taskExamples[kind]} data-testid="trigger-prompt"></textarea>
   </label>
   <label class="agent-field">{t.cooldown}
-    <input type="number" bind:value={cooldownSeconds} min={1} max={86400} required data-testid="trigger-cooldown" />
+    <input type="number" bind:value={cooldownSeconds} min={1} max={86400} required aria-describedby="{uid}-cooldown" data-testid="trigger-cooldown" />
+    <span class="hint" id="{uid}-cooldown">{t.cooldownHint}</span>
   </label>
   <div class="agent-actions">
     <button type="submit" class="primary small" disabled={view.pending || !filled || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
-    <button type="button" class="ghost small" onclick={oncancel}>{strings.common.cancel}</button>
+    <button type="button" class="ghost small" onclick={() => void cancel()}>{strings.common.cancel}</button>
   </div>
+  {#if kind === 'mail' && !mailbox}<p class="hint" data-testid="trigger-save-hint">{t.saveNeedsMailbox}</p>{/if}
 </form>
 
 <style>
@@ -301,7 +382,8 @@
   .mailbox-name { min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
   .mailbox-field .hint { margin: 0; }
   .hint.failed { color: var(--color-danger); }
-  .hint.redirect-uri { overflow-wrap: anywhere; user-select: text; }
+  .redirect-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .redirect-uri { min-width: 0; font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; user-select: all; padding: 2px 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-2); }
   .hint.models-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
   .hint.models-failed button { min-height: var(--control-touch); }
   @media (max-width: 480px) {
