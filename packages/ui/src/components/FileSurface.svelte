@@ -13,6 +13,9 @@
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
+  import { saveAttachmentUrl } from '../lib/attachment-save';
+  import { desktopShell } from '../lib/shell-platform';
+  import { errorText } from '../lib/errors';
   import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
   import { codeLanguage, codeRow, highlightCode } from '../lib/code-highlight';
 
@@ -120,6 +123,9 @@
     }
   }
 
+  /** Where the app saved the file shown: the binary's Download then says so. */
+  let saved = $state<{ path: string; at: string } | null>(null);
+
   /** A text file leaves as what the editor shows, unsaved edits included, through the browser's own download. */
   function downloadText(): void {
     if (content?.kind !== 'text') return;
@@ -130,6 +136,20 @@
     link.click();
     // Firefox and Safari start the download after this task, so the URL lives a second.
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /**
+   * The app saves a file it cannot show into Downloads, as it does a file of
+   * the chat: its webview would hand the link to the system browser. A
+   * browser downloads it through the link itself.
+   */
+  async function downloadBinary(event: MouseEvent, file: { path: string; url: string }): Promise<void> {
+    if (!desktopShell()) return;
+    event.preventDefault();
+    try {
+      const result = await saveAttachmentUrl(baseName(file.path), file.url, false);
+      if (result) saved = { path: result.path, at: file.path };
+    } catch (reason) { store.error = errorText(reason); }
   }
 
   async function save(): Promise<void> {
@@ -504,9 +524,9 @@
     <div class="blob" data-testid="file-binary">
       <p class="notice">{strings.files.binary}</p>
       <p class="meta mono">{content.mime}</p>
-      <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download">
+      <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download" title={saved?.at === content.path ? saved.path : undefined} onclick={(event) => downloadBinary(event, content)}>
         <Download size={13} strokeWidth={1.75} />
-        <span class="ui-label">{strings.files.download}</span>
+        <span class="ui-label">{saved?.at === content.path ? strings.artifacts.saved : strings.files.download}</span>
       </a>
     </div>
   {/if}
