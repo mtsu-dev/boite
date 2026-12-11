@@ -700,7 +700,9 @@ export class Models {
    * What the composer opens on: the remembered provider and account when they
    * still exist, else the first available agent that can answer now (an
    * account signed in, or free models that need none) before the built-in
-   * test agent, else the first available provider and its first account.
+   * test agent, else an available one with an account that may still run.
+   * An account nobody signed in to is never picked for a new prompt: with
+   * nothing else the chip reads Connect an AI.
    */
   defaultChoice(): Choice | null {
     const s = this.ctx.store;
@@ -711,8 +713,7 @@ export class Models {
     const provider =
       (remembered?.available ? remembered : null) ??
       offered.find((p) => p.protocol !== 'echo' && connected(p, s.accountsOf(p.id))) ??
-      offered.find((p) => p.available && s.accountsOf(p.id).length > 0) ??
-      offered.find((p) => s.accountsOf(p.id).length > 0) ??
+      offered.find((p) => p.available && s.usableAccountOf(p.id) !== null) ??
       null;
     if (!provider) return null;
     // The remembered account while it can run, else one that can, else any to sign in again.
