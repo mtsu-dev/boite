@@ -21,8 +21,9 @@ on the desktop and on a phone connected as the owner.
   system, how long the core has run and the log files with their sizes.
 - Problems: warnings and errors of the last 24 hours, grouped by kind, errors
   first. It shows only when there is one. A row says what happened in the
-  app's language; open it to see the latest log line, where it came from and
-  the threads it touched.
+  app's language, and a sign-in problem names the provider of the account;
+  open it to see the latest log line, where it came from and the threads it
+  touched.
 - Log: press Show the log to see the records, newest at the bottom. Filter by
   Level, Source, Thread, text and Period. New records appear while it is open.
   Load older goes further back.

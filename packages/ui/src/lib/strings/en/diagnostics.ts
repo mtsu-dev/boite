@@ -48,6 +48,13 @@ export const strings = {
       'turn.failed.stderr': 'An agent stopped with an error.',
       'turn.settlement.abandoned': 'A finished turn could not be recorded completely.',
     },
+    /** The same sentences naming the provider of the account, when the machine's line names one: `{provider}` is its name. */
+    providerEvents: {
+      'account.status': 'A {provider} account is no longer signed in, or its sign-in stopped working.',
+      'account.auth-rejected': '{provider} refused an account’s sign-in.',
+      'account.login.failed': 'A {provider} sign-in did not finish.',
+      'quota.read-failed': 'The usage limits of a {provider} account could not be read.',
+    },
     /** Over the machine's own line, under an expanded problem. */
     logLine: 'Log line',
     times: '{count}×',

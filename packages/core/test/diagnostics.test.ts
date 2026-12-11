@@ -270,6 +270,17 @@ test('a problem shows its newest message, also when two records share their mill
   } finally { await harness.stop(); }
 });
 
+test('a sign-in problem carries the provider its newest record names', async () => {
+  const harness = await startTestCore();
+  try {
+    const at = Date.now();
+    harness.core.logs.record('warn', 'Account a1 of codex went from ok to unauthenticated', { source: 'accounts', event: 'account.status', data: { accountId: 'a1', providerId: 'codex' } }, at - 1000);
+    harness.core.logs.record('warn', 'Account a2 of opencode went from ok to unauthenticated', { source: 'accounts', event: 'account.status', data: { accountId: 'a2', providerId: 'opencode' } }, at);
+    const summary = await harness.core.diagnostics.summary({});
+    expect(summary.problems.find(problem => problem.event === 'account.status')).toMatchObject({ count: 2, providerId: 'opencode' });
+  } finally { await harness.stop(); }
+});
+
 test('an issue is a draft until submitted, and without gh the user gets a prefilled link', async () => {
   const harness = await startTestCore();
   try {
