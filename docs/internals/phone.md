@@ -371,8 +371,10 @@ files and tools (the right panel), pin, rename, find in this thread, Subagents
 when the thread has some, archive and delete, and the `...` button of a row in
 the list offers the same actions a thread keeps on a phone, with Mark done in
 the list. A new title by the agent, moving to a project, the path,
-coordination and the terminal stay on the desktop. A draft's header shows its
-"New thread" label.
+coordination and the terminal stay on the desktop. A draft has no name yet:
+its header draws no title, only Back and its Incognito switch
+(`components/ThreadHeader.svelte`), and its screen's own heading asks what to
+do, over its project and machine.
 
 Under a conversation, the copy, edit and retry buttons show under the last
 prompt and the last answer; any other message shows its row when tapped, until
