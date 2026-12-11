@@ -70,6 +70,8 @@
 /* A touch screen has no hover to reveal it: the bar sits above the diagram rather than over it. */
 @media (hover: none) {
   .md-diagram-bar { position: static; justify-content: flex-end; margin-bottom: 4px; padding: 0; background: none; opacity: 1; pointer-events: auto; }
+  /* A finger's target, as the rest of the phone's controls: 12 px words were hit in 34 by 18. */
+  .md-diagram-bar > button { min-width: var(--touch-target); min-height: var(--touch-target); }
 }
 
 /* A ```view block's page (lib/view-block.ts). The frame reaches past the
@@ -135,8 +137,10 @@ div.md-math:not(.md-drawn) { white-space: pre-wrap; }
 .md-native:focus-within > .md-diagram-bar { opacity: 1; pointer-events: auto; }
 /* A drawn native block has no outer box: its bar keeps its own slim row above
    the figure so it overlaps neither the block above nor the first bar/card below,
-   fading in on pointer hover or keyboard focus without shifting layout. */
-.md-native[data-view='diagram'] > .md-diagram-bar {
+   fading in on pointer hover or keyboard focus without shifting layout. Its
+   source keeps that row too: over the code's corner, Block and Copy hid the
+   end of its first line. */
+.md-native > .md-diagram-bar {
   position: static;
   justify-content: flex-end;
   margin-bottom: 4px;
