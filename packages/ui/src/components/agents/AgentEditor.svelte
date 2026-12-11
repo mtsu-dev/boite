@@ -3,7 +3,7 @@
   import { secureId } from '../../lib/secure-id';
   import { onMount, untrack } from 'svelte';
   import { Dices, ImagePlus, Lock, Palette, RotateCcw } from '@lucide/svelte';
-  import { AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, joinMergedInstructions, mergedInstructionsParts, type AgentProfile, type AgentRights as Rights, type AgentSelection as ExecutionSelection, type RpcParams } from '@boite/contracts';
+  import { AGENT_NAME_MAX, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, joinMergedInstructions, mergedInstructionsParts, type AgentProfile, type AgentRights as Rights, type AgentSelection as ExecutionSelection, type RpcParams } from '@boite/contracts';
   import { agentPictures, pictureDataUrl } from '../../lib/agent-pictures.svelte';
   import { Autosave, TYPING_MS } from '../../lib/autosave.svelte';
   import { fill, strings } from '../../lib/strings';
@@ -106,6 +106,8 @@
 
   const labels = $derived(strings.agents);
   const creating = !initial.record;
+  /** A paired device reads a mochi's identity and saves none of it (`agents.profile.save` is the owner's), as AgentRuntimeSettings locks its part. */
+  const locked = $derived(!creating && !view.store.owner);
   const provider = $derived(host.providerOf(selection.providerId));
   const effort = $derived(host.modelOf(selection)?.effort);
   const hostMachine = $derived(workspace.machines.find(m => m.store === host));
@@ -325,17 +327,17 @@
       <div class="agent-portrait">
         <AgentAvatar kind="profile" id={profile?.id ?? ''} {name} avatar={avatar()} size={72} lit={avatarLit({ open: true })} />
         <div class="agent-portrait-tools">
-          <button type="button" class="ghost icon small" title={labels.robot.shuffle} aria-label={labels.robot.shuffle} onclick={() => wearRobot(shuffledRobot(secureId(), robot.family))} data-testid="robot-shuffle"><Dices size={15} strokeWidth={1.75} /></button>
-          <button type="button" class="ghost icon small" class:active={dressing} aria-pressed={dressing} title={labels.robot.customize} aria-label={labels.robot.customize} onclick={() => { dressing = !dressing; }} data-testid="robot-customize"><Palette size={15} strokeWidth={1.75} /></button>
+          <button type="button" class="ghost icon small" disabled={locked} title={labels.robot.shuffle} aria-label={labels.robot.shuffle} onclick={() => wearRobot(shuffledRobot(secureId(), robot.family))} data-testid="robot-shuffle"><Dices size={15} strokeWidth={1.75} /></button>
+          <button type="button" class="ghost icon small" class:active={dressing} aria-pressed={dressing} disabled={locked} title={labels.robot.customize} aria-label={labels.robot.customize} onclick={() => { dressing = !dressing; }} data-testid="robot-customize"><Palette size={15} strokeWidth={1.75} /></button>
           <!-- Any image of the owner's in place of the robot: a file on the desktop, the gallery or the camera on a phone. -->
-          <button type="button" class="ghost icon small" class:active={!!picture} disabled={importing} title={labels.robot.picture} aria-label={labels.robot.picture} onclick={() => pictureInput?.click()} data-testid="agent-picture"><ImagePlus size={15} strokeWidth={1.75} /></button>
+          <button type="button" class="ghost icon small" class:active={!!picture} disabled={importing || locked} title={labels.robot.picture} aria-label={labels.robot.picture} onclick={() => pictureInput?.click()} data-testid="agent-picture"><ImagePlus size={15} strokeWidth={1.75} /></button>
           <input bind:this={pictureInput} class="agent-picture-input" type="file" accept={AGENT_PICTURE_TYPES.join(',')} tabindex="-1" aria-hidden="true"
             oninput={event => event.stopPropagation()}
             onchange={event => { event.stopPropagation(); const input = event.currentTarget; const file = input.files?.[0]; input.value = ''; void importPicture(file); }}
             data-testid="agent-picture-input" />
         </div>
       </div>
-      <label class="agent-field agent-identity-name">{labels.name}<input required maxlength="200" bind:value={name} placeholder={labels.namePlaceholder} data-testid="agent-name" /></label>
+      <label class="agent-field agent-identity-name">{labels.name}<input required maxlength={AGENT_NAME_MAX} bind:value={name} placeholder={labels.namePlaceholder} readonly={locked} class:agent-locked-field={locked} data-testid="agent-name" /></label>
     </div>
     {#if dressing}
       <div class="agent-dressing">
@@ -344,7 +346,7 @@
       </div>
     {/if}
 
-    {#if embedded}<label class="agent-field">{#if merged}<span>{labels.domain}<small class="hint">{labels.roleHint}</small></span>{:else}{labels.domain}{/if}<input bind:value={domain} maxlength="500" placeholder={labels.rolePlaceholder} readonly={!!builtin} class:agent-locked-field={!!builtin} data-testid="agent-domain" /></label>{/if}
+    {#if embedded}<label class="agent-field">{#if merged}<span>{labels.domain}<small class="hint">{labels.roleHint}</small></span>{:else}{labels.domain}{/if}<input bind:value={domain} maxlength="500" placeholder={labels.rolePlaceholder} readonly={!!builtin || locked} class:agent-locked-field={!!builtin || locked} data-testid="agent-domain" /></label>{/if}
     {#if embedded && profile}<AgentDomains {view} agentId={profile.id} onlist={list => { domainCount = list.domains.length; }} {onnotebook} />{/if}
     {#if mergeText}
       <label class="agent-field"><span>{labels.commonRules}<small class="hint">{labels.commonRulesHint}</small></span><textarea bind:value={() => ownRules, value => { ownRules = value; instructions = joinMergedInstructions(mergeText, value); }} rows="4" maxlength={32000 - mergeText.boite.length - 2} data-testid="agent-instructions"></textarea></label>
@@ -353,7 +355,7 @@
         <pre>{mergeText.boite}</pre>
       </details>
     {:else}
-      <label class="agent-field"><span>{creating ? labels.whatItDoes : merged ? labels.commonRules : labels.instructions}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{:else if merged}<small class="hint">{labels.commonRulesHint}</small>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin} class:agent-locked-field={!!builtin} data-testid="agent-instructions"></textarea></label>
+      <label class="agent-field"><span>{creating ? labels.whatItDoes : merged ? labels.commonRules : labels.instructions}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{:else if merged}<small class="hint">{labels.commonRulesHint}</small>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin || locked} class:agent-locked-field={!!builtin || locked} data-testid="agent-instructions"></textarea></label>
     {/if}
     {#if builtin}<p class="hint agent-locked" data-testid="agent-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.builtin.locked}</p>{/if}
     <!-- The projects it looks after: it follows their threads, starts new ones and answers for them. -->

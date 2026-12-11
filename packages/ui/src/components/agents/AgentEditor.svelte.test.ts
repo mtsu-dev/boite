@@ -28,6 +28,8 @@ const profile: AgentProfile = {
 /** A view whose saves go through `call`, each returning the record one revision on. */
 function viewOf(record: AgentProfile, store: object) {
   const call = vi.fn(async (_method: string, params: { value: Partial<AgentProfile> }) => ({ ...record, ...params.value, revision: record.revision + call.mock.calls.length }));
+  // A stub store is the owner's, as a desktop's.
+  if (!('owner' in store)) Object.assign(store, { owner: true });
   const view = { snapshot: { profiles: [record], limits: {} }, store, call, save: (method: string, params: () => { value: Partial<AgentProfile> }) => call(method, params()), pending: false };
   return { call, view: view as unknown as AgentsView };
 }
@@ -358,6 +360,25 @@ test('an agent\'s identity and model, edited side by side in its Settings tab, b
   await idle();
   expect(document.querySelector<HTMLElement>('[data-testid=agent-editor] [data-testid=save-status]')?.dataset.state).toBe('invalid');
   expect(profile().name).toBe('Ada L.');
+});
+
+test('a paired device reads a mochi\'s identity without editing it, and the name stops at the core\'s limit', async () => {
+  const client = new FakeClient({ delayMs: 0, principal: 'session' });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  const view = new AgentsView(store);
+  await view.refresh();
+  const record: AgentProfile = { id: 'agent-phone', revision: 1, createdAt: 1, updatedAt: 1, name: 'Phone Test', domain: '', instructions: 'Sum up the issues.', avatar: '', selection: { providerId: 'echo', accountId: 'a-echo', model: null, effort: null, permissionMode: 'default' }, status: 'active' } as AgentProfile;
+  const editor = mount(AgentEditor, { target: document.body, props: { view, record, embedded: true, ondone: () => {}, oncancel: () => {} } });
+  cleanup = async () => { await unmount(editor); view.close(); store.detach(); client.close(); };
+  await idle();
+  const name = document.querySelector<HTMLInputElement>('[data-testid=agent-name]')!;
+  expect(name.readOnly).toBe(true);
+  expect(name.maxLength).toBe(100);
+  expect(document.querySelector<HTMLTextAreaElement>('[data-testid=agent-instructions]')!.readOnly).toBe(true);
+  expect(document.querySelector<HTMLInputElement>('[data-testid=agent-domain]')!.readOnly).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid=robot-shuffle]')!.disabled).toBe(true);
 });
 
 test('a new mochi is free to act: it is created with full access unless the owner picks another mode', async () => {
