@@ -304,10 +304,26 @@ export function canMakeProject(store: Pick<Store, 'projects' | 'owner'>, thread:
   return store.owner && canMove(thread) && project?.kind === 'drafts' && key(thread.cwd) !== key(project.path);
 }
 
+/**
+ * A folder made while the first message was still being typed has a provisional name, the day then `Draft-` and a
+ * code (core's threads/creation.ts), and keeps it: the agent's session is already bound to that path. A project made
+ * of it takes the name a draft's folder gets instead, the day then the first words of the title.
+ */
+const PROVISIONAL = /^(\d{4}-\d{2}-\d{2}) Draft-[a-z0-9]+$/i;
+
+function provisionalProjectName(thread: ThreadSummary): string | null {
+  const day = PROVISIONAL.exec(thread.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '')?.[1];
+  const words = thread.title.split(/\s+/).filter(Boolean).slice(0, 6).join(' ').slice(0, 60).trim();
+  return day && words ? `${day} ${words}` : null;
+}
+
 /** The folder added as a project, then the thread moved there; false when either was refused (the banner says why). */
 export async function makeFolderProject(store: Store, thread: ThreadSummary): Promise<boolean> {
   const project = await store.addProject(thread.cwd, { navigate: false });
-  return project !== null && (await store.move(thread.id, project.id)) !== null;
+  if (project === null) return false;
+  const name = provisionalProjectName(thread);
+  if (name !== null && project.name !== name) await store.renameProject(project.id, name);
+  return (await store.move(thread.id, project.id)) !== null;
 }
 
 /** Answers a pick of `moveItems`' rows; false for any other row. */

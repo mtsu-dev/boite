@@ -204,14 +204,18 @@ Drafts live in `Documents/Boite`, and each
 conversation started there gets a folder of its own, named after the day and
 the first words of its title, such as `2026-09-23 Plan the trip to Lisbon`.
 The agent works in that folder, so what it writes stays with the conversation.
-The folder keeps its name when the title changes later.
+The folder keeps its name when the title changes later. A folder Boite made
+ready while you were still typing the first message keeps a provisional name,
+the day then `Draft-` and a code, since the agent already works there.
 
 - The drafts folder is not a git repository, so the Worktree switch is hidden
   there.
 - Under the message box, Work in a folder of mine opens a folder instead.
 - A draft that grew can become a project: right-click its row, or press and
   hold it on a phone, then Make its folder a project. Its folder is added as
-  a project named after the folder, and the conversation moves into it.
+  a project named after the folder, or after the day and the first words of
+  the title when the folder still has its provisional name, and the
+  conversation moves into it.
 - On Windows, Boite follows a Documents folder that OneDrive or you moved. On
   Linux it reads the Documents folder your desktop sets.
 - A paired phone can start a draft too.
