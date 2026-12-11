@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SurfaceKind } from '../lib/right-panel.svelte';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import { offeredCards, kindName } from '../lib/surface-labels';
   import SurfaceIcon from './SurfaceIcon.svelte';
 
@@ -35,6 +35,7 @@
       <button
         type="button"
         class="card"
+        title={fill(strings.rightPanel.cardTitle, { name: kindName(card.kind), key: card.key })}
         data-testid="launch-{card.kind}" data-preload-view={card.kind === 'agents' ? 'panel-agents' : undefined}
         onclick={() => onlaunch(card.kind)}
         oncontextmenu={(event) => onmenu(event, card.kind)}
@@ -59,6 +60,9 @@
     flex-direction: column;
     gap: var(--space-3);
     animation: rise var(--dur-3) var(--ease-out-quint);
+    /* A card the panel's height cuts fades out at its edge, so the grid reads as more below (a phone held sideways). */
+    mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent);
+    padding-bottom: var(--space-6);
   }
 
   .none {

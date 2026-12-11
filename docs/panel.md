@@ -11,7 +11,9 @@ that runs it.
 
 1. Press the panel icon at the right of the conversation header, or Ctrl+Alt+B.
 2. Pick a surface in the panel's menu. Its search field takes what you type:
-   a few letters keep the surfaces that match, and Enter opens the first.
+   a few letters keep the surfaces that match, and Enter opens the first
+   whose name holds them. In a short window the list scrolls, and the row cut
+   at its foot fades out.
    An empty panel shows a card per surface with its letter in the corner;
    with the pointer or the keyboard in the panel, that letter opens it: B the
    Browser, D the Device panel, M Messages.
@@ -45,9 +47,10 @@ each surface.
 | Subagents | The conversation's subagents and workflow runs ([subagents](subagents.md)). |
 | Messages | What the agents said to each other ([coordination](coordination.md)). |
 
-The menu also offers Project board, the project's todos in columns, and
-Linked threads, which lets other agents find and message this conversation
-([coordination](coordination.md)).
+Below a divider, the menu also offers rows that open no tab: Terminal and
+Project board, drawers under the conversation (the board holds the project's
+todos in columns), and Linked threads, a dialog that lets other agents find
+and message this conversation ([coordination](coordination.md)).
 
 ## Changes and files
 
@@ -129,7 +132,8 @@ machine's project cannot be added to this machine's message.
 - Settings, General, Workspace, The side panel opens on: Its menu, Files
   or Changes.
 - Settings, Appearance, Buttons, Side panel menu hides surfaces you never use.
-  A right click on a card in the menu does the same, and the menu's last row,
+  A right click on a card of the empty panel, or on a surface's row of the
+  menu, does the same, and the menu's last row,
   Customize, leads back there. A phone has no Buttons settings and no
   Customize row.
 

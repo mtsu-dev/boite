@@ -7,6 +7,9 @@
   import { floating } from '../lib/floating';
   import { panelSwitch } from '../lib/panel-switch.svelte';
   import { menuRows, type MenuItem } from '../lib/menu';
+  import { controlMenu } from '../lib/controls';
+  import { CARDS } from '../lib/surface-labels';
+  import type { ControlId } from '../lib/work-prefs.svelte';
 
   /**
    * The open panel's door (`PanelDoor.svelte`): its icon and name with a
@@ -45,7 +48,12 @@
     }
     return kept;
   });
-  const first = $derived(shown.find((item) => !item.separator && !item.disabled));
+  /** What Enter opens: the first row named by the search ("bro" is the Browser), else the first whose line holds it. */
+  const first = $derived.by(() => {
+    const rows = shown.filter((item) => !item.separator && !item.disabled);
+    const needle = fold(query.trim());
+    return (needle && rows.find((item) => fold(item.label).includes(needle))) || rows[0];
+  });
 
   function open(): void {
     items = panelSwitch.items();
@@ -62,6 +70,12 @@
     if (!item || item.disabled) return;
     popover.close();
     panelSwitch.pick(item.id);
+  }
+
+  /** A surface row's right click puts it away, as the empty panel's card does; the other rows keep the browser's menu. */
+  function rowMenu(event: MouseEvent, item: MenuItem): void {
+    const store = panelSwitch.store;
+    if (store && CARDS.some((card) => card.kind === item.id)) controlMenu(event, store, `panel.${item.id}` as ControlId);
   }
 
   function onkeydown(event: KeyboardEvent): void {
@@ -119,7 +133,7 @@
             <div class="separator" role="separator"></div>
           {:else}
             <button type="button" class="row" class:active={item.active} class:first={!!query.trim() && item === first} role="menuitem" disabled={item.disabled}
-              data-row data-value={item.id} data-testid={item.testid} data-preload-view={item.preload} title={item.title} onclick={() => pick(item)}>
+              data-row data-value={item.id} data-testid={item.testid} data-preload-view={item.preload} title={item.title} onclick={() => pick(item)} oncontextmenu={(event) => rowMenu(event, item)}>
               {#if item.glyph}<span class="glyph" aria-hidden="true"><item.glyph size={18} strokeWidth={1.75} /></span>{/if}
               <span class="words">
                 <span class="name ui-label">{item.label}</span>
@@ -145,7 +159,10 @@
   .launcher.closing { animation: pop-out var(--motion-duration) var(--motion-curve); pointer-events: none; }
   .launcher:focus { outline: none; }
   .find { flex: none; margin: var(--space-1); }
-  .rows { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  /* A row the window's height cuts fades out at the card's edge, so it reads as more below; the end padding is as
+     tall as the fade, so scrolled down the last row sits whole above it (CommandPalette.svelte's list). */
+  .rows { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    padding-bottom: var(--space-6); mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent); }
   .rows > * { flex: none; }
   .section { padding: var(--space-3) var(--overlay-row-pad) var(--space-2); font-size: var(--text-meta); font-weight: 600; color: var(--color-subtle); pointer-events: none; }
   .section:first-child { padding-top: var(--space-2); }

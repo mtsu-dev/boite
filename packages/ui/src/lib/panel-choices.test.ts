@@ -36,9 +36,12 @@ test('one list holds every panel once in named groups, the showing panel checked
   expect(sections(items)).toEqual(['Work', 'Agents', 'Tools']);
   expect(list[0]).toBe('changes');
   expect(list.slice(-1)).toEqual(['customize']);
-  expect(list).toContain('terminal-toggle');
-  expect(list).toContain('board-toggle');
-  expect(list).toContain('coordination');
+  // The rows that open no tab come last, under a divider of their own, before Customize.
+  expect(list.slice(-4)).toEqual(['terminal-toggle', 'board-toggle', 'coordination', 'customize']);
+  const divider = items.findIndex((item) => item.id === 'sep-outside');
+  expect(items[divider]).toMatchObject({ separator: true });
+  expect(items[divider]?.label).toBeFalsy();
+  expect(items[divider + 1]?.id).toBe('terminal-toggle');
   // No door to the rest: the old "N more" and its way back are gone.
   expect(list).not.toContain('all-panels');
   expect(list).not.toContain('panels-in-use');
@@ -90,20 +93,21 @@ test('the panels this thread used lead, newest first, and leave their usual grou
   notePanelUse(store, 't1', 'file');
   const list = (used: string[]) => panelChoices(store, thread(), { available: () => true, showing: undefined, used });
   // A file tab counts as Files; each row stays once, so the families lose what the used group took.
+  // The board opens no tab: it stays apart, under its divider.
   const items = list(usedPanels(store, 't1'));
   expect(sections(items)).toEqual(['Used in this thread', 'Work', 'Agents', 'Tools']);
-  expect(ids(items).slice(0, 4)).toEqual(['files', 'board-toggle', 'trace', 'changes']);
+  expect(ids(items).slice(0, 3)).toEqual(['files', 'trace', 'changes']);
   expect(new Set(ids(items)).size).toBe(ids(items).length);
   notePanelUse(store, 't1', 'trace');
   // Only what was noted: the showing panel adds nothing once the thread has used some.
   expect(usedPanels(store, 't1', 'changes')).toEqual(['trace', 'files', 'board-toggle']);
   // A kind this thread cannot show is no row (a bot's desk on a plain thread).
   notePanelUse(store, 't1', 'desk');
-  expect(ids(list(usedPanels(store, 't1'))).slice(0, 4)).toEqual(['trace', 'files', 'board-toggle', 'changes']);
+  expect(ids(list(usedPanels(store, 't1'))).slice(0, 3)).toEqual(['trace', 'files', 'changes']);
   // At most four, newest first; the older ones go back to their own group.
   for (const id of ['messages', 'agents', 'terminal-toggle']) notePanelUse(store, 't1', id);
   const capped = list(usedPanels(store, 't1'));
-  expect(ids(capped).slice(0, 5)).toEqual(['terminal-toggle', 'agents', 'messages', 'trace', 'changes']);
+  expect(ids(capped).slice(0, 5)).toEqual(['agents', 'messages', 'trace', 'files', 'changes']);
   expect(ids(capped).filter((id) => id === 'files')).toEqual(['files']);
   // Nothing noted: the showing panel alone, a page counting as the Browser; every other open tab stays in its group.
   expect(usedPanels(store, 't2', 'browser')).toEqual(['agent-browser']);

@@ -21,7 +21,9 @@ export const strings = {
     device: 'Device',
     window: 'Window',
     ownerOnly: "Only in the owner's app",
-    launcher: 'Open a surface in this panel',
+    launcher: 'Open a panel',
+    /** An empty panel's card on hover: the letter in its corner opens it too. */
+    cardTitle: 'Open {name}, or press {key}',
     untitled: 'Browser',
     /** The open door's last row on a desktop, beside the head's own close. */
     /** The panel launcher's search (PanelSwitcher.svelte), and what it says when nothing matches. */
