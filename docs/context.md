@@ -9,7 +9,7 @@ you keep writing while the agent works.
 The ring at the right of the message bar fills as the conversation grows.
 It stays clickable before the first measurement, on a new conversation too,
 and below 70% used. From 70%,
-it also shows the percentage of context left. Hover it, focus it or tap it to
+it also shows the percentage of context left. Hover it, tap it, or press Enter or Space on it to
 see the exact counts:
 
 - The share used, and the tokens available before the model's limit, or before
@@ -34,7 +34,7 @@ Compaction replaces the history with a summary, so the next turn starts
 smaller. A compaction can count as usage.
 
 1. Open the context meter.
-2. Press Compact context.
+2. Press Compact context. The line under it says what it does.
 
 The button is off while a turn runs and before the first message. An agent
 with no compaction of its own, such as Antigravity, is asked for a summary
@@ -147,7 +147,9 @@ and go out in order once it is back.
   interval, such as `/loop 2x <prompt>`.
 
 Both work with every agent and keep running when you switch conversations or
-close the app. The bar above the box can pause, resume or remove them. After a
+close the app. The bar above the box can pause, resume or remove them.
+While a turn of a loop runs, the bar's Stop the turn and pause the loop
+button is its one stop; Escape does the same. After a
 restart of Boite, press resume to continue. Archiving the conversation pauses
 them.
 
@@ -194,7 +196,7 @@ leaves it out. With nothing to take back, `/undo` says so and sends nothing to
 the agent; so does `/redo`.
 
 Changed your mind? Until you send another message, Boite keeps what `/undo`
-removed. Click **Undo** on the notice that follows, or type `/redo`, to put
+removed. Click **Put back** on the notice that follows, or type `/redo`, to put
 back the same answer and the files as it left them; the message leaves the
 box again. If you edited one of those files since, Boite names it and changes
 nothing. A restart of Boite also ends the way back.

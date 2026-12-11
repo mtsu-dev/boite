@@ -152,3 +152,22 @@ test('the popup counts every compaction and prompt of the thread, the mid-turn o
   expect(row('context-compactions')!.querySelector('dd')!.textContent).toBe('2');
   expect(row('context-prompts')!.textContent).toBe('Messages sent2');
 });
+
+test('Tab passes the ring by; Enter opens the details, one Escape shuts them and says what Compact does', async ({ ready }) => {
+  const { store } = await ready();
+  await store.open('t-trace');
+  view = mount(ContextControl, { target: document.body, props: { store } });
+  flushSync();
+  const trigger = document.querySelector<HTMLButtonElement>('[data-testid="context-trigger"]')!;
+  const popup = () => document.querySelector('[data-testid="context-popup"]');
+  trigger.focus(); flushSync();
+  expect(popup()).toBeNull();
+  trigger.click(); flushSync();
+  expect(popup()).not.toBeNull();
+  // The line under Compact says what it does, or why it is off.
+  const hint = document.querySelector('[data-testid="context-compact-hint"]')!.textContent;
+  if (!document.querySelector<HTMLButtonElement>('[data-testid="context-compact"]')!.disabled) expect(hint).toBe(strings.composer.compactHint);
+  else expect(hint).not.toBe('');
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); flushSync();
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+});

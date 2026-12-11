@@ -4,6 +4,9 @@ export const strings = {
   mention: {
     label: 'Files',
     empty: 'No file matches',
+    /** `@` alone, before a word is typed: a folder with nothing in it, or no folder at all. */
+    emptyFolder: 'This folder has no files yet',
+    noFolder: 'This conversation has no folder to pick files from',
     more: '{count} more, keep typing',
     /** A file or a conversation given to the message as context, from its menu or dragged onto the box. */
     addToMessage: 'Add to message',

@@ -229,6 +229,7 @@ export const strings = {
     archivedToast: 'Archived "{title}"',
     undo: 'Undo',
     undoHint: 'Undo (Ctrl+Z)',
+    undoKeyHint: (action: string) => `${action} (Ctrl+Z)`,
     draft: 'New thread',
     /** A draft row's menu: what is typed there and not sent goes. */
     deleteDraft: 'Delete draft',

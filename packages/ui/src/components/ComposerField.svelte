@@ -179,6 +179,8 @@
     min-height: calc(var(--composer-input-height, 44px) - var(--composer-input-gap, 6px));
     /* A short window keeps a long draft to under a third of it: at 560 px the field alone took 200. */
     max-height: min(200px, 30dvh);
+    /* In whole lines: scrolled to the caret at the end, the top line shows whole, never cut through its letters. */
+    max-height: round(down, min(200px, 30dvh), 1lh);
     padding: var(--composer-input-padding, 12px 14px 0);
     border: none;
     background: transparent;
@@ -190,7 +192,7 @@
   /* The hint is one line at any width: a box sized to its content would grow a second line for it. */
   textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .input-paint { max-height: none; }
-  @supports (field-sizing: content) { textarea { field-sizing: content; max-height: min(200px, 30dvh, calc(8lh + 16px)); } }
+  @supports (field-sizing: content) { textarea { field-sizing: content; max-height: min(200px, 30dvh, calc(8lh + 16px)); max-height: round(down, min(200px, 30dvh, calc(8lh + 16px)), 1lh); } }
 
   textarea:focus {
     outline: none;

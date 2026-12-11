@@ -124,7 +124,7 @@
     </dl>
   {/if}
   <button type="button" class="compact" data-testid="context-compact" disabled={reason !== null} title={reason ?? strings.composer.compact} onclick={() => void compact()}><Minimize2 size={14} /><span class="ui-label">{strings.composer.compact}</span></button>
-  {#if reason}<p class="note">{reason}</p>{/if}
+  <p class="note" data-testid="context-compact-hint">{reason ?? strings.composer.compactHint}</p>
   {#if protocol === 'claude-sdk'}
     <button type="button" class="shape" data-testid="context-agent-shape" onclick={onshape}><ScanEye size={14} /><span class="ui-label">{strings.agentShape.open}</span></button>
   {/if}

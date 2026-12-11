@@ -84,6 +84,24 @@ test('pause targets the owning store and disabled control prevents duplicate req
   await vi.waitFor(() => expect(document.querySelector('[aria-label=Resume]')).not.toBeNull());
 });
 
+test('while a loop turn runs, the bar holds the one Stop: the loop pauses and the turn stops', async () => {
+  const loop = { prompt: 'hello', intervalMs: 0, maxIterations: 10, status: 'active' as const, iterations: 6, nextRunAt: null, error: null, history: [] };
+  const store = new Store();
+  store.connection = 'ready';
+  vi.spyOn(store, 'busy', 'get').mockReturnValue(true);
+  store.openThread = { id: 'thread', activity: { goal: null, tasks: [], loop } } as unknown as Thread;
+  view = mount(ThreadActivityView, { target: document.body, props: { store } });
+  flushSync();
+  const call = vi.fn().mockResolvedValue({ goal: null, tasks: [], loop: { ...loop, status: 'paused' } });
+  vi.spyOn(store, 'client', 'get').mockReturnValue({ call } as unknown as Store['client']);
+  const stop = vi.spyOn(store, 'stop').mockResolvedValue(undefined);
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=activity-loop-pause]')!;
+  expect(button.getAttribute('aria-label')).toBe('Stop the turn and pause the loop');
+  button.click();
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  expect(call).toHaveBeenCalledWith('threads.activity.control', { threadId: 'thread', kind: 'loop', action: 'pause' });
+});
+
 test('a blocked goal asks for an answer and its reply button focuses the composer', () => {
   const box = document.createElement('textarea');
   box.dataset.testid = 'composer-input';

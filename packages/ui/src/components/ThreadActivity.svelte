@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
-  import { Check, ChevronDown, Circle, CircleCheck, CircleDot, Hand, ListChecks, ListTodo, PanelRight, Pause, Play, Repeat, Reply, Target, X } from '@lucide/svelte';
+  import { Check, ChevronDown, Circle, CircleCheck, CircleDot, Hand, ListChecks, ListTodo, PanelRight, Pause, Play, Repeat, Reply, Square, Target, X } from '@lucide/svelte';
   import { focusComposer } from '../lib/focus';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
@@ -93,6 +93,13 @@
     try { return await send(thread.id, kind, action); } finally { saving = null; }
   }
 
+  /** A running loop's one Stop: the loop pauses, then its turn stops. The composer shows no Stop of its own meanwhile. */
+  let loopTurn = $derived(store.busy && loop?.status === 'active');
+  async function pause(kind: 'goal' | 'loop'): Promise<void> {
+    const turn = kind === 'loop' && loopTurn;
+    if (await control(kind, 'pause') && turn) await store.stop();
+  }
+
   /*
    * Remove waits out its Undo: the goal or loop pauses at once, leaves the bar,
    * and goes from the machine when the offer expires. Undo brings it back as
@@ -139,11 +146,13 @@
           {#if !waiting}<span class="meta status ui-label-box" class:live={entry.status === 'active'}><span class="ui-label">{kind === 'goal' && reviewing ? strings.activity.reviewing : kind === 'goal' ? strings.activity.goalState[entry.status] : strings.activity[entry.status]}</span></span>{/if}
           {#if entry.status !== 'complete'}
             {@const action = entry.status === 'active' ? 'pause' : 'resume'}
+            {@const stops = kind === 'loop' && loopTurn}
             <button type="button" class="ghost small icon" disabled={Boolean(saving) || store.connection !== 'ready'} aria-busy={saving === `${kind}:${action}` || undefined}
-              aria-label={entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
-              title={entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
-              onclick={() => void control(kind as 'goal' | 'loop', action)}>
-              {#if saving === `${kind}:${action}`}<Spinner size={14} />{:else if entry.status === 'active'}<Pause size={16} />{:else}<Play size={16} />{/if}
+              aria-label={stops ? strings.activity.stopLoop : entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
+              title={stops ? strings.activity.stopLoop : entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
+              data-testid="activity-{kind}-{action}"
+              onclick={() => void (action === 'pause' ? pause(kind as 'goal' | 'loop') : control(kind as 'goal' | 'loop', action))}>
+              {#if saving === `${kind}:${action}`}<Spinner size={14} />{:else if stops}<Square size={14} />{:else if entry.status === 'active'}<Pause size={16} />{:else}<Play size={16} />{/if}
             </button>
           {/if}
           {#if kind === 'goal' && entry.status !== 'complete'}

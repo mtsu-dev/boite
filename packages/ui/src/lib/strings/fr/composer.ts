@@ -4,6 +4,7 @@ export const fr: Translation = {
 
   composer: {
     editing: 'Modification d’un message envoyé : l’envoi le remplace, avec tout ce qui suit, et restaure les fichiers que ces tours ont modifiés',
+    editingShort: 'Modification : l’envoi le remplace, avec la suite',
     editingQueued: 'Envoyez ou retirez les messages en attente avant de remplacer un message envoyé.',
     sentAway: 'Message envoyé',
     sentAwayDetail: 'L’agent le traite pendant que vous écrivez le suivant.',
@@ -14,6 +15,7 @@ export const fr: Translation = {
     undoDescription: 'Annule le dernier échange et ses modifications de fichiers ; son message revient dans la zone de message',
     undoNothing: 'Rien à annuler : attendez que l’agent ait fini, et envoyez ou retirez d’abord les messages en attente.',
     undone: 'Dernier échange annulé. Son message est revenu dans la zone de message.',
+    putBack: 'Rétablir',
     redoDescription: 'Rétablit l’échange retiré par /undo, avec les modifications de fichiers qu’il a faites',
     redoNothing: 'Rien à rétablir : /redo fonctionne après /undo, tant que vous n’envoyez pas d’autre message.',
     filesPutBackTitle: 'Fichiers rétablis',
@@ -135,6 +137,7 @@ export const fr: Translation = {
     compactBusy: 'Attendez la fin du tour en cours',
     compactUnavailable: "Cet agent n'a pas annoncé de compactage du contexte",
     compactNoSession: 'Envoyez un message avant de compacter',
+    compactHint: "L'agent remplace la conversation jusqu'ici par un résumé, ce qui libère du contexte. Chaque message reste lisible ici.",
     newBadge: 'nouveau',
     lockedHint: 'Un fil garde son fournisseur et son compte',
     switchAccount: 'Changer de compte',

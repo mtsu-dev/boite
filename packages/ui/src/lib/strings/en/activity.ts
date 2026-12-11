@@ -53,6 +53,8 @@ export const strings = {
     blockedHint: 'Your next message resumes the goal.',
     reply: 'Reply',
     pause: 'Pause',
+    /** The loop bar's one Stop while one of its turns runs. */
+    stopLoop: 'Stop the turn and pause the loop',
     resume: 'Resume',
     remove: 'Remove',
     /** The Undo toast after the goal bar's X. */

@@ -3,6 +3,8 @@ export const strings = {
   composer: {
     /** Above the box while a sent message is being edited. */
     editing: 'Editing a sent message: sending replaces it and everything after it, and restores the files those turns changed',
+    /** The same on a phone, where the long line took three. */
+    editingShort: 'Editing: Send replaces it and what follows',
     editingQueued: 'Send or remove the queued messages before replacing a sent message.',
     /** A toast after Ctrl+Enter: the message went to its thread and the window moved on to a fresh draft. Its button opens that thread. */
     sentAway: 'Message sent',
@@ -16,6 +18,7 @@ export const strings = {
     undoNothing: 'Nothing to undo: wait for the agent to finish, and send or remove the queued messages first.',
     /** The toast after `/undo`, whose Undo puts the exchange back. */
     undone: 'Last exchange undone. Its message is back in the box.',
+    putBack: 'Put back',
     /** The `/redo` row, offered after `/undo` until the next message is sent, and its error when there is nothing to put back. */
     redoDescription: 'Put back the exchange /undo took back, with the file changes it made',
     redoNothing: 'Nothing to put back: /redo works after /undo, until you send another message.',
@@ -169,6 +172,7 @@ export const strings = {
     compactBusy: 'Wait for the current turn to finish',
     compactUnavailable: 'This agent has not advertised context compaction',
     compactNoSession: 'Send a message before compacting',
+    compactHint: 'The agent swaps the conversation so far for a summary, which frees context. Every message stays here to read.',
     newBadge: 'new',
     lockedHint: 'A thread keeps its provider and account',
     /** The model menu's provider name when it has several accounts: the button that lists them. */

@@ -1384,6 +1384,21 @@ test('/goal2 is in the slash menu with no experiment on and starts a reviewed go
   await waitFor(() => !store.busy);
 });
 
+test('a running loop turn leaves Stop to the loop bar: no Stop square, no second Working line', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+  store.openThread!.status = 'running';
+  flushSync();
+  await waitFor(() => document.querySelector('[data-testid=composer-stop]') !== null);
+  store.openThread!.activity = { goal: null, tasks: [], loop: { prompt: 'hello', intervalMs: 0, maxIterations: 10, status: 'active', iterations: 6, nextRunAt: null, error: null, history: [] } };
+  flushSync();
+  expect(document.querySelector('[data-testid=composer-stop]')).toBeNull();
+  await type('abc queued');
+  flushSync();
+  expect(document.querySelector('[data-testid=agent-dock-label]')).toBeNull();
+  store.openThread!.status = 'idle';
+});
+
 test('goal and loop coexist above the composer with expandable agent tasks', async ({ app: _app }) => {
   await store.open('t-trace');
   const call = vi.spyOn(store.client!, 'call');
@@ -2036,6 +2051,20 @@ test('image references follow the caret, mixed attachments and removal without l
   store.startDraft();
   await waitFor(() => store.draft !== null);
   expect(document.querySelector('[data-testid=composer-image-preview]')).toBeNull();
+});
+
+test('a picture sent with only its own mark in the box goes without the words [Image 1]', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+  input().focus();
+  input().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  paste(pngFile());
+  await waitFor(() => input().value === '[Image 1] ' && loaded());
+  const submit = vi.spyOn(store, 'submit');
+  press('Enter');
+  await waitFor(() => submit.mock.calls.length === 1);
+  expect(submit.mock.calls[0]![0]).toBe('');
+  expect(submit.mock.calls[0]![2]).toHaveLength(1);
 });
 
 test('a click on an image name in a box without the focus opens its preview and leaves the caret in the box', async ({ app: _app }) => {
@@ -2780,6 +2809,8 @@ test('the toast after /undo and /redo put the same exchange back', async ({ app:
   };
   await undoLast();
   await waitFor(() => document.querySelector('[data-testid=undo-toast]')?.textContent?.includes(strings.composer.undone) === true);
+  // The button puts the exchange back: a second "Undo" beside "undone" would read as undoing it again.
+  expect(query('[data-testid=undo-action]').textContent).toBe(strings.composer.putBack);
   const calls = vi.spyOn(store.client!, 'call');
   query<HTMLButtonElement>('[data-testid=undo-action]').click();
   await waitFor(() => store.openThread!.messages.map(message => message.id).join() === shown.join());

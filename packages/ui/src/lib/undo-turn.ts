@@ -43,7 +43,7 @@ export async function undoLastTurn(store: Store): Promise<boolean> {
   store.composerStates[thread.id] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
   returnPrompt(store.composerStates[thread.id]!, rewound.prompt, rewound.attachments, rewound.previewReferences);
   undoneOf(store).set(thread.id, { messageId: prompt.id, lastKept: (store.openThread?.id === thread.id ? store.openThread : thread).messages.at(-1)?.id ?? null, prompt: rewound.prompt, attachments: rewound.attachments });
-  undo.offer(strings.composer.undone, () => putBackTurn(store, thread.id));
+  undo.offer(strings.composer.undone, () => putBackTurn(store, thread.id), { label: strings.composer.putBack });
   return true;
 }
 

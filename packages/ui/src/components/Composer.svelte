@@ -14,7 +14,7 @@
   import { addedOnly, fitHeight, growHeight, selfSizing } from '../lib/composer-size';
   import { sendAfterKeys } from '../lib/send-after-keys';
   import { bringsPictures, ResumedImages } from '../lib/resumed-images.svelte';
-  import { editComposerInput, imageRefusalOf, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
+  import { editComposerInput, imageRefusalOf, imageReferencesOnly, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
   import { checkpoint, editKind, recordEdit, resetHistory, settled } from '../lib/composer-history';
   import { boxSelection, closeDraftUndo, copySelection, nativeInsertion, offerDraftUndo, pasteImages, travel, type EditingHost } from '../lib/composer-editing';
   import { ComposerMentions } from '../lib/composer-mentions.svelte';
@@ -200,7 +200,7 @@
     || (!!thread?.contactHold && !thread.archived));
   /** The turn runs and the round button is Send (an answer, words typed, files to wait for): the turn's Stop goes to
    *  the foot's line, so a finger, which has no Escape, can still end it. */
-  let stopsTurn = $derived(store.busy && thread?.status !== 'waiting' && (!!reply || sendWhenLoaded !== null || (sendable && !stopped && !accountGone)));
+  let stopsTurn = $derived(store.busy && thread?.status !== 'waiting' && thread?.activity?.loop?.status !== 'active' && (!!reply || sendWhenLoaded !== null || (sendable && !stopped && !accountGone)));
 
   // What Send does to the question at the top of the box (composerPlaceholder's `answer`) or to a waiting permission.
   let answer = $derived(reply ? (reply.options.length ? 'options' as const : 'text' as const) : docked && docked.threadId === thread?.id && !docked.async && store.busy ? 'after' as const : null);
@@ -424,7 +424,7 @@
       return;
     }
     const ready = readyToSend(store, stateForInput(), stateForInput, () => [text, previewReferences, choice]); if (!(typeof ready === 'boolean' ? ready : await ready)) return; // Pictures being fitted go once they fit, in the same box (`lib/composer-attachments.ts`); an answer waits in `sendAnswer`.
-    const prompt = text, images = attachments, references = previewReferences;
+    const typed = text, prompt = imageReferencesOnly(text, attachments) ? '' : text, images = attachments, references = previewReferences;
     if (!canSend || !choice) return;
     const inputStore = store, inputKey = key, sendChoice = choice;
     const state = stateForInput();
@@ -454,12 +454,12 @@
     // A long conversation whose prompt cache expired asks first (`lib/cold-resume.ts`), checked at once so a warm send empties the box before any await.
     const resumed = !asked && !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
     const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, {
-      here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === prompt && state.attachments === images && !state.editing,
+      here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === typed && state.attachments === images && !state.editing,
       queue: afterCompaction => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, afterCompaction, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) && (emptyBox(state), resetHistory(state), recall = null, true) }) : null;
     if (cold === 'send') return void submit(nextDraft, true); // After the question: the queue, the box and the connection are read again, as a fresh send.
     if (cold !== null) { requestAnimationFrame(grow); return; }
     state.sending = true;
-    const finishImageSend = trackImageSend(state, prompt, images);
+    const finishImageSend = trackImageSend(state, typed, images);
     // The box empties and the prompt joins the timeline now; the core's answer only ticks its receipts. A `/goal` writes no message.
     const local = edited ? edited.local : inputStore.stageSend(inputKey, prompt, images, references);
     // Undo never brings back a prompt that left.
@@ -473,11 +473,11 @@
     finishImageSend(accepted);
     // A command clears only what it went out with. A refused or lost prompt leaves the timeline for the box, or the head of the queue.
     if (accepted && !local) {
-      if (state.text === prompt) state.text = '';
+      if (state.text === typed) state.text = '';
       if (state.attachments === images) state.attachments = [];
       if (state.text === '') resetHistory(state);
       state.paused = false;
-    } else if (!accepted && local) { inputStore.unstageSend(local); returnPrompt(state, prompt, images, references); }
+    } else if (!accepted && local) { inputStore.unstageSend(local); returnPrompt(state, typed, images, references); }
     if (accepted) recall = null;
     requestAnimationFrame(grow);
     state.sending = false;
@@ -806,7 +806,7 @@
       onfocus={() => { focused = true; track(); }} onblur={() => { track(); focused = false; }} />
 
     <SlashMenu open={slashOpen} items={slashItems} selected={slashAt} onpick={pickSlash} onhover={(index) => (slashAt = index)} />
-    <MentionMenu open={mentionOpen} items={mentions.items} selected={mentions.at} more={mentions.more} onpick={pickMention} onhover={(index) => (mentions.at = index)} />
+    <MentionMenu open={mentionOpen} items={mentions.items} selected={mentions.at} more={mentions.more} query={mentionQuery} folder={mentionProject !== null} onpick={pickMention} onhover={(index) => (mentions.at = index)} />
 
     <ComposerSpeechPreview status={speechStatus} preview={speechPreview} error={speechError} />
     <!-- A bot's gone account said once, to a screen reader: the placeholder and its banner (AgentProblem) show it. -->
