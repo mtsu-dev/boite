@@ -25,7 +25,7 @@
   }: {
     toolName: string;
     decision: 'allow' | 'deny' | null;
-    /** Boite closed or restarted with the card open: the agent was told no, the user never answered. */
+    /** Boite closed or restarted, or the turn was stopped, with the card open: the agent was told no, the user never answered. */
     unanswered?: boolean;
     request: PermissionRequest | null;
     /**
@@ -133,7 +133,7 @@
 {:else}
 {@const verdict: Verdict = decision === 'deny' && unanswered ? 'unanswered' : decision}
 {@const receipt = verdictReceipt(verdict).split('{subject}')}
-<!-- Unanswered: the agent was told no because Boite closed, so the shield stays quiet, not red. -->
+<!-- Unanswered: the agent was told no because the turn ended unanswered, so the shield stays quiet, not red. -->
 <div class="permission resolved" data-testid="permission-card" data-decision={decision} data-unanswered={verdict === 'unanswered' || undefined} data-family={described.family}
   title={verdict === 'unanswered' ? strings.chat.permissionUnanswered : undefined}>
   <span class="glyph" class:denied={verdict === 'deny'} class:allowed={verdict === 'allow'}>

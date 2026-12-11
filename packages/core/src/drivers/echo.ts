@@ -530,7 +530,9 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
         ]);
         break;
       case 'permission': {
-        if (ctx.thread.permissionMode === 'yolo') {
+        // Auto hands the agent its own mode that runs every call: like Claude
+        // under it, the fixture asks nothing, so Auto never waits on a card.
+        if (ctx.thread.permissionMode === 'yolo' || ctx.thread.permissionMode === 'bypassPermissions') {
           await writeText('allowed');
           break;
         }
@@ -549,15 +551,18 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           });
           cards.push({ ticket, index });
         }
-        const decisions = await Promise.all(cards.map(({ ticket }) => ticket));
-        cards.forEach(({ ticket, index }, card) => {
+        // Each card settles as its own answer lands, the way an agent's call
+        // goes on once approved: answering one leaves no stale part behind.
+        const decisions = await Promise.all(cards.map(async ({ ticket, index }) => {
+          const decision = await ticket;
           ctx.emit.part(messageId, index, {
             type: 'permission',
             requestId: ticket.requestId,
             toolName: 'fake_tool',
-            decision: decisions[card] ?? 'deny',
+            decision,
           });
-        });
+          return decision;
+        }));
         await writeText(decisions.every((decision) => decision === 'allow') ? 'allowed' : 'denied');
         break;
       }

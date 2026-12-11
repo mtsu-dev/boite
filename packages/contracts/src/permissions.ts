@@ -39,7 +39,7 @@ export interface PermissionsRpcEvents {
 
   /** A client that missed this one reads the request from `permissions.list`. */
   'permission.requested': PermissionRequest;
-  /** `unanswered`: Boite closed or restarted with the card open, and denied it for the user. */
+  /** `unanswered`: Boite closed or restarted, or the turn was stopped, with the card open, and denied it for the user. */
   'permission.resolved': { requestId: RequestId; threadId: ThreadId; decision: 'allow' | 'deny'; unanswered?: true };
 }
 

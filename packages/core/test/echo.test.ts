@@ -541,17 +541,58 @@ describe('echo driver', () => {
     expect(cards).toEqual([expect.objectContaining({ requestId: request.id, decision: 'deny', unanswered: true })]);
   });
 
-  test('a stopped turn still denies its card without calling it unanswered', async () => {
+  test('a stopped turn denies its card for the agent, and the card reads unanswered: nobody denied it', async () => {
     const { client, threadId } = await openEchoThread(harness);
     const requested = client.next('permission.requested', (request) => request.threadId === threadId, 10000);
     const { finished } = await startTurn(client, threadId, '[permission]', 10000);
     const request = await requested;
     const resolved = client.next('permission.resolved', (event) => event.requestId === request.id, 10000);
     await client.call('turns.stop', { threadId });
-    expect((await resolved).unanswered).toBeUndefined();
+    // Before, a stop read as a red Denied the user never chose.
+    expect(await resolved).toMatchObject({ decision: 'deny', unanswered: true });
     await finished;
     const cards = (await client.call('threads.get', { threadId })).messages.flatMap(message => message.parts).filter(part => part.type === 'permission');
-    expect(cards).toEqual([{ type: 'permission', requestId: request.id, toolName: 'fake_tool', decision: 'deny' }]);
+    expect(cards).toEqual([{ type: 'permission', requestId: request.id, toolName: 'fake_tool', decision: 'deny', unanswered: true }]);
+  });
+
+  test('with two cards open, the one answered settles at once while the other still waits', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const asked: string[] = [];
+    client.on('permission.requested', (request) => { if (request.threadId === threadId) asked.push(request.id); });
+    const { finished } = await startTurn(client, threadId, '[permission:2]', 10000);
+    await waitFor(() => asked.length === 2, 10000);
+    const settled = client.next('message.part', (event) => event.part.type === 'permission' && event.part.requestId === asked[0] && event.part.decision !== null, 10000);
+    await client.call('permissions.answer', { requestId: asked[0]!, decision: 'allow' });
+    // Before, the first card's part stayed waiting until the second was answered too.
+    expect((await settled).part).toMatchObject({ decision: 'allow' });
+    const parts = (await client.call('threads.get', { threadId })).messages.flatMap(message => message.parts).filter(part => part.type === 'permission');
+    expect(parts.map(part => part.type === 'permission' ? part.decision : null)).toEqual(['allow', null]);
+    await client.call('permissions.answer', { requestId: asked[1]!, decision: 'deny' });
+    expect((await finished).status).toBe('done');
+  });
+
+  test('Always allow on one card also settles an identical request already waiting', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const asked: string[] = [];
+    client.on('permission.requested', (request) => { if (request.threadId === threadId) asked.push(request.id); });
+    const { finished } = await startTurn(client, threadId, '[permission:2]', 10000);
+    await waitFor(() => asked.length === 2, 10000);
+    const other = client.next('permission.resolved', (event) => event.requestId === asked[1], 10000);
+    await client.call('permissions.answer', { requestId: asked[0]!, decision: 'allow', always: true });
+    // Before, the second card kept waiting for an answer the rule already gave.
+    expect((await other).decision).toBe('allow');
+    expect((await finished).status).toBe('done');
+    expect(await client.call('permissions.list', { threadId })).toEqual([]);
+  });
+
+  test('Auto asks nothing, as No limits: the agent runs in its own permissive mode', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    await client.call('threads.update', { threadId, permissionMode: 'bypassPermissions' });
+    const asked: string[] = [];
+    client.on('permission.requested', (event) => { if (event.threadId === threadId) asked.push(event.id); });
+    const { finished } = await startTurn(client, threadId, '[permission]', 10000);
+    expect((await finished).status).toBe('done');
+    expect(asked).toEqual([]);
   });
 
   test('Always allow lets the same call run without a card until the mode changes', async () => {

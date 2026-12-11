@@ -175,7 +175,7 @@ test('a card Boite closed on reads as not answered, quiet, not as denied by the 
   flushSync();
   const card = document.querySelector<HTMLElement>('[data-testid=permission-card]')!;
   expect(card.dataset.unanswered).toBe('true');
-  expect(card.title).toBe('Not answered: Boite closed before you did');
+  expect(card.title).toBe('Not answered: the turn ended before you did');
   expect(document.querySelector('[data-testid=permission-verdict]')?.textContent).toBe('Not answered: ');
   expect(card.querySelector('.glyph')?.classList.contains('denied')).toBe(false);
 });

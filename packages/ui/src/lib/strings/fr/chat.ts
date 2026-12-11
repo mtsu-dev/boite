@@ -278,7 +278,7 @@ export const fr: Translation = {
     unansweredReceipt: 'Sans réponse : {subject}',
     permissionAllowedBy: 'Autorisé par vous',
     permissionDeniedBy: 'Refusé par vous',
-    permissionUnanswered: "Sans réponse : Boite s'est fermée avant vous",
+    permissionUnanswered: 'Sans réponse : le tour a pris fin avant votre réponse',
     questionHeading: 'Vous attend',
     questionAsyncHeading: 'Vous attend',
     questionAsyncHint: 'L\'agent continue. Sans réponse, il poursuit avec un choix par défaut.',

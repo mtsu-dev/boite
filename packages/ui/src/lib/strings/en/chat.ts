@@ -327,12 +327,12 @@ export const strings = {
     /** A decided ask with no call to carry it: one line in the run, the verdict then what it was about. */
     allowedReceipt: 'Allowed: {subject}',
     deniedReceipt: 'Denied: {subject}',
-    /** Boite closed or restarted with the ask open: the agent was told no, the user never answered. */
+    /** Boite closed or restarted, or the turn was stopped, with the ask open: the agent was told no, the user never answered. */
     unansweredReceipt: 'Not answered: {subject}',
     /** The shield on a call's line once the user answered the agent's ask for it. */
     permissionAllowedBy: 'Allowed by you',
     permissionDeniedBy: 'Denied by you',
-    permissionUnanswered: 'Not answered: Boite closed before you did',
+    permissionUnanswered: 'Not answered: the turn ended before you did',
     questionHeading: 'Needs you',
     questionAsyncHeading: 'Needs you',
     questionAsyncHint: 'The agent keeps working. Without an answer it goes on with a default.',
