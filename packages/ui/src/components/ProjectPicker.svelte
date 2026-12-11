@@ -2,7 +2,7 @@
   import ModalScrim from './ModalScrim.svelte';
   import { errorText } from '../lib/errors';
   import { tick, untrack } from 'svelte';
-  import { ArrowUp, ChevronDown, ChevronRight, Folder, FolderOpen, Monitor, X } from '@lucide/svelte';
+  import { ArrowUp, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, Monitor, X } from '@lucide/svelte';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { focusInitial, trapModalTab } from '../lib/focus';
@@ -129,7 +129,7 @@
         </div>
         {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
-      <footer><button type="button" class="ghost" data-testid="project-cancel" onclick={close}><span class="ui-label">{strings.common.cancel}</span></button><button type="button" class="primary" data-testid="project-add" disabled={busy || !path.trim() || !selected.addsProjects || selected.connection !== 'ready'} onclick={() => void open()}><FolderOpen size={15} /><span class="ui-label">{strings.common.open}</span></button></footer>
+      <footer><button type="button" class="ghost" data-testid="project-cancel" onclick={close}><span class="ui-label">{strings.common.cancel}</span></button><button type="button" class="primary" data-testid="project-add" disabled={busy || !path.trim() || !selected.addsProjects || selected.connection !== 'ready'} onclick={() => void open()}><FolderPlus size={15} /><span class="ui-label">{strings.firstRun.add}</span></button></footer>
     </div>
   </ModalScrim>
 {/if}
