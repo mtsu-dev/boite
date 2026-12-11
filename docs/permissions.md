@@ -9,9 +9,9 @@ box, and the agent asks in the chat for anything the mode does not cover.
 | Mode | What the agent may do without asking |
 | --- | --- |
 | Ask first | Reads freely, asks before editing a file or running a command |
-| Edit freely | Edits files without asking, asks before running a command |
-| Auto | Runs everything without asking, anywhere on this computer, except what the agent still checks |
-| No limits | Approves every tool request, even what Auto still checks; your hooks still run |
+| Edit freely | Edits files freely, asks before running a command |
+| Auto | Runs all but what the agent flags as risky, anywhere on this computer |
+| No limits | Approves every request, even the risky ones Auto still checks; your hooks still run |
 
 - The chip offers these four on most agents. Codex offers three and pi none
   (see Per agent below).

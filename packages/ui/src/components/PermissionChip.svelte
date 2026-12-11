@@ -51,7 +51,9 @@
     popover.show();
     await tick();
     // The keyboard lands on the live mode, so Enter keeps it and the arrows move from it.
-    (list?.querySelector<HTMLButtonElement>('[aria-checked=true]') ?? rows()[0])?.focus({ preventScroll: true });
+    const live = list?.querySelector<HTMLButtonElement>('[aria-checked=true]') ?? rows()[0];
+    live?.focus({ preventScroll: true });
+    live?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function close() {
@@ -94,6 +96,8 @@
     else return;
     event.preventDefault();
     all[next]?.focus({ preventScroll: true });
+    // A short window scrolls the list: the row the keys reach comes into view.
+    all[next]?.scrollIntoView?.({ block: 'nearest' });
   }
 
   /** A press, not a click: another chip's trigger stops its click from bubbling here. */
@@ -124,7 +128,7 @@
 
   {#if popover.shown}
     <div class="popover" class:closing={popover.closing} role="menu" tabindex="-1" aria-label={strings.composer.mode} data-testid="composer-mode-menu" bind:this={list} {onkeydown}
-      use:popover.attach use:floating={{ anchor: () => trigger ?? null, placement: 'top', dismiss: () => popover.hide() }} onanimationend={popover.end}>
+      use:popover.attach use:floating={{ anchor: () => trigger ?? null, placement: 'top', cap: Infinity, dismiss: () => popover.hide() }} onanimationend={popover.end}>
       <SheetHead title={strings.composer.mode} />
       {#each items as item (item.id)}
         <button type="button" class="row" role="menuitemradio" aria-checked={item.id === active} data-row data-value={item.id} title={item.title} onclick={() => pick(item.id)}>
@@ -145,10 +149,11 @@
   .trigger[aria-expanded='true'] { background: var(--control-glaze) var(--color-control-hover); color: var(--color-foreground); }
   @media (hover: hover) { .trigger:not(.readonly):hover { background: var(--control-glaze) var(--color-control-hover); color: var(--color-foreground); } }
   /* Every menu's one edge, radius, shadow and insets. Wide enough for a mode's line to stay whole, and each row a
-     block of two lines with more air around it than between its name and its line. */
+     block of two lines with more air around it than between its name and its line. As tall as the room above the
+     chip (`cap: Infinity`), so a phone held sideways shows all four; shorter, the rows keep their height and scroll. */
   .popover { display: flex; flex-direction: column; gap: var(--space-1); width: min(400px, calc(100vw - 24px)); padding: var(--overlay-pad); color: var(--color-foreground); background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overflow-y: auto; animation: pop var(--dur-2) var(--ease-out-quint); }
   .popover.closing { animation-name: pop-out; pointer-events: none; }
-  .row { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); width: 100%; height: auto; min-height: 52px; padding: 10px var(--overlay-row-pad); border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-foreground); font-size: var(--text-body); font-weight: 400; text-align: left; white-space: normal; }
+  .row { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: var(--space-3); width: 100%; height: auto; min-height: 52px; padding: 10px var(--overlay-row-pad); border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-foreground); font-size: var(--text-body); font-weight: 400; text-align: left; white-space: normal; }
   .row:hover, .row:focus-visible { background: var(--color-hover); }
   .row[aria-checked='true'] { background: var(--color-hover); }
   .glyph { display: inline-flex; flex: none; color: var(--color-muted-foreground); }
@@ -160,6 +165,12 @@
   .mark { display: inline-flex; flex: 0 0 14px; }
   /* The live mode's check is the one accent of the list. */
   .mark :global(svg) { color: var(--color-accent); }
+
+  /* A phone held sideways: wider, tighter rows, each line on one line, so the four modes fit over the chip. */
+  @media (max-height: 480px) and (min-width: 721px) {
+    .popover { width: min(480px, calc(100vw - 24px)); }
+    .row { min-height: 0; padding-block: 6px; }
+  }
 
   @media (max-width: 720px) {
     .trigger { height: var(--touch-target); padding: 0 6px; }
