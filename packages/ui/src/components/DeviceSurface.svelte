@@ -404,15 +404,15 @@
   {#if sessions.length === 0 || picking}
     <div class="picker" data-testid="device-picker">
       {#if sessions.length === 0}<p class="muted">{strings.devicePanel.empty}</p>{/if}
-      <div class="heading"><span class="section-label">{strings.devicePanel.onMachine}</span>
+      <div class="heading"><span class="section-label">{fill(strings.devicePanel.onMachine, { machine })}</span>
         <button type="button" class="ui-chip" disabled={loading} onclick={() => void refresh()}><RefreshCw size={14} /><span class="ui-label">{strings.common.refresh}</span></button></div>
       {#if list}
         {#each list.hosts as host (host.id)}
           {#each host.platforms.filter(one => one.reason) as platform (platform.platform)}
-            <p class="muted reason" data-testid="device-reason">{platform.missing ? strings.devicePanel.missing[platform.missing] : `${platform.platform === 'ios' ? 'iOS' : 'Android'}: ${platform.reason}`}</p>
+            <p class="muted reason" data-testid="device-reason">{platform.missing ? fill(strings.devicePanel.missing[platform.missing], { machine }) : `${platform.platform === 'ios' ? 'iOS' : 'Android'}: ${platform.reason}`}</p>
           {/each}
         {/each}
-        {#if list.devices.length === 0}<p class="muted">{strings.devicePanel.none}</p>{/if}
+        {#if list.devices.length === 0}<p class="muted">{fill(strings.devicePanel.none, { machine })}</p>{/if}
         <ul>
           {#each list.devices as device (device.id)}
             {@const shown = sessions.some(one => one.deviceId === device.id)}

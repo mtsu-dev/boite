@@ -33,7 +33,8 @@ then around an `adb` on your PATH.
    Nothing is captured before that. Hide stops it again.
 3. To open one yourself, press Open on the device you want in the Device
    surface. Once a device is open, **+** lists the others. A platform that is
-   missing says what to install; press Refresh once it is installed.
+   missing says what to install and names the machine that needs it, which
+   matters on a paired phone; press Refresh once it is installed.
 4. On Android, tap or drag on the screen. The bar under it has Back, Home,
    Recent apps, Rotate, Power button, Enter and a delete key. Rotate works on
    an emulator, and on a phone with the live device stream.
