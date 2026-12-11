@@ -106,6 +106,10 @@
     else store.focusTerminal(threadId, tab.panes[0]!);
   }
 
+  /*
+   * The crosses stay put while what they close changes under them: the second
+   * click of a double-click (`detail` 2) would end the next shell too.
+   */
   function closeTab(tab: TerminalTab): void {
     for (const pane of tab.panes) void store.closeTerminal(pane);
   }
@@ -252,7 +256,7 @@
           {#if statusOf(tab.panes)}<span class="status {statusOf(tab.panes)}" title={statusTitle(tab.panes)} data-testid="terminal-status"></span>{/if}
         </button>
         <button type="button" class="ghost close" title={strings.terminal.closeTab} aria-label={strings.terminal.closeTab}
-          data-testid="terminal-tab-close" onclick={() => closeTab(tab)}>
+          data-testid="terminal-tab-close" onclick={(event) => { if (event.detail <= 1) closeTab(tab); }}>
           <X size={12} strokeWidth={1.75} />
         </button>
       </div>
@@ -346,7 +350,7 @@
         aria-label={strings.terminal.close}
         data-testid="terminal-close"
         disabled={layout === null}
-        onclick={() => { if (layout !== null) void store.closeTerminal(layout.active); }}
+        onclick={(event) => { if (layout !== null && event.detail <= 1) void store.closeTerminal(layout.active); }}
       >
         <X size={15} strokeWidth={1.75} />
       </button>
