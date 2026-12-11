@@ -44,6 +44,13 @@ describe('memory policy', () => {
     expect(result.kills).toEqual([{ process: processes[1]!, reason: 'thread-quota', limitBytes: 2000 }]);
     expect(result.policy.state).toBe('critical');
   });
+  test('a plugin desktop app is no conversation: the quota spares it, the budget still applies', () => {
+    const processes = [child(1, 100, true, 'plugin:bots:app'), child(2, 2400, false, 'plugin:bots:app')];
+    expect(decideMemory(initialMemoryPolicy(), sample({ processes, agentBytes: 2500 })).kills).toEqual([]);
+    const over = decideMemory(initialMemoryPolicy(), sample({ processes, agentBytes: 5100 }));
+    expect(over.kills).toEqual([{ process: processes[1]!, reason: 'budget', limitBytes: 5000 }]);
+    expect(decideMemory(initialMemoryPolicy(), sample({ processes: [child(2, 2400, false, 'plugin:bots:other')] })).kills).toHaveLength(1);
+  });
   test.each(['budget', 'machine'] as const)('%s chooses the heaviest thread, not the largest process elsewhere', reason => {
     const processes = [child(1, 900, true), child(2, 400), child(3, 800, false, 'other')];
     const result = decideMemory(initialMemoryPolicy(), sample({ processes,

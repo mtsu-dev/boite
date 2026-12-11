@@ -217,6 +217,7 @@ export class PluginApps {
       this.#host.changed(id);
       return;
     }
+    // Not a conversation: the conversation memory quota leaves it alone (`holdsConversationQuota`).
     const threadId = `plugin:${id}:app`;
     let spawned: SpawnedProcess;
     try {
