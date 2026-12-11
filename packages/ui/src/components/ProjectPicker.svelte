@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { holdingPaletteKeys, takePaletteKeys } from '../lib/palette-typeahead';
   import ModalScrim from './ModalScrim.svelte';
   import { errorText } from '../lib/errors';
   import { tick, untrack } from 'svelte';
@@ -38,7 +39,12 @@
     target = store;
     overlay.show();
     void untrack(() => browse());
-    void tick().then(() => focusInitial(input, card));
+    // What was typed while its code loaded is held for the field (App.svelte), not left in the message box behind it.
+    void tick().then(() => {
+      const held = untrack(() => holdingPaletteKeys()) ? takePaletteKeys().text : '';
+      if (held && store.projectPickerOpen) path = held;
+      focusInitial(input, card);
+    });
   });
 
   async function browse(target?: string) {

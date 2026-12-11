@@ -66,6 +66,7 @@
   import { parts, prefetchParts } from './lib/deferred-parts';
   import { LazyComponent } from './lib/lazy-component.svelte';
   import { appViews } from './lib/app-views';
+  import { holdPaletteKeys } from './lib/palette-typeahead';
   import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout } from './lib/navigation-views';
   import { mobileNavigation } from './lib/mobile-navigation';
   import { startupFrame } from './lib/mobile-chrome.svelte';
@@ -271,7 +272,11 @@
     if (terminalShown) { need('TerminalDrawer'); need('TerminalView'); }
     if (boardShown) need('BoardDrawer');
     if (store.paletteOpen) need('CommandPalette');
-    if (store.projectPickerOpen) need('ProjectPicker');
+    if (store.projectPickerOpen) {
+      need('ProjectPicker');
+      // Its code may still be on its way: the keys typed meanwhile wait for its Folder field (lib/palette-typeahead.ts).
+      if (!appViews.ProjectPicker.current) untrack(() => holdPaletteKeys(() => store.projectPickerOpen, () => { store.projectPickerOpen = false; }));
+    }
     if (store.imports) { if (experimentOn('session-import')) need('ImportDialog'); else store.closeImports(); } // turned off from the desktop: closed, no key held
     if (threadExport.request) need('ExportThreadDialog');
     if (snoozePicker.request) need('SnoozeDialog');

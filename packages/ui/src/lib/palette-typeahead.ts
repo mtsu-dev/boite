@@ -5,6 +5,7 @@ import { focusedElement } from './focus';
  * code can still be on its way the first time it opens: the keys typed
  * meanwhile are held for its field instead of landing in the message box under
  * it, and the box is left as it was, so Escape puts the keyboard back there.
+ * Add a project's dialog holds them the same way for its Folder field.
  */
 let held = '';
 let returnTo: HTMLElement | null = null;
