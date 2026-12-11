@@ -354,7 +354,7 @@ export const fr: Translation = {
       info: 'Ce que cette machine garde d’un fil avec le temps. Un fil compacté garde chaque message, le raisonnement, chaque appel d’outil et chaque erreur ; les longues sorties d’outils sont raccourcies.',
       help: 'Ce que cette machine garde d’un fil avec le temps. Suppression : un fil supprimé est compacté aussitôt et effacé après 7 jours. Classique : un fil supprimé est compacté après 7 jours et gardé pour les audits, ses images effacées après 30 jours. Stockage : tout reste, compacté après 30 jours sans activité. Personnalisé règle chaque délai. Un fil compacté garde chaque message, le raisonnement, chaque appel d’outil et chaque erreur ; les longues sorties d’outils sont raccourcies. L’usage et les coûts restent dans tous les modes.',
       modes: {
-        delete: { name: 'Suppression', line: 'Un fil supprimé disparaît en 7 jours' },
+        delete: { name: 'Suppression', line: 'Ce préréglage efface un fil supprimé après 7 jours' },
         classic: { name: 'Classique', line: 'Un fil supprimé reste, compacté' },
         storage: { name: 'Stockage', line: 'Tout reste, compacté après 30 jours' },
         custom: { name: 'Personnalisé', line: 'Vous réglez chaque délai' },

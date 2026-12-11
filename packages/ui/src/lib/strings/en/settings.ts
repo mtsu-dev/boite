@@ -374,7 +374,7 @@ export const strings = {
       info: 'What this machine keeps of a conversation as it ages. A compacted conversation keeps every message, the reasoning, every tool call and every error; long tool outputs are shortened.',
       help: 'What this machine keeps of a conversation as it ages. Delete: a deleted conversation is compacted at once and erased after 7 days. Classic: a deleted conversation is compacted after 7 days and kept for audits, its images erased after 30 days. Storage: everything stays, compacted after 30 days without activity. Custom sets each delay. A compacted conversation keeps every message, the reasoning, every tool call and every error; long tool outputs are shortened. Usage and costs are kept in every mode.',
       modes: {
-        delete: { name: 'Delete', line: 'A deleted conversation is gone after 7 days' },
+        delete: { name: 'Delete', line: 'This preset erases a deleted conversation after 7 days' },
         classic: { name: 'Classic', line: 'A deleted conversation stays, compacted' },
         storage: { name: 'Storage', line: 'Everything stays, compacted after 30 days' },
         custom: { name: 'Custom', line: 'You set each delay' },
