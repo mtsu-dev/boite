@@ -327,6 +327,7 @@ export const strings = {
     goalTrackerModelHint: 'Writes the checklist from your messages and checks it after every turn of the agent, on this machine. Automatic picks Opus at medium or Sol at high, the conversation\'s own agent first, else the conversation\'s model. A small model drops and inverts requests on long prompts.',
     goalTrackerAuto: 'Automatic',
     goalTrackerAutoHint: 'Opus medium or Sol high',
+    goalTrackerAutoOwn: 'The conversation\'s model',
     goalTrackerEffort: 'Reasoning of the checklist model',
     goalTrackerEffortDefault: 'Default',
     numberRange: 'A whole number from {min} to {max}.',

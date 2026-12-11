@@ -311,6 +311,7 @@ export const fr: Translation = {
     goalTrackerModelHint: "Écrit la checklist à partir de vos messages et la vérifie après chaque tour de l'agent, sur cette machine. Automatique prend Opus en medium ou Sol en high, d'abord celui de l'agent du fil, sinon le modèle du fil. Un petit modèle oublie et inverse des demandes sur les longs prompts.",
     goalTrackerAuto: 'Automatique',
     goalTrackerAutoHint: 'Opus medium ou Sol high',
+    goalTrackerAutoOwn: 'Le modèle du fil',
     goalTrackerEffort: 'Raisonnement du modèle de la checklist',
     goalTrackerEffortDefault: 'Par défaut',
     numberRange: 'Un nombre entier de {min} à {max}.',
