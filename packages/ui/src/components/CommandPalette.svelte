@@ -623,6 +623,11 @@
     animation-name: pop-out;
   }
 
+  /* A phone gives the sheet its height above the keyboard, not the desktop's cap. */
+  @media (max-width: 720px) {
+    .palette { max-height: calc(var(--app-height, 100dvh) - min(14vh, 120px) - var(--space-4)); }
+  }
+
   /* The list scrolls, the field keeps its height. */
   .field {
     flex: none;
@@ -658,7 +663,7 @@
     outline: none;
   }
 
-  /* A row the list's end cuts fades out at the card's edge, so it reads as more
+  /* A row the list's end cuts fades toward the card's edge, still in sight, so it reads as more
      below, and the end padding is as tall as the fade: scrolled down, the last
      row sits whole above it. A section's heading stays whole at the top while its rows scroll under it, so the
      field never cuts one in half; a row the keys reach stops below it. */
@@ -672,7 +677,7 @@
     scroll-padding-block: var(--palette-heading) var(--space-6);
     /* A scroll comes to rest on a row's top under the heading, never on a row or a heading cut in half. */
     scroll-snap-type: y proximity;
-    mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent);
+    mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), rgb(0 0 0 / 0.3));
   }
 
   .section + .section {
