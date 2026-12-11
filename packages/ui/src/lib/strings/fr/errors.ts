@@ -27,6 +27,8 @@ export const fr: Translation = {
     providerOff: "{name} est désactivé sur cette machine. Activez-le dans Réglages, Fournisseurs pour l'utiliser.",
     unanswered: "{machine} n'a pas répondu à temps. Vérifiez le fil avant de réessayer : c'est peut-être déjà fait.",
     unansweredHere: "Cette machine n'a pas répondu à temps. Vérifiez le fil avant de réessayer : c'est peut-être déjà fait.",
+    dropped: "La connexion à {machine} a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.",
+    droppedHere: "La connexion à cette machine a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.",
     pairingLink: "Ce n'est pas un lien pour ajouter un appareil. Copiez le lien affiché par Ajouter un appareil sur l'autre machine ; il commence par http et contient ?grant=."
   }
 };

@@ -26,6 +26,9 @@ export const strings = {
     /** A call the machine did not answer in time: it may still have done it. */
     unanswered: '{machine} did not answer in time. Check the conversation before trying again: it may have been done.',
     unansweredHere: 'This machine did not answer in time. Check the conversation before trying again: it may have been done.',
+    /** A call the connection lost before its answer: it may have been done. */
+    dropped: 'The connection to {machine} was lost before it answered. Check whether it was done before trying again.',
+    droppedHere: 'The connection to this machine was lost before it answered. Check whether it was done before trying again.',
     pairingLink: 'That is not a link to add a device. Copy the link shown by Add a device on the other machine; it starts with http and contains ?grant=.'
   }
 } as const;

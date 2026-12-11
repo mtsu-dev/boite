@@ -1,6 +1,6 @@
 import { RpcErrorCode, type ProjectBrowseRefusedData } from '@boite/contracts';
 import { RpcFailure } from './client';
-import { wasClosed } from './rpc-error';
+import { wasClosed, wasDropped } from './rpc-error';
 import { fill, strings } from './strings';
 
 /** The core answered that it has no such method: it is older than this client. */
@@ -45,6 +45,8 @@ export function errorText(error: unknown, machine?: string): string {
   if (wasClosed(error)) return machine ? fill(strings.errors.notConnected, { machine }) : strings.errors.notConnectedHere;
   // A call with no answer in time reads in the app's language; the log keeps the method it was.
   if (unanswered(error)) return machine ? fill(strings.errors.unanswered, { machine }) : strings.errors.unansweredHere;
+  // So does a call the connection lost before its answer, whatever surface made it.
+  if (wasDropped(error)) return machine ? fill(strings.errors.dropped, { machine }) : strings.errors.droppedHere;
   // The core says why in English for logs and agents; the person reads what the folder recovery card says.
   if (folderGone(error)) return `${strings.folderRecovery.title}. ${strings.folderRecovery.body}`;
   const browse = browseRefusal(error);

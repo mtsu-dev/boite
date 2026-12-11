@@ -2,7 +2,7 @@ import { afterEach, beforeAll, expect, test } from 'vitest';
 import { RpcErrorCode } from '@boite/contracts';
 import { errorText } from './errors';
 import { loadLocale, setLocaleSetting } from './i18n.svelte';
-import { RpcFailure, unansweredFailure } from './rpc-error';
+import { droppedFailure, RpcFailure, unansweredFailure } from './rpc-error';
 
 beforeAll(() => loadLocale('fr'));
 afterEach(() => setLocaleSetting('system'));
@@ -66,4 +66,12 @@ test('a call the machine did not answer in time reads in the app language, witho
   expect(errorText(failure, 'studio')).toBe("studio n'a pas répondu à temps. Vérifiez le fil avant de réessayer : c'est peut-être déjà fait.");
   // The failure itself still names the method, for the logs.
   expect(failure.message).toContain('todos.update timed out');
+});
+
+test('a call the connection lost reads as plain words in the app language, not as a chat note', async () => {
+  const failure = droppedFailure('connection lost; check the conversation before resending');
+  expect(errorText(failure)).toBe('The connection to this machine was lost before it answered. Check whether it was done before trying again.');
+  expect(errorText(failure, 'studio')).not.toContain('conversation');
+  await setLocaleSetting('fr');
+  expect(errorText(failure, 'studio')).toBe("La connexion à studio a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.");
 });
