@@ -133,3 +133,77 @@ test('a key moved into a terminal that meets a terminal key there asks first, an
   await settle();
   expect(store.setKeybinding.mock.calls).toEqual([['terminal-split', null], ['pin', [{ key: 'mod+d', when: 'terminal' }]]]);
 });
+
+test('Enter or Space on a focused chord starts the recorder with no error, the held key never its first press', async () => {
+  const store = page({});
+  await settle();
+  for (const key of ['Enter', ' ']) {
+    const chord = row('new-thread').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!;
+    chord.focus();
+    const down = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    chord.dispatchEvent(down);
+    await settle();
+    expect(down.defaultPrevented).toBe(true);
+    expect(row('new-thread').querySelector('[data-testid=keybinding-capture]')).not.toBeNull();
+    press({ key, repeat: true });
+    await settle();
+    expect(row('new-thread').textContent).not.toContain('is typing');
+    expect(row('new-thread').querySelector('[data-testid=keybinding-capture]')).not.toBeNull();
+    press({ key: 'Escape' });
+    await settle();
+  }
+  expect(store.setKeybinding).not.toHaveBeenCalled();
+});
+
+test('keys set back to the defaults take the command out of the file, so it no longer reads changed', async () => {
+  const store = page({ 'new-thread': 'mod+shift+n', palette: ['mod+k', 'mod+alt+p'] });
+  await settle();
+  row('new-thread').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!.click();
+  await settle();
+  press({ key: 'n', ctrlKey: true });
+  await settle();
+  expect(store.setKeybinding).toHaveBeenLastCalledWith('new-thread', 'default');
+  row('palette').querySelectorAll<HTMLButtonElement>('[data-testid=keybinding-clear]')[1]!.click();
+  await settle();
+  expect(store.setKeybinding).toHaveBeenLastCalledWith('palette', 'default');
+});
+
+test('a row message lasts until the next action: Escape drops a refusal, a reset drops the cancelled note', async () => {
+  page({ 'new-thread': 'mod+shift+n' });
+  await settle();
+  row('new-thread').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!.click();
+  await settle();
+  press({ key: 'q', ctrlKey: true });
+  await settle();
+  expect(row('new-thread').textContent).toContain('quits the desktop app');
+  press({ key: 'Escape' });
+  await settle();
+  expect(row('new-thread').textContent).not.toContain('quits the desktop app');
+  expect(row('new-thread').textContent).toContain('Recording cancelled.');
+  row('new-thread').querySelector<HTMLButtonElement>('[data-testid=keybinding-reset]')!.click();
+  await settle();
+  expect(row('new-thread').textContent).not.toContain('Recording cancelled.');
+});
+
+test('every line of a command keeps one column for its buttons, the add and reset on the first', async () => {
+  page({ 'new-thread': ['mod+n', 'mod+alt+1', 'mod+alt+2'] });
+  await settle();
+  const lines = [...row('new-thread').querySelectorAll('[data-testid=keybinding-slot]')];
+  expect(lines).toHaveLength(3);
+  expect(lines.map(line => line.lastElementChild?.className.includes('tools'))).toEqual([true, true, true]);
+  expect(lines[0]!.querySelector('[data-testid=keybinding-add]')).not.toBeNull();
+  expect(lines[0]!.querySelector('[data-testid=keybinding-reset]')).not.toBeNull();
+  expect(row('new-thread').querySelectorAll('[data-testid=keybinding-add]')).toHaveLength(1);
+});
+
+test('Reset all comes and goes on the filter\'s line, so the rows never move under the pointer', async () => {
+  const store = page({});
+  await settle();
+  const top = () => document.querySelector('[data-testid=keyboard-page]')!.firstElementChild;
+  const bar = top();
+  expect(bar?.contains(document.querySelector('[data-testid=keybindings-filter]'))).toBe(true);
+  store.keybindings = { ...store.keybindings, bindings: { pin: 'mod+shift+p' } };
+  await settle();
+  expect(top()).toBe(bar);
+  expect(bar?.contains(document.querySelector('[data-testid=keybindings-reset-all]'))).toBe(true);
+});

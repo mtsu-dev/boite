@@ -92,6 +92,13 @@ describe('the keyboard table', () => {
     expect(resolveBindings({ pin: [{ key: 'mod+j', when: 'terminal' }] }, false).pin.refused).toBe('terminal');
   });
 
+  test('the label the palette and tooltips print is a key that works outside a terminal, none when all are limited to one', () => {
+    expect(resolveBindings({ sidebar: [{ key: 'mod+s', when: 'terminal' }] }, false).sidebar).toMatchObject({ text: null, chord: null });
+    expect(resolveBindings({ sidebar: [{ key: 'mod+s', when: 'terminal' }, 'mod+alt+s'] }, false).sidebar.text).toBe('mod+alt+s');
+    // A terminal's own commands work there only, and print their first key.
+    expect(resolveBindings({}, false)['terminal-new'].text).toBe('mod+n');
+  });
+
   test('F2 renames the open thread wherever the keyboard is, but a terminal keeps it', () => {
     const table = resolveBindings({}, false);
     expect(commandForKey(table, key({ key: 'F2' }), false)).toBe('rename');

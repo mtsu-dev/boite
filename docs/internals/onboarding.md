@@ -14,7 +14,7 @@ persist immediately and remain editable there.
 
 | Screen | What it says | What it carries |
 |---|---|---|
-| Welcome | One conversation per task, and agents keep working meanwhile | Language and theme |
+| Welcome | One conversation per task, and agents keep working meanwhile; for the owner on a computer, the palette key and Settings, Keyboard | Language and theme |
 | Profile | Developer or not, asked plainly | Two answers, each writing a preset of existing settings |
 | Conversation | The same history follows a change of agent | One demonstration in three parts (agent switch, dictation, diff) played in a row; inline local voice installation |
 | Usage | A named provider, a five-hour limit, used percentage and reset time | An illustrated taskbar hover, no live account list |

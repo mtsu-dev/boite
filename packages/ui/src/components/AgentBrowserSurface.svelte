@@ -6,6 +6,7 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { liveViews, machineName } from '../lib/live-view.svelte';
+  import { localDefault } from '../lib/machine-names';
   import { normalizeUrl } from '../lib/browser-bridge';
   import { lockedBy, policySearch } from '../lib/policy';
   import PolicyLock from './PolicyLock.svelte';
@@ -31,7 +32,8 @@
   // On the machine that runs the browser nothing leaves it: no cover to lift.
   const here = $derived(store.localCore);
   const shown = $derived(here || liveViews.shown('agent-browser', key));
-  const machine = $derived(machineName(store));
+  // Named in a sentence: this computer's own name reads in lower case there ("on this computer").
+  const machine = $derived.by(() => { const name = machineName(store); return localDefault(name) ? strings.group.thisComputer : name; });
   const tabs = $derived(status?.tabs ?? []);
   const live = $derived(!!status?.live && tabs.length > 0);
   const watched = $derived(tabs.find((tab) => tab.tabId === picked) ?? tabs.find((tab) => tab.active) ?? tabs[0] ?? null);

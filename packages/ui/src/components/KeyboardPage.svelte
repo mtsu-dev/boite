@@ -6,9 +6,10 @@
   import { KEYBINDING_COMMANDS, KEYBINDING_CONTEXTS, isTerminalCommand, isWheelCommand, keybindingKeys, parseChord, parseChordFor, reservedChord, type KeyBinding, type KeybindingCommand, type KeybindingContext, type KeybindingEntry } from '@boite/contracts';
   import { Plus, RotateCcw, Search, X } from '@lucide/svelte';
   import SyncMark from './SyncMark.svelte';
+  import { tick } from 'svelte';
   import { commandLabel } from '../lib/commands.svelte';
   import { openOwnFile } from '../lib/links';
-  import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordParts, isMac, keyHolder, pressReaches } from '../lib/keybindings';
+  import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordParts, isDefaultKeys, isMac, keyHolder, pressReaches } from '../lib/keybindings';
   import { recordingWheel } from '../lib/zoom';
   import { experimentOn } from '../lib/experiments.svelte';
   import { fill, strings } from '../lib/strings';
@@ -49,28 +50,42 @@
     return keys.map((key) => (key.when === undefined ? key.key : key));
   }
 
+  /** What a command's keys are written as: its defaults take it out of the file, so it is no longer a change. */
+  function written(id: KeybindingCommand, keys: KeyBinding[]): KeybindingEntry | 'default' {
+    return isDefaultKeys(id, keys, mac) ? 'default' : entryOf(keys);
+  }
+
   /** A key's own place can be chosen unless its command already works in one place only. */
   function placed(id: KeybindingCommand): boolean {
     return !isTerminalCommand(id) && !isWheelCommand(id);
   }
 
-  let groups = $derived.by(() => {
-    const needle = filter.trim().toLowerCase();
-    return COMMAND_GROUPS.map((group) => ({
-      id: group.id,
-      rows: group.commands
-        // Import a session is an experiment: off, it has nothing to run, as the palette offers it nothing.
-        .filter((id) => id !== 'import-session' || experimentOn('session-import'))
-        .map((id) => ({
+  /** Every row, built once per change of the keys: the filter below only reads them. */
+  let allGroups = $derived(COMMAND_GROUPS.map((group) => ({
+    id: group.id,
+    rows: group.commands
+      // Import a session is an experiment: off, it has nothing to run, as the palette offers it nothing.
+      .filter((id) => id !== 'import-session' || experimentOn('session-import'))
+      .map((id) => {
+        const label = commandLabel(id);
+        const keys = store.bindings[id].keys.map((key) => ({ parts: chordParts(key.chord, mac), when: key.when }));
+        return {
           id,
-          label: commandLabel(id),
-          keys: store.bindings[id].keys.map((key) => ({ parts: chordParts(key.chord, mac), when: key.when })),
+          label,
+          keys,
           custom: store.bindings[id].custom,
           wheel: isWheelCommand(id),
-          placed: placed(id)
-        }))
-        .filter((row) => needle === '' || row.label.toLowerCase().includes(needle) || row.id.includes(needle) || row.keys.some((key) => key.parts.join('+').toLowerCase().includes(needle)))
-    })).filter((group) => group.rows.length > 0);
+          placed: placed(id),
+          words: [label.toLowerCase(), id, ...keys.map((key) => key.parts.join('+').toLowerCase())]
+        };
+      })
+  })));
+  let groups = $derived.by(() => {
+    const needle = filter.trim().toLowerCase();
+    if (needle === '') return allGroups;
+    return allGroups
+      .map((group) => ({ id: group.id, rows: group.rows.filter((row) => row.words.some((word) => word.includes(needle))) }))
+      .filter((group) => group.rows.length > 0);
   });
   let customCount = $derived(Object.keys(store.keybindings?.bindings ?? {}).length);
   let anyCustom = $derived(customCount > 0);
@@ -91,6 +106,21 @@
     problem = null;
     cancelled = null;
     confirmingReset = false;
+    // A row low on the page records out of sight otherwise.
+    void tick().then(() => {
+      const box = document.querySelector<HTMLElement>('[data-recording] [data-testid=keybinding-capture]');
+      if (box && typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  /**
+   * Enter or Space on a focused chord starts its recording here, at the press, so the browser's own click
+   * (Space's comes at its release) never lands once the recorder listens.
+   */
+  function onchord(event: KeyboardEvent, id: KeybindingCommand, index: number) {
+    if ((event.key !== 'Enter' && event.key !== ' ') || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (!event.repeat) start(id, index);
   }
 
   function stop() {
@@ -106,6 +136,7 @@
   }
 
   async function apply(id: KeybindingCommand, chord: KeybindingEntry | 'default') {
+    cancelled = null;
     busy = true;
     try {
       const failure = await store.setKeybinding(id, chord);
@@ -123,7 +154,7 @@
       conflict = { id, keys, chord: changed.key, when: changed.when, other };
       return;
     }
-    void apply(id, entryOf(keys));
+    void apply(id, written(id, keys));
   }
 
   /** The other command gives up only the key that meets this one; its other keys stay. */
@@ -131,13 +162,14 @@
     if (!conflict) return;
     const { id, keys, chord, when, other } = conflict;
     conflict = null;
+    cancelled = null;
     const parsed = parseChord(chord);
     const left = parsed.ok
       ? store.bindings[other].keys.filter((key) => !pressReaches(id, parsed.chord, when, other, key, mac))
       : [];
     busy = true;
     try {
-      const failure = (await store.setKeybinding(other, entryOf(left.map((key) => (key.when === undefined ? { key: key.text } : { key: key.text, when: key.when }))))) ?? (await store.setKeybinding(id, entryOf(keys)));
+      const failure = (await store.setKeybinding(other, written(other, left.map((key) => (key.when === undefined ? { key: key.text } : { key: key.text, when: key.when }))))) ?? (await store.setKeybinding(id, written(id, keys)));
       problem = failure === null ? null : { id, message: failure };
     } finally {
       busy = false;
@@ -147,7 +179,7 @@
   /** One key out of a command's list; the last one out leaves the command with no key. */
   function remove(id: KeybindingCommand, index: number) {
     conflict = null;
-    void apply(id, entryOf(keysOf(id).filter((_, at) => at !== index)));
+    void apply(id, written(id, keysOf(id).filter((_, at) => at !== index)));
   }
 
   /** Where one key works: everywhere, only in a terminal, or everywhere but there. */
@@ -178,9 +210,12 @@
     const { id, index } = recording;
     event.preventDefault();
     event.stopImmediatePropagation();
+    // The key that started the recording, still held, is not the first press of the new chord.
+    if (event.repeat) return;
     const bare = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
     if (event.key === 'Escape' && bare) {
       stop();
+      problem = null;
       cancelled = id;
       return;
     }
@@ -296,8 +331,9 @@
 {/snippet}
 
 <div class="page" data-testid="keyboard-page">
-  {#if anyCustom}
-    {#if confirmingReset}
+  <!-- Reset all shares the filter's line: coming or going, it never moves the rows under the pointer. -->
+  <div class="bar">
+    {#if anyCustom && confirmingReset}
       <div class="row-note reset-confirm" role="alert" data-testid="keybindings-reset-confirm">
         <span class="ui-label">{fill(customCount === 1 ? strings.keyboard.resetAllAskOne : strings.keyboard.resetAllAsk, { count: String(customCount) })}</span>
         <span class="note-actions">
@@ -306,13 +342,15 @@
         </span>
       </div>
     {:else}
-      <button class="quiet small reset-all" data-testid="keybindings-reset-all" disabled={busy} onclick={() => { confirmingReset = true; cancelled = null; }}><RotateCcw size={14} /><span class="ui-label">{strings.keyboard.resetAll}</span></button>
+      <label class="search">
+        <Search size={15} />
+        <input bind:value={filter} placeholder={strings.keyboard.search} aria-label={strings.keyboard.search} spellcheck="false" data-testid="keybindings-filter" />
+      </label>
+      {#if anyCustom}
+        <button class="quiet small reset-all" data-testid="keybindings-reset-all" disabled={busy} onclick={() => { confirmingReset = true; cancelled = null; }}><RotateCcw size={14} /><span class="ui-label">{strings.keyboard.resetAll}</span></button>
+      {/if}
     {/if}
-  {/if}
-  <label class="search">
-    <Search size={15} />
-    <input bind:value={filter} placeholder={strings.keyboard.search} aria-label={strings.keyboard.search} spellcheck="false" data-testid="keybindings-filter" />
-  </label>
+  </div>
 
   {#if store.keybindings && (store.keybindings.errors.length > 0 || duplicates.length > 0)}
     <SettingsSection class="problems" title={strings.keyboard.problems} testid="keybinding-problems">
@@ -343,6 +381,18 @@
             </div>
           {/if}
         {/snippet}
+        {#snippet tools(first: boolean)}
+          <!-- One column on every line, so the lines' X buttons align; the row's own buttons sit on the first. -->
+          <span class="tools">
+            {#if first && row.custom}
+              <button class="quiet icon-only" data-testid="keybinding-reset" aria-label={strings.keyboard.reset} title={strings.keyboard.reset} disabled={busy} onclick={() => void apply(row.id, 'default')}><RotateCcw size={14} /></button>
+            {/if}
+            <!-- The wheel's command takes one chord; any other takes as many keys as the user gives it. -->
+            {#if first && !row.wheel && row.keys.length > 0 && recording?.id !== row.id}
+              <button class="quiet icon-only" data-testid="keybinding-add" aria-label={strings.keyboard.add} title={strings.keyboard.add} disabled={busy} onclick={() => start(row.id, row.keys.length)}><Plus size={14} /></button>
+            {/if}
+          </span>
+        {/snippet}
         <SettingField title={row.label} field={false}
           class={[row.custom && 'custom', recording?.id === row.id && 'recording'].filter(Boolean).join(' ')}
           data-testid="keybinding-row" data-command={row.id} data-recording={recording?.id === row.id || undefined}
@@ -361,7 +411,7 @@
                   {#if recording?.id === row.id && recording.index === index}
                     {@render capture(row.wheel)}
                   {:else}
-                    <button class="chord" aria-describedby={attributes['aria-describedby']} data-testid="keybinding-edit" title={strings.keyboard.change} disabled={busy} onclick={() => start(row.id, index)}>
+                    <button class="chord" aria-describedby={attributes['aria-describedby']} data-testid="keybinding-edit" title={strings.keyboard.change} disabled={busy} onclick={() => start(row.id, index)} onkeydown={(event) => onchord(event, row.id, index)}>
                       <span class="caps" data-testid="keybinding-key">
                         {#each key.parts as part, at (at)}{#if at > 0}<span class="plus ui-label">+</span>{/if}<kbd class="kbd">{part}</kbd>{/each}
                       </span>
@@ -372,27 +422,20 @@
                     {/if}
                     <button class="quiet icon-only" data-testid="keybinding-clear" aria-label={strings.keyboard.clear} title={strings.keyboard.clear} disabled={busy} onclick={() => remove(row.id, index)}><X size={14} /></button>
                   {/if}
+                  {@render tools(index === 0)}
                 </div>
               {/each}
               {#if recording?.id === row.id && recording.index === row.keys.length}
-                <div class="key">{@render capture(row.wheel)}</div>
+                <div class="key">{@render capture(row.wheel)}{@render tools(row.keys.length === 0)}</div>
               {:else if row.keys.length === 0}
                 <div class="key">
-                  <button class="chord" aria-describedby={attributes['aria-describedby']} data-testid="keybinding-edit" title={strings.keyboard.change} disabled={busy} onclick={() => start(row.id, 0)}>
+                  <button class="chord unset" aria-describedby={attributes['aria-describedby']} data-testid="keybinding-edit" title={strings.keyboard.change} disabled={busy} onclick={() => start(row.id, 0)} onkeydown={(event) => onchord(event, row.id, 0)}>
                     <span class="caps" data-testid="keybinding-key"><span class="none ui-label">{strings.keyboard.none}</span></span>
                   </button>
+                  {@render tools(true)}
                 </div>
               {/if}
               </div>
-              <span class="tools">
-                {#if row.custom}
-                  <button class="quiet icon-only" data-testid="keybinding-reset" aria-label={strings.keyboard.reset} title={strings.keyboard.reset} disabled={busy} onclick={() => void apply(row.id, 'default')}><RotateCcw size={14} /></button>
-                {/if}
-                <!-- The wheel's command takes one chord; any other takes as many keys as the user gives it. -->
-                {#if !row.wheel && row.keys.length > 0 && recording?.id !== row.id}
-                  <button class="quiet icon-only" data-testid="keybinding-add" aria-label={strings.keyboard.add} title={strings.keyboard.add} disabled={busy} onclick={() => start(row.id, row.keys.length)}><Plus size={14} /></button>
-                {/if}
-              </span>
             </div>
           {/snippet}
         </SettingField>
@@ -425,7 +468,15 @@
     width: 100%;
     max-width: var(--settings-width);
   }
-  .page > .reset-all { width: auto; align-self: flex-end; }
+  .bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--input);
+  }
+  .bar .reset-all { flex: none; }
+  .bar .reset-confirm { flex: 1; }
   .intro {
     margin: 0;
     color: var(--color-muted-foreground);
@@ -433,9 +484,9 @@
     line-height: 1.6;
   }
 
-  /* The page is a flex column: without flex: none a long list squeezes the field. */
   .search {
-    flex: none;
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -461,6 +512,9 @@
   }
 
   .page :global(.recording) { background: var(--color-hover); }
+  /* A command's name keeps a column of its own: past that, its keys wrap under it rather than squeeze it to a word a line. */
+  .page :global(.setting-field > .text) { flex-basis: 12rem; }
+  .keys { margin-inline-start: auto; }
   .tag {
     flex: none;
     margin-inline-start: var(--space-2);
@@ -533,6 +587,13 @@
   kbd {
     min-width: 21px;
     font-family: var(--font-sans);
+  }
+  /* No key yet: an empty cap, dashed, so it reads as a place to click like the caps do. */
+  .chord.unset {
+    border: 1px dashed var(--color-border);
+  }
+  .chord.unset:hover:not(:disabled) {
+    border-color: var(--color-edge);
   }
   .none {
     font-size: var(--text-sm);

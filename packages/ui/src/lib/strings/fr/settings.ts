@@ -326,6 +326,7 @@ export const fr: Translation = {
       inProject: 'Dans {project}',
       allProjects: 'Tous les projets',
       emptyProject: 'Aucun fil archivé dans {project}.',
+      nothingToReopen: 'Aucun fil archivé à rouvrir.',
       doneRetentionLabel: 'Supprimer les fils terminés après',
       doneRetentionHint: 'À compter du passage en terminé, de l\'archivage automatique après une fusion de PR ou de l\'archivage par un plugin. 3 jours par défaut ; 0 désactive la suppression. Les archives manuelles sont conservées. Les fils supprimés restent récupérables pendant le délai configuré.',
       deletesAt: 'Suppression : {date}',

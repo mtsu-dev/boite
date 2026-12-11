@@ -5,7 +5,7 @@ export const strings = {
     heading: 'Shortcuts',
     escapeKey: 'Esc',
     wheelKey: 'Wheel',
-    intro: 'Click a shortcut, then press the keys you want instead. It applies at once on this machine.',
+    intro: 'Click a shortcut, then press the keys you want instead. It applies at once on this machine. Where it works limits a shortcut to a terminal or to outside one. In a terminal, the terminal\'s own shortcuts come before those set to Everywhere.',
     search: 'Filter commands',
     groups: { general: 'General', surfaces: 'Side panel', thread: 'Thread and composer', jump: 'Go to a thread', theme: 'Theme', terminal: 'Terminal' },
     record: 'Press the keys',
@@ -67,8 +67,8 @@ export const strings = {
       terminalClose: 'Close the terminal',
       terminalFind: 'Find in the terminal',
       terminalHistory: 'Recent commands of the shell',
-      terminalPreviousCommand: 'Go to the previous command',
-      terminalNextCommand: 'Go to the next command',
+      terminalPreviousCommand: 'Scroll to the previous prompt',
+      terminalNextCommand: 'Scroll to the next prompt',
       zoomWheel: 'Interface size with the wheel',
       /** `Go to thread 3`: the third row of the sidebar, as drawn. */
       thread: 'Go to thread {n}'

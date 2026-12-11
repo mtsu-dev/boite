@@ -85,7 +85,8 @@ export interface BoundKey {
 /**
  * The resolved table: every command, its keys, and whether the file set it.
  * `text` and `chord` are the key a tooltip and the palette show: the first
- * that applies outside a terminal, else the first. `refused` names the command
+ * that applies outside a terminal, none when every key is limited to one (a
+ * terminal's own commands show their first). `refused` names the command
  * already holding the keys of a file key (`refusedKey`): that key is not
  * applied, and a command left with none of its file keys keeps its default.
  */
@@ -165,8 +166,17 @@ export function pressReaches(id: KeybindingCommand, chord: Chord, when: Keybindi
   return chordId(chord, mac) === chordId(key.chord, mac) && keysMeet(id, when, other, key.when);
 }
 
-function row(keys: BoundKey[], custom: boolean, refused?: { refused: KeybindingCommand; refusedKey: string }): BindingTable[KeybindingCommand] {
-  const shown = keys.find(key => key.when !== 'terminal') ?? keys[0];
+/** True when these keys are the command's defaults, in order and each where it works: its entry can go. */
+export function isDefaultKeys(id: KeybindingCommand, keys: readonly { key: string; when?: KeybindingContext }[], mac: boolean = isMac()): boolean {
+  const defaults = read(DEFAULT_BINDINGS[id]);
+  return keys.length === defaults.length && keys.every((key, at) => {
+    const chord = parsed(key.key), own = defaults[at];
+    return chord !== null && own !== undefined && key.when === own.when && chordId(chord, mac) === chordId(own.chord, mac);
+  });
+}
+
+function row(id: KeybindingCommand, keys: BoundKey[], custom: boolean, refused?: { refused: KeybindingCommand; refusedKey: string }): BindingTable[KeybindingCommand] {
+  const shown = isTerminalCommand(id) ? keys[0] : keys.find(key => key.when !== 'terminal');
   return { text: shown?.text ?? null, chord: shown?.chord ?? null, keys, custom, ...refused };
 }
 
@@ -180,7 +190,7 @@ export function resolveBindings(overrides: Keybindings['bindings'], mac: boolean
   const table = {} as BindingTable;
   const custom = (id: KeybindingCommand) => Object.prototype.hasOwnProperty.call(overrides, id);
   for (const id of KEYBINDING_COMMANDS) {
-    if (!custom(id)) table[id] = row(read(DEFAULT_BINDINGS[id]), false);
+    if (!custom(id)) table[id] = row(id, read(DEFAULT_BINDINGS[id]), false);
   }
   for (const id of KEYBINDING_COMMANDS) {
     if (!custom(id)) continue;
@@ -193,7 +203,7 @@ export function resolveBindings(overrides: Keybindings['bindings'], mac: boolean
     }
     // Every key of the entry taken: the command keeps its default where that is free, so it still runs.
     if (kept.length === 0 && refused !== undefined) kept.push(...read(DEFAULT_BINDINGS[id]).filter(key => keyHolder(table, id, key.chord, key.when, mac) === undefined));
-    table[id] = row(kept, true, refused);
+    table[id] = row(id, kept, true, refused);
   }
   return table;
 }

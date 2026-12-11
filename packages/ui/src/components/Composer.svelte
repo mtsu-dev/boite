@@ -30,6 +30,7 @@
   import { clearStash, DRAFT_STASH_KEY, readStash, writeStash } from '../lib/prefs';
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
+  import { actionNotice } from '../lib/action-notice.svelte';
   import type { Choice, Store } from '../lib/store.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
@@ -372,7 +373,17 @@
   /** The "+" menu's commands: the slash menu opens on an empty box only, the same way a typed `/` does. */
   function startCommand() {
     put('/');
+    slashFromMenu = true;
     box?.focus();
+  }
+
+  /** The `/` alone in the box is the "+" menu's: Escape on its menu takes it out again, as the menu leaves no word. */
+  let slashFromMenu = false;
+
+  function dismissSlash() {
+    if (slashFromMenu && text === '/') put('');
+    else slashDismissed = true;
+    slashFromMenu = false;
   }
 
   /** Writes a recalled or restored prompt in, caret at its end. One undo step, with whatever else the caller changes. */
@@ -643,6 +654,14 @@
       checkpoint(state);
       if (state.editing) { state.editing = null; state.attachments = []; }
       put('');
+      // The box empties at once: the toast says where the text went and gives it back.
+      const keys = store.keyLabel('stash');
+      actionNotice.show({
+        title: strings.composer.stashed,
+        ...(keys ? { detail: fill(strings.composer.stashedDetail, { keys }) } : {}),
+        action: strings.composer.unstash,
+        run: () => { if (store.threadKey(key) === stashKey && text.trim().length === 0) stash(); }
+      });
       return;
     }
     const stashed = readStash(stashKey);
@@ -650,6 +669,7 @@
     clearStash(stashKey);
     recall = null;
     put(stashed);
+    if (actionNotice.current?.title === strings.composer.stashed) actionNotice.dismiss();
   }
 
   answerComposerAsks(() => store, command => command === 'stash' ? stash() : submitAndDraft());
@@ -694,7 +714,7 @@
       return listKey(event, mentions.items, mentions.at, (index) => (mentions.at = index), () => (mentions.dismissed = true), pickMention);
     }
     if (slashOpen) {
-      return listKey(event, slashItems, slashAt, (index) => (slashAt = index), () => (slashDismissed = true), pickSlash);
+      return listKey(event, slashItems, slashAt, (index) => (slashAt = index), dismissSlash, pickSlash);
     }
     return false;
   }

@@ -14,7 +14,7 @@
   import { takePaletteKeys } from '../lib/palette-typeahead';
   import { projectName, relativeTime, threadTitle } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
-  import { BOTS_SECTION, THEME_SECTION, leadsExact, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
+  import { BOTS_SECTION, THEME_SECTION, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
   import { colorMode, COLORS_EVENT, PALETTES, presetPalette, type PaletteId } from '../lib/theme-colors';
   import { currentPreset, usePreset } from '../lib/theme-presets';
   import type { FieldName } from '../lib/palette-search';
@@ -33,7 +33,8 @@
   import { inbox } from '../lib/inbox.svelte';
   import { hostMark, hostName } from '../lib/machine-host';
 
-  let { store, onopen }: { store: Store; onopen?: () => void } = $props();
+  /** `listShown`: a phone shows its thread list, not the thread it left open. */
+  let { store, onopen, listShown = false }: { store: Store; onopen?: () => void; listShown?: boolean } = $props();
 
   const overlay = new Closing();
   let query = $state('');
@@ -75,17 +76,23 @@
       });
       return;
     }
-    // What was typed while its code was on its way is its first query.
-    const held = takePaletteKeys();
-    untrack(() => (previous = held.returnTo ?? focusedElement()));
-    query = held.text;
+    query = '';
     selection = null;
     keyed = false;
     mentions = [];
     searchFailed = false;
     overlay.show();
     readShelved();
-    void tick().then(() => { input?.focus({ preventScroll: true }); input?.setSelectionRange(query.length, query.length); });
+    // The keys stay held until the field can take them: what was typed meanwhile is its first query, and an
+    // Escape pressed before it drew still closes it (lib/palette-typeahead.ts).
+    void tick().then(() => {
+      if (!store.paletteOpen || !input) return;
+      const held = takePaletteKeys();
+      previous = held.returnTo ?? focusedElement();
+      if (held.text) query = held.text;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(query.length, query.length);
+    });
   });
 
   /** What a row or a heading draws beside its words: the thread, its project, its machine. */
@@ -278,7 +285,7 @@
   /** Plugin interfaces run on the window's own core, so their commands join its palette alone. */
   const PLUGIN_COMMAND = 'plugin-command:';
   let commandItems = $derived.by((): PaletteItem[] => [
-    ...appCommands(store, !desktopSettings(phoneWidth.current)),
+    ...appCommands(store, !desktopSettings(phoneWidth.current), listShown),
     ...(store === workspace.primary
       ? pluginUi.commands.map((command): PaletteItem => ({ id: `${PLUGIN_COMMAND}${command.key}`, kind: 'command', label: command.title, hint: pluginUi.name(command.plugin), keywords: strings.palette.keywords.plugin }))
       : []),
@@ -291,11 +298,8 @@
     if (!store.paletteOpen) return snapshot.sections;
     const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...fileItems, ...machineItems, ...commandItems, ...themeItems]);
     const results = [...mentionRows.values()].map(row => row.item);
-    if (results.length > 0) {
-      // After the threads, and never above a row named exactly as typed.
-      const afterThreads = Math.max(ranked.findLastIndex(section => section.kind === 'thread') + 1, leadsExact(query, ranked) ? 1 : 0);
-      ranked.splice(afterThreads, 0, { id: 'mentions', kind: 'mention', items: results });
-    }
+    // Last: they arrive from the cores after the rest is drawn, and must not move a row under the pointer or Enter.
+    if (results.length > 0) ranked.push({ id: 'mentions', kind: 'mention', items: results });
     return snapshot.sections = ranked;
   });
   /** The rows in the order they are drawn: what the arrows walk. */
@@ -310,10 +314,16 @@
     untrack(() => { selection = null; keyed = false; });
   });
 
+  // The row the keys reach stays in view between the sticky heading and the faded foot (the list's scroll
+  // padding), measured here: WebKit's scrollIntoView ignores that padding, which left the last row under the fade.
   $effect(() => {
     const row = list?.querySelector<HTMLElement>(`[data-index="${selected}"]`);
-    // jsdom draws nothing and has no scrollIntoView; a real list keeps the row in view.
-    if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
+    if (!row || !list) return;
+    const view = list.getBoundingClientRect(), box = row.getBoundingClientRect();
+    const style = getComputedStyle(list);
+    const top = view.top + (parseFloat(style.scrollPaddingTop) || 0), bottom = view.bottom - (parseFloat(style.scrollPaddingBottom) || 0);
+    if (box.top < top) list.scrollTop -= top - box.top;
+    else if (box.bottom > bottom) list.scrollTop += box.bottom - bottom;
   });
 
   function close() {
@@ -362,7 +372,7 @@
     }
     if (item.id.startsWith(PLUGIN_COMMAND)) {
       const key = item.id.slice(PLUGIN_COMMAND.length);
-      pluginUi.commands.find((command) => command.key === key)?.run({ threadId: store.openThread?.id ?? null });
+      pluginUi.commands.find((command) => command.key === key)?.run({ threadId: listShown ? null : store.openThread?.id ?? null });
       return;
     }
     runCommand(store, item.id, inShell);
@@ -388,6 +398,9 @@
     focusComposer();
   }
 
+  /** An input method composed in the field since its last own key. */
+  let composed = false;
+
   /** On the whole dialog, so a key pressed with a row focused never reaches the window's Escape. */
   function onkeydown(event: KeyboardEvent) {
     if (event.key === 'Tab') {
@@ -402,8 +415,15 @@
       close();
       return;
     }
+    // A composition keeps its Enter, and so does the one WebKit sends with keyCode 229 just after confirming a
+    // candidate. WebKitGTK also sends 229 for keys typed fast with no composition at all: that Enter runs the row.
+    const confirming = event.isComposing || (event.keyCode === 229 && composed);
+    if (event.keyCode !== 229) composed = false;
     if (event.key === 'Enter') {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (confirming) {
+        composed = false;
+        return;
+      }
       event.preventDefault();
       const item = rows[selected];
       if (item) pick(item);
@@ -471,9 +491,10 @@
           autocomplete="off"
           spellcheck="false"
           data-testid="palette-input"
+          oncompositionstart={() => { composed = true; }}
         />
         {#if phoneWidth.current}
-          <button type="button" class="ghost icon" aria-label={strings.common.close} onclick={close}><X size={16} /></button>
+          <button type="button" class="icon-button" aria-label={strings.common.close} onclick={close}><X size={16} /></button>
         {/if}
       </div>
       <div class="list" role="listbox" bind:this={list} data-testid="palette-list">
@@ -630,6 +651,7 @@
     background: transparent;
     font-size: var(--text-md);
     color: var(--color-foreground);
+    text-overflow: ellipsis;
   }
 
   .field input:focus {
@@ -648,6 +670,8 @@
     scrollbar-gutter: stable;
     padding: var(--overlay-pad) var(--overlay-pad) var(--space-6);
     scroll-padding-block: var(--palette-heading) var(--space-6);
+    /* A scroll comes to rest on a row's top under the heading, never on a row or a heading cut in half. */
+    scroll-snap-type: y proximity;
     mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent);
   }
 
@@ -667,6 +691,7 @@
   }
 
   .row {
+    scroll-snap-align: start;
     width: 100%;
     display: flex;
     align-items: center;
@@ -709,6 +734,8 @@
     flex: 1;
     min-width: 0;
     display: grid;
+    /* One column as wide as the copy: an auto track would grow to a long title's whole width and clip it with no ellipsis. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }
 

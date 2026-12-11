@@ -124,3 +124,19 @@ test('one tip at a time: another one opening puts the first away', () => {
     for (const tip of tips) unmount(tip, { outro: false });
   }
 });
+
+test('a pinned tip puts itself away when the keyboard moves elsewhere, so its Escape no longer takes the keyboard back', () => {
+  const button = mountTip();
+  button.focus();
+  button.click();
+  flushSync();
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  // A field drawn over the page, as the command palette's, takes the keyboard.
+  const field = document.body.appendChild(document.createElement('input'));
+  field.focus();
+  flushSync();
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(document.activeElement).toBe(field);
+});

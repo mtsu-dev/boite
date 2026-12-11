@@ -13,7 +13,7 @@ stays editable in Settings afterwards.
 
 | Screen | What it shows | What you choose |
 | --- | --- | --- |
-| Welcome | One conversation per task, agents working in the background | Language and theme |
+| Welcome | One conversation per task, agents working in the background; on a computer, Ctrl+K and where the shortcuts are | Language and theme |
 | First, which one are you? | Two plain answers | A preset of settings (below) |
 | Conversation | One short demo in three parts: switching agent, dictating, reviewing changes | Optional local dictation download (not in the Linux app, which has no microphone access) |
 | Usage | A subscription limit and when it resets | Nothing |

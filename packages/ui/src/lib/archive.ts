@@ -67,6 +67,8 @@ export async function reopenLastArchived(store: Store): Promise<boolean> {
   for (const candidate of lists.flat()) if (!target || newer(candidate, target)) target = candidate;
   if (!target) {
     if (failure !== undefined && owners[0]!.current()) store.error = errorText(failure);
+    // Asked for by a key with nothing to show for it: it says so rather than seem to ignore the key.
+    else if (failure === undefined) store.reportError(strings.settings.archived.nothingToReopen, 'minor');
     return false;
   }
   const { store: owner, thread } = target;
