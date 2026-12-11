@@ -89,6 +89,12 @@ test('the owner opens a page from a new tab, watches it without a cover and clos
   expect(query('agent-browser-draft')).not.toBeNull();
   const field = query('agent-browser-start-address') as HTMLInputElement;
   expect(document.activeElement).toBe(field);
+  // + stays in the strip while a draft is open: it goes back to that draft, typing kept.
+  field.value = 'kept'; field.dispatchEvent(new Event('input', { bubbles: true })); field.blur();
+  query('agent-browser-new')!.click(); await settle();
+  expect(document.querySelectorAll('[data-testid=agent-browser-draft]')).toHaveLength(1);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe('kept');
   const submit = () => query('agent-browser-start')!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
   const opens = () => calls.mock.calls.filter(([method, params]) => method === 'browser.command' && (params as { action: { kind: string } }).action.kind === 'open');
   const before = opens().length;

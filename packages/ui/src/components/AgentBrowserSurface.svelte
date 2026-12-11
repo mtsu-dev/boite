@@ -88,6 +88,8 @@
   /** A full strip says so in the app's language rather than opening a draft the core refuses. */
   function newTab() {
     if (tabs.length >= BROWSER_TABS_PER_THREAD) { failure = fill(strings.agentBrowser.tabLimit, { count: String(BROWSER_TABS_PER_THREAD) }); return; }
+    // A draft already open takes the keyboard again: + never vanishes from the strip.
+    if (drafted) { drafting = true; field?.focus(); return; }
     drafting = true; address = ''; failure = '';
   }
   async function openTab(event: SubmitEvent) {
@@ -193,7 +195,7 @@
           </div>
         {/if}
       </div>
-      {#if canManage && !drafted}
+      {#if canManage}
         <button type="button" class="ghost small icon" data-testid="agent-browser-new" title={strings.agentBrowser.newTab} aria-label={strings.agentBrowser.newTab} onclick={newTab}><Plus size={15} strokeWidth={1.75} /></button>
       {/if}
       <span class="spacer"></span>
