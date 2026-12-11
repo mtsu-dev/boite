@@ -45,7 +45,8 @@ export const strings = {
 
     welcome: {
       title: 'Boite runs your agents',
-      body: 'One conversation per task. The agents keep working while you do something else.'
+      body: 'One conversation per task. The agents keep working while you do something else.',
+      palette: '{keys} finds any conversation, message or command, and Settings, Keyboard lists every shortcut.'
     },
 
     /** Switching model inside a live conversation, the composer's picker. */

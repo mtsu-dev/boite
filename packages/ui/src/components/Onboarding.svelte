@@ -164,6 +164,8 @@
         <h1 id="onboarding-title" tabindex="-1">{phone && step === 'reach' ? strings.onboarding.reach.onPhoneTitle : strings.onboarding[step].title}</h1>
         {#if step === 'welcome'}
           <p class="lead">{strings.onboarding.welcome.body}</p>
+          <!-- The one way to everything else, on a computer whose owner can change the keys. -->
+          {#if !phone && store.owner && store.keyLabel('palette')}<p class="lead" data-testid="onboarding-palette">{fill(strings.onboarding.welcome.palette, { keys: store.keyLabel('palette') ?? '' })}</p>{/if}
           <OnboardingScene scene="welcome" />
           <div class="preferences">
             <div class="preference"><Languages size={17} /><span class="ui-label">{strings.settings.language}</span><div class="segmented" role="group" aria-label={strings.settings.language}>

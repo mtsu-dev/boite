@@ -88,6 +88,12 @@ test('demo artwork speaks the language of the tour around it', async () => {
   expect(query('[data-testid=onboarding-next]').textContent).toContain('Suivant');
 });
 
+test('its first screen names the key that finds everything, and where every shortcut is listed', async () => {
+  await open();
+  expect(step()).toBe('welcome');
+  expect(query('[data-testid=onboarding-palette]').textContent).toBe('Ctrl+K finds any conversation, message or command, and Settings, Keyboard lists every shortcut.');
+});
+
 test('the tour walks its screens, the dots follow, and its last Next closes it', async () => {
   const screens = steps();
   await open();

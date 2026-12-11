@@ -41,7 +41,8 @@ export const fr: Translation = {
 
     welcome: {
       title: 'Boite fait tourner vos agents',
-      body: 'Un fil par tâche. Les agents continuent pendant que vous faites autre chose.'
+      body: 'Un fil par tâche. Les agents continuent pendant que vous faites autre chose.',
+      palette: '{keys} trouve n\'importe quel fil, message ou commande, et Réglages, Clavier liste tous les raccourcis.'
     },
 
     agents: {
