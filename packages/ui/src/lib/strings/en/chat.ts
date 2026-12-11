@@ -140,6 +140,7 @@ export const strings = {
     /** A diff whose every change was spaces, with whitespace ignored. */
     diffWhitespaceOnly: 'Only whitespace changed.',
     diffShowAll: 'Show all {count} lines',
+    diffShowLong: 'Show the long lines in full',
     diffAdded: '+{count}',
     diffRemoved: '−{count}',
     noOutput: 'No output',

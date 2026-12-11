@@ -63,7 +63,9 @@ and message this conversation ([coordination](coordination.md)).
   folder is a repository.
 - The Changes tab draws additions in green and deletions in red. On a narrow
   panel it shows the list or one diff, with All changes, Previous file and
-  Next file to move between them.
+  Next file to move between them. A long diff shows its first 300 lines and
+  a very long line its start, with a button under them to show the rest. A
+  diff over 1 MB is cut short, with a line saying so.
 - Review, in the Changes tab's bar, writes a request in the message box for
   the agent to review the uncommitted changes and list the problems it finds,
   without editing files. Add to it or send it as it is; on a phone the panel

@@ -126,6 +126,7 @@ export const fr: Translation = {
     diffSplit: 'Côte à côte',
     diffWhitespaceOnly: 'Seuls des espaces ont changé.',
     diffShowAll: 'Afficher les {count} lignes',
+    diffShowLong: 'Afficher les longues lignes en entier',
     diffAdded: '+{count}',
     diffRemoved: '−{count}',
     noOutput: 'Aucune sortie',
