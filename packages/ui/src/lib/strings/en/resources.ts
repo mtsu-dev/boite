@@ -3,6 +3,8 @@ export const strings = {
     memory: 'Memory',
     resolved: (mb: number) => `${Math.round(mb)} MB`,
     auto: (mb: number) => `Auto: ${Math.round(mb)} MB`,
+    capped: (mb: number) => `Applies as ${Math.round(mb)} MB: one conversation never takes more than the budget for all agents.`,
+    lastStop: (what: string, reason: string) => `Last stop in this conversation: ${what}. ${reason}`,
     agents: 'Agents / budget',
     available: 'Available / reserve',
     unknown: 'Not available',

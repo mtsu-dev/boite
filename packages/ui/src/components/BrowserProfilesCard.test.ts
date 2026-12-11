@@ -6,6 +6,7 @@ import { browserProfiles } from '../lib/browser-profiles.svelte';
 import { store } from '../lib/store.svelte';
 import { browserBridge } from '../lib/browser-bridge';
 import { confirm } from '../lib/confirm.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 
 const originalDelete = browserBridge.deleteProfile;
 
@@ -236,10 +237,68 @@ test('a reserved name is refused at every Save, the typed name stays in the fiel
     query<HTMLFormElement>('form.rename').requestSubmit();
     await vi.waitFor(() => {
       flushSync();
-      expect(query('[data-testid=browser-profile-error]').textContent, `attempt ${attempt}`).toContain('other than Default or Private');
+      // Under the row being renamed, not under the Add field.
+      expect(query('[data-profile=p-one] [data-testid=browser-profile-rename-error]').textContent, `attempt ${attempt}`).toContain('other than Default or Private');
     });
     expect(query<HTMLInputElement>('[data-testid=browser-profile-rename-input]').value).toBe('Private');
   }
   expect(save).not.toHaveBeenCalled();
   expect(store.settings?.browserProfiles).toEqual([{ id: 'p-one', name: 'Test Profile' }]);
+});
+
+test('in French the built-in profiles\' shown names are refused too, and the refusal names them', async () => {
+  await setLocaleSetting('fr');
+  try {
+    const save = showDeletableProfile();
+    const input = query<HTMLInputElement>('[data-testid=browser-profile-name]');
+    input.value = 'par Défaut';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    query<HTMLFormElement>('form.add').requestSubmit();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(query('[data-testid=browser-profile-error]').textContent).toContain('autre que Par défaut, Privé, Default ou Private');
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(input.value).toBe('par Défaut');
+  } finally { await setLocaleSetting('system'); }
+});
+
+test('a rename closes on Escape or Cancel with the old name, and a delete closes it', async () => {
+  browserBridge.deleteProfile = async () => {};
+  showDeletableProfile({ browserProfiles: [{ id: 'p-one', name: 'One' }, { id: 'p-two', name: 'Two' }] });
+  const open = () => { query<HTMLButtonElement>('[data-profile=p-one] [data-testid=browser-profile-rename]').click(); flushSync(); };
+  const field = () => document.querySelector<HTMLInputElement>('[data-testid=browser-profile-rename-input]');
+  open();
+  field()!.value = 'x'.repeat(50);
+  field()!.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  // A name too long says so under its row.
+  expect(query('[data-profile=p-one] [data-testid=browser-profile-rename-error]').textContent).toContain('50 characters');
+  field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  flushSync();
+  expect(field()).toBeNull();
+  expect(query('[data-profile=p-one] .name').textContent).toBe('One');
+
+  open();
+  query<HTMLButtonElement>('[data-testid=browser-profile-rename-cancel]').click();
+  flushSync();
+  expect(field()).toBeNull();
+
+  open();
+  query<HTMLButtonElement>('[data-profile=p-two] [data-testid=browser-profile-delete]').click();
+  flushSync();
+  confirm.answer(true);
+  await vi.waitFor(() => expect(store.settings?.browserProfiles).toEqual([{ id: 'p-one', name: 'One' }]));
+  flushSync();
+  expect(field()).toBeNull();
+  expect(query('[data-profile=p-one] .name').textContent).toBe('One');
+});
+
+test('without the Windows app the engine reads Chrome with no choice, and every profile has a User-Agent', () => {
+  showDeletableProfile(undefined, 'linux');
+  expect(document.querySelector('[data-testid=browser-profile-engine]')).toBeNull();
+  expect([...document.querySelectorAll('[data-testid=browser-profile-engine-fixed]')].map(one => one.textContent)).toEqual(['Engine: Chrome', 'Engine: Chrome']);
+  query('[data-profile=p-one] [data-testid=browser-user-agent-edit]');
+  expect(document.querySelector('[data-profile=default] [data-testid=browser-user-agent-edit]')).toBeNull();
 });

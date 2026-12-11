@@ -113,3 +113,24 @@ test('a refused memory-protection save restores the switch in either direction',
   expect(store.settings!.memoryProtection).toBe(false);
   expect(toggle.checked).toBe(false);
 });
+
+test('the per-conversation cap shows the automatic value inside the field, says when the budget caps it, and names the last stop it caused', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client);
+  await store.connect(); await store.open('t-trace');
+  store.openThread!.memoryEvents = [{ threadId: store.openThread!.id, kind: 'killed', reason: 'thread-quota', limitBytes: 256 * 1048576, exe: '/opt/chromium/chromium', bytes: 43 * 1048576, state: 'ok', at: 1 }];
+  await store.refreshResources();
+  mounted = mount(ResourcesPage, { target: document.body, props: { store } });
+  await settle();
+  const cap = document.querySelector<HTMLInputElement>('[data-testid=memory-cap]')!;
+  // 0 means automatic: the field shows what that is, not a 0 that reads as no limit.
+  expect(cap.value).toBe('');
+  expect(cap.placeholder).toBe(strings.resources.auto(9728));
+  expect(document.querySelector('[data-testid=memory-last-stop]')?.textContent)
+    .toBe(strings.resources.lastStop(`chromium, ${bytes(43 * 1048576)}`, strings.resources.killReason['thread-quota'](bytes(256 * 1048576))));
+  cap.value = '30000'; cap.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  expect(document.querySelector('[data-testid=memory-cap-capped]')?.textContent).toBe(strings.resources.capped(19456));
+  cap.value = ''; cap.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  expect(document.querySelector('[data-testid=memory-cap-capped]')).toBeNull();
+  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9728));
+});

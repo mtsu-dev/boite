@@ -43,9 +43,18 @@
     ondismiss?: () => void;
     dismissId?: string;
   } = $props();
+  let root = $state<HTMLElement>();
+  // A toast with a focused control goes on Escape, as an overlay does.
+  $effect(() => {
+    const node = root, dismiss = floating ? ondismiss : undefined;
+    if (!node || !dismiss) return;
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); dismiss(); } };
+    node.addEventListener('keydown', key);
+    return () => node.removeEventListener('keydown', key);
+  });
 </script>
 
-<div class="notice" class:docked class:replaces class:floating data-tone={tone} data-testid={testid} data-kind={kind} {role} aria-label={label}>
+<div bind:this={root} class="notice" class:docked class:replaces class:floating data-tone={tone} data-testid={testid} data-kind={kind} {role} aria-label={label}>
   <span class="mark" aria-hidden="true"><Icon size={16} strokeWidth={1.75} /></span>
   <div class="notice-body">
   <div class="text">
@@ -61,7 +70,8 @@
   {#if actions}<span class="actions">{@render actions()}</span>{/if}
   </div>
   {#if ondismiss}
-    <button type="button" class="icon-button small dismiss" data-testid={dismissId} aria-label={strings.common.dismiss} title={strings.common.dismiss} onclick={ondismiss}><X size={14} /></button>
+    <!-- An X closes: "dismiss" reads as "ignore" in French, which this is not. -->
+    <button type="button" class="icon-button small dismiss" data-testid={dismissId} aria-label={strings.common.close} title={strings.common.close} onclick={ondismiss}><X size={14} /></button>
   {/if}
 </div>
 

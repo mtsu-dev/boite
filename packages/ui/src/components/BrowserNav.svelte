@@ -56,4 +56,11 @@
   /* A finger gets a taller bar, and a field large enough that the phone does not zoom on it. */
   @media (max-width: 720px), (pointer: coarse) { .omnibox > :global(input) { font-size: var(--text-md); } }
   @media (max-width: 720px) { .nav { height: auto; min-height: 48px; padding-block: 2px; } .loading { top: auto; } }
+  /* A finger's buttons leave a narrow viewer a few letters of address: the field takes a row of its own under them. */
+  @media (max-width: 720px), (pointer: coarse) {
+    @container browser-view (max-width: 560px) {
+      .nav { flex-wrap: wrap; height: auto; padding-bottom: 4px; }
+      .omnibox { order: 1; flex: 1 0 100%; margin: 0; }
+    }
+  }
 </style>

@@ -88,6 +88,8 @@
   /** A full strip says so in the app's language rather than opening a draft the core refuses. */
   function newTab() {
     if (tabs.length >= BROWSER_TABS_PER_THREAD) { failure = fill(strings.agentBrowser.tabLimit, { count: String(BROWSER_TABS_PER_THREAD) }); return; }
+    // A draft already open takes the keyboard again: + never vanishes from the strip.
+    if (drafted) { drafting = true; field?.focus(); return; }
     drafting = true; address = ''; failure = '';
   }
   async function openTab(event: SubmitEvent) {
@@ -193,7 +195,7 @@
           </div>
         {/if}
       </div>
-      {#if canManage && !drafted}
+      {#if canManage}
         <button type="button" class="ghost small icon" data-testid="agent-browser-new" title={strings.agentBrowser.newTab} aria-label={strings.agentBrowser.newTab} onclick={newTab}><Plus size={15} strokeWidth={1.75} /></button>
       {/if}
       <span class="spacer"></span>
@@ -213,16 +215,6 @@
       {/if}
     </div>
     {#if failure && !drafted}<p class="failure banner" role="alert">{failure}</p>{/if}
-    {#if watched?.health && !drafted}
-      {@const health = watched.health}
-      {#if health.loading || health.httpError || health.failedScripts}
-        <div class="page-health" role="status">
-          {#if health.loading}<span><LoaderCircle size={13} />{strings.agentBrowser.pageLoading}</span>{/if}
-          {#if health.httpError}<span class="failure"><TriangleAlert size={13} />{fill(strings.agentBrowser.pageError, { status: String(health.httpError) })}</span>{/if}
-          {#if health.failedScripts}<span class="failure"><TriangleAlert size={13} />{fill(strings.agentBrowser.scriptsFailed, { count: String(health.failedScripts) })}</span>{/if}
-        </div>
-      {/if}
-    {/if}
     {#if drafted}
       <form class="start" data-testid="agent-browser-start" onsubmit={openTab}>
         <Globe size={22} strokeWidth={1.5} />
@@ -246,8 +238,19 @@
     {:else if watched}
       {#key `${watched.tabId}:${watched.profile}`}
         <!-- This app hosts the tab: its own webview shows here, nothing is streamed. -->
-        {#if native && watched.view}<AgentNativeView view={watched.view} url={watched.url} search={policySearch(store.policy)} />
-        {:else}<RemoteBrowser {store} {threadId} tabId={watched.tabId} />{/if}
+        <!-- The page's state goes under the toolbar: a line that comes and goes never moves the address field. -->
+        {#snippet health()}
+          {@const health = watched?.health}
+          {#if health && (health.loading || health.httpError || health.failedScripts)}
+            <div class="page-health" role="status">
+              {#if health.loading}<span><LoaderCircle size={13} />{strings.agentBrowser.pageLoading}</span>{/if}
+              {#if health.httpError}<span class="failure"><TriangleAlert size={13} />{fill(strings.agentBrowser.pageError, { status: String(health.httpError) })}</span>{/if}
+              {#if health.failedScripts}<span class="failure"><TriangleAlert size={13} />{fill(strings.agentBrowser.scriptsFailed, { count: String(health.failedScripts) })}</span>{/if}
+            </div>
+          {/if}
+        {/snippet}
+        {#if native && watched.view}<AgentNativeView view={watched.view} url={watched.url} search={policySearch(store.policy)} below={health} />
+        {:else}<RemoteBrowser {store} {threadId} tabId={watched.tabId} below={health} />{/if}
       {/key}
     {/if}
   {/if}
@@ -294,7 +297,7 @@
   .start input { flex: 1; min-width: 0; height: var(--control-sm); padding: 0; border: 0; background: transparent; box-shadow: none; font-size: var(--text-sm); outline: none; }
   .failure { color: var(--color-danger); font-size: var(--text-sm); }
   .failure.banner { margin: 0; padding: 6px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
-  .page-health { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 10px; font-size: var(--text-sm); color: var(--color-muted-foreground); background: var(--color-surface); }
+  .page-health { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 10px; font-size: var(--text-sm); color: var(--color-muted-foreground); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
   .page-health span { display: inline-flex; align-items: center; gap: 5px; }
   @media (hover: none), (pointer: coarse) { .close { opacity: 1; } }
   @media (max-width: 720px), (pointer: coarse) {

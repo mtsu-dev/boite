@@ -5,6 +5,8 @@ export const fr: Translation = {
     memory: 'Mémoire',
     resolved: (mb: number) => `${Math.round(mb)} Mo`,
     auto: (mb: number) => `Auto : ${Math.round(mb)} Mo`,
+    capped: (mb: number) => `S’applique comme ${Math.round(mb)} Mo : une conversation ne prend jamais plus que le budget de tous les agents.`,
+    lastStop: (what: string, reason: string) => `Dernier arrêt dans cette conversation : ${what}. ${reason}`,
     agents: 'Agents / budget',
     available: 'Disponible / réserve',
     unknown: 'Indisponible',

@@ -89,6 +89,12 @@ test('the owner opens a page from a new tab, watches it without a cover and clos
   expect(query('agent-browser-draft')).not.toBeNull();
   const field = query('agent-browser-start-address') as HTMLInputElement;
   expect(document.activeElement).toBe(field);
+  // + stays in the strip while a draft is open: it goes back to that draft, typing kept.
+  field.value = 'kept'; field.dispatchEvent(new Event('input', { bubbles: true })); field.blur();
+  query('agent-browser-new')!.click(); await settle();
+  expect(document.querySelectorAll('[data-testid=agent-browser-draft]')).toHaveLength(1);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe('kept');
   const submit = () => query('agent-browser-start')!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
   const opens = () => calls.mock.calls.filter(([method, params]) => method === 'browser.command' && (params as { action: { kind: string } }).action.kind === 'open');
   const before = opens().length;
@@ -240,4 +246,26 @@ test('a hosted tab shown natively keeps telling the core it is watched, while th
     await vi.advanceTimersByTimeAsync(REMOTE_WATCH_EVERY_MS * 2); await settle();
     expect(watches().length).toBe(drafted + 1);
   } finally { store.localCore = false; agentHost.active = false; }
+});
+
+test('the page state shows under the toolbar, so the address field stays where it was', async () => {
+  vi.useFakeTimers();
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: any) => {
+    const reply = original(method as never, params as never);
+    if (method !== 'browser.remoteStatus') return reply;
+    return (reply as Promise<any>).then(status => ({ ...status, tabs: status.tabs.map((tab: object) => ({ ...tab, health: { loading: true, failedScripts: 0 } })) }));
+  }) as typeof client.call);
+  const on = client.on.bind(client);
+  vi.spyOn(client, 'on').mockImplementation(((name: string, handler: (event: any) => void) => on(name as never, (name === 'browser.remoteChanged'
+    ? (event: any) => handler({ ...event, tabs: event.tabs.map((tab: object) => ({ ...tab, health: { loading: true, failedScripts: 0 } })) })
+    : handler) as never)) as typeof client.on);
+  store.localCore = true;
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  await open('https://example.com/docs'); await settle();
+  await vi.advanceTimersByTimeAsync(300); await settle();
+  const health = document.querySelector('.page-health')!, nav = query('remote-browser-nav')!;
+  expect(health).not.toBeNull();
+  // After the toolbar in the document: a line that comes and goes pushes the page, not the address.
+  expect(nav.compareDocumentPosition(health) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

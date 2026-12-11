@@ -21,6 +21,9 @@ real("a page the owner opens that fails keeps its address through Chrome's error
   for (let i = 0; i < 50 && !(await page()).startsWith('chrome-error:'); i++) await Bun.sleep(100);
   await Bun.sleep(300);
   expect(await tabs()).toEqual([expect.objectContaining({ tabId, url: FAILED })]);
+  // A viewer's address bar shows the same address, never the error document's.
+  const frame = await owner.call('browser.remoteFrame', { threadId, tabId });
+  expect('url' in frame ? frame.url : '').toBe(FAILED);
   // Another profile reloads the same address in the same tab.
   await owner.call('browser.command', { threadId, tabId, action: { kind: 'profile-switch', profile: 'private' } });
   await Bun.sleep(300);
