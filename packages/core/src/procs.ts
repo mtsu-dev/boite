@@ -20,6 +20,7 @@ import { closeProcessResources, protectionRunner } from './protection-runner.ts'
 import { processEventDiagnostic } from './process-event-diagnostics.ts';
 import { guardEvents, platformNotes } from './process-sinks.ts';
 import { killEntry, lineageOf, running, stopProcess } from './process-entry.ts';
+import { measureLoad } from './process-load.ts';
 
 import type { ChildProcess, ManagedStop, ProcessEntry as Entry, SpawnedChild, SpawnedPipedProcess, SpawnedProcess, SpawnedTerminal, SpawnOptions, TerminalSpawnOptions, ProcRegistryOptions } from './process-spawn-types.ts';
 export type { ProcRegistryOptions, ManagedStop, SpawnedChild, SpawnedPipedProcess, SpawnedProcess, SpawnedTerminal, SpawnOptions, TerminalSpawnOptions } from './process-spawn-types.ts';
@@ -842,15 +843,7 @@ export class ProcRegistry {
   }
 
   #measure(threadId: ThreadId, processes: number, memory?: MemoryProcess[]): ThreadLoad {
-    const sample = this.platform.sample(threadId);
-    this.#resources.sample(threadId, sample);
-    if (sample === null) return { processes, cpuPercent: 0, memoryBytes: 0 };
-    for (const measured of sample.workingSets ?? []) {
-      const entry = this.#live.get(threadId)?.get(measured.pid);
-      if (entry !== undefined) memory?.push({ threadId, pid: measured.pid, exe: entry.record.exe, bytes: measured.committedBytes ?? measured.bytes, root: entry.root });
-      else if (!this.platform.memoryVictimsMustBeRegistered) memory?.push({ threadId, pid: measured.pid, exe: measured.exe ?? 'process', bytes: measured.bytes, root: false });
-    }
-    return { processes, cpuPercent: sample.cpuPercent, memoryBytes: sample.memoryBytes };
+    return measureLoad(this.platform, this.#resources, this.#live.get(threadId), threadId, processes, memory);
   }
 
   private sampleLoad(): void {
