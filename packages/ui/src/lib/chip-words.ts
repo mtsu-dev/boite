@@ -1,3 +1,5 @@
+/** The class a chip row carries while the effort's level, without its "Effort", and the mode fit. */
+export const CHIPS_SNUG = 'snug';
 /** The class a chip row carries while its words cannot sit on one row. */
 export const CHIPS_TIGHT = 'tight';
 
@@ -21,16 +23,19 @@ function cut(label: HTMLElement): boolean {
 
 /**
  * A narrow desktop composer keeps the effort and mode chips' words while they
- * fit, and drops them to their icons only once the row cannot hold them: the
- * words are measured shown, in the same frame, so nothing flickers. Read again
- * when the row's width or its words change (a mode picked, another language).
+ * fit, then the effort's level alone ("High", not "Effort High"), and drops
+ * them to their icons only once the row cannot hold even that: each step is
+ * measured shown, in the same frame, so nothing flickers. Read again when the
+ * row's width or its words change (a mode picked, another language).
  */
 export function fitChipWords(node: HTMLElement): () => void {
   let frame = 0;
   const measure = (): void => {
     frame = 0;
-    node.classList.remove(CHIPS_TIGHT);
-    node.classList.toggle(CHIPS_TIGHT, squeezed(node));
+    node.classList.remove(CHIPS_SNUG, CHIPS_TIGHT);
+    if (!squeezed(node)) return;
+    node.classList.add(CHIPS_SNUG);
+    if (squeezed(node)) node.classList.replace(CHIPS_SNUG, CHIPS_TIGHT);
   };
   const schedule = (): void => {
     if (frame === 0) frame = requestAnimationFrame(measure);

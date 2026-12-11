@@ -550,26 +550,31 @@
   @container composer (max-width: 480px) {
     .bar, .tools { gap: 6px; }
   }
-  /* A desktop composer under 520 px keeps the effort and mode chips' words while
-     the row holds them, and drops them to their icons and tooltips only once it
-     cannot (`fitChipWords` sets tight): the words would wrap the row and drop
-     send half a row below the chips. A phone's chips keep their words. */
+  /* A desktop composer keeps the effort and mode chips' words while the row
+     holds them, then the effort's level alone (`fitChipWords` sets snug), and
+     drops them to their icons and tooltips only once even that does not fit
+     (tight): the words would wrap the row and drop send half a row below the
+     chips. A phone's chips keep their words. */
   @media (min-width: 721px) {
-    @container composer (max-width: 520px) {
-      .chips:global(.tight) :global(:is(.effort, .permission) > .trigger > .ui-label) { display: none; }
-      .bar .chips:global(.tight) :global(:is(.effort, .permission) > .trigger) { padding: 0 9px; }
-    }
-    /* Under that the row never wraps: a wrapped chip took a row of its own between the field and the buttons,
-       starting past the "+". The model is the one value with words left, so it is the one that gives: its name
-       ends in an ellipsis (its menu says it whole) and the icon chips keep their size. */
-    @container composer (max-width: 520px) {
-      .chips { flex-wrap: nowrap; }
-      .chips > :global(*) { flex: none; }
-      .chips :global(.picker) { flex: 0 1 auto; min-width: 0; }
-      .chips :global(.picker > .trigger) { min-width: 0; max-width: 100%; }
-      .chips :global(.picker > .trigger > .label) { min-width: 0; }
-      .chips :global(.picker > .trigger > svg) { flex: none; }
-    }
+    /* Snug, the effort says its level alone and the gaps and both chips' chevrons give their room to the words. */
+    .chips:global(.snug) { gap: 2px; }
+    .chips:global(.snug) :global(.effort > .trigger .name) { display: none; }
+    .chips:global(.snug) :global(:is(.effort, .permission) > .trigger > .lucide-chevron-down) { display: none; }
+    /* The level opens the chip's words: in French its capital comes back. */
+    .chips:global(.snug) :global(.effort > .trigger .level) { display: inline-block; }
+    .chips:global(.snug) :global(.effort > .trigger .level::first-letter) { text-transform: uppercase; }
+    .chips:global(.tight) :global(:is(.effort, .permission) > .trigger > .ui-label) { display: none; }
+    .bar .chips:global(.tight) :global(:is(.effort, .permission) > .trigger) { padding: 0 9px; }
+    /* The row never wraps: a wrapped chip took a row of its own between the field and the buttons,
+       or left "+" and send a row below the chips. The model is the one value with words left once
+       the others are icons, so it is the one that gives: its name ends in an ellipsis (its menu says
+       it whole) and the icon chips keep their size. */
+    .chips { flex-wrap: nowrap; }
+    .chips > :global(*) { flex: none; }
+    .chips :global(.picker) { flex: 0 1 auto; min-width: 0; }
+    .chips :global(.picker > .trigger) { min-width: 0; max-width: 100%; }
+    .chips :global(.picker > .trigger > .label) { min-width: 0; }
+    .chips :global(.picker > .trigger > svg) { flex: none; }
     /* Narrower still, every chip drops its chevron and the model's name keeps what they gave back. */
     @container composer (max-width: 380px) {
       .chips { gap: 2px; }

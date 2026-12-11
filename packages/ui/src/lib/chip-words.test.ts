@@ -1,13 +1,14 @@
 import { afterEach, expect, test } from 'vitest';
-import { CHIPS_TIGHT, fitChipWords } from './chip-words';
+import { CHIPS_SNUG, CHIPS_TIGHT, fitChipWords } from './chip-words';
 
 /** A row whose widths jsdom does not lay out: the test says them, words shown or not. */
-function row(widths: { row: number; box: number; label: number; labelBox: number; tightRow?: number }): HTMLElement {
+function row(widths: { row: number; box: number; label: number; labelBox: number; tightRow?: number; snugRow?: number }): HTMLElement {
   const node = document.createElement('div');
   node.innerHTML = '<div class="picker"><button class="trigger"><span class="label">Echo</span></button></div><div class="effort"><button class="trigger"><span class="ui-label">Effort High</span></button></div>';
   const label = node.querySelector<HTMLElement>('.label')!;
   const tight = () => node.classList.contains(CHIPS_TIGHT);
-  Object.defineProperty(node, 'scrollWidth', { get: () => tight() ? widths.tightRow ?? widths.row : widths.row });
+  const snug = () => node.classList.contains(CHIPS_SNUG);
+  Object.defineProperty(node, 'scrollWidth', { get: () => tight() ? widths.tightRow ?? widths.row : snug() ? widths.snugRow ?? widths.row : widths.row });
   Object.defineProperty(node, 'clientWidth', { get: () => widths.box });
   Object.defineProperty(label, 'scrollWidth', { get: () => widths.label });
   Object.defineProperty(label, 'clientWidth', { get: () => widths.labelBox });
@@ -49,5 +50,21 @@ test('the words come back once the row is wide enough again, measured shown', as
   await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(node.classList.contains(CHIPS_TIGHT)).toBe(false);
+  stop();
+});
+
+test('a row the whole words overflow keeps the level and the mode when they fit', () => {
+  const node = row({ row: 460, box: 420, label: 40, labelBox: 40, snugRow: 400, tightRow: 300 });
+  const stop = fitChipWords(node);
+  expect(node.classList.contains(CHIPS_SNUG)).toBe(true);
+  expect(node.classList.contains(CHIPS_TIGHT)).toBe(false);
+  stop();
+});
+
+test('a row even the level overflows drops to the icons alone', () => {
+  const node = row({ row: 520, box: 420, label: 40, labelBox: 40, snugRow: 440, tightRow: 300 });
+  const stop = fitChipWords(node);
+  expect(node.classList.contains(CHIPS_TIGHT)).toBe(true);
+  expect(node.classList.contains(CHIPS_SNUG)).toBe(false);
   stop();
 });
