@@ -1,6 +1,8 @@
 import type { AgentsRpcMethods, AgentsRpcEvents } from './agents';
+import type { DesignRpcMethods, DesignRpcEvents } from './design';
 import type { WorkflowsRpcMethods, WorkflowsRpcEvents } from './workflows';
 export * from './agents';
+export * from './design';
 export * from './workflows';
 export * from './workflow-plan';
 
@@ -868,6 +870,8 @@ export interface PreviewReference {
   text: string;
   bounds: { x: number; y: number; width: number; height: number };
   surfaceId?: string;
+  /** Set when the element was picked inside a Design canvas artboard. */
+  design?: { slug: string; frameId: string };
   /** UTF-16 offsets of the visible mention in the prompt/displayText. */
   mention?: { start: number; end: number };
 }
@@ -1570,11 +1574,12 @@ export type PanelSurface =
   | { kind: 'files'; path?: string }
   | { kind: 'diff'; path?: string }
   | { kind: 'browser'; url: string }
+  | { kind: 'design'; slug?: string; frameId?: string }
   | { kind: 'trace' }
   | { kind: 'tasks' }
   | { kind: 'workflow'; runId?: string };
 
-export const PANEL_SURFACE_KINDS = ['file', 'files', 'diff', 'browser', 'trace', 'tasks', 'workflow'] as const;
+export const PANEL_SURFACE_KINDS = ['file', 'files', 'diff', 'browser', 'design', 'trace', 'tasks', 'workflow'] as const;
 export type PanelSurfaceKind = (typeof PANEL_SURFACE_KINDS)[number];
 
 /**
@@ -1988,7 +1993,7 @@ export interface TerminalState {
   sequence?: number;
 }
 
-export interface RpcMethods extends AgentsRpcMethods, WorkflowsRpcMethods {
+export interface RpcMethods extends AgentsRpcMethods, DesignRpcMethods, WorkflowsRpcMethods {
   'core.shutdown': { params: Record<string, never>; result: { ok: true } };
   'delegation.get': { params: { threadId: ThreadId }; result: DelegationView };
   'delegation.configure': { params: { threadId: ThreadId; config: DelegationConfig }; result: DelegationView };
@@ -2562,7 +2567,7 @@ export type RpcMethodName = keyof RpcMethods;
 export type RpcParams<M extends RpcMethodName> = RpcMethods[M]['params'];
 export type RpcResult<M extends RpcMethodName> = RpcMethods[M]['result'];
 
-export interface RpcEvents extends AgentsRpcEvents, WorkflowsRpcEvents {
+export interface RpcEvents extends AgentsRpcEvents, DesignRpcEvents, WorkflowsRpcEvents {
   'resources.memory': MemoryEvent;
   'thread.memory': MemoryEvent & { threadId: string };
   'delegation.changed': { threadId: ThreadId };

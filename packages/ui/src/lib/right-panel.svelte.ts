@@ -12,12 +12,13 @@ import { browserBridge } from './browser-bridge';
 import { work } from './work-prefs.svelte';
 import { ZOOM_STEPS } from './zoom';
 
-export type SurfaceKind = 'agents' | 'workflow' | 'trace' | 'browser' | 'changes' | 'files' | 'file' | 'tasks';
+export type SurfaceKind = 'agents' | 'workflow' | 'design' | 'trace' | 'browser' | 'changes' | 'files' | 'file' | 'tasks';
 
 /** Every kind a stored layout may name, and what `parse` checks a blob against. */
 export const SURFACE_KINDS: readonly SurfaceKind[] = [
   'agents',
   'workflow',
+  'design',
   'trace',
   'browser',
   'changes',
@@ -30,7 +31,7 @@ export const SURFACE_KINDS: readonly SurfaceKind[] = [
  * The kinds that get one tab and no more: asking for them again brings the tab
  * that exists forward. A browser page and a file are the two that multiply.
  */
-const SINGLETON_KINDS: readonly SurfaceKind[] = ['agents', 'workflow', 'trace', 'changes', 'files', 'tasks'];
+const SINGLETON_KINDS: readonly SurfaceKind[] = ['agents', 'workflow', 'design', 'trace', 'changes', 'files', 'tasks'];
 
 export interface Surface {
   id: string;
@@ -50,6 +51,9 @@ export interface Surface {
   line?: number;
   /** The run the workflow tab shows; absent means the newest one. */
   runId?: string;
+  /** The design slug and optional artboard id the design tab shows. */
+  slug?: string;
+  frameId?: string;
 }
 
 /** What the tab menu, the close button and the close key ask for. */
@@ -79,6 +83,7 @@ export const CHANGES_SURFACE_ID = 'changes';
 export const FILES_SURFACE_ID = 'files';
 export const TASKS_SURFACE_ID = 'tasks';
 export const WORKFLOW_SURFACE_ID = 'workflow';
+export const DESIGN_SURFACE_ID = 'design';
 
 /** Past this the changes surface puts its diff beside the list rather than under it. */
 export const CHANGES_SPLIT_MIN = 900;
@@ -123,7 +128,7 @@ function parse(raw: string): Record<string, PanelState> {
     const surfaces: Surface[] = [];
     for (const surface of raws) {
       if (typeof surface !== 'object' || surface === null) continue;
-      const { id, kind, title, url, zoom, path, line, runId } = surface as Surface;
+      const { id, kind, title, url, zoom, path, line, runId, slug, frameId } = surface as Surface;
       if (typeof id !== 'string') continue;
       if (!SURFACE_KINDS.includes(kind)) continue;
       // A file tab with no path has nothing to read, so it is not a tab.
@@ -140,7 +145,9 @@ function parse(raw: string): Record<string, PanelState> {
         ...stored,
         ...(typeof path === 'string' ? { path } : {}),
         ...(typeof line === 'number' && Number.isFinite(line) ? { line } : {}),
-        ...(typeof runId === 'string' ? { runId } : {})
+        ...(typeof runId === 'string' ? { runId } : {}),
+        ...(typeof slug === 'string' ? { slug } : {}),
+        ...(typeof frameId === 'string' ? { frameId } : {})
       });
     }
     const active = (value as PanelState).activeSurfaceId;
@@ -394,6 +401,16 @@ export class BoundPanel {
     return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
   }
 
+  /** The design canvas tab, on a specific design slug / artboard when named. */
+  openDesign(slug?: string, frameId?: string): Surface {
+    const opened = this.open('design');
+    const patch: Partial<Omit<Surface, 'id' | 'kind'>> = {};
+    if (slug !== undefined) patch.slug = slug;
+    if (frameId !== undefined) patch.frameId = frameId;
+    if (Object.keys(patch).length > 0) this.update(opened.id, patch);
+    return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
+  }
+
   /**
    * What the core's `panel.open` asked for, mapped onto this panel. `diff` is
    * the changes surface on one file, `browser` opens the url the way a page
@@ -406,6 +423,7 @@ export class BoundPanel {
     else if (surface.kind === 'browser') this.open('browser', surface.url);
     else if (surface.kind === 'tasks') this.openTasks();
     else if (surface.kind === 'workflow') this.openWorkflow(surface.runId);
+    else if (surface.kind === 'design') this.openDesign(surface.slug, surface.frameId);
     else this.open('trace');
   }
 

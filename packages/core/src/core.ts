@@ -40,6 +40,7 @@ import { Workflows } from './workflows.ts';
 import { BrainStore } from './brain.ts';
 import { HookLedger } from './hooks.ts';
 import { TerminalStore } from './terminals.ts';
+import { DesignStore } from './design/store.ts';
 
 export const CORE_VERSION: string = pkg.version;
 
@@ -138,6 +139,7 @@ export class Core {
   /** What the user's own hooks did since this core started, for Settings. */
   readonly hooks: HookLedger;
   readonly terminals: TerminalStore;
+  readonly designs: DesignStore;
 
   /**
    * The server tells the core what it alone can know. The default answers no
@@ -228,6 +230,7 @@ export class Core {
     this.brain = new BrainStore(this);
     this.hooks = new HookLedger(this);
     this.terminals = new TerminalStore(this);
+    this.designs = new DesignStore(this);
 
     this.workforce = new AgentStore(this);
     registerModules(this);
@@ -335,6 +338,7 @@ export class Core {
     // as this resolves, so that has to be over first.
     await this.procs.close();
     this.keybindings.close();
+    this.designs.close();
     await this.telemetry.close();
     this.bus.dispose();
     this.#stopRetention();

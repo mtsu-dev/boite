@@ -21,7 +21,8 @@
 - [Usage](usage.md): tokens, API cost and limits per day, provider and model.
 - [Analytics](analytics.md): optional telemetry, consent, collected fields and data controls.
 - [Keyboard shortcuts](keybindings.md): defaults and customization.
-- [The right panel](panel.md): browser, changes, files, tasks, workflows and trace beside the chat.
+- [The right panel](panel.md): browser, design, changes, files, tasks, workflows and trace beside the chat.
+- [Design canvas](design.md): multi-artboard canvas, Figma and Claude Design import, live tweaks, pins and `boite design`.
 - [Experiments](experiments.md): file delivery, browser comments and resident agents.
 - [The thread terminal](terminal.md): the shell under the chat, and sign-ins that need one.
 - [The `boite` CLI](cli.md): what an agent runs to reach its thread and its panel.

@@ -59,7 +59,8 @@ boite attach <file>               publish a file snapshot in chat, at most 5 MB
 boite show <file>[:line]         open the file in the panel, at that line
 boite diff [file]                open the changes surface, or one file's diff
 boite browse <url>               open the url in the panel's browser (http, https)
-boite open trace|tasks|changes|files [dir]
+boite open trace|tasks|changes|files|design [arg]
+boite design help|list|create|open|inspect|frame|import|extract|resolve
 boite status                     git status: branch, upstream, one row per change
 boite ask <question> [option ...] [--multiple]
 boite task list|add <text>|start <id>|done <id>|remove <id>|clear

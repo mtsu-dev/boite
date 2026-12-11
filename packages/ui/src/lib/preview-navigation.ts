@@ -27,7 +27,16 @@ export async function showPreviewReference(store: Store, threadId: string, refer
   const client = store.client;
   const machineId = store.machineId;
   const ownsThread = () => store.client === client && store.machineId === machineId && store.openThread?.id === threadId;
-  if (!browserBridge.paints || previewReferencesError([reference])) throw failure('unavailable');
+  if (previewReferencesError([reference])) throw failure('unavailable');
+  if (reference.design) {
+    if (store.openThread?.id !== threadId) await store.open(threadId);
+    if (!ownsThread()) throw failure('unavailable');
+    const panel = rightPanel.for(store.threadKey(threadId));
+    panel.openDesign(reference.design.slug, reference.design.frameId);
+    await tick();
+    return;
+  }
+  if (!browserBridge.paints) throw failure('unavailable');
   if (store.openThread?.id !== threadId) await store.open(threadId);
   if (!ownsThread()) throw failure('unavailable');
   const panel = rightPanel.for(store.threadKey(threadId));

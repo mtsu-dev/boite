@@ -21,6 +21,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'delegation.get', 'delegation.send', 'delegation.stop',
   // Follow a workflow, pause or stop it; resume and retry spend budget and stay the owner's (checked in workflows.control).
   'workflows.list', 'workflows.get', 'workflows.control', 'workflows.templates.list',
+  // Review and pin feedback on a thread's designs from a paired phone without naming arbitrary host paths or deleting designs.
+  'design.list', 'design.get', 'design.annotate',
   // Coordination is visible with the conversation; only the owner enables it.
   'collaboration.get',
   'collaboration.directory',
@@ -102,6 +104,8 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'delegation.changed',
   // Invalidation naming the subscribed root; workflows.list applies the read scope.
   'workflows.changed',
+  // Invalidation naming the subscribed thread and design slug; design.get enforces the read scope.
+  'design.updated',
   'collaboration.changed', 'thread.activity',
   'project.added', 'project.removed', 'project.updated',
   'thread.created', 'thread.updated', 'thread.removed', 'thread.commands', 'thread.background',
@@ -117,5 +121,6 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
 export const AGENT_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   // The server restricts this invalidation to the agent's own subscribed thread.
   'delegation.changed',
+  'design.updated',
   'thread.activity', 'todos.updated', 'collaboration.changed',
 ]);

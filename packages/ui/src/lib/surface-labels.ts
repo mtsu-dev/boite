@@ -13,6 +13,7 @@ import { work, type ControlId } from './work-prefs.svelte';
 export const CARDS: { kind: SurfaceKind; key: string }[] = [
   { kind: 'agents', key: 'A' },
   { kind: 'workflow', key: 'W' },
+  { kind: 'design', key: 'D' },
   { kind: 'browser', key: 'B' },
   { kind: 'changes', key: 'C' },
   { kind: 'files', key: 'F' },
@@ -38,6 +39,7 @@ export function offeredCards(): { kind: SurfaceKind; key: string }[] {
 export function kindName(kind: SurfaceKind): string {
   if (kind === 'agents') return strings.delegation.heading;
   if (kind === 'workflow') return strings.workflow.heading;
+  if (kind === 'design') return strings.rightPanel.design;
   if (kind === 'browser') return strings.rightPanel.browser;
   if (kind === 'changes') return strings.rightPanel.changes;
   if (kind === 'files') return strings.rightPanel.files;
@@ -49,6 +51,7 @@ export function kindName(kind: SurfaceKind): string {
 export function kindHint(kind: SurfaceKind): string {
   if (kind === 'agents') return strings.delegation.panelHint;
   if (kind === 'workflow') return strings.workflow.panelHint;
+  if (kind === 'design') return strings.rightPanel.designHint;
   if (kind === 'browser') return strings.rightPanel.browserHint;
   if (kind === 'changes') return strings.rightPanel.changesHint;
   if (kind === 'files') return strings.rightPanel.filesHint;
@@ -58,7 +61,7 @@ export function kindHint(kind: SurfaceKind): string {
 
 /** A page needs a webview; everything else reads what only the owner may ask for. */
 export function available(kind: SurfaceKind, inShell: boolean, owner: boolean): boolean {
-  if (kind === 'agents' || kind === 'workflow') return true;
+  if (kind === 'agents' || kind === 'workflow' || kind === 'design') return true;
   return kind === 'browser' ? inShell : owner;
 }
 

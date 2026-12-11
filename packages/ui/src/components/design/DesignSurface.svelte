@@ -1,0 +1,890 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import {
+    DESIGN_ROOT,
+    type DesignAnnotation,
+    type DesignBundle,
+    type DesignDocument,
+    type DesignFrame,
+    type DesignImportSource,
+    type DesignStrokePoint,
+    type DesignSummary,
+    type DesignTweak,
+    type PreviewReference
+  } from '@boite/contracts';
+  import { Camera } from '../../lib/design/camera.svelte';
+  import {
+    buildFrameSrcdoc,
+    type DesignBridgeMessage,
+    type DesignBridgeMode,
+    type SelectedElementInfo
+  } from '../../lib/design/frame-doc';
+  import { buildPresetFrame, fileToImportSource, formatPinsPrompt, nextDuplicateFrameId } from '../../lib/design/io';
+  import { framesBounds } from '../../lib/design/view';
+  import { previewReferenceLabel } from '../../lib/preview-comments';
+  import type { BoundPanel, Surface } from '../../lib/right-panel.svelte';
+  import type { Store } from '../../lib/store.svelte';
+  import { fill, strings } from '../../lib/strings';
+  import DesignArtboard, { type DesignTool } from './DesignArtboard.svelte';
+  import DesignBanners from './DesignBanners.svelte';
+  import DesignCarousel from './DesignCarousel.svelte';
+  import DesignEdges from './DesignEdges.svelte';
+  import DesignEmptyState from './DesignEmptyState.svelte';
+  import DesignImportDialog from './DesignImportDialog.svelte';
+  import DesignInspector, { type InspectorTab } from './DesignInspector.svelte';
+  import DesignMinimap from './DesignMinimap.svelte';
+  import DesignToolbar from './DesignToolbar.svelte';
+  import DesignZoom from './DesignZoom.svelte';
+
+  let {
+    store,
+    surface,
+    panel
+  }: {
+    store: Store;
+    surface: Surface;
+    panel: BoundPanel;
+  } = $props();
+
+  const cam = new Camera();
+  const iframes = new Map<string, HTMLIFrameElement>();
+  const frameNonces = new Map<string, string>();
+
+  function nonceFor(frameId: string): string {
+    let n = frameNonces.get(frameId);
+    if (!n) {
+      n = crypto.randomUUID();
+      frameNonces.set(frameId, n);
+    }
+    return n;
+  }
+
+  let rootEl = $state<HTMLDivElement | undefined>(undefined);
+  let viewportEl = $state<HTMLDivElement | undefined>(undefined);
+  let accentColor = $state<string>('');
+  let narrow = $state(false);
+  let compactPanel = $state(false);
+  let loading = $state(true);
+  let error = $state<string | null>(null);
+  let notice = $state<string | null>(null);
+
+  let summaries = $state<DesignSummary[]>([]);
+  let bundle = $state<DesignBundle | null>(null);
+  let selectedFrameId = $state<string | null>(null);
+  let carouselIndex = $state(0);
+
+  let tool = $state<DesignTool>('select');
+  let spaceHeld = $state(false);
+  let inspectorOpen = $state(true);
+  let inspectorTab = $state<InspectorTab>('tweaks');
+  let bezelFrames = $state<Record<string, boolean>>({});
+  let tweakPreview = $state<Record<string, string>>({});
+
+  let importOpen = $state(false);
+  let importBusy = $state(false);
+  let importError = $state<string | null>(null);
+  let createOpen = $state(false);
+  let deleteConfirmOpen = $state(false);
+
+  let pendingPin = $state<{ frameId: string; x: number; y: number; stroke?: DesignStrokePoint[] } | null>(null);
+  let activeStroke = $state<{ frameId: string; points: DesignStrokePoint[] } | null>(null);
+
+  let selectedElement = $state<SelectedElementInfo | null>(null);
+  let htmlUndo = $state<Array<{ slug: string; frameId: string; html: string }>>([]);
+  let htmlRedo = $state<Array<{ slug: string; frameId: string; html: string }>>([]);
+
+  let dragMode = $state<'none' | 'pan' | 'frame' | 'resize'>('none');
+  let dragStart = { x: 0, y: 0, origX: 0, origY: 0, origW: 0, origH: 0, frameId: '' };
+
+  let threadId = $derived(panel.threadId ?? store.openThread?.id ?? null);
+  let doc = $derived(bundle?.document ?? null);
+  let effectiveTool = $derived<DesignTool>(spaceHeld ? 'hand' : tool);
+  let shielded = $derived(cam.busy || dragMode !== 'none' || effectiveTool === 'hand' || effectiveTool === 'pin' || effectiveTool === 'draw');
+  let openPinCount = $derived(doc ? doc.annotations.filter((a) => !a.resolved).length : 0);
+
+  let httpOrigin = $derived.by(() => {
+    const info = store.core;
+    if (!info?.endpoint?.port) return '';
+    const host = info.endpoint.host === '0.0.0.0' ? '127.0.0.1' : info.endpoint.host;
+    return `http://${host}:${info.endpoint.port}`;
+  });
+
+  let srcdocs = $derived.by(() => {
+    if (!bundle) return {} as Record<string, string>;
+    const out: Record<string, string> = {};
+    for (const f of bundle.document.frames) {
+      out[f.id] = buildFrameSrcdoc({
+        frameId: f.id,
+        nonce: nonceFor(f.id),
+        html: bundle.frames[f.id] ?? '',
+        tokensCss: bundle.tokensCss,
+        tweaks: bundle.document.tweaks,
+        assetUrls: bundle.assetUrls,
+        httpOrigin,
+        accentColor
+      });
+    }
+    return out;
+  });
+
+  function showNotice(msg: string): void {
+    notice = msg;
+    setTimeout(() => {
+      if (notice === msg) notice = null;
+    }, 3200);
+  }
+
+  function showError(err: unknown): void {
+    const reason = err instanceof Error ? err.message : String(err);
+    const msg = fill(strings.design.actionFailed, { reason });
+    error = msg;
+    setTimeout(() => {
+      if (error === msg) error = null;
+    }, 6000);
+  }
+
+  function postToIframe(frameId: string, payload: Record<string, unknown>): void {
+    iframes.get(frameId)?.contentWindow?.postMessage(
+      { channel: 'boite-design-host', nonce: nonceFor(frameId), frameId, ...payload },
+      '*'
+    );
+  }
+
+  function applyPreviewTweaksToFrame(frameId: string): void {
+    const activeDoc = untrack(() => bundle?.document);
+    const preview = untrack(() => tweakPreview);
+    if (!activeDoc) return;
+    const vars: Record<string, string> = {};
+    for (const t of activeDoc.tweaks) {
+      if (preview[t.id] !== undefined) vars[t.variable] = preview[t.id]!;
+    }
+    if (Object.keys(vars).length > 0) postToIframe(frameId, { type: 'tweaks', vars });
+  }
+
+  function syncBridgeModes(): void {
+    const mode: DesignBridgeMode = effectiveTool === 'pick' ? 'pick' : effectiveTool === 'edit' ? 'edit' : 'idle';
+    for (const fid of iframes.keys()) postToIframe(fid, { type: 'mode', mode });
+  }
+
+  function registerIframe(frameId: string, el: HTMLIFrameElement | null): void {
+    if (el) {
+      iframes.set(frameId, el);
+      el.addEventListener(
+        'load',
+        () => {
+          syncBridgeModes();
+          applyPreviewTweaksToFrame(frameId);
+        },
+        { once: true }
+      );
+    } else {
+      iframes.delete(frameId);
+    }
+  }
+
+  $effect(() => {
+    void effectiveTool;
+    syncBridgeModes();
+  });
+
+  $effect(() => {
+    const node = rootEl;
+    if (!node) return;
+    accentColor = getComputedStyle(node).getPropertyValue('--color-accent').trim();
+    const update = (measuredWidth?: number) => {
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+      const w = measuredWidth || node.clientWidth || vw;
+      const isNarrow = vw < 720;
+      narrow = isNarrow;
+      compactPanel = w < 660;
+      if (isNarrow || compactPanel) inspectorOpen = false;
+    };
+    update();
+    const onResize = () => update();
+    if (typeof window !== 'undefined') window.addEventListener('resize', onResize);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver((entries) => update(entries[0]?.contentRect.width));
+      ro.observe(node);
+    }
+    return () => {
+      ro?.disconnect();
+      if (typeof window !== 'undefined') window.removeEventListener('resize', onResize);
+    };
+  });
+
+  $effect(() => {
+    const node = viewportEl;
+    if (!node) return;
+    const measure = () => {
+      const r = node.getBoundingClientRect();
+      cam.w = r.width || 800;
+      cam.h = r.height || 560;
+      cam.left = r.left;
+      cam.top = r.top;
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(node);
+    return () => ro.disconnect();
+  });
+
+  $effect(() => () => cam.destroy());
+
+  function fitAll(instant = false): void {
+    if (!doc) return;
+    const box = framesBounds(doc.frames);
+    if (box) cam.flyTo(cam.frame(box, 1.0), instant);
+  }
+
+  function focusFrame(frameId: string, instant = false): void {
+    if (!doc) return;
+    const idx = doc.frames.findIndex((f) => f.id === frameId);
+    if (idx < 0) return;
+    selectedFrameId = frameId;
+    carouselIndex = idx;
+    cam.flyTo(cam.frame(doc.frames[idx]!, 1.0), instant);
+  }
+
+  async function loadListAndOpen(preferSlug?: string, preferFrameId?: string): Promise<void> {
+    const client = store.client;
+    const tid = threadId;
+    if (!client || !tid) {
+      loading = false;
+      return;
+    }
+    loading = true;
+    error = null;
+    try {
+      const list = await client.call('design.list', { threadId: tid });
+      summaries = list;
+      const slug = preferSlug ?? surface.slug ?? list[0]?.slug;
+      if (!slug || !list.some((s) => s.slug === slug)) {
+        const fallback = list[0]?.slug;
+        if (!fallback) {
+          bundle = null;
+          selectedFrameId = null;
+          selectedElement = null;
+          htmlUndo = [];
+          htmlRedo = [];
+          tweakPreview = {};
+          if (surface.slug) panel.update(surface.id, { slug: undefined });
+          return;
+        }
+        return await loadListAndOpen(fallback, undefined);
+      }
+      const next = await client.call('design.get', { threadId: tid, slug });
+      const switched = bundle?.document.slug !== next.document.slug;
+      bundle = next;
+      if (surface.slug !== slug) panel.update(surface.id, { slug });
+      if (switched) {
+        htmlUndo = [];
+        htmlRedo = [];
+        tweakPreview = {};
+        selectedElement = null;
+        deleteConfirmOpen = false;
+      }
+      const validIds = new Set(next.document.frames.map((f) => f.id));
+      if (selectedElement && !validIds.has(selectedElement.frameId)) selectedElement = null;
+      if (selectedFrameId && !validIds.has(selectedFrameId)) selectedFrameId = next.document.frames[0]?.id ?? null;
+      if (carouselIndex >= next.document.frames.length) carouselIndex = Math.max(0, next.document.frames.length - 1);
+      if (preferFrameId && validIds.has(preferFrameId)) {
+        focusFrame(preferFrameId, true);
+      } else if (switched) {
+        selectedFrameId = next.document.frames[0]?.id ?? null;
+        carouselIndex = 0;
+        setTimeout(() => fitAll(true), 0);
+      }
+      for (const f of next.document.frames) applyPreviewTweaksToFrame(f.id);
+    } catch (err) {
+      showError(err);
+    } finally {
+      loading = false;
+    }
+  }
+
+  $effect(() => {
+    const tid = threadId;
+    const client = store.client;
+    const slug = surface.slug;
+    const fid = surface.frameId;
+    if (tid && client) untrack(() => void loadListAndOpen(slug, fid));
+  });
+
+  $effect(() => {
+    const client = store.client;
+    const tid = threadId;
+    if (!client || !tid) return;
+    return client.on('design.updated', (ev) => {
+      if (ev.threadId !== tid) return;
+      const activeSlug = untrack(() => bundle?.document.slug);
+      if (!activeSlug || activeSlug === ev.slug) void loadListAndOpen(ev.slug);
+      else void client.call('design.list', { threadId: tid }).then((l) => (summaries = l)).catch(() => undefined);
+    });
+  });
+
+  $effect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const msg = e.data as Partial<DesignBridgeMessage> | null;
+      if (!msg || msg.channel !== 'boite-design-bridge' || !msg.frameId) return;
+      const expectedNonce = frameNonces.get(msg.frameId);
+      const sourceIframe = iframes.get(msg.frameId);
+      if (!expectedNonce || msg.nonce !== expectedNonce) return;
+      if (!sourceIframe || e.source !== sourceIframe.contentWindow) return;
+      const activeDoc = untrack(() => bundle?.document);
+      const tid = untrack(() => threadId);
+      if (!activeDoc || !tid) return;
+      if (msg.type === 'picked' && msg.selector && msg.bounds) {
+        const ref: PreviewReference = {
+          id: crypto.randomUUID(),
+          url: 'about:srcdoc',
+          selector: msg.selector,
+          text: msg.text ?? '',
+          bounds: msg.bounds,
+          surfaceId: surface.id,
+          design: { slug: activeDoc.slug, frameId: msg.frameId }
+        };
+        store.addPreviewReference(tid, ref);
+        showNotice(fill(strings.design.pickedAdded, { label: previewReferenceLabel(ref) }));
+        tool = 'select';
+      } else if (msg.type === 'selected' && msg.selector && msg.styles && msg.bounds) {
+        selectedFrameId = msg.frameId;
+        selectedElement = {
+          frameId: msg.frameId,
+          selector: msg.selector,
+          tag: msg.tag ?? 'div',
+          text: msg.text ?? '',
+          styles: msg.styles,
+          bounds: msg.bounds
+        };
+        inspectorOpen = true;
+        inspectorTab = 'edit';
+      } else if (msg.type === 'edited' && typeof msg.html === 'string') {
+        void commitFrameHtml(msg.frameId, msg.html, true);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  });
+
+  async function saveDocument(nextDoc: DesignDocument, tokensCss?: string): Promise<void> {
+    if (!store.client || !threadId || !bundle) return;
+    bundle = { ...bundle, document: nextDoc, ...(tokensCss !== undefined ? { tokensCss } : {}) };
+    try {
+      await store.client.call('design.save', {
+        threadId,
+        slug: nextDoc.slug,
+        document: nextDoc,
+        ...(tokensCss !== undefined ? { tokensCss } : {})
+      });
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function commitFrameHtml(frameId: string, html: string, pushUndo: boolean): Promise<void> {
+    if (!store.client || !threadId || !bundle) return;
+    const frame = bundle.document.frames.find((f) => f.id === frameId);
+    if (!frame) return;
+    const slug = bundle.document.slug;
+    if (pushUndo) {
+      htmlUndo = [...htmlUndo.slice(-24), { slug, frameId, html: bundle.frames[frameId] ?? '' }];
+      htmlRedo = [];
+    }
+    bundle = { ...bundle, frames: { ...bundle.frames, [frameId]: html } };
+    try {
+      await store.client.call('design.frame.write', { threadId, slug, frame, html });
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function undoEdit(): Promise<void> {
+    if (!bundle || htmlUndo.length === 0) return;
+    const slug = bundle.document.slug;
+    const last = htmlUndo[htmlUndo.length - 1]!;
+    htmlUndo = htmlUndo.slice(0, -1);
+    if (last.slug !== slug || !bundle.document.frames.some((f) => f.id === last.frameId)) return;
+    htmlRedo = [...htmlRedo, { slug, frameId: last.frameId, html: bundle.frames[last.frameId] ?? '' }];
+    await commitFrameHtml(last.frameId, last.html, false);
+  }
+
+  async function redoEdit(): Promise<void> {
+    if (!bundle || htmlRedo.length === 0) return;
+    const slug = bundle.document.slug;
+    const next = htmlRedo[htmlRedo.length - 1]!;
+    htmlRedo = htmlRedo.slice(0, -1);
+    if (next.slug !== slug || !bundle.document.frames.some((f) => f.id === next.frameId)) return;
+    htmlUndo = [...htmlUndo, { slug, frameId: next.frameId, html: bundle.frames[next.frameId] ?? '' }];
+    await commitFrameHtml(next.frameId, next.html, false);
+  }
+
+  function handleTweak(tweak: DesignTweak, value: string, commit: boolean): void {
+    if (!bundle) return;
+    for (const f of bundle.document.frames) postToIframe(f.id, { type: 'tweaks', vars: { [tweak.variable]: value } });
+    if (!commit) {
+      // Keep preview separate from bundle so iframes update at 60 fps without srcdoc reload.
+      tweakPreview = { ...tweakPreview, [tweak.id]: value };
+      return;
+    }
+    const { [tweak.id]: _cleared, ...restPreview } = tweakPreview;
+    tweakPreview = restPreview;
+    const nextTweaks = bundle.document.tweaks.map((t) => (t.id === tweak.id ? { ...t, value } : t));
+    void saveDocument({ ...bundle.document, tweaks: nextTweaks });
+  }
+
+  async function handleCreate(title: string, fromProjectTokens: boolean): Promise<void> {
+    if (!store.client || !threadId || !title.trim()) return;
+    try {
+      const created = await store.client.call('design.create', {
+        threadId,
+        title: title.trim(),
+        fromProjectTokens
+      });
+      createOpen = false;
+      await loadListAndOpen(created.slug);
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function handleDeleteDesign(): Promise<void> {
+    if (!store.client || !threadId || !doc) return;
+    const slug = doc.slug;
+    deleteConfirmOpen = false;
+    try {
+      await store.client.call('design.delete', { threadId, slug });
+      const nextSlug = summaries.find((s) => s.slug !== slug)?.slug;
+      await loadListAndOpen(nextSlug);
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function handleImport(source: DesignImportSource, title?: string): Promise<void> {
+    if (!store.client || !threadId) return;
+    importBusy = true;
+    importError = null;
+    try {
+      const res = await store.client.call('design.import', { threadId, source, ...(title ? { title } : {}) });
+      importOpen = false;
+      await loadListAndOpen(res.document.slug);
+      if (res.warnings.length > 0) showNotice(res.warnings[0]!);
+    } catch (err) {
+      importError = (err as Error).message;
+    } finally {
+      importBusy = false;
+    }
+  }
+
+  async function handleExtractSystem(): Promise<void> {
+    if (!store.client || !threadId || !doc) return;
+    try {
+      const res = await store.client.call('design.extractSystem', { threadId, slug: doc.slug });
+      await loadListAndOpen(doc.slug);
+      showNotice(fill(strings.design.extractDone, { count: String(res.tokenCount) }));
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function addFramePreset(preset: 'desktop' | 'tablet' | 'mobile'): Promise<void> {
+    if (!store.client || !threadId || !doc) return;
+    const existingIds = new Set(doc.frames.map((f) => f.id));
+    const { frame, html } = buildPresetFrame(preset, existingIds);
+    try {
+      await store.client.call('design.frame.write', { threadId, slug: doc.slug, frame, html });
+      await loadListAndOpen(doc.slug, frame.id);
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function duplicateFrame(frame: DesignFrame): Promise<void> {
+    if (!store.client || !threadId || !bundle) return;
+    const existingIds = new Set(bundle.document.frames.map((f) => f.id));
+    const id = nextDuplicateFrameId(frame.id, existingIds);
+    const copy: DesignFrame = {
+      ...frame,
+      id,
+      title: `${frame.title} Copy`,
+      file: `frames/${id}.html`,
+      x: frame.x + frame.width + 64,
+      y: frame.y
+    };
+    try {
+      await store.client.call('design.frame.write', {
+        threadId,
+        slug: bundle.document.slug,
+        frame: copy,
+        html: bundle.frames[frame.id] ?? ''
+      });
+      await loadListAndOpen(bundle.document.slug, id);
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function removeFrame(frameId: string): Promise<void> {
+    if (!store.client || !threadId || !doc) return;
+    try {
+      await store.client.call('design.frame.remove', { threadId, slug: doc.slug, frameId });
+      htmlUndo = htmlUndo.filter((u) => u.frameId !== frameId);
+      htmlRedo = htmlRedo.filter((u) => u.frameId !== frameId);
+      if (selectedElement?.frameId === frameId) selectedElement = null;
+      if (selectedFrameId === frameId) selectedFrameId = null;
+      await loadListAndOpen(doc.slug);
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function submitPendingPin(text: string): Promise<void> {
+    if (!store.client || !threadId || !doc || !pendingPin || !text.trim()) return;
+    try {
+      const nextDoc = await store.client.call('design.annotate', {
+        threadId,
+        slug: doc.slug,
+        annotation: {
+          frameId: pendingPin.frameId,
+          x: pendingPin.x,
+          y: pendingPin.y,
+          text: text.trim(),
+          ...(pendingPin.stroke ? { stroke: pendingPin.stroke } : {})
+        }
+      });
+      if (bundle) bundle = { ...bundle, document: nextDoc };
+      pendingPin = null;
+      inspectorOpen = true;
+      inspectorTab = 'pins';
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function toggleResolvePin(pin: DesignAnnotation): Promise<void> {
+    if (!store.client || !threadId || !doc) return;
+    try {
+      const nextDoc = await store.client.call('design.annotate', {
+        threadId,
+        slug: doc.slug,
+        resolveId: pin.id,
+        resolved: !pin.resolved
+      });
+      if (bundle) bundle = { ...bundle, document: nextDoc };
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function deletePin(pin: DesignAnnotation): Promise<void> {
+    if (!store.client || !threadId || !doc) return;
+    try {
+      const nextDoc = await store.client.call('design.annotate', { threadId, slug: doc.slug, removeId: pin.id });
+      if (bundle) bundle = { ...bundle, document: nextDoc };
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  function sendPinsToAgent(): void {
+    if (!doc || !threadId) return;
+    const { text, count } = formatPinsPrompt(doc);
+    if (count === 0) return;
+    store.appendComposerText(threadId, text);
+    showNotice(fill(strings.design.pinsSent, { count: String(count) }));
+  }
+
+  function onCanvasPointerDown(e: PointerEvent): void {
+    if (e.button === 1 || (e.button === 0 && (effectiveTool === 'hand' || e.target === viewportEl || (e.target as HTMLElement)?.classList?.contains('canvas-world')))) {
+      dragMode = 'pan';
+      cam.hold(true);
+      cam.track(e.clientX, e.clientY, true);
+      dragStart = { x: e.clientX, y: e.clientY, origX: cam.view.x, origY: cam.view.y, origW: 0, origH: 0, frameId: '' };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    }
+  }
+
+  function startFrameGesture(mode: 'frame' | 'resize', frame: DesignFrame, e: PointerEvent): void {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    dragMode = mode;
+    cam.hold(true);
+    dragStart = { x: e.clientX, y: e.clientY, origX: frame.x, origY: frame.y, origW: frame.width, origH: frame.height, frameId: frame.id };
+    viewportEl?.setPointerCapture(e.pointerId);
+  }
+
+  function onCanvasPointerMove(e: PointerEvent): void {
+    if (dragMode === 'none') return;
+    if (dragMode === 'pan') {
+      cam.track(e.clientX, e.clientY);
+      cam.panTo({ k: cam.view.k, x: dragStart.origX + (e.clientX - dragStart.x), y: dragStart.origY + (e.clientY - dragStart.y) });
+      return;
+    }
+    if (!bundle) return;
+    const dx = (e.clientX - dragStart.x) / cam.view.k;
+    const dy = (e.clientY - dragStart.y) / cam.view.k;
+    const frames = bundle.document.frames.map((f) => {
+      if (f.id !== dragStart.frameId) return f;
+      return dragMode === 'frame'
+        ? { ...f, x: Math.round(dragStart.origX + dx), y: Math.round(dragStart.origY + dy) }
+        : {
+            ...f,
+            width: Math.max(240, Math.min(4000, Math.round(dragStart.origW + dx))),
+            height: Math.max(160, Math.min(6000, Math.round(dragStart.origH + dy)))
+          };
+    });
+    bundle = { ...bundle, document: { ...bundle.document, frames } };
+  }
+
+  function onCanvasPointerUp(e: PointerEvent): void {
+    if (dragMode === 'none') return;
+    const mode = dragMode;
+    dragMode = 'none';
+    cam.hold(false);
+    try {
+      viewportEl?.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore lost capture.
+    }
+    if (mode === 'pan') cam.fling();
+    else if (bundle) void saveDocument(bundle.document);
+  }
+
+  function cancelCanvasGesture(e: PointerEvent): void {
+    if (dragMode === 'none') return;
+    dragMode = 'none';
+    cam.hold(false);
+    try {
+      viewportEl?.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore lost capture.
+    }
+  }
+
+  function onDropFile(e: DragEvent): void {
+    e.preventDefault();
+    if (!store.owner) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    void fileToImportSource(file).then((src) => {
+      if (src) void handleImport(src);
+    });
+  }
+
+  function onPaste(e: ClipboardEvent): void {
+    if (!store.owner) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA'].includes(target.tagName))) return;
+    const html = e.clipboardData?.getData('text/html') ?? '';
+    if (html.includes('<!--(figma)') || html.includes('data-buffer=') || html.includes('<svg')) {
+      e.preventDefault();
+      void handleImport({ kind: 'figma-clipboard', html });
+    }
+  }
+
+  function onKeyDown(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA'].includes(target.tagName))) return;
+    if (e.code === 'Space') {
+      spaceHeld = true;
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'v') tool = 'select';
+    else if (k === 'h') tool = 'hand';
+    else if (k === 'c') tool = 'pick';
+    else if (k === 'p') tool = 'pin';
+    else if (k === 'd') tool = 'draw';
+    else if (k === 'e' && store.owner) tool = 'edit';
+    else if (k === '1') fitAll();
+    else if (k === '0') cam.flyTo({ ...cam.view, k: 1 });
+    else if (k === '=' || k === '+') cam.zoomAt(cam.w / 2, cam.h / 2, 1.25);
+    else if (k === '-') cam.zoomAt(cam.w / 2, cam.h / 2, 1 / 1.25);
+  }
+</script>
+
+<svelte:window onkeydown={onKeyDown} onkeyup={(e) => { if (e.code === 'Space') spaceHeld = false; }} onpaste={onPaste} />
+
+<div
+  class="design-root"
+  role="region"
+  aria-label={strings.design.heading}
+  bind:this={rootEl}
+  data-testid="design-surface"
+  ondragover={(e) => e.preventDefault()}
+  ondrop={onDropFile}
+>
+  <DesignToolbar
+    {summaries}
+    {doc}
+    owner={store.owner}
+    {narrow}
+    {tool}
+    {effectiveTool}
+    {openPinCount}
+    {inspectorOpen}
+    onpickdesign={(slug) => void loadListAndOpen(slug)}
+    ontogglecreate={() => (createOpen = !createOpen)}
+    onopenimport={() => { importError = null; importOpen = true; }}
+    onaddframe={(preset) => void addFramePreset(preset)}
+    ondeletedesign={() => (deleteConfirmOpen = !deleteConfirmOpen)}
+    onpicktool={(next) => (tool = next)}
+    onsendpins={sendPinsToAgent}
+    ontoggleinspector={() => (inspectorOpen = !inspectorOpen)}
+  />
+
+  <DesignBanners
+    {createOpen}
+    deleteConfirmTitle={deleteConfirmOpen && doc ? doc.title : null}
+    {notice}
+    {error}
+    pendingPinOpen={pendingPin !== null}
+    oncreate={(title, fromProject) => void handleCreate(title, fromProject)}
+    onclosecreate={() => (createOpen = false)}
+    onconfirmdelete={() => void handleDeleteDesign()}
+    oncancendelete={() => (deleteConfirmOpen = false)}
+    ondismisserror={() => (error = null)}
+    onsubmitpin={(text) => void submitPendingPin(text)}
+    oncancelpin={() => (pendingPin = null)}
+  />
+
+  <div class="main">
+    {#if loading && !doc}
+      <DesignEmptyState mode="loading" owner={store.owner} />
+    {:else if !doc}
+      <DesignEmptyState
+        mode="empty"
+        owner={store.owner}
+        oncreate={() => (createOpen = true)}
+        onimport={() => (importOpen = true)}
+      />
+    {:else if narrow}
+      <DesignCarousel
+        frames={doc.frames}
+        bind:activeIndex={carouselIndex}
+        {srcdocs}
+        annotations={doc.annotations}
+        pinMode={tool === 'pin'}
+        owner={store.owner}
+        onpinclick={(frameId, x, y) => { pendingPin = { frameId, x, y }; }}
+        onaddframe={(preset) => void addFramePreset(preset)}
+        onopensource={(frame) => panel.openFile(`${DESIGN_ROOT}/${doc.slug}/${frame.file}`)}
+        onduplicate={(frame) => void duplicateFrame(frame)}
+        ondelete={(frameId) => void removeFrame(frameId)}
+        onregisteriframe={registerIframe}
+      />
+    {:else}
+      <div
+        class="canvas-viewport"
+        class:hand={effectiveTool === 'hand'}
+        bind:this={viewportEl}
+        role="application"
+        aria-label={doc.title}
+        data-testid="design-canvas"
+        style="--dot-x: {cam.view.x}px; --dot-y: {cam.view.y}px; --dot-step: {Math.max(12, 24 * cam.view.k)}px;"
+        onwheel={(e) => cam.wheel(e)}
+        onpointerdown={onCanvasPointerDown}
+        onpointermove={onCanvasPointerMove}
+        onpointerup={onCanvasPointerUp}
+        onpointercancel={cancelCanvasGesture}
+        onlostpointercapture={cancelCanvasGesture}
+      >
+        {#if doc.frames.length === 0}
+          <DesignEmptyState
+            mode="no-frames"
+            owner={store.owner}
+            onaddframe={() => void addFramePreset('desktop')}
+          />
+        {:else}
+          <div class="canvas-world" style="transform: translate3d({cam.view.x}px, {cam.view.y}px, 0) scale({cam.view.k});">
+            <DesignEdges frames={doc.frames} edges={doc.edges} />
+            {#each doc.frames as frame (frame.id)}
+              <DesignArtboard
+                {frame}
+                srcdoc={srcdocs[frame.id] ?? ''}
+                selected={selectedFrameId === frame.id}
+                owner={store.owner}
+                tool={effectiveTool}
+                {shielded}
+                bezel={Boolean(bezelFrames[frame.id])}
+                annotations={doc.annotations.filter((a) => a.frameId === frame.id)}
+                allAnnotations={doc.annotations}
+                activeStroke={activeStroke?.frameId === frame.id ? activeStroke.points : null}
+                onselect={() => (selectedFrameId = frame.id)}
+                ondragstart={(e) => startFrameGesture('frame', frame, e)}
+                onresizestart={(e) => startFrameGesture('resize', frame, e)}
+                onpinclick={(x, y) => { pendingPin = { frameId: frame.id, x, y }; }}
+                onstrokestart={(x, y) => (activeStroke = { frameId: frame.id, points: [{ x, y }] })}
+                onstrokemove={(x, y) => {
+                  if (activeStroke && activeStroke.frameId === frame.id && activeStroke.points.length < 360) {
+                    activeStroke = { frameId: frame.id, points: [...activeStroke.points, { x, y }] };
+                  }
+                }}
+                onstrokeend={() => {
+                  if (activeStroke && activeStroke.points.length > 1) {
+                    const first = activeStroke.points[0]!;
+                    pendingPin = { frameId: activeStroke.frameId, x: first.x, y: first.y, stroke: activeStroke.points };
+                  }
+                  activeStroke = null;
+                }}
+                onopensource={() => panel.openFile(`${DESIGN_ROOT}/${doc.slug}/${frame.file}`)}
+                onduplicate={() => void duplicateFrame(frame)}
+                ondelete={() => void removeFrame(frame.id)}
+                ontogglebezel={() => (bezelFrames = { ...bezelFrames, [frame.id]: !bezelFrames[frame.id] })}
+                onregisteriframe={(el) => registerIframe(frame.id, el)}
+              />
+            {/each}
+          </div>
+
+          <DesignZoom {cam} onfit={() => fitAll()} onreset={() => cam.flyTo({ ...cam.view, k: 1 })} />
+          <DesignMinimap frames={doc.frames} annotations={doc.annotations} {selectedFrameId} {cam} onfit={() => fitAll()} />
+        {/if}
+      </div>
+    {/if}
+
+    {#if doc && inspectorOpen}
+      <DesignInspector
+        {doc}
+        bind:tab={inspectorTab}
+        owner={store.owner}
+        narrow={narrow || compactPanel}
+        {tweakPreview}
+        {selectedElement}
+        canUndo={htmlUndo.length > 0}
+        canRedo={htmlRedo.length > 0}
+        ontweak={handleTweak}
+        onextract={() => void handleExtractSystem()}
+        onpatchstyle={(prop, value) => { if (selectedElement) postToIframe(selectedElement.frameId, { type: 'patch-style', prop, value }); }}
+        onpatchtext={(text) => { if (selectedElement) postToIframe(selectedElement.frameId, { type: 'patch-text', text }); }}
+        onduplicateel={() => { if (selectedElement) postToIframe(selectedElement.frameId, { type: 'duplicate' }); }}
+        ondeleteel={() => { if (selectedElement) { postToIframe(selectedElement.frameId, { type: 'delete' }); selectedElement = null; } }}
+        onundo={() => void undoEdit()}
+        onredo={() => void redoEdit()}
+        onjumppin={(pin) => {
+          focusFrame(pin.frameId);
+          if (narrow || compactPanel) inspectorOpen = false;
+          if (pin.selector) postToIframe(pin.frameId, { type: 'highlight', selector: pin.selector });
+        }}
+        onresolvepin={(pin) => void toggleResolvePin(pin)}
+        ondeletepin={(pin) => void deletePin(pin)}
+        onsendpins={sendPinsToAgent}
+        onclose={() => (inspectorOpen = false)}
+      />
+    {/if}
+  </div>
+
+  {#if importOpen}
+    <DesignImportDialog busy={importBusy} error={importError} onclose={() => (importOpen = false)} onimport={(src, t) => void handleImport(src, t)} />
+  {/if}
+</div>
+
+<style>
+  .design-root { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--color-background); overflow: hidden; }
+  .main { flex: 1; min-height: 0; min-width: 0; display: flex; position: relative; }
+  .canvas-viewport { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; background-color: var(--color-background); background-image: radial-gradient(circle, var(--color-border) 1px, transparent 1px); background-size: var(--dot-step) var(--dot-step); background-position: var(--dot-x) var(--dot-y); }
+  .canvas-viewport.hand { cursor: grab; }
+  .canvas-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+</style>

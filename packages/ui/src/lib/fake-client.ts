@@ -19,6 +19,7 @@ import { FakeContext, type FakeClientOptions, type FakeMethods } from './fake-cl
 import { hookMethods, recordHookRun } from './fake-client/hooks';
 import { coordinationMethods, registerCore, unregisterCore } from './fake-client/coordination';
 import { delegationMethods, seedDelegationDemo } from './fake-client/delegation';
+import { designMethods } from './fake-client/design';
 import { pairingMethods } from './fake-client/pairing';
 import { projectMethods } from './fake-client/projects';
 import { projectIconMethods } from './fake-client/project-icons';
@@ -294,6 +295,7 @@ export class FakeClient implements ObservableClient {
       ...delegationMethods(ctx),
       ...coordinationMethods(ctx),
       ...todoMethods(ctx),
+      ...designMethods(ctx),
       ...workdirMethods(ctx),
       ...worktreeMethods(ctx),
     };

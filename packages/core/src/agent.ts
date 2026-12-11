@@ -10,7 +10,7 @@
  */
 
 import { delimiter } from 'node:path';
-import { AGENT_ENV, PANEL_SURFACE_KINDS } from '@boite/contracts';
+import { AGENT_ENV, PANEL_SURFACE_KINDS, validDesignId, validDesignSlug } from '@boite/contracts';
 import type { AgentTask, AgentWhere, PanelSurface, RpcParams, ThreadActivity, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { refused } from './errors.ts';
@@ -165,6 +165,21 @@ export function checkSurface(cwd: string, surface: PanelSurface): PanelSurface {
     if (typeof runId !== 'string' || !/^wfr_[A-Za-z0-9_-]{1,64}$/.test(runId)) throw refused(`panel.open workflow runId: expected a run id from boite workflow list, got ${String(runId)}`, { runId });
     return { kind, runId };
   }
+  if (kind === 'design') {
+    const slug = (asked as { slug?: unknown }).slug;
+    const frameId = (asked as { frameId?: unknown }).frameId;
+    if (slug !== undefined && slug !== null && !validDesignSlug(slug)) {
+      throw refused(`panel.open design slug is invalid: ${String(slug)}`, { slug });
+    }
+    if (frameId !== undefined && frameId !== null && !validDesignId(frameId)) {
+      throw refused(`panel.open design frameId is invalid: ${String(frameId)}`, { frameId });
+    }
+    return {
+      kind,
+      ...(typeof slug === 'string' ? { slug } : {}),
+      ...(typeof frameId === 'string' ? { frameId } : {}),
+    };
+  }
   return { kind: kind as 'trace' | 'tasks' };
 }
 
@@ -224,6 +239,7 @@ export function registerAgentMethods(core: Core): void {
   const shut = (threadId: ThreadId): void => {
     core.agents.forget(threadId);
     core.subscribers.closeAgents(threadId);
+    core.designs.unwatchThread(threadId);
   };
   core.bus.onAny((name, payload) => {
     if (name === 'thread.removed') shut((payload as { threadId: ThreadId }).threadId);

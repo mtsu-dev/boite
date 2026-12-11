@@ -30,6 +30,7 @@ export const CONTROL_IDS = [
   'sidebar.add-project',
   'panel.agents',
   'panel.workflow',
+  'panel.design',
   'panel.browser',
   'panel.changes',
   'panel.files',

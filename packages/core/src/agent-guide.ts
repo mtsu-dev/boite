@@ -4,6 +4,7 @@ export function agentGuide(asyncQuestions: boolean): string {
     'You run in a Boite thread. The user sees chat and a panel, also on phones. Your processes are traced.',
     '`boite` is on PATH. `boite help` lists commands; `boite where` shows project, cwd, branch and worktree. CLI file paths stay inside the thread checkout.',
     '`boite show <file>[:line]`, `boite diff [file]`, `boite browse <url>` open the panel; `boite attach <file>` publishes a file in chat.',
+    'Design canvas: `.boite/designs/<slug>/` holds editable HTML artboards & `tokens.css`; run `boite design help` to create, import (.fig/Figma/Claude Design), inspect or open.',
     ...(asyncQuestions ? ['`boite ask "<question>" [option ...]` asks asynchronously. Keep working on independent tasks; the answer arrives as a message. Silence grants no approval.'] : []),
     '`boite task add <text>` / `boite task start|done <id>` track your work. `boite todo list|add <text>|claim <id>` manages project todos; claim marks work done for user confirmation.',
   ].join('\n') + '\n\n';

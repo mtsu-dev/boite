@@ -83,6 +83,15 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['git.diff', 'both sides of one file, for the same reason'],
   ['files.list', 'one directory of the working directory it already runs in'],
   ['files.read', 'one file of it, text inline and anything else through a ticket'],
+  ['design.list', 'designs stored under .boite/designs/ in its working directory'],
+  ['design.get', 'artboards, tokens and user pins of one design in its working directory'],
+  ['design.create', 'creating a design folder under .boite/designs/ in its working directory'],
+  ['design.save', 'updating layout, edges, tweaks and tokens of a design in its working directory'],
+  ['design.frame.write', 'adding or updating an artboard HTML file under .boite/designs/'],
+  ['design.frame.remove', 'removing an artboard from a design under .boite/designs/'],
+  ['design.annotate', 'adding or resolving design feedback pins inside its thread'],
+  ['design.import', 'converting a Figma, Claude Design or HTML export into .boite/designs/'],
+  ['design.extractSystem', 'reading CSS custom properties from stylesheets in its working directory'],
 ]);
 
 export function isAgentMethod(method: RpcMethodName): boolean {

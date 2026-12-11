@@ -18,6 +18,7 @@ import type { CoreClient } from './client.ts';
 import { CORE_VERSION } from './core.ts';
 import { resolveDataDir } from './paths.ts';
 import { agentCommand } from './agents/cli.ts';
+import { designCommand } from './design/cli.ts';
 import { workflowCommand } from './workflow-cli.ts';
 
 export interface CliIo {
@@ -36,7 +37,8 @@ export const USAGE = `usage: boite <command> [args] [--json]
   show <file>[:line]             open a file in the panel, at a line
   diff [file]                    open the changes, or one file's diff
   browse <url>                   open a url in the panel's browser
-  open trace|tasks|changes|files|workflow [dir|run-id]
+  open trace|tasks|changes|files|workflow|design [dir|run-id|slug]
+  design help                    create, inspect, edit or import Figma/Claude Design canvases
   status                         git status of the working directory
   ask <question> [option ...]    ask the user without stopping; the answer
                                  arrives later as a message (--multiple)
@@ -129,8 +131,13 @@ function parse(argv: string[]): Parsed {
       if (channel !== 'stable' && channel !== 'dev') throw new Usage(`unknown channel ${channel}`);
       parsed.channel = channel;
     } else if (arg === '--help' || arg === '-h') throw new Usage('');
-    else if (arg.startsWith('--')) throw new Usage(`unknown flag ${arg}`);
-    else parsed.positional.push(arg);
+    else if (arg.startsWith('--')) {
+      if (parsed.positional[0] === 'design') {
+        parsed.positional.push(arg);
+      } else {
+        throw new Usage(`unknown flag ${arg}`);
+      }
+    } else parsed.positional.push(arg);
   }
   return parsed;
 }
@@ -302,6 +309,10 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       await workflowCommand(client, threadId, rest, io, print, parsed.requestId);
       return;
     }
+    case 'design': {
+      await designCommand(client, threadId, io.cwd, rest, print);
+      return;
+    }
     case 'where': {
       const where = await client.call('agent.where', { threadId });
       print(
@@ -349,9 +360,10 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       return;
     }
     case 'open': {
-      const kind = want(0, 'trace, tasks, changes, files or workflow');
+      const kind = want(0, 'trace, tasks, changes, files, workflow or design');
       if (kind === 'trace' || kind === 'tasks') await opened({ kind });
       else if (kind === 'workflow') await opened(rest[1] === undefined ? { kind } : { kind, runId: rest[1] });
+      else if (kind === 'design') await opened(rest[1] === undefined ? { kind } : { kind, slug: rest[1] });
       else if (kind === 'changes') await opened({ kind: 'diff' });
       else if (kind === 'files') {
         const dir = rest[1];

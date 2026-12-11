@@ -14,6 +14,7 @@
   import type { Store } from '../lib/store.svelte';
   import { offeredCards, available as availableTo, kindName, label, tooltip, unavailable } from '../lib/surface-labels';
   import BrowserSurface from './BrowserSurface.svelte';
+  import DesignSurface from './design/DesignSurface.svelte';
   import DelegationSurface from './DelegationSurface.svelte';
   import ChangesSurface from './ChangesSurface.svelte';
   import FileSurface from './FileSurface.svelte';
@@ -387,6 +388,8 @@
       <DelegationSurface {store} />
     {:else if active?.kind === 'workflow'}
       <WorkflowSurface {store} surface={active} {panel} />
+    {:else if active?.kind === 'design'}
+      <DesignSurface {store} surface={active} {panel} />
     {:else if active?.kind === 'trace'}
       <TraceSurface {store} />
     {:else if active?.kind === 'browser'}

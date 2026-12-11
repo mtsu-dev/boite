@@ -36,6 +36,7 @@ it, and the menu's last row, Choose the buttons, leads back to the switches.
 | Surface  | Tab      | What it shows                                                                 |
 | -------- | -------- | ----------------------------------------------------------------------------- |
 | Browser  | many     | a page in a child webview of the shell (persistent cookies), an iframe in a browser |
+| Design   | one      | multi-artboard design canvas (`.boite/designs/`), Figma/Claude Design import, live tweaks and pins, see [design.md](design.md) |
 | Changes  | one      | `git.status` of the working directory, a file's diff on click                 |
 | Files    | one      | the working directory as a tree, `files.list` one directory at a time         |
 | File     | per path | a text editor with save, an image viewer with zoom and pan, a video or audio player |

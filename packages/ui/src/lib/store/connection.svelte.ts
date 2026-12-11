@@ -205,6 +205,7 @@ export class Connection {
     else if (name === 'tasks') panel.openTasks();
     else if (name === 'agents') panel.open('agents');
     else if (name === 'trace') panel.open('trace');
+    else if (name === 'design') panel.openDesign(path === '' ? undefined : path);
   }
 
   #rememberOnceReady(endpoint: Endpoint): void {

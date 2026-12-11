@@ -59,6 +59,7 @@ import { createAgentSession } from './threads';
 import { startTurn, stopTurn } from './turns';
 import { FakeWorkflows } from './workflows';
 import type { FakeWorktree } from './worktrees';
+import { seedDesigns, type FakeDesignRecord } from './design';
 
 /** One handler per contract method; plugins, agents and workflows answer from their own classes. */
 export type FakeMethods = { [M in Exclude<RpcMethodName, `plugins.${string}` | `agents.${string}` | `workflows.${string}`>]: (params: RpcParams<M>) => Promise<RpcResult<M>> };
@@ -148,6 +149,8 @@ export class FakeContext {
   todos: Todo[] = [];
   /** The working tree `files.list`, `files.read` and `files.write` share. */
   readonly files = new Map<string, string>(Object.entries(FAKE_TREE));
+  /** In-memory `.boite/designs/<slug>/` store for the design canvas. */
+  readonly designs: Map<string, FakeDesignRecord> = seedDesigns();
   settings: Settings;
   speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: 'small-q5_1' };
   readonly speechStatus: SpeechStatus = { revision: 'fake-voice', engine: 'local', ready: true, localReady: true, groqKeySet: false, openrouterKeySet: false, installing: false, downloadedBytes: 0, totalBytes: 0, error: null, canInstallRuntime: true, models: fakeSpeechModels(), downloading: null, runtimeOutdated: false };

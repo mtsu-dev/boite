@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Activity, FileText, FolderTree, GitCompare, Globe, ListChecks, UsersRound, Workflow } from '@lucide/svelte';
+  import { Activity, FileText, FolderTree, GitCompare, Globe, ListChecks, PenTool, UsersRound, Workflow } from '@lucide/svelte';
   import type { SurfaceKind } from '../lib/right-panel.svelte';
 
   /** The icon of a kind of surface, on its tab and on its launcher card. */
@@ -12,6 +12,8 @@
   <UsersRound {size} strokeWidth={1.75} />
 {:else if kind === 'workflow'}
   <Workflow {size} strokeWidth={1.75} />
+{:else if kind === 'design'}
+  <PenTool {size} strokeWidth={1.75} />
 {:else if kind === 'changes'}
   <GitCompare {size} strokeWidth={1.75} />
 {:else if kind === 'files'}

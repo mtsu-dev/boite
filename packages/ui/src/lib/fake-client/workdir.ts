@@ -1,5 +1,5 @@
 /** A thread's working directory: files, git, the panel and published artifacts. */
-import { PANEL_SURFACE_KINDS, RpcErrorCode, type FileContent, type FileEntry, type GitDiff, type GitStatus, type Message, type PanelSurface } from '@boite/contracts';
+import { PANEL_SURFACE_KINDS, RpcErrorCode, validDesignId, validDesignSlug, type FileContent, type FileEntry, type GitDiff, type GitStatus, type Message, type PanelSurface } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { FAKE_CHANGES, FAKE_DIFFS, FAKE_MEDIA, FAKE_MEDIA_PATHS, fakeBytes, fakeLanguage } from './files';
 import { refusal, T0 } from './shared';
@@ -121,6 +121,21 @@ function checkSurface(ctx: FakeContext, cwd: string, surface: PanelSurface): Pan
       throw refusal(`panel.open browser takes http or https, not ${parsed.protocol.replace(':', '')}`);
     }
     return { kind, url: parsed.href };
+  }
+  if (kind === 'design') {
+    const slug = (surface as { slug?: unknown }).slug;
+    const frameId = (surface as { frameId?: unknown }).frameId;
+    if (slug !== undefined && slug !== null && !validDesignSlug(slug)) {
+      throw refusal(`panel.open design slug is invalid: ${String(slug)}`);
+    }
+    if (frameId !== undefined && frameId !== null && !validDesignId(frameId)) {
+      throw refusal(`panel.open design frameId is invalid: ${String(frameId)}`);
+    }
+    return {
+      kind,
+      ...(typeof slug === 'string' ? { slug } : {}),
+      ...(typeof frameId === 'string' ? { frameId } : {}),
+    };
   }
   return { kind: kind as 'trace' | 'tasks' };
 }

@@ -22,6 +22,7 @@ import { registerCoordination } from './coordination.ts';
 import { registerTerminalMethods } from './terminals.ts';
 import { registerWorkflowMethods } from './workflows.ts';
 import { registerWorktreeMethods } from './worktree-sweep.ts';
+import { registerDesignMethods } from './design/store.ts';
 
 /** Adding a module is one file plus one line here. `hello` is the server's own. */
 export function registerModules(core: Core): void {
@@ -67,6 +68,7 @@ export function registerModules(core: Core): void {
   registerImportMethods(core);
   registerTerminalMethods(core);
   registerWorktreeMethods(core);
+  registerDesignMethods(core);
   // The agent's own door, and the thread surfaces a client shares with it.
   registerAgentMethods(core);
 }
