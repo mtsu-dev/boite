@@ -118,7 +118,8 @@
     display: flex;
     align-items: center;
     flex: 0 1 220px;
-    min-width: 96px;
+    /* Past this the strip scrolls instead: narrower, a tab kept its first three letters and every one read alike. */
+    min-width: 136px;
     height: var(--control);
     border-radius: var(--radius-md);
     color: var(--color-muted-foreground);
