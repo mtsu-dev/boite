@@ -122,6 +122,7 @@ export const fr: Translation = {
     modelLevels: 'Niveaux d’effort : {levels}',
     modelNoLevels: 'Ce modèle n’a pas de niveaux d’effort',
     effortTitle: 'Effort',
+    effortHint: 'Le temps de réflexion de l’agent avant sa réponse : plus haut, c’est plus lent et plus de quota consommé.',
     chipValue: '{name} : {value}',
     chipLevel: (level: string) => level.toLocaleLowerCase('fr'),
     speed: 'Vitesse de réponse',

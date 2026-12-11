@@ -326,6 +326,10 @@
 {#snippet enabledSwitch(provider: ProviderSummary)}
   <!-- A provider the admin policy keeps off: the lock says which key, and no switch turns it back on. -->
   {#if provider.policy}<PolicyLock {store} keys={[provider.policy.policy]} />{/if}
+  <!-- On but not installed: the switch only promises it, so it says when the lists will offer it. -->
+  {#if providerEnabled(provider) && (stepOf(provider) === 'install' || stepOf(provider) === 'manual')}
+    <span class="offered" data-testid="provider-offered">{strings.providerSettings.offeredOnceInstalled}</span>
+  {/if}
   <SettingSwitch
     class="enabled-switch"
     aria-label={fill(strings.providerSettings.enable, { provider: provider.name })}
@@ -826,6 +830,7 @@
 
   .act { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
   .switch-slot { flex: 0 0 var(--switch-width, 40px); }
+  .offered { font-size: var(--text-xs); color: var(--color-muted-foreground); white-space: nowrap; }
 
 
 

@@ -27,6 +27,9 @@ test('every missing provider has exactly one next step in its row', async ({ cre
   expect(row('claude')?.querySelector('a')?.getAttribute('href')).toContain('code.claude.com');
   expect(row('claude')?.querySelector('[data-testid="providers-refresh"]')).not.toBeNull();
   expect(document.querySelector('[data-testid=provider-settings] button:disabled')).toBeNull();
+  // On but missing: beside its switch, the row says no list offers it before it is installed.
+  expect(row('antigravity')?.querySelector('[data-testid=provider-offered]')?.textContent).toBe('Offered once installed');
+  expect(row('claude')?.querySelector('[data-testid=provider-offered]')?.textContent).toBe('Offered once installed');
 });
 
 const provider = (patch: Partial<ProviderSummary>): ProviderSummary => ({
@@ -208,6 +211,9 @@ test('a provider still to set up says what it needs, and a ready one no longer d
   expect(row('codex')?.querySelector('[data-testid="provider-needs"]')?.textContent).toBe('Needs a ChatGPT plan or an OpenAI API key.');
   expect(row('claude')?.textContent).toContain('Ready');
   expect(row('claude')?.querySelector('[data-testid="provider-needs"]')).toBeNull();
+  // Installed, signed in or not, it is offered already.
+  expect(row('codex')?.querySelector('[data-testid=provider-offered]')).toBeNull();
+  expect(row('claude')?.querySelector('[data-testid=provider-offered]')).toBeNull();
 });
 const group = (id: string) => row(id)?.parentElement?.getAttribute('data-testid');
 

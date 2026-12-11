@@ -6,7 +6,8 @@ projects, and tells you what matters. Teams put a few mochis and you in one
 chat.
 
 On the desktop, the mochis and teams of every machine sit in the Mochis
-category at the head of the sidebar, above your projects. It
+category at the head of the sidebar, above your projects. Until you have one,
+a line under it says what a mochi is. It
 folds like Inactive or No threads, and stays the way you left it. Its header
 counts the mochis and, folded or not, shows "Your turn 2" in amber while some
 wait on you. Inside, each mochi has a card like a project's: its picture, its

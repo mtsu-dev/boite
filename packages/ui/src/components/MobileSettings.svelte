@@ -202,7 +202,7 @@
 
 <!-- `settings` gives the detail pages the same grammar as the desktop ones. `data-detail` lets the app drop
      its own header over a page, which carries its own with the way back (App.svelte). -->
-<div class="mobile-settings settings" class:sliding={screens.length > 1} data-testid="settings" data-detail={detail || undefined} use:slide.attach>
+<div class="mobile-settings settings" class:sliding={screens.length > 1} data-testid="settings" data-corner-anchor="settings" data-detail={detail || undefined} use:slide.attach>
   {#each screens as shown (shown)}
   <div class="settings-screen" class:left={shown !== page} class:arrived={shown === arrived} data-slide={motionOf(shown)} inert={shown !== page || slide.direction === 'pop'}>
   {#if shown === 'home'}

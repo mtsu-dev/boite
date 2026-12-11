@@ -60,6 +60,8 @@ export const fr: Translation = {
     /** The switch's accessible name: `{provider}` is the provider's own name. */
     enable: 'Utiliser {provider}',
     enableHint: "Désactivé, Boite ne lance rien de ce fournisseur et aucune liste ne le propose. Ses comptes et ses fils sont conservés.",
+    /** Beside the switch of an agent turned on but not installed yet. */
+    offeredOnceInstalled: 'Proposé une fois installé',
     /** A thread whose provider is off: the composer's chip and the sentence behind it. */
     threadOff: '{provider} est désactivé. Activez-le dans Réglages > Fournisseurs pour continuer ce fil.',
     defaultModel: 'Modèle par défaut',

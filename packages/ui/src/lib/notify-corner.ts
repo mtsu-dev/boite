@@ -99,10 +99,12 @@ function place(): void {
   const up = toasts.filter((toast) => (heights.get(toast) ?? 0) > 0);
   // Phone Settings covers the thread and tabs as a full-screen layer: never anchor to the covered timeline or composer.
   const settingsOver = phone && !!shown('.settings-layer.over');
-  // The list and the panel cover the thread, whose timeline still lays out under them.
-  const over = phone && !settingsOver
+  // Settings, at every width, keeps the notices at the foot of its page, which gives way for them: in the corner
+  // they covered its header and its switches. The list and the panel cover the thread, whose timeline still lays
+  // out under them.
+  const over = shown('[data-corner-anchor=settings]') ?? (phone && !settingsOver
     ? shown('[data-testid=mobile-list]') ?? shown('[data-corner-anchor=panel]') ?? shown('[data-testid=timeline]')
-    : null;
+    : null);
   // Last first: on a phone the first card to arrive sits lowest; on a desktop the newest sits under the toasts.
   const slotted = over || !phone ? cards.filter((card) => (heights.get(card) ?? 0) > 0).reverse() : [];
   const slottedSet = new Set(slotted);

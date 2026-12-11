@@ -55,8 +55,8 @@ test('a machine that joins the open Mochis category reads its desks without the 
   expect(agentDirectory(home.store).allDesks).toBe(true);
   expect(agentDirectory(away.store).allDesks).toBe(false);
   const homeReads = home.snapshots.length;
-  // No mochi yet: the category says so, as the phone's list does.
-  expect(document.querySelector('[data-testid=sidebar-mochis-none]')?.textContent).toBe('No mochis yet');
+  // No mochi yet: the category says so, as the phone's list does, and what a mochi is.
+  expect(document.querySelector('[data-testid=sidebar-mochis-none]')?.textContent).toBe('No mochis yet. A mochi keeps its name, memory and routines, and works on its own.');
 
   // The group's other machine arrives after the category opened: its mochis list the threads they handle.
   workspace.machines = [home.machine, away.machine];

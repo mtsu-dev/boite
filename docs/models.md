@@ -14,7 +14,8 @@ middle of a conversation without losing it.
    levels, and a pick keeps the list open. A lightning mark on another model
    says it has levels, and its tooltip names them. The effort chip beside the
    agent chip sets the same level, and its lightning button cycles the
-   Response speed.
+   Response speed. Its tooltip says what the level changes: a higher one
+   thinks longer, answers slower and uses more quota.
 
 - The star on a model adds it to Favorites, which then heads the column.
   Your favorites follow you on every machine you own. A paired phone or

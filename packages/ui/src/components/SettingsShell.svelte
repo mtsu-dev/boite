@@ -534,7 +534,7 @@
   <!-- The panel is keyed on the tab, so switching tabs fades the new page in
        rather than swapping it in one frame. -->
   {#key tab}
-    <section class="framed" {@attach moreBelow}>
+    <section class="framed" data-corner-anchor="settings" {@attach moreBelow}>
       {#if searching}
         <div class="found">{@render searchResults()}</div>
       {:else}

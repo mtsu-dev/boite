@@ -154,6 +154,8 @@ export const strings = {
     modelLevels: 'Effort levels: {levels}',
     modelNoLevels: 'This model has no effort levels',
     effortTitle: 'Effort',
+    /** After the effort chip's level in its tooltip: what the level changes. */
+    effortHint: 'How long the agent thinks before it answers: higher is slower and uses more quota.',
     /** A chip's tooltip and name: what it sets and its value, read even when a narrow box hides the words. */
     chipValue: '{name}: {value}',
     /** A level after the chip's name ("Effort High"). */
