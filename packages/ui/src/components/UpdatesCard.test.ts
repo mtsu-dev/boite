@@ -399,3 +399,16 @@ test('a browser whose machine went offline says so instead of "Up to date", and 
   expect(one('app-update-status')!.textContent!.trim()).toBe(fill(strings.machines.offlineLine, { machine: 'builder' }));
   expect(one<HTMLButtonElement>('updates-check-all')!.disabled).toBe(true);
 });
+
+test("a refusal the desktop app pushes as it is reads in the page's language", async () => {
+  const { updater, publish } = await app(nightly('current'));
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  try {
+    await setLocaleSetting('fr');
+    publish({ ...nightly('error'), error: "Desktop app updates: blocked by your organization's policy, key updates.app in /etc/boite/policy.json" });
+    expect(one('app-update-status')!.textContent).toContain(fill(strings.policy.lockedHint, { key: 'updates.app', file: '/etc/boite/policy.json' }));
+    expect(one('app-update-status')!.textContent).not.toContain('blocked by');
+  } finally {
+    await setLocaleSetting('en');
+  }
+});

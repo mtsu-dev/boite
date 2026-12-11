@@ -262,11 +262,13 @@ export class AppUpdater {
   #failure = $state.raw<{ raw: unknown; text: string } | null>(null);
   /**
    * `snapshot.error` in the language the page speaks now: a failure this
-   * window worded is worded again, so a language switch reaches it.
+   * window worded is worded again, so a language switch reaches it, and the
+   * desktop app's own English refusal is worded at render too.
    */
   get errorShown(): string | null {
     const failure = this.#failure;
-    return failure && this.snapshot.error === failure.text ? errorText(failure.raw) : this.snapshot.error;
+    if (failure && this.snapshot.error === failure.text) return errorText(failure.raw);
+    return this.snapshot.error === null ? null : errorText(this.snapshot.error);
   }
   #worded(error: unknown): string {
     const text = errorText(error);
