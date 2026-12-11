@@ -29,6 +29,8 @@
   import AgentProblem from './AgentProblem.svelte';
   import AgentEditor from './AgentEditor.svelte';
   import AgentEngineSettings from './AgentEngineSettings.svelte';
+  import CoordinationDialog from '../CoordinationDialog.svelte';
+  import { closeCoordination, coordinationRequest } from '../../lib/coordination-request.svelte';
   import { teamsParts } from '../../lib/teams-entry';
   import { experimentOn } from '../../lib/experiments.svelte';
   import './agents.css';
@@ -54,6 +56,10 @@
   let pane = $state<AgentPane | null>(null);
   // A form's error leaves with the form (New mochi, engine settings), as a sheet's leaves with its pane.
   let formShown: AgentFocus['kind'] | null = null;
+  // Leaving the thread drops its Linked threads dialog, as the chat page's header does.
+  $effect(() => {
+    if (coordinationRequest.threadId && (coordinationRequest.store !== store || store.openThread?.id !== coordinationRequest.threadId)) closeCoordination();
+  });
   $effect(() => {
     const kind = focus?.kind ?? null;
     untrack(() => { if (formShown !== null && formShown !== kind) view.error = ''; formShown = kind; });
@@ -325,6 +331,10 @@
     onopen={open} onteam={openTeam} oncreate={() => { focus = { kind: 'new' }; }} onnewteam={teamsOn ? () => { creatingTeam = true; } : undefined} />
 {/if}
 
+<!-- The panel's Linked threads asks for it (RightPanel.svelte); the chat page's header draws it there, this page in a mochi's or a team's thread. -->
+{#if coordinationRequest.threadId && coordinationRequest.store === store && store.openThread?.id === coordinationRequest.threadId}
+  <CoordinationDialog {store} threadId={coordinationRequest.threadId} onclose={closeCoordination} />
+{/if}
 {#if teamsOn && teamToEdit && TeamDialog}
   <TeamDialog {view} {others} team={teamToEdit} onclose={() => { editingTeam = null; }} ondone={() => {}} />
 {/if}

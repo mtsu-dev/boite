@@ -12,6 +12,7 @@ import SidebarMochis from '../SidebarMochis.svelte';
 import { mochiPanel } from '../../lib/mochi-panel.svelte';
 import TitleBar from '../TitleBar.svelte';
 import { agentsChat } from '../../lib/keep-screen-on.svelte';
+import { closeCoordination, openCoordination } from '../../lib/coordination-request.svelte';
 
 test('an agent named on the way in opens alone: the default agent of the visit gives way to it', async ({ ready }) => {
   let page: ReturnType<typeof mount> | null = null;
@@ -471,5 +472,27 @@ test('on a phone, back from Settings opened during a reconnect, the mochi shown 
     if (page) unmount(page);
     window.matchMedia = origMatchMedia;
     document.body.innerHTML = '';
+  }
+});
+
+test('Linked threads asked for from the panel opens in a mochi thread', async ({ ready }) => {
+  let page: ReturnType<typeof mount> | null = null;
+  try {
+    const { store } = await ready({ delayMs: 0, agentsDemo: true });
+    const view = AgentsView.of(store);
+    await view.refresh();
+    await openAgent(store, agentRows(view.snapshot)[0]!.profile.id);
+    store.showAgents();
+    page = mount(AgentsPage, { target: document.body, props: { store } });
+    flushSync();
+    await vi.waitFor(() => expect(store.openThread?.agentSessionId).toBeTruthy());
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
+    openCoordination(store, store.openThread!.id);
+    flushSync();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="coordination-dialog"]')).not.toBeNull());
+    closeCoordination();
+  } finally {
+    if (page) unmount(page);
   }
 });
