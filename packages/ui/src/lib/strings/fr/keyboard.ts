@@ -5,6 +5,8 @@ export const fr: Translation = {
   keyboard: {
     heading: 'Raccourcis',
     escapeKey: 'Échap',
+    enterKey: 'Entrée',
+    spaceKey: 'Espace',
     wheelKey: 'Molette',
     intro: 'Cliquez sur un raccourci, puis appuyez sur les touches voulues. Le changement s\'applique aussitôt sur cette machine. Où il fonctionne réserve un raccourci au terminal ou au reste de l\'app. Dans un terminal, les raccourcis du terminal passent avant ceux réglés sur Partout.',
     search: 'Filtrer les commandes',

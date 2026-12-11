@@ -4,6 +4,8 @@ export const strings = {
   keyboard: {
     heading: 'Shortcuts',
     escapeKey: 'Esc',
+    enterKey: 'Enter',
+    spaceKey: 'Space',
     wheelKey: 'Wheel',
     intro: 'Click a shortcut, then press the keys you want instead. It applies at once on this machine. Where it works limits a shortcut to a terminal or to outside one. In a terminal, the terminal\'s own shortcuts come before those set to Everywhere.',
     search: 'Filter commands',

@@ -276,8 +276,6 @@ export function pressedInTerminal(event: Event): boolean {
 }
 
 const KEY_LABELS: Record<string, string> = {
-  ' ': 'Space',
-  enter: 'Enter',
   tab: 'Tab',
   backspace: 'Backspace',
   delete: 'Del',
@@ -296,6 +294,8 @@ const KEY_LABELS: Record<string, string> = {
 export function keyCap(key: string): string {
   const normalized = key.toLowerCase();
   if (normalized === 'escape') return strings.keyboard.escapeKey;
+  if (normalized === 'enter') return strings.keyboard.enterKey;
+  if (normalized === ' ') return strings.keyboard.spaceKey;
   if (normalized === 'wheel') return strings.keyboard.wheelKey;
   return KEY_LABELS[normalized] ?? normalized.toUpperCase();
 }

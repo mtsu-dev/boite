@@ -232,3 +232,17 @@ describe('the wheel chord', () => {
     expect(parseChord(chordFromWheel({ ctrlKey: false, metaKey: false, altKey: false, shiftKey: true }, false)).ok).toBe(false);
   });
 });
+
+describe('the named keys', () => {
+  afterEach(async () => { await setLocaleSetting('system'); });
+
+  const label = (text: string) => { const parsed = parseChord(text); if (!parsed.ok) throw new Error(parsed.reason); return chordLabel(parsed.chord, false); };
+  test('Enter and Space read in the app language, like Escape', async () => {
+    await setLocaleSetting('fr');
+    expect(label('mod+enter')).toBe('Ctrl+Entrée');
+    expect(label('mod+space')).toBe('Ctrl+Espace');
+    await setLocaleSetting('en');
+    expect(label('mod+enter')).toBe('Ctrl+Enter');
+    expect(label('mod+space')).toBe('Ctrl+Space');
+  });
+});
