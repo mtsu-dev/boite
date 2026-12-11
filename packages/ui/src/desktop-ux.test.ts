@@ -996,7 +996,7 @@ test('a folded project counts its threads and keeps their state until it unfolds
   // The count's words are the one tooltip over it: the folder sits on the name, not on the whole head around the count.
   expect(counter()?.getAttribute('title')).toBe(`${total} threads`);
   expect(head().hasAttribute('title')).toBe(false);
-  expect(head().querySelector('.name')!.getAttribute('title')).toBe(project.path);
+  expect(head().querySelector('.name')!.getAttribute('title')).toBe(`${head().querySelector('.name')!.textContent}\n${project.path}`);
   expect(counter()?.parentElement).toBe(head());
   expect(counter()?.previousElementSibling).toBe(head().querySelector('.name'));
   expect(head().querySelector('[data-testid=project-rollup]')).toBeNull();

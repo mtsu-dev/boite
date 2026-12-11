@@ -28,7 +28,7 @@ test('renaming a project selects its current name, rejects blanks, saves with En
   await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') === null);
   expect(query('[data-project-id="p-boite"][data-testid=project-row]').textContent).toContain('My project');
   // A long name is cut on the row: its tooltip carries it whole, over the folder.
-  expect(query('[data-project-id="p-boite"][data-testid=project-row]').getAttribute('title')).toBe(`My project\n${path}`);
+  expect(query('[data-project-id="p-boite"][data-testid=project-row] .name').getAttribute('title')).toBe(`My project\n${path}`);
   const again = await rename();
   await type(again, 'Discard this');
   again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
