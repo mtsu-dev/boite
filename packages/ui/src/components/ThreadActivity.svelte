@@ -310,6 +310,8 @@
   .error { margin: 2px 8px 6px; }
   @media (max-width: 720px) {
     .activity-row { gap: 6px; }
+    /* A phone has no tooltip and little width beside the state and the buttons: the objective takes two lines. */
+    .objective { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; padding-block: 4px; }
     .kind .wide { display: none; }
     .kind .narrow { display: inline; }
     .blocker { align-items: flex-start; }
