@@ -10,7 +10,7 @@
   import ChoiceSelect from './ChoiceSelect.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { AlertTriangle, Check, Download, LoaderCircle, Trash2 } from '@lucide/svelte';
-  import { RpcErrorCode, type SpeechConfig, type SpeechModel, type SpeechStatus } from '@boite/contracts';
+  import { RpcErrorCode, speechUrlProblem, type SpeechConfig, type SpeechModel, type SpeechStatus } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
@@ -25,7 +25,11 @@
   let status = $state<SpeechStatus | null>(null);
   let groqKey = $state(''), openrouterKey = $state('');
   let link = $state('');
+  /** Why the link was refused, said under its field rather than above the page. */
+  let linkError = $state('');
   let busy = $state(false), saved = $state(false), error = $state('');
+  /** The last save carried a key: its Saved line shows by the key fields rather than at the top. */
+  let savedKeys = $state(false);
   // The poll's own failure, kept apart so a status that comes back never wipes the error of an action.
   let pollError = $state('');
   // A core older than the voice engine answers MethodNotFound: say which machine to update, once.
@@ -97,19 +101,20 @@
     if (!config || !store.client) return;
     const seen = { ...edits };
     const next = { ...config, ...patch };
-    busy = true; saved = false; error = '';
+    busy = true; saved = false; savedKeys = false; error = '';
     try {
       status = await store.client.call('speech.configure', { ...next, ...keys });
       const landed = Object.fromEntries(Object.entries(patch).filter(([key]) => edits[key as keyof SpeechConfig] === seen[key as keyof SpeechConfig]));
       config = { ...config!, ...landed };
       if (keys.groqKey !== undefined) groqKey = '';
       if (keys.openrouterKey !== undefined) openrouterKey = '';
+      savedKeys = keys.groqKey !== undefined || keys.openrouterKey !== undefined;
       flash();
     } catch (cause) { error = message(cause); }
     finally { busy = false; }
   }
 
-  async function manage<M extends 'speech.install' | 'speech.installCancel' | 'speech.uninstall'>(method: M, params: { model?: string; url?: string } = {}): Promise<boolean> {
+  async function manage<M extends 'speech.install' | 'speech.installCancel' | 'speech.uninstall'>(method: M, params: { model?: string; url?: string } = {}, fail = (text: string) => { error = text; }): Promise<boolean> {
     if (!store.client) return false;
     busy = true; error = '';
     try {
@@ -117,7 +122,7 @@
       // A finished pick or a removal can change the model in use.
       if (config && method !== 'speech.installCancel') config = await store.client.call('speech.config', {});
       return true;
-    } catch (cause) { error = message(cause); return false; }
+    } catch (cause) { fail(message(cause)); return false; }
     finally { busy = false; }
   }
 
@@ -141,7 +146,10 @@
     event.preventDefault();
     if (off) return;
     const url = link.trim();
-    if (url && await manage('speech.install', { url })) link = '';
+    if (!url) return;
+    // Checked here with the core's own rule, so the refusal reads in the app's language.
+    if (speechUrlProblem(url)) { linkError = strings.speech.linkInvalid; return; }
+    if (await manage('speech.install', { url }, (text) => { linkError = text; })) link = '';
   }
 
   function saveKeys(event: SubmitEvent) {
@@ -202,7 +210,7 @@
 {/snippet}
 
 <div class="page" data-testid="voice-settings">
-  {#if saved}<p class="saved" role="status"><Check size={14} /><span class="ui-label">{strings.speech.saved}</span></p>{/if}
+  {#if saved && !savedKeys}<p class="saved" role="status"><Check size={14} /><span class="ui-label">{strings.speech.saved}</span></p>{/if}
 
   <VoiceInputSettings />
 
@@ -295,12 +303,13 @@
             {@render modelRow(model)}
           {/each}
         </div>
-        <form class="switch-row link" onsubmit={addLink}>
+        <form class="switch-row link" novalidate onsubmit={addLink}>
           <span class="text ui-label-box" id="voice-link-label"><span class="ui-label">{strings.speech.link}</span><InfoTip topic={strings.speech.link} text={strings.speech.linkHint} /></span>
           <div class="field">
-            <input type="url" inputmode="url" spellcheck="false" autocomplete="off" data-testid="voice-model-url" aria-labelledby="voice-link-label" placeholder={strings.speech.linkPlaceholder} disabled={off} bind:value={link} />
+            <input type="url" inputmode="url" spellcheck="false" autocomplete="off" data-testid="voice-model-url" aria-labelledby="voice-link-label" aria-invalid={!!linkError} aria-describedby={linkError ? 'voice-link-error' : undefined} placeholder={strings.speech.linkPlaceholder} disabled={off} bind:value={link} oninput={() => { linkError = ''; }} />
             <button type="submit" class="small" data-testid="voice-model-add" disabled={busy || off || status.installing || !link.trim()}><span class="ui-label">{strings.speech.add}</span></button>
           </div>
+          {#if linkError}<p class="field-error" id="voice-link-error" role="alert" data-testid="voice-model-url-error">{linkError}</p>{/if}
         </form>
         {/if}
         <details class="disclosure" open={legacyModels.some((model) => model.id === active)}>
@@ -346,6 +355,8 @@
         {/each}
         {#if groqKey.trim() || openrouterKey.trim()}
           <div class="actions save"><button type="submit" class="primary small" data-testid="voice-save" disabled={busy || dictation !== null}><span class="ui-label">{strings.speech.saveKeys}</span></button></div>
+        {:else if saved && savedKeys}
+          <div class="actions save"><p class="saved" role="status" data-testid="voice-keys-saved"><Check size={14} /><span class="ui-label">{strings.speech.saved}</span></p></div>
         {/if}
         <!-- Falling back needs a key on each side: the switch turns on once both are saved, and always turns off. -->
         <SettingField title={strings.speech.fallback} help={strings.speech.fallbackHint} hint={bothKeys ? undefined : strings.speech.fallbackNeedsKeys}>
@@ -379,6 +390,9 @@
   .error { max-width: var(--settings-width); margin: 0 0 16px; }
 
   .language { width: 10em; text-align: center; }
+  .link { flex-wrap: wrap; }
+  .link .field-error { flex-basis: 100%; margin: 0; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .link input[aria-invalid='true'] { border-color: var(--color-danger); }
 
   /* A model is a radio with its size; the action on its right downloads or removes it. */
   .model { gap: 12px; }

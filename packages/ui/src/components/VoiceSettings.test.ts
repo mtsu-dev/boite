@@ -6,6 +6,7 @@ import type { Store } from '../lib/store.svelte';
 import VoiceSettings from './VoiceSettings.svelte';
 import { phoneWidth } from '../test/phone-width';
 import { confirm } from '../lib/confirm.svelte';
+import { strings } from '../lib/strings';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
@@ -128,10 +129,36 @@ test('a model already here is used at once, one that is not downloads, and a lin
   await settle();
   input.closest('form')!.requestSubmit();
   await settle();
-  expect(call).toHaveBeenCalledWith('speech.install', { url: 'http://models.example/ggml-tiny.bin' });
-  expect(document.querySelector('.error')?.textContent).toContain('https://');
-  // A refused link stays in the field to be corrected.
+  // The page refuses a link that is not https with the core's own rule, in its own words, under the field.
+  expect(call).not.toHaveBeenCalledWith('speech.install', { url: 'http://models.example/ggml-tiny.bin' });
+  expect(text('voice-model-url-error')).toBe(strings.speech.linkInvalid);
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(document.querySelector('.page > .error')).toBeNull();
+  // A refused link stays in the field to be corrected, and typing clears the error.
   expect(input.value).toBe('http://models.example/ggml-tiny.bin');
+  input.value = 'https://models.example/ggml-tiny.bin'; input.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(document.querySelector('[data-testid="voice-model-url-error"]')).toBeNull();
+  input.closest('form')!.requestSubmit();
+  await settle();
+  expect(call).toHaveBeenCalledWith('speech.install', { url: 'https://models.example/ggml-tiny.bin' });
+});
+
+test('a link the core refuses says why under the link field, not above the page', async () => {
+  show(async (method: string) => {
+    if (method === 'speech.status') return status({ ready: true, localReady: true, models: models(['small-q5_1']) });
+    if (method === 'speech.config') return config;
+    if (method === 'speech.install') throw new Error('disk full');
+    throw new Error(method);
+  });
+  await settle();
+  const input = document.querySelector<HTMLInputElement>('[data-testid="voice-model-url"]')!;
+  input.value = 'https://models.example/ggml-tiny.bin'; input.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  input.closest('form')!.requestSubmit();
+  await settle();
+  expect(text('voice-model-url-error')).toBe('disk full');
+  expect(document.querySelector('.page > .error')).toBeNull();
 });
 
 test('a link that failed while another model is ready keeps the ready line and says why below it', async () => {
@@ -378,4 +405,30 @@ test('removing a downloaded model asks first, and Cancel keeps it', async () => 
   confirm.answer(true);
   await settle();
   expect(call).toHaveBeenCalledWith('speech.uninstall', { model: 'parakeet-v3' });
+});
+
+test('a saved or removed key says Saved by the key fields', async () => {
+  let current = status({ engine: 'api', ready: false });
+  const call = vi.fn(async (method: string, params?: unknown) => {
+    if (method === 'speech.status') return current;
+    if (method === 'speech.config') return { ...config, engine: 'api' };
+    if (method === 'speech.configure') {
+      current = status({ engine: 'api', ready: true, groqKeySet: (params as { groqKey?: string }).groqKey !== '' });
+      return current;
+    }
+    throw new Error(method);
+  });
+  show(call);
+  await settle();
+  const key = document.querySelector<HTMLInputElement>('[data-testid="voice-groq-key"]')!;
+  key.value = 'gsk_test'; key.dispatchEvent(new Event('input'));
+  await settle();
+  key.closest('form')!.requestSubmit();
+  await settle();
+  expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ groqKey: 'gsk_test' }));
+  expect(text('voice-keys-saved')).toBe(strings.speech.saved);
+  click('voice-groq-remove');
+  await settle();
+  expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ groqKey: '' }));
+  expect(text('voice-keys-saved')).toBe(strings.speech.saved);
 });

@@ -43,6 +43,7 @@ export const strings = {
     tiers: { fast: 'Small download', balanced: 'Fast and accurate', accurate: 'Most accurate', live: 'Live text' },
     download: 'Download', downloading: 'Downloading', remove: 'Remove {model}',
     link: 'Add from a link', linkPlaceholder: 'https://huggingface.co/.../ggml-model.bin',
+    linkInvalid: 'Enter an https link to a ggml Whisper model file, with no user name or password.',
     linkHint: 'An https link to a whisper.cpp ggml file, such as the ones on huggingface.co/ggerganov/whisper.cpp.',
     add: 'Add',
     advanced: 'Advanced', executable: 'Whisper executable', modelPath: 'Model file',
