@@ -8,7 +8,7 @@
 import { markFeature, RpcErrorCode } from '@boite/contracts';
 import type { Contact, ContactInvite, ContactRequest, ContactSettings, ContactsState, ContactTailscale, ProjectId, ThreadId } from '@boite/contracts';
 import { untrack } from 'svelte';
-import { errorText } from './errors';
+import { errorText, LocalizedError } from './errors';
 import { RpcFailure } from './rpc-error';
 import { strings } from './strings';
 import type { Store } from './store.svelte';
@@ -21,8 +21,13 @@ export function grantKey(coreId: string, projectId: ProjectId, machine?: string)
 
 export class ContactsView {
   state = $state<ContactsState | null>(null);
+  /** The last call that failed, as raised: put in words when shown, so a change of language reaches it. */
+  #failure = $state<unknown>(null);
   /** The last call that failed, in words; cleared by the next one that succeeds. */
-  error = $state('');
+  get error(): string { return this.#failure === null ? '' : errorText(this.#failure); }
+  set error(text: string) { this.#failure = text === '' ? null : text; }
+  /** The last invitation was refused because this machine has no Tailscale to invite through. */
+  get needsTailscale(): boolean { return this.#failure instanceof TailscaleMissing; }
   /** The first read failed: the page has nothing to show but this and Retry. */
   loadError = $state('');
   /** The invitation made on this visit, shown until another replaces it. */
@@ -99,10 +104,10 @@ export class ContactsView {
     this.busy = [...this.busy, key];
     try {
       const result = await call();
-      this.error = '';
+      this.#failure = null;
       return result;
     } catch (error) {
-      this.error = errorText(error);
+      this.#failure = error;
       return null;
     } finally {
       this.busy = this.busy.filter(entry => entry !== key);
@@ -197,8 +202,8 @@ export class ContactsView {
     const params = reach === 'internet' ? { internet: true } : { share: reach === 'share' };
     const invite = await this.#run('invite', async () => {
       // An older core would answer `internet` with a share of this machine: never sent there.
-      if (reach === 'internet' && this.state?.internet !== true) throw new Error(strings.contacts.invite.internetOld);
-      return this.#connected().call('contacts.invite', params);
+      if (reach === 'internet' && this.state?.internet !== true) throw new LocalizedError(() => strings.contacts.invite.internetOld);
+      try { return await this.#connected().call('contacts.invite', params); } catch (error) { throw inviteRefusal(error); }
     });
     if (invite) this.invite = invite;
     return invite !== null;
@@ -262,9 +267,24 @@ function linkRefusal(error: unknown): unknown {
   if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.InvalidParams) return error;
   const field = (error.data as { field?: unknown } | undefined)?.field;
   if (typeof field !== 'string' || (field !== 'link' && !field.startsWith('link.'))) return error;
-  if (error.message.includes('invitation expired')) return new Error(strings.contacts.linkExpired);
+  if (error.message.includes('invitation expired')) return new LocalizedError(() => strings.contacts.linkExpired);
   // A field and the format it expected: the link was cut or is not an invitation. A refused address keeps its words.
-  return /^link[\w.]*: expected |^link: the invitation is damaged/.test(error.message) ? new Error(strings.contacts.linkInvalid) : error;
+  return /^link[\w.]*: expected |^link: the invitation is damaged/.test(error.message) ? new LocalizedError(() => strings.contacts.linkInvalid) : error;
+}
+
+/** An invitation refused for want of Tailscale on this machine: the page offers to get it. */
+class TailscaleMissing extends LocalizedError {}
+
+/**
+ * The core words why it cannot invite for its log, with the method's name: the refusals that only ask for Tailscale
+ * read in the screen's language instead, and say where to get it. Any other keeps its own words.
+ */
+function inviteRefusal(error: unknown): unknown {
+  if (!(error instanceof RpcFailure)) return error;
+  if (/^contacts\.invite: this machine is not on a tailnet\b/.test(error.message)) return new TailscaleMissing(() => strings.contacts.invite.noTailnet);
+  if (/^contacts\.invite: the tailscale command was not found\b/.test(error.message)) return new TailscaleMissing(() => strings.contacts.invite.noTailscale);
+  if (/^contacts\.invite: Tailscale gave this machine no name\b/.test(error.message)) return new LocalizedError(() => strings.contacts.invite.noName);
+  return error;
 }
 
 function retryAfter(error: unknown): number {

@@ -10,6 +10,7 @@
   import { fill, strings } from '../../lib/strings';
   import InfoTip from '../InfoTip.svelte';
   import PolicyLock from '../PolicyLock.svelte';
+  import Spinner from '../Spinner.svelte';
   import FingerprintWords from './FingerprintWords.svelte';
 
   /**
@@ -41,9 +42,13 @@
     clearTimeout(timer);
     timer = setTimeout(() => { copied = false; }, 1500);
   }
+  /** The kind of invitation being made: its button turns while Tailscale answers, which takes seconds. */
+  let making = $state<InviteReach | null>(null);
   async function invite(reach: InviteReach) {
+    making = reach;
     // A failed call leaves the last link shown, made for another kind of invitee: never copied in its place.
-    if (!(await view.createInvite(reach))) return;
+    const made = await view.createInvite(reach).finally(() => { making = null; });
+    if (!made) return;
     await tick();
     await copy();
   }
@@ -86,16 +91,16 @@
     {/if}
   </span>
   <span class="invite-actions">
-    <button type="button" disabled={view.isBusy('invite') || locked} title={labels.invite.tailnetTip} onclick={() => void invite('tailnet')} data-testid="contact-invite-tailnet">
-      <Link2 size={14} /><span class="ui-label">{labels.invite.tailnet}</span>
+    <button type="button" disabled={view.isBusy('invite') || locked} title={labels.invite.tailnetTip} onclick={() => void invite('tailnet')} aria-busy={making === 'tailnet'} data-testid="contact-invite-tailnet">
+      {#if making === 'tailnet'}<Spinner size={14} />{:else}<Link2 size={14} />{/if}<span class="ui-label">{labels.invite.tailnet}</span>
     </button>
-    <button type="button" disabled={view.isBusy('invite') || selfHosted || locked} title={labels.invite.createTip} onclick={() => void invite('share')} data-testid="contact-invite-create">
-      <Share2 size={14} /><span class="ui-label">{labels.invite.create}</span>
+    <button type="button" disabled={view.isBusy('invite') || selfHosted || locked} title={labels.invite.createTip} onclick={() => void invite('share')} aria-busy={making === 'share'} data-testid="contact-invite-create">
+      {#if making === 'share'}<Spinner size={14} />{:else}<Share2 size={14} />{/if}<span class="ui-label">{labels.invite.create}</span>
     </button>
     <!-- An older core reads only `share` and would share the machine instead. -->
     {#if view.state?.internet === true}
-      <button type="button" disabled={view.isBusy('invite') || selfHosted || locked} title={labels.invite.internetTip} onclick={() => void invite('internet')} data-testid="contact-invite-internet">
-        <Globe size={14} /><span class="ui-label">{labels.invite.internet}</span>
+      <button type="button" disabled={view.isBusy('invite') || selfHosted || locked} title={labels.invite.internetTip} onclick={() => void invite('internet')} aria-busy={making === 'internet'} data-testid="contact-invite-internet">
+        {#if making === 'internet'}<Spinner size={14} />{:else}<Globe size={14} />{/if}<span class="ui-label">{labels.invite.internet}</span>
       </button>
     {/if}
   </span>
@@ -200,7 +205,10 @@
   .manual :global(svg) { flex: none; margin-top: 2px; color: var(--color-live); }
   .manual strong { color: var(--color-foreground); font-weight: 600; }
   .manual a { display: inline-flex; align-items: center; gap: 4px; color: var(--color-foreground); }
-  .join { display: flex; flex: 0 1 360px; gap: 8px; min-width: 0; }
+  /* A narrow page puts the field under its label rather than squeezing the label to a word a line. */
+  :global(.settings .page) .join-row { flex-wrap: wrap; row-gap: 8px; }
+  :global(.settings .page) .join-row .text { flex: 1 1 240px; }
+  .join { display: flex; flex: 1 1 280px; max-width: 360px; gap: 8px; min-width: 0; }
   .join input { flex: 1; min-width: 0; font-size: var(--text-sm); }
   .step { display: flex; align-items: center; gap: 4px; margin: 0; }
   .manual-step { color: var(--color-live); font-size: var(--text-sm); font-weight: 500; }
@@ -210,7 +218,7 @@
   :global(html[data-motion='reduced']) .under { animation: none; }
   @media (max-width: 720px) {
     :global(.settings .page) .switch-row { flex-direction: column; align-items: stretch; gap: 12px; }
-    .join, .invite-actions { flex: none; flex-direction: column; }
+    .join, .invite-actions { flex: none; flex-direction: column; max-width: none; }
     .invite-actions button, .join button, .join input, .line button, .waiting button { min-height: var(--touch-target); }
   }
 </style>

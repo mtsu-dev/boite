@@ -52,6 +52,8 @@
   <span class="text">
     <span class="ui-label-box"><span class="ui-label">{labels.title}</span><InfoTip topic={labels.title} text={labels.tip} /></span>
     <span class="hint mono" data-testid="contact-tailnet">{tailscale.fqdn ?? labels.noTailnet}</span>
+    <!-- Why the badge says Unknown, without hovering it. -->
+    {#if tailscale.policy === 'unknown' && !open}<span class="hint" data-testid="contact-policy-why">{policyTip}</span>{/if}
   </span>
   <span class="policy" data-policy={tailscale.policy} data-testid="contact-policy" title={policyTip}>
     <span class="pip"></span><span class="ui-label">{fill(labels.policyIs, { state: labels.state[tailscale.policy] })}</span>
@@ -115,7 +117,10 @@
   .configure :global(svg) { transition: transform var(--dur-2) var(--ease-out-quint); }
   .configure :global(svg.turned) { transform: rotate(180deg); }
   .more { border-top: 1px solid var(--color-border); animation: rise var(--dur-3) var(--ease-out-quint); }
-  .key-form { display: flex; flex: 0 1 360px; gap: 6px; min-width: 0; }
+  /* A narrow page wraps what follows a label under it, rather than squeezing the label to a word a line. */
+  :global(.settings .page) .switch-row { flex-wrap: wrap; row-gap: 8px; }
+  :global(.settings .page) .switch-row .text { flex: 1 1 240px; }
+  .key-form { display: flex; flex: 1 1 280px; max-width: 360px; gap: 6px; min-width: 0; }
   .key-form input { flex: 1; min-width: 0; }
   .console { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .console:hover { color: var(--color-foreground); }
@@ -129,7 +134,7 @@
   @media (max-width: 720px) {
     :global(.settings .page) .switch-row { flex-wrap: wrap; }
     .switch-row .text { flex-basis: 100%; }
-    .key-form { flex: 1 1 100%; flex-wrap: wrap; }
+    .key-form { flex: 1 1 100%; flex-wrap: wrap; max-width: none; }
     .key-form input { flex-basis: 100%; }
     .segmented { width: 100%; }
     .segmented button { flex: 1; min-height: var(--touch-target); }

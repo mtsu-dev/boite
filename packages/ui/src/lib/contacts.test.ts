@@ -3,6 +3,7 @@ import { RpcErrorCode } from '@boite/contracts';
 import { ContactsView, contactRows, type MachineContacts } from './contacts.svelte';
 import { RpcFailure } from './rpc-error';
 import { strings } from './strings';
+import { setLocaleSetting } from './i18n.svelte';
 import type { Store } from './store.svelte';
 
 /** A machine and what its core answered to `contacts.get`. */
@@ -40,4 +41,16 @@ test('a contact link the core cannot read, or one that expired, is said in plain
   next = refusal('link.url: studio.example resolves to 1.2.3.4, outside the tailnet');
   await view.join('boite-contact:abc');
   expect(view.error).toBe('link.url: studio.example resolves to 1.2.3.4, outside the tailnet');
+});
+
+test('a refused contact link reads in the language the page speaks when it is shown, not the one it was refused in', async () => {
+  const store = { client: { call: async () => { throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'link: expected base64url JSON after the prefix', data: { field: 'link' } }); } } } as unknown as Store;
+  const view = new ContactsView(store);
+  await view.join('boite://contact#abc');
+  expect(view.error).toBe(strings.contacts.linkInvalid);
+  await setLocaleSetting('fr');
+  try {
+    expect(view.error).toBe(strings.contacts.linkInvalid);
+    expect(view.error).toMatch(/^Ce lien/);
+  } finally { await setLocaleSetting('en'); }
 });
