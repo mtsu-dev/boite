@@ -62,6 +62,7 @@ import { historyChallenge, settleChallenge } from './browser/challenge.ts';
 import { networkCapture, networkCalls, networkDetail, NETWORK_BUFFERS, NO_NETWORK_BUFFERS, watchNetwork } from './browser/network.ts';
 import { consolePage, dropWithheldRecording, refuseConsolePicture, stopRecording, throwWithoutGoogleClient, withoutGoogleClient } from './browser/google-guard.ts';
 import { BROWSER_STEP_MS, RECORDING_ACT_MS } from './browser/steps.ts';
+import { abandoned, type Running } from './browser/running.ts';
 
 /** The process scope of the agent browser's own processes, in the trace and the registry. */
 export const BROWSER_SCOPE = 'system:browser';
@@ -81,28 +82,6 @@ const TAB_ID = /^browser:[a-zA-Z0-9:-]{1,100}$/;
 /** Commands that only report state: they answer at once, never behind the conversation's queue. */
 const READS: ReadonlySet<BrowserAction['kind']> = new Set(['status', 'profiles', 'downloads', 'recipes', 'recipe-get']);
 const DISCARDED_RECORDING_ERROR = "the recording was discarded because the agent's turn ended while it was running: stop it with recording-stop in the turn that started it";
-
-/** The late work of a command given up past a bound stops at its next step. */
-function abandoned(running: Running): Error {
-  return refused(`browser ${running.action} was given up at its ${running.step} step; its late work stops here`);
-}
-
-/** A queued command while it runs: `status` reports it, and `enter` starts a step's bound. */
-interface Running {
-  action: BrowserAction['kind'];
-  tabId?: string;
-  step: BrowserCommandStep;
-  startedAt: number;
-  stepStartedAt: number;
-  /** Ended or given up: the work still running in the background moves no step. */
-  done: boolean;
-  /** Given up past a bound: its late work must not reach its next step. */
-  abandoned: boolean;
-  /** The tab its `act` step runs on, until that step settles. */
-  acting?: Tab;
-  /** Starts a step's bound; throws once the command was given up. */
-  enter(step: BrowserCommandStep): void;
-}
 
 export class AgentBrowser {
   readonly #core: Core;
