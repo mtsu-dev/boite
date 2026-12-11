@@ -244,6 +244,8 @@ export const strings = {
       /** The category's tooltip: what it gathers and in which order. */
       hint: 'Your mochis and teams: the ones that need you first, then the ones at work. Each lists the threads it still handles.',
       add: 'New mochi or team',
+      /** Under the category before the first mochi: what one is, since the tour does not show them. */
+      none: 'No mochis yet. A mochi keeps its name, memory and routines, and works on its own.',
       /** The fold under the cards shown: the mochis and teams at rest past the fourth. */
       moreResting: '{count} more at rest',
       /** A card's chip, and the category's beside its count, folded or not: a mochi waits on the user. */

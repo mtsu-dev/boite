@@ -354,7 +354,7 @@
             <FoldMore count={order.folded.length} open={restingOpen} label={restingLabel(order.folded.length)} testid="sidebar-mochis-resting" ontoggle={() => { restingOpen = !restingOpen; }} />
           {/if}
         {:else}
-          <p class="none" data-testid="sidebar-mochis-none">{strings.agents.noAgents}</p>
+          <p class="none" data-testid="sidebar-mochis-none">{labels.none}</p>
         {/if}
       </div></div>
     </section>

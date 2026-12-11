@@ -202,6 +202,7 @@ export const fr: Translation = {
       heading: 'Mochis',
       hint: 'Vos mochis et équipes : ceux qui vous attendent, puis ceux au travail. Chacun affiche ses fils en cours.',
       add: 'Nouveau mochi ou nouvelle équipe',
+      none: 'Aucun mochi pour l’instant. Un mochi garde son nom, sa mémoire et ses routines, et travaille seul.',
       moreResting: '{count} autres au repos',
       yourTurn: 'À vous',
       yourTurnOne: '1 mochi vous attend',
