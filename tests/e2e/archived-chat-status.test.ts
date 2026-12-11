@@ -48,7 +48,7 @@ test('a manually archived conversation opens read-only and keeps its draft when 
     await page.waitFor(`document.querySelector('${titleSelector}')?.textContent.trim() === ${JSON.stringify(title)}`);
     expect((await client.call('threads.get', { threadId: thread.id })).archived).toBe(true);
     await page.waitFor(received);
-    expect(await page.text('[data-testid=done-thread-notice]')).toContain('This thread was set aside');
+    expect(await page.text('[data-testid=done-thread-notice]')).toContain('This thread is archived');
     expect(await page.evaluate(`document.querySelectorAll('[data-testid=message-edit], [data-testid=message-retry]').length`)).toBe(0);
     expect(await page.evaluate(`document.querySelector('[data-testid=composer-input]')`)).toBeNull();
     expect((await savedInput())?.text).toBe(draft);
