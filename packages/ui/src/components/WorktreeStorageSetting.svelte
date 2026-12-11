@@ -27,11 +27,17 @@
     { id: 'shared', label: s.storageShared, active: current.mode === 'shared' }
   ]);
 
-  /** A change saves by itself: a folder being typed waits for a pause, a picked mode or folder saves now. */
+  /**
+   * A change saves by itself: a folder being typed waits for a pause, a picked
+   * mode or folder saves now. A folder still being typed, or One shared folder
+   * just picked with none yet, is checked when the field is left, not before.
+   */
   function edit(value: Partial<Draft>, delay = 0) {
     draft = { owner: store, value: { ...current, ...value } };
     error = '';
-    save.change('', delay);
+    if (delay === 0 && !(value.mode === 'shared' && !current.directory.trim())) save.change('', delay);
+    else if (checkSettingsPatch(patch()).ok) save.change('', delay);
+    else save.discard();
   }
 
   async function write() {
@@ -61,7 +67,8 @@
   <fieldset disabled={busy || !store.settings || store.connection !== 'ready'}>
   <div class="switch-row">
     <span class="ui-label-box"><span class="ui-label">{s.storage}</span><InfoTip topic={s.storage} text={`${current.mode === 'project' ? `${s.storageProjectHint} .boite/worktrees` : s.storageSharedHint} ${s.storageNewOnly}`} /></span>
-    <SaveStatus {save} />
+    <!-- A refused folder is said under its field, where it wraps; the status here would cut it. -->
+    {#if save.state !== 'invalid'}<SaveStatus {save} />{/if}
     <Menu {items} label={s.storage} placement="bottom" align="end" testid="worktree-storage-mode"
       onpick={id => edit({ mode: id as Draft['mode'] })}>
       <span class="ui-label">{current.mode === 'project' ? s.storageProject : s.storageShared}</span><ChevronDown size={13} />
@@ -71,13 +78,15 @@
     <label for="{uid}-directory">{s.storageDirectory}</label>
     <div class="directory">
       <input id="{uid}-directory" data-testid="worktree-storage-directory" type="text" value={current.directory}
-        oninput={event => edit({ directory: event.currentTarget.value }, TYPING_MS)} onchange={() => void save.flush()} disabled={busy}
+        oninput={event => edit({ directory: event.currentTarget.value }, TYPING_MS)} onchange={() => { if (checkSettingsPatch(patch()).ok) void save.flush(); else save.change(''); }} disabled={busy}
+        aria-invalid={save.state === 'invalid'} aria-describedby={save.state === 'invalid' ? `${uid}-directory-error` : undefined}
         placeholder={s.storagePlaceholder} spellcheck="false" autocomplete="off" />
       {#if store.pickerAvailable}
         <button type="button" class="icon" aria-label={s.storageBrowse} title={s.storageBrowse} disabled={busy} onclick={() => void browse()}><FolderOpen size={16} /></button>
       {/if}
     </div>
   {/if}
+  {#if save.state === 'invalid'}<p class="error" id="{uid}-directory-error" role="alert" data-testid="worktree-storage-error">{save.error}</p>{/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   </fieldset>
 </form>
@@ -89,4 +98,6 @@
   label { display: block; font-size: var(--text-sm); margin: 12px 0 6px; }
   .directory { display: flex; gap: 8px; }
   input { flex: 1; min-width: 0; width: 100%; font-family: var(--font-mono); }
+  input[aria-invalid='true'] { border-color: var(--color-danger); }
+  .error { white-space: normal; overflow-wrap: anywhere; }
 </style>
