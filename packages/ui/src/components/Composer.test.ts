@@ -9,6 +9,7 @@ import { recordContactDelivery } from '../lib/fake-client/contact-hold';
 import { TestComposerCore } from '../test/composer-core';
 import { RpcFailure } from '../lib/client';
 import { runCommand } from '../lib/commands.svelte';
+import { actionNotice } from '../lib/action-notice.svelte';
 import { defaultPrefs, PREFS_STORAGE_KEY, STASH_STORAGE_KEY } from '../lib/prefs';
 import { Store, store } from '../lib/store.svelte';
 import { repliesOf, sendAnswer, TYPING_PAUSE_MS } from '../lib/question-reply.svelte';
@@ -516,6 +517,12 @@ test('Ctrl+S folds the sidebar without stashing, and Ctrl+Shift+S stashes and re
   expect(JSON.parse(window.localStorage.getItem(STASH_STORAGE_KEY) ?? 'null')).toEqual({
     't-trace': 'a prompt I am not ready to send'
   });
+  // A toast says where the text went, and its button gives it back.
+  expect(actionNotice.current).toMatchObject({ title: 'Text stashed', detail: 'Ctrl+Shift+S in an empty box brings it back.' });
+  actionNotice.take();
+  expect(input().value).toBe('a prompt I am not ready to send');
+  press('s', { ctrlKey: true, shiftKey: true });
+  expect(input().value).toBe('');
 
   // The empty composer takes it back, and the stash is spent.
   input().focus();

@@ -30,6 +30,7 @@
   import { clearStash, DRAFT_STASH_KEY, readStash, writeStash } from '../lib/prefs';
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
+  import { actionNotice } from '../lib/action-notice.svelte';
   import type { Choice, Store } from '../lib/store.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
@@ -643,6 +644,14 @@
       checkpoint(state);
       if (state.editing) { state.editing = null; state.attachments = []; }
       put('');
+      // The box empties at once: the toast says where the text went and gives it back.
+      const keys = store.keyLabel('stash');
+      actionNotice.show({
+        title: strings.composer.stashed,
+        ...(keys ? { detail: fill(strings.composer.stashedDetail, { keys }) } : {}),
+        action: strings.composer.unstash,
+        run: () => { if (store.threadKey(key) === stashKey && text.trim().length === 0) stash(); }
+      });
       return;
     }
     const stashed = readStash(stashKey);
@@ -650,6 +659,7 @@
     clearStash(stashKey);
     recall = null;
     put(stashed);
+    if (actionNotice.current?.title === strings.composer.stashed) actionNotice.dismiss();
   }
 
   answerComposerAsks(() => store, command => command === 'stash' ? stash() : submitAndDraft());

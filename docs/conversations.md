@@ -148,15 +148,18 @@ type `opus orchard` to find Orchard conversations that used Opus.
 You can type right after the shortcut: the keys go to the search, not to
 the message box, even while it opens.
 
-Mentions in messages shows the best matching message in each conversation,
-including archives. Put a phrase in double quotes to find its words together.
+Mentions in messages, at the end of the list, shows the best matching message
+in each conversation, including archives. It arrives last, so the rows above
+never move under the pointer or Enter. Put a phrase in double quotes to find its words together.
 Choose a mention to open the conversation at that message. Type a command's
 whole name, such as `Show the subagents`, and it comes first, so Enter runs it.
 
 The same list runs commands, found by their name or by other words for what
 they do, in the app's language: in French, `parametres` finds Open settings.
 With a conversation or a draft open, it also holds Send the message and Stash
-the composer text, which act on the message box as their shortcuts do.
+the composer text, which act on the message box as their shortcuts do, and
+the model, effort, permissions and Attach files of the box the chat shows.
+Stashing empties the box and a note says so, with Take it back.
 
 - With a conversation open, Files lists the files of its project whose name
   matches what you typed, such as `readme`. Choose one to open it in the side
