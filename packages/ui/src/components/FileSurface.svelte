@@ -14,6 +14,7 @@
   import type { Store } from '../lib/store.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
   import { saveAttachmentUrl } from '../lib/attachment-save';
+  import { fileKind } from '../lib/file-links';
   import { desktopShell } from '../lib/shell-platform';
   import { errorText } from '../lib/errors';
   import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
@@ -522,8 +523,8 @@
     </div>
   {:else}
     <div class="blob" data-testid="file-binary">
-      <p class="notice">{strings.files.binary}</p>
-      <p class="meta mono">{content.mime}</p>
+      <p class="notice">{fileKind(content.path) === 'archive' ? strings.files.archive : strings.files.binary}</p>
+      <p class="meta">{bytes(content.bytes)}</p>
       <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download" title={saved?.at === content.path ? saved.path : undefined} onclick={(event) => downloadBinary(event, content)}>
         <Download size={13} strokeWidth={1.75} />
         <span class="ui-label">{saved?.at === content.path ? strings.artifacts.saved : strings.files.download}</span>

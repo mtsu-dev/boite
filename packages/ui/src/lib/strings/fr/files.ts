@@ -34,6 +34,7 @@ export const fr: Translation = {
     natural: '{width} x {height}',
     picture: "L'image de ce fichier",
     download: 'Télécharger ce fichier',
-    binary: 'Rien ici ne se lit comme du texte.'
+    binary: 'Rien ici ne se lit comme du texte.',
+    archive: 'Un fichier compressé : téléchargez-le pour le décompresser.'
   }
 };

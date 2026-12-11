@@ -586,6 +586,8 @@ test('in the app, Download on a file the panel cannot show saves it into Downloa
   await openWorkbench();
   store.panel.openFile('assets/handbook.pdf');
   await waitFor(() => document.querySelector('[data-testid=file-download]') !== null);
+  // The file is named by its size, not a format tag.
+  expect(query('[data-testid=file-binary]').textContent).not.toContain('application/');
   const invoke = vi.fn(async () => ({ path: '/home/ada/Downloads/handbook.pdf', opened: false }));
   window.__TAURI_INTERNALS__ = { invoke } as unknown as typeof window.__TAURI_INTERNALS__;
   try {

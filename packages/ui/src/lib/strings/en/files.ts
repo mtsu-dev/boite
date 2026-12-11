@@ -34,6 +34,7 @@ export const strings = {
     natural: '{width} x {height}',
     picture: 'The picture of this file',
     download: 'Download this file',
-    binary: 'Nothing here reads as text.'
+    binary: 'Nothing here reads as text.',
+    archive: 'A compressed file: download it to unpack it.'
   }
 } as const;
