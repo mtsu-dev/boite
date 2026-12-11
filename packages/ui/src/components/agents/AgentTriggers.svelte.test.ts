@@ -416,3 +416,31 @@ test('the sorting models are asked for once: no "no model" before the answer, an
     view.close();
   }
 });
+test('Save waits until the trigger form holds what the core accepts, instead of a browser bubble', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const agent = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  await client.call('agents.trigger.save', { value: { agentId: agent.id, source: { kind: 'webhook' }, name: 'Deploys', prompt: 'Check the deploy.', enabled: true, cooldownSeconds: 60 } });
+  await view.refresh();
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: agent.id } });
+  const set = (id: string, value: string) => {
+    const field = element<HTMLInputElement>(id);
+    field.value = value;
+    flushSync(() => field.dispatchEvent(new Event('input', { bubbles: true })));
+  };
+  try {
+    flushSync(() => element('trigger-edit').click());
+    const save = element<HTMLButtonElement>('trigger-save');
+    expect(save.disabled).toBe(false);
+    // "60e" reaches the page as an empty number field.
+    set('trigger-cooldown', '');
+    expect(save.disabled).toBe(true);
+    set('trigger-cooldown', '1.5');
+    expect(save.disabled).toBe(true);
+    set('trigger-cooldown', '90');
+    expect(save.disabled).toBe(false);
+    set('trigger-name', '  ');
+    expect(save.disabled).toBe(true);
+  } finally { await unmount(component); view.close(); }
+});
