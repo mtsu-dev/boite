@@ -522,10 +522,11 @@
       <audio class="media sound" controls preload="metadata" src={content.url} data-testid="file-audio"></audio>
     </div>
   {:else}
+    {@const binary = content}
     <div class="blob" data-testid="file-binary">
       <p class="notice">{fileKind(content.path) === 'archive' ? strings.files.archive : strings.files.binary}</p>
       <p class="meta">{bytes(content.bytes)}</p>
-      <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download" title={saved?.at === content.path ? saved.path : undefined} onclick={(event) => downloadBinary(event, content)}>
+      <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download" title={saved?.at === content.path ? saved.path : undefined} onclick={(event) => downloadBinary(event, binary)}>
         <Download size={13} strokeWidth={1.75} />
         <span class="ui-label">{saved?.at === content.path ? strings.artifacts.saved : strings.files.download}</span>
       </a>
