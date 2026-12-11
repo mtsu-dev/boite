@@ -126,7 +126,9 @@
 
   async function send() {
     const client = store.client;
-    if (!client || !canSend) return;
+    // Enter still reaches here while the machine is away: the field says why nothing went out.
+    if (!client || !ready) { if (live && body) error = labels.offline; return; }
+    if (!canSend) return;
     if (attempt?.text !== body) attempt = { id: secureId(), text: body };
     const draft = text;
     const post = attempt;
@@ -332,6 +334,7 @@
         </div>
         {#if error}<p class="note error" role="alert" data-testid="council-error">{error}</p>
         {:else if tooLong}<p class="note error" role="alert" data-testid="council-error">{fill(labels.tooLong, { max: count(COUNCIL_LIMITS.postChars) })}</p>
+        {:else if body && !ready}<p class="note error" role="alert" data-testid="council-error">{labels.offline}</p>
         {:else if body}<p class="note" data-testid="council-reads">{target ? fill(labels.readsOne, { name: target.name }) : labels.readsAll}</p>{/if}
       {:else}
         {#if error}<p class="note error" role="alert" data-testid="council-error">{error}</p>{/if}

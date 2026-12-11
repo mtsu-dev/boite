@@ -283,6 +283,23 @@ test('@ lists the members, Enter picks one, and the message goes to that member 
   expect(all('[data-testid=council-divider]').at(-1)?.textContent?.trim()).toBe('For the next round');
 });
 
+test('a message the salon cannot send while the machine is away says why and stays in the field', async () => {
+  const { client, store } = await demo();
+  salon(store, 'cnl_demo_live');
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=council-composer]')).not.toBeNull());
+  const posts = vi.spyOn(client, 'call');
+  store.connection = 'closed';
+  type('alpha');
+  expect(text('[data-testid=council-error]')).toBe(strings.council.offline);
+  expect(query<HTMLButtonElement>('[data-testid=council-send]').disabled).toBe(true);
+  press('Enter');
+  expect(query<HTMLTextAreaElement>('[data-testid=council-input]').value).toBe('alpha');
+  expect(posts.mock.calls.some(([method]) => method === 'council.post')).toBe(false);
+  store.connection = 'ready';
+  flushSync();
+  expect(text('[data-testid=council-reads]')).toBe('Every AI reads it next round.');
+});
+
 test('closing a round leaves the member who did not answer without a score, and the salon open until the council stops', async () => {
   const { client, store } = await demo();
   salon(store, 'cnl_demo_live');

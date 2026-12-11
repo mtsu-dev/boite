@@ -49,6 +49,8 @@ export const strings = {
     readsAll: 'Every AI reads it next round.',
     readsOne: 'Only {name} reads it, next round.',
     tooLong: 'Too long: {max} characters at most.',
+    /** Under the field while the machine is not connected: the message stays in the field. */
+    offline: 'Not connected to this machine: send it once it reconnects.',
     /** In the composer's place once nothing more is read. */
     over: 'The council is over: the salon takes no more messages.',
     loading: 'Loading the council',

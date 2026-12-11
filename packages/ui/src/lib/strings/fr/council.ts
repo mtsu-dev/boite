@@ -37,6 +37,7 @@ export const fr: Translation = {
     readsAll: 'Chaque IA le lira au prochain tour.',
     readsOne: 'Seul {name} le lira, au prochain tour.',
     tooLong: 'Trop long : {max} caractères au maximum.',
+    offline: 'Pas de connexion à cette machine : envoyez-le une fois reconnectée.',
     over: 'Le conseil est terminé : le salon n’accepte plus de messages.',
     loading: 'Chargement du conseil',
     missing: 'Ce conseil n’existe plus.',
