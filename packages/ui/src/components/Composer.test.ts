@@ -962,6 +962,31 @@ test('ArrowUp removes the latest queued prompt and restores its images for editi
   expect(store.composerStates['t-trace']!.queued.map((entry) => entry.text)).toEqual(['first pending', 'edited pending prompt']);
 });
 
+test('ArrowUp shows a queued prompt under its own banner, and Escape returns it to the queue untouched', async ({ queueApp: _app }) => {
+  await store.open('t-trace');
+  await store.client!.call('turns.start', { threadId: 't-trace', prompt: 'Wait [permission]' });
+  await waitFor(() => store.openThread?.status === 'waiting');
+  vi.spyOn(store, 'answer').mockResolvedValue(false);
+  const stop = vi.spyOn(store, 'stop');
+  await type('first pending');
+  press('Enter');
+  await type('second pending');
+  press('Enter');
+  await waitFor(() => input().value === '');
+  press('ArrowUp');
+  await waitFor(() => input().value === 'second pending');
+  const banner = document.querySelector('[data-testid=composer-editing]');
+  expect(banner?.textContent).toContain(strings.composer.editingQueuedPrompt);
+  expect(banner?.textContent).not.toContain(strings.composer.editing);
+  await type('changed words');
+  press('Escape');
+  await waitFor(() => input().value === '');
+  expect(store.composerStates['t-trace']!.queued.map((entry) => entry.text)).toEqual(['first pending', 'second pending']);
+  expect(document.querySelector('[data-testid=composer-editing]')).toBeNull();
+  expect(stop).not.toHaveBeenCalled();
+  expect(store.composerStates['t-trace']!.editing ?? null).toBeNull();
+});
+
 test('Escape stops the running turn and sends pending input next', async () => {
   // A turn at work: with a permission docked instead, Escape is its Deny.
   await mountOnFake(40);

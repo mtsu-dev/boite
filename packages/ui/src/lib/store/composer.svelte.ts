@@ -597,6 +597,15 @@ export class Composer {
     return entry;
   }
 
+  /** Puts back, at its place, a prompt `restoreQueued` took out and the box let go of unchanged. */
+  returnQueued(threadId: string, at: number, entry: QueuedPrompt): void {
+    const state = this.composerStates[threadId];
+    if (!state || !this.#admitQueueEdit(threadId)) return;
+    if (entry.request && this.pendingSends.get(threadId)?.id === entry.request.id) this.pendingSends.delete(threadId);
+    state.queued.splice(Math.max(Math.min(at, state.queued.length), state.outgoing ?? 0), 0, entry);
+    this.#queueChanged(threadId);
+  }
+
   /** Takes a pending prompt out of the queue, unless it is the one going out right now. */
   removeQueued(threadId: string, at: number): void {
     const state = this.composerStates[threadId];

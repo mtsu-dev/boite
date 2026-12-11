@@ -4,16 +4,19 @@
 
   /**
    * One quiet line above the box while Send replaces a sent message, with the
-   * way out on its right. A question the box answers says so in its own card.
+   * way out on its right. A queued prompt taken back into the box says so
+   * instead, its way out putting it back in the queue. A question the box
+   * answers says so in its own card.
    */
-  let { editing, oncancel }: { editing: boolean; oncancel: () => void } = $props();
+  let { editing, queued = false, oncancel }: { editing: boolean; queued?: boolean; oncancel: () => void } = $props();
 </script>
 
-{#if editing}
+{#if editing || queued}
+  {@const label = queued && !editing ? strings.composer.editingQueuedCancel : strings.composer.editingCancel}
   <div class="intent" data-testid="composer-editing">
     <Pencil size={13} />
-    <span class="ui-label">{strings.composer.editing}</span>
-    <button type="button" class="ghost small icon" data-testid="composer-editing-cancel" title={strings.composer.editingCancel} aria-label={strings.composer.editingCancel} onclick={oncancel}><X size={13} /></button>
+    <span class="ui-label">{queued && !editing ? strings.composer.editingQueuedPrompt : strings.composer.editing}</span>
+    <button type="button" class="ghost small icon" data-testid="composer-editing-cancel" title={label} aria-label={label} onclick={oncancel}><X size={13} /></button>
   </div>
 {/if}
 

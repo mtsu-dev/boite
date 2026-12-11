@@ -699,6 +699,7 @@ export class Store {
   queuePrompt(...args: Parameters<Composer['queuePrompt']>) { return this.#ctx.composer.queuePrompt(...args); }
   retryQueued(...args: Parameters<Composer['retryQueued']>) { return this.#ctx.composer.retryQueued(...args); }
   restoreQueued(...args: Parameters<Composer['restoreQueued']>) { return this.#ctx.composer.restoreQueued(...args); }
+  returnQueued(...args: Parameters<Composer['returnQueued']>) { return this.#ctx.composer.returnQueued(...args); }
   removeQueued(...args: Parameters<Composer['removeQueued']>) { return this.#ctx.composer.removeQueued(...args); }
   get inputBoundaries() { return this.#ctx.composer.inputBoundaries; }
   get promptFocus() { return this.#ctx.composer.promptFocus; }

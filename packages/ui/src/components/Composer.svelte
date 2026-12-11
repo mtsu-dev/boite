@@ -32,6 +32,7 @@
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
   import type { Choice, Store } from '../lib/store.svelte';
+  import type { QueuedPrompt } from '../lib/store/composer.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
   import AccountGoneNotice from './AccountGoneNotice.svelte';
@@ -92,6 +93,9 @@
   let recall = $state<number | null>(null);
   let recallRead = $state<Promise<boolean> | null>(null);
   $effect(() => { if (recall === null) recallRead = null; });
+  /** The queued prompt ArrowUp took back into the box, and its place: Escape returns it there unchanged. */
+  let taken = $state<{ store: Store; key: string; at: number; entry: QueuedPrompt } | null>(null);
+  const takenHere = $derived(taken && taken.store === store && taken.key === key ? taken : null);
   /** The box has the keyboard: one of the two things that open the slash menu. */
   let focused = $state(false);
   /**
@@ -609,8 +613,25 @@
     state.attachments = entry.attachments;
     recall = null;
     restorePrompt(entry.text, entry.previewReferences ?? []);
+    taken = { store, key, at, entry };
     box?.focus({ preventScroll: true });
   }
+
+  /** Escape on a queued prompt taken back: the box empties and the prompt waits where it was, as it was. */
+  function returnToQueue() {
+    const back = takenHere;
+    if (!back) return;
+    taken = null;
+    const state = stateForInput();
+    checkpoint(state);
+    state.attachments = [];
+    state.previewReferences = [];
+    put('');
+    store.returnQueued(back.key, back.at, back.entry);
+    box?.focus({ preventScroll: true });
+  }
+  // Sent again or cleared by hand, the taken prompt is the box's own: nothing waits to go back.
+  $effect(() => { if (takenHere && !text && !attachments.length) taken = null; });
 
   /** ArrowDown: one prompt newer, and past the newest the composer is empty again. */
   function newer(): boolean {
@@ -753,6 +774,10 @@
       if (older()) event.preventDefault();
     } else if (event.key === 'ArrowDown' && !event.shiftKey) {
       if (newer()) event.preventDefault();
+    } else if (event.key === 'Escape' && takenHere && !composer?.editing) {
+      // Ahead of the stop: leaving a queued prompt's edit neither ends the turn nor drops the prompt.
+      event.preventDefault();
+      returnToQueue();
     } else if (event.key === 'Escape' && !reply && !away && (store.busy || thread?.activity?.goal?.status === 'active' || thread?.activity?.loop?.status === 'active')) {
       // Not while the box answers a question: a thread waiting on one opens
       // with the focus there, and an Escape pressed out of habit threw the
@@ -785,7 +810,7 @@
     event.stopPropagation();
   }}>
     <ComposerDeck {store} {thread} />
-    <ComposerIntent editing={!!composer?.editing} oncancel={cancelEdit} />
+    <ComposerIntent editing={!!composer?.editing} queued={!!takenHere} oncancel={takenHere && !composer?.editing ? returnToQueue : cancelEdit} />
     <ComposerRuns command={shellCommandOf(text) !== null} owner={store.owner} runs={runs.waiting(thread?.id, thread?.messages ?? [])} onstop={run => runs.stop(store, run)} />
 
     {#if side.current && side.current.threadId === thread?.id}<SideAnswer {...side.current} {store} onclose={() => { side.clear(); focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]')); }} />{/if}

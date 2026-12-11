@@ -121,7 +121,9 @@ named files, or raise the token limit, then write to the thread.
    the tools in progress to finish, then starts a new turn in the same
    conversation. When the current turn needs to finish first, the message
    goes out at its end.
-3. To change it, press Up in the empty box or click it.
+3. To change it, press Up in the empty box or click it. The box shows
+   Editing a queued message above it; Escape puts the message back in the
+   queue unchanged, without stopping the turn.
 4. To send it now, press Send now or Enter in the empty box. This stops the
    current turn.
 

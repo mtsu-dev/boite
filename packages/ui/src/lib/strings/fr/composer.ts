@@ -32,6 +32,8 @@ export const fr: Translation = {
     filesRestoredOne: '1 fichier modifié par les tours retirés est revenu à son état d’avant.',
     filesRestoredMany: '{count} fichiers modifiés par les tours retirés sont revenus à leur état d’avant.',
     editingCancel: 'Arrêter la modification (Échap)',
+    editingQueuedPrompt: 'Modification d’un message en attente',
+    editingQueuedCancel: 'Le remettre dans la file (Échap)',
     replyPlaceholder: 'Répondre à {name}',
     answerPlaceholder: 'Ou écrivez votre propre réponse',
     answerTextPlaceholder: 'Écrivez votre réponse',

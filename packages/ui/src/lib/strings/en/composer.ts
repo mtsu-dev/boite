@@ -38,6 +38,8 @@ export const strings = {
     filesRestoredOne: '1 file the removed turns changed is back as it was.',
     filesRestoredMany: '{count} files the removed turns changed are back as they were.',
     editingCancel: 'Stop editing (Esc)',
+    editingQueuedPrompt: 'Editing a queued message',
+    editingQueuedCancel: 'Put it back in the queue (Esc)',
     /** The box while the agent works: what is written answers. One line on a 360 px phone. */
     replyPlaceholder: 'Reply to {name}',
     /** The box while a question at its top takes a written answer beside its options, or alone: Send reads Answer and answers it. */
