@@ -806,7 +806,7 @@
       onfocus={() => { focused = true; track(); }} onblur={() => { track(); focused = false; }} />
 
     <SlashMenu open={slashOpen} items={slashItems} selected={slashAt} onpick={pickSlash} onhover={(index) => (slashAt = index)} />
-    <MentionMenu open={mentionOpen} items={mentions.items} selected={mentions.at} more={mentions.more} onpick={pickMention} onhover={(index) => (mentions.at = index)} />
+    <MentionMenu open={mentionOpen} items={mentions.items} selected={mentions.at} more={mentions.more} query={mentionQuery} folder={mentionProject !== null} onpick={pickMention} onhover={(index) => (mentions.at = index)} />
 
     <ComposerSpeechPreview status={speechStatus} preview={speechPreview} error={speechError} />
     <!-- A bot's gone account said once, to a screen reader: the placeholder and its banner (AgentProblem) show it. -->

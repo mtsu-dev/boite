@@ -14,6 +14,8 @@
     items,
     selected,
     more,
+    query,
+    folder,
     onpick,
     onhover
   }: {
@@ -23,10 +25,16 @@
     selected: number;
     /** Matches beyond the page, 0 when it holds them all. */
     more: number;
+    /** The word after `@`; empty before anything is typed. */
+    query: string | null;
+    /** The conversation has a folder whose files `@` lists. */
+    folder: boolean;
     onpick: (item: PaletteItem) => void;
     onhover: (index: number) => void;
   } = $props();
 
+  // A bare `@` that finds nothing is no failed search: it says why the list is empty.
+  let empty = $derived(!folder ? strings.mention.noFolder : query === '' ? strings.mention.emptyFolder : strings.mention.empty);
   let footer = $derived(more > 0 ? fill(strings.mention.more, { count: String(more) }) : null);
 </script>
 
@@ -36,7 +44,7 @@
   {selected}
   kind="mention"
   label={strings.mention.label}
-  empty={strings.mention.empty}
+  {empty}
   {footer}
   nameOf={(item) => item.id}
   {onpick}
