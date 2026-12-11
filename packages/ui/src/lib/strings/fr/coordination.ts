@@ -9,7 +9,7 @@ export const fr: Translation = {
     summaryLocal: 'Les agents de ce projet sur cette machine peuvent trouver ce fil, le lire et lui écrire.',
     ownerOnly: 'Seul le propriétaire peut modifier la coordination. Cet appareil peut consulter les contacts et les échanges.',
     resources: 'Ressources et responsabilités', resourcesPlaceholder: "Ce que cet agent gère, peut expliquer ou doit éviter",
-    remote: 'Entre projets et machines', remoteHint: 'Permettre aux agents des autres projets et des machines liées de trouver ce fil, de le lire et de lui écrire. Les deux fils doivent activer ce choix. Il ne fait que restreindre Réglages > Général > Autres fils qu'un agent atteint, sans jamais l'élargir.',
+    remote: 'Entre projets et machines', remoteHint: 'Permettre aux agents des autres projets et des machines liées de trouver ce fil, de le lire et de lui écrire. Les deux fils doivent activer ce choix. Il ne fait que restreindre Réglages > Général > Autres fils qu’un agent atteint, sans jamais l’élargir.',
     pause: 'Suspendre la coordination', resume: 'Reprendre la coordination', paused: 'Suspendue',
     pauseHint: 'Suspend la remise automatique des messages jusqu’à ce que vous repreniez la coordination.',
     sends: '{used} envois sur {limit} cette heure', wakes: 'D’autres agents ont réveillé ce fil {used} fois sur {limit} cette heure', receives: "Les destinataires acceptent jusqu'à {limit} messages par heure.",
