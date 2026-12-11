@@ -1,0 +1,24 @@
+import { afterEach, expect, test } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import type { Message } from '@boite/contracts';
+import WakeMarker from './WakeMarker.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
+
+let running: Record<string, unknown> | null = null;
+afterEach(async () => {
+  if (running) unmount(running, { outro: false });
+  running = null;
+  document.body.innerHTML = '';
+  await setLocaleSetting('en');
+});
+
+test('the divider of a turn resumed after a restart reads in the reader\'s language, not the core\'s English label', async () => {
+  await setLocaleSetting('fr');
+  const message = { id: 'm-resume', threadId: 't-1', turnId: 'turn-resume', role: 'system', state: 'complete', createdAt: 1,
+    parts: [{ type: 'text', text: 'Resumed after a restart' }] } as Message;
+  running = mount(WakeMarker, { target: document.body, props: { message, kind: 'resume' } });
+  flushSync();
+  const label = document.querySelector('[data-testid=wake-marker] .text')!.textContent;
+  expect(label).not.toContain('Resumed after a restart');
+  expect(label).toBe('Reprise après un redémarrage');
+});

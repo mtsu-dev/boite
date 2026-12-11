@@ -14,15 +14,21 @@
    * can show the chat. A draft sent while its machine was away waits under a
    * clock until its conversation starts, and its menu can take the send back.
    */
+  const TOOLTIP_MAX = 120;
   let { owner, entry, onopen }: { owner: Store; entry: Store['draftEntries'][number]; onopen?: () => void } = $props();
   let active = $derived(entry.active && workspace.active === owner);
   let machine = $derived.by(() => { const found = workspace.machines.find(item => item.store === owner); return found ? machineName(found) : strings.machines.local; });
+  /** The draft's first line, cut short: the whole text of a long draft drew a box over the sidebar and the chat. */
+  let lead = $derived.by(() => { const line = entry.text.split('\n', 1)[0]!.trim(); return line.length > TOOLTIP_MAX ? `${line.slice(0, TOOLTIP_MAX - 1).trimEnd()}…` : line; });
   let tooltip = $derived(
-    entry.queued === 'waiting' ? `${entry.text}\n${fill(strings.sidebar.draftQueued, { machine })}`
-      : entry.queued === 'starting' ? `${entry.text}\n${fill(strings.sidebar.draftStarting, { machine })}`
-      : entry.queued ? `${entry.text}\n${fill(strings.sidebar.draftQueueFailed, { reason: entry.queued.failed })}`
-      : entry.text || strings.sidebar.draft
+    entry.queued === 'waiting' ? `${lead}\n${fill(strings.sidebar.draftQueued, { machine })}`
+      : entry.queued === 'starting' ? `${lead}\n${fill(strings.sidebar.draftStarting, { machine })}`
+      : entry.queued ? `${lead}\n${fill(strings.sidebar.draftQueueFailed, { reason: entry.queued.failed })}`
+      : lead || strings.sidebar.draft
   );
+  let row = $state<HTMLButtonElement>();
+  /** The row's own menu is open: its tooltip would sit on the menu. */
+  let menuOpen = $derived(contextMenu.current !== null && row !== undefined && contextMenu.anchor === row);
   async function open() {
     await workspace.select(owner, undefined, entry.projectId, { draftId: entry.id });
     onopen?.();
@@ -44,7 +50,7 @@
 
 <button class="ghost draft" class:active class:failed={entry.queued !== null && typeof entry.queued !== 'string'} data-testid="draft-row" data-project-id={entry.projectId ?? ''} data-draft-id={entry.id}
   data-queued={entry.queued === null ? undefined : typeof entry.queued === 'string' ? entry.queued : 'failed'}
-  aria-current={active ? 'page' : undefined} title={tooltip} onclick={open} oncontextmenu={menu} use:longPress>
+  aria-current={active ? 'page' : undefined} title={menuOpen ? undefined : tooltip} bind:this={row} onclick={open} oncontextmenu={menu} use:longPress>
   {#if entry.queued === 'waiting' || entry.queued === 'starting'}<Clock size={14} aria-hidden="true" />
   {:else if entry.queued}<CircleAlert size={14} aria-hidden="true" />
   {:else if entry.text}<PencilLine size={14} aria-hidden="true" />{:else}<span class="mark" aria-hidden="true"></span>{/if}

@@ -652,3 +652,25 @@ test('on a phone a thread hidden until later leaves Recent and Activity for the 
   expect(row()?.closest('[data-testid=recent-snoozed]') ?? null).toBeNull();
   expect(row()).not.toBeNull();
 });
+
+test('a conversation archived or marked done while read leaves the phone on its list, not on an empty new conversation', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  const thread = store.threads.find(t => !t.parentThreadId && !t.archived && t.projectId !== null && t.status === 'idle')!;
+  await store.open(thread.id);
+  let screen: 'chat' | 'threads' | 'activity' = 'chat';
+  const props = { store, get screen() { return screen; }, set screen(next) { screen = next; } };
+  mounted = mount(MobileNavigation, { target: document.body, props });
+  await settle();
+  expect(screen).toBe('chat');
+  // Another conversation opened stays on screen.
+  const other = store.threads.find(t => t.id !== thread.id && !t.parentThreadId && !t.archived && t.projectId !== null)!;
+  await store.open(other.id);
+  await settle();
+  expect(store.openThread?.id).toBe(other.id);
+  expect(screen).toBe('chat');
+  await store.archive(other.id);
+  await settle();
+  expect([store.openThread?.id === other.id, store.threads.some(t => t.id === other.id)]).toEqual([false, false]);
+  expect(screen).toBe('threads');
+});

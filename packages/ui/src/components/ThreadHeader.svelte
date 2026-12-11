@@ -280,7 +280,7 @@
         {@const on = store.draft?.incognito === true}
         <button
           type="button"
-          class="ghost trace"
+          class="ghost trace worded"
           class:on
           title={on ? strings.drafts.incognitoStop : strings.drafts.incognitoStart}
           aria-label={strings.drafts.incognito}
@@ -416,6 +416,9 @@
     .pending-text { display: none; }
     .trace { padding: 0; min-width: var(--touch-target); justify-content: center; }
     .trace .label, .incognito .label, .context-chip :global(.label) { display: none; }
+    /* A draft's header has no title to make room for: Incognito keeps its word, which no finger can hover for. */
+    .trace.worded { padding: 0 10px; gap: 6px; }
+    .trace.worded .label { display: inline; }
     .context-chip :global(.ui-chip) { min-width: var(--touch-target); justify-content: center; }
     /* The header's one menu holds these on a phone. */
     .watch-chip { display: none; }

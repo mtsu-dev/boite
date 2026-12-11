@@ -61,6 +61,8 @@ export const strings = {
     doneWhyOffline: 'Not connected',
     doneWhyMoving: 'Moving',
     doneToast: 'Marked "{title}" done',
+    /** The same, when done conversations are deleted after a while (Settings, Archived threads). */
+    doneToastDeletes: 'Marked "{title}" done. Deleted on {date}',
     doneLoadFailed: 'Some completed threads could not be loaded.',
     archivedLoadFailed: 'Some archived threads could not be loaded.',
     /** The pull request under a done or archived conversation, which opens it on the forge. */
@@ -207,10 +209,10 @@ export const strings = {
     archive: 'Archive',
     deleteUnavailable: 'Update Boite on the machine hosting this conversation to delete it. The conversation has been kept.',
     deleteThreadTitle: 'Delete "{title}"?',
-    deleteThreadForever: 'This machine keeps deleted conversations indefinitely, until you permanently delete them.',
-    deleteThreadDay: 'This machine keeps deleted conversations for 1 day, then permanently deletes their history.',
-    deleteThreadDays: 'This machine keeps deleted conversations for {count} days, then permanently deletes their history.',
-    deletedToast: 'Deleted "{title}". You can restore it from Settings.',
+    deleteThreadForever: 'This machine keeps deleted conversations indefinitely, until you permanently delete them. Restore them from Deleted conversations, in Settings, General.',
+    deleteThreadDay: 'This machine keeps deleted conversations for 1 day, then permanently deletes their history. Restore them until then from Deleted conversations, in Settings, General.',
+    deleteThreadDays: 'This machine keeps deleted conversations for {count} days, then permanently deletes their history. Restore them until then from Deleted conversations, in Settings, General.',
+    deletedToast: 'Deleted "{title}". Restore it from Deleted conversations, in Settings, General.',
     /** The toast after an archive, with its way back: the button and Ctrl+Z. */
     archivedToast: 'Archived "{title}"',
     undo: 'Undo',

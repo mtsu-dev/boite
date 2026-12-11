@@ -10,7 +10,7 @@
   import { SnapshotReads } from '../lib/store/snapshot-reads';
   import { canDeleteThread } from '../lib/thread-removal';
   import { ThreadRestore } from '../lib/thread-restore.svelte';
-  import { ago, exactTime, projectName } from '../lib/format';
+  import { ago, exactTime, longDay, projectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { workspace } from '../lib/workspace.svelte';
@@ -213,7 +213,7 @@
               {/if}
             {/if}
             {#if thread.doneAt != null && retention > 0}
-              <span class="part" data-testid="done-expires">{fill(strings.settings.archived.deletesAt, { date: exactTime(thread.doneAt + retention * 86_400_000) })}</span>
+              <span class="part" data-testid="done-expires" title={exactTime(thread.doneAt + retention * 86_400_000)}>{fill(strings.settings.archived.deletesAt, { date: longDay(thread.doneAt + retention * 86_400_000) })}</span>
             {/if}
           </span>
           <span class="actions">

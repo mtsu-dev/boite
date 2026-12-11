@@ -331,8 +331,9 @@ The time must be in the future and within a year.
 
 ## Done, archived and deleted
 
-- Mark done moves a thread to the Done group. Archive puts it aside to pick up
-  later; the toast offers Undo, or press Ctrl+Z.
+- Mark done moves a thread to the Done group; its toast says the day the
+  conversation will be deleted (Settings, General, Delete done threads after).
+  Archive puts it aside to pick up later; the toast offers Undo, or press Ctrl+Z.
 - A project's archived threads open under its card from the archive count in
   its heading, beside the Done count, on desktop and phone, ten rows at a time.
   Select a row to read the conversation.
@@ -348,8 +349,9 @@ The time must be in the future and within a year.
   desktop, point to the row or focus it with the keyboard. Restore is visible
   on touch screens.
 - Delete done threads after (days) defaults to 3. Manual archives are kept.
-- Delete shows how long the conversation's machine keeps its history. Choose
-  Archive in the same dialog to put a current conversation aside.
+- Delete shows how long the conversation's machine keeps its history and where
+  to restore it. Choose Archive in the same dialog to put a current
+  conversation aside. Its toast offers Undo for a few seconds.
 - The owner can restore a deleted conversation from Show deleted conversations
   for the number of days set in Keep deleted conversations for. Find both under
   Settings, General on desktop and Settings, General, Archived threads on

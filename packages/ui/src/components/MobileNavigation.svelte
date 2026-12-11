@@ -1,7 +1,7 @@
 <script lang="ts">
   import { appMark } from '../lib/app-update.svelte';
   import { needsYou, rowAsks } from '../lib/status-order';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import WindowList from './WindowList.svelte';
   import ListDay from './ListDay.svelte';
   import { dayDate } from '../lib/day-breaks';
@@ -251,6 +251,18 @@
     from = next === 'chat' && screen !== 'chat' ? screen : null;
     screen = next;
   }
+  /**
+   * The conversation on screen, while its machine lists it. Archived, marked done or deleted while it is read, it
+   * leaves the screen to the list it was in, where its Undo shows, not to an empty new conversation.
+   */
+  let reading: { owner: Store; id: string } | null = null;
+  $effect.pre(() => {
+    const open = store.openThread;
+    const was = reading?.owner === store ? reading.id : null;
+    reading = open && store.threads.some(row => row.id === open.id) ? { owner: store, id: open.id } : null;
+    if (was === null || open?.id === was || store.threads.some(row => row.id === was)) return;
+    if (narrow.current && screen === 'chat' && store.page === 'chat' && !recover) untrack(() => show(lastList));
+  });
   // Allow, Answer or Review pressed in Activity: once the thread no longer needs the user, Activity comes back where it stood.
   $effect(() => {
     if (!narrow.current) return;
@@ -454,7 +466,7 @@
               onclick={() => toggleProject(group, { working: workingRows.map(row => row.thread), attention: attentionRows.map(row => row.thread) }, drafts.length)}>
               <ProjectTile project={group.project} store={group.machine.store} /><span class="name">{projectName(group.project)}</span>{#if folded}<ProjectThreadCount entry={group} />{/if}<span class="fold-caret" class:open={!folded} aria-hidden="true"><ChevronRight size={16} /></span>{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && workingRows.length === 0}<ProjectRollup {rollup} />{/if}{#if hostName(group.machine, machines, home?.id)}<MachinePlace host={{ ...hostName(group.machine, machines, home?.id)!, away: false }} dim={group.machine.store.connection !== 'ready'} testid="mobile-project-host" />{/if}
             </button></h2>
-            <ProjectThreadCounters entry={group} working={group.machine.store.threadsOf(group.project.id).filter(thread => workingThread(group.machine.store, thread)).length} waiting={waitingHere} failed={needsHere.failed} listed={attentionRows.filter(row => needsYou(threadState(row.thread, rowAsks(row.machine.store, row.thread.id)))).length} {controls} collapsed={folded} searching={!!query} away={group.machine.store.connection !== 'ready'} />
+            <ProjectThreadCounters entry={group} working={group.machine.store.threadsOf(group.project.id).filter(thread => workingThread(group.machine.store, thread)).length} waiting={waitingHere} failed={needsHere.failed} listed={attentionRows.filter(row => needsYou(threadState(row.thread, rowAsks(row.machine.store, row.thread.id)))).length} {controls} collapsed={folded} searching={!!query} away={group.machine.store.connection !== 'ready'} worded />
             {#if projectView.order === 'manual'}
               <Menu items={[
                 { id: 'up', label: strings.sidebar.moveProjectUp, disabled: projectKey(foldOf(group)[0]!) === projectKey(group) },

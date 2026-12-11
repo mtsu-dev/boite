@@ -126,3 +126,8 @@ a {
   color: var(--color-accent);
 }
 
+
+/* A scroller that holds more below its fold (`lib/scroll-cue.ts`) fades into it: an overlay scrollbar hides at rest. */
+[data-more-below] {
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent);
+}

@@ -231,3 +231,17 @@ test('in French the chip writes its level in lower case after its name, as a sen
     expect(query('[data-testid=composer-effort] .ui-label').textContent).toBe('Effort élevé');
   } finally { await setLocaleSetting('system'); }
 });
+
+test('the popover shuts when the keyboard goes elsewhere, as to the command palette, and stays while it moves inside', async () => {
+  open('low', vi.fn());
+  const palette = document.createElement('input');
+  document.body.append(palette);
+  const trigger = query<HTMLButtonElement>('[data-testid=composer-effort]');
+  trigger.focus();
+  query<HTMLElement>('[data-testid=composer-effort-menu]').focus();
+  flushSync();
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  palette.focus();
+  flushSync();
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+});

@@ -1,3 +1,4 @@
+import { hasUnsentDraft } from './composer-queue';
 import { machineAway } from './machine-away';
 import type { mobileNavigation } from './mobile-navigation';
 import type { Workspace } from './workspace.svelte';
@@ -11,16 +12,19 @@ export const mobileChrome = $state({ detail: false });
 
 /**
  * Where the boot stands for the phone's list. `primary`: the store shown is the one the window opened on; `booted`:
- * its boot is over; `navigated`: the user went somewhere already; `painted`: its cached list is on screen.
+ * its boot is over; `navigated`: the user went somewhere already; `painted`: its cached list is on screen; `blank`:
+ * the screen it lands on is an empty new conversation while the list holds some.
  */
-export interface StartupListBoot { phone: boolean; primary: boolean; booted: boolean; painted: boolean; navigated: boolean }
+export interface StartupListBoot { phone: boolean; primary: boolean; booted: boolean; painted: boolean; navigated: boolean; blank?: boolean }
 
 /**
  * The cached list is placed only as the window opens: its first paint, on a phone, before the boot ends and before
  * the user moved. Painted wide, a later narrowing finds the screen the user has; a machine picked since is theirs too.
+ * A boot that lands on nothing to read, an empty new conversation, places the list too: the conversations are there.
  */
 export function startupListPlacement(boot: StartupListBoot): 'wait' | 'place' | 'skip' {
-  if (!boot.primary || boot.booted || boot.navigated) return 'skip';
+  if (!boot.primary || boot.navigated) return 'skip';
+  if (boot.booted) return boot.phone && boot.blank ? 'place' : 'skip';
   if (!boot.painted) return 'wait';
   return boot.phone ? 'place' : 'skip';
 }
@@ -50,7 +54,8 @@ export function startupFrame(
   const store = $derived(workspace.active);
   const skipList = placeStartupList(() => ({
     phone: !inShell && narrow(), primary: store === workspace.primary,
-    booted: store.booted, painted: store.startupListPainted, navigated: store.userNavigation > 0
+    booted: store.booted, painted: store.startupListPainted, navigated: store.userNavigation > 0,
+    blank: store.page === 'chat' && !store.openThread && store.threads.length > 0 && !hasUnsentDraft(store.composerStates.draft)
   }), showList);
   const navigationReady = $derived(navigation.current !== undefined || navigation.failed);
   // A saved copy with a conversation to read stands in for the way back; an empty one leaves it on screen.

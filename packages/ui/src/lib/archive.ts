@@ -1,7 +1,8 @@
 import { errorText } from './errors';
 import { tick } from 'svelte';
 import { closed, forgetArchivedThread } from './archive-history';
-import type { ProjectId, ThreadId, ThreadSummary } from '@boite/contracts';
+import { DEFAULT_THREAD_DONE_RETENTION_DAYS, type ProjectId, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { longDay } from './format';
 import { focusComposer } from './focus';
 import { fill, strings } from './strings';
 import { undo } from './undo.svelte';
@@ -24,7 +25,10 @@ export async function archiveThread(store: Store, threadId: ThreadId, options: {
   const entry = { store, threadId, undoId: 0 };
   closed.push(entry);
   // The way back for a few seconds; the archived list in Settings keeps it after.
-  undo.offer(fill(options.done ? strings.sidebar.doneToast : strings.sidebar.archivedToast, { title }), async () => {
+  // Done conversations are deleted after the retention set in Settings: the toast says when.
+  const retention = store.settings?.threadDoneRetentionDays ?? DEFAULT_THREAD_DONE_RETENTION_DAYS;
+  const done = retention > 0 ? fill(strings.sidebar.doneToastDeletes, { title, date: longDay(Date.now() + retention * 86_400_000) }) : fill(strings.sidebar.doneToast, { title });
+  undo.offer(options.done ? done : fill(strings.sidebar.archivedToast, { title }), async () => {
     await restoreThread(store, threadId);
     // The thread that was on screen comes back on screen.
     if (wasOpen) await workspace.select(store, threadId);

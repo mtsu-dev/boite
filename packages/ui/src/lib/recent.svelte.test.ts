@@ -45,7 +45,8 @@ test('the row menu\'s Mark done and Archive each name their own move in the Undo
   const done = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo', title: 'Finish' });
   await expect.poll(() => store.threads.some(thread => thread.id === done.id)).toBe(true);
   pickThreadAction(store, done, 'done', view);
-  await expect.poll(() => undo.current?.message).toBe('Marked "Finish" done');
+  // Done conversations are deleted after the retention, three days by default: the toast says when.
+  await expect.poll(() => undo.current?.message).toMatch(/^Marked "Finish" done\. Deleted on \S/);
   const put = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo', title: 'Away' });
   await expect.poll(() => store.threads.some(thread => thread.id === put.id)).toBe(true);
   pickThreadAction(store, put, 'archive', view);

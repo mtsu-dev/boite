@@ -332,7 +332,7 @@ export const fr: Translation = {
       nothingToReopen: 'Aucun fil archivé à rouvrir.',
       doneRetentionLabel: 'Supprimer les fils terminés après',
       doneRetentionHint: 'À compter du passage en terminé, de l\'archivage automatique après une fusion de PR ou de l\'archivage par un plugin. 3 jours par défaut ; 0 désactive la suppression. Les archives manuelles sont conservées. Les fils supprimés restent récupérables pendant le délai configuré.',
-      deletesAt: 'Suppression : {date}',
+      deletesAt: 'Supprimé le {date}',
       heading: 'Fils archivés',
       mergedReason: 'Archivé après la fusion de la PR #{number}',
       intro: 'L\'agent d\'un fil archivé s\'arrête. Il repart au premier message après une restauration.',

@@ -17,6 +17,7 @@
   import type { Store } from '../lib/store.svelte';
   import { toggled } from '../lib/autosave.svelte';
   import { whip } from '../lib/whip.svelte';
+  import { watchMoreBelow } from '../lib/scroll-cue';
 
   let { store }: { store: Store } = $props();
   const inShell = desktopShell();
@@ -67,20 +68,11 @@
   }
   $effect(() => { if (overlay.open) return mobileOverlay(finish); });
   /**
-   * Content below the fold of a short window: the footer's edge fades over it.
-   * WebKitGTK's overlay scrollbar shows only while scrolling, so without it a
-   * cut row read as the end of the screen. Measured on scroll and on any
-   * change of size of the screen or of what it holds.
+   * Content below the fold of a short window: the footer's edge fades over it (`lib/scroll-cue.ts`).
    */
   let more = $state(false);
   function scrollCue(screen: HTMLElement) {
-    const measure = () => { more = screen.scrollHeight - screen.clientHeight - screen.scrollTop > 1; };
-    measure();
-    screen.addEventListener('scroll', measure, { passive: true });
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    resize?.observe(screen);
-    for (const child of screen.children) resize?.observe(child);
-    return () => { screen.removeEventListener('scroll', measure); resize?.disconnect(); more = false; };
+    return watchMoreBelow(screen, below => { more = below; });
   }
   /** The second click of a double click is the same intent: one screen, never a skipped one. */
   function turn(event: MouseEvent, next: number) {

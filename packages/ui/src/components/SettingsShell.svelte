@@ -47,6 +47,7 @@
   import { desktopPage, desktopSettings, familyOf, machinePage, movedTo, navOf, ownerOnly, pageScopeOf, phonePage, SETTINGS_FAMILIES } from '../lib/settings-tabs';
   import { PageScope, providePageScope } from '../lib/page-scope.svelte';
   import { titleSlot } from '../lib/title-slot.svelte';
+  import { moreBelow } from '../lib/scroll-cue';
 
   let { store, onopenthread }: { store: Store; onopenthread?: () => void } = $props();
 
@@ -484,7 +485,7 @@
   <MobileSettings {store} {target} bar={bar ? machineBar : undefined} pick={bar && choices.length > 1 ? scopePicker : undefined} notes={machineNotes} search={searchField} found={searching ? searchResults : undefined} {onopenthread} />
 {:else}
 <div class="settings" data-testid="settings">
-  <nav aria-label={strings.settings.heading}>
+  <nav aria-label={strings.settings.heading} {@attach moreBelow}>
     <!-- The list's head leads back to the threads, like the bots column's; the rail's gear opens Settings' home. -->
     <button type="button" class="ghost title" data-testid="settings-back" title={strings.settings.back} aria-label={strings.settings.back} onclick={() => { store.showChat(); store.sidebarCollapsed = false; }}>
       <ChevronLeft size={18} aria-hidden="true" /><span class="ui-label">{strings.settings.heading}</span>
@@ -521,7 +522,7 @@
   <!-- The panel is keyed on the tab, so switching tabs fades the new page in
        rather than swapping it in one frame. -->
   {#key tab}
-    <section class="framed">
+    <section class="framed" {@attach moreBelow}>
       {#if searching}
         <div class="found">{@render searchResults()}</div>
       {:else}
