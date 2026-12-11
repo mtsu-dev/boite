@@ -393,9 +393,10 @@
   });
   let searching = $derived(query.trim() !== '');
 
+  /** A found setting opens its page at the card that holds it, lit up, as a link from a conversation does. */
   function open(entry: SettingsEntry) {
     query = '';
-    store.showSettings(entry.tab, entry.section);
+    store.showSettings(entry.tab, entry.section, { flash: entry.section !== null });
   }
 
   function go(page: SettingsTab) {
@@ -624,7 +625,8 @@
     color: var(--color-foreground);
     text-align: left;
   }
-  button.result.active { background: var(--color-hover); }
+  /* The row Enter opens: a stronger fill than a hover, and the accent along its edge so it reads as chosen. */
+  button.result.active { background: var(--color-active); box-shadow: inset 2px 0 0 var(--color-accent); }
   .result + .result { border-top: 1px solid var(--color-border); }
   /* A button keeps its text on one line: a long setting wraps here instead of running under its trail. */
   .result .label { flex: 0 1 auto; max-width: 60%; white-space: normal; overflow-wrap: anywhere; }

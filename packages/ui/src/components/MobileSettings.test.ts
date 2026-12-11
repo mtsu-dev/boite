@@ -190,6 +190,14 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   await back();
   expect(query<HTMLInputElement>('[data-testid=settings-search]').value).toBe('');
   expect(document.querySelectorAll('[data-testid=mobile-settings-home] [data-testid=settings-family]')).toHaveLength(4);
+  // A setting found deep in a page opens that page at its card, lit up, not at the page's top.
+  const again = query<HTMLInputElement>('[data-testid=mobile-settings-home] [data-testid=settings-search]');
+  again.value = strings.presence.show;
+  again.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(shown('settings-search-results'));
+  query<HTMLButtonElement>('[data-testid=settings-search-result]').click();
+  await waitFor(() => document.querySelector('[data-testid=mobile-settings-general] #settings-discord-presence')?.classList.contains('settings-flash') === true);
+  await back();
   expect(query('[data-testid=settings]').dataset.detail).toBeUndefined();
   await open('settings-tab-general', general);
   expect(rows('mobile-settings-general')).toEqual([

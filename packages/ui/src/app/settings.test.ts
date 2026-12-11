@@ -295,6 +295,8 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   expect(document.querySelector('[data-testid=settings-crumb]')).toBeNull();
   field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await waitFor(() => store.settingsTab === 'appearance');
+  // The page opens at the card that holds the setting and lights it, as a link from a conversation does.
+  await waitFor(() => document.getElementById(`settings-${store.settingsSection?.id}`)?.classList.contains('settings-flash') === true);
   await waitFor(() => document.querySelector('[data-testid=settings-search-results]') === null);
   expect(field.value).toBe('');
   expect(query('[data-testid=settings-tab-appearance]').getAttribute('aria-current')).toBe('page');
