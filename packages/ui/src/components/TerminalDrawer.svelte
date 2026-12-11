@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ChevronDown, ChevronLeft, ChevronRight, Columns2, History, Plus, Rows2, Search, X } from '@lucide/svelte';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import type { ThreadId } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
@@ -138,6 +138,9 @@
     hiddenEnd = node.scrollLeft < node.scrollWidth - node.clientWidth - 1;
   }
 
+  /** The strip's width at the last measure: a strip that changed width brings the tab showing back into view. */
+  let stripWidth = 0;
+
   function measure(): void {
     const node = strip;
     if (!node || node.clientWidth === 0) return;
@@ -145,6 +148,18 @@
     const room = [...(node.parentElement?.querySelectorAll<HTMLElement>(':scope > .chev') ?? [])].reduce((sum, chevron) => sum + chevron.offsetWidth + gap, 0);
     overflowing = stripOverflows(node.scrollWidth, node.clientWidth, room, untrack(() => overflowing));
     readEdges();
+    if (node.clientWidth !== stripWidth) {
+      stripWidth = node.clientWidth;
+      reveal();
+    }
+  }
+
+  function reveal(): void {
+    const id = untrack(() => shown?.id);
+    if (!id || !strip) return;
+    const tab = strip.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`);
+    // jsdom has no layout, so it has no `scrollIntoView` either.
+    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
   $effect(() => {
@@ -168,20 +183,34 @@
     };
   });
 
-  // The tab showing is always in view: a new one at the end too, opened past the strip's edge.
+  // The tab showing is always in view: a new one at the end too, opened past the strip's edge. Scrolled once the
+  // chevrons it may bring are drawn, which narrow the strip: before, the tab could land under the right one.
   $effect(() => {
-    const id = shown?.id;
+    void shown?.id;
     void overflowing;
-    if (!id || !strip) return;
-    const tab = strip.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`);
-    // jsdom has no layout, so it has no `scrollIntoView` either.
-    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (!strip) return;
+    let live = true;
+    void tick().then(() => { if (live) reveal(); });
+    return () => { live = false; };
   });
 
+  /**
+   * The arrows scroll by whole tabs: the first tab cut at that end comes in
+   * whole at the other, so no end shows a piece of a tab, its cross alone say.
+   */
   function scrollTabs(direction: -1 | 1): void {
     const node = strip;
     if (!node) return;
-    node.scrollBy({ left: Math.max(120, Math.round(node.clientWidth * 0.75)) * direction, behavior: 'smooth' });
+    const view = node.getBoundingClientRect();
+    const fade = parseFloat(getComputedStyle(node).scrollPaddingInlineStart) || 0;
+    const tabs = [...node.querySelectorAll<HTMLElement>('[data-tab-id]')].map((tab) => tab.getBoundingClientRect());
+    const cut = direction > 0
+      ? tabs.find((tab) => tab.right > view.right - fade + 1 && tab.left > view.left + fade + 1)
+      : tabs.findLast((tab) => tab.left < view.left + fade - 1 && tab.right < view.right - fade - 1);
+    const left = cut === undefined
+      ? Math.max(120, Math.round(node.clientWidth * 0.75)) * direction
+      : direction > 0 ? cut.left - view.left - fade : cut.right - view.right + fade;
+    node.scrollBy({ left, behavior: 'smooth' });
   }
 
   /** A mouse wheel, which scrolls up and down, scrolls the strip sideways. */
@@ -252,7 +281,7 @@
     </button>
   {/if}
   <div class="tabs" class:hidden-start={overflowing && hiddenStart} class:hidden-end={overflowing && hiddenEnd}
-    role="tablist" aria-label={strings.terminal.tabs} bind:this={strip} {onwheel} onscroll={readEdges} data-testid="terminal-tabs">
+    role="tablist" aria-label={strings.terminal.tabs} bind:this={strip} {onwheel} onscroll={readEdges} data-own-scroll data-testid="terminal-tabs">
     {#each tabs as tab (tab.id)}
       {@const selected = tab === shown}
       {@const folder = folders ? tabFolder(tab) : ''}

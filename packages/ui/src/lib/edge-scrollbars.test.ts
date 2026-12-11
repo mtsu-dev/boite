@@ -149,6 +149,35 @@ describe('startEdgeScrollbars', () => {
     }
   });
 
+  it('draws no thumb over a strip that scrolls by its own arrows', () => {
+    media(true);
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.push(callback); return frames.length; });
+    const flush = () => { for (const callback of frames.splice(0)) callback(0); };
+    const strip = document.body.appendChild(document.createElement('div'));
+    strip.style.overflowX = 'auto';
+    for (const [name, value] of Object.entries({ offsetWidth: 200, offsetHeight: 30, clientWidth: 200, clientHeight: 30, scrollWidth: 1000 })) {
+      Object.defineProperty(strip, name, { configurable: true, value });
+    }
+    strip.getBoundingClientRect = () => ({ left: 0, top: 0, right: 200, bottom: 30, width: 200, height: 30, x: 0, y: 0, toJSON: () => ({}) });
+    const stop = startEdgeScrollbars();
+    const thumb = () => {
+      strip.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 50, clientY: 28 }));
+      flush();
+      return document.querySelector('.edge-scrollbar-thumb');
+    };
+    try {
+      expect(thumb()).not.toBeNull();
+      strip.setAttribute('data-own-scroll', '');
+      strip.className = 'own';
+      expect(thumb()).toBeNull();
+    } finally {
+      stop();
+      raf.mockRestore();
+      strip.remove();
+    }
+  });
+
   it('leaves a touch-only display alone', () => {
     media(false);
     const stop = startEdgeScrollbars();
