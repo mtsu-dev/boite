@@ -245,11 +245,11 @@ test('an owner merges a mochi from its menu, after Move; a merged one offers its
   // Alone on its machine, it has nothing to merge with: the entry waits, greyed with the reason.
   expect(agentMenuItems(merging(), agent(), { open: false }).find(item => item.id === 'merge')).toMatchObject({ label: words.menu, disabled: true, hint: words.needsTwo });
   const two = merging();
-  agentDirectory(two).adopt({ profiles: [agent(), agent({ id: 'bea', name: 'Bea' }), agent({ id: 'old', status: 'archived' })] } as never, undefined);
+  agentDirectory(two).adopt({ profiles: [agent(), agent({ id: 'bea', name: 'Bea' }), agent({ id: 'old', status: 'archived' })] } as never, two.client);
   const ready = agentMenuItems(two, agent(), { open: false }).find(item => item.id === 'merge');
   expect(ready).toMatchObject({ label: words.menu });
   expect(ready?.disabled).toBeUndefined();
-  agentDirectory(two).adopt({ profiles: [agent(), agent({ id: 'old', status: 'archived' }), agent({ id: 'op', builtin: 'contacts' })] } as never, undefined);
+  agentDirectory(two).adopt({ profiles: [agent(), agent({ id: 'old', status: 'archived' }), agent({ id: 'op', builtin: 'contacts' })] } as never, two.client);
   expect(agentMenuItems(two, agent(), { open: false }).find(item => item.id === 'merge')?.disabled).toBe(true);
   expect(ids(agentMenuItems(merging(), agent(), { open: false, phone: true }))).toEqual(['rename', 'pin', 'edit', 'merge', 'sep-archive', 'pause', 'archive']);
   expect(ids(agentMenuItems(alone(), agent(), { open: false })).filter(id => id.startsWith('merge'))).toEqual([]);

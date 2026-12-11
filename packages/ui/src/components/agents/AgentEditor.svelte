@@ -324,6 +324,7 @@
 {/snippet}
 
 <!-- Escape leaves the New mochi form as Cancel does; an open menu inside keeps its own Escape. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <form class="agents-form" onsubmit={event => { event.preventDefault(); if (creating) void create(); else void autosave.flush(); }} oninput={typing} onchange={committed}
   onkeydown={event => { if (creating && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) { event.preventDefault(); event.stopPropagation(); oncancel(); } }} data-testid="agent-editor">
   <section class="card">
