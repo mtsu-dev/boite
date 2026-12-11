@@ -42,7 +42,8 @@ usage. It starts in the parent's project, folder and permission mode.
   orange dot on a child that waits on you. Narrow rows hide the reasoning level
   first, then the model. A long list scrolls.
 - Click a child to open its conversation. Its header reads "parent title /
-  child title"; the parent's title takes you back.
+  child title"; the parent's title takes you back. On a phone the parent's
+  title is the line under the child's, and the back arrow returns to it.
 - In the sidebar, the parent's row carries a chip such as "2 sub-agents at
   work".
 

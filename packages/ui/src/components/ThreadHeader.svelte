@@ -249,7 +249,8 @@
             <span class="title-lines" class:waiting={wait !== null}>
               <span class="title-text ui-label">{thread.title}</span>
               {#if wait}<WaitLine {wait} />{/if}
-              {#if place}<span class="title-place ui-label" data-testid="thread-place">{#if place.project}<span class="place-project">{place.project}</span>{/if}{#if place.machine}<MachinePlace host={place.machine} />{/if}</span>{/if}
+              <!-- A subagent's line names its parent where another's names its project: the desktop's "parent / child". -->
+              {#if place || parentTitle}<span class="title-place ui-label" data-testid="thread-place">{#if parentTitle}<span class="place-project" data-testid="thread-place-parent">{parentTitle}</span>{:else if place?.project}<span class="place-project">{place.project}</span>{/if}{#if place?.machine}<MachinePlace host={place.machine} />{/if}</span>{/if}
             </span>
           {/if}
           <!-- A small chevron exposes thread actions on the desktop. -->
@@ -327,7 +328,8 @@
 
 <style>
   .thread-header { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; }
-  .header-wait { min-width: 0; max-width: 32%; }
+  /* What the thread waits on keeps its words ("1 subagent 4m 19s"); the crumb and the title give way first. */
+  .header-wait { flex: none; min-width: 0; max-width: 32%; }
   .title {
     height: var(--control);
     padding: 0 6px;
@@ -417,7 +419,8 @@
     .context-chip :global(.ui-chip) { min-width: var(--touch-target); justify-content: center; }
     /* The header's one menu holds these on a phone. */
     .watch-chip { display: none; }
-    .rename { width: 100%; }
+    /* The row's room, never more: the panel door and the chips after it stay clear of the field. */
+    .rename { flex: 1 1 auto; width: auto; min-width: 0; }
     /* The thread's title button gives way to its menu; a team's name has no menu and stays. */
     .title:not(.team) { display: none; }
     .title.team { max-width: none; }
