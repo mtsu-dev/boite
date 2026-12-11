@@ -483,6 +483,8 @@ test("the Mochis head's + says its menu is open only while the menu is its own",
     expect(add.getAttribute('aria-expanded')).toBe('true');
     // Its tooltip leaves while the menu is open, never over the first item.
     expect(add.hasAttribute('title')).toBe(false);
+    // Engine settings says it reaches every mochi of the machine, not this one alone.
+    expect(query('[data-testid=context-menu]').textContent).toContain(strings.agents.engineSettingsHint);
     // Another opener's menu is not Add's.
     const bot = query<HTMLButtonElement>('[data-testid=sidebar-mochi][data-kind=bot]');
     bot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 80 }));

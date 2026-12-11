@@ -4,6 +4,7 @@ export const fr: Translation = {
   teamChat: {
     heading: 'Équipes',
     newTeam: 'Nouvelle équipe',
+    newTeamHint: 'Plusieurs mochis qui travaillent dans un salon commun',
     noTeams: 'Aucune équipe : réunissez quelques mochis dans un salon.',
     onComputer: "Seul l'ordinateur qui fait tourner Boite peut créer ou modifier une équipe.",
     menu: "Options de l'équipe",
