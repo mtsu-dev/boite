@@ -55,8 +55,8 @@ export const fr: Translation = {
     prClosed: '#{number} fermée',
     prOpen: '#{number} ouverte',
     archivedByPlugin: 'Archivé par le plugin {name}',
-    reopenThread: 'Remettre dans Récent',
-    reopenNamedThread: 'Remettre « {title} » dans Récent',
+    reopenThread: 'Restaurer',
+    reopenNamedThread: 'Restaurer « {title} »',
     doneNotice: 'Ce fil est terminé',
     archivedNotice: 'Ce fil a été mis de côté',
     contactHold: {

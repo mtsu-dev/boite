@@ -12,7 +12,7 @@ afterEach(() => {
 
 const notice = () => document.querySelector('[data-testid=done-thread-notice]');
 
-test('Move to Recent in the set-aside notice brings the open thread back and its box with it', async ({ ready }) => {
+test('Restore in the set-aside notice brings the open thread back and its box with it', async ({ ready }) => {
   const { store, client } = await ready();
   const account = (await client.call('accounts.list', {})).find(entry => entry.providerId === 'echo')!;
   const thread = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: account.id, title: 'Set aside' });
