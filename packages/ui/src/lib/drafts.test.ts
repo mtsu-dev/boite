@@ -221,6 +221,28 @@ test('a journal that never opens is reported once its retries run out', async ()
   expect(vi.mocked(readDraftJournal)).toHaveBeenCalledTimes(1 + 20);
 });
 
+test('a journal write that runs out of time goes again without a toast, and a refused one is named once', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const late = () => new DOMException('Draft journal did not write within 3 seconds', 'TimeoutError');
+  const writes = vi.mocked(writeDraftJournal);
+  writes.mockRejectedValueOnce(late()).mockRejectedValueOnce(late()).mockRejectedValueOnce(late());
+  const store = await ready('slow-writes');
+  store.editComposerText('t-trace', 'Typed on a loaded machine');
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(store.error).toBeNull();
+  expect(writes.mock.calls.length).toBeGreaterThan(3);
+  expect(await store.flushDrafts()).toBe(true);
+
+  writes.mockRejectedValue(new DOMException('Denied', 'UnknownError'));
+  store.editComposerText('t-trace', 'Typed after the disk refused');
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(store.error).toBe(strings.errors.draftStorage);
+  store.error = null;
+  store.editComposerText('t-trace', 'Typed after the toast was closed');
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(store.error).toBeNull();
+});
+
 test('a journal that opens late gives back the bytes its backup kept only as IDs, and edits made meanwhile win', async () => {
   vi.stubGlobal('indexedDB', {}); // The recorder acknowledges the strict durable write, so the backup drops the bytes.
   const first = await ready('late-assets');
