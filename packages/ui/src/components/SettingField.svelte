@@ -47,5 +47,6 @@
   .hint { display: block; color: var(--color-subtle); font-size: var(--text-sm); }
   .field-detail, .field-error { flex-basis: 100%; }
   .field-error { margin: 0; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
-  @media (max-width: 720px) { .stacked .text { flex-basis: 100%; } }
+  /* Above the page's own `.switch-row .text` rule, which would keep the label beside a wide field. */
+  @media (max-width: 720px) { .setting-field.stacked .text { flex-basis: 100%; } }
 </style>
