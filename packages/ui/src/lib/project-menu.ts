@@ -48,6 +48,22 @@ export async function restoreProjectWithUndo(owner: Store, project: Project): Pr
   return true;
 }
 
+/** The menu's Rename, and F2 on a project card: its name in a dialog, saved on its own machine. Drafts keeps its name. */
+export async function renameProject(owner: Store, project: Project): Promise<void> {
+  const client = owner.client;
+  const clientGeneration = owner.clientGeneration;
+  const current = owner.projects.find(p => p.id === project.id);
+  if (!current || current.kind === 'drafts') return;
+  const name = await confirm.prompt({
+    title: strings.sidebar.renameProject,
+    inputLabel: strings.sidebar.projectName,
+    initialText: current.name,
+    confirmLabel: strings.common.save,
+    cancelLabel: strings.common.cancel
+  });
+  if (name !== null && owner.client === client && owner.clientGeneration === clientGeneration) await owner.renameProject(project.id, name);
+}
+
 export function projectMenu(event: MouseEvent, owner: Store, project: Project, reorder?: {
   up: boolean;
   down: boolean;
@@ -114,16 +130,7 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
       if (action === 'copy' && await owner.copy(project.path)) actionNotice.show({ title: strings.sidebar.pathCopied, detail: project.path });
       if (action === 'rename') {
         if (owner.client !== client || owner.clientGeneration !== clientGeneration) return;
-        const current = owner.projects.find(p => p.id === project.id);
-        if (!current) return;
-        const name = await confirm.prompt({
-          title: strings.sidebar.renameProject,
-          inputLabel: strings.sidebar.projectName,
-          initialText: current.name,
-          confirmLabel: strings.common.save,
-          cancelLabel: strings.common.cancel
-        });
-        if (name !== null && owner.client === client && owner.clientGeneration === clientGeneration) await owner.renameProject(project.id, name);
+        await renameProject(owner, project);
       }
       if (action === 'archived') await openArchived(owner, project.id);
       if (action === 'archive-project') await archiveProjectWithUndo(owner, project);

@@ -15,7 +15,7 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+Alt+C | Copy the last answer |
 | Ctrl+Shift+M | Open the model menu of the message box |
 | Ctrl+Shift+T | Reopen the thread archived last |
-| F2 | Rename the open thread (on a row of the sidebar, that row's thread) |
+| F2 | Rename the open thread (on a row of the sidebar, that row's thread; on a project's card, that project) |
 | Alt+1 to Alt+9 | Go to the thread in that row of the sidebar |
 | Ctrl+S | Fold or unfold the sidebar; in a file editor, save the file |
 | Ctrl+, | Settings (pressed in Settings, the page stays) |

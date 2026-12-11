@@ -1,7 +1,7 @@
 import { expect, vi } from 'vitest';
 import { confirm } from '../lib/confirm.svelte';
 import { store } from '../lib/store.svelte';
-import { projectMenu } from '../lib/project-menu';
+import { projectMenu, renameProject } from '../lib/project-menu';
 import { actionNotice } from '../lib/action-notice.svelte';
 import { projectName } from '../lib/format';
 import { query, test, type, waitFor } from '../test/app';
@@ -208,4 +208,19 @@ test('Keys for agents from Manage project says the keys are every project\'s and
   expect(query('[data-testid=secrets-from]').textContent).toContain(`shared by every project, ${projectName(project)} included`);
   query<HTMLButtonElement>('[data-testid=secrets-from-back]').click();
   await waitFor(() => store.page !== 'settings');
+});
+
+test('F2 on a project card renames that project, as its menu does; Drafts keeps its name', async ({ app: _app }) => {
+  const row = query<HTMLButtonElement>('[data-project-id="p-boite"][data-testid=project-row]');
+  row.focus();
+  row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+  await waitFor(() => document.activeElement?.getAttribute('data-testid') === 'confirm-name');
+  const input = query<HTMLInputElement>('[data-testid=confirm-name]');
+  await type(input, 'Renamed by F2');
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  await waitFor(() => store.projects.find(p => p.id === 'p-boite')?.name === 'Renamed by F2');
+  await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') === null);
+  const drafts = await store.client!.call('projects.drafts', {});
+  await renameProject(store, drafts);
+  expect(confirm.current).toBeNull();
 });
