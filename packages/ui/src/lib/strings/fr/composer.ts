@@ -6,7 +6,7 @@ export const fr: Translation = {
     editing: 'Modification d’un message envoyé : l’envoi le remplace, avec tout ce qui suit, et restaure les fichiers que ces tours ont modifiés',
     editingQueued: 'Envoyez ou retirez les messages en attente avant de remplacer un message envoyé.',
     sentAway: 'Message envoyé',
-    sentAwayDetail: 'Son fil le traite pendant que vous écrivez le suivant.',
+    sentAwayDetail: 'L’agent le traite pendant que vous écrivez le suivant.',
     openSent: 'Ouvrir le fil',
     stashed: 'Texte mis de côté',
     stashedDetail: '{keys} dans une zone vide le remet.',
