@@ -145,6 +145,8 @@ export const strings = {
     archiveProject: 'Archive project',
     refreshIcon: 'Refresh icon',
     projectArchivedToast: 'Archived {project}',
+    /** After an archived project's row was chosen to start a thread: it is back in the list. */
+    projectRestoredToast: 'Restored {project}',
     archivedProjects: 'Archived projects',
     restoreProject: 'Restore',
     restoreAndStart: 'Restore {project} and start a thread',

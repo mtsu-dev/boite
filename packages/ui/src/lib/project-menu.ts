@@ -36,6 +36,18 @@ export async function archiveProjectWithUndo(owner: Store, project: Project): Pr
 }
 
 
+/**
+ * Restore an archived project to start a thread in it, saying so with an undo: a phone shows no tooltip to warn
+ * that the row restores it first. False when it stays archived.
+ */
+export async function restoreProjectWithUndo(owner: Store, project: Project): Promise<boolean> {
+  if (!(await owner.archiveProject(project.id, false))) return false;
+  undo.offer(fill(strings.sidebar.projectRestoredToast, { project: shortProjectName(project) }), async () => {
+    await owner.archiveProject(project.id, true);
+  });
+  return true;
+}
+
 export function projectMenu(event: MouseEvent, owner: Store, project: Project, reorder?: {
   up: boolean;
   down: boolean;

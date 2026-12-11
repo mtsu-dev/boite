@@ -116,7 +116,8 @@ In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no thread runs and nothing
 waits on you; fold it to hide them. No threads, closed at launch, lists the
 projects without a single thread: choose one to start a thread there. Archived
-projects come last, closed too. A project in either list keeps its menu (Rename,
+projects come last, closed too: choosing one restores it and starts a thread
+there, and a toast says it was restored, with Undo. A project in either list keeps its menu (Rename,
 Copy path, Manage project) on the dots at the end of its row; Copy path says in
 a toast that the path is copied. Turn off Inactive projects in the Filter menu
 to keep every project in the main list. Each switch of the menu says under its

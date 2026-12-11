@@ -2,7 +2,7 @@
   import { Archive, ArchiveRestore, CheckCheck, Ellipsis, FolderX } from '@lucide/svelte';
   import type { Project, ThreadId } from '@boite/contracts';
   import { count as formatCount, projectName } from '../lib/format';
-  import { archiveProjectWithUndo, projectMenu } from '../lib/project-menu';
+  import { archiveProjectWithUndo, projectMenu, restoreProjectWithUndo } from '../lib/project-menu';
   import { projectKey, type ProjectEntry } from '../lib/project-view.svelte';
   import type { Store } from '../lib/store.svelte';
   import { archiveCount, byProjectName, projectGroupOpen, toggleProjectGroup, type ProjectShelfKind } from '../lib/project-threads.svelte';
@@ -87,7 +87,7 @@
     // No conversation can start in a folder that is gone: the menu offers what can still be done with it.
     if (kind === 'idle' && project.missing === true) return projectMenu(event, owner, project);
     void run(machine, project, async () => {
-      if (kind === 'archived' && !(await owner.archiveProject(project.id, false))) return;
+      if (kind === 'archived' && !(await restoreProjectWithUndo(owner, project))) return;
       if (project.missing === true) return;
       await workspace.select(owner, undefined, project.id);
       onopen?.();

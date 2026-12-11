@@ -56,12 +56,17 @@ test('the archived fold restores a project alone from its button, or restores it
   await settle();
   expect(archiveProject).toHaveBeenCalledWith('p-1', false);
   expect(select).not.toHaveBeenCalled();
+  expect(undo.current).toBeNull();
 
   click('[data-testid=archived-project-open]');
   await settle();
   expect(archiveProject).toHaveBeenCalledTimes(2);
   expect(select).toHaveBeenCalledWith(store, undefined, 'p-1');
   expect(onstart).toHaveBeenCalledOnce();
+  // A phone has no tooltip saying the row restores first: the toast says it, and its undo archives the project again.
+  expect(undo.current?.message).toBe('Restored boite');
+  await undo.take();
+  expect(archiveProject).toHaveBeenLastCalledWith('p-1', true);
 });
 
 test('archived projects with matching ids list as one, each card with its machine, and restore on the owning machine', async () => {

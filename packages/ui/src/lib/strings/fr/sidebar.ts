@@ -125,6 +125,7 @@ export const fr: Translation = {
     archiveProject: 'Archiver le projet',
     refreshIcon: "Rafraîchir l'icône",
     projectArchivedToast: '{project} archivé',
+    projectRestoredToast: '{project} restauré',
     archivedProjects: 'Projets archivés',
     restoreProject: 'Restaurer',
     restoreAndStart: 'Restaurer {project} et démarrer un fil',
