@@ -242,6 +242,39 @@ test('on a phone Settings overlay a notice anchors to the viewport bottom instea
   } finally { corner.destroy(); }
 });
 
+test('Settings keeps an error at the foot of its page, which gives way for it, never over its header or a switch', () => {
+  window.innerWidth = 1440;
+  box('titlebar', { top: 0, bottom: 48, left: 300, right: 1440, height: 48, width: 1140 });
+  const page = box('settings-page', { top: 48, bottom: 792, left: 300, right: 1432, height: 744, width: 1132 });
+  page.dataset.cornerAnchor = 'settings';
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  let slot = toastSlot(toast);
+  try {
+    // Centred under the page, which ends 8 above the toast and keeps 8 under it: 40 + 8 + 8.
+    expect(toast.dataset.slot).toBe('bottom');
+    expect(page.dataset.cornerRoom).toBe('bottom');
+    expect(page.style.getPropertyValue('--corner-room')).toBe('56px');
+    expect(toast.style.getPropertyValue('--toast-top')).toBe('744px');
+    expect(toast.style.getPropertyValue('--toast-left')).toBe('866px');
+    slot.destroy();
+    expect(page.style.getPropertyValue('--corner-room')).toBe('');
+
+    // A phone's Settings layer does the same at its own foot.
+    window.innerWidth = 390;
+    window.innerHeight = 844;
+    page.remove();
+    const layer = box('settings-layer', { top: 0, bottom: 844, left: 0, right: 390, height: 844, width: 390 });
+    layer.className = 'settings-layer over';
+    const screen = box('settings', { top: 0, bottom: 844, left: 0, right: 390, height: 844, width: 390 });
+    screen.dataset.cornerAnchor = 'settings';
+    slot = toastSlot(toast);
+    expect(screen.style.getPropertyValue('--corner-room')).toBe('56px');
+    expect(toast.style.getPropertyValue('--toast-top')).toBe('796px');
+  } finally { slot.destroy(); }
+});
+
 test('a toast held while a thread loads un-holds once loading ends even when autoscroll fires scroll events continuously', () => {
   vi.useFakeTimers();
   try {

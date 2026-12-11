@@ -307,7 +307,13 @@ conversations are not exported.
 
 On a desktop, notifications appear in the top-right corner, under the top bar,
 without moving the conversation. On a phone, they sit
-above the message box or the bottom tabs.
+above the message box or the bottom tabs. In Settings, they sit at the foot of
+the page, which makes room for them, so they never cover a setting. The
+Getting started tour moves them out beside it.
+
+An error stays until you close it. A minor one, and the one a failed subagent
+raises, clear after five seconds; the subagent's row in Subagents still says
+Failed.
 
 On macOS, the installed app sends system notifications as Boite. macOS asks
 for permission on the first system notification. Change that permission in
