@@ -105,14 +105,14 @@ test('a single stopped process fits both themes and narrow screens, including lo
     }];
   })()`);
   await page.evaluate('__boiteTest.workspace.active.showChat()');
-  // One stop names its process, without its folder, and its size under the title.
-  await page.waitFor(`document.querySelector('${id('memory-row')} .detail')?.textContent === 'python.exe, 334 MB'`);
+  // One stop names its process, without its folder, its size and the limit it crossed under the title.
+  await page.waitFor(`document.querySelector('${id('memory-row')} .detail')?.textContent.startsWith('python.exe, 334 MB. ')`);
   for (const width of [1280, 390]) {
     await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 720 });
     for (const theme of ['dark', 'light']) {
       await page.evaluate(`__boiteTest.setTheme('${theme}')`);
       await capture(`single-${width < 720 ? 'phone' : 'desktop'}-${theme}`);
-      expect(await page.text(`${id('memory-row')} .detail`)).toBe('python.exe, 334 MB');
+      expect(await page.text(`${id('memory-row')} .detail`)).toStartWith('python.exe, 334 MB. ');
       expect(await page.evaluate(`(() => {
         const row = document.querySelector('${id('memory-row')}');
         const r = row.getBoundingClientRect();

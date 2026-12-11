@@ -10,7 +10,7 @@ import MemoryRow from './MemoryRow.svelte';
 import MessageList from './MessageList.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
-/** The reason and stopped processes sit behind the row's "i". */
+/** Several stopped processes sit behind the row's "i". */
 function tipText(row: Element): string {
   row.querySelector<HTMLButtonElement>('[data-testid=memory-row-info]')!.click();
   flushSync();
@@ -24,11 +24,11 @@ test.each([['en', 'thread-quota'], ['en', 'budget'], ['en', 'machine'], ['fr', '
   mounted = mount(MemoryRow, { target: document.body, props: { event: { threadId: 't', kind: 'killed', reason, limitBytes: 9728 * 1048576, state: 'critical', exe: 'C:\\bin\\cargo.exe', bytes: 2147483648, at: 1 } } });
   flushSync();
   const row = document.querySelector('[data-testid=memory-row]')!;
-  // What happened in plain words first, the process and its size second.
+  // What happened in plain words first, then the process, its size and the limit it crossed, on the card itself.
   expect(row.querySelector('.title')?.textContent).toBe(strings.resources.killTitle);
-  expect(row.querySelector('.detail')?.textContent).toBe(locale === 'fr' ? 'cargo.exe, 2,0 Go' : 'cargo.exe, 2.0 GB');
+  expect(row.querySelector('.detail')?.textContent).toBe(`${locale === 'fr' ? 'cargo.exe, 2,0 Go' : 'cargo.exe, 2.0 GB'}. ${strings.resources.killReason[reason](locale === 'fr' ? '9,5 Go' : '9.5 GB')}`);
   expect(row.textContent).not.toContain('C:\\bin');
-  expect(tipText(row)).toBe(strings.resources.killReason[reason](locale === 'fr' ? '9,5 Go' : '9.5 GB'));
+  expect(row.querySelector('[data-testid=memory-row-info]')).toBeNull();
 });
 
 test('unknown process and size are omitted', () => {
@@ -96,6 +96,7 @@ test('live stops share one corner card, open the memory settings and stay dismis
     expect(document.querySelectorAll('[data-testid=memory-corner] [data-testid=memory-row]')).toHaveLength(1);
     expect(row()!.textContent).toContain(strings.resources.killCount(3));
     expect(row()!.textContent).not.toContain('rustc.exe');
+    expect(row()!.querySelector('.detail')?.textContent).toBe(strings.resources.killReason.machine('3.0 GB'));
     expect(tipText(row()!)).toContain('cargo.exe (100 MB), rustc.exe (100 MB), node.exe (100 MB)');
     row()!.querySelector<HTMLButtonElement>('.configure')!.click();
     flushSync();

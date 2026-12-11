@@ -107,8 +107,9 @@ closes. With protection off, the Memory table shows the agents' use and the
 available memory without a budget or a reserve.
 
 When Boite stops a process, a card "A process was stopped to free memory"
-appears in the notification corner, with the reason and a Memory settings
-button, whichever page or conversation is open. Close it with its X or
+appears in the notification corner, whichever page or conversation is open.
+It names the process, its size and the limit it crossed, with a Memory
+settings button. Several stops at once list their processes behind the "i". Close it with its X or
 Escape. Memory settings names the conversation's last stop and the limit it
 crossed, above the caps. Only the owner changes these settings: a paired
 phone cannot.
