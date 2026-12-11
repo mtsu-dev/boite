@@ -79,7 +79,13 @@ conversation and leaves the tabs open.
   and the address bar keeps the address you entered to correct it.
 - The preview fits your screen. Use Display to change the shared page size
   to Phone, Tablet or your own dimensions, from 240 to 3840 pixels on each
-  side. The agent sees that page size too.
+  side. The agent sees that page size too. Escape or a click outside closes
+  Display. While the view is paused, resume it to change the size.
+- Preview zoom enlarges the preview on your device only. Drag it, with the
+  mouse or a finger, to see another part; the page itself does not move.
+- Escape in the address bar drops what you typed and shows the page's
+  address again. Pause keeps the address in the bar and says Paused over the
+  page.
 - On a machine without a graphics card, such as most servers, the agent's
   browser draws each page at its own size to stay light. On a dense screen,
   text can look a little softer than on a computer with a graphics card.

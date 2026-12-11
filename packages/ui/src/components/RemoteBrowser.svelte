@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import { Pause, Play, ArrowUp, ArrowDown, Copy, Keyboard, MonitorSmartphone, Send } from '@lucide/svelte';
   import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, REMOTE_VIEWPORT_SIZE, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker } from '@boite/contracts';
   import { browserKey, hasKeyboard, liveInput, writeClipboardLater } from '../lib/live-input';
@@ -17,7 +17,8 @@
    * runs it, watched and driven from any client. Without `tabId`, the agent's
    * active tab. AgentBrowserSurface keys this viewer by tab and profile.
    */
-  let { store, threadId, tabId }: { store: Store; threadId: string; tabId?: string } = $props();
+  /** `below`: the page's state under the toolbar, which stays where it is when a line appears. */
+  let { store, threadId, tabId, below }: { store: Store; threadId: string; tabId?: string; below?: Snippet } = $props();
   const uid = $props.id();
   let paused = $state(false), busy = $state(false), error = $state(''), text = $state('');
   let frame = $state.raw<RemoteBrowserFrame | null>(null), picture = $state<HTMLCanvasElement>();
@@ -64,6 +65,7 @@
   let displaySettings = $state(false), viewportWidth = $state<number | undefined>(393), viewportHeight = $state<number | undefined>(700);
   let areaWidth = $state(0), areaHeight = $state(0), zoom = $state(0);
   let address = $state(''), editingAddress = false, fresh = $state(true);
+  let displayButton = $state<HTMLButtonElement>(), displayPanel = $state<HTMLElement>();
   const addressId = `remote-address-${crypto.randomUUID()}`, hintId = `${addressId}-hint`, pickerId = `${addressId}-picker`;
   const secure = $derived(/^https:\/\//i.test(frame?.url ?? ''));
   const shown = $derived(frame ? shownSize(frame, painted) : null);
@@ -412,7 +414,16 @@
   function move(event: PointerEvent) {
     const start = pointer;
     if (!start) { if (event.pointerType === 'mouse' && frame) mouse('move', point(event, frame)); return; }
-    if (zoom) return;
+    if (zoom) {
+      // An enlarged preview pans under the mouse as under a finger: nothing reaches the page.
+      if (start.mouse && area) {
+        area.scrollLeft -= event.clientX - start.lastX; area.scrollTop -= event.clientY - start.lastY;
+        // Past a click's wobble the release is the end of a pan, not a click on the page.
+        start.moved ||= Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8;
+      }
+      start.lastX = event.clientX; start.lastY = event.clientY;
+      return;
+    }
     if (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 8) return;
     start.moved = true;
     if (start.mouse) {
@@ -458,6 +469,23 @@
     const start = pointer; pointer = undefined;
     if (start) release(start);
   }
+  /** A transient panel: Escape or a press outside it closes it, and Escape puts the keyboard back on its button. */
+  function displayKey(event: KeyboardEvent) {
+    if (!displaySettings || event.key !== 'Escape' || event.defaultPrevented) return;
+    event.preventDefault(); event.stopPropagation();
+    displaySettings = false; displayButton?.focus();
+  }
+  function displayOutside(event: PointerEvent) {
+    const target = event.target as Node | null;
+    if (displaySettings && target && !displayPanel?.contains(target) && !displayButton?.contains(target)) displaySettings = false;
+  }
+  /** Escape gives up an edit: the bar shows the page's address again. */
+  function addressKey(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault(); event.stopPropagation();
+    address = frame?.url ?? '';
+    event.currentTarget instanceof HTMLInputElement && event.currentTarget.blur();
+  }
   function go(event: SubmitEvent) {
     event.preventDefault();
     const url = normalizeUrl(address, policySearch(store.policy));
@@ -479,27 +507,28 @@
   }
 </script>
 
-<svelte:window onpointerup={windowUp} onpointercancel={windowCancel} />
+<svelte:window onpointerup={windowUp} onpointercancel={windowCancel} onpointerdown={displayOutside} onkeydown={displayKey} />
 
 <section class="remote" data-testid="remote-browser" aria-label={strings.remoteBrowser.title}>
   <BrowserNav {addressId} {secure} loading={!!frame && !fresh && !paused} spinning={!!frame && !fresh} disabled={!usable} onsubmit={go}
     onback={() => void input({ kind: 'history', direction: 'back' })} onforward={() => void input({ kind: 'history', direction: 'forward' })} onreload={() => void input({ kind: 'reload' })}>
     {#snippet field()}
-      <input id={addressId} bind:value={address} data-testid="remote-browser-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} onfocus={e => { editingAddress = true; e.currentTarget.select(); }} onblur={() => { editingAddress = false; }} />
+      <input id={addressId} bind:value={address} data-testid="remote-browser-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} onfocus={e => { editingAddress = true; e.currentTarget.select(); }} onblur={() => { editingAddress = false; }} onkeydown={addressKey} />
     {/snippet}
     {#snippet status()}
-      {#if paused || error || !frame}<span class="state ui-label" data-testid="remote-browser-state">{paused ? strings.remoteBrowser.paused : error ? strings.remoteBrowser.reconnecting : strings.remoteBrowser.waiting}</span>{/if}
+      {#if !paused && (error || !frame)}<span class="state ui-label" data-testid="remote-browser-state">{error ? strings.remoteBrowser.reconnecting : strings.remoteBrowser.waiting}</span>{/if}
     {/snippet}
     {#snippet actions()}
       {#if !desk}<button type="button" class="ghost small icon toggle" data-testid="remote-browser-keyboard" aria-expanded={keyboardOpen} title={strings.remoteBrowser.keyboard} aria-label={strings.remoteBrowser.keyboard} onclick={() => { keyboardOpen = !keyboardOpen; }}><Keyboard size={16} /></button>{/if}
-      <button type="button" class="ghost small icon" data-testid="remote-browser-display" aria-expanded={displaySettings} title={strings.remoteBrowser.display} aria-label={strings.remoteBrowser.display} onclick={() => { displaySettings = !displaySettings; if (frame) { viewportWidth = frame.width; viewportHeight = frame.height; } }}><MonitorSmartphone size={15} strokeWidth={1.75} /></button>
+      <button bind:this={displayButton} type="button" class="ghost small icon" data-testid="remote-browser-display" aria-expanded={displaySettings} title={strings.remoteBrowser.display} aria-label={strings.remoteBrowser.display} onclick={() => { displaySettings = !displaySettings; if (frame) { viewportWidth = frame.width; viewportHeight = frame.height; } }}><MonitorSmartphone size={15} strokeWidth={1.75} /></button>
       <button type="button" class="ghost small icon toggle" data-testid="remote-browser-pause" aria-pressed={paused} title={paused ? strings.remoteBrowser.resume : strings.remoteBrowser.pause} aria-label={paused ? strings.remoteBrowser.resume : strings.remoteBrowser.pause} onclick={() => { paused = !paused; }}>{#if paused}<Play size={14} strokeWidth={1.75} />{:else}<Pause size={14} strokeWidth={1.75} />{/if}</button>
     {/snippet}
   </BrowserNav>
+  {@render below?.()}
   {#if error}<div class="error" role="status" data-testid="remote-browser-error"><p>{error}</p></div>{/if}
   <div class="viewer" bind:this={viewer}>
   {#if displaySettings}
-    <section class="display-settings" aria-label={strings.remoteBrowser.display}>
+    <section bind:this={displayPanel} class="display-settings" aria-label={strings.remoteBrowser.display} data-testid="remote-browser-display-settings">
       <strong>{strings.remoteBrowser.resolution} {frame ? `${frame.width} × ${frame.height}` : ''}</strong>
       <div class="options">
         <button class="small" disabled={!usable} aria-pressed={fitted} onclick={() => resize(areaWidth, areaHeight)}><span class="ui-label">{strings.remoteBrowser.fitPhone}</span></button>
@@ -516,6 +545,7 @@
       <!-- The range, always: an out-of-range size says why Apply waits. -->
       <small id="{uid}-size" class:invalid={!validSize} data-testid="remote-browser-size-range">{fill(strings.remoteBrowser.sizeRange, { min: String(REMOTE_VIEWPORT_SIZE.min), max: String(REMOTE_VIEWPORT_SIZE.max) })}</small>
       <small>{strings.remoteBrowser.sharedSize}</small>
+      {#if paused}<small data-testid="remote-browser-size-paused">{strings.remoteBrowser.sizePaused}</small>{/if}
       <button class="small ghost restore" disabled={!usable} onclick={() => void input({ kind: 'reset-viewport' })}><span class="ui-label">{strings.remoteBrowser.restoreSize}</span></button>
       <strong>{strings.remoteBrowser.previewZoom}</strong>
       <div class="options">
@@ -546,6 +576,8 @@
     {#if desk}<span id={hintId} class="visually-hidden">{strings.remoteBrowser.deskHint}</span>{/if}
   </div>
   {#if desk && note}<small class="toast" role="status" data-testid="remote-browser-note">{note}</small>{/if}
+  <!-- Paused says so over the page, leaving the address in the bar. -->
+  {#if paused}<small class="toast paused" role="status" data-testid="remote-browser-state">{strings.remoteBrowser.paused}</small>{/if}
   </div>
   {#if !desk && keyboardOpen}
   <footer>
@@ -561,7 +593,7 @@
 </section>
 
 <style>
-  .remote { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; position: relative; overflow-x: clip; }
+  .remote { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; position: relative; overflow-x: clip; container: browser-view / inline-size; }
   small, .empty { color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .state { flex: none; margin-left: 6px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
@@ -582,6 +614,8 @@
   .screen:hover:not(:disabled) { background: transparent; }
   .screen:active:not(:disabled) { transform: none; }
   .screen:disabled { opacity: 1; } .screen.stale { opacity: .55; }
+  /* The viewer clips what overflows it: the ring is drawn inside the page. */
+  .screen:focus-visible { outline-offset: -2px; }
   canvas { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-select: none; user-select: none; }
   .picker { position: absolute; z-index: 4; overflow: auto; padding: 4px; display: flex; flex-direction: column; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overscroll-behavior: contain;
     /* Placed under the page's select: reduced motion's blanket transition would slide it there. */
@@ -592,6 +626,7 @@
   .picker button[aria-selected=true] { color: var(--color-foreground); background: var(--color-active); }
   .picker button:disabled { color: var(--color-muted-foreground); opacity: .6; }
   .picker .group { padding: 6px 10px 2px; font-size: var(--text-xs); font-weight: 600; color: var(--color-muted-foreground); }
+  .toast.paused { top: 12px; bottom: auto; }
   .toast { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; border-radius: var(--radius-full); background: var(--overlay-surface); color: var(--color-foreground); box-shadow: var(--shadow-overlay); font-size: var(--text-xs); pointer-events: none; }
   footer { padding: 6px 8px max(8px, env(safe-area-inset-bottom)); display: grid; gap: 6px; border-top: 1px solid var(--color-border); background: var(--color-surface); }
   .keys { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }

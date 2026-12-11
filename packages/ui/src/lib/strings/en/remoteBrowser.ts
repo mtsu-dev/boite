@@ -1,7 +1,7 @@
 export const strings = {
   remoteBrowser: {
     keyboard: 'Keyboard controls',
-    display: 'Display', resolution: 'Page resolution', fitPhone: 'Fit this screen', phone: 'Phone', tablet: 'Tablet', rotate: 'Rotate', width: 'Width', height: 'Height', apply: 'Apply', sizeRange: 'Width and height: {min} to {max} pixels.', sharedSize: 'Resolution also changes the page the agent sees.', restoreSize: 'Restore the default size', previewZoom: 'Preview zoom (this device only)', fit: 'Fit', panHint: 'Drag to pan the preview. Use the arrows to scroll the page.',
+    display: 'Display', resolution: 'Page resolution', fitPhone: 'Fit this screen', phone: 'Phone', tablet: 'Tablet', rotate: 'Rotate', width: 'Width', height: 'Height', apply: 'Apply', sizeRange: 'Width and height: {min} to {max} pixels.', sharedSize: 'Resolution also changes the page the agent sees.', sizePaused: 'The live view is paused: resume it to change the page size.', restoreSize: 'Restore the default size', previewZoom: 'Preview zoom (this device only)', fit: 'Fit', panHint: 'Drag to pan the preview. Use the arrows to scroll the page.',
     address: 'Address', addressPlaceholder: 'Enter an address', back: 'Back', forward: 'Forward', reload: 'Reload', badAddress: 'Enter a web address (http or https).',
     title: 'Agent’s browser', waiting: 'Waiting for the page', paused: 'Paused', reconnecting: 'Reconnecting', pause: 'Pause', resume: 'Resume',
     interact: 'Tap or swipe the shared page', interactDesk: 'The shared page: click it, then type',
