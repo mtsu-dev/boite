@@ -359,7 +359,7 @@
               ondragstart={(event) => event.preventDefault()}
               aria-expanded={!collapsed}
               aria-controls="{controls}-body"
-              title={multi ? `${project.path} · ${machine.label}` : project.path}
+              title={`${projectName(project)}\n${multi ? `${project.path} · ${machine.label}` : project.path}`}
               onclick={() => toggleProject(entry, lists, draftsHere.length)}
             >
               {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<span class="mark"><ProjectTile {project} store={owner} size={18} /><span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span></span
