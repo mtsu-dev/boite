@@ -250,9 +250,9 @@
             ondragend={() => { dragged = null; over = null; }}>
             <div class="card-head">
               {#if todo.goal?.checklist}
-                <button type="button" class="ghost text" aria-expanded={Boolean(open)} data-testid="board-card-text" onclick={() => toggle(todo)}>{todo.text}</button>
+                <button type="button" class="ghost text" aria-expanded={Boolean(open)} title={todo.text} data-testid="board-card-text" onclick={() => toggle(todo)}>{todo.text}</button>
               {:else}
-                <span class="text" data-testid="board-card-text">{todo.text}</span>
+                <span class="text" title={todo.text} data-testid="board-card-text">{todo.text}</span>
               {/if}
               <Menu items={actions(todo)} onpick={(id) => pick(todo, id)} variant="ghost" placement="bottom" align="end" label={strings.board.actions} testid="board-card-menu">
                 <span class="dots" aria-hidden="true">···</span>
@@ -423,18 +423,23 @@
     gap: 4px;
   }
 
+  /* A long card keeps to four lines, so one card never fills its column; its title holds the rest. */
   .text {
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
     text-align: left;
     color: var(--color-foreground);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
   }
 
   /* The text that unfolds the checklist reads as the card's text, not as a button. */
   /* A button keeps its text on one line; a card's wraps like the others. */
   button.text {
-    display: block;
     white-space: normal;
     justify-content: flex-start;
     padding: 0;

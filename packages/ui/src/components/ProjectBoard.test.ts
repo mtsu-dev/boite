@@ -306,6 +306,24 @@ test('a card waits in progress while its conversation is made: a drag or menu mo
   }
 });
 
+test('a very long card names itself in one short line in the removal toast', async () => {
+  const { store } = await ready();
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  try {
+    await settle();
+    const long = `Giant card ${'body sentence '.repeat(140)}`.trim();
+    await store.addTodo('t-trace', long);
+    await settle();
+    expect(card(long).querySelector('[data-testid=board-card-text]')!.getAttribute('title')).toBe(long);
+    await pick(long, 'remove');
+    expect(undo.current?.message).toBe(`Removed "${long.slice(0, 60).trimEnd()}"`);
+    await undo.take();
+    await settle();
+  } finally {
+    unmount(component);
+  }
+});
+
 test('a removed card leaves the board and the panel alike, comes back with Undo, and goes once the Undo expires, board closed or not', async () => {
   const { store, client } = await ready();
   let component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });

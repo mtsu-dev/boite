@@ -319,7 +319,7 @@ export class Workbench {
     const shown = () => { this.removingTodos = this.removingTodos.filter(id => id !== todo.id); };
     this.removingTodos = [...this.removingTodos, todo.id];
     const timer = setTimeout(() => { void commit().catch(() => undefined).finally(shown); }, UNDO_MS);
-    undo.offer(fill(strings.board.removed, { text: todo.text }), async () => { clearTimeout(timer); shown(); });
+    undo.offer(fill(strings.board.removed, { text: titleFrom(todo.text) }), async () => { clearTimeout(timer); shown(); });
   }
 
   /**
