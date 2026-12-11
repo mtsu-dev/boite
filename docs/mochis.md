@@ -479,7 +479,8 @@ On the machine it left, its brain folder is renamed, not deleted.
 Right click a mochi in the sidebar and pick Merge into one…, or press and hold
 it on a phone's Mochis screen. Check the mochis that go together, give the
 merged mochi a name and press Merge. The screen shows before the click what the
-merged mochi gets, and how many mochis you will have after.
+merged mochi gets, and how many mochis you will have after. With a single
+mochi on the machine the entry stays greyed: a merge takes two or more.
 
 - The merged mochi is new, with a fresh conversation. It takes the face, model,
   account and When it writes to you of the mochi whose menu you opened.

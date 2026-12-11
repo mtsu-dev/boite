@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { RpcErrorCode, type AgentProfile } from '@boite/contracts';
 import { agentMenuItems, pickAgentAction } from './agent-menu';
 import { agentMerge, closeAgentMerge } from './agent-merge.svelte';
+import { agentDirectory } from './agent-directory.svelte';
 import { AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
 import { contextMenu } from './context-menu.svelte';
@@ -241,7 +242,15 @@ test('an owner merges a mochi from its menu, after Move; a merged one offers its
   const ids = (items: { id: string }[]) => items.map(item => item.id);
   const words = strings.agents.merge;
   expect(ids(agentMenuItems(merging(), agent(), { open: false }))).toEqual(['open', 'sep-open', 'rename', 'pin', 'edit', 'merge', 'sep-archive', 'pause', 'archive', 'sep-tools', 'copy']);
-  expect(agentMenuItems(merging(), agent(), { open: false }).find(item => item.id === 'merge')).toMatchObject({ label: words.menu });
+  // Alone on its machine, it has nothing to merge with: the entry waits, greyed with the reason.
+  expect(agentMenuItems(merging(), agent(), { open: false }).find(item => item.id === 'merge')).toMatchObject({ label: words.menu, disabled: true, hint: words.needsTwo });
+  const two = merging();
+  agentDirectory(two).adopt({ profiles: [agent(), agent({ id: 'bea', name: 'Bea' }), agent({ id: 'old', status: 'archived' })] } as never, undefined);
+  const ready = agentMenuItems(two, agent(), { open: false }).find(item => item.id === 'merge');
+  expect(ready).toMatchObject({ label: words.menu });
+  expect(ready?.disabled).toBeUndefined();
+  agentDirectory(two).adopt({ profiles: [agent(), agent({ id: 'old', status: 'archived' }), agent({ id: 'op', builtin: 'contacts' })] } as never, undefined);
+  expect(agentMenuItems(two, agent(), { open: false }).find(item => item.id === 'merge')?.disabled).toBe(true);
   expect(ids(agentMenuItems(merging(), agent(), { open: false, phone: true }))).toEqual(['rename', 'pin', 'edit', 'merge', 'sep-archive', 'pause', 'archive']);
   expect(ids(agentMenuItems(alone(), agent(), { open: false })).filter(id => id.startsWith('merge'))).toEqual([]);
   expect(ids(agentMenuItems(merging(), agent({ builtin: 'contacts' }), { open: false })).filter(id => id.startsWith('merge'))).toEqual([]);

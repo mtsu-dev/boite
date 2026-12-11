@@ -45,7 +45,7 @@ export function agentMenuItems(store: Store, agent: AgentProfile, options: Agent
   const rename: MenuItem = { id: 'rename', label: strings.common.rename, glyph: PencilLine };
   const edit: MenuItem = { id: 'edit', label: labels.edit, glyph: Settings2 };
   const fresh = options.conversation ? [newConversationItem()] : [];
-  const merge = owner && mergesBots(store) ? mergeItems(agent, options.merged ?? null) : [];
+  const merge = owner && mergesBots(store) ? mergeItems(agent, options.merged ?? null, agentDirectory(store).snapshot?.profiles ?? []) : [];
   if (options.phone) return owner ? [rename, pin, edit, ...fresh, ...merge, separator('sep-archive'), ...lifecycle] : [];
   // Like "Move to project": a picker opens where the menu stood. A move that waits for the turn's end is cancelled instead.
   const move: MenuItem[] = options.leaving ? [{ id: 'move-cancel', label: strings.threadMove.cancelMove, glyph: X }]
@@ -59,10 +59,12 @@ export function agentMenuItems(store: Store, agent: AgentProfile, options: Agent
 }
 
 /** Merge into one…, beside Move; on a merged mochi, Undo the merge, greyed with the reason while it cannot be undone. */
-function mergeItems(agent: AgentProfile, merged: AgentMergeInfo | null): MenuItem[] {
+/** Merge waits, greyed with its reason, while the machine holds fewer than two mochis it could merge. */
+function mergeItems(agent: AgentProfile, merged: AgentMergeInfo | null, profiles: readonly AgentProfile[]): MenuItem[] {
   if (agent.builtin) return [];
   const words = strings.agents.merge;
-  const items: MenuItem[] = [{ id: 'merge', label: words.menu, glyph: Merge }];
+  const alone = profiles.filter(profile => !profile.builtin && profile.status !== 'archived').length < 2;
+  const items: MenuItem[] = [{ id: 'merge', label: words.menu, glyph: Merge, ...(alone ? { disabled: true, hint: words.needsTwo } : {}) }];
   if (merged) {
     const reason = undoReason(merged);
     items.push({ id: 'merge-undo', label: words.undoMenu, glyph: Undo2, ...(reason ? { disabled: true, hint: reason } : {}) });

@@ -206,6 +206,8 @@ export const strings = {
     merge: {
       /** The row menu's entry, beside "Move to a machine". */
       menu: 'Merge into one…',
+      /** Under that entry, greyed, while there is nothing to merge it with. */
+      needsTwo: 'A merge takes two mochis or more',
       title: 'Merge mochis',
       intro: 'Check the ones that go together: they become one mochi. Its memory stays light: a short map, and a notebook per domain it opens only when the subject comes up.',
       yours: 'Your mochis',

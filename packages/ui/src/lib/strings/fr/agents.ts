@@ -179,6 +179,7 @@ export const fr: Translation = {
     },
     merge: {
       menu: 'Regrouper dans…',
+      needsTwo: 'Un regroupement demande au moins deux mochis',
       title: 'Regrouper des mochis',
       intro: 'Cochez ceux qui vont ensemble : ils deviennent un seul mochi. Sa mémoire reste légère : une carte courte, et un carnet par domaine qu\'il n\'ouvre que quand le sujet arrive.',
       yours: 'Vos mochis',
