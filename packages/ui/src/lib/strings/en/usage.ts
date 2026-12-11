@@ -48,6 +48,7 @@ export const strings = {
     },
     summary: '{turns} turns · {tokens} tokens · {cost} at API rates',
     summaryNoPrice: '{turns} turns · {tokens} tokens · No price',
+    summaryEmpty: '{turns} turns · {tokens} tokens · No cost so far',
     summaryMissing: '{turns} turns · Usage not reported',
     overview: 'Overview',
     chart: 'Per day',
@@ -63,6 +64,8 @@ export const strings = {
     tokens: 'Tokens',
     cache: 'Cache',
     noPrice: 'No price',
+    /** A period with no turn yet. */
+    noCostYet: 'No cost so far',
     defaultModel: 'Default model',
     other: 'Other',
     threads: 'Biggest threads',

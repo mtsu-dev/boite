@@ -351,6 +351,8 @@
   }
 
   function money(totals: UsageTotals): string {
+    // No turn yet is no cost so far, not a price that is missing.
+    if (totals.turns === 0) return strings.usage.noCostYet;
     return totals.priced === 0 ? strings.usage.noPrice : formatMetric('cost', totals.usage.costUsdEquivalent ?? 0);
   }
 
@@ -500,7 +502,7 @@
         <div class="hero">
           <span class="section-label">{fill(strings.usage.totalOf[metric], { days: String(range) })}</span>
           <strong data-testid="usage-total">{valueOf(view.total)}</strong>
-          <small>{@render pairs(fill(view.total.turns > 0 && view.total.reported === 0 ? strings.usage.summaryMissing : view.total.priced === 0 ? strings.usage.summaryNoPrice : strings.usage.summary, {
+          <small>{@render pairs(fill(view.total.turns > 0 && view.total.reported === 0 ? strings.usage.summaryMissing : view.total.turns === 0 ? strings.usage.summaryEmpty : view.total.priced === 0 ? strings.usage.summaryNoPrice : strings.usage.summary, {
             turns: formatMetric('turns', view.total.turns),
             tokens: formatMetric('tokens', totalTokens(view.total.usage)),
             cost: money(view.total)

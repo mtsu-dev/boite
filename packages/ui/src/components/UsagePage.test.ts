@@ -388,3 +388,11 @@ test('a selected removed project keeps its name and can be cleared in an empty r
   await settle();
   expect(call.mock.lastCall?.[1]).not.toHaveProperty('projectId');
 });
+
+test('a period with no turn says no cost so far, not a missing price', async () => {
+  const call = vi.fn(async (_method: string, params: { edges: number[] }) => ({ edges: params.edges, threads: [], rows: [] }) as UsageHistory);
+  mounted = page({ store: store(call) });
+  await settle();
+  expect(document.querySelector('.hero small')?.textContent).toContain('No cost so far');
+  expect(document.querySelector('.hero small')?.textContent).not.toContain('No price');
+});
