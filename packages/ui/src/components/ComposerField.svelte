@@ -89,9 +89,10 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="input-wrap" onpointerdown={reach}>
+<!-- dir="auto": a message in a right-to-left language starts at the right, as its bubble will; the paint follows the box. -->
 {#if highlighted}
   <div class="input-highlight" aria-hidden={references.length || attachments.length ? undefined : true} data-testid="composer-highlight" style:right={`${gutter}px`}>
-    <div class="input-paint input-mirror" style:transform={`translateY(${-scroll}px)`}><PreviewReferences {text} {references} {store} threadId={key} editing {keywords} command={command || undefined} {onreference}>{#snippet paint(parts)}<ComposerImageReferences segments={parts} {attachments} onopen={onopenimage} onhover={onhoverimage} />{/snippet}</PreviewReferences>{'\n'}</div>
+    <div class="input-paint input-mirror" dir="auto" style:transform={`translateY(${-scroll}px)`}><PreviewReferences {text} {references} {store} threadId={key} editing {keywords} command={command || undefined} {onreference}>{#snippet paint(parts)}<ComposerImageReferences segments={parts} {attachments} onopen={onopenimage} onhover={onhoverimage} />{/snippet}</PreviewReferences>{'\n'}</div>
   </div>
 {/if}
 {#if ghost}
@@ -114,6 +115,7 @@
   {onfocus}
   {onblur}
   rows="1"
+  dir="auto"
   {disabled}
   placeholder={ghost ? '' : placeholder}
   aria-label={placeholder}

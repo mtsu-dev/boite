@@ -63,6 +63,14 @@ test('the context ring stays clickable without a reading and below the text thre
   }
 });
 
+test('a message in a right-to-left language starts at the right of the box, its paint with it', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => !store.busy);
+  expect(document.querySelector('[data-testid=composer-input]')?.getAttribute('dir')).toBe('auto');
+  const paint = document.querySelector('[data-testid=composer-highlight] .input-paint');
+  if (paint) expect(paint.getAttribute('dir')).toBe('auto');
+});
+
 test('preview mentions insert at the caret inside prose and keep identical labels distinct', async ({ app: _app }) => {
   await openIdle('t-trace');
   await type('Change this please');

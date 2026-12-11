@@ -72,6 +72,12 @@ test('a parent row shows its pulsing subagent chip and elapsed clock on line one
   expect(chip?.classList.contains('pulse')).toBe(true);
 });
 
+test('a right-to-left title reads in its own direction on its row', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  expect(document.querySelector('[data-testid=thread-row] .title')?.getAttribute('dir')).toBe('auto');
+});
+
 test('child question links stay out of sidebar thread rows', async () => {
   await connect();
   const thread = store.threads.find(row => !row.parentThreadId && row.projectId)!;
