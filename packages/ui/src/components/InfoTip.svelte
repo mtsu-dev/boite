@@ -87,16 +87,20 @@
       trigger?.focus();
       close();
     };
-    const onpress = (event: PointerEvent) => {
+    const onpress = (event: Event) => {
       const target = event.target as Node | null;
       if (target && (trigger?.contains(target) || bubble?.contains(target))) return;
       close();
     };
+    // The keyboard gone elsewhere (the palette's field, a dialog) puts it away too: its Escape would take the
+    // keyboard back to the "i" from there.
     window.addEventListener('keydown', onkey, true);
     document.addEventListener('pointerdown', onpress, true);
+    document.addEventListener('focusin', onpress, true);
     return () => {
       window.removeEventListener('keydown', onkey, true);
       document.removeEventListener('pointerdown', onpress, true);
+      document.removeEventListener('focusin', onpress, true);
     };
   });
 </script>
