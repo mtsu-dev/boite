@@ -20,6 +20,7 @@
   import { avatarLit } from '../../lib/avatar-lit';
   import AgentRow from './AgentRow.svelte';
   import { minuteClock } from '../../lib/clock.svelte';
+  import { nextWakeLine } from '../../lib/schedule';
   import { tabHeader } from '../../lib/tab-header.svelte';
 
   /**
@@ -138,7 +139,11 @@
     if (tone === 'queued') return { text: labels.state.queued, icon: Hourglass };
     if (tone === 'waiting') return { text: waitingOn(machine.store, row.status?.threadId) ?? labels.state.waiting, icon: MessageCircleQuestionMark };
     if (tone === 'error') return { text: row.status?.problem ?? labels.state.error, icon: TriangleAlert };
-    return { text: row.status?.last ? previewOf(row.status.last.text) : row.profile.domain };
+    // At rest, as the desktop card: an answer not read yet, else its next wake, else what it last said, never its description.
+    const last = row.status?.last ? previewOf(row.status.last.text) : null;
+    const wake = row.profile.status === 'active' ? row.status?.nextWake : null;
+    if (last && (row.status?.unread ?? 0) > 0) return { text: last };
+    return { text: wake ? nextWakeLine(wake, now) : last ?? labels.state.idle };
   }
   /** How the face looks: the tone, with answers not read yet over a rest. The row's mark says the state (AgentRow.svelte). */
   function moodOf(tone: Tone, unread: number): AgentMood {

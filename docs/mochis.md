@@ -11,7 +11,8 @@ folds like Inactive or No threads, and stays the way you left it. Its header
 counts the mochis and, folded or not, shows "Your turn 2" in amber while some
 wait on you. Inside, each mochi has a card like a project's: its picture, its
 name and a line with what it does right now and how long it has run, what it
-asks you in amber, why it failed, or its next wake. A chip says Your turn,
+asks you in amber, why it failed, or its next wake (on a phone's Mochis
+screen, an answer you have not read comes before the wake). A chip says Your turn,
 Failed, Working or Queued. The ones that need you come first, then the ones at
 work, then the rest. A mochi's threads, the ones it started, was handed or
 follows and has not finished, stay folded under its card until you click it:
