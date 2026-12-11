@@ -166,6 +166,15 @@ export function pressReaches(id: KeybindingCommand, chord: Chord, when: Keybindi
   return chordId(chord, mac) === chordId(key.chord, mac) && keysMeet(id, when, other, key.when);
 }
 
+/** True when these keys are the command's defaults, in order and each where it works: its entry can go. */
+export function isDefaultKeys(id: KeybindingCommand, keys: readonly { key: string; when?: KeybindingContext }[], mac: boolean = isMac()): boolean {
+  const defaults = read(DEFAULT_BINDINGS[id]);
+  return keys.length === defaults.length && keys.every((key, at) => {
+    const chord = parsed(key.key), own = defaults[at];
+    return chord !== null && own !== undefined && key.when === own.when && chordId(chord, mac) === chordId(own.chord, mac);
+  });
+}
+
 function row(id: KeybindingCommand, keys: BoundKey[], custom: boolean, refused?: { refused: KeybindingCommand; refusedKey: string }): BindingTable[KeybindingCommand] {
   const shown = isTerminalCommand(id) ? keys[0] : keys.find(key => key.when !== 'terminal');
   return { text: shown?.text ?? null, chord: shown?.chord ?? null, keys, custom, ...refused };
