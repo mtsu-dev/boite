@@ -5,7 +5,7 @@ import './notify-corner.css';
  * arriving cards (contact mail and requests, plugin updates, memory notes,
  * `class="notify-corner" use:notifyCorner`), all one form (Notice.svelte,
  * floating). Phones keep room above the composer or tab bar. Desktops use
- * the top-right corner under the title bar without moving the conversation:
+ * the top-right corner under the title bar (and the thread tabs) without moving the conversation:
  * toasts first, the newest card under them.
  */
 /** Bottom-edge owners on a phone. A composer centred in an empty thread is not one. */
@@ -125,8 +125,10 @@ function place(): void {
       floor = settingsOver ? 0 : cornerFloor();
       top = innerHeight - 12 - room + 8 - floor;
     } else {
-      // A desktop corner starts 12 under the title bar, which holds the thread's header.
-      top = (shown('[data-testid=titlebar]')?.getBoundingClientRect().bottom ?? 0) + 12;
+      // A desktop corner starts 12 under the title bar, which holds the thread's header, and under the tab strip when
+      // threads are open as tabs: over it, a toast hid the tabs and took their clicks.
+      const edges = ['[data-testid=titlebar]', '[data-testid=thread-tabs]'].map(selector => shown(selector)?.getBoundingClientRect().bottom ?? 0);
+      top = Math.max(...edges) + 12;
     }
     centre = null;
   }
