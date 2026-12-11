@@ -42,6 +42,8 @@ Review opens the mochi for a command too long to read there.
    press Ctrl+S to show it). On a phone, open Mochis and press New mochi.
 2. Give it a name and, under What it does, its standing instructions, for
    example "every morning, read the new issues and sum them up in five lines".
+   Its settings keep that field under the same name. Escape leaves the form,
+   as Cancel does.
 3. Its robot and model come filled in; change them if you like. Tick the
    projects it should look after: none is ticked at first, and a mochi with
    no project still works and can get projects later. It starts on Auto,
@@ -73,8 +75,9 @@ the window, and the sidebar stays as it was. The conversation's head shows its
 picture, its name and what it does right now, what it waits on, an error, or
 its next wake. The menu beside its name holds Settings, Brain, Pause or Resume
 and Archive. A right click on the mochi in the sidebar opens its list menu:
-Open, Rename, Pin, Edit, Move to a machine, Pause or Resume and Archive. Archive
-asks you to type the mochi's exact name; its conversation stays readable in
+Open, Rename, Pin, Edit, Move to a machine, Pause or Resume and Archive. Rename
+opens its settings with the name selected, ready to type over. Archive asks
+you to type the mochi's exact name; its conversation stays readable in
 Archived threads, in Settings, General, and Restore there brings the mochi
 back to the sidebar.
 

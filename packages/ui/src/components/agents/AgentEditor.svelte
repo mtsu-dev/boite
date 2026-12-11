@@ -8,7 +8,7 @@
   import { Autosave, TYPING_MS } from '../../lib/autosave.svelte';
   import { fill, strings } from '../../lib/strings';
   import { modeHint, modeLabel, modeWord } from '../../lib/permission-modes';
-  import { confirmArchive } from '../../lib/agent-menu';
+  import { confirmArchive, takeNameAsk } from '../../lib/agent-menu';
   import { openAgent, resetBuiltin, type AgentsView } from '../../lib/agents.svelte';
   import type { Store } from '../../lib/store.svelte';
   import type { MenuItem } from '../../lib/menu';
@@ -89,6 +89,7 @@
   /** Bumped by every avatar choice: an import that lands after a robot was picked meanwhile leaves that robot on. */
   let avatarChoice = 0;
   let pictureInput = $state<HTMLInputElement | null>(null);
+  let nameField = $state<HTMLInputElement | null>(null);
   let dressing = $state(false);
   let status = $state(profile?.status ?? 'active');
   let saving = $state(false);
@@ -207,7 +208,10 @@
   }
   const autosave = new Autosave(write, problem);
   // Leaving the tab sends a change still waiting for a typing pause.
-  onMount(() => () => { if (!creating) void autosave.flush(); });
+  onMount(() => {
+    if (!creating && !locked && takeNameAsk(initial.record!.id)) { nameField?.focus(); nameField?.select(); }
+    return () => { if (!creating) void autosave.flush(); };
+  });
 
   /** An edit to an existing record: a typed field waits for a pause, anything else saves now. */
   function edited(delay = 0) { if (!creating) autosave.change('', delay); }
@@ -319,7 +323,9 @@
   </div>
 {/snippet}
 
-<form class="agents-form" onsubmit={event => { event.preventDefault(); if (creating) void create(); else void autosave.flush(); }} oninput={typing} onchange={committed} data-testid="agent-editor">
+<!-- Escape leaves the New mochi form as Cancel does; an open menu inside keeps its own Escape. -->
+<form class="agents-form" onsubmit={event => { event.preventDefault(); if (creating) void create(); else void autosave.flush(); }} oninput={typing} onchange={committed}
+  onkeydown={event => { if (creating && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) { event.preventDefault(); event.stopPropagation(); oncancel(); } }} data-testid="agent-editor">
   <section class="card">
     {#if embedded}<h2>{labels.identity}{#if !creating}<SaveStatus save={autosave} />{/if}</h2>{/if}
     <!-- The robot and the name read as one identity: the picture beside the field that names it. -->
@@ -337,7 +343,7 @@
             data-testid="agent-picture-input" />
         </div>
       </div>
-      <label class="agent-field agent-identity-name">{labels.name}<input required maxlength={AGENT_NAME_MAX} bind:value={name} placeholder={labels.namePlaceholder} readonly={locked} class:agent-locked-field={locked} data-testid="agent-name" /></label>
+      <label class="agent-field agent-identity-name">{labels.name}<input bind:this={nameField} required maxlength={AGENT_NAME_MAX} bind:value={name} placeholder={labels.namePlaceholder} readonly={locked} class:agent-locked-field={locked} data-testid="agent-name" /></label>
     </div>
     {#if dressing}
       <div class="agent-dressing">
@@ -355,7 +361,7 @@
         <pre>{mergeText.boite}</pre>
       </details>
     {:else}
-      <label class="agent-field"><span>{creating ? labels.whatItDoes : merged ? labels.commonRules : labels.instructions}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{:else if merged}<small class="hint">{labels.commonRulesHint}</small>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin || locked} class:agent-locked-field={!!builtin || locked} data-testid="agent-instructions"></textarea></label>
+      <label class="agent-field"><span>{merged && !creating ? labels.commonRules : labels.whatItDoes}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{:else if merged}<small class="hint">{labels.commonRulesHint}</small>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin || locked} class:agent-locked-field={!!builtin || locked} data-testid="agent-instructions"></textarea></label>
     {/if}
     {#if builtin}<p class="hint agent-locked" data-testid="agent-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.builtin.locked}</p>{/if}
     <!-- The projects it looks after: it follows their threads, starts new ones and answers for them. -->

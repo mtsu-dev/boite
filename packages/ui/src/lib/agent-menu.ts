@@ -147,6 +147,18 @@ export async function saveAgent(owner: AgentsView, agentId: string, change: Part
   }
 }
 
+let nameAsked: string | null = null;
+
+/** Rename opens a mochi's settings: its Name field takes the keyboard, its text selected, once they show. */
+export function askName(agentId: string): void { nameAsked = agentId; }
+
+/** True once for the mochi Rename was picked on, whose settings now show. */
+export function takeNameAsk(agentId: string): boolean {
+  if (nameAsked !== agentId) return false;
+  nameAsked = null;
+  return true;
+}
+
 /** The bot's menu's and its row's one question before it is archived: its exact name, typed. `body` replaces the usual words. */
 export function confirmArchive(name: string, body?: string): Promise<boolean> {
   const labels = strings.agents;

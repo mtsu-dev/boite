@@ -317,7 +317,7 @@ export const fr: Translation = {
     needsAccount: 'A besoin d’un compte',
     list: 'Tous les mochis', edit: 'Modifier', remove: 'Supprimer',
     search: 'Rechercher',
-    name: 'Nom', domain: 'Rôle', instructions: 'Instructions', identityHint: 'Changer de modèle conserve son identité et sa mémoire.',
+    name: 'Nom', domain: 'Rôle', identityHint: 'Changer de modèle conserve son identité et sa mémoire.',
     model: 'Modèle et compte', noAccount: 'Ajoutez un compte fournisseur dans les réglages avant de créer un mochi.', permissions: 'Permissions',
     noApprovals: 'Ce fournisseur ne permet pas de valider les outils en direct. Ses permissions de lancement s’appliquent.',
     paused: 'En pause', pause: 'Mettre en pause', resume: 'Reprendre', archive: 'Archiver', active: 'Actif', archived: 'Archivé',

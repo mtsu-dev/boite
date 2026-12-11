@@ -169,12 +169,12 @@ test('the common rules save after Boite\'s start, which the mochi still reads wh
   expect(profile().instructions).toBe(start);
 });
 
-test('a mochi that is not merged has no domains, and its instructions keep their name', async () => {
+test('a mochi that is not merged has no domains, and its instructions keep the name they had in the New mochi form', async () => {
   const { profile } = await settings({ merge: false });
   expect(one('[data-testid="agent-domains"]')).toBeNull();
   expect(one('[data-testid="agent-merge-text"]')).toBeNull();
   const field = one<HTMLTextAreaElement>('[data-testid="agent-instructions"]')!;
-  expect(field.closest('label')!.firstElementChild!.textContent).toBe(strings.agents.instructions);
+  expect(field.closest('label')!.firstElementChild!.textContent).toBe(strings.agents.whatItDoes);
   expect(field.value).toBe(profile().instructions);
   expect(one('[data-testid="agent-editor"]')!.textContent).not.toContain(strings.agents.roleHint);
 });

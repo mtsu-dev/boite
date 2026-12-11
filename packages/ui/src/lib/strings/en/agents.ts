@@ -356,7 +356,7 @@ export const strings = {
     needsAccount: 'Needs an account',
     list: 'All mochis', edit: 'Edit', remove: 'Remove',
     search: 'Search',
-    name: 'Name', domain: 'Role', instructions: 'Instructions', identityHint: 'The identity and memory stay when you change its model.',
+    name: 'Name', domain: 'Role', identityHint: 'The identity and memory stay when you change its model.',
     model: 'Model and account', noAccount: 'Add a provider account in Settings before creating a mochi.', permissions: 'Permissions',
     noApprovals: 'This provider has no interactive tool approval channel. Its launch permissions apply.',
     paused: 'Paused', pause: 'Pause', resume: 'Resume', archive: 'Archive', active: 'Active', archived: 'Archived',

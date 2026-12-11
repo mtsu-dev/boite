@@ -11,7 +11,7 @@
   import { experimentOn } from '../lib/experiments.svelte';
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { AgentsView, agentRows, liveActivity, resetBuiltin, waitingOn } from '../lib/agents.svelte';
-  import { agentMenuItems, pickAgentAction } from '../lib/agent-menu';
+  import { agentMenuItems, askName, pickAgentAction } from '../lib/agent-menu';
   import { moveBot, moveItems } from '../lib/agent-move-flow';
   import type { AgentPane } from '../lib/store/layout.svelte';
   import { watchTeams, type TeamRow } from '../lib/teams.svelte';
@@ -228,11 +228,12 @@
   /**
    * `agent` is the profile the menu was drawn from: Pin and Pause do what their label said, and each save reads the
    * revision of a snapshot fetched after the pick, since the Mochis page's view may never have loaded. The list has no
-   * name field: Rename opens its settings.
+   * name field: Rename opens its settings on the Name field.
    */
   async function pickBot(machine: Machine, agent: AgentProfile, action: string) {
     const show = (pane?: AgentPane) => { opening = botKey(machine, agent.id); workspace.showAgents(machine.store, agent.id, pane); };
     if (action === 'open') return show();
+    if (action === 'rename') askName(agent.id);
     if (action === 'edit' || action === 'rename') return show('settings');
     const owner = AgentsView.of(machine.store);
     if (action === 'move') {
@@ -247,7 +248,7 @@
       if (!await resetBuiltin(owner, agent) && owner.error) store.reportError(new Error(owner.error), 'minor');
       return;
     }
-    pickAgentAction(owner, agent, action, { open: () => show(), edit: () => show('settings'), rename: () => show('settings'), report: store });
+    pickAgentAction(owner, agent, action, { open: () => show(), edit: () => show('settings'), rename: () => { askName(agent.id); show('settings'); }, report: store });
   }
   /** Reads the bot's machine again: its profile now, or null, with the reason in the window's toast, when it is gone. */
   async function current(owner: AgentsView, id: string): Promise<AgentProfile | null> {

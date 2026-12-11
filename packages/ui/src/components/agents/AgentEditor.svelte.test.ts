@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { AgentProfile } from '@boite/contracts';
-import { saveAgent } from '../../lib/agent-menu';
+import { askName, saveAgent } from '../../lib/agent-menu';
 import { AgentsView } from '../../lib/agents.svelte';
 import { confirm } from '../../lib/confirm.svelte';
 import { FakeClient } from '../../lib/fake-client';
@@ -408,4 +408,46 @@ test('a new mochi is free to act: it is created with full access unless the owne
   await idle();
   await vi.waitFor(() => expect(created).not.toBeNull());
   expect(created!.selection.permissionMode).toBe('bypassPermissions');
+});
+
+test('Escape leaves the New mochi form as Cancel does, unless something inside took it first', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  const view = new AgentsView(store);
+  await view.refresh();
+  let cancelled = 0;
+  const editor = mount(AgentEditor, { target: document.body, props: { view, ondone: () => {}, oncancel: () => { cancelled += 1; } } });
+  cleanup = async () => { await unmount(editor); view.close(); store.detach(); client.close(); };
+  await idle();
+  const name = document.querySelector<HTMLInputElement>('[data-testid=agent-name]')!;
+  const taken = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  taken.preventDefault();
+  name.dispatchEvent(taken);
+  expect(cancelled).toBe(0);
+  name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  expect(cancelled).toBe(1);
+});
+
+test('Rename opens a mochi\'s settings with its name selected, ready to type over; Edit leaves the keyboard alone', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  await client.call('agents.profile.save', { value: { name: 'Ada', domain: '', instructions: '', avatar: '', selection: { providerId: 'echo', accountId: 'echo', model: 'echo', effort: null, permissionMode: 'default' }, status: 'active' } });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const profile = view.snapshot!.profiles[0]!;
+  let editor = mount(AgentEditor, { target: document.body, props: { view, record: profile, embedded: true, ondone: () => {}, oncancel: () => {} } });
+  cleanup = async () => { await unmount(editor); view.close(); store.detach(); client.close(); };
+  await idle();
+  expect(document.activeElement?.getAttribute('data-testid')).not.toBe('agent-name');
+  await unmount(editor);
+  askName(profile.id);
+  editor = mount(AgentEditor, { target: document.body, props: { view, record: profile, embedded: true, ondone: () => {}, oncancel: () => {} } });
+  await idle();
+  const name = document.querySelector<HTMLInputElement>('[data-testid=agent-name]')!;
+  expect(document.activeElement).toBe(name);
+  expect([name.selectionStart, name.selectionEnd]).toEqual([0, 3]);
 });
