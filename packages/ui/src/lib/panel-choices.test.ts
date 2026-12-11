@@ -49,19 +49,19 @@ test('one list holds every panel once in named groups, the showing panel checked
   expect(new Set(list).size).toBe(list.length);
   expect(items.filter((item) => item.active).map((item) => item.id)).toEqual(['files']);
   const named = Object.fromEntries(items.map((item) => [item.id, item]));
-  expect(named['trace']).toMatchObject({ label: 'Processes', title: 'Formerly Trace' });
-  expect(named['messages']).toMatchObject({ label: 'Messages', title: 'Formerly Discussions' });
-  expect(named['coordination']).toMatchObject({ label: 'Linked threads', title: 'Formerly Thread links' });
+  expect(named['trace']).toMatchObject({ label: 'Processes', title: 'Processes, formerly Trace' });
+  expect(named['messages']).toMatchObject({ label: 'Messages', title: 'Messages, formerly Discussions' });
+  expect(named['coordination']).toMatchObject({ label: 'Linked threads', title: 'Linked threads, formerly Thread links' });
   // The two lists of work to do say whose work each holds, by name and by line: the project's or the thread's.
   expect(named['board-toggle']).toMatchObject({ label: 'Project board', hint: "The whole project's todos, in columns" });
-  expect(named['tasks']).toMatchObject({ label: 'Goal and todos', hint: "This thread's goal, loop, todos and watches", title: 'Formerly Task manager' });
+  expect(named['tasks']).toMatchObject({ label: 'Goal and todos', hint: "This thread's goal, loop, todos and watches", title: 'Goal and todos, formerly Task manager' });
   // Every row says in one plain line what it holds.
   for (const item of items.filter((one) => !one.separator)) expect(item.hint, item.id).toBeTruthy();
   expect(named['trace']?.hint).toBe(strings.rightPanel.roles.trace);
   expect(named['changes']?.hint).toBe(strings.rightPanel.roles.changes);
   expect(named['agent-browser']?.hint).toBe(strings.rightPanel.roles.browser);
   expect(named['terminal-toggle']?.hint).toBe(strings.rightPanel.roles.terminal);
-  expect(named['customize']).toMatchObject({ label: 'Customize', title: 'Formerly Choose the buttons' });
+  expect(named['customize']).toMatchObject({ label: 'Customize', title: 'Customize, formerly Choose the buttons' });
 });
 
 test('a phone, a mochi or a team thread lists what it can open, and an unreachable kind says why', () => {

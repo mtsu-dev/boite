@@ -38,8 +38,8 @@ export const fr: Translation = {
     },
     groups: { used: 'Utilisés dans ce fil', work: 'Travail', agents: 'Agents', tools: 'Outils' },
     formerly: {
-      trace: 'Anciennement Trace', tasks: 'Anciennement Gestionnaire de tâches', messages: 'Anciennement Discussions',
-      coordination: 'Anciennement Liens entre conversations', customize: 'Anciennement Choisir les boutons'
+      trace: '{name}, anciennement Trace', tasks: '{name}, anciennement Gestionnaire de tâches', messages: '{name}, anciennement Discussions',
+      coordination: '{name}, anciennement Liens entre conversations', customize: '{name}, anciennement Choisir les boutons'
     }
   }
 };

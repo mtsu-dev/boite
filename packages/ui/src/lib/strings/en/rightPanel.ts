@@ -41,10 +41,10 @@ export const strings = {
     },
     /** The launcher's groups: the panels this thread used, newest first, then every panel by family. */
     groups: { used: 'Used in this thread', work: 'Work', agents: 'Agents', tools: 'Tools' },
-    /** A renamed row's tooltip: the name it had before. */
+    /** A renamed row's tooltip: its name, then the name it had before. */
     formerly: {
-      trace: 'Formerly Trace', tasks: 'Formerly Task manager', messages: 'Formerly Discussions',
-      coordination: 'Formerly Thread links', customize: 'Formerly Choose the buttons'
+      trace: '{name}, formerly Trace', tasks: '{name}, formerly Task manager', messages: '{name}, formerly Discussions',
+      coordination: '{name}, formerly Thread links', customize: '{name}, formerly Choose the buttons'
     }
   }
 } as const;
