@@ -122,9 +122,9 @@ describe('worktrees.list', () => {
     expect(byPath(entries, gone)).toMatchObject({ missing: true, dirty: false, unmerged: false, branch: 'boite/gone' });
     expect(byPath(entries, manual)).toMatchObject({ branch: null, dirty: false, unmerged: false, missing: false });
 
-    // The git calls ran under the project's trace id.
+    // The sweep's git reads are Boite's own: they run under the project's id, out of its trace.
     const processes = await client.call('trace.get', { threadId: `worktrees:${project.id}` });
-    expect(processes.some((record) => record.exe === 'git')).toBe(true);
+    expect(processes.some((record) => record.exe === 'git')).toBe(false);
   });
 
   test('a detached HEAD with a commit on no ref is unmerged', async () => {

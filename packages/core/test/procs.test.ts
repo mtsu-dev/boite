@@ -8,6 +8,7 @@ import { createPosixPlatform } from '../src/platform/posix.ts';
 import type { ProcessPlatform } from '../src/platform/types.ts';
 import { NativeTie } from '../src/platform/linux-launcher.ts';
 import { Journal } from '../src/journal.ts';
+import { git } from '../src/git/read.ts';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -456,6 +457,26 @@ describe('procs', () => {
     expect(errors).toEqual(['ENOENT', 'ENOENT']);
     expect(harness.core.procs.liveCount(threadId)).toBe(0);
     expect(harness.core.journal.listProcesses(threadId, 10)).toEqual([]);
+  });
+
+  test('Boite\'s own git reads stay out of the thread\'s trace, which keeps what the agent ran', async () => {
+    const threadId = 'own-git-reads';
+    const outside = mkdtempSync(join(tmpdir(), 'boite-no-repo-'));
+    try {
+      const events: number[] = [];
+      const off = harness.core.bus.onAny((name, payload) => { if (name === 'process.started' && (payload as { threadId: string; pid: number }).threadId === threadId) events.push((payload as { pid: number }).pid); });
+      // Outside a repository it fails with exit 128, which read as the agent's failure.
+      const read = await git(harness.core, threadId, outside, ['rev-parse', 'HEAD']);
+      expect(read.code).not.toBe(0);
+      const agent = harness.core.procs.spawn(threadId, process.execPath, ['-e', ''], { cwd: outside });
+      await agent.exited;
+      await waitFor(() => harness.core.procs.liveCount(threadId) === 0, 5000);
+      off();
+      expect(harness.core.journal.listProcesses(threadId, 10).map(record => record.pid)).toEqual([agent.record.pid]);
+      expect(events).toEqual([agent.record.pid]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   test.skipIf(process.platform === 'win32')('off Windows a child that ignores SIGTERM still lets its thread stop', async () => {
