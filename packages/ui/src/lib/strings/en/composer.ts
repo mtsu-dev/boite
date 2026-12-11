@@ -16,6 +16,7 @@ export const strings = {
     undoNothing: 'Nothing to undo: wait for the agent to finish, and send or remove the queued messages first.',
     /** The toast after `/undo`, whose Undo puts the exchange back. */
     undone: 'Last exchange undone. Its message is back in the box.',
+    putBack: 'Put back',
     /** The `/redo` row, offered after `/undo` until the next message is sent, and its error when there is nothing to put back. */
     redoDescription: 'Put back the exchange /undo took back, with the file changes it made',
     redoNothing: 'Nothing to put back: /redo works after /undo, until you send another message.',

@@ -14,6 +14,7 @@ export const fr: Translation = {
     undoDescription: 'Annule le dernier échange et ses modifications de fichiers ; son message revient dans la zone de message',
     undoNothing: 'Rien à annuler : attendez que l’agent ait fini, et envoyez ou retirez d’abord les messages en attente.',
     undone: 'Dernier échange annulé. Son message est revenu dans la zone de message.',
+    putBack: 'Rétablir',
     redoDescription: 'Rétablit l’échange retiré par /undo, avec les modifications de fichiers qu’il a faites',
     redoNothing: 'Rien à rétablir : /redo fonctionne après /undo, tant que vous n’envoyez pas d’autre message.',
     filesPutBackTitle: 'Fichiers rétablis',

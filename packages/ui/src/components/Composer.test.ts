@@ -2038,6 +2038,20 @@ test('image references follow the caret, mixed attachments and removal without l
   expect(document.querySelector('[data-testid=composer-image-preview]')).toBeNull();
 });
 
+test('a picture sent with only its own mark in the box goes without the words [Image 1]', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+  input().focus();
+  input().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  paste(pngFile());
+  await waitFor(() => input().value === '[Image 1] ' && loaded());
+  const submit = vi.spyOn(store, 'submit');
+  press('Enter');
+  await waitFor(() => submit.mock.calls.length === 1);
+  expect(submit.mock.calls[0]![0]).toBe('');
+  expect(submit.mock.calls[0]![2]).toHaveLength(1);
+});
+
 test('a click on an image name in a box without the focus opens its preview and leaves the caret in the box', async ({ app: _app }) => {
   await store.open('t-trace');
   paste(pngFile('pic2.png'));
@@ -2780,6 +2794,8 @@ test('the toast after /undo and /redo put the same exchange back', async ({ app:
   };
   await undoLast();
   await waitFor(() => document.querySelector('[data-testid=undo-toast]')?.textContent?.includes(strings.composer.undone) === true);
+  // The button puts the exchange back: a second "Undo" beside "undone" would read as undoing it again.
+  expect(query('[data-testid=undo-action]').textContent).toBe(strings.composer.putBack);
   const calls = vi.spyOn(store.client!, 'call');
   query<HTMLButtonElement>('[data-testid=undo-action]').click();
   await waitFor(() => store.openThread!.messages.map(message => message.id).join() === shown.join());

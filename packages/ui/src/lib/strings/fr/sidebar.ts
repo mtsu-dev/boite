@@ -192,6 +192,7 @@ export const fr: Translation = {
     archivedToast: '« {title} » archivé',
     undo: 'Annuler',
     undoHint: 'Annuler (Ctrl+Z)',
+    undoKeyHint: (action: string) => `${action} (Ctrl+Z)`,
     draft: 'Nouveau fil',
     deleteDraft: 'Supprimer le brouillon',
     draftQueued: 'Démarre au retour de {machine}',

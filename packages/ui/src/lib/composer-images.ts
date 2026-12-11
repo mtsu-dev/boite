@@ -57,6 +57,11 @@ export function imageTextParts(text: string, attachments: Attachment[]) {
   return parts;
 }
 
+/** The box holds nothing but its pictures' own `[Image 1]` marks: the message goes as the pictures alone, never as those words. */
+export function imageReferencesOnly(text: string, attachments: Attachment[]): boolean {
+  return text.trim() !== '' && imageTextParts(text, attachments).every(part => part.attachment || !part.text.trim());
+}
+
 /** At the caret of the draft that took the picture, as it is taken: its tile loads while the typing goes on. */
 export function insertImageReference(store: Store, key: string) {
   const state = store.composerStates[key];
