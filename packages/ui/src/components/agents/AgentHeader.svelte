@@ -4,7 +4,7 @@
   import { moodOf, liveState, liveStep, waitingOn, type AgentsView } from '../../lib/agents.svelte';
   import { agentLifecycleItems, pickAgentLifecycle } from '../../lib/agent-menu';
   import { threadWait } from '../../lib/background';
-  import { dateTime } from '../../lib/schedule';
+  import { nextWakeLine } from '../../lib/schedule';
   import type { AgentPane } from '../../lib/store/layout.svelte';
   import type { Store } from '../../lib/store.svelte';
   import { fill, strings } from '../../lib/strings';
@@ -130,7 +130,7 @@
         {:else if state === 'paused' || state === 'archived'}
           <span class="agent-live-text">{labels.state[state]}</span>
         {:else if status?.nextWake}
-          <span class="agent-live-text">{fill(labels.nextWake, { name: status.nextWake.label, when: dateTime(status.nextWake.at, now) })}</span>
+          <span class="agent-live-text">{nextWakeLine(status.nextWake, now)}</span>
         {:else}
           <span class="agent-live-text">{agent.domain || labels.state.idle}</span>
         {/if}

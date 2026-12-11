@@ -443,7 +443,7 @@ export const strings = {
       screenEmpty: 'No screen open',
       screenEmptyHint: 'When it opens a browser, you can watch it here.',
     },
-    waitingOn: 'Waiting for you: {what}', nextWake: 'Next: {name}, {when}',
+    waitingOn: 'Waiting for you: {what}', nextWake: 'Next: {when}, {name}',
     today: {
       topic: 'its day', none: 'It has not woken on its own today.',
       wakes: { one: 'Woke on its own once today', many: 'Woke on its own {count} times today' },

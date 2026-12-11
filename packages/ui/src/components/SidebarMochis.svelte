@@ -5,7 +5,7 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { count } from '../lib/format';
-  import { dateTime } from '../lib/schedule';
+  import { nextWakeLine } from '../lib/schedule';
   import { minuteClock } from '../lib/clock.svelte';
   import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
@@ -165,7 +165,7 @@
       asking: waitingOn(machine.store, row.status?.threadId),
       problem: row.status?.problem,
       since: thread?.status === 'running' ? thread.runningSince ?? thread.progress?.since ?? null : null,
-      wake: wake ? fill(strings.agents.nextWake, { name: wake.label, when: dateTime(wake.at, minuteClock.now) }) : null
+      wake: wake ? nextWakeLine(wake, minuteClock.now) : null
     });
   }
   function selectedOf(entry: MochiEntry): boolean {

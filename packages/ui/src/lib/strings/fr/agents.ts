@@ -402,10 +402,10 @@ export const fr: Translation = {
       screenEmpty: 'Aucun écran ouvert',
       screenEmptyHint: 'Quand il ouvre un navigateur, vous le voyez ici.',
     },
-    waitingOn: 'Vous attend : {what}', nextWake: 'Prochain réveil : {name}, {when}',
+    waitingOn: 'Vous attend : {what}', nextWake: 'Prochain réveil : {when}, {name}',
     today: {
-      topic: 'sa journée', none: 'Il ne s’est pas réveillé seul aujourd’hui.',
-      wakes: { one: 'Réveillé seul une fois aujourd’hui', many: 'Réveillé seul {count} fois aujourd’hui' },
+      topic: 'sa journée', none: 'Il ne s’est pas réveillé de lui-même aujourd’hui.',
+      wakes: { one: 'S’est réveillé de lui-même une fois aujourd’hui', many: 'S’est réveillé de lui-même {count} fois aujourd’hui' },
       quiet: { one: 'une fois sans rien à signaler', many: '{count} fois sans rien à signaler' },
       cost: '{cost} dépensés aujourd’hui', costOf: '{cost} dépensés aujourd’hui. Au-delà de {budget}, ses réveils attendent demain',
     },
