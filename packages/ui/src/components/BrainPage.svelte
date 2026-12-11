@@ -143,8 +143,8 @@
     if (editing) void tick().then(() => { pathInput?.focus(); pathInput?.select(); });
   }
 
-  /** A folder path that breaks only after its separators, not inside a folder's name. */
-  const pathParts = (value: string) => value.split(/(?<=[\\/])/);
+  /** A folder path that breaks only after its separators, not inside a folder's name; a match, since Safari 15.4 has no lookbehind. */
+  const pathParts = (value: string) => value.match(/[^\\/]*[\\/]|[^\\/]+/g) ?? [value];
 
   /** The core's known entry errors (core/src/brain.ts) in words that say what to change. */
   function entryError(error: string): string {
