@@ -40,7 +40,8 @@ export interface CatalogTool { name: string; title?: string; description?: strin
 export interface CatalogEntry { server: string; tool: CatalogTool }
 
 /** A session with one real server, opened by the search for the agent. */
-interface Inner { session: string; protocol: string | null; instructions?: string }
+/** A server that keeps no session (`session` null) gets no session header and no `DELETE`. */
+interface Inner { session: string | null; protocol: string | null; instructions?: string }
 
 interface Gateway {
   id: string;
@@ -88,7 +89,9 @@ export class ToolSearch {
     if (request.method === 'DELETE') {
       if (gateway !== null) {
         this.#close(gateway);
-        for (const [server, inner] of gateway.inner) void inner.then(({ session }) => this.#send(gateway, server, null, { session, protocol: null }, 'DELETE')).catch(() => undefined);
+        for (const [server, inner] of gateway.inner) {
+          void inner.then(({ session }) => session === null ? null : this.#send(gateway, server, null, { session, protocol: null }, 'DELETE')).catch(() => undefined);
+        }
       }
       return new Response(null, { status: 204 });
     }
@@ -278,6 +281,8 @@ export class ToolSearch {
   async #request(gateway: Gateway, server: string, method: string, params: Record<string, unknown>, stream: EventStream | null = null, id = ++this.#ids, signal?: AbortSignal): Promise<McpMessage> {
     for (let attempt = 0; ; attempt += 1) {
       const inner = await this.#open(gateway, server);
+      // A call cancelled while its server started never reaches it.
+      signal?.throwIfAborted();
       try {
         const answer = await this.#send(gateway, server, { jsonrpc: '2.0', id, method, params }, inner, 'POST', stream, signal);
         if (answer === null) throw new Error(`the MCP server ${server} gave no answer`);
@@ -298,7 +303,6 @@ export class ToolSearch {
         const session = response.headers.get('mcp-session-id');
         const answer = await this.#read(gateway, server, response, id, null);
         if (answer?.error !== undefined) throw new Error(answer.error.message);
-        if (session === null) throw new Error(`the MCP server ${server} opened no session`);
         const result = isRecord(answer?.result) ? answer.result : {};
         const inner: Inner = {
           session, protocol: typeof result.protocolVersion === 'string' ? result.protocolVersion : null,
@@ -326,7 +330,7 @@ export class ToolSearch {
   #fetch(gateway: Gateway, server: string, method: string, message: McpMessage | null, inner: Inner | null, signal?: AbortSignal): Promise<Response> {
     const headers = new Headers({ authorization: gateway.authorization, accept: 'application/json, text/event-stream' });
     if (message !== null) headers.set('content-type', 'application/json');
-    if (inner !== null) headers.set('mcp-session-id', inner.session);
+    if (inner?.session) headers.set('mcp-session-id', inner.session);
     if (inner?.protocol) headers.set('mcp-protocol-version', inner.protocol);
     const request = new Request('http://127.0.0.1/', { method, headers, ...(message === null ? {} : { body: JSON.stringify(message) }), ...(signal ? { signal } : {}) });
     return this.#route(request, `${gateway.target.id}/${encodeURIComponent(server)}`);

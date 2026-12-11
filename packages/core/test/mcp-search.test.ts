@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { LAZY_MCP_ROUTE, type StdioServer } from '../src/mcp/lazy.ts';
 import { compactSchema, rankTools, SCHEMA_MAX, SEARCH_MAX } from '../src/mcp/search.ts';
@@ -128,6 +128,52 @@ test('an agent without its own tool search gets two tools that find and call the
   expect((await post(url, token, { jsonrpc: '2.0', id: 8, method: 'tools/list', params: {} }, session)).status).toBe(404);
   await waitFor(() => lazy.running() === 0, 10000);
 }, 30000);
+
+test('a call cancelled while its server starts never reaches it', async () => {
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const token = harness.core.agents.tokenFor(threadId as never);
+  const starts = join(harness.dataDir, 'starts.txt');
+  const calls = join(harness.dataDir, 'calls.txt');
+  const servers = new Map<string, StdioServer>([['slow', { command: process.execPath, args: [FIXTURE], env: { LAZY_MCP_STARTS: starts, LAZY_MCP_CALLS: calls, LAZY_MCP_INIT_DELAY_MS: '1000' } }]]);
+  const registration = harness.core.lazyMcp.register(threadId as never, harness.dataDir, { ...process.env }, servers, new Map(), true);
+  const url = registration.entries.mcp!.url;
+  const session = (await post(url, token, { jsonrpc: '2.0', id: 0, method: 'initialize', params: INIT })).session!;
+  const pending = post(url, token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'call', arguments: { server: 'slow', tool: 'echo', arguments: {} } } }, session);
+  await waitFor(() => existsSync(starts), 5000);
+  expect((await post(url, token, { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } }, session)).status).toBe(202);
+  expect((await pending).messages.filter(message => message.id === 1)).toEqual([]);
+  await Bun.sleep(500);
+  expect(existsSync(calls)).toBe(false);
+  harness.core.lazyMcp.release(registration.id);
+}, 20000);
+
+test('a managed HTTP server that keeps no session is searched and called', async () => {
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const token = harness.core.agents.tokenFor(threadId as never);
+  const remote = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    const { id, method } = await request.json() as { id?: number; method: string };
+    if (id === undefined) return new Response(null, { status: 202 });
+    const result = method === 'initialize' ? { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'remote', version: '1' } }
+      : method === 'tools/list' ? { tools: [{ name: 'remote_echo', inputSchema: { type: 'object' } }] }
+      : { content: [{ type: 'text', text: 'ran' }] };
+    return Response.json({ jsonrpc: '2.0', id, result });
+  } });
+  try {
+    const managed = new Map([['remote', { id: 'remote-test', name: 'Remote', url: remote.url.href, headers: {}, redact: (text: string) => text }]]);
+    const registration = harness.core.lazyMcp.register(threadId as never, harness.dataDir, {}, new Map(), managed as never, true);
+    const url = registration.entries.mcp!.url;
+    const session = (await post(url, token, { jsonrpc: '2.0', id: 0, method: 'initialize', params: INIT })).session!;
+    const found = JSON.parse(textOf(await post(url, token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search', arguments: { query: 'remote echo' } } }, session)));
+    expect(found.tools[0]).toMatchObject({ server: 'remote', tool: 'remote_echo' });
+    const called = await post(url, token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'call', arguments: { server: 'remote', tool: 'remote_echo' } } }, session);
+    expect(textOf(called)).toBe('ran');
+    harness.core.lazyMcp.release(registration.id);
+  } finally {
+    remote.stop(true);
+  }
+});
 
 test('a session without servers gets no search entry; one with search off keeps every server', async () => {
   const client = await harness.connect();
