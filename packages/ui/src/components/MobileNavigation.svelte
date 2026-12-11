@@ -13,6 +13,7 @@
   import type { Store } from '../lib/store.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
   import { fill, strings } from '../lib/strings';
+  import { seedPaletteQuery } from '../lib/palette-typeahead';
   import { count, projectName } from '../lib/format';
   import { mobileOverlay } from '../lib/mobile-history';
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
@@ -374,8 +375,9 @@
       {#if store.page === 'chat' && headerList === 'threads' && groups.length}<span class="display"><DisplayOptions entries={groups} target={undefined} owner={store} prefix="mobile-" compact filters={filters} {atWork} onaddproject={store.addsProjects ? addProject : undefined} /></span>{/if}
     </div>
     <button type="button" class="ghost icon" data-testid="mobile-search-close" aria-label={strings.mobile.clearSearch} onclick={closeSearch}><X size={20} /></button>
-    {#if store.page === 'chat' && headerList === 'threads'}
-      <button type="button" class="ghost global-search" data-testid="mobile-global-search" onclick={() => { closeSearch(); store.paletteOpen = true; }}><Search size={15} aria-hidden="true" /><span>{strings.palette.searchAll}</span></button>
+    {#if store.page === 'chat' && (headerList === 'threads' || headerList === 'activity')}
+      <!-- The whole search starts on the words typed here: they are its first query. -->
+      <button type="button" class="ghost global-search" data-testid="mobile-global-search" onclick={() => { const words = search; closeSearch(); seedPaletteQuery(words); store.paletteOpen = true; }}><Search size={15} aria-hidden="true" /><span>{strings.palette.searchAll}</span></button>
     {/if}
   {:else}
   <!-- The page's name, then the machine, the display menu and the search on its row; the places themselves are the bottom bar's. -->

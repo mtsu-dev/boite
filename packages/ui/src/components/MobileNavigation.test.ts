@@ -11,6 +11,7 @@ import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
 import { whipEntry } from '../lib/whip-entry.svelte';
 import { announcements } from '../lib/announcements.svelte';
+import { takePaletteKeys } from '../lib/palette-typeahead';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -673,4 +674,22 @@ test('a conversation archived or marked done while read leaves the phone on its 
   await settle();
   expect([store.openThread?.id === other.id, store.threads.some(t => t.id === other.id)]).toEqual([false, false]);
   expect(screen).toBe('threads');
+});
+
+test('Search all opens the whole search on the words typed in the list filter, from Threads and from Activity', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  for (const screen of ['threads', 'activity'] as const) {
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen } });
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=mobile-search-open]')!.click(); await settle();
+    const field = document.querySelector<HTMLInputElement>('[data-testid=mobile-search]')!;
+    field.value = 'orchard'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=mobile-global-search]')!.click(); await settle();
+    expect(store.paletteOpen).toBe(true);
+    expect(takePaletteKeys().text).toBe('orchard');
+    expect(document.querySelector('[data-testid=mobile-search]')).toBeNull();
+    store.paletteOpen = false;
+    await unmount(mounted); mounted = undefined;
+  }
 });

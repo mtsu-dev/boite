@@ -10,6 +10,8 @@ let held = '';
 let returnTo: HTMLElement | null = null;
 let cancel: (() => void) | null = null;
 let wanted: () => boolean = () => false;
+/** A search typed elsewhere before the palette opened (a phone list's filter): its field starts with it. */
+let seeded = '';
 
 function onKey(event: KeyboardEvent): void {
   // Closed before it ever drew (its code could not load): the keys go where they always did.
@@ -41,9 +43,15 @@ export function holdPaletteKeys(open: () => boolean, onescape: () => void): void
   window.addEventListener('keydown', onKey, true);
 }
 
+/** Opens the palette on a query typed elsewhere: "Search all" carries the list filter's words. */
+export function seedPaletteQuery(text: string): void {
+  seeded = text;
+}
+
 /** The palette's search field, open: what was typed for it and what had the keyboard before. */
 export function takePaletteKeys(): { text: string; returnTo: HTMLElement | null } {
-  const taken = { text: held, returnTo };
+  const taken = { text: seeded + held, returnTo };
+  seeded = '';
   if (cancel) window.removeEventListener('keydown', onKey, true);
   cancel = null;
   wanted = () => false;
