@@ -181,6 +181,12 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   search.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => document.querySelector('[data-testid=settings-search-results], [data-testid=settings-search-empty]') !== null);
   expect([...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes(strings.controls.heading))).toBe(false);
+  // The Display card's own rows are found by name, not only its accent and language.
+  for (const row of [strings.settings.theme, strings.settings.chatWidth, strings.settings.colors.title]) {
+    search.value = row;
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes(row)));
+  }
   search.value = strings.settings.tabs.appearance;
   search.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(shown('settings-search-results'));
