@@ -311,7 +311,7 @@
     contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, [
       { id: 'bot', label: strings.agents.newAgent },
       ...(teamsOn && store.owner ? [{ id: 'team', label: strings.teamChat.newTeam }] : []),
-      ...(store.owner ? [separator('sep-engine'), { id: 'engine', label: strings.agents.engineSettings }] : [])
+      ...(store.owner ? [separator('sep-engine'), { id: 'engine', label: strings.agents.engineSettings, hint: strings.agents.engineSettingsHint }] : [])
     ], id => { if (id === 'bot') newBot(store); else if (id === 'team') newTeam(store); else botEngine(store); }, anchor);
   }
 </script>
