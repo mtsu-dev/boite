@@ -48,6 +48,8 @@ export const strings = {
     /** A phone's Settings home: what Voice holds now, before its chevron. */
     homeOn: 'On',
     homeOff: 'Off',
+    /** Voice dictation switched on, with no engine ready on that machine. */
+    homeNotSetUp: 'Not set up',
     /** The muted line under a switch: what turning it on does. */
     effects: {
       groupWorking: 'Threads at work fold under Working, so the ones that need you stay in view',

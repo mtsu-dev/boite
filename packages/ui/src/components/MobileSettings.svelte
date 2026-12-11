@@ -48,6 +48,7 @@
   import { PageScope, providePageScope } from '../lib/page-scope.svelte';
   import { readTheme } from '../lib/theme';
   import { activeLocale } from '../lib/i18n.svelte';
+  import { voice as voicePrefs } from '../lib/voice-prefs.svelte';
 
   /**
    * `target` is the machine the settings bar picked, `store` this window's:
@@ -215,7 +216,7 @@
         <h2 class="family-head ui-label" id="mobile-family-app">{strings.settings.families.app}</h2>
         <div class="rows">
           {@render row('settings-tab-general', strings.settings.tabs.general, () => store.showSettings('general'), 'general')}
-          {@render row('settings-tab-voice', strings.speech.heading, () => store.showSettings('voice'), 'voice', voiceReady === null ? undefined : voiceReady ? strings.settings.homeOn : strings.settings.homeOff)}
+          {@render row('settings-tab-voice', strings.speech.heading, () => store.showSettings('voice'), 'voice', !voicePrefs.current.enabled ? strings.settings.homeOff : voiceReady === null ? undefined : voiceReady ? strings.settings.homeOn : strings.settings.homeNotSetUp)}
           {@render row('settings-tab-appearance', strings.settings.tabs.appearance, () => store.showSettings('appearance'), 'appearance', appearance)}
         </div>
       </section>

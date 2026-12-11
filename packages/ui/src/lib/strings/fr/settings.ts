@@ -48,6 +48,7 @@ export const fr: Translation = {
     notificationsHeading: 'Notifications',
     homeOn: 'Activée',
     homeOff: 'Désactivée',
+    homeNotSetUp: 'Pas configurée',
     effects: {
       groupWorking: 'Les fils au travail se replient sous En cours, ceux qui vous attendent restent en vue',
       groupIdle: 'Les projets où rien ne tourne se replient dans Inactifs, ceux sans fil dans Aucun fil',
