@@ -3,6 +3,9 @@
 Most actions in Boite have a keyboard shortcut, and you can change any of
 them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 
+When Tab or an arrow key lands on a button drawn as an icon, such as Send or
+the context meter, its name shows just above it, as when the mouse rests on it.
+
 ## Default shortcuts
 
 | Shortcut | What it does |

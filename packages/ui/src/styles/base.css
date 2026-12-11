@@ -131,3 +131,19 @@ a {
 [data-more-below] {
   mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent);
 }
+
+/* A control's name over it while the keyboard is on it (`lib/focus-names.ts`), as its tooltip is for the mouse. */
+.focus-name {
+  position: fixed;
+  z-index: var(--z-window-resize);
+  max-width: min(320px, calc(100vw - 8px));
+  padding: 3px 8px;
+  border: 1px solid var(--overlay-edge);
+  border-radius: var(--radius-sm);
+  background: var(--overlay-surface);
+  box-shadow: var(--shadow-overlay);
+  color: var(--color-foreground);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  pointer-events: none;
+}
