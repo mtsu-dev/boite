@@ -16,7 +16,9 @@
     annotations,
     allAnnotations,
     activeStroke = null,
+    pendingPin = null,
     onselect,
+    onenteredit,
     ondragstart,
     onresizestart,
     onpinclick,
@@ -39,7 +41,9 @@
     annotations: readonly DesignAnnotation[];
     allAnnotations: readonly DesignAnnotation[];
     activeStroke?: DesignStrokePoint[] | null;
+    pendingPin?: { x: number; y: number; stroke?: DesignStrokePoint[] } | null;
     onselect: () => void;
+    onenteredit?: () => void;
     ondragstart: (e: PointerEvent) => void;
     onresizestart: (e: PointerEvent) => void;
     onpinclick: (x: number, y: number) => void;
@@ -55,6 +59,7 @@
 
   let iframeEl = $state<HTMLIFrameElement | undefined>(undefined);
   let drawing = false;
+  let selectDragOrigin: { x: number; y: number; event: PointerEvent } | null = null;
 
   $effect(() => {
     onregisteriframe(iframeEl ?? null);
@@ -75,6 +80,10 @@
     if (tool === 'hand' || e.button !== 0) return;
     e.stopPropagation();
     onselect();
+    if (tool === 'select') {
+      if (owner) selectDragOrigin = { x: e.clientX, y: e.clientY, event: e };
+      return;
+    }
     const pt = localPoint(e);
     if (tool === 'pin') {
       onpinclick(pt.x, pt.y);
@@ -88,12 +97,21 @@
   }
 
   function onShieldMove(e: PointerEvent): void {
+    if (selectDragOrigin) {
+      if (Math.hypot(e.clientX - selectDragOrigin.x, e.clientY - selectDragOrigin.y) >= 4) {
+        const startEvent = selectDragOrigin.event;
+        selectDragOrigin = null;
+        ondragstart(startEvent);
+      }
+      return;
+    }
     if (!drawing) return;
     const pt = localPoint(e);
     onstrokemove(pt.x, pt.y);
   }
 
   function onShieldUp(e: PointerEvent): void {
+    selectDragOrigin = null;
     if (!drawing) return;
     drawing = false;
     try {
@@ -131,7 +149,7 @@
       if (owner && tool !== 'hand') ondragstart(e);
     }}
   >
-    <span class="ab-title">{frame.title}</span>
+    <span class="ab-title" title={frame.title}>{frame.title}</span>
     <span class="ab-dim">{frame.width}×{frame.height}</span>
     <div class="ab-actions" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
       <button type="button" class="ab-btn" title={strings.design.frameBezel} aria-label={strings.design.frameBezel} onclick={ontogglebezel}>
@@ -168,12 +186,20 @@
         class:cursor-pin={tool === 'pin'}
         class:cursor-draw={tool === 'draw'}
         class:cursor-hand={tool === 'hand'}
+        class:cursor-select={tool === 'select'}
         role="presentation"
         onpointerdown={onShieldDown}
         onpointermove={onShieldMove}
         onpointerup={onShieldUp}
         onpointercancel={onShieldUp}
         onlostpointercapture={onShieldUp}
+        ondblclick={(e) => {
+          if (tool === 'select' && owner && onenteredit) {
+            e.stopPropagation();
+            onselect();
+            onenteredit();
+          }
+        }}
       ></div>
     {/if}
 
@@ -183,6 +209,9 @@
           <path class="stroke-line" d={strokePath(ann.stroke)} />
         {/if}
       {/each}
+      {#if pendingPin?.stroke && pendingPin.stroke.length > 1}
+        <path class="stroke-line active" d={strokePath(pendingPin.stroke)} />
+      {/if}
       {#if activeStroke && activeStroke.length > 1}
         <path class="stroke-line active" d={strokePath(activeStroke)} />
       {/if}
@@ -205,6 +234,10 @@
         </button>
       {/if}
     {/each}
+
+    {#if pendingPin}
+      <span class="pin-dot pending" style="left: {pendingPin.x}px; top: {pendingPin.y}px;" aria-hidden="true">•</span>
+    {/if}
 
     {#if owner && selected}
       <div
@@ -231,14 +264,22 @@
   }
 
   .ab-head {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 4px * var(--inv-k, 1));
+    width: calc(100% / var(--inv-k, 1));
+    min-width: 140px;
+    transform: scale(var(--inv-k, 1));
+    transform-origin: bottom left;
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 4px 4px;
+    gap: 6px;
+    height: 26px;
+    padding: 0 2px;
     cursor: grab;
     color: var(--color-muted-foreground);
     font-size: 12px;
+    z-index: 4;
   }
 
   .ab-head:active {
@@ -255,30 +296,33 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    min-width: 0;
   }
 
   .ab-dim {
     font-size: 11px;
     font-variant-numeric: tabular-nums;
     color: var(--color-subtle);
+    flex-shrink: 0;
   }
 
   .ab-actions {
     margin-left: auto;
-    display: flex;
+    display: none;
     gap: 2px;
-    opacity: 0;
-    transition: opacity var(--dur-1);
+    flex-shrink: 0;
   }
 
   .artboard:hover .ab-actions,
   .artboard.selected .ab-actions {
-    opacity: 1;
+    display: flex;
   }
 
   .ab-btn {
     width: 22px;
     height: 22px;
+    padding: 0;
+    flex-shrink: 0;
     border: none;
     background: var(--color-surface);
     color: var(--color-muted-foreground);
@@ -288,13 +332,15 @@
     cursor: pointer;
   }
 
-  .ab-btn:hover {
+  .ab-btn:hover:not(:disabled) {
     background: var(--color-hover);
     color: var(--color-foreground);
   }
 
-  .ab-btn.danger:hover {
+  .ab-btn.danger:hover:not(:disabled) {
     color: var(--color-danger);
+    background: var(--color-hover);
+    border-color: transparent;
   }
 
   .ab-stage {
@@ -337,6 +383,10 @@
     background: transparent;
   }
 
+  .shield.cursor-select {
+    cursor: default;
+  }
+
   .shield.cursor-pin,
   .shield.cursor-draw {
     cursor: crosshair;
@@ -361,6 +411,7 @@
     stroke-width: 3;
     stroke-linecap: round;
     stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
   }
 
   .stroke-line.active {
@@ -370,9 +421,11 @@
   .pin-dot {
     position: absolute;
     z-index: 5;
-    transform: translate(-50%, -50%);
+    transform: translate(-50%, -50%) scale(var(--inv-k, 1));
     width: 24px;
     height: 24px;
+    padding: 0;
+    line-height: 1;
     border-radius: 999px;
     border: 2px solid var(--color-surface);
     background: var(--color-accent);
@@ -385,12 +438,25 @@
     box-shadow: 0 3px 10px color-mix(in srgb, var(--color-background) 50%, transparent);
   }
 
+  .pin-dot:hover:not(:disabled) {
+    background: var(--color-control-primary-hover);
+    transform: translate(-50%, -50%) scale(calc(var(--inv-k, 1) * 1.1));
+  }
+
+  .pin-dot.pending {
+    pointer-events: none;
+    background: var(--color-live);
+    color: var(--color-accent-ink);
+  }
+
   .resize-handle {
     position: absolute;
     right: 0;
     bottom: 0;
     width: 16px;
     height: 16px;
+    transform: scale(var(--inv-k, 1));
+    transform-origin: bottom right;
     z-index: 6;
     cursor: nwse-resize;
     background: linear-gradient(135deg, transparent 50%, var(--color-accent) 50%);

@@ -40,7 +40,7 @@
     canRedo: boolean;
     ontweak: (tweak: DesignTweak, nextValue: string, commit: boolean) => void;
     onextract: () => void;
-    onpatchstyle: (prop: string, value: string) => void;
+    onpatchstyle: (prop: string, value: string, commit: boolean) => void;
     onpatchtext: (text: string) => void;
     onduplicateel: () => void;
     ondeleteel: () => void;
@@ -92,16 +92,16 @@
 <aside class="inspector" class:overlay={narrow} data-testid="design-inspector">
   <div class="tabs" role="tablist">
     <button type="button" role="tab" aria-selected={tab === 'tweaks'} class:active={tab === 'tweaks'} onclick={() => (tab = 'tweaks')}>
-      {strings.design.tabTweaks}
+      <span class="tab-label">{strings.design.tabTweaks}</span>
       {#if doc.tweaks.length > 0}<span class="badge">{doc.tweaks.length}</span>{/if}
     </button>
     {#if owner}
       <button type="button" role="tab" aria-selected={tab === 'edit'} class:active={tab === 'edit'} onclick={() => (tab = 'edit')}>
-        {strings.design.tabEdit}
+        <span class="tab-label">{strings.design.tabEdit}</span>
       </button>
     {/if}
     <button type="button" role="tab" aria-selected={tab === 'pins'} class:active={tab === 'pins'} onclick={() => (tab = 'pins')}>
-      {strings.design.tabPins}
+      <span class="tab-label">{strings.design.tabPins}</span>
       {#if openPins.length > 0}<span class="badge accent">{openPins.length}</span>{/if}
     </button>
     {#if narrow && onclose}
@@ -237,7 +237,8 @@
             <input
               type="color"
               value={rgbToHex(selectedElement.styles.color) ?? resolveTokenHex('--color-foreground')}
-              oninput={(e) => onpatchstyle('color', (e.currentTarget as HTMLInputElement).value)}
+              oninput={(e) => onpatchstyle('color', (e.currentTarget as HTMLInputElement).value, false)}
+              onchange={(e) => onpatchstyle('color', (e.currentTarget as HTMLInputElement).value, true)}
             />
           </label>
           <label class="field">
@@ -245,7 +246,8 @@
             <input
               type="color"
               value={rgbToHex(selectedElement.styles.backgroundColor) ?? resolveTokenHex('--color-background')}
-              oninput={(e) => onpatchstyle('backgroundColor', (e.currentTarget as HTMLInputElement).value)}
+              oninput={(e) => onpatchstyle('backgroundColor', (e.currentTarget as HTMLInputElement).value, false)}
+              onchange={(e) => onpatchstyle('backgroundColor', (e.currentTarget as HTMLInputElement).value, true)}
             />
           </label>
         </div>
@@ -257,7 +259,7 @@
               type="text"
               class="text-in"
               value={selectedElement.styles.fontSize}
-              onchange={(e) => onpatchstyle('fontSize', (e.currentTarget as HTMLInputElement).value)}
+              onchange={(e) => onpatchstyle('fontSize', (e.currentTarget as HTMLInputElement).value, true)}
             />
           </label>
           <label class="field">
@@ -266,7 +268,7 @@
               type="text"
               class="text-in"
               value={selectedElement.styles.fontWeight}
-              onchange={(e) => onpatchstyle('fontWeight', (e.currentTarget as HTMLInputElement).value)}
+              onchange={(e) => onpatchstyle('fontWeight', (e.currentTarget as HTMLInputElement).value, true)}
             />
           </label>
         </div>
@@ -278,7 +280,7 @@
               type="text"
               class="text-in"
               value={selectedElement.styles.padding}
-              onchange={(e) => onpatchstyle('padding', (e.currentTarget as HTMLInputElement).value)}
+              onchange={(e) => onpatchstyle('padding', (e.currentTarget as HTMLInputElement).value, true)}
             />
           </label>
           <label class="field">
@@ -287,7 +289,7 @@
               type="text"
               class="text-in"
               value={selectedElement.styles.gap}
-              onchange={(e) => onpatchstyle('gap', (e.currentTarget as HTMLInputElement).value)}
+              onchange={(e) => onpatchstyle('gap', (e.currentTarget as HTMLInputElement).value, true)}
             />
           </label>
         </div>
@@ -298,7 +300,7 @@
             type="text"
             class="text-in"
             value={selectedElement.styles.borderRadius}
-            onchange={(e) => onpatchstyle('borderRadius', (e.currentTarget as HTMLInputElement).value)}
+            onchange={(e) => onpatchstyle('borderRadius', (e.currentTarget as HTMLInputElement).value, true)}
           />
         </label>
 
@@ -358,7 +360,7 @@
 
 <style>
   .inspector {
-    width: 248px;
+    width: 268px;
     flex: none;
     display: flex;
     flex-direction: column;
@@ -380,7 +382,7 @@
     align-items: center;
     border-bottom: 1px solid var(--color-border);
     padding: 4px;
-    gap: 4px;
+    gap: 3px;
   }
 
   .tabs button.close-btn {
@@ -390,8 +392,10 @@
   }
 
   .tabs button {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
     height: 28px;
+    padding: 0 5px;
     border: none;
     background: transparent;
     color: var(--color-muted-foreground);
@@ -403,6 +407,12 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
+    overflow: hidden;
+  }
+
+  .tabs button:hover:not(:disabled) {
+    background: var(--color-hover);
+    color: var(--color-foreground);
   }
 
   .tabs button.active {
@@ -410,8 +420,21 @@
     color: var(--color-foreground);
   }
 
+  .tabs button.active:hover:not(:disabled) {
+    background: var(--color-surface-2);
+  }
+
+  .tab-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
   .badge {
+    flex: none;
     font-size: 10px;
+    line-height: 1.3;
     padding: 1px 5px;
     border-radius: 999px;
     background: var(--color-hover);
@@ -436,6 +459,7 @@
   .send-btn {
     width: 100%;
     height: 30px;
+    padding: 0 10px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--color-border);
     background: var(--color-surface-2);
@@ -447,12 +471,21 @@
     justify-content: center;
     gap: 6px;
     cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .action-row:hover:not(:disabled) {
+    background: var(--color-hover);
   }
 
   .send-btn:not(:disabled) {
     background: var(--color-accent);
     color: var(--color-accent-ink);
     border-color: transparent;
+  }
+
+  .send-btn:not(:disabled):hover {
+    background: var(--color-control-primary-hover);
   }
 
   .send-btn:disabled {
@@ -519,6 +552,7 @@
   }
 
   input[type='color'] {
+    flex: none;
     width: 28px;
     height: 26px;
     padding: 1px;
@@ -530,6 +564,10 @@
 
   input[type='range'] {
     flex: 1;
+    height: 22px;
+    padding: 0;
+    border: none;
+    background: transparent;
     accent-color: var(--color-accent);
   }
 
@@ -560,6 +598,9 @@
   }
 
   .choice {
+    height: auto;
+    min-height: 24px;
+    line-height: 1.2;
     padding: 3px 8px;
     font-size: 11px;
     border-radius: var(--radius-sm);
@@ -569,10 +610,18 @@
     cursor: pointer;
   }
 
+  .choice:hover:not(:disabled) {
+    background: var(--color-hover);
+  }
+
   .choice.active {
     border-color: var(--color-accent);
     background: var(--color-accent-soft);
     color: var(--color-accent);
+  }
+
+  .choice.active:hover:not(:disabled) {
+    background: var(--color-accent-soft);
   }
 
   .undo-bar,
@@ -589,6 +638,12 @@
     gap: 4px;
     font-size: 11px;
     color: var(--color-muted-foreground);
+  }
+
+  .field > span {
+    margin: 0;
+    font-size: 11px;
+    color: inherit;
   }
 
   .el-head {
@@ -646,6 +701,10 @@
     cursor: pointer;
   }
 
+  .mini-btn:hover:not(:disabled) {
+    background: var(--color-hover);
+  }
+
   .mini-btn:disabled {
     opacity: 0.45;
     cursor: default;
@@ -653,6 +712,13 @@
 
   .mini-btn.danger {
     color: var(--color-danger);
+    border-color: var(--color-border);
+  }
+
+  .mini-btn.danger:hover:not(:disabled) {
+    border-color: var(--color-danger);
+    color: var(--color-danger);
+    background: var(--color-hover);
   }
 
   .pin-card {
@@ -668,27 +734,51 @@
 
   .pin-main {
     width: 100%;
+    height: auto;
+    min-width: 0;
     text-align: left;
     border: none;
+    border-radius: 0;
     background: transparent;
-    padding: 8px;
+    padding: 8px 10px;
     cursor: pointer;
     display: flex;
     flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
     gap: 4px;
+    font-weight: 400;
+    white-space: normal;
+    overflow-wrap: anywhere;
     color: var(--color-foreground);
+  }
+
+  .pin-main:hover:not(:disabled) {
+    background: var(--color-hover);
   }
 
   .pin-meta {
     display: flex;
     justify-content: space-between;
+    align-items: baseline;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
     font-size: 11px;
     color: var(--color-muted-foreground);
   }
 
   .pin-num {
+    flex: none;
     font-weight: 600;
     color: var(--color-accent);
+  }
+
+  .pin-frame {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
   }
 
   .pin-sel {
@@ -697,18 +787,21 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    max-width: 100%;
   }
 
   .pin-text {
     margin: 0;
     font-size: 12px;
-    line-height: 1.4;
+    line-height: 1.45;
+    word-break: break-word;
   }
 
   .pin-foot {
     display: flex;
     justify-content: space-between;
-    padding: 4px 8px 6px;
+    align-items: center;
+    padding: 5px 8px;
     border-top: 1px solid var(--color-border);
   }
 </style>

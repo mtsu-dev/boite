@@ -187,13 +187,54 @@ test('tweak drag updates live without reloading srcdoc and commit persists clean
     flushSync();
     expect(iframe.getAttribute('srcdoc')).toBe(beforeSrcdoc);
 
-    // Committing (change) persists to FakeClient cleanly with zero error toast
+    // Committing (change) persists cleanly without DataCloneError or reloading srcdoc
     slider!.dispatchEvent(new Event('change', { bubbles: true }));
     await vi.waitFor(async () => {
       const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
       expect(bundle.document.tweaks.some((t) => t.value === '20px')).toBe(true);
     });
+    expect(iframe.getAttribute('srcdoc')).toBe(beforeSrcdoc);
     expect(document.querySelector('.toast.error')).toBeNull();
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('live iframe edit persists without reloading srcdoc, while undo restores previous srcdoc', async () => {
+  const ctx = await setup(1200);
+  try {
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('[data-testid=design-artboard] iframe')).toHaveLength(2);
+    });
+    const iframe = document.querySelector<HTMLIFrameElement>('[data-testid=design-artboard] iframe')!;
+    const beforeSrcdoc = iframe.getAttribute('srcdoc') ?? '';
+    const nonce = /NONCE\s*=\s*"([^"]+)"/.exec(beforeSrcdoc)![1]!;
+
+    // Live edit emitted by bridge persists via RPC without rewriting srcdoc
+    const editedHtml = '<!doctype html><html><body><h1>Edited Live</h1></body></html>';
+    window.dispatchEvent(new MessageEvent('message', {
+      source: iframe.contentWindow,
+      data: {
+        channel: 'boite-design-bridge',
+        nonce,
+        frameId: 'desktop',
+        type: 'edited',
+        html: editedHtml,
+      },
+    }));
+    await vi.waitFor(async () => {
+      const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
+      expect(bundle.frames.desktop).toBe(editedHtml);
+    });
+    expect(iframe.getAttribute('srcdoc')).toBe(beforeSrcdoc);
+
+    // Undo (Ctrl+Z) restores the previous HTML in both persistence and iframe srcdoc
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    await vi.waitFor(async () => {
+      const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
+      expect(bundle.frames.desktop).not.toBe(editedHtml);
+    });
+    expect(iframe.getAttribute('srcdoc')).not.toContain('Edited Live');
   } finally {
     await ctx.cleanup();
   }

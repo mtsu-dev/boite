@@ -31,13 +31,21 @@ export interface DesignBridgeMessage {
   channel: 'boite-design-bridge';
   nonce: string;
   frameId: string;
-  type: 'picked' | 'selected' | 'edited';
+  type: 'picked' | 'selected' | 'edited' | 'wheel';
   selector?: string;
   tag?: string;
   text?: string;
   bounds?: { x: number; y: number; width: number; height: number };
   styles?: SelectedElementInfo['styles'];
   html?: string;
+  deltaX?: number;
+  deltaY?: number;
+  deltaMode?: number;
+  clientX?: number;
+  clientY?: number;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
 }
 
 function resolveAssetUrl(url: string, httpOrigin: string): string {
@@ -112,12 +120,23 @@ function describe(el){
     }
   };
 }
+function emitSelected(el){
+  if(!el||el.nodeType!==1)return;
+  var info=describe(el);
+  parent.postMessage({channel:'boite-design-bridge',nonce:NONCE,frameId:FID,type:'selected',selector:info.selector,tag:info.tag,text:info.text,bounds:info.bounds,styles:info.styles},'*');
+}
 function emitHtml(){
   var clone=document.documentElement.cloneNode(true);
   clone.querySelectorAll('[data-boite-bridge],[data-boite-overlay],[data-boite-tokens]').forEach(function(n){n.remove()});
   clone.querySelectorAll('[contenteditable]').forEach(function(n){n.removeAttribute('contenteditable')});
   parent.postMessage({channel:'boite-design-bridge',nonce:NONCE,frameId:FID,type:'edited',html:'<!doctype html>\\n'+clone.outerHTML},'*');
 }
+document.addEventListener('wheel',function(e){
+  if(e.ctrlKey||e.metaKey||mode!=='idle'){
+    e.preventDefault();
+    parent.postMessage({channel:'boite-design-bridge',nonce:NONCE,frameId:FID,type:'wheel',deltaX:e.deltaX,deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY,ctrlKey:e.ctrlKey,metaKey:e.metaKey,shiftKey:e.shiftKey},'*');
+  }
+},{passive:false});
 document.addEventListener('pointermove',function(e){
   if(mode!=='pick'&&mode!=='edit')return;
   var t=e.target;
@@ -139,7 +158,7 @@ document.addEventListener('dblclick',function(e){
   if(!t||t.nodeType!==1||t.hasAttribute('data-boite-overlay'))return;
   e.preventDefault();e.stopPropagation();
   sel=t;t.setAttribute('contenteditable','true');t.focus();
-  var done=function(){t.removeAttribute('contenteditable');t.removeEventListener('blur',done);emitHtml();};
+  var done=function(){t.removeAttribute('contenteditable');t.removeEventListener('blur',done);emitSelected(t);emitHtml();};
   t.addEventListener('blur',done);
 },true);
 window.addEventListener('message',function(e){
@@ -151,11 +170,11 @@ window.addEventListener('message',function(e){
   }else if(m.type==='highlight'&&m.selector){
     try{var el=document.querySelector(m.selector);if(el){el.scrollIntoView({block:'center',behavior:'smooth'});showRect(el);setTimeout(function(){if(mode==='idle'&&box)box.style.display='none';},1600);}}catch(err){}
   }else if(m.type==='patch-style'&&sel&&m.prop){
-    sel.style[m.prop]=m.value||'';showRect(sel);emitHtml();
+    sel.style[m.prop]=m.value||'';showRect(sel);emitSelected(sel);if(m.commit!==false)emitHtml();
   }else if(m.type==='patch-text'&&sel){
-    sel.textContent=m.text||'';showRect(sel);emitHtml();
+    sel.textContent=m.text||'';showRect(sel);emitSelected(sel);emitHtml();
   }else if(m.type==='duplicate'&&sel&&sel.parentElement){
-    var copy=sel.cloneNode(true);sel.parentElement.insertBefore(copy,sel.nextSibling);sel=copy;showRect(sel);emitHtml();
+    var copy=sel.cloneNode(true);sel.parentElement.insertBefore(copy,sel.nextSibling);sel=copy;showRect(sel);emitSelected(sel);emitHtml();
   }else if(m.type==='delete'&&sel&&sel.parentElement&&sel!==document.body){
     var prev=sel.parentElement;sel.remove();sel=prev;showRect(sel);emitHtml();
   }

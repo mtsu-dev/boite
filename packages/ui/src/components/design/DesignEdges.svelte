@@ -4,12 +4,15 @@
 
   let {
     frames,
-    edges
+    edges,
+    k = 1
   }: {
     frames: readonly DesignFrame[];
     edges: readonly DesignEdge[];
+    k?: number;
   } = $props();
 
+  let pillScale = $derived(Math.min(3.5, Math.max(0.75, 1 / Math.max(0.15, k))));
   let frameById = $derived(new Map(frames.map((f) => [f.id, f])));
   let curves = $derived(
     edges
@@ -32,7 +35,7 @@
   {#each curves as item (item.edge.id)}
     <path class="edge-line" d={item.d} marker-end="url(#boite-design-arrow)" />
     {#if item.edge.label}
-      <g transform="translate({item.mid[0]}, {item.mid[1]})">
+      <g transform="translate({item.mid[0]}, {item.mid[1]}) scale({pillScale})">
         <rect x="-42" y="-11" width="84" height="22" rx="11" class="edge-pill" />
         <text text-anchor="middle" dominant-baseline="central" class="edge-label">{item.edge.label}</text>
       </g>
@@ -48,7 +51,7 @@
     height: 1px;
     overflow: visible;
     pointer-events: none;
-    z-index: 1;
+    z-index: 3;
   }
 
   .edge-line {
@@ -56,6 +59,7 @@
     stroke: var(--color-accent);
     stroke-width: 2;
     stroke-opacity: 0.72;
+    vector-effect: non-scaling-stroke;
   }
 
   .edge-pill {

@@ -201,10 +201,20 @@
     cursor: pointer;
   }
 
+  .pill:hover:not(:disabled) {
+    background: var(--color-hover);
+    color: var(--color-foreground);
+  }
+
   .pill.active {
     background: var(--color-accent);
     color: var(--color-accent-ink);
     border-color: transparent;
+  }
+
+  .pill.active:hover:not(:disabled) {
+    background: var(--color-control-primary-hover);
+    color: var(--color-accent-ink);
   }
 
   .stage-wrap {
@@ -267,6 +277,10 @@
     cursor: pointer;
   }
 
+  .add-btn:hover:not(:disabled) {
+    background: var(--color-control-primary-hover);
+  }
+
   .dim {
     font-size: 11px;
     font-weight: 400;
@@ -295,9 +309,17 @@
   .tap-layer {
     position: absolute;
     inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
     border: none;
+    border-radius: 0;
     background: transparent;
     cursor: crosshair;
+  }
+
+  .tap-layer:hover:not(:disabled) {
+    background: transparent;
   }
 
   .pin-dot {
@@ -329,6 +351,8 @@
   .nav-btn {
     width: 32px;
     height: 32px;
+    padding: 0;
+    flex-shrink: 0;
     border-radius: var(--radius-sm);
     border: 1px solid var(--color-border);
     background: var(--color-surface-2);
@@ -336,6 +360,10 @@
     display: grid;
     place-items: center;
     cursor: pointer;
+  }
+
+  .nav-btn:hover:not(:disabled) {
+    background: var(--color-hover);
   }
 
   .counter {

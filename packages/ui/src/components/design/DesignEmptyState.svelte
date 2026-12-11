@@ -96,9 +96,15 @@
     gap: 5px;
     cursor: pointer;
   }
+  .action-btn:hover:not(:disabled) {
+    background: var(--color-hover);
+  }
   .action-btn.accent {
     background: var(--color-accent);
     color: var(--color-accent-ink);
     border-color: transparent;
+  }
+  .action-btn.accent:hover:not(:disabled) {
+    background: var(--color-control-primary-hover);
   }
 </style>

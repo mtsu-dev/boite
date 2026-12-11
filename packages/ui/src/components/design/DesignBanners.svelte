@@ -33,6 +33,7 @@
   let createTitle = $state('');
   let createFromProject = $state(true);
   let pinText = $state('');
+  let pinInputEl = $state<HTMLInputElement | undefined>(undefined);
 
   $effect(() => {
     if (!createOpen) createTitle = '';
@@ -40,6 +41,7 @@
 
   $effect(() => {
     if (!pendingPinOpen) pinText = '';
+    else queueMicrotask(() => pinInputEl?.focus());
   });
 
   function submitCreate(e: SubmitEvent): void {
@@ -99,8 +101,19 @@
 {/if}
 
 {#if pendingPinOpen}
-  <form class="bar pin-popover" onsubmit={submitPin} data-testid="design-pin-form">
-    <input type="text" class="field" placeholder={strings.design.pinPrompt} bind:value={pinText} />
+  <form
+    class="bar pin-popover"
+    onsubmit={submitPin}
+    data-testid="design-pin-form"
+  >
+    <input
+      type="text"
+      class="field"
+      bind:this={pinInputEl}
+      placeholder={strings.design.pinPrompt}
+      bind:value={pinText}
+      onkeydown={(e) => { if (e.key === 'Escape') oncancelpin(); }}
+    />
     <button type="submit" class="btn accent" disabled={!pinText.trim()}>{strings.design.pinAdd}</button>
     <button type="button" class="btn" onclick={oncancelpin}>{strings.common.cancel}</button>
   </form>
@@ -129,6 +142,8 @@
     left: 16px;
     right: 16px;
     bottom: 54px;
+    max-width: 520px;
+    margin: 0 auto;
     z-index: 15;
     border: 1px solid var(--color-accent);
     border-radius: var(--radius-md);
@@ -148,9 +163,19 @@
   .check {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     font-size: 12px;
     color: var(--color-muted-foreground);
+  }
+  .check input[type='checkbox'] {
+    padding: 0;
+    margin: 0;
+  }
+  .check span {
+    display: inline;
+    margin: 0;
+    font-size: 12px;
+    color: inherit;
   }
   .btn {
     height: 28px;
@@ -165,15 +190,27 @@
     align-items: center;
     gap: 5px;
     cursor: pointer;
+    flex-shrink: 0;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--color-hover);
   }
   .btn.accent {
     background: var(--color-accent);
     color: var(--color-accent-ink);
     border-color: transparent;
   }
+  .btn.accent:hover:not(:disabled) {
+    background: var(--color-control-primary-hover);
+  }
   .btn.danger {
     background: var(--color-danger);
-    color: var(--color-accent-ink);
+    color: var(--color-on-danger);
+    border-color: transparent;
+  }
+  .btn.danger:hover:not(:disabled) {
+    background: var(--color-danger-hover);
+    color: var(--color-on-danger);
     border-color: transparent;
   }
   .btn:disabled {
@@ -196,11 +233,20 @@
     color: var(--color-danger);
   }
   .toast-close {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    flex-shrink: 0;
     background: transparent;
     border: none;
     color: inherit;
     cursor: pointer;
     display: inline-flex;
-    padding: 2px;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+  }
+  .toast-close:hover:not(:disabled) {
+    background: var(--color-hover);
   }
 </style>

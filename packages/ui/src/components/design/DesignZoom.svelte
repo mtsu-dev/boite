@@ -93,6 +93,8 @@
 
   .zbtn {
     width: 26px;
+    padding: 0;
+    flex-shrink: 0;
   }
 
   .zpct {
@@ -102,8 +104,8 @@
     font-weight: 500;
   }
 
-  .zbtn:hover,
-  .zpct:hover,
+  .zbtn:hover:not(:disabled),
+  .zpct:hover:not(:disabled),
   .zbtn.active {
     background: var(--color-hover);
   }

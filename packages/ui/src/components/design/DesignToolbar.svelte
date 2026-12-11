@@ -226,6 +226,11 @@
     min-width: 0;
   }
 
+  .tb-group.tools,
+  .tb-group.right {
+    flex-shrink: 0;
+  }
+
   .design-name {
     font-size: 12px;
     font-weight: 600;
@@ -249,11 +254,13 @@
     border: 1px solid var(--color-border);
     color: var(--color-muted-foreground);
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .tb-btn {
     height: 28px;
     padding: 0 8px;
+    flex-shrink: 0;
     border-radius: var(--radius-sm);
     border: 1px solid var(--color-border);
     background: var(--color-surface-2);
@@ -273,13 +280,14 @@
     padding: 0;
   }
 
-  .tb-btn:hover {
+  .tb-btn:hover:not(:disabled) {
     background: var(--color-hover);
   }
 
-  .tb-btn.danger:hover {
+  .tb-btn.danger:hover:not(:disabled) {
     color: var(--color-danger);
     border-color: var(--color-danger);
+    background: var(--color-hover);
   }
 
   .tb-btn.active {
@@ -288,10 +296,18 @@
     color: var(--color-accent);
   }
 
+  .tb-btn.active:hover:not(:disabled) {
+    background: var(--color-accent-soft);
+  }
+
   .tb-btn.accent {
     background: var(--color-accent);
     color: var(--color-accent-ink);
     border-color: transparent;
+  }
+
+  .tb-btn.accent:hover:not(:disabled) {
+    background: var(--color-control-primary-hover);
   }
 
   @media (max-width: 720px) {

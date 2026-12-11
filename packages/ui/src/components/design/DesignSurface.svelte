@@ -48,7 +48,10 @@
 
   const cam = new Camera();
   const iframes = new Map<string, HTMLIFrameElement>();
+  const iframeListeners = new Map<string, { el: HTMLIFrameElement; fn: () => void }>();
   const frameNonces = new Map<string, string>();
+  let userMovedCamera = false;
+  let suppressUpdatedUntil = 0;
 
   function nonceFor(frameId: string): string {
     let n = frameNonces.get(frameId);
@@ -70,6 +73,8 @@
 
   let summaries = $state<DesignSummary[]>([]);
   let bundle = $state<DesignBundle | null>(null);
+  let srcdocHtml = $state<Record<string, string>>({});
+  let srcdocTweaks = $state<DesignTweak[]>([]);
   let selectedFrameId = $state<string | null>(null);
   let carouselIndex = $state(0);
 
@@ -99,8 +104,11 @@
   let threadId = $derived(panel.threadId ?? store.openThread?.id ?? null);
   let doc = $derived(bundle?.document ?? null);
   let effectiveTool = $derived<DesignTool>(spaceHeld ? 'hand' : tool);
-  let shielded = $derived(cam.busy || dragMode !== 'none' || effectiveTool === 'hand' || effectiveTool === 'pin' || effectiveTool === 'draw');
+  let shielded = $derived(
+    cam.busy || dragMode !== 'none' || effectiveTool === 'select' || effectiveTool === 'hand' || effectiveTool === 'pin' || effectiveTool === 'draw'
+  );
   let openPinCount = $derived(doc ? doc.annotations.filter((a) => !a.resolved).length : 0);
+  let invK = $derived(Math.min(4.5, Math.max(0.75, 1 / Math.max(0.15, cam.view.k))));
 
   let httpOrigin = $derived.by(() => {
     const info = store.core;
@@ -116,9 +124,9 @@
       out[f.id] = buildFrameSrcdoc({
         frameId: f.id,
         nonce: nonceFor(f.id),
-        html: bundle.frames[f.id] ?? '',
+        html: srcdocHtml[f.id] ?? bundle.frames[f.id] ?? '',
         tokensCss: bundle.tokensCss,
-        tweaks: bundle.document.tweaks,
+        tweaks: srcdocTweaks,
         assetUrls: bundle.assetUrls,
         httpOrigin,
         accentColor
@@ -129,18 +137,14 @@
 
   function showNotice(msg: string): void {
     notice = msg;
-    setTimeout(() => {
-      if (notice === msg) notice = null;
-    }, 3200);
+    setTimeout(() => { if (notice === msg) notice = null; }, 3200);
   }
 
   function showError(err: unknown): void {
     const reason = err instanceof Error ? err.message : String(err);
     const msg = fill(strings.design.actionFailed, { reason });
     error = msg;
-    setTimeout(() => {
-      if (error === msg) error = null;
-    }, 6000);
+    setTimeout(() => { if (error === msg) error = null; }, 6000);
   }
 
   function postToIframe(frameId: string, payload: Record<string, unknown>): void {
@@ -150,14 +154,12 @@
     );
   }
 
-  function applyPreviewTweaksToFrame(frameId: string): void {
+  function applyLiveTweaksToFrame(frameId: string): void {
     const activeDoc = untrack(() => bundle?.document);
     const preview = untrack(() => tweakPreview);
     if (!activeDoc) return;
     const vars: Record<string, string> = {};
-    for (const t of activeDoc.tweaks) {
-      if (preview[t.id] !== undefined) vars[t.variable] = preview[t.id]!;
-    }
+    for (const t of activeDoc.tweaks) vars[t.variable] = preview[t.id] ?? t.value;
     if (Object.keys(vars).length > 0) postToIframe(frameId, { type: 'tweaks', vars });
   }
 
@@ -167,16 +169,19 @@
   }
 
   function registerIframe(frameId: string, el: HTMLIFrameElement | null): void {
+    const prev = iframeListeners.get(frameId);
+    if (prev) {
+      prev.el.removeEventListener('load', prev.fn);
+      iframeListeners.delete(frameId);
+    }
     if (el) {
       iframes.set(frameId, el);
-      el.addEventListener(
-        'load',
-        () => {
-          syncBridgeModes();
-          applyPreviewTweaksToFrame(frameId);
-        },
-        { once: true }
-      );
+      const fn = () => {
+        syncBridgeModes();
+        applyLiveTweaksToFrame(frameId);
+      };
+      iframeListeners.set(frameId, { el, fn });
+      el.addEventListener('load', fn);
     } else {
       iframes.delete(frameId);
     }
@@ -191,13 +196,17 @@
     const node = rootEl;
     if (!node) return;
     accentColor = getComputedStyle(node).getPropertyValue('--color-accent').trim();
+    let wasCompact: boolean | null = null;
     const update = (measuredWidth?: number) => {
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
       const w = measuredWidth || node.clientWidth || vw;
       const isNarrow = vw < 720;
+      const isCompact = w < 660;
       narrow = isNarrow;
-      compactPanel = w < 660;
-      if (isNarrow || compactPanel) inspectorOpen = false;
+      compactPanel = isCompact;
+      const nextCompact = isNarrow || isCompact;
+      if (nextCompact && wasCompact !== true) inspectorOpen = false;
+      wasCompact = nextCompact;
     };
     update();
     const onResize = () => update();
@@ -216,12 +225,20 @@
   $effect(() => {
     const node = viewportEl;
     if (!node) return;
+    let prevW = 0;
+    let prevH = 0;
     const measure = () => {
       const r = node.getBoundingClientRect();
-      cam.w = r.width || 800;
-      cam.h = r.height || 560;
+      const nextW = r.width || 800;
+      const nextH = r.height || 560;
+      const resized = Math.abs(nextW - prevW) > 8 || Math.abs(nextH - prevH) > 8;
+      prevW = nextW;
+      prevH = nextH;
+      cam.w = nextW;
+      cam.h = nextH;
       cam.left = r.left;
       cam.top = r.top;
+      if (resized && !userMovedCamera && untrack(() => bundle?.document.frames.length ?? 0) > 0) fitAll(true);
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -250,10 +267,7 @@
   async function loadListAndOpen(preferSlug?: string, preferFrameId?: string): Promise<void> {
     const client = store.client;
     const tid = threadId;
-    if (!client || !tid) {
-      loading = false;
-      return;
-    }
+    if (!client || !tid) { loading = false; return; }
     loading = true;
     error = null;
     try {
@@ -263,12 +277,9 @@
       if (!slug || !list.some((s) => s.slug === slug)) {
         const fallback = list[0]?.slug;
         if (!fallback) {
-          bundle = null;
-          selectedFrameId = null;
-          selectedElement = null;
-          htmlUndo = [];
-          htmlRedo = [];
-          tweakPreview = {};
+          bundle = null; srcdocHtml = {}; srcdocTweaks = [];
+          selectedFrameId = null; selectedElement = null;
+          htmlUndo = []; htmlRedo = []; tweakPreview = {};
           if (surface.slug) panel.update(surface.id, { slug: undefined });
           return;
         }
@@ -277,13 +288,12 @@
       const next = await client.call('design.get', { threadId: tid, slug });
       const switched = bundle?.document.slug !== next.document.slug;
       bundle = next;
+      srcdocHtml = { ...next.frames };
+      srcdocTweaks = [...next.document.tweaks];
       if (surface.slug !== slug) panel.update(surface.id, { slug });
       if (switched) {
-        htmlUndo = [];
-        htmlRedo = [];
-        tweakPreview = {};
-        selectedElement = null;
-        deleteConfirmOpen = false;
+        htmlUndo = []; htmlRedo = []; tweakPreview = {};
+        selectedElement = null; deleteConfirmOpen = false; userMovedCamera = false;
       }
       const validIds = new Set(next.document.frames.map((f) => f.id));
       if (selectedElement && !validIds.has(selectedElement.frameId)) selectedElement = null;
@@ -296,7 +306,7 @@
         carouselIndex = 0;
         setTimeout(() => fitAll(true), 0);
       }
-      for (const f of next.document.frames) applyPreviewTweaksToFrame(f.id);
+      for (const f of next.document.frames) applyLiveTweaksToFrame(f.id);
     } catch (err) {
       showError(err);
     } finally {
@@ -317,7 +327,7 @@
     const tid = threadId;
     if (!client || !tid) return;
     return client.on('design.updated', (ev) => {
-      if (ev.threadId !== tid) return;
+      if (ev.threadId !== tid || Date.now() < suppressUpdatedUntil) return;
       const activeSlug = untrack(() => bundle?.document.slug);
       if (!activeSlug || activeSlug === ev.slug) void loadListAndOpen(ev.slug);
       else void client.call('design.list', { threadId: tid }).then((l) => (summaries = l)).catch(() => undefined);
@@ -335,33 +345,39 @@
       const activeDoc = untrack(() => bundle?.document);
       const tid = untrack(() => threadId);
       if (!activeDoc || !tid) return;
-      if (msg.type === 'picked' && msg.selector && msg.bounds) {
+      if (msg.type === 'wheel') {
+        const rect = sourceIframe.getBoundingClientRect();
+        userMovedCamera = true;
+        cam.wheel({
+          preventDefault() {},
+          clientX: rect.left + (msg.clientX ?? 0) * cam.view.k,
+          clientY: rect.top + (msg.clientY ?? 0) * cam.view.k,
+          deltaX: msg.deltaX ?? 0,
+          deltaY: msg.deltaY ?? 0,
+          deltaMode: msg.deltaMode ?? 0,
+          ctrlKey: Boolean(msg.ctrlKey),
+          metaKey: Boolean(msg.metaKey),
+          shiftKey: Boolean(msg.shiftKey)
+        } as WheelEvent);
+      } else if (msg.type === 'picked' && msg.selector && msg.bounds) {
         const ref: PreviewReference = {
-          id: crypto.randomUUID(),
-          url: 'about:srcdoc',
-          selector: msg.selector,
-          text: msg.text ?? '',
-          bounds: msg.bounds,
-          surfaceId: surface.id,
+          id: crypto.randomUUID(), url: 'about:srcdoc', selector: msg.selector,
+          text: msg.text ?? '', bounds: msg.bounds, surfaceId: surface.id,
           design: { slug: activeDoc.slug, frameId: msg.frameId }
         };
         store.addPreviewReference(tid, ref);
         showNotice(fill(strings.design.pickedAdded, { label: previewReferenceLabel(ref) }));
         tool = 'select';
       } else if (msg.type === 'selected' && msg.selector && msg.styles && msg.bounds) {
+        const changedTarget = selectedElement?.frameId !== msg.frameId || selectedElement?.selector !== msg.selector;
         selectedFrameId = msg.frameId;
         selectedElement = {
-          frameId: msg.frameId,
-          selector: msg.selector,
-          tag: msg.tag ?? 'div',
-          text: msg.text ?? '',
-          styles: msg.styles,
-          bounds: msg.bounds
+          frameId: msg.frameId, selector: msg.selector, tag: msg.tag ?? 'div',
+          text: msg.text ?? '', styles: msg.styles, bounds: msg.bounds
         };
-        inspectorOpen = true;
-        inspectorTab = 'edit';
+        if (changedTarget) { inspectorOpen = true; inspectorTab = 'edit'; }
       } else if (msg.type === 'edited' && typeof msg.html === 'string') {
-        void commitFrameHtml(msg.frameId, msg.html, true);
+        void commitFrameHtml(msg.frameId, msg.html, true, false);
       }
     };
     window.addEventListener('message', onMessage);
@@ -370,12 +386,11 @@
 
   async function saveDocument(nextDoc: DesignDocument, tokensCss?: string): Promise<void> {
     if (!store.client || !threadId || !bundle) return;
+    suppressUpdatedUntil = Date.now() + 800;
     bundle = { ...bundle, document: nextDoc, ...(tokensCss !== undefined ? { tokensCss } : {}) };
     try {
       await store.client.call('design.save', {
-        threadId,
-        slug: nextDoc.slug,
-        document: nextDoc,
+        threadId, slug: nextDoc.slug, document: nextDoc,
         ...(tokensCss !== undefined ? { tokensCss } : {})
       });
     } catch (err) {
@@ -383,7 +398,7 @@
     }
   }
 
-  async function commitFrameHtml(frameId: string, html: string, pushUndo: boolean): Promise<void> {
+  async function commitFrameHtml(frameId: string, html: string, pushUndo: boolean, reloadIframe: boolean): Promise<void> {
     if (!store.client || !threadId || !bundle) return;
     const frame = bundle.document.frames.find((f) => f.id === frameId);
     if (!frame) return;
@@ -392,7 +407,9 @@
       htmlUndo = [...htmlUndo.slice(-24), { slug, frameId, html: bundle.frames[frameId] ?? '' }];
       htmlRedo = [];
     }
+    suppressUpdatedUntil = Date.now() + 800;
     bundle = { ...bundle, frames: { ...bundle.frames, [frameId]: html } };
+    if (reloadIframe) srcdocHtml = { ...srcdocHtml, [frameId]: html };
     try {
       await store.client.call('design.frame.write', { threadId, slug, frame, html });
     } catch (err) {
@@ -407,7 +424,7 @@
     htmlUndo = htmlUndo.slice(0, -1);
     if (last.slug !== slug || !bundle.document.frames.some((f) => f.id === last.frameId)) return;
     htmlRedo = [...htmlRedo, { slug, frameId: last.frameId, html: bundle.frames[last.frameId] ?? '' }];
-    await commitFrameHtml(last.frameId, last.html, false);
+    await commitFrameHtml(last.frameId, last.html, false, true);
   }
 
   async function redoEdit(): Promise<void> {
@@ -417,14 +434,13 @@
     htmlRedo = htmlRedo.slice(0, -1);
     if (next.slug !== slug || !bundle.document.frames.some((f) => f.id === next.frameId)) return;
     htmlUndo = [...htmlUndo, { slug, frameId: next.frameId, html: bundle.frames[next.frameId] ?? '' }];
-    await commitFrameHtml(next.frameId, next.html, false);
+    await commitFrameHtml(next.frameId, next.html, false, true);
   }
 
   function handleTweak(tweak: DesignTweak, value: string, commit: boolean): void {
     if (!bundle) return;
     for (const f of bundle.document.frames) postToIframe(f.id, { type: 'tweaks', vars: { [tweak.variable]: value } });
     if (!commit) {
-      // Keep preview separate from bundle so iframes update at 60 fps without srcdoc reload.
       tweakPreview = { ...tweakPreview, [tweak.id]: value };
       return;
     }
@@ -542,15 +558,12 @@
 
   async function submitPendingPin(text: string): Promise<void> {
     if (!store.client || !threadId || !doc || !pendingPin || !text.trim()) return;
+    suppressUpdatedUntil = Date.now() + 800;
     try {
       const nextDoc = await store.client.call('design.annotate', {
-        threadId,
-        slug: doc.slug,
+        threadId, slug: doc.slug,
         annotation: {
-          frameId: pendingPin.frameId,
-          x: pendingPin.x,
-          y: pendingPin.y,
-          text: text.trim(),
+          frameId: pendingPin.frameId, x: pendingPin.x, y: pendingPin.y, text: text.trim(),
           ...(pendingPin.stroke ? { stroke: pendingPin.stroke } : {})
         }
       });
@@ -558,34 +571,25 @@
       pendingPin = null;
       inspectorOpen = true;
       inspectorTab = 'pins';
-    } catch (err) {
-      showError(err);
-    }
+    } catch (err) { showError(err); }
   }
 
   async function toggleResolvePin(pin: DesignAnnotation): Promise<void> {
     if (!store.client || !threadId || !doc) return;
+    suppressUpdatedUntil = Date.now() + 800;
     try {
-      const nextDoc = await store.client.call('design.annotate', {
-        threadId,
-        slug: doc.slug,
-        resolveId: pin.id,
-        resolved: !pin.resolved
-      });
+      const nextDoc = await store.client.call('design.annotate', { threadId, slug: doc.slug, resolveId: pin.id, resolved: !pin.resolved });
       if (bundle) bundle = { ...bundle, document: nextDoc };
-    } catch (err) {
-      showError(err);
-    }
+    } catch (err) { showError(err); }
   }
 
   async function deletePin(pin: DesignAnnotation): Promise<void> {
     if (!store.client || !threadId || !doc) return;
+    suppressUpdatedUntil = Date.now() + 800;
     try {
       const nextDoc = await store.client.call('design.annotate', { threadId, slug: doc.slug, removeId: pin.id });
       if (bundle) bundle = { ...bundle, document: nextDoc };
-    } catch (err) {
-      showError(err);
-    }
+    } catch (err) { showError(err); }
   }
 
   function sendPinsToAgent(): void {
@@ -598,6 +602,7 @@
 
   function onCanvasPointerDown(e: PointerEvent): void {
     if (e.button === 1 || (e.button === 0 && (effectiveTool === 'hand' || e.target === viewportEl || (e.target as HTMLElement)?.classList?.contains('canvas-world')))) {
+      userMovedCamera = true;
       dragMode = 'pan';
       cam.hold(true);
       cam.track(e.clientX, e.clientY, true);
@@ -643,11 +648,7 @@
     const mode = dragMode;
     dragMode = 'none';
     cam.hold(false);
-    try {
-      viewportEl?.releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore lost capture.
-    }
+    try { viewportEl?.releasePointerCapture(e.pointerId); } catch { /* lost capture */ }
     if (mode === 'pan') cam.fling();
     else if (bundle) void saveDocument(bundle.document);
   }
@@ -656,11 +657,7 @@
     if (dragMode === 'none') return;
     dragMode = 'none';
     cam.hold(false);
-    try {
-      viewportEl?.releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore lost capture.
-    }
+    try { viewportEl?.releasePointerCapture(e.pointerId); } catch { /* lost capture */ }
   }
 
   function onDropFile(e: DragEvent): void {
@@ -668,9 +665,7 @@
     if (!store.owner) return;
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
-    void fileToImportSource(file).then((src) => {
-      if (src) void handleImport(src);
-    });
+    void fileToImportSource(file).then((src) => { if (src) void handleImport(src); });
   }
 
   function onPaste(e: ClipboardEvent): void {
@@ -688,10 +683,22 @@
     const target = e.target as HTMLElement | null;
     if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA'].includes(target.tagName))) return;
     if (e.code === 'Space') {
+      if (!target || target === document.body || rootEl?.contains(target)) e.preventDefault();
       spaceHeld = true;
       return;
     }
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const key = e.key.toLowerCase();
+      if (store.owner && key === 'z' && !e.shiftKey && htmlUndo.length > 0) {
+        e.preventDefault();
+        void undoEdit();
+      } else if (store.owner && ((key === 'z' && e.shiftKey) || key === 'y') && htmlRedo.length > 0) {
+        e.preventDefault();
+        void redoEdit();
+      }
+      return;
+    }
+    if (e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'v') tool = 'select';
     else if (k === 'h') tool = 'hand';
@@ -699,10 +706,10 @@
     else if (k === 'p') tool = 'pin';
     else if (k === 'd') tool = 'draw';
     else if (k === 'e' && store.owner) tool = 'edit';
-    else if (k === '1') fitAll();
-    else if (k === '0') cam.flyTo({ ...cam.view, k: 1 });
-    else if (k === '=' || k === '+') cam.zoomAt(cam.w / 2, cam.h / 2, 1.25);
-    else if (k === '-') cam.zoomAt(cam.w / 2, cam.h / 2, 1 / 1.25);
+    else if (k === '1') { userMovedCamera = false; fitAll(); }
+    else if (k === '0') { userMovedCamera = true; cam.flyTo({ ...cam.view, k: 1 }); }
+    else if (k === '=' || k === '+') { userMovedCamera = true; cam.zoomAt(cam.w / 2, cam.h / 2, 1.25); }
+    else if (k === '-') { userMovedCamera = true; cam.zoomAt(cam.w / 2, cam.h / 2, 1 / 1.25); }
   }
 </script>
 
@@ -755,12 +762,7 @@
     {#if loading && !doc}
       <DesignEmptyState mode="loading" owner={store.owner} />
     {:else if !doc}
-      <DesignEmptyState
-        mode="empty"
-        owner={store.owner}
-        oncreate={() => (createOpen = true)}
-        onimport={() => (importOpen = true)}
-      />
+      <DesignEmptyState mode="empty" owner={store.owner} oncreate={() => (createOpen = true)} onimport={() => (importOpen = true)} />
     {:else if narrow}
       <DesignCarousel
         frames={doc.frames}
@@ -785,7 +787,7 @@
         aria-label={doc.title}
         data-testid="design-canvas"
         style="--dot-x: {cam.view.x}px; --dot-y: {cam.view.y}px; --dot-step: {Math.max(12, 24 * cam.view.k)}px;"
-        onwheel={(e) => cam.wheel(e)}
+        onwheel={(e) => { userMovedCamera = true; cam.wheel(e); }}
         onpointerdown={onCanvasPointerDown}
         onpointermove={onCanvasPointerMove}
         onpointerup={onCanvasPointerUp}
@@ -793,14 +795,10 @@
         onlostpointercapture={cancelCanvasGesture}
       >
         {#if doc.frames.length === 0}
-          <DesignEmptyState
-            mode="no-frames"
-            owner={store.owner}
-            onaddframe={() => void addFramePreset('desktop')}
-          />
+          <DesignEmptyState mode="no-frames" owner={store.owner} onaddframe={() => void addFramePreset('desktop')} />
         {:else}
-          <div class="canvas-world" style="transform: translate3d({cam.view.x}px, {cam.view.y}px, 0) scale({cam.view.k});">
-            <DesignEdges frames={doc.frames} edges={doc.edges} />
+          <div class="canvas-world" style="--inv-k: {invK}; transform: translate3d({cam.view.x}px, {cam.view.y}px, 0) scale({cam.view.k});">
+            <DesignEdges frames={doc.frames} edges={doc.edges} k={cam.view.k} />
             {#each doc.frames as frame (frame.id)}
               <DesignArtboard
                 {frame}
@@ -813,7 +811,9 @@
                 annotations={doc.annotations.filter((a) => a.frameId === frame.id)}
                 allAnnotations={doc.annotations}
                 activeStroke={activeStroke?.frameId === frame.id ? activeStroke.points : null}
+                pendingPin={pendingPin?.frameId === frame.id ? pendingPin : null}
                 onselect={() => (selectedFrameId = frame.id)}
+                onenteredit={() => { tool = 'edit'; inspectorOpen = true; inspectorTab = 'edit'; }}
                 ondragstart={(e) => startFrameGesture('frame', frame, e)}
                 onresizestart={(e) => startFrameGesture('resize', frame, e)}
                 onpinclick={(x, y) => { pendingPin = { frameId: frame.id, x, y }; }}
@@ -839,8 +839,8 @@
             {/each}
           </div>
 
-          <DesignZoom {cam} onfit={() => fitAll()} onreset={() => cam.flyTo({ ...cam.view, k: 1 })} />
-          <DesignMinimap frames={doc.frames} annotations={doc.annotations} {selectedFrameId} {cam} onfit={() => fitAll()} />
+          <DesignZoom {cam} onfit={() => { userMovedCamera = false; fitAll(); }} onreset={() => { userMovedCamera = true; cam.flyTo({ ...cam.view, k: 1 }); }} />
+          <DesignMinimap frames={doc.frames} annotations={doc.annotations} {selectedFrameId} {cam} onfit={() => { userMovedCamera = false; fitAll(); }} />
         {/if}
       </div>
     {/if}
@@ -857,13 +857,14 @@
         canRedo={htmlRedo.length > 0}
         ontweak={handleTweak}
         onextract={() => void handleExtractSystem()}
-        onpatchstyle={(prop, value) => { if (selectedElement) postToIframe(selectedElement.frameId, { type: 'patch-style', prop, value }); }}
+        onpatchstyle={(prop, value, commit) => { if (selectedElement) postToIframe(selectedElement.frameId, { type: 'patch-style', prop, value, commit }); }}
         onpatchtext={(text) => { if (selectedElement) postToIframe(selectedElement.frameId, { type: 'patch-text', text }); }}
         onduplicateel={() => { if (selectedElement) postToIframe(selectedElement.frameId, { type: 'duplicate' }); }}
         ondeleteel={() => { if (selectedElement) { postToIframe(selectedElement.frameId, { type: 'delete' }); selectedElement = null; } }}
         onundo={() => void undoEdit()}
         onredo={() => void redoEdit()}
         onjumppin={(pin) => {
+          userMovedCamera = true;
           focusFrame(pin.frameId);
           if (narrow || compactPanel) inspectorOpen = false;
           if (pin.selector) postToIframe(pin.frameId, { type: 'highlight', selector: pin.selector });
