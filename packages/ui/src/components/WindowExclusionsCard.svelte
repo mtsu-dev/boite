@@ -52,7 +52,7 @@
         {#each saved as name (name)}
           <li data-testid="window-exclusion">
             <span class="name" title={name}>{name}</span>
-            <button type="button" class="ghost icon" data-testid="window-exclusion-remove" disabled={busy || !store.settings} aria-label={fill(s.removeExclusion, { name })} title={fill(s.removeExclusion, { name })} onclick={() => void save(saved.filter((entry) => entry !== name))}><X size={15} /></button>
+            <button type="button" class="ghost icon" data-testid="window-exclusion-remove" disabled={busy || !store.settings} aria-label={fill(s.removeExclusion, { name })} title={s.remove} onclick={() => void save(saved.filter((entry) => entry !== name))}><X size={15} /></button>
           </li>
         {/each}
       </ul>
