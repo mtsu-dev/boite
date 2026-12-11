@@ -1,10 +1,16 @@
+<script module lang="ts">
+  /** Each project's half-written card, kept while the drawer shows the terminal or another project's board. */
+  const drafts = new Map<string, string>();
+</script>
+
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { MessagesSquare, Play, Plus, Puzzle } from '@lucide/svelte';
-  import type { SharedBoardCommand, SharedProjectThread, ThreadId, Todo } from '@boite/contracts';
+  import { TODO_TEXT_MAX, type SharedBoardCommand, type SharedProjectThread, type ThreadId, type Todo } from '@boite/contracts';
   import { BOARD_COLUMNS, cardColumn, type BoardColumn } from '../lib/board';
   import { separator, type MenuItem } from '../lib/menu';
   import { fill, strings } from '../lib/strings';
+  import { count as countText } from '../lib/format';
   import { errorText } from '../lib/errors';
   import { secureId } from '../lib/secure-id';
   import { sameSharedProject, sharedTodo } from '../lib/shared-ui';
@@ -49,8 +55,12 @@
   let unfolded = $state<string[]>([]);
   let dragged = $state<string | null>(null);
   let over = $state<Column | null>(null);
-  let adding = $state(false);
-  let draft = $state('');
+  let draftKey = $derived(projectId ?? '');
+  let draft = $derived(drafts.get(draftKey) ?? '');
+  let adding = $derived(Boolean(drafts.get(draftKey)));
+  $effect(() => { if (draftKey) drafts.set(draftKey, draft); });
+  /** Over the machine's limit the text stays in the field and the line under it says so; Enter adds nothing. */
+  let tooLong = $derived(draft.trim().length > TODO_TEXT_MAX);
   let board = $state<HTMLElement | undefined>(undefined);
   let page = $state(0);
   let selected = $state<SharedProjectThread | null>(null);
@@ -173,6 +183,7 @@
   async function add(): Promise<void> {
     const text = draft.trim();
     if (!text) { adding = false; return; }
+    if (tooLong) return;
     error = '';
     // Emptied at once, ready for the next card: a slow answer never leaves Enter looking ignored, nor sends the card twice.
     draft = '';
@@ -184,7 +195,12 @@
     } catch (e) {
       error = errorText(e);
       if (!draft) draft = text;
+      return;
     }
+    // The newest card leads To do: the column scrolls back to it, wherever it was read.
+    await tick();
+    const list = board?.querySelector<HTMLElement>('[data-column=todo] .cards');
+    if (list) list.scrollTop = 0;
   }
 
   function toggle(todo: Todo): void {
@@ -295,9 +311,10 @@
         {#if adding}
           <form class="add-form" onsubmit={(event) => { event.preventDefault(); void add(); }}>
             <input class="add-input" bind:value={draft} placeholder={strings.board.addPlaceholder} aria-label={strings.board.add} data-testid="board-add-input"
-              use:focusOnMount
+              aria-invalid={tooLong} use:focusOnMount
               onkeydown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); draft = ''; adding = false; } }}
               onblur={() => { if (!draft.trim()) adding = false; }} />
+            {#if tooLong}<p class="too-long" role="alert" data-testid="board-too-long">{fill(strings.board.tooLong, { max: countText(TODO_TEXT_MAX), count: countText(draft.trim().length) })}</p>{/if}
           </form>
         {:else}
           <button type="button" class="ghost small add" data-testid="board-add" onclick={() => (adding = true)}>
@@ -554,6 +571,8 @@
     height: var(--input);
     font-size: var(--text-sm);
   }
+
+  .too-long { margin: 4px 0 0; font-size: var(--text-xs); color: var(--color-danger); }
 
   .pages {
     display: flex;

@@ -10,6 +10,8 @@ export const strings = {
     doingHint: 'A card put here starts a /goal2 conversation with the card as its objective. Its bar is that goal\'s checklist.',
     add: 'Add a card',
     addPlaceholder: 'What needs doing',
+    /** Under Add a card past the machine's limit: the text stays in the field. */
+    tooLong: 'A card holds at most {max} characters; this one has {count}.',
     actions: 'Card actions',
     moveTo: 'Move to {column}',
     openThread: 'Open its conversation',

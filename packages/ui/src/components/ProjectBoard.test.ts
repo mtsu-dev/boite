@@ -324,6 +324,41 @@ test('a very long card names itself in one short line in the removal toast', asy
   }
 });
 
+test('Add a card keeps an over-long text with the limit under it, keeps a draft across a tab switch, and shows the card it adds', async () => {
+  const { store } = await ready();
+  let component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  const field = () => document.querySelector<HTMLInputElement>('[data-testid=board-add-input]');
+  const type = (text: string) => { field()!.value = text; field()!.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
+  const enter = async () => { field()!.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle(); };
+  try {
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=board-add]')!.click();
+    await settle();
+    type('x'.repeat(2400));
+    expect(document.querySelector('[data-testid=board-too-long]')!.textContent).toBe('A card holds at most 2,000 characters; this one has 2,400.');
+    await enter();
+    // Refused before sending: the text stays to be shortened, nothing was added.
+    expect(field()!.value).toHaveLength(2400);
+    expect(texts('todo')).toHaveLength(3);
+
+    type('Half written draft');
+    // The drawer shows the terminal and comes back: the field and its text are there again.
+    unmount(component);
+    component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+    await settle();
+    expect(field()!.value).toBe('Half written draft');
+
+    const list = document.querySelector<HTMLElement>('[data-column=todo] .cards')!;
+    list.scrollTop = 400;
+    await enter();
+    expect(texts('todo')).toContain('Half written draft');
+    expect(list.scrollTop).toBe(0);
+    expect(field()!.value).toBe('');
+  } finally {
+    unmount(component);
+  }
+});
+
 test('a removed card leaves the board and the panel alike, comes back with Undo, and goes once the Undo expires, board closed or not', async () => {
   const { store, client } = await ready();
   let component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
