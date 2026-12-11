@@ -37,6 +37,12 @@ export const strings = {
     /** A call the connection lost before its answer: it may have been done. */
     dropped: 'The connection to {machine} was lost before it answered. Check whether it was done before trying again.',
     droppedHere: 'The connection to this machine was lost before it answered. Check whether it was done before trying again.',
+    /** A paired device's Add a project refused (the core's `assertDeviceProjectFolder`). */
+    deviceHomeFolder: 'A paired device cannot add the home folder, a folder that holds it or a disk root as a project: they hold every login on the machine. Pick a folder inside it, or add this one on the machine itself.',
+    deviceSecretFolder: 'A paired device cannot add a folder that holds keys or tokens as a project. Pick another folder, or add this one on the machine itself.',
+    deviceDataFolder: 'A paired device cannot add Boite\'s data folder, or a folder inside it, as a project. Pick another folder.',
+    /** A pairing link opened a second time, too late, or never made. */
+    pairingLinkSpent: 'This link to add a device was already used or has expired. Make a new one with Add a device on the other machine.',
     pairingLink: 'That is not a link to add a device. Copy the link shown by Add a device on the other machine; it starts with http and contains ?grant=.'
   }
 } as const;

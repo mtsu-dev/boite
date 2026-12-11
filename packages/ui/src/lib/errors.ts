@@ -67,6 +67,11 @@ export function errorText(error: unknown, machine?: string): string {
  * says where to turn it back on.
  */
 function knownRefusal(error: unknown, message: string): string | null {
+  // A paired device's project the core keeps out, and a pairing link spent or expired (`assertDeviceProjectFolder`, `Sessions`).
+  if (message.startsWith('a paired device does not add the home folder')) return strings.errors.deviceHomeFolder;
+  if (message.startsWith('a paired device does not add a folder that holds keys or tokens')) return strings.errors.deviceSecretFolder;
+  if (message.startsWith('a paired device does not add boite\'s data folder')) return strings.errors.deviceDataFolder;
+  if (message === 'the pairing link was already used, expired, or never issued') return strings.errors.pairingLinkSpent;
   const policy = /blocked by your organization's policy, key ([\w.]+) in (.+)$/.exec(message);
   if (policy) return fill(strings.policy.lockedHint, { key: policy[1]!, file: policy[2]! });
   const data = error instanceof RpcFailure ? error.data as { disabled?: unknown; policy?: unknown; providerName?: unknown } | undefined : undefined;
