@@ -91,3 +91,22 @@ test('a mode that reaches the whole computer keeps the caution ink on its chip a
   expect(muted).toBeGreaterThan(0);
   expect(caution).toBeGreaterThan(muted);
 });
+
+test('a letter typed at the open list closes it and goes to the message box, none lost', async () => {
+  const box = document.body.appendChild(document.createElement('textarea'));
+  box.dataset.testid = 'composer-input';
+  const onpick = vi.fn();
+  mounted = mount(PermissionChip, { target: document.body, props: { items: ITEMS, active: 'default', onpick } });
+  flushSync();
+  chip().click();
+  flushSync();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const live = document.activeElement as HTMLElement;
+  expect(live.dataset.value).toBe('default');
+  live.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true, cancelable: true }));
+  flushSync();
+  // The focus moved during the keydown: the key itself lands in the box.
+  expect(document.activeElement).toBe(box);
+  expect(chip().getAttribute('aria-expanded')).toBe('false');
+  expect(onpick).not.toHaveBeenCalled();
+});
