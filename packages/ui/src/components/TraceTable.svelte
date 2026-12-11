@@ -50,7 +50,8 @@
               <div><dt>{strings.trace.io}</dt><dd data-testid="trace-io">{bytes(record.ioBytes)}</dd></div>
             </dl>
             <p class="command mono">{record.commandLine ?? record.exe}</p>
-            {#if record.commandLine}<p class="path mono">{record.exe}</p>{/if}
+            <!-- A program started by its bare name has no path to add: the line would repeat the name. -->
+            {#if record.commandLine && name(record.exe) !== record.exe}<p class="path mono">{record.exe}</p>{/if}
           </div>
         </details>
       {/each}
