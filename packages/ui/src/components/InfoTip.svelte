@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** The tip shown on the page, put away when another opens: two bubbles never cover each other. */
+  let shownTip: (() => void) | null = null;
+</script>
+
 <script lang="ts">
   // The explanation behind a setting, one "i" away. A mouse shows it on hover,
   // a finger or a click pins it open, Escape or a press elsewhere puts it away.
@@ -45,6 +50,8 @@
   });
   function open(): void {
     if (gathering) rows = gathered();
+    if (shownTip !== close) shownTip?.();
+    shownTip = close;
     tip.show();
   }
 
