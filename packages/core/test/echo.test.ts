@@ -6,6 +6,7 @@ import { connect } from '../src/client.ts';
 import { thrown } from './settle.ts';
 import { spawn } from 'node:child_process';
 import { echoDriver } from '../src/drivers/echo.ts';
+import { assertDriverRunnable } from '../src/drivers/index.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
 
 let harness: TestCore;
@@ -764,6 +765,14 @@ describe('echo driver', () => {
       failure = (error as Error).message;
     }
     expect(failure).toBe('the account no login is not logged in');
+    // The refusal carries the agent's name: the screen says it in its own language rather than this account's.
+    let data: unknown;
+    try {
+      assertDriverRunnable('claude-sdk', harness.core.providers.summary('claude'), harness.core.accounts.require(account.id));
+    } catch (error) {
+      data = (error as { data?: unknown }).data;
+    }
+    expect(data).toMatchObject({ providerId: 'claude', providerName: 'Claude' });
   });
 
   test('a model change resets the effort to the new model default, and an unknown level is refused', async () => {

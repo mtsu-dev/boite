@@ -47,6 +47,15 @@ test('a provider the user turned off reads in the screen language, naming the pa
   expect(errorText(providerOff())).toBe("Echo est désactivé sur cette machine. Activez-le dans Réglages, Fournisseurs pour l'utiliser.");
 });
 
+const signedOut = () => new RpcFailure({ code: RpcErrorCode.Unavailable, message: 'the account Default is not logged in', data: { accountId: 'a-opencode', providerId: 'opencode', providerName: 'OpenCode' } });
+
+test('an account not signed in names its agent, not the account, in the screen language', () => {
+  setLocaleSetting('en');
+  expect(errorText(signedOut())).toBe('OpenCode is not signed in on this machine. Sign in to it in Settings, Providers to use it.');
+  setLocaleSetting('fr');
+  expect(errorText(signedOut())).toBe("OpenCode n'est pas connecté sur cette machine. Connectez-le dans Réglages, Fournisseurs pour l'utiliser.");
+});
+
 test('an admin policy refusal, from the core or the desktop shell, names its key and file in the screen language', () => {
   setLocaleSetting('fr');
   const shell = "Desktop app updates: blocked by your organization's policy, key updates.app in /etc/boite/policy.json";

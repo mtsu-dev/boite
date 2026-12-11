@@ -165,7 +165,7 @@ export function checkRunnable(provider: ProviderSummary | undefined, account: Ac
     throw new RpcFailure({
       code: RpcErrorCode.Unavailable,
       message: `the account ${account.label} is not logged in`,
-      data: { accountId: account.id, providerId: account.providerId },
+      data: { accountId: account.id, providerId: account.providerId, providerName: provider.name },
     });
   }
 }
