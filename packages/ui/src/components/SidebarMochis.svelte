@@ -348,6 +348,8 @@
           {#if order.folded.length}
             <FoldMore count={order.folded.length} open={restingOpen} label={restingLabel(order.folded.length)} testid="sidebar-mochis-resting" ontoggle={() => { restingOpen = !restingOpen; }} />
           {/if}
+        {:else}
+          <p class="none" data-testid="sidebar-mochis-none">{strings.agents.noAgents}</p>
         {/if}
       </div></div>
     </section>
@@ -371,5 +373,7 @@
   /* Clipped for the fold without being a scroll box. */
   .cards { padding-top: 2px; overflow: clip; }
   .list { margin: 0; padding: 0; list-style: none; }
+  /* As the project list's empty line (Sidebar.svelte). */
+  .none { margin: 0; padding: 4px 10px 8px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .reordering { cursor: grabbing; }
 </style>
