@@ -16,8 +16,10 @@ that runs it.
    with the pointer or the keyboard in the panel, that letter opens it: B the
    Browser, D the Device panel, M Messages.
 3. Press **+** in the tab strip to open another surface beside the first.
-4. Drag the panel's left edge to resize it. A double click on the edge, or
-   Home, restores the default width (420 px), and Escape cancels a drag.
+4. Drag the panel's left edge to resize it. A double click on the edge
+   restores the default width (420 px), and Escape cancels a drag. From the
+   keyboard, Tab to the edge: the arrows resize it and Home restores the
+   default width.
 
 The conversation list stays open beside the panel. In a narrow window, where
 the list and the panel would leave the conversation too little room, the panel
