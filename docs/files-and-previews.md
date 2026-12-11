@@ -123,7 +123,8 @@ Answers, plans and Markdown previews draw these blocks:
 | `$...$` | Text, so a price or `$PATH` stays as written |
 
 - A diagram has a bar with a copy button, a switch between Diagram and Code,
-  and Enlarge. On a touch screen the bar sits above the diagram.
+  and Enlarge. On a touch screen the bar sits above the diagram. Enlarge
+  opens it fitted to the screen, over a plain background.
 - A diagram wider than the column shrinks to fit, then scrolls. A wide formula
   scrolls sideways.
 - Copying a selection that holds a diagram or a formula copies its source.
