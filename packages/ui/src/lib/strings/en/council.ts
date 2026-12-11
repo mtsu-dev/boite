@@ -36,7 +36,7 @@ export const strings = {
     writingMany: '{names} are writing…',
     allAnswered: 'Everyone answered.',
     /** Between two rounds. */
-    betweenRounds: 'Round {round} is done. The thread that started the council decides what comes next.',
+    betweenRounds: 'Round {round} is done. For another round, ask for it in the thread that started the council.',
     closed: 'Council closed. Its reviews went back to the thread.',
     closeRound: 'Close this round',
     closeRoundHint: 'Close this round now: a reply still being written is dropped, and a member with no finished reply has no score',
@@ -52,7 +52,7 @@ export const strings = {
     /** Under the field while the machine is not connected: the message stays in the field. */
     offline: 'Not connected to this machine: send it once it reconnects.',
     /** In the composer's place once nothing more is read. */
-    over: 'The council is over: the salon takes no more messages.',
+    over: 'The salon takes no more messages.',
     loading: 'Loading the council',
     missing: 'This council no longer exists.',
     /** The core does not answer for councils: an older core, where the Council was an experiment. */

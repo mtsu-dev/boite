@@ -247,7 +247,7 @@
           <span class="meta" data-testid="council-round">{fill(labels.round, { round: String(Math.max(council.round, 1)) })}</span>
         </div>
         {#if !over}
-          <button type="button" class="quiet small stop" disabled={!!acting} onclick={() => void act('stop')} data-testid="council-stop">
+          <button type="button" class="quiet small stop" title={labels.stop} aria-label={labels.stop} disabled={!!acting} onclick={() => void act('stop')} data-testid="council-stop">
             <Square size={11} fill="currentColor" /><span class="ui-label">{labels.stop}</span>
           </button>
         {/if}
@@ -303,8 +303,8 @@
     </div>
 
     <footer class="foot">
-      <p class="typing" aria-live="polite" data-testid="council-status-line">{statusLine}</p>
       {#if live}
+        <p class="typing" aria-live="polite" data-testid="council-status-line">{statusLine}</p>
         {#if council.status === 'running'}
           <div class="controls">
             <button type="button" class="small ghost" title={labels.closeRoundHint} disabled={!!acting} onclick={() => void act('close')} data-testid="council-close-round">{labels.closeRound}</button>
@@ -338,7 +338,8 @@
         {:else if body}<p class="note" data-testid="council-reads">{target ? fill(labels.readsOne, { name: target.name }) : labels.readsAll}</p>{/if}
       {:else}
         {#if error}<p class="note error" role="alert" data-testid="council-error">{error}</p>{/if}
-        <p class="closed" data-testid="council-closed">{labels.over}</p>
+        <!-- One notice once it is over: why it ended, then that the salon takes no more messages. -->
+        <p class="closed" aria-live="polite" data-testid="council-closed">{statusLine} {labels.over}</p>
       {/if}
     </footer>
   {/if}
@@ -359,12 +360,17 @@
   :global(.in-strip) .title-row { flex: 1; min-width: 0; align-items: center; }
   :global(.in-strip) .titles { flex-direction: row; align-items: baseline; gap: 8px; }
   :global(.in-strip) .topic { font-size: var(--text-sm); -webkit-line-clamp: 1; line-clamp: 1; overflow-wrap: normal; }
+  :global(.in-strip) .topic { min-width: 3em; }
   :global(.in-strip) .meta { flex: none; }
+  /* The strip is the request's: Stop keeps its icon, its name in the tooltip. */
+  :global(.in-strip) .stop .ui-label { display: none; }
   .members { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
   .member { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 2px 8px 2px 2px; border: 1px solid var(--color-border); border-radius: var(--radius-full); font-size: var(--text-xs); }
   .member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .timeline { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+  /* A maximized panel keeps answers at the conversation's reading width. */
+  .timeline > *, .foot > * { width: 100%; max-width: var(--content); margin-inline: auto; }
   .divider { display: flex; align-items: center; gap: 8px; color: var(--color-muted-foreground); font-size: var(--text-xs); text-align: center; }
   .divider::before, .divider::after { content: ''; flex: 1; min-width: 12px; border-top: 1px solid var(--color-border); }
   .system { margin: 0; color: var(--color-subtle); font-size: var(--text-xs); text-align: center; }
@@ -402,7 +408,8 @@
     font: inherit;
     font-size: var(--text-sm);
   }
-  textarea::placeholder { color: var(--color-subtle); }
+  /* One line, cut with an ellipsis, however narrow the panel: a second line would be cut in half. */
+  textarea::placeholder { color: var(--color-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .send { flex: none; gap: 6px; }
   .send :global(.spinner) { animation: spin 1s linear infinite var(--loops); }
   .note { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-xs); }
@@ -413,6 +420,12 @@
   .fade { animation: arrive var(--dur-2) var(--ease-out-quint); }
   @keyframes arrive { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .send :global(.spinner) { animation: none; } }
+
+  /* A short window gives the answers no room of their own: the whole salon scrolls as one, nothing cut. */
+  @media (max-height: 520px) {
+    .salon { overflow-y: auto; }
+    .timeline { flex: none; min-height: auto; overflow: visible; }
+  }
 
   @media (max-width: 720px) {
     .members { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }

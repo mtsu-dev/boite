@@ -26,7 +26,8 @@ come from your instructions to the agent.
    it with a "Council round" line that has its own Open the salon button,
    so the salon opens from the end of the conversation too.
 4. The agent can ask the same members for another round. They review the
-   whole work again from scratch.
+   whole work again from scratch. Between rounds, the salon reminds you to
+   ask for another round in the conversation.
 
 Unless you or your instructions name others, the members are one model each
 from Claude Code, Codex and Antigravity, at the Xhigh reasoning level. A model
