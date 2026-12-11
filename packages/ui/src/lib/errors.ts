@@ -67,7 +67,7 @@ function knownRefusal(error: unknown, message: string): string | null {
   const off = data?.disabled === true && data.policy === undefined ? /^(.+?) is turned off on this machine\b/.exec(message) : null;
   if (off) return fill(strings.errors.providerOff, { name: off[1]! });
   // The core names the account for its logs; the screen names the agent the user knows.
-  if (typeof data?.providerName === 'string' && / is not logged in$/.test(message)) return fill(strings.errors.signedOut, { name: data.providerName });
+  if (typeof data?.providerName === 'string' && message.endsWith(' is not logged in')) return fill(strings.errors.signedOut, { name: data.providerName });
   return null;
 }
 
