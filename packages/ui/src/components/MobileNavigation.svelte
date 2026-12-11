@@ -615,6 +615,13 @@
       .mobile-header > .primary.new { gap: 4px; padding: 0 8px 0 6px; }
       .mobile-header:has(> .primary.new) > [data-testid=mobile-search-open] { margin-left: -16px; }
     }
+    /* Under 360 px the squares close up 6 px more (glyphs still 18 px apart) and "New" gives up its word for a 40 px
+       square, so the gear keeps the row's end down to 320 px. */
+    @media (max-width: 359px) {
+      .mobile-header:not(.chatting) { column-gap: 4px; }
+      .mobile-header > .primary.new { width: 40px; padding: 0; justify-content: center; }
+      .new .short { display: none; }
+    }
     .mobile-header:has(> .primary.new) > .gear { margin-left: -12px; }
     .mobile-header > .primary.new::before { content: ''; position: absolute; inset: -2px 0; }
     .new .long { display: none; }
