@@ -393,8 +393,9 @@ export class ProjectStore {
     if (pending !== undefined && this.#removing.has(pending.id)) throw refused('this project is being removed', { projectId: pending.id });
     // The folder just answered, so this check does too; the answer is exact from the start.
     this.git.set(existing?.path ?? removed?.path ?? full, { value: existsSync(join(full, '.git')), missing: false, inflight: false });
-    // No second check of a folder that was just checked.
-    if (existing !== undefined) return this.#described(existing, false);
+    // No second check of a folder that was just checked. An archived project comes back to the list, as a new thread
+    // in it would bring it: the person asked for that folder again.
+    if (existing !== undefined) return existing.archived === true ? this.archive(existing.id, false) : this.#described(existing, false);
     if (removed !== undefined) return this.#restoreRemoved(removed, name);
 
     const project: Project = {

@@ -361,7 +361,7 @@ The time must be in the future and within a year.
 - Once a mode is picked in Conversation storage, it replaces Keep deleted
   conversations for: see [Conversation storage](#conversation-storage).
 - Archive project takes a project out of the list. Its threads keep running,
-  and a new thread brings it back. Remove from Boite stops its conversations
+  and a new thread in it, or adding its folder again, brings it back. Remove from Boite stops its conversations
   and hides the project. Add the same folder again to recover its history and
   reopen the conversations that were open. Files on disk stay in place.
   Drafts offers neither: it is where a conversation without a folder lands.

@@ -72,7 +72,7 @@ function deviceProjectFolder(path: string): void {
   }
 }
 
-/** A checked folder registered on `ctx`, as the core's `ProjectStore.add`: the project already there answers as it is. */
+/** A checked folder registered on `ctx`, as the core's `ProjectStore.add`: the project already there answers as it is, out of the archive. */
 export function addFakeProject(ctx: FakeContext, folder: { path: string; name?: string }): { project: Project; added: boolean } {
   const { path } = folder;
   const key = pathKey(path);
@@ -82,7 +82,7 @@ export function addFakeProject(ctx: FakeContext, folder: { path: string; name?: 
   }
   // As the core on Windows: the same folder in another case is the project already there.
   const existing = ctx.projects.find((p) => pathKey(p.path) === key);
-  if (existing) return { project: describedProject(ctx, existing), added: false };
+  if (existing) return { project: existing.archived ? archiveProject(ctx, existing.id, false) : describedProject(ctx, existing), added: false };
   const removed = ctx.removedProjects.get(key);
   if (removed) {
     const project = { ...removed.project, name: folder.name ?? removed.project.name };

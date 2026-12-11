@@ -158,3 +158,19 @@ test('a refused folder reads once, in the form, and goes when another path is ty
   document.querySelector<HTMLFormElement>('[data-testid=add-project-form]')!.requestSubmit();
   await vi.waitFor(() => expect(alert()).toBe(strings.connection.folderRefused.relative));
 });
+
+test('the folder of an archived project brings it back to the list', async ({ createStore }) => {
+  const { store, client } = createStore();
+  store.attach(client); await store.connect();
+  workspace.machines = [{ id: 'machine-a', label: 'Machine A', store }]; workspace.active = store;
+  const project = await client.call('projects.add', { path: '/workspace/kept' });
+  await client.call('projects.archive', { projectId: project.id, archived: true });
+  await vi.waitFor(() => expect(store.projects.find(p => p.id === project.id)?.archived).toBe(true));
+  store.projectPickerOpen = true;
+  component = mount(ProjectPicker, { target: document.body, props: { store } }); await settle();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=project-path]')!;
+  input.value = '/workspace/kept'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=project-add]')!.click();
+  await vi.waitFor(() => expect(store.projectPickerOpen).toBe(false));
+  await vi.waitFor(() => expect(store.projects.find(p => p.id === project.id)?.archived).toBeUndefined());
+});
