@@ -100,6 +100,8 @@ test('pointing at the cold word beside the context meter says what a cold cache 
   query<HTMLButtonElement>('[data-testid=context-trigger]').click();
   await waitFor(() => document.querySelector('[data-testid=prompt-cache-cold]') !== null);
   expect(query('[data-testid=prompt-cache-cold]').textContent).toBe(strings.thread.cacheColdNote);
+  // The chip beside the ring had no name on hover: the meter's title says it, as its label does.
+  expect(query('[data-testid=context-trigger]').title).toContain(strings.thread.cacheChipCold);
 });
 
 test('compacting first runs the compaction, then sends the message as the next turn', async ({ app: _app }) => {

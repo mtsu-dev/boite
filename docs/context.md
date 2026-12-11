@@ -12,8 +12,9 @@ and below 70% used. From 70%,
 it also shows the percentage of context left. Hover it, focus it or tap it to
 see the exact counts:
 
-- Used, and the tokens available before the model's limit, or before
-  auto-compaction when you set a token limit.
+- The share used, and the tokens available before the model's limit, or before
+  auto-compaction when you set a token limit. Past that limit, the line says by
+  how many tokens.
 - Input, Cached input and Output, when the agent reports that breakdown.
 - Compactions and Messages sent in this conversation. Messages sent counts what
   you sent: not compactions, nor the repeats of a loop or a goal.

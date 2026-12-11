@@ -34,8 +34,13 @@ test('the meter follows the automatic compaction threshold and keeps a smaller m
   expect(meter().dataset.level).toBe('high');
   // What is left, in words beside the ring: the one form on every width.
   expect(meter().querySelector('.percent')!.textContent).toBe('15% context left');
-  expect(meter().querySelector('[data-testid=context-trigger]')!.getAttribute('title')).toBe('Context: 15% left');
+  // The hover title names the cache chip beside the percentage too, as the label read to screen readers does.
+  const trigger = meter().querySelector('[data-testid=context-trigger]')!;
+  expect(trigger.getAttribute('title')).toMatch(/^Context: 15% left, Prompt cache warm/);
+  expect(trigger.getAttribute('title')).toBe(trigger.getAttribute('aria-label'));
   expect(popup().querySelector('.total .num')!.textContent).toBe(`${exact(212_569)} / ${exact(250_000)}`);
+  // The heading names its share: used, where the chip beside the ring says what is left.
+  expect(popup().querySelector('[data-testid="context-percent"]')!.textContent).toBe('85% used');
   expect(popup().querySelector('[data-testid="context-remaining"]')!.textContent).toBe(`${exact(37_431)} tokens before auto-compaction`);
   expect(popup().querySelector<HTMLElement>('.bar .input')!.style.width).toBe('60%');
   const info = popup().querySelector<HTMLButtonElement>('[data-testid="context-info"]')!;
@@ -65,9 +70,10 @@ test('the meter follows the automatic compaction threshold and keeps a smaller m
     flushSync();
     expect(meter().dataset.percent).toBe(percent);
     expect(popup().querySelector('.total .num')!.textContent).toBe(`${exact(212_569)} / ${exact(limit)}`);
-    expect(popup().querySelector('[data-testid="context-remaining"]')!.textContent).toBe(notice
-      ? strings.thread.contextRemainingCompact(exact(Math.max(0, limit - 212_569)))
-      : strings.thread.contextRemaining(exact(Math.max(0, limit - 212_569))));
+    // Past a 128K window the line says by how much, not "0 tokens available".
+    expect(popup().querySelector('[data-testid="context-remaining"]')!.textContent).toBe(limit < 212_569
+      ? strings.thread.contextOver(exact(212_569 - limit))
+      : notice ? strings.thread.contextRemainingCompact(exact(limit - 212_569)) : strings.thread.contextRemaining(exact(limit - 212_569)));
     expect(!!popup().querySelector('[data-testid="context-auto-compact"]')).toBe(notice);
     if (notice) expect(popup().querySelector('[data-testid="context-auto-compact"]')!.textContent).toBe('Auto-compaction threshold.');
   }
