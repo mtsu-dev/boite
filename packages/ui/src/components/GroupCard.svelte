@@ -413,9 +413,10 @@
   }
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px 12px;
     padding-bottom: 6px;
     border-bottom: 1px solid var(--color-border);
   }
@@ -426,6 +427,8 @@
     font-size: var(--text-base);
     margin: 0;
     min-width: 0;
+    /* Room for a word or two before Add a device goes under it, rather than a name one letter a line. */
+    flex: 1 1 10em;
     display: flex; align-items: center; gap: 6px;
     color: var(--color-foreground);
   }
