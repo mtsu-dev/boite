@@ -85,9 +85,9 @@
   const inTerminal = (provider: ProviderSummary): boolean => provider.login !== false && provider.login.kind === 'terminal';
 
   /** The row's sign-in, or an account's own button. */
-  async function startLogin(provider: ProviderSummary, account: Account) {
-    if (inTerminal(provider)) store.showLoginTerminal(account.id);
-    else await store.loginAccount(account.id);
+  async function startLogin(provider: ProviderSummary, account: Account): Promise<boolean> {
+    if (inTerminal(provider)) { store.showLoginTerminal(account.id); return true; }
+    return store.loginAccount(account.id);
   }
 
   function stepOf(provider: ProviderSummary): SetupStep {
@@ -186,9 +186,10 @@
       const accounts = store.accountsOf(provider.id);
       // In a terminal the user's own CLI signs in, the way they would have typed it.
       const own = inTerminal(provider) ? accounts.find((account) => account.isolationDir === null && account.status !== 'ok') : undefined;
-      const account = (another ? null : own ?? signInTarget(accounts))
-        ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
-      if (account) await startLogin(provider, account);
+      const existing = another ? null : own ?? signInTarget(accounts);
+      const account = existing ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
+      // An account made for this sign-in leaves with it when the sign-in cannot start.
+      if (account && !await startLogin(provider, account) && !existing) await store.removeAccount(account.id);
     } finally { busy = null; }
   }
 

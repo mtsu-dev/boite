@@ -251,8 +251,11 @@ export class Accounts {
   }
 
   /** Start the provider's login for this account; the rest arrives as `account.login`. */
-  loginAccount(accountId: string): Promise<void> {
-    return this.ctx.command('accounts.login', { accountId });
+  /** False when the sign-in did not start (its command missing, the core refusing): the error is shown. */
+  async loginAccount(accountId: string): Promise<boolean> {
+    let started = false;
+    await this.ctx.command('accounts.login', { accountId }, () => { started = true; });
+    return started;
   }
 
   /** One line into the running login, for a CLI that asks for a code to paste. */

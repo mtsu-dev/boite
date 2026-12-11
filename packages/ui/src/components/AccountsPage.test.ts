@@ -99,6 +99,27 @@ test('checking a signed-out account reports its connection without probing model
 
 });
 
+test('Add another account keeps no account when its sign-in cannot start', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const before = store.accountsOf('claude').map(entry => entry.id);
+  const original = client.call.bind(client);
+  const calls: string[] = [];
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    calls.push(method);
+    if (method === 'accounts.login') throw new Error('the login command did not start');
+    return original(method, params as never) as never;
+  });
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  (row('claude')!.querySelector('[data-testid="provider-details-toggle"]') as HTMLButtonElement).click();
+  flushSync();
+  (row('claude')!.querySelector('[data-testid="account-add"]') as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(calls).toContain('accounts.login'));
+  await vi.waitFor(() => expect(row('claude')!.querySelector('[data-testid="account-add"]')!.hasAttribute('disabled')).toBe(false));
+  expect(store.accountsOf('claude').map(entry => entry.id)).toEqual(before);
+  expect((await original('accounts.list', {})).filter(entry => entry.providerId === 'claude').map(entry => entry.id)).toEqual(before);
+});
+
 test('accounts keep their chosen name and reveal the email on demand', async ({ ready }) => {
   const { store } = await ready({ delayMs: 0 });
   store.providers = [provider({})];

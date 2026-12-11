@@ -125,12 +125,13 @@
       const named = accountId ? accounts.find((a) => a.id === accountId) ?? null : null;
       // In a terminal the user's own CLI signs in, the way they would have typed it.
       const own = terminal ? accounts.find((a) => a.isolationDir === null && a.status !== 'ok') : undefined;
-      const account = (named && (named.isolationDir !== null || terminal) ? named : own ?? signInTarget(accounts))
-        ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
+      const existing = named && (named.isolationDir !== null || terminal) ? named : own ?? signInTarget(accounts);
+      const account = existing ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
       if (account) {
         accountId = account.id;
         if (terminal) store.showLoginTerminal(account.id);
-        else await store.loginAccount(account.id);
+        // An account made for this sign-in leaves with it when the sign-in cannot start.
+        else if (!await store.loginAccount(account.id) && !existing) { await store.removeAccount(account.id); accountId = null; }
       }
     } finally { busy = false; }
   }
