@@ -7,7 +7,7 @@
 
   /**
    * What happened away from the screen and the one button that leads there
-   * (`actionNotice`). It goes on its own after a while, like a minor error;
+   * (`actionNotice`), or what an action that shows nothing did. It goes on its own after a while, like a minor error;
    * a new one replaces it.
    */
   const toast = new Closing();
@@ -23,14 +23,15 @@
   });
 </script>
 
+{#snippet run()}
+  <button type="button" class="small" data-testid="action-toast-run" onclick={() => actionNotice.take()}><span class="ui-label">{shown?.action}</span></button>
+{/snippet}
+
 {#if toast.shown && shown}
   <div class="toast-slot" use:toastSlot>
     <div class="toast" class:closing={toast.closing} use:toast.attach onanimationend={toast.end}>
-      <Notice icon={Info} floating testid="action-toast" title={shown.title} detail={shown.detail} ids={{ title: 'action-toast-title', detail: 'action-toast-detail' }} dismissId="action-toast-dismiss" ondismiss={() => actionNotice.dismiss()}>
-        {#snippet actions()}
-          <button type="button" class="small" data-testid="action-toast-run" onclick={() => actionNotice.take()}><span class="ui-label">{shown?.action}</span></button>
-        {/snippet}
-      </Notice>
+      <!-- A toast that only tells (Path copied) has no button. -->
+      <Notice icon={Info} floating testid="action-toast" title={shown.title} detail={shown.detail} ids={{ title: 'action-toast-title', detail: 'action-toast-detail' }} dismissId="action-toast-dismiss" ondismiss={() => actionNotice.dismiss()} actions={shown.action ? run : undefined} />
     </div>
   </div>
 {/if}

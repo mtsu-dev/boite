@@ -123,6 +123,8 @@ export const strings = {
     settings: 'Settings',
     projectMenu: 'Project actions',
     copyPath: 'Copy path',
+    /** The toast after Copy path, the path under it. */
+    pathCopied: 'Path copied',
     copyThreadId: 'Copy thread ID',
     openInTab: 'Open in a new tab',
     /** The strip of conversations kept open above the chat, for a screen reader. */

@@ -116,7 +116,8 @@ Below them, Inactive gathers the projects where no thread runs and nothing
 waits on you; fold it to hide them. No threads, closed at launch, lists the
 projects without a single thread: choose one to start a thread there. Archived
 projects come last, closed too. A project in either list keeps its menu (Rename,
-Copy path, Manage project) on the dots at the end of its row. Turn off Inactive projects in the Filter menu
+Copy path, Manage project) on the dots at the end of its row; Copy path says in
+a toast that the path is copied. Turn off Inactive projects in the Filter menu
 to keep every project in the main list. Each switch of the menu says under its
 name what it does. Under Sort by, on desktop and phone, choose Last activity or
 Custom order; with Custom order, drag a project on a desktop, or use the arrows

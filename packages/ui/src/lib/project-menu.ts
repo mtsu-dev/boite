@@ -3,6 +3,7 @@ import type { Project } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { workspace } from './workspace.svelte';
 import { openArchived } from './archived-view.svelte';
+import { actionNotice } from './action-notice.svelte';
 import { confirm } from './confirm.svelte';
 import { contextMenu } from './context-menu.svelte';
 import { experimentOn } from './experiments.svelte';
@@ -97,7 +98,8 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
       // A new thread is a new draft: one already written there stays in the list.
       // `opened`: a phone's list makes way for the draft's composer.
       if (action === 'new') { await workspace.select(owner, undefined, project.id, { fresh: true }); opened?.(); }
-      if (action === 'copy') await owner.copy(project.path);
+      // The menu closes on the pick: the toast says the path went to the clipboard.
+      if (action === 'copy' && await owner.copy(project.path)) actionNotice.show({ title: strings.sidebar.pathCopied, detail: project.path });
       if (action === 'rename') {
         if (owner.client !== client || owner.clientGeneration !== clientGeneration) return;
         const current = owner.projects.find(p => p.id === project.id);

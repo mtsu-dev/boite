@@ -7,9 +7,9 @@
 export interface ActionNoticeText {
   title: string;
   detail?: string;
-  /** The button's words, and what it does. */
-  action: string;
-  run: () => void;
+  /** The button's words, and what it does; none for a toast that only tells. */
+  action?: string;
+  run?: () => void;
   key: number;
 }
 
@@ -28,7 +28,7 @@ class ActionNotice {
   take(): void {
     const notice = this.current;
     this.current = null;
-    notice?.run();
+    notice?.run?.();
   }
 
   dismiss(): void {

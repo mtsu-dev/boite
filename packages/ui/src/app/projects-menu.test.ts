@@ -2,6 +2,7 @@ import { expect, vi } from 'vitest';
 import { confirm } from '../lib/confirm.svelte';
 import { store } from '../lib/store.svelte';
 import { projectMenu } from '../lib/project-menu';
+import { actionNotice } from '../lib/action-notice.svelte';
 import { query, test, type, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
@@ -173,4 +174,24 @@ test('a right click on an empty card opens its project menu, as on its name', as
   line()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
   expect(contextMenu.current?.items.some(item => 'id' in item && item.id === 'rename')).toBe(true);
   contextMenu.close();
+});
+
+test('Copy path says in a toast that the path is on the clipboard', async ({ app: _app }) => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  try {
+    const project = store.projects.find(p => p.id === 'p-boite')!;
+    projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
+    await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=copy]') !== null);
+    query<HTMLButtonElement>('[data-testid=context-menu] [data-value=copy]').click();
+    await waitFor(() => document.querySelector('[data-testid=action-toast]') !== null);
+    expect(writeText).toHaveBeenCalledWith(project.path);
+    expect(query('[data-testid=action-toast]').textContent).toContain('Path copied');
+    expect(query('[data-testid=action-toast]').textContent).toContain(project.path);
+    // It only tells: no button to run.
+    expect(document.querySelector('[data-testid=action-toast-run]')).toBeNull();
+  } finally {
+    actionNotice.dismiss();
+    delete (navigator as { clipboard?: unknown }).clipboard;
+  }
 });

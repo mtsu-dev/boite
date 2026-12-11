@@ -105,6 +105,7 @@ export const fr: Translation = {
     settings: 'Réglages',
     projectMenu: 'Actions du projet',
     copyPath: 'Copier le chemin',
+    pathCopied: 'Chemin copié',
     copyThreadId: 'Copier l’identifiant du fil',
     openInTab: 'Ouvrir dans un nouvel onglet',
     /** The strip of conversations kept open above the chat, for a screen reader. */
