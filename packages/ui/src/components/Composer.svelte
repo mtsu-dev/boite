@@ -4,7 +4,7 @@
   import { COMPACTION_FAILED, supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
   import { restorePreviewMentions } from '../lib/preview-mentions';
   import { runCommand } from '../lib/commands.svelte';
-  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, redoableUndo, undoablePrompt, type ChipCommand } from '../lib/composer-menus';
+  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, redoableUndo, undoablePrompt, chipCommands } from '../lib/composer-menus';
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import { routeGone, saveDefaultRoute } from '../lib/agent-route';
   import { composerPlaceholder } from '../lib/composer-placeholder';
@@ -27,10 +27,10 @@
   import { emptyBox, returnPrompt, sendNowAction, sentPrompts, type ComposerState, type SentPrompt } from '../lib/composer-queue';
   import { rankItems, type PaletteItem } from '../lib/palette';
   import { answerComposerAsks } from '../lib/composer-ask.svelte';
-  import { clearStash, DRAFT_STASH_KEY, readStash, writeStash } from '../lib/prefs';
+  import { DRAFT_STASH_KEY } from '../lib/prefs';
+  import { composerStash } from '../lib/composer-stash';
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
-  import { actionNotice } from '../lib/action-notice.svelte';
   import type { Choice, Store } from '../lib/store.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
@@ -110,12 +110,7 @@
   const mentions = new ComposerMentions();
 
   const inShell = desktopShell();
-  /** The three commands the composer runs itself: each one opens a chip's menu. */
-  const CHIP_COMMANDS: Record<string, ChipCommand> = {
-    model: { testid: 'composer-picker', description: strings.slash.model },
-    effort: { testid: 'composer-effort', description: strings.slash.effort },
-    mode: { testid: 'composer-mode', description: strings.slash.mode }
-  };
+  const CHIP_COMMANDS = chipCommands();
 
   /** The chips follow the open thread, or the remembered choice on a draft; a bot's show its settings. */
   $effect(() => {
@@ -644,34 +639,9 @@
   }
 
   /** The stash chord sets text aside for this thread; an empty composer takes it back. */
-  function stash() {
-    if (previewReferences.length) { store.error = strings.previewComments.stashUnsupported; return; }
-    const stashKey = store.threadKey(key);
-    if (text.trim().length > 0) {
-      writeStash(stashKey, text);
-      recall = null;
-      // The text set aside is plain text: the next prompt typed is not an edit of a sent one.
-      const state = stateForInput();
-      checkpoint(state);
-      if (state.editing) { state.editing = null; state.attachments = []; }
-      put('');
-      // The box empties at once: the toast says where the text went and gives it back.
-      const keys = store.keyLabel('stash');
-      actionNotice.show({
-        title: strings.composer.stashed,
-        ...(keys ? { detail: fill(strings.composer.stashedDetail, { keys }) } : {}),
-        action: strings.composer.unstash,
-        run: () => { if (store.threadKey(key) === stashKey && text.trim().length === 0) stash(); }
-      });
-      return;
-    }
-    const stashed = readStash(stashKey);
-    if (stashed === null) return;
-    clearStash(stashKey);
-    recall = null;
-    put(stashed);
-    if (actionNotice.current?.title === strings.composer.stashed) actionNotice.dismiss();
-  }
+  const stash = composerStash({ store: () => store, key: () => key, text: () => text, references: () => previewReferences.length, forget: () => { recall = null; }, put,
+    // The text set aside is plain text: the next prompt typed is not an edit of a sent one.
+    empty: () => { const state = stateForInput(); checkpoint(state); if (state.editing) { state.editing = null; state.attachments = []; } put(''); } });
 
   answerComposerAsks(() => store, command => command === 'stash' ? stash() : submitAndDraft());
 

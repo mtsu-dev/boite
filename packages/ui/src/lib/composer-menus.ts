@@ -14,6 +14,14 @@ export { redoableUndo, undoablePrompt } from './undo-turn';
 
 /** A command the composer runs itself: the testid of the chip whose menu it opens, and its line. */
 export type ChipCommand = { testid: string; description: string };
+/** The three commands the composer runs itself: each one opens a chip's menu. Read as the composer mounts, in the language of the moment. */
+export function chipCommands(): Record<string, ChipCommand> {
+  return {
+    model: { testid: 'composer-picker', description: strings.slash.model },
+    effort: { testid: 'composer-effort', description: strings.slash.effort },
+    mode: { testid: 'composer-mode', description: strings.slash.mode }
+  };
+}
 export const SKILL_PREFIX = 'skill:';
 const PROMPT_COMMANDS = ['goal', 'goal2', 'loop', 'btw'];
 /** The row that starts a command run on the machine: it writes the `!` the box reads (`lib/user-run.ts`). */
