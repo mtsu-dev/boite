@@ -297,6 +297,7 @@
   .old-button { justify-self: start; font-size: var(--text-xs); border: 1px solid var(--color-edge); padding: 3px 9px; border-radius: var(--radius-sm); color: var(--color-muted-foreground); }
   .new-button { display: flex; justify-content: center; align-items: center; gap: 7px; background: var(--color-foreground); color: var(--color-surface); border-radius: var(--radius-md); padding: 5px 8px; font-weight: 500; }
   .desktop-space { position: relative; padding: 14px 0 52px; border: 1px solid var(--color-edge); border-radius: var(--radius-lg); background: var(--color-surface-2); overflow: hidden; }
+  /* The popup is the picture: the pointer reaches the icon and the popup rises within a quarter second, so a replay never shows an empty desktop for long. */
   .quota-popup { width: min(290px, calc(100% - 32px)); margin: 0 18px 0 auto; padding: 14px 16px; border: 1px solid var(--color-edge); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-e2); animation: pop var(--demo-duration) both; }
   .quota-title { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
   /* Someone with no agent signed in must not read the numbers as their own plan. */
@@ -356,12 +357,12 @@
   @keyframes menu { 0%, 18%, 52%, 100% { opacity: 0; } 24%, 46% { opacity: 1; } }
   @keyframes agent-point { 0% { opacity: 0; transform: translate(6px, 6px); } 12%, 20% { opacity: 1; transform: none; } 32%, 45% { opacity: 1; transform: translate(0, -50px); } 55%, 100% { opacity: 0; transform: translate(0, -50px); } }
   @keyframes tap { 0% { opacity: 0; transform: translate(5px, 5px); } 12%, 22% { opacity: 1; transform: none; } 30%, 100% { opacity: 0; } }
-  @keyframes hover { 0% { opacity: 0; transform: translate(8px, 6px); } 8%, 100% { opacity: 1; transform: none; } }
-  @keyframes pop { 0%, 8% { opacity: 0; transform: translateY(6px); } 13%, 100% { opacity: 1; transform: none; } }
+  @keyframes hover { 0% { opacity: 0; transform: translate(8px, 6px); } 4%, 100% { opacity: 1; transform: none; } }
+  @keyframes pop { 0%, 4% { opacity: 0; transform: translateY(6px); } 8%, 100% { opacity: 1; transform: none; } }
   @keyframes waveform { from { transform: scaleY(.2); opacity: .6; } to { transform: scaleY(1); opacity: 1; } }
   @keyframes word { 0%, 28% { opacity: 0; } 32%, 100% { opacity: 1; } }
   @keyframes mic-active { 0%, 12% { box-shadow: 0 0 0 0 transparent; } 20%, 45% { box-shadow: 0 0 0 5px var(--color-active); } 60%, 100% { box-shadow: 0 0 0 0 transparent; } }
-  @keyframes meter { 0%, 13% { transform: scaleX(0); transform-origin: left; } 35%, 100% { transform: scaleX(1); transform-origin: left; } }
+  @keyframes meter { 0%, 8% { transform: scaleX(0); transform-origin: left; } 35%, 100% { transform: scaleX(1); transform-origin: left; } }
   @keyframes sync { 0%, 32% { opacity: 0; transform: none; } 36% { opacity: 1; } 50% { opacity: 1; transform: translateX(36px); } 54%, 100% { opacity: 0; transform: translateX(36px); } }
   @keyframes rise { 0% { opacity: 0; transform: translateY(4px); } 8%, 100% { opacity: 1; transform: none; } }
   @keyframes rise-2 { 0%, 12% { opacity: 0; transform: translateY(4px); } 20%, 100% { opacity: 1; transform: none; } }
