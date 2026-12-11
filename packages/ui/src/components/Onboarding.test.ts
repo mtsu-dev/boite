@@ -414,6 +414,12 @@ test('a screen cut by a short window fades under the footer until scrolled to it
   expect(footer.classList.contains('more')).toBe(false);
 });
 
+test('the usage screen marks its limit as an example, not the plan of whoever reads it', async () => {
+  await open();
+  await click('onboarding-dot-usage');
+  expect(query('[data-testid=onboarding-usage-example]').textContent).toBe('Example');
+});
+
 test('a double click on Next or Back moves one screen, never past the profile question', async () => {
   await open();
   const next = query<HTMLButtonElement>('[data-testid=onboarding-next]');

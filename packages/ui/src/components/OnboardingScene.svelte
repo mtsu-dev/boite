@@ -135,7 +135,7 @@
         <div class="scene-outcome"><Check size={16} /><span class="ui-label">{t.changesReady}</span></div>
       {:else if part === 'usage'}
         <div class="desktop-space">
-          <div class="quota-popup"><div class="quota-title"><ProviderLogo providerId="claude" size={22} /><strong class="ui-label">{t.usageLabel}</strong></div><div class="quota-value"><span>{t.window}</span><strong>{t.used}</strong></div><div class="quota-track"><span></span></div><p>{t.reset}</p></div>
+          <div class="quota-popup"><div class="quota-title"><ProviderLogo providerId="claude" size={22} /><strong class="ui-label">{t.usageLabel}</strong><small class="example ui-label" data-testid="onboarding-usage-example">{t.example}</small></div><div class="quota-value"><span>{t.window}</span><strong>{t.used}</strong></div><div class="quota-track"><span></span></div><p>{t.reset}</p></div>
           <div class="tray-instruction"><span class="ui-label">{t.hoverTray}</span><ArrowDown size={18} /></div>
           <div class="taskbar"><span class="desktop-app"><Folder size={18} /></span><span class="desktop-app"><Monitor size={18} /></span><div class="system-tray"><ChevronDown size={14} /><span class="tray-target"><BoiteMark size={20} />{@render pointer('tray-pointer')}</span><VolumeX size={16} /><span class="clock ui-label">14:32</span></div></div>
         </div>
@@ -299,6 +299,8 @@
   .desktop-space { position: relative; padding: 14px 0 52px; border: 1px solid var(--color-edge); border-radius: var(--radius-lg); background: var(--color-surface-2); overflow: hidden; }
   .quota-popup { width: min(290px, calc(100% - 32px)); margin: 0 18px 0 auto; padding: 14px 16px; border: 1px solid var(--color-edge); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-e2); animation: pop var(--demo-duration) both; }
   .quota-title { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
+  /* Someone with no agent signed in must not read the numbers as their own plan. */
+  .quota-title .example { margin-left: auto; padding: 1px 6px; border: 1px solid var(--color-edge); border-radius: var(--radius-full); color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .quota-value { display: flex; justify-content: space-between; gap: 8px; }
   .quota-track { height: 8px; background: var(--color-surface-3); border-radius: 8px; margin: 10px 0; overflow: hidden; }
   .quota-track span { display: block; width: 24%; height: 100%; background: var(--color-success); border-radius: inherit; animation: meter var(--demo-duration) both; }
