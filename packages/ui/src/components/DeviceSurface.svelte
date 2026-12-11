@@ -403,7 +403,7 @@
 
   {#if sessions.length === 0 || picking}
     <div class="picker" data-testid="device-picker">
-      {#if sessions.length === 0}<p class="muted">{strings.devicePanel.empty}</p>{/if}
+      {#if sessions.length === 0}<p class="muted" data-testid="device-empty">{list?.devices.length ? strings.devicePanel.empty : strings.devicePanel.emptyNone}</p>{/if}
       <div class="heading"><span class="section-label">{fill(strings.devicePanel.onMachine, { machine })}</span>
         <button type="button" class="ui-chip" disabled={loading} onclick={() => void refresh()}><RefreshCw size={14} /><span class="ui-label">{strings.common.refresh}</span></button></div>
       {#if list}

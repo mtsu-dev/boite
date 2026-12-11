@@ -376,11 +376,29 @@ test('what this machine lacks reads in the app\'s language, and an older core\'s
   try {
     app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
     await vi.waitFor(() => expect(document.querySelector('[data-testid=device-reason]')?.textContent).toBe('iOS : les simulateurs iOS ne tournent que sur un Mac avec Xcode.'));
-    expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain('appuyez sur Ouvrir sur un appareil ci-dessous');
+    expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain('Appuyez sur Ouvrir sur un appareil ci-dessous');
     older = true;
     await unmount(app); app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
     await vi.waitFor(() => expect(document.querySelector('[data-testid=device-reason]')?.textContent).toBe('iOS: iOS Simulators need macOS with Xcode.'));
   } finally { await setLocaleSetting('en'); }
+});
+
+test('the empty surface points at Open only when a device is listed, and never at a command line', async () => {
+  const list = client.call.bind(client);
+  let none = false;
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const reply = await list(method as never, params as never);
+    if (method === 'devices.list' && none) (reply as { devices: unknown[] }).devices = [];
+    return reply;
+  }) as typeof client.call);
+  app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const empty = () => document.querySelector('[data-testid=device-empty]')!.textContent;
+  await vi.waitFor(() => expect(empty()).toBe('No device is open in this thread. Press Open on a device below, or ask the agent to open one.'));
+  none = true;
+  await unmount(app); app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain('No simulators or emulators were found'));
+  expect(empty()).toBe('No device is open in this thread.');
+  expect(document.body.textContent).not.toContain('boite device');
 });
 
 test('what is missing names the machine that runs the devices, so a paired phone knows where to install it', async () => {
