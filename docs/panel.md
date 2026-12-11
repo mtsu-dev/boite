@@ -9,7 +9,7 @@ that runs it.
 
 ## Open the panel
 
-1. Press Panel in the conversation header.
+1. Press the panel icon at the right of the conversation header, or Ctrl+Alt+B.
 2. Pick a surface in the panel's menu. Its search field takes what you type:
    a few letters keep the surfaces that match, and Enter opens the first.
    An empty panel shows a card per surface with its letter in the corner;
@@ -146,6 +146,8 @@ screen.
 
 - At 720 px wide and below, the panel covers the chat. Chat or Back hides it
   without closing the agent's browser tabs.
+- In a window under 981 px wide, the panel lies over the chat, and Escape
+  hides it when the keyboard is not in a field.
 - The phone header's Browser button opens the agent's browser directly.
 - A reload keeps the tabs and starts with the panel closed.
 - A paired phone offers Changes, Files, Subagents, Messages, Browser, Device
