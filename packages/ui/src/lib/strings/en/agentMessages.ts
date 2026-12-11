@@ -5,7 +5,8 @@ export const strings = {
     /** The panel's head: what the list holds, never the panel's name. With none, the body says so alone. */
     headOne: '1 discussion', headMany: '{count} discussions',
     open: 'Open the messages', back: 'All messages', openThread: 'Open this thread',
-    empty: 'No message with another agent yet.',
+    empty: 'No message with another agent yet. When agents of other conversations write to this one, it shows here.',
+    emptyOff: 'Linked threads is Off for this thread: other agents cannot find, read or write to it.',
     /** The two halves of a discussion's count, for screen readers and hover. */
     sentReceived: '{sent} sent, {received} received',
     /** A letter of this thread's own agent, in a preview. */

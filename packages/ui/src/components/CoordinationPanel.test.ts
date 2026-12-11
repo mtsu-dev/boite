@@ -43,14 +43,17 @@ test('an owner turns communication off and on, and sees what was sent without a 
   await settle();
   expect(active.coordination?.config.mode).toBe('brief');
   const budget = document.querySelector('[data-testid="coordination-budget"]')?.textContent ?? '';
-  expect(budget).toContain('0 sent this hour');
+  expect(budget).toContain('0 messages sent this hour');
+  expect(budget).toContain('Other agents woke this thread 0 times this hour');
   expect(budget).not.toContain(' of ');
 
   const resources = document.querySelector<HTMLTextAreaElement>('[data-testid="coordination-resources"]')!;
   resources.value = 'Owns the UI';
-  resources.dispatchEvent(new Event('change', { bubbles: true }));
+  resources.dispatchEvent(new Event('input', { bubbles: true }));
+  resources.dispatchEvent(new Event('blur'));
   await settle();
   expect(active.coordination?.config.resources).toBe('Owns the UI');
+  expect(document.querySelector('[data-testid="coordination-pause-hint"]')?.textContent).toBe('Suspends the automatic delivery of messages until you resume coordination.');
 
   document.querySelector<HTMLButtonElement>('[data-testid="coordination-pause"]')!.click();
   await settle();
@@ -76,4 +79,29 @@ test('a paired device reads coordination but cannot change it', async () => {
   await show('session');
   expect(document.querySelector<HTMLButtonElement>('[data-testid="coordination-mode-on"]')?.disabled).toBe(true);
   expect(document.body.textContent).toContain('Only the owner can change coordination');
+});
+
+test('the summary follows Across projects and machines, and typed resources survive a refresh and a close', async () => {
+  const active = await show();
+  const summary = () => document.querySelector('.summary')?.textContent;
+  await active.configureCoordination({ ...active.coordination!.config, remote: false });
+  await settle();
+  expect(summary()).toBe('Other agents of this project on this machine can find this thread, read it and message it.');
+  await active.configureCoordination({ ...active.coordination!.config, remote: true });
+  await settle();
+  expect(summary()).toBe('Other agents here and on linked machines can find this thread, read it and message it.');
+
+  document.querySelector<HTMLDetailsElement>('details.options')!.open = true;
+  const resources = document.querySelector<HTMLTextAreaElement>('[data-testid="coordination-resources"]')!;
+  resources.value = 'Owns the release notes and the changelog';
+  resources.dispatchEvent(new Event('input', { bubbles: true }));
+  // A refresh of the store while typing leaves the field alone.
+  await active.loadCoordination('t-trace', false);
+  await settle();
+  expect(resources.value).toBe('Owns the release notes and the changelog');
+  // Escape closes the dialog with no change event: what was typed is kept.
+  await unmount(component!);
+  component = undefined;
+  await settle();
+  expect(active.coordination?.config.resources).toBe('Owns the release notes and the changelog');
 });

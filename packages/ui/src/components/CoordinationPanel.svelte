@@ -1,7 +1,7 @@
 <script lang="ts">
   import Notice from './Notice.svelte';
   import { CirclePause, CirclePlay, Network, RefreshCw, Info, TriangleAlert } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { defaultCoordinationConfig, type CoordinationConfig, type CoordinationMode } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -13,7 +13,18 @@
   let config = $derived(view?.config ?? fallback);
   // No budget sets Brief and Team apart any more: both are On, and a saved Team stays as it is.
   let on = $derived(config.mode !== 'off');
-  let summary = $derived(on ? strings.coordination.summaryOn : strings.coordination.summaryOff);
+  // Across projects and machines off, only this project on this machine reaches it.
+  let summary = $derived(!on ? strings.coordination.summaryOff : config.remote ? strings.coordination.summaryOn : strings.coordination.summaryLocal);
+  /**
+   * Resources while typed: a store refresh never rewrites the field under the caret, and what was typed is
+   * saved when the field is left or the panel closes (Escape closes the dialog with no change event).
+   */
+  let resources = $state<string | null>(null);
+  function saveResources(): void {
+    if (resources !== null && resources !== config.resources) configure({ resources });
+    resources = null;
+  }
+  onDestroy(saveResources);
   // Read settings on demand; the dialog also needs contacts immediately.
   onMount(() => { if (expanded || store.coordination?.self.threadId !== threadId) void store.loadCoordination(threadId, expanded); });
 
@@ -86,11 +97,12 @@
         <textarea
           rows="2"
           maxlength="500"
-          value={config.resources}
+          value={resources ?? config.resources}
           placeholder={strings.coordination.resourcesPlaceholder}
           readonly={!store.owner || store.coordinationSaving}
           data-testid="coordination-resources"
-          onchange={(event) => configure({ resources: event.currentTarget.value })}
+          oninput={(event) => { resources = event.currentTarget.value; }}
+          onblur={saveResources}
         ></textarea>
       </label>
 
@@ -122,6 +134,7 @@
         <button class="quiet pause" disabled={store.coordinationSaving} data-testid="coordination-pause" onclick={() => configure({ paused: !config.paused })}>
           {#if config.paused}<CirclePlay size={14} /><span class="ui-label">{strings.coordination.resume}</span>{:else}<CirclePause size={14} /><span class="ui-label">{strings.coordination.pause}</span>{/if}
         </button>
+        <p class="pause-hint" data-testid="coordination-pause-hint">{strings.coordination.pauseHint}</p>
       {/if}
 
       <section class="directory" aria-labelledby="coordination-directory">
@@ -177,6 +190,7 @@
   .remote-row small { margin-top: 2px; color: var(--color-muted-foreground); line-height: 1.4; }
   .budget { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 12px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .pause { margin-top: 8px; padding-left: 0; }
+  .pause-hint { margin: 2px 0 0; color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.4; }
   section { margin-top: 16px; }
   section header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   h3 { margin: 0; font-size: var(--text-sm); }
