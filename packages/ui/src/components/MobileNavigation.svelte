@@ -511,7 +511,7 @@
       {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
         {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="feed-count">{count(needsCount)}</span></h2>
         {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
-        <MarkAllRead rows={rows.map(row => ({ machine: row.machine, thread: row.thread, kind: row.kind ?? null }))} />
+        <MarkAllRead rows={rows.map(row => ({ machine: row.machine, thread: row.thread, kind: row.kind ?? null }))} news={!query} />
       </div>{/if}
       <div class="feed-tiles">{#if asked && ContactInboxRows}<ContactInboxRows {store} />{/if}<WindowList items={needs} keyOf={group => JSON.stringify([group.row.machine.id, group.row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('activity')}>
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}

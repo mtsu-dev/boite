@@ -11,14 +11,15 @@
    * Boite team's news (ActivityNews.svelte), loaded only when pressed; the
    * questions and permissions stay, since only an answer settles them.
    * Nothing to clear among the threads, no button: a news card has its own
-   * Dismiss.
+   * Dismiss. `news` false (a phone's search, which lists threads only) leaves
+   * the news it does not show.
    */
-  let { rows }: { rows: readonly Pick<FeedRow<M>, 'machine' | 'thread' | 'kind'>[] } = $props();
+  let { rows, news = true }: { rows: readonly Pick<FeedRow<M>, 'machine' | 'thread' | 'kind'>[]; news?: boolean } = $props();
   const readable = $derived(readableThreads(rows));
 
   function markAll() {
     for (const [machine, requests] of readable) void machine.store.markRead(requests);
-    void import('../lib/announcements.svelte').then(module => module.announcements.dismissAll()).catch(() => {});
+    if (news) void import('../lib/announcements.svelte').then(module => module.announcements.dismissAll()).catch(() => {});
   }
 </script>
 

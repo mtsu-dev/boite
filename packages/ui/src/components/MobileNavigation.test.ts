@@ -414,6 +414,31 @@ test("the team's news closes Activity, under Needs you, and marks its tab with a
   }
 });
 
+test('Mark all as read under a search clears the threads it lists and leaves the news the search hides', async () => {
+  history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
+  try {
+    await onPhone();
+    const failed = store.threads.find(thread => thread.id === 't-trace')!;
+    store.threads = store.threads.map(thread => thread === failed ? { ...thread, status: 'error', unread: true } : thread);
+    workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+    const calls = vi.spyOn(client, 'call');
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+    await vi.waitFor(async () => { await settle(); expect(document.querySelectorAll('[data-testid=announcement]')).toHaveLength(2); });
+    document.querySelector<HTMLElement>('[data-testid=mobile-search-open]')!.click(); await settle();
+    const field = document.querySelector<HTMLInputElement>('[data-testid=mobile-search]')!;
+    field.value = failed.title; field.dispatchEvent(new Event('input')); await settle();
+    expect(document.querySelector('[data-testid=activity-news]')).toBeNull();
+    document.querySelector<HTMLElement>('[data-testid=activity-mark-all-read]')!.click();
+    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('threads.markRead', expect.objectContaining({ threadId: failed.id })));
+    await settle();
+    expect(calls.mock.calls.some(([method]) => method === 'announcements.markRead')).toBe(false);
+    expect((await client.call('announcements.list', {})).items.filter(item => !item.read)).toHaveLength(2);
+  } finally {
+    announcements.follow(null, false);
+    history.replaceState(null, '', '/');
+  }
+});
+
 test("a project header names another machine as a place once two are connected, and an unreachable one's state once, in a line with Reconnect", async () => {
   await onPhone();
   const remoteClient = new FakeClient({ delayMs: 0, coreId: 'fake-builder', coreName: 'Builder' });
