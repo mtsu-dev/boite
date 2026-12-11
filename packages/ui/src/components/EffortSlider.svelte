@@ -234,6 +234,11 @@
   /** Shuts the popover, as when a question about the pick must sit on top of it. */
   export function close() { popover.hide(); }
 
+  /** The keyboard went elsewhere, the palette or a dialog: the popover would stay drawn over it. */
+  function onfocusout(event: FocusEvent) {
+    if (popover.open && event.relatedTarget instanceof Node && !root?.contains(event.relatedTarget)) popover.hide();
+  }
+
   function onWindowPointerdown(event: PointerEvent) {
     if (!popover.open) return;
     if (root && event.target instanceof Node && root.contains(event.target)) return;
@@ -254,7 +259,7 @@
   <span class="ui-label" class:accented-cap={accentedCap}>{#if named}<span class="name">{strings.composer.effortTitle}</span>{' '}<span class="level">{label}</span>{:else}{label}{/if}</span>
 {/snippet}
 
-<div class="effort" bind:this={root}>
+<div class="effort" bind:this={root} {onfocusout}>
   {#if readonly}
   <button type="button" class="ui-chip trigger readonly" data-testid="composer-effort" title={hint || chipName} aria-label={chipName} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
     {@render face()}
