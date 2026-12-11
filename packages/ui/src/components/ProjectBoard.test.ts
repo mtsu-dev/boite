@@ -3,10 +3,11 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { setLocaleSetting } from '../lib/i18n.svelte';
-import { undo } from '../lib/undo.svelte';
+import { undo, UNDO_MS } from '../lib/undo.svelte';
 import BoardDrawer from './BoardDrawer.svelte';
 import DrawerTabs from './DrawerTabs.svelte';
 import ProjectBoard from './ProjectBoard.svelte';
+import TasksSurface from './TasksSurface.svelte';
 
 afterEach(() => {
   localStorage.removeItem('boite:drawer-tab');
@@ -271,33 +272,57 @@ test('a card moved or added shows at once while the machine is slow to answer', 
   }
 });
 
-test('a removed card comes back with Undo as it was, and goes for good once the board closes', async () => {
+test('a removed card leaves the board and the panel alike, comes back with Undo, and goes once the Undo expires, board closed or not', async () => {
   const { store, client } = await ready();
   let component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  const panel = mount(TasksSurface, { target: document.body, props: { store } });
   const list = async () => (await client.call('todos.list', { threadId: 't-trace' })).map(todo => todo.text);
+  const listed = () => [...document.querySelectorAll('[data-testid=todo-row] .text')].map(node => node.textContent!.trim());
   try {
     await settle();
+    expect(listed()).toContain('Dark theme for the settings page');
     await pick('Dark theme for the settings page', 'remove');
     expect(texts('doing')).not.toContain('Dark theme for the settings page');
+    // The panel's Project todos agrees with the board while the Undo is offered.
+    expect(listed()).not.toContain('Dark theme for the settings page');
     expect(undo.current?.message).toBe('Removed "Dark theme for the settings page"');
     await undo.take();
     await settle();
-    // Back in its column with its conversation, never re-created.
+    // Back in its column with its conversation, never re-created, and back in the panel.
     expect(texts('doing')).toEqual(['Dark theme for the settings page']);
     expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-agent]')).not.toBeNull();
+    expect(listed()).toContain('Dark theme for the settings page');
     expect(await list()).toContain('Dark theme for the settings page');
 
+    // The board closed meanwhile: the Undo stays offered and still brings the card back.
     await pick('Phone chat scroll', 'remove');
-    expect(await list()).toContain('Phone chat scroll');
     unmount(component);
+    await settle();
+    expect(await list()).toContain('Phone chat scroll');
+    expect(listed()).not.toContain('Phone chat scroll');
+    await undo.take();
+    await settle();
+    expect(listed()).toContain('Phone chat scroll');
+
+    // Once the Undo expires, the machine forgets the card.
+    component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+    await settle();
+    card('Phone chat scroll').querySelector<HTMLButtonElement>('[data-testid=board-card-menu]')!.click();
+    await settle();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    document.querySelector<HTMLButtonElement>('[data-value="remove"]')!.click();
+    flushSync();
+    vi.advanceTimersByTime(UNDO_MS);
+    vi.useRealTimers();
     await settle();
     expect(await list()).not.toContain('Phone chat scroll');
     expect(undo.current).toBeNull();
-    component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
-    await settle();
     expect(texts('review')).not.toContain('Phone chat scroll');
+    expect(listed()).not.toContain('Phone chat scroll');
   } finally {
+    vi.useRealTimers();
     unmount(component);
+    unmount(panel);
   }
 });
 

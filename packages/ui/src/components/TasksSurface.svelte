@@ -29,7 +29,8 @@
   let activityLabel = $derived(activity?.goal && !activity.loop ? strings.activity.goal : activity?.loop && !activity.goal ? strings.activity.loop : strings.tasks.goalSection);
   /** A `/goal2`'s reviews, newest first, with what each reviewer found: the bar keeps only their dots. */
   let verdicts = $derived([...(activity?.goal?.review?.verdicts ?? [])].reverse());
-  let todos = $derived(thread?.projectId ? (store.todos[thread.projectId] ?? []) : []);
+  /** A card removed on the board leaves here too while its Undo is offered. */
+  let todos = $derived(thread?.projectId ? (store.todos[thread.projectId] ?? []).filter((todo) => !store.removingTodos.includes(todo.id)) : []);
   /** The head says what the board holds, by state, so its name on the door is not repeated. */
   let headline = $derived.by(() => {
     const count = (status: Todo['status']) => todos.filter((todo) => todo.status === status).length;

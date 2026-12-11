@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { MessagesSquare, Play, Plus, Puzzle } from '@lucide/svelte';
   import type { SharedBoardCommand, SharedProjectThread, ThreadId, Todo } from '@boite/contracts';
   import { BOARD_COLUMNS, cardColumn, type BoardColumn } from '../lib/board';
@@ -9,7 +9,6 @@
   import { secureId } from '../lib/secure-id';
   import { sameSharedProject, sharedTodo } from '../lib/shared-ui';
   import { contactsParts } from '../lib/contacts-entry';
-  import { undo, UNDO_MS } from '../lib/undo.svelte';
   import type { Store } from '../lib/store.svelte';
   import GoalChecklist from './GoalChecklist.svelte';
   import InfoTip from './InfoTip.svelte';
@@ -36,9 +35,7 @@
   let shared = $derived(scope ? store.shared.view(scope) : undefined);
   let projects = $derived(contactsParts ? (store.shared.projects[threadId] ?? []).filter(p => p.shared.state === 'active') : []);
   let held = $derived(scope ? (shared?.board ?? []).map(card => sharedTodo(card, projectId ?? '', scope!.sharedProjectId)) : (projectId ? store.todos[projectId] ?? [] : []).filter(todo => !todo.shared));
-  /** Cards removed while their Undo is still offered: off the board, still on the machine until it expires. */
-  let removing = $state<string[]>([]);
-  let todos = $derived(held.filter(todo => !removing.includes(todo.id)));
+  let todos = $derived(held.filter(todo => !store.removingTodos.includes(todo.id)));
   let error = $state('');
   /** Cards whose conversation is being made: they sit In progress from the drop. */
   let starting = $state<string[]>([]);
@@ -61,9 +58,9 @@
     if (contactsParts && store.connection === 'ready') untrack(() => { void store.shared.load(threadId).catch(e => { error = errorText(e); }); });
   });
   $effect(() => { const captured = scope; if (captured) return untrack(() => store.shared.watch(captured, ['board', 'threads'])); });
-  async function apply(todo: Todo, command: BoardEdit) {
-    if (!scope) return;
-    const receipt = await store.shared.call('sharedBoard.apply', {...scope, command: {...command, cardId: todo.id, requestId: secureId()} as SharedBoardCommand});
+  async function apply(todo: Todo, command: BoardEdit, at = scope) {
+    if (!at) return;
+    const receipt = await store.shared.call('sharedBoard.apply', {...at, command: {...command, cardId: todo.id, requestId: secureId()} as SharedBoardCommand});
     if (!['applied', 'queued'].includes(receipt.outcome)) throw new Error(strings.shared.conflict);
   }
 
@@ -124,39 +121,15 @@
     }
   }
 
-  /** Removals waiting out their Undo, each with the way to do it now. */
-  const pending = new Map<string, () => void>();
-
   /**
-   * Off the board at once, with Undo for as long as the toast offers it; the
-   * machine forgets the card only then, so Undo brings back its text, column
-   * and conversation as they were. A board closed before that removes it then.
+   * Off the board and the panel at once, with Undo while the toast offers it
+   * (`removeTodoLater`); the machine forgets the card only then, even with
+   * the board closed meanwhile.
    */
   function remove(todo: Todo): void {
-    removing = [...removing, todo.id];
-    const commit = () => {
-      clearTimeout(timer);
-      if (!pending.delete(todo.id)) return;
-      removing = removing.filter(id => id !== todo.id);
-      if (scope) void apply(todo, {kind: 'remove'}).catch(e => { error = errorText(e); });
-      else void store.removeTodo(threadId, todo.id);
-    };
-    const timer = setTimeout(commit, UNDO_MS);
-    pending.set(todo.id, commit);
-    undo.offer(fill(strings.board.removed, { text: todo.text }), async () => {
-      clearTimeout(timer);
-      if (pending.delete(todo.id)) removing = removing.filter(id => id !== todo.id);
-    });
-    offered.add(undo.current?.id ?? 0);
+    const captured = scope;
+    store.removeTodoLater(todo, () => captured ? apply(todo, {kind: 'remove'}, captured).catch(e => { error = errorText(e); }) : store.removeTodo(threadId, todo.id));
   }
-
-  /** The Undo offers this board made, which go with it. */
-  const offered = new Set<number>();
-
-  onDestroy(() => {
-    for (const commit of [...pending.values()]) commit();
-    if (undo.current && offered.has(undo.current.id)) undo.dismiss();
-  });
 
   function actions(todo: Todo): MenuItem[] {
     const here = columnOf(todo);

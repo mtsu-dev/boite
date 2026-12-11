@@ -21,7 +21,8 @@ import type {
 } from '@boite/contracts';
 import { RpcErrorCode, TRACE_LIMIT } from '@boite/contracts';
 import { untrack } from 'svelte';
-import { strings } from '../strings';
+import { fill, strings } from '../strings';
+import { undo, UNDO_MS } from '../undo.svelte';
 import { RpcFailure } from '../rpc-error';
 import { coreHref } from '../endpoint';
 import { titleFrom } from '../format';
@@ -115,6 +116,8 @@ export class Workbench {
    * project's, so every thread of it shows the same one.
    */
   todos = $state<Record<ProjectId, Todo[]>>({});
+  /** Cards removed while their Undo is offered: off the board and the panel alike, still on the machine until it expires. */
+  removingTodos = $state<string[]>([]);
   /** The thread `trace` belongs to, and whether the trace surface is on screen to read it. */
   tracedThreadId: ThreadId | null = null;
   traceWatched = false;
@@ -304,6 +307,19 @@ export class Workbench {
   async removeTodo(threadId: ThreadId, todoId: string): Promise<void> {
     if (!this.#mayTodos()) return;
     return this.ctx.command('todos.remove', { threadId, todoId });
+  }
+
+  /**
+   * A card off the board and the panel at once, with Undo for as long as the
+   * toast offers it. The machine forgets it only then (`commit`), so Undo
+   * brings back its text, column and conversation; it stays hidden until the
+   * machine's answer, and a refusal shows it again.
+   */
+  removeTodoLater(todo: Todo, commit: () => Promise<unknown>): void {
+    const shown = () => { this.removingTodos = this.removingTodos.filter(id => id !== todo.id); };
+    this.removingTodos = [...this.removingTodos, todo.id];
+    const timer = setTimeout(() => { void commit().catch(() => undefined).finally(shown); }, UNDO_MS);
+    undo.offer(fill(strings.board.removed, { text: todo.text }), async () => { clearTimeout(timer); shown(); });
   }
 
   /**
