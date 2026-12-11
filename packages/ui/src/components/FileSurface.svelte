@@ -244,7 +244,9 @@
     if (!size || size.width === 0 || size.height === 0) return;
     const { width, height } = box();
     // jsdom lays nothing out, so a box of nothing keeps the picture at its size.
-    const next = width > 0 && height > 0 ? Math.min(width / size.width, height / size.height) : 1;
+    // A bitmap smaller than the panel stays at 100%: enlarged, a 48 px logo opened at 871% and blurred.
+    const vector = content?.kind === 'image' && content.mime === 'image/svg+xml';
+    const next = width > 0 && height > 0 ? Math.min(width / size.width, height / size.height, vector ? Infinity : 1) : 1;
     scale = clamp(next);
     left = (width - size.width * scale) / 2;
     top = (height - size.height * scale) / 2;

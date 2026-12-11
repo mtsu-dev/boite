@@ -73,3 +73,27 @@ test.each([[300, true], [0, false], [480, false]])('a head of %i px gives the fi
     head.room = 0;
   }
 });
+
+// A 48 px logo opened at 871%, blurred: a bitmap smaller than the panel stays at its size, a drawing still fills it.
+test.each([['image/png', 100], ['image/svg+xml', 871]])('a 48 px %s in a 418 px panel opens at %i%%', async (mime, percent) => {
+  const content = { kind: 'image', path: 'pixmaps/logo', bytes: 1000, modifiedAt: 0, mime, url: '/file/logo' };
+  const props = {
+    store: { openThread: { id: 't', cwd: '/work' }, owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    surface: { id: 'file-1', kind: 'file', path: 'pixmaps/logo' },
+    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
+  } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
+  const app = mount(FileSurface, { target: document.body, props });
+  try {
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=file-image]')).not.toBeNull());
+    const viewport = document.querySelector<HTMLElement>('[data-testid=file-viewport]')!;
+    viewport.getBoundingClientRect = () => ({ width: 418, height: 600, top: 0, left: 0, right: 418, bottom: 600, x: 0, y: 0, toJSON: () => ({}) });
+    const image = document.querySelector<HTMLImageElement>('[data-testid=file-image]')!;
+    Object.defineProperty(image, 'naturalWidth', { value: 48 });
+    Object.defineProperty(image, 'naturalHeight', { value: 48 });
+    image.dispatchEvent(new Event('load'));
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=file-zoom]')?.textContent).toBe(`${percent}%`));
+  } finally {
+    await unmount(app);
+    document.body.innerHTML = '';
+  }
+});
