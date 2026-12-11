@@ -55,13 +55,17 @@
   $effect(() => () => void save.flush());
 
   /** Left with a value it refuses, a field goes back to what the core has rather than hold the whole card unsaved. */
-  function leave(key: NumberKey, text: string) {
-    if (valid(key) || !store.settings) {
+  function leave(key: NumberKey, input: HTMLInputElement) {
+    // Letters leave a number field empty: they are refused as not a number, never named as '?'.
+    const letters = input.validity?.badInput === true;
+    if ((valid(key) && !letters) || !store.settings) {
       void save.flush();
       return;
     }
-    refused = { key, value: text || '?' };
+    refused = { key, value: letters ? '' : input.value };
     values = { warmProcessMinutes: store.settings.warmProcessMinutes };
+    // The bound number may not have changed, so letters would stay on screen.
+    input.value = String(store.settings.warmProcessMinutes);
     dirty = false;
     save.discard();
   }
@@ -87,12 +91,12 @@
             aria-describedby={valid(field.key) ? undefined : `${uid}-${field.key}-error`}
             bind:value={values[field.key]}
             oninput={() => { dirty = true; refused = null; typed(save).oninput(); }}
-            onchange={(event) => leave(field.key, event.currentTarget.value)}
+            onchange={(event) => leave(field.key, event.currentTarget)}
           />
           {#if !valid(field.key)}
             <span class="field-error" id="{uid}-{field.key}-error" data-testid="setting-error-{field.key}">{fill(strings.settings.numberRange, { min: String(field.min), max: String(field.max) })}</span>
           {:else if refused?.key === field.key}
-            <span class="field-error" role="alert" data-testid="setting-error-{field.key}">{fill(strings.settings.numberRefused, { value: refused.value, saved: String(values[field.key]) })} {fill(strings.settings.numberRange, { min: String(field.min), max: String(field.max) })}</span>
+            <span class="field-error" role="alert" data-testid="setting-error-{field.key}">{fill(refused.value ? strings.settings.numberRefused : strings.settings.numberNotWhole, { value: refused.value, saved: String(values[field.key]) })} {fill(strings.settings.numberRange, { min: String(field.min), max: String(field.max) })}</span>
           {/if}
         </label>
       {/each}

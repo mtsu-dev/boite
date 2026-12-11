@@ -46,10 +46,14 @@
 
   /** Left or confirmed: a valid change saves now, an unchanged field lets go, a refused one goes back. */
   function commit() {
-    if (!dirty) return;
-    if (!valid) {
-      refused = input?.value || '?';
+    // Letters leave a number field empty, and some engines send no input event for them: refuse them all the same.
+    const letters = input?.validity?.badInput === true;
+    if (!dirty && valid && !letters) return;
+    if (!valid || letters) {
+      refused = letters ? '' : input?.value ?? '';
       days = saved;
+      // The bound number may not have changed, so the letters would stay on screen.
+      if (input) input.value = String(saved);
       dirty = false;
       save.discard();
       return;
@@ -60,11 +64,12 @@
 </script>
 
 <SettingField title={label} help={hint}
-  error={!valid ? strings.settings.deleted.retentionError : refused !== null ? `${fill(strings.settings.numberRefused, { value: refused, saved: String(saved) })} ${strings.settings.deleted.retentionError}` : undefined}>
+  error={!valid ? strings.settings.deleted.retentionError : refused !== null ? `${fill(refused ? strings.settings.numberRefused : strings.settings.numberNotWhole, { value: refused, saved: String(saved) })} ${strings.settings.deleted.retentionError}` : undefined}>
   {#snippet actions()}<SyncMark {store} {key} />{/snippet}
   {#snippet control(attributes)}
     <span class="field">
-      <SaveStatus {save} />
+      <!-- A save still landing must not say Saved beside the error of what was typed since. -->
+      {#if valid && refused === null}<SaveStatus {save} />{/if}
       <input {...attributes} bind:this={input} type="number" inputmode="numeric" min="0" max="3650" step="1" bind:value={days}
         disabled={!store.settings || store.connection !== 'ready'}
         oninput={() => { dirty = true; refused = null; save.discard(); }} onchange={commit} onkeydown={(event) => { if (event.key === 'Enter') commit(); }}

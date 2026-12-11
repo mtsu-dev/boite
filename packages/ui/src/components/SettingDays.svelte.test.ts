@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import SettingDays from './SettingDays.svelte';
 import { FakeClient } from '../lib/fake-client';
@@ -60,4 +60,42 @@ test('a retention row saves on Enter or when left, with no Save button, and refu
   expect(store.settings?.threadDoneRetentionDays).toBe(12);
   expect(document.querySelector('[data-testid=save-status]')).toBeNull();
   expect(document.querySelector('[role=alert]')?.textContent).toContain('-5 was refused');
+});
+
+test('letters left in a day field are refused as not a number, even with no input event for them', async () => {
+  const store = new Store(), client = new FakeClient({ delayMs: 0 });
+  store.attach(client); await store.connect();
+  cleanups.push(() => { store.detach(); client.close(); });
+  running = mount(SettingDays, { target: document.body, props: { store, key: 'threadDoneRetentionDays', label: 'Delete done threads after', hint: 'Counted from Mark done.', fallback: 3, testid: 'done-retention-days' } });
+  await settle();
+  const field = document.querySelector<HTMLInputElement>('[data-testid=done-retention-days]')!;
+  // A number field holding letters reads as empty, with its validity saying why.
+  Object.defineProperty(field, 'validity', { value: { badInput: true }, configurable: true });
+  field.value = '';
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('That is not a whole number: the field is back on 3.');
+  expect(document.querySelector('[role=alert]')?.textContent).not.toContain('?');
+  expect(field.value).toBe('3');
+});
+
+test('a save still landing says no Saved beside the error of what was typed since', async () => {
+  const store = new Store(), client = new FakeClient({ delayMs: 0 });
+  store.attach(client); await store.connect();
+  cleanups.push(() => { store.detach(); client.close(); });
+  let land!: () => void;
+  const original = store.saveSettings.bind(store);
+  vi.spyOn(store, 'saveSettings').mockImplementation(async (patch) => { await new Promise<void>((resolve) => { land = resolve; }); return original(patch); });
+  running = mount(SettingDays, { target: document.body, props: { store, key: 'threadDoneRetentionDays', label: 'Delete done threads after', hint: 'Counted from Mark done.', fallback: 3, testid: 'done-retention-days' } });
+  await settle();
+  const field = document.querySelector<HTMLInputElement>('[data-testid=done-retention-days]')!;
+  field.value = '0';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  field.value = '-7';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  land();
+  await settle();
+  expect(document.querySelector('[data-testid=save-status]')).toBeNull();
 });

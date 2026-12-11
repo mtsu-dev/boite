@@ -50,3 +50,23 @@ test('a minutes value out of range is refused when left: the field goes back to 
   expect(store.saveSettings).toHaveBeenCalledWith({ warmProcessMinutes: 9 });
   expect(document.querySelector('[data-testid=setting-error-warmProcessMinutes]')).toBeNull();
 });
+
+test('letters left in the minutes field are refused as not a number, never named as a question mark', async () => {
+  const store = $state({
+    owner: true,
+    connection: 'ready',
+    settings: { warmProcessMinutes: 5 },
+    saveSettings: vi.fn(async () => true),
+  });
+  mounted = mount(SchedulerSettings, { target: document.body, props: { store: store as unknown as Store } });
+  await settle();
+  const field = document.querySelector<HTMLInputElement>('[data-testid=setting-warmProcessMinutes]')!;
+  Object.defineProperty(field, 'validity', { value: { badInput: true }, configurable: true });
+  field.value = '';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(field.value).toBe('5');
+  expect(document.querySelector('[data-testid=setting-error-warmProcessMinutes]')?.textContent).toContain('That is not a whole number: the field is back on 5.');
+  expect(store.saveSettings).not.toHaveBeenCalled();
+});
