@@ -132,7 +132,8 @@ most 45 seconds after you stop. Questions and approvals arrive at once.
 An installed HTTPS app opens even with the machine off and shows Connecting
 until it is back, or opens on another machine of the group that answers.
 Where it can, the phone keeps a saved copy of the lists and recent
-conversations, as [machines](machines.md#when-a-machine-is-off) describes. A prompt typed in a conversation already open waits
+conversations, as [machines](machines.md#when-a-machine-is-off) describes, and
+names the machine as it last answered rather than by its address. A prompt typed in a conversation already open waits
 on the phone and leaves when the machine is back, even if you closed the app.
 Another network, a VPN or a blocked port all end on the Waiting for your
 computer screen.

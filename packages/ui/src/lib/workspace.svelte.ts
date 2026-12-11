@@ -62,7 +62,8 @@ export function isThisPC(machine: Machine): boolean {
  * which tells nobody apart, and a phone or a browser that reaches a computer is not that computer.
  */
 export function machineName(machine: Machine): string {
-  const own = machine.store.core?.hostname;
+  // Out of reach since launch, it keeps the name it last gave, from the copy this device kept of its list.
+  const own = machine.store.core?.hostname ?? machine.store.startupProjectIdentity?.hostname;
   // A machine listed under the address it was reached at, as a paired phone lists it, is shown by the name it says.
   if (own && (localDefault(machine.label) || machine.label === hostOf(machine.store.endpointUrl))) return own;
   // A default saved in another language speaks the app's language now.

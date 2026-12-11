@@ -93,6 +93,9 @@ test('"This computer" is never what a device that reaches another machine calls 
   expect(machineName({ id: 'http://127.0.0.1:7337', label: 'studio (127.0.0.1:7337)', store: paired })).toBe('studio (127.0.0.1:7337)');
   const silent = { ...remote, core: null } as unknown as Store;
   expect(machineName({ id: 'local', label: 'This computer', store: silent })).toBe('This computer');
+  // Out of reach at launch, the phone still names it as it last answered, from the copy it kept.
+  const away = { ...paired, connection: 'connecting', core: null, startupProjectIdentity: { hostname: 'studio', dataDir: '/d', channel: 'stable' } } as unknown as Store;
+  expect(machineName({ id: 'http://127.0.0.1:7337', label: '127.0.0.1:7337', store: away })).toBe('studio');
 });
 
 test('a default name with no name of its own to give reads in the app\'s language', async () => {
