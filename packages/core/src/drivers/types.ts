@@ -162,14 +162,20 @@ export interface PreparedPrompt {
   media?: MediaAttachment[];
 }
 
+/**
+ * Per media kind, the file extensions (lowercase, no dot) a protocol takes as
+ * that input: the agent refuses other formats, so those stay files only.
+ */
+export type NativeMedia = Partial<Record<MediaInput, readonly string[]>>;
+
 /** What a driver can do beyond the `Driver` methods it defines. */
 export interface DriverCapabilities {
   /**
    * The media its protocol carries to a model: a turn gets an upload of one of
-   * these kinds in `TurnContext.media` when the model's catalog lists the kind
-   * (`ModelInfo.media`). Absent: none, every sound or video is a file only.
+   * these kinds and extensions in `TurnContext.media` when the model's catalog
+   * lists the kind (`ModelInfo.media`). Absent: every sound or video is a file only.
    */
-  media?: readonly MediaInput[];
+  media?: NativeMedia;
   /**
    * The driver calls `TurnContext.step` at each step boundary and applies a
    * swap in the same turn. Without it, a background copy is taken only at a

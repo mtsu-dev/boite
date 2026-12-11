@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { resolveModelSelection } from '@boite/contracts';
-import type { AccountId, AgentProfile, AgentSelection, MediaInput, ModelInfo, Protocol, ProviderDescriptor, Thread } from '@boite/contracts';
+import type { AccountId, AgentProfile, AgentSelection, ModelInfo, Protocol, ProviderDescriptor, Thread } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import type { PiCatalog } from '../drivers/types.ts';
+import type { NativeMedia, PiCatalog } from '../drivers/types.ts';
 import { antigravityVariant } from '../drivers/acp/antigravity-catalog.ts';
 import { isAntigravity } from '../drivers/antigravity.ts';
 import { agentEnv as piLaunchEnv, piAgentDir, piAgentDirFollowsCwd, piCatalogModels, piModelsFile, sessionDirOf } from '../drivers/pi/mapping.ts';
@@ -66,18 +66,18 @@ export function knownModels(core: Core, provider: ProviderDescriptor, accountId:
 /**
  * The sounds and videos a turn on `model` sends natively: the kinds the
  * model's catalog entry lists (`ModelInfo.media`) that the provider's driver
- * carries (`DriverCapabilities.media`). Empty for the agent's own model, a
- * model no list knows yet, or a driver that carries none: those files go as
- * files only, which every agent reads.
+ * carries (`DriverCapabilities.media`), with the extensions it takes. Empty
+ * for the agent's own model, a model no list knows yet, or a driver that
+ * carries none: those files go as files only, which every agent reads.
  */
-export function nativeMediaOf(core: Core, provider: ProviderDescriptor, accountId: AccountId, model: string | null): MediaInput[] {
-  if (model === null) return [];
-  let carried: readonly MediaInput[] | undefined;
-  try { carried = getDriver(provider.protocol).capabilities?.media; } catch { return []; }
-  if (!carried?.length) return [];
+export function nativeMediaOf(core: Core, provider: ProviderDescriptor, accountId: AccountId, model: string | null): NativeMedia {
+  if (model === null) return {};
+  let carried: NativeMedia | undefined;
+  try { carried = getDriver(provider.protocol).capabilities?.media; } catch { return {}; }
+  if (!carried) return {};
   const listed = knownModels(core, provider, accountId);
   const media = listed === null ? undefined : resolveModelSelection(listed, model)?.model.media;
-  return media?.filter(kind => carried.includes(kind)) ?? [];
+  return Object.fromEntries((media ?? []).flatMap(kind => carried[kind] ? [[kind, carried[kind]]] : []));
 }
 
 /**

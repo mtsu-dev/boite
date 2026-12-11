@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, mediaInputOf, type AnswerAttachment, type Attachment, type FileAttachment, type ImageAttachment, type MediaInput, type MessagePart, type ProviderDescriptor, type QuestionAnswer } from '@boite/contracts';
 import type { HistoryInput } from './continuation.ts';
-import type { MediaAttachment, PreparedPrompt } from './drivers/types.ts';
+import type { MediaAttachment, NativeMedia, PreparedPrompt } from './drivers/types.ts';
 import { historyImagePreview } from './media.ts';
 
 /**
@@ -154,16 +154,17 @@ export function nativeImage(provider: ProviderDescriptor | undefined, file: Atta
 /**
  * All drivers read files through their existing local tools; images retain
  * native payloads, unless the provider's agent takes none of that format.
- * A sound or a video of a kind in `media`, the ones the turn's model reads and
- * its driver carries (`nativeMediaOf`), also goes to the model as that input:
+ * A sound or a video of a kind and extension in `media`, the ones the turn's
+ * model reads and its driver carries (`nativeMediaOf`), also goes to the model as that input:
  * its line says so, and it stays a file the agent can open with its tools.
  */
-export function prepareAttachments(dataDir: string, input: { prompt: string; attachments: Attachment[] }, provider?: ProviderDescriptor, media: readonly MediaInput[] = []): PreparedPrompt & { media: MediaAttachment[] } {
+export function prepareAttachments(dataDir: string, input: { prompt: string; attachments: Attachment[] }, provider?: ProviderDescriptor, media: NativeMedia = {}): PreparedPrompt & { media: MediaAttachment[] } {
   const files = input.attachments.filter(file => !nativeImage(provider, file));
   const native: MediaAttachment[] = [];
   const lines = files.map(file => {
     const kind = mediaInputOf(file.mimeType);
-    const sentAs = kind !== null && media.includes(kind) ? kind : undefined;
+    const extension = /\.([^.]+)$/.exec(file.name ?? '')?.[1]?.toLowerCase();
+    const sentAs = kind !== null && extension !== undefined && media[kind]?.includes(extension) ? kind : undefined;
     const stored = storeFile(dataDir, { ...file, kind: 'file' }, sentAs);
     if (sentAs) native.push({ kind: sentAs, mimeType: file.mimeType, name: file.name, path: stored.path, data: file.data });
     return stored.line;

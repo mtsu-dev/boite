@@ -10,6 +10,7 @@ import type {
   ThreadId,
 } from '@boite/contracts';
 import { unavailable } from '../errors.ts';
+import { CODEX_MEDIA } from './codex/protocol.ts';
 import { echoDriver } from './echo.ts';
 import { lazyDriver } from './lazy.ts';
 import type { Driver, ProbeContext, ProbeFilter, ProbeResult } from './types.ts';
@@ -31,8 +32,7 @@ const DRIVERS = new Map<Protocol, Driver>([
   ],
   [
     'codex-appserver',
-    // `localAudio` since 0.177; Codex has no video input yet.
-    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true, prepare: true, forkSession: true, capabilities: { media: ['audio'] } }),
+    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true, prepare: true, forkSession: true, capabilities: { media: CODEX_MEDIA } }),
   ],
   ['muse', lazyDriver('muse', () => import('./muse.ts').then((module) => module.createMuseDriver()), { prepare: true })],
   ['pi', lazyDriver('pi', () => import('./pi.ts').then((module) => module.createPiDriver()), { titles: true, prepare: true, sideQuestion: true, forkSession: true })],

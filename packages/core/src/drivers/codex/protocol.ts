@@ -116,6 +116,12 @@ export const STDERR_MAX = 400;
  */
 export const AGENT_OWN_MODEL = 'default';
 
+/**
+ * `localAudio` since 0.177, which refuses any other extension ("unsupported
+ * audio format"); Codex has no video input yet.
+ */
+export const CODEX_MEDIA = { audio: ['wav', 'mp3', 'm4a', 'webm', 'ogg'] } as const;
+
 /** How long a probe waits for `initialize` and `model/list` before giving up. */
 export const PROBE_TIMEOUT_MS = 20_000;
 

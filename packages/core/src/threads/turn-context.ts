@@ -3,7 +3,6 @@ import type {
   Account,
   AgentCommand,
   AgentTotals,
-  MediaInput,
   Message,
   MessageId,
   MessagePart,
@@ -26,7 +25,7 @@ import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences }
 import { continuationInput, switchBackInput, tailInput, type HistoryInput, type PartPlace } from '../continuation.ts';
 import { recordHandover } from './switch-notice.ts';
 import type { Core } from '../core.ts';
-import type { BackgroundCompactionSetting, EmitSink, PermissionTicket, ToolPatch, QuestionAsk, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext } from '../drivers/types.ts';
+import type { BackgroundCompactionSetting, EmitSink, NativeMedia, PermissionTicket, ToolPatch, QuestionAsk, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext } from '../drivers/types.ts';
 import { newId } from '../ids.ts';
 import { mochiTurn } from '../agents/own-prompt.ts';
 import type { SpawnedChild, SpawnOptions } from '../procs.ts';
@@ -864,7 +863,7 @@ function carrier(core: Core, files: FileReferences, threadId: ThreadId, upTo: Tu
 }
 
 /** `TurnContext.continuation`, built here for the same reason as `carrier`. */
-function freshStart(dataDir: string, carry: () => HistoryInput, compose: (body: string, sessionId: string | null) => string, provider: ProviderDescriptor, media: readonly MediaInput[]): NonNullable<TurnContext['continuation']> {
+function freshStart(dataDir: string, carry: () => HistoryInput, compose: (body: string, sessionId: string | null) => string, provider: ProviderDescriptor, media: NativeMedia): NonNullable<TurnContext['continuation']> {
   return async () => {
     let history = carry();
     if (history.historicalImages?.length) history = await prepareHistoryImages(dataDir, history);

@@ -2,6 +2,7 @@ import type { ThreadId } from '@boite/contracts';
 import { sessionKey } from './codex/mapping.ts';
 import { forkSession } from './codex/fork.ts';
 import { readModels } from './codex/models.ts';
+import { CODEX_MEDIA } from './codex/protocol.ts';
 import { CodexSession } from './codex/session.ts';
 import { titleTurn } from './codex/title.ts';
 import { CodexTurn } from './codex/turn.ts';
@@ -52,7 +53,7 @@ export function createCodexDriver(): Driver {
   return {
     protocol: 'codex-appserver',
     // Declared again in `drivers/index.ts`, which the core reads before this module loads.
-    capabilities: { media: ['audio'] },
+    capabilities: { media: CODEX_MEDIA },
     forkSession,
 
     probe: (context) => probes.probe(context),

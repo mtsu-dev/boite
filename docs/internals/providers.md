@@ -558,8 +558,10 @@ its own tools. A sound or a video also goes to the model as native input when
 both sides say they can (`nativeMediaOf` in `threads/selection.ts`):
 
 - the model's catalog row lists the kind in `ModelInfo.media`, and
-- the driver lists it in `DriverCapabilities.media`, declared in
-  `drivers/index.ts` so the core reads it before the driver module loads.
+- the driver lists it in `DriverCapabilities.media` with the file extensions
+  its protocol takes, declared in `drivers/index.ts` so the core reads it
+  before the driver module loads. A file of another extension stays a path
+  only, since the agent would refuse it.
 
 `prepareAttachments` (`attachments.ts`) then adds a `MediaAttachment` (kind,
 MIME type, name, the stored copy's path and the base64 bytes) to
@@ -571,7 +573,7 @@ yet and a driver that declares nothing leave the file a path only.
 
 | Driver | Carries | Shape |
 | --- | --- | --- |
-| Codex | `audio` | one `{ type: 'localAudio', path }` per sound in `turn/start` and `turn/steer` `input` (app-server 0.177) |
+| Codex | `audio`: wav, mp3, m4a, webm, ogg (`CODEX_MEDIA`) | one `{ type: 'localAudio', path }` per sound in `turn/start` and `turn/steer` `input` (app-server 0.177, which refuses other extensions) |
 | Others | nothing | path only |
 
 Codex 0.177 lists `inputModalities: ["text", "image", "audio"]` for GPT 6.3

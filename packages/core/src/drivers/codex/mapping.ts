@@ -225,7 +225,7 @@ export function modelOf(ctx: SessionContext | Pick<TurnContext, 'thread' | 'turn
 /**
  * One `UserInput` per native sound: `localAudio`, the stored copy's path,
  * which the app-server reads itself. Codex has no video input and the driver
- * declares only `audio` (`DriverCapabilities.media`), so no video gets here.
+ * declares only `audio` (`CODEX_MEDIA`), so no video gets here.
  */
 export function mediaInputsOf(media: readonly MediaAttachment[] = []): { type: 'localAudio'; path: string }[] {
   return media.flatMap(entry => entry.kind === 'audio' ? [{ type: 'localAudio' as const, path: entry.path }] : []);

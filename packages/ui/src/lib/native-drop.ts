@@ -33,7 +33,7 @@ const MIME: Record<string, string> = {
   txt: 'text/plain', md: 'text/markdown', log: 'text/plain', csv: 'text/csv', tsv: 'text/tab-separated-values',
   html: 'text/html', htm: 'text/html', css: 'text/css', xml: 'application/xml', yaml: 'application/yaml', yml: 'application/yaml',
   js: 'text/javascript', mjs: 'text/javascript', ts: 'text/plain', ndjson: 'application/x-ndjson',
-  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime'
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime'
 };
 
 /** The type a browser would have given the file, from its extension; empty when unknown. */
