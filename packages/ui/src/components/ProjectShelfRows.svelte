@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Archive, ArchiveRestore, CheckCheck, FolderX } from '@lucide/svelte';
+  import { Archive, ArchiveRestore, CheckCheck, Ellipsis, FolderX } from '@lucide/svelte';
   import type { Project, ThreadId } from '@boite/contracts';
   import { count as formatCount, projectName } from '../lib/format';
   import { archiveProjectWithUndo, projectMenu } from '../lib/project-menu';
@@ -22,7 +22,7 @@
    * one list sorted by name whatever its machine; choosing it starts a conversation there,
    * restoring an archived project first. A row's one quick action shows under
    * the pointer (archive an idle project, restore an archived one) and its
-   * full menu, removal included, opens with a right click or a long press.
+   * full menu, removal included, opens from the dots beside it, a right click or a long press.
    * Removal never sits on the row: a pointer reaching for the quick action
    * would land on it when the hover swaps the buttons in. An idle project that
    * still has done conversations shows their count, which unfolds that history
@@ -171,6 +171,15 @@
                 onclick={() => void run(machine, project, () => machine.store.archiveProject(project.id, false))}><ArchiveRestore size={13} /></button
               >
             {/if}
+            <!-- The card's menu, as a project with conversations has it: a phone has no right click to reach Rename. -->
+            <button
+              type="button"
+              class="ghost small icon"
+              data-testid="{kind}-project-menu"
+              title={strings.sidebar.projectMenu}
+              aria-label={`${strings.sidebar.projectMenu}: ${projectName(project)}`}
+              onclick={(event) => projectMenu(event, machine.store, project, undefined, onopen)}><Ellipsis size={13} /></button
+            >
           </span>
         </div>
         {#each kept as list (list)}
