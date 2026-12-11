@@ -29,11 +29,13 @@
   }
 
   onDestroy(giveBack);
+  // A double click's second click on the scrim is the end of the click that opened it, not a way out: only a click
+  // of its own (detail 1; a tap or a key reads 0 or 1) closes.
 </script>
 
 <div class="scrim" class:sheet class:closing={overlay.closing} role="presentation" bind:this={frame}
   use:overlay.attach onanimationend={overlay.end}
-  onclick={(event) => { if (event.target === event.currentTarget) onclose(); }}>
+  onclick={(event) => { if (event.target === event.currentTarget && event.detail < 2) onclose(); }}>
   {@render children()}
 </div>
 

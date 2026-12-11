@@ -3,6 +3,7 @@ import { mount, tick, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import AgentDock from './AgentDock.svelte';
+import { confirm } from '../lib/confirm.svelte';
 import { AgentsView } from '../lib/agents.svelte';
 import { FakeAgents } from '../lib/fake-agents';
 
@@ -40,9 +41,18 @@ test('a running workflow puts the waiting line up by name, and Stop stops it', a
   expect(label()).toBe('Waiting on 1 workflow');
   expect(names()).toEqual([run!.name]);
   const control = vi.spyOn(store, 'controlWorkflow').mockResolvedValue(true);
+  // Stopping a run asks first, as the run's own Stop does: Cancel stops nothing.
   stop()!.click();
   await tick();
-  expect(control).toHaveBeenCalledWith(expect.objectContaining({ id: run!.id }), 'stop');
+  expect(confirm.current?.title).toBe(`Stop "${run!.name}"?`);
+  expect(document.activeElement).toBe(stop());
+  confirm.answer(false);
+  await tick();
+  expect(control).not.toHaveBeenCalled();
+  stop()!.click();
+  await tick();
+  confirm.answer(true);
+  await vi.waitFor(() => expect(control).toHaveBeenCalledWith(expect.objectContaining({ id: run!.id }), 'stop'));
 
   // Finished, it no longer holds the conversation: the line leaves at once.
   store.workflows[0]!.status = 'done';
@@ -114,7 +124,8 @@ test('the work a thread waits on reads "Waiting on N" with its names, and Stop s
   const control = vi.spyOn(store, 'controlWorkflow').mockResolvedValue(true);
   stop()!.click();
   await tick();
-  expect(stopAll).toHaveBeenCalledTimes(1);
+  confirm.answer(true);
+  await vi.waitFor(() => expect(stopAll).toHaveBeenCalledTimes(1));
   expect(stopAll).toHaveBeenCalledWith();
   expect(control).toHaveBeenCalledWith(expect.objectContaining({ rootThreadId: parent }), 'stop');
   await vi.waitFor(() => expect(stop()?.disabled).toBe(false));

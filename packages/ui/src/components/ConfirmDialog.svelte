@@ -185,6 +185,9 @@
     gap: var(--space-2);
     margin-top: var(--space-4);
   }
+  /* The button the dialog opens on is focused by code after a click, which :focus-visible leaves unringed: the ring
+     shows which one Enter presses. */
+  .actions button:focus { outline: var(--focus-ring); outline-offset: 2px; }
 
   .destructive {
     background: var(--color-danger);

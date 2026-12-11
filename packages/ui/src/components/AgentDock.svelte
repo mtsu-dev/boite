@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { ChevronDown, UsersRound, Workflow } from '@lucide/svelte';
+  import { confirm } from '../lib/confirm.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import Elapsed from './Elapsed.svelte';
@@ -93,8 +94,15 @@
 
   /** Stops what the line waits on: the subagents this thread sent, its running workflows, and the turn that runs a provider's own. */
   let stopping = $state(false);
-  async function stop(): Promise<void> {
+  async function stop(event: MouseEvent): Promise<void> {
     if (stopping) return;
+    // A run's Stop asks first in its header: stopping every run from here is no easier. Focused first, the button gets
+    // the focus back when the dialog closes (a click does not focus it in WebKit), not the composer and its Escape.
+    if (runs.length) {
+      (event.currentTarget as HTMLButtonElement).focus();
+      const title = runs.length === 1 ? fill(strings.workflow.stopTitle, { name: runs[0]!.name }) : fill(strings.workflow.stopTitleMany, { count: String(runs.length) });
+      if (!await confirm.ask({ title, body: strings.workflow.stopBody, confirmLabel: strings.composer[stopKey], cancelLabel: strings.common.cancel, danger: true })) return;
+    }
     stopping = true;
     try {
       await Promise.all([
@@ -142,7 +150,7 @@
         </button>
       {/if}
       {#if stoppable}
-        <button type="button" class="small ghost stop" data-testid="agent-dock-stop" title={strings.composer[`${stopKey}Hint`]} disabled={stopping} onclick={() => void stop()}>
+        <button type="button" class="small ghost stop" data-testid="agent-dock-stop" title={strings.composer[`${stopKey}Hint`]} disabled={stopping} onclick={(event) => void stop(event)}>
           <span class="stop-mark" aria-hidden="true"></span><span class="ui-label">{strings.composer[stopKey]}</span>
         </button>
       {/if}
