@@ -30,7 +30,11 @@
 
   let url = $derived(store.projectIconUrl(project));
   let glyph = $derived(project.icon?.kind === 'tech' ? (techGlyphs?.[project.icon.id] ?? null) : null);
-  let initial = $derived(projectName(project).slice(0, 1).toUpperCase());
+  /** Its first letter or digit, past a leading dot or dash (.cache, _build); a name without one keeps its first character. */
+  let initial = $derived.by(() => {
+    const name = projectName(project);
+    return (name.match(/[\p{L}\p{N}]/u)?.[0] ?? Array.from(name)[0] ?? '').toUpperCase();
+  });
   /** An image that fails to decode falls back to the initial rather than a broken picture. */
   let broken = $state<string | null>(null);
 
