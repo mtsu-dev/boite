@@ -11,7 +11,6 @@ let client: FakeClient;
 afterEach(async () => {
   if (component) await unmount(component, { outro: false });
   component = undefined;
-  decisionTail.count = 0;
   decisionTail.away = true;
   store?.detach();
   client?.close();
@@ -39,7 +38,6 @@ test('a permission out of view is the foot\'s first row, named by its title, dec
   await open();
   const threadId = store.openThread!.id;
   store.pendingPermissions = [{ id: 'perm', threadId, turnId: 'turn', toolName: 'Bash', input: { command: 'git push origin orbit/csv-import' }, description: 'Publish the branch', createdAt: 1 }];
-  decisionTail.count = 1;
   decisionTail.away = true;
   foot();
   // The row loads with the first permission.
@@ -51,11 +49,12 @@ test('a permission out of view is the foot\'s first row, named by its title, dec
   // The title is the way back; no separate "Show" word. The pair is the transcript's, the affirmative last.
   expect(row.querySelector('[data-testid=decision-pill-show] [data-testid=decision-pill-title]')).not.toBeNull();
   expect(row.textContent).not.toContain('Show');
+  // The card's three choices, the affirmative last.
   expect([...row.querySelectorAll('.decision-actions > button')].map((button) => [button.textContent?.trim(), button.className.includes('primary')]))
-    .toEqual([['Deny', false], ['Allow once', true]]);
+    .toEqual([['Deny', false], ['Always allow', false], ['Allow once', true]]);
 
   // Two waiting: the count, then the oldest's title.
-  decisionTail.count = 2;
+  store.pendingPermissions = [...store.pendingPermissions, { id: 'perm-2', threadId, turnId: 'turn', toolName: 'Bash', input: { command: 'npm test' }, description: 'Run the tests', createdAt: 2 }];
   flushSync();
   expect(row.textContent).toContain('2 decisions waiting:');
   expect(row.querySelector('[data-testid=decision-pill-title]')?.textContent).toBe('Push orbit/csv-import');
@@ -71,7 +70,6 @@ test('Allow once in the foot decides the permission without scrolling to its row
   await open();
   const threadId = store.openThread!.id;
   store.pendingPermissions = [{ id: 'perm', threadId, turnId: 'turn', toolName: 'Bash', input: { command: 'git push origin orbit/csv-import' }, description: 'Publish the branch', createdAt: 1 }];
-  decisionTail.count = 1;
   decisionTail.away = true;
   const answer = vi.spyOn(store, 'answer').mockResolvedValue(true);
   const scroll = vi.fn();
@@ -81,13 +79,40 @@ test('Allow once in the foot decides the permission without scrolling to its row
   const allow = document.querySelector<HTMLButtonElement>('[data-testid=decision-pill-allow]')!;
   allow.click();
   await tick();
-  expect(answer).toHaveBeenCalledWith('perm', 'allow');
+  expect(answer).toHaveBeenCalledWith('perm', 'allow', undefined);
   expect(scroll).not.toHaveBeenCalled();
   // On its way, both buttons stay down: a second press sends nothing.
   expect(allow.disabled).toBe(true);
   expect(document.querySelector<HTMLButtonElement>('[data-testid=decision-pill-deny]')!.disabled).toBe(true);
   allow.click();
   expect(answer).toHaveBeenCalledTimes(1);
+});
+
+test('the pill counts what Send declines: two waiting read as two, though no timeline has counted them', async () => {
+  await open();
+  const threadId = store.openThread!.id;
+  store.pendingPermissions = [
+    { id: 'perm-1', threadId, turnId: 'turn', toolName: 'fake_tool', input: { echo: true }, description: '', createdAt: 1 },
+    { id: 'perm-2', threadId, turnId: 'turn', toolName: 'fake_tool', input: { echo: true }, description: '', createdAt: 2 },
+    { id: 'elsewhere', threadId: 't-other', turnId: 'turn', toolName: 'fake_tool', input: { echo: true }, description: '', createdAt: 3 }
+  ];
+  decisionTail.away = true;
+  foot();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=decision-pill]')?.textContent).toContain('2 decisions waiting:'));
+});
+
+test('Always allow in the foot answers the oldest with always, as the card does', async () => {
+  await open();
+  const threadId = store.openThread!.id;
+  store.pendingPermissions = [{ id: 'perm', threadId, turnId: 'turn', toolName: 'Bash', input: { command: 'npm test' }, description: 'Run the tests', createdAt: 1 }];
+  decisionTail.away = true;
+  const answer = vi.spyOn(store, 'answer').mockResolvedValue(true);
+  foot();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=decision-pill-always]')).not.toBeNull());
+  document.querySelector<HTMLButtonElement>('[data-testid=decision-pill-always]')!.click();
+  await tick();
+  expect(answer).toHaveBeenCalledWith('perm', 'allow', true);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid=decision-pill-allow]')!.disabled).toBe(true);
 });
 
 for (const phone of [false, true]) {

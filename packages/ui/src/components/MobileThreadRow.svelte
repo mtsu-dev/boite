@@ -42,8 +42,8 @@
    * does as the composer titles it; a command it asks to run reads in full in a mono block under them.
    * Its machine out of reach, "Offline" is said once: on the place line, unless the card above says it (`placed`). A sub-agent with the same ask is a line of its own (`helpers`), one
    * event per row, as on the desktop; `verb` names what a Needs you row asks: the decision pair after the content,
-   * right-aligned as on the desktop (DecisionActions.svelte), Deny or Skip outlined and settled here, then the verb
-   * solid, Allow once settled here too; Review, when the command is too long to read here, outlined alone.
+   * right-aligned as on the desktop (DecisionActions.svelte), Deny or Skip outlined and settled here, Always allow
+   * outlined, then the verb solid, Allow once settled here too; Review, when the command is too long to read here, outlined alone.
    * `onverb` opens what the verb is for, the row itself unless a sub-agent asks.
    * In the lists the row menu has no button of its own: a long press opens it, a slide left shows pin and archive,
    * and its trigger stays for the keyboard, drawn only while focused. An Activity card shows it at its kind line's
@@ -163,6 +163,7 @@
       <div class="verbs">
         <DecisionActions>
           {#if secondary}<button type="button" class="secondary" data-testid="thread-verb-secondary" data-verb={secondary.kind} disabled={settling} onclick={() => void settle()}>{feedVerbLabel(secondary.kind)}</button>{/if}
+          {#if allow}<button type="button" class="secondary" data-testid="thread-verb-always" title={strings.chat.alwaysAllowKey} disabled={settling} onclick={() => void settle(() => allow(true))}>{strings.chat.alwaysAllow}</button>{/if}
           <button type="button" class={action === 'review' ? 'secondary' : 'primary'} data-testid="thread-verb" data-verb={action} disabled={allow !== null && settling} onclick={(event) => { if (allow) void settle(allow); else onverb(event); }}>{feedVerbLabel(action)}</button>
         </DecisionActions>
       </div>

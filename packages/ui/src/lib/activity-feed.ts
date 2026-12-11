@@ -43,7 +43,7 @@ export function feedOperation(owner: Pick<Requests, 'pendingPermissions'>, threa
 /** The other half of a row's decision pair, done in place: Deny a permission, Skip a question. */
 export type FeedSecondary = 'deny' | 'skip';
 type Answering = Requests & {
-  answer(requestId: string, decision: 'allow' | 'deny'): Promise<boolean>;
+  answer(requestId: string, decision: 'allow' | 'deny', always?: boolean): Promise<boolean>;
   skipQuestion(threadId: ThreadSummary['id'], questionId: QuestionRequest['id']): Promise<boolean>;
 };
 
@@ -66,13 +66,13 @@ export function feedSecondary(owner: Answering, threadId: ThreadSummary['id'], v
 
 /**
  * Allow once on a row whose permission is held here approves that request in place, as Deny refuses it: the row reads
- * the command whole, so the button does what it says. Null when the request is not held here; that row's verb turns
- * to Review, which opens the thread.
+ * the command whole, so the button does what it says. `always` is the card's Always allow, offered on the row too.
+ * Null when the request is not held here; that row's verb turns to Review, which opens the thread.
  */
-export function feedAllow(owner: Answering, threadId: ThreadSummary['id'], verb: FeedVerb | null): (() => Promise<boolean>) | null {
+export function feedAllow(owner: Answering, threadId: ThreadSummary['id'], verb: FeedVerb | null): ((always?: boolean) => Promise<boolean>) | null {
   if (verb !== 'allow') return null;
   const permission = owner.pendingPermissions.find(p => p.threadId === threadId);
-  return permission ? () => owner.answer(permission.id, 'allow') : null;
+  return permission ? (always = false) => always ? owner.answer(permission.id, 'allow', true) : owner.answer(permission.id, 'allow') : null;
 }
 
 /** A verb's words on its button: an approval reads "Allow once", the thread's own decision word, so the scope is the same everywhere. */

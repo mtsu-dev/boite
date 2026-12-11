@@ -26,7 +26,6 @@
   import UserMessage from './UserMessage.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
-  import { decisionTail } from '../lib/decision-tail.svelte';
   import { ListViewer } from '../lib/list-viewer.svelte';
   import AssistantMessage from './AssistantMessage.svelte';
   import FailedAttempts from './FailedAttempts.svelte';
@@ -85,13 +84,6 @@
   const cards = $derived(timelineCards(store, threadId, messages));
   /** A question at the top of the composer is the turn's status: the stream drops the running summary meanwhile, and its rows drop their own line for it. */
   const asking = $derived(asksDocked(store, threadId));
-  /** The open thread's permissions waiting on their command rows, drawn or not: the strip's pill counts them (`DecisionPill`). */
-  const permissionsWaiting = $derived(store.openThread?.id === threadId ? store.pendingPermissions.filter((request) => request.threadId === threadId).length : 0);
-  $effect(() => {
-    if (store.openThread?.id !== threadId) return;
-    decisionTail.count = permissionsWaiting;
-    return () => { decisionTail.count = 0; };
-  });
   /** The turns of the thread this list shows, open or delegated. */
   const shownTurns = $derived(store.openThread?.id === threadId ? store.openThread.turns : store.delegationThread?.id === threadId ? store.delegationThread.turns : []);
   const grouped = $derived.by(() => groupTimeline(messages, threadId, shownTurns, mail, cards));

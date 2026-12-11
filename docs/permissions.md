@@ -62,7 +62,12 @@ file name.
 1. Read the line, and open Technical details for the exact command or input.
 2. Press Allow once, Always allow or Deny.
 
-The call then carries a shield: Allowed by you or Denied by you.
+The call then carries a shield with Allowed or Denied.
+
+The same three choices stand on the bar over the message box while the card
+is scrolled out of view, and on the thread's row in Activity. With several
+requests waiting, both say how many. Sending a message while a card waits
+declines it first, as the empty message box says.
 
 Always allow lets the same call run again without a card for the rest of the
 conversation: the same command, the same file for a file tool, or else the

@@ -109,6 +109,17 @@ test('Deny settles the permission in place, with the request the row shows', asy
   expect(store.openThread?.id).not.toBe(parent.id);
 });
 
+test('Always allow settles the permission in place as the card\'s Always allow, between Deny and Allow once', async () => {
+  const { parent, groups } = await rows('bun test');
+  const always = vi.spyOn(store, 'answer').mockResolvedValue(true);
+  mounted = mount(ActivityRow, { target: document.body, props: { ...groups.find(group => group.row.thread.id === parent.id)!, now: Date.now() } });
+  await settle();
+  expect([...document.querySelectorAll<HTMLButtonElement>('.decision-actions > button')].map(button => button.textContent?.trim())).toEqual(['Deny', 'Always allow', 'Allow once']);
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-verb-always]')!.click(); await settle();
+  expect(always).toHaveBeenCalledWith('perm', 'allow', true);
+  expect(store.openThread?.id).not.toBe(parent.id);
+});
+
 test('a command too long to read in the row asks for Review before any Allow', async () => {
   const { parent, groups } = await rows(Array.from({ length: 12 }, (_, line) => `echo step ${line}`).join('\n'));
   mounted = mount(ActivityRow, { target: document.body, props: { ...groups.find(group => group.row.thread.id === parent.id)!, now: Date.now() } });
@@ -119,6 +130,7 @@ test('a command too long to read in the row asks for Review before any Allow', a
   expect(verb.classList.contains('secondary')).toBe(true);
   expect(verb.classList.contains('primary')).toBe(false);
   expect(document.querySelector('[data-testid=thread-verb-secondary]')).toBeNull();
+  expect(document.querySelector('[data-testid=thread-verb-always]')).toBeNull();
 });
 
 test('an Updates row has no pair, and its time stands where the Needs you rows\' time stands', async () => {

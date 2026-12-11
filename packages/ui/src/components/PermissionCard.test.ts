@@ -84,8 +84,7 @@ test('the waiting row is the command itself, its reason and the pair; out of vie
   const request: PermissionRequest = { id: 'perm', threadId: 'thread', turnId: 'turn', toolName: 'Bash', input: { command: 'git push origin main' }, description: 'Publish the branch', createdAt: 1 };
   const answer = (decision: 'allow' | 'deny') => { sent.push(decision); };
   running = mount(PermissionCard, { target: root, props: { toolName: 'Bash', decision: null, request, answer } });
-  const pill = mount(DecisionPill, { target: strip, props: { permission: request, answer } });
-  decisionTail.count = 1;
+  let pill = mount(DecisionPill, { target: strip, props: { permission: request, count: 1, answer } });
   flushSync();
   const away = (ratio: number) => { flushSync(() => seen!([{ intersectionRatio: ratio, intersectionRect: { height: ratio * 100 } as DOMRectReadOnly }])); };
   try {
@@ -115,12 +114,12 @@ test('the waiting row is the command itself, its reason and the pair; out of vie
     expect(document.querySelector('[data-testid=permission-sentence]')?.textContent).toBe('Allowed: git push origin main');
     expect(document.querySelector('[data-testid=permission-allow]')).toBeNull();
     // The row gone, nothing is in view: the strip keeps the pill only while one still waits.
-    decisionTail.count = 0;
+    unmount(pill);
+    pill = mount(DecisionPill, { target: strip, props: { permission: request, count: 0, answer } });
     flushSync();
     expect(strip.querySelector('[data-testid=decision-pill]')).toBeNull();
   } finally {
     unmount(pill);
-    decisionTail.count = 0;
     vi.unstubAllGlobals();
   }
 });
@@ -129,8 +128,7 @@ test('a pill answer that fails gives both buttons back, so the decision can be t
   const strip = document.body.appendChild(document.createElement('div'));
   const request: PermissionRequest = { id: 'perm-fail', threadId: 'thread', turnId: 'turn', toolName: 'Bash', input: { command: 'git push' }, description: 'Publish', createdAt: 1 };
   let tries = 0;
-  const pill = mount(DecisionPill, { target: strip, props: { permission: request, answer: async () => { tries++; throw new Error('offline'); } } });
-  decisionTail.count = 1;
+  const pill = mount(DecisionPill, { target: strip, props: { permission: request, count: 1, answer: async () => { tries++; throw new Error('offline'); } } });
   decisionTail.away = true;
   flushSync();
   try {
@@ -141,7 +139,6 @@ test('a pill answer that fails gives both buttons back, so the decision can be t
     await vi.waitFor(() => expect(tries).toBe(2));
   } finally {
     unmount(pill);
-    decisionTail.count = 0;
     decisionTail.away = true;
   }
 });

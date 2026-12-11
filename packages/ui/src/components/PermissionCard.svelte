@@ -189,7 +189,9 @@
     .sentence { flex-basis: calc(100% - 40px); }
     .state { padding-left: 34px; min-height: 24px; }
     .choices :global(.decision-actions) { flex: 1 1 auto; flex-wrap: wrap; }
-    .choices :global(.decision-actions > button) { flex: 1 1 0; }
+    .choices :global(.decision-actions > button) { flex: 1 1 0; position: relative; }
+    /* A 44 px target round each button, as the composer's chips (ComposerBar). */
+    .choices :global(.decision-actions > button)::after { content: ''; position: absolute; inset: -2px 0; }
     /* Deny and Allow once stay the pair, two halves; Always allow takes the line under them. */
     .choices :global(.decision-actions > button.always) { flex-basis: 100%; order: 1; }
   }

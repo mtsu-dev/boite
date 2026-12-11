@@ -14,6 +14,13 @@ test('a held permission is asked by what it does, the composer\'s title; anythin
   expect(feedAsk(owner, id('failed'), { reason: 'orbit', place: 'orbit' })).toBeNull();
 });
 
+test('several permissions held by one thread are counted on its row, which changes as each is answered', () => {
+  const second = { ...push, id: 'p2', input: { command: 'npm test' } } as PermissionRequest;
+  const owner = { pendingQuestions: [], pendingPermissions: [push, second] };
+  expect(feedAsk(owner, id('push'), { reason: 'Wants to run:', place: 'orbit' })).toBe('2 decisions waiting: Push csv-import');
+  expect(feedAsk({ ...owner, pendingPermissions: [second] }, id('push'), { reason: 'Wants to run:', place: 'orbit' })).toBe('Run the tests');
+});
+
 test('the place line names the project, then the machine once there are several or while it is out of reach', () => {
   const machine = (connection: string) => ({ label: 'studio', store: { connection } });
   expect(feedWhere({ place: 'orbit', machine: machine('ready') }, false)).toEqual({ project: 'orbit', host: undefined, text: 'orbit' });
