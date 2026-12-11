@@ -172,7 +172,8 @@
       ...(store.owner ? [{ id: 'privacy', label: strings.telemetry.heading }] : []),
       ...(target.policy?.present ? [{ id: 'policy', label: strings.policy.heading }] : [])
     ],
-    appearance: [{ id: 'theme', label: strings.settings.display }, { id: 'reading', label: strings.settings.reading }, { id: 'buttons', label: strings.controls.heading }],
+    // The buttons' card is a desktop's (AppearancePage.svelte): a phone's search does not lead to it.
+    appearance: [{ id: 'theme', label: strings.settings.display }, { id: 'reading', label: strings.settings.reading }, ...(desktopSettings(narrow.current) ? [{ id: 'buttons', label: strings.controls.heading }] : [])],
     keyboard: [
       ...COMMAND_GROUPS.map((group) => ({ id: `keys-${group.id}`, label: strings.keyboard.groups[group.id] })),
       { id: 'keybinding-file', label: strings.keyboard.file }

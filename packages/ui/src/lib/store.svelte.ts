@@ -470,6 +470,7 @@ export class Store {
   restoreTerminal(...args: Parameters<Terminals['restoreTerminal']>) { return this.#ctx.terminals.restoreTerminal(...args); }
   newTerminal(...args: Parameters<Terminals['newTerminal']>) { return this.#ctx.terminals.newTerminal(...args); }
   splitTerminal(...args: Parameters<Terminals['splitTerminal']>) { return this.#ctx.terminals.splitTerminal(...args); }
+  terminalLimit(...args: Parameters<Terminals['terminalLimit']>) { return this.#ctx.terminals.terminalLimit(...args); }
   focusTerminal(...args: Parameters<Terminals['focusTerminal']>) { return this.#ctx.terminals.focusTerminal(...args); }
   resizeTerminalPanes(...args: Parameters<Terminals['resizeTerminalPanes']>) { return this.#ctx.terminals.resizeTerminalPanes(...args); }
   closeTerminalTab(...args: Parameters<Terminals['closeTerminalTab']>) { return this.#ctx.terminals.closeTerminalTab(...args); }

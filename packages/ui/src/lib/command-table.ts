@@ -84,6 +84,8 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'zoom-wheel', label: () => strings.keyboard.commands.zoomWheel },
   // The drawer's: the terminal, or the project board a paired device opens too.
   { id: 'terminal', label: () => strings.palette.terminal, run: (store) => {
+    // With no conversation the key would do nothing at all: it says what it needs.
+    if (!store.openThread) store.deviceNotice(() => strings.terminal.needsThread, 'minor');
     if (!drawerCommandAvailable(store)) return;
     if (store.page !== 'chat') store.showChat();
     store.toggleDrawer();

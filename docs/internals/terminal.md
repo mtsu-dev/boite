@@ -16,7 +16,9 @@ As in T3 Code, the drawer holds tabs in the order they were opened, and a tab is
 one shell or a split of up to four. The plus opens a shell in a new tab, the two
 split buttons put one beside the active shell or under it, and the line between
 two panes resizes them. A thread runs at most 16 shells. Tabs have no names of
-their own: `Terminal 1`, `Terminal 2 | 3`. When the shell with the keyboard ends,
+their own: `Terminal N` after their first shell, a split's tooltip listing each,
+and the folder (`baseName` of the live directory) only while the tabs are not
+all in one. A lone tab reads the same in the header. When the shell with the keyboard ends,
 the keyboard goes to its neighbour, and the drawer closes with the last one.
 
 Where the shells sit (tabs, splits, shares and the active pane) is kept per
@@ -218,7 +220,9 @@ plus its Shift/Alt chords and `Ctrl+,`.
 While a terminal has the keyboard, T3 Code's chords act on the drawer ahead of
 the app's: `Ctrl+N` opens a shell in a new tab, `Ctrl+D` splits beside,
 `Ctrl+Shift+D` splits below and `Ctrl+W` closes the shell. They no longer reach
-the shell prompt, so `Ctrl+D` does not end it; `exit` does. `Ctrl+Shift+F`
+the shell prompt, so `Ctrl+D` does not end it; `exit` does. At 16 shells or
+a tab of four, `Terminals.terminalCommand` still keeps the key and raises the
+limit's notice; only a core with one shell per thread hands it to the shell. `Ctrl+Shift+F`
 finds, `Ctrl+Shift+H` lists the recent commands, `Ctrl+Up` and `Ctrl+Down`
 jump between commands and reach the shell when it marks none. The up arrow and
 `Ctrl+R` stay the shell's own history. A full-screen program, in the alternate

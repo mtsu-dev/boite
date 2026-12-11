@@ -1,5 +1,6 @@
-import { RpcErrorCode, isThreadTerminal, threadTerminalId, type KeybindingCommand, type ProjectId, type RpcEvents, type TerminalState, type ThreadId, type ThreadSummary, type ThreadTerminal } from '@boite/contracts';
+import { MAX_THREAD_TERMINALS, RpcErrorCode, isThreadTerminal, threadTerminalId, type KeybindingCommand, type ProjectId, type RpcEvents, type TerminalState, type ThreadId, type ThreadSummary, type ThreadTerminal } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { fill, strings } from '../strings';
 // A type only: xterm's screen class rides in the terminal view's chunk, which hands it over.
 import type { TerminalAttachment, TerminalSession, TerminalStart } from '../terminal-session.svelte';
 import {
@@ -20,6 +21,12 @@ function readDrawerTab(): DrawerTab {
 }
 
 interface StoredLayout { layout: TerminalLayout; open: boolean }
+
+function limitText(limit: 'thread' | 'tab'): string {
+  return limit === 'thread'
+    ? fill(strings.terminal.threadFull, { max: String(MAX_THREAD_TERMINALS) })
+    : fill(strings.terminal.tabFull, { max: String(MAX_PANES) });
+}
 
 /** The thread drawers and sign-in shells: which are shown, how they are laid out, and the calls that drive them. */
 export class Terminals {
@@ -430,17 +437,45 @@ export class Terminals {
   }
 
   /**
+   * Why no shell can be added to the thread, or to its active tab with
+   * `split`, as a sentence; null while one can.
+   */
+  terminalLimit(threadId: ThreadId, split: boolean): string | null {
+    const limit = this.limitOf(threadId, split);
+    return limit === null ? null : limitText(limit);
+  }
+
+  private limitOf(threadId: ThreadId, split: boolean): 'thread' | 'tab' | null {
+    const layout = this.layouts[threadId];
+    if (layout === undefined) return null;
+    if (nextPane(threadId, layout) === null) return 'thread';
+    return split && activeTab(layout).panes.length >= MAX_PANES ? 'tab' : null;
+  }
+
+  /**
+   * A new tab or split refused at a limit, on a core that runs several shells:
+   * the key stays the drawer's, so Ctrl+D never ends the shell, and the toast
+   * says which limit. False on a core with one shell per thread.
+   */
+  private refuseShell(threadId: ThreadId, split: boolean): boolean {
+    if (!this.terminalsMultiple()) return false;
+    const limit = this.limitOf(threadId, split);
+    if (limit !== null) this.ctx.store.deviceNotice(() => limitText(limit), 'minor');
+    return true;
+  }
+
+  /**
    * A terminal command pressed in the screen of shell `id`. False when it does
-   * nothing there: a sign-in screen, a core with one shell per thread, a full
-   * tab or thread. The key is then the shell's, Ctrl+D its end of input.
+   * nothing there: a sign-in screen, or a core with one shell per thread. The
+   * key is then the shell's, Ctrl+D its end of input.
    */
   terminalCommand(id: string, command: KeybindingCommand): boolean {
     const threadId = this.threadOf(id);
     if (threadId === undefined) return false;
     switch (command) {
-      case 'terminal-new': return this.newTerminal(threadId);
-      case 'terminal-split': return this.splitTerminal(threadId, 'row');
-      case 'terminal-split-vertical': return this.splitTerminal(threadId, 'column');
+      case 'terminal-new': return this.newTerminal(threadId) || this.refuseShell(threadId, false);
+      case 'terminal-split': return this.splitTerminal(threadId, 'row') || this.refuseShell(threadId, true);
+      case 'terminal-split-vertical': return this.splitTerminal(threadId, 'column') || this.refuseShell(threadId, true);
       case 'terminal-close': void this.closeTerminal(id); return true;
       case 'terminal-find': return this.withSession(id, (session) => { session.openSearch(); return true; });
       case 'terminal-history': return this.withSession(id, (session) => { session.openHistory(); return true; });

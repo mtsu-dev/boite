@@ -93,7 +93,7 @@ const ROLES: Record<string, () => string> = {
  * same on a desktop and a phone: every panel by name in one scroll, nothing
  * behind a door. The ones this thread used lead, newest first (`used`, from
  * `usedPanels`); the rest follow in their named groups (Work, Agents, Tools),
- * then the Appearance page that hides some. Every row says in one line what
+ * then the Appearance page that hides some (a desktop's only). Every row says in one line what
  * it holds. Ids are the kinds, plus the drawers (`terminal-toggle`,
  * `board-toggle`) and `coordination`. The panel showing is checked; a kind
  * this device cannot show stays listed, greyed with why.
@@ -116,7 +116,8 @@ export function panelChoices(store: Store, thread: ThreadSummary | null, options
       ...(can(kind) ? {} : { disabled: true, hint: unavailable() })
     });
   }
-  if (!options.phone && store.owner && plain && work.shows('header.terminal')) {
+  // A phone has no Buttons settings to bring the row back, so its owner always has it there; a mochi's conversation has no drawer.
+  if (store.owner && plain && (options.phone ? !thread?.agentSessionId : work.shows('header.terminal'))) {
     rows.set('terminal-toggle', {
       id: 'terminal-toggle', preload: 'terminal', label: strings.terminal.title, glyph: SquareTerminal, active: !!thread && store.terminalShown(thread.id),
       title: terminalKey ? `${strings.thread.terminalHint} (${terminalKey})` : strings.thread.terminalHint
@@ -142,7 +143,10 @@ export function panelChoices(store: Store, thread: ThreadSummary | null, options
     ...groups.filter((group) => group.ids.length > 0).flatMap((group) => [{ ...separator(`sep-${group.ids[0]}`), label: group.name }, ...group.ids.map((id) => rows.get(id)!)]),
     // The tabs plugin interfaces add, after the panels and before the way to customize.
     ...(options.plugins?.length ? [separator('sep-plugins'), ...options.plugins] : []),
-    separator('sep-customize'),
-    { id: CUSTOMIZE, label: strings.controls.customize, title: FORMERLY[CUSTOMIZE]!(), hint: ROLES[CUSTOMIZE]!() }
+    // The buttons it leads to are a desktop's: a phone's Appearance has none.
+    ...(options.phone ? [] : [
+      separator('sep-customize'),
+      { id: CUSTOMIZE, label: strings.controls.customize, title: FORMERLY[CUSTOMIZE]!(), hint: ROLES[CUSTOMIZE]!() }
+    ])
   ];
 }

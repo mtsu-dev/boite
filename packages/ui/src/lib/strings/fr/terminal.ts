@@ -13,10 +13,15 @@ export const fr: Translation = {
     splitRight: 'Diviser à droite',
     splitDown: 'Diviser en bas',
     closeTab: "Fermer l'onglet",
+    threadFull: 'Ce fil fait déjà tourner {max} shells. Fermez-en un pour en ouvrir un autre.',
+    tabFull: 'Un onglet contient {max} shells au plus. Ouvrez plutôt un nouveau terminal.',
     scrollLeft: 'Faire défiler les onglets vers la gauche',
     scrollRight: 'Faire défiler les onglets vers la droite',
     resizePanes: 'Redimensionner la division',
     find: 'Chercher dans le terminal',
+    needsThread: 'Ouvrez un fil pour utiliser le terminal.',
+    /** The find counter's total once it reaches the highlight limit. */
+    findMore: '{total}+',
     history: 'Commandes récentes',
     historySearch: 'Chercher une commande',
     historyEmpty: "Aucune commande dans l'historique de ce shell pour l'instant",
@@ -27,7 +32,7 @@ export const fr: Translation = {
     running: 'Une commande tourne',
     failed: 'La dernière commande a échoué (code {code})',
     run: {
-      menu: 'Lancer une commande shell dans le dossier de ce fil, sa sortie affichée ici',
+      menu: 'Lancer une commande shell ici, sans l\'agent',
       hint: '<commande>',
       keywords: 'lancer exécuter commande shell terminal bash',
       intent: "S'exécute dans le dossier de ce fil, sans l'agent",
@@ -43,6 +48,7 @@ export const fr: Translation = {
       commandRequired: 'Écrivez une commande après !.',
       textOnly: 'Les commandes acceptent seulement du texte. Retirez les pièces jointes et les références de prévisualisation.',
       editing: 'Terminez ou annulez la modification du message avant de lancer une commande.',
+      busy: "Ce fil fait déjà tourner {max} commandes. Attendez qu'une se termine.",
       offline: 'Reconnectez cette machine avant de lancer une commande.'
     }
   }

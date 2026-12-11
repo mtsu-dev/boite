@@ -171,6 +171,11 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   // The desktop's search is the home's first row: its results take the families' place, a pick opens the page.
   expect(query('[data-testid=mobile-settings-home]').firstElementChild?.getAttribute('data-testid')).toBe('settings-home');
   const search = query<HTMLInputElement>('[data-testid=mobile-settings-home] [data-testid=settings-search]');
+  // The buttons' card is a desktop's: the phone's search leads nowhere it lacks.
+  search.value = strings.controls.heading;
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => document.querySelector('[data-testid=settings-search-results], [data-testid=settings-search-empty]') !== null);
+  expect([...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes(strings.controls.heading))).toBe(false);
   search.value = strings.settings.tabs.appearance;
   search.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(shown('settings-search-results'));

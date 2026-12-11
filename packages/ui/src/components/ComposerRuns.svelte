@@ -6,15 +6,16 @@
   /**
    * Above the box: what a `!` will do while one is typed, and each command it
    * started that is still running, with a way to stop it. The output lands in
-   * the conversation once the command ends.
+   * the conversation once the command ends. A paired device runs none, and
+   * says so while one is typed rather than after the send.
    */
-  let { command, runs, onstop }: { command: boolean; runs: PendingRun[]; onstop: (run: PendingRun) => void } = $props();
+  let { command, owner, runs, onstop }: { command: boolean; owner: boolean; runs: PendingRun[]; onstop: (run: PendingRun) => void } = $props();
 </script>
 
 {#if command}
   <div class="intent" data-testid="composer-run-intent">
     <SquareTerminal size={13} />
-    <span class="ui-label">{strings.terminal.run.intent}</span>
+    <span class="ui-label">{owner ? strings.terminal.run.intent : strings.terminal.run.ownerOnly}</span>
   </div>
 {/if}
 {#each runs as run (run.runId)}

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { ChevronDown, ChevronLeft, ChevronRight, Columns2, History, Plus, Rows2, Search, X } from '@lucide/svelte';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { MAX_THREAD_TERMINALS, type ThreadId } from '@boite/contracts';
+  import type { ThreadId } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { MAX_PANES, MIN_SHARE, activeTab, paneNumber, panesOf, terminalIdOf, type TerminalTab } from '../lib/terminal-layout';
+  import { MIN_SHARE, paneNumber, panesOf, terminalIdOf, type TerminalTab } from '../lib/terminal-layout';
   import { baseName } from '../lib/terminal-marks';
   import { stripOverflows } from '../lib/strip-overflow';
   import type TerminalView from './TerminalView.svelte';
@@ -28,12 +28,14 @@
   const HEIGHT_KEY = 'boite:terminal-height';
   const MIN_HEIGHT = 120;
   const DEFAULT_HEIGHT = 280;
+  /** The least a stacked pane keeps, about three rows of a shell, and the drawer's header and edges above them. */
+  const STACKED_PANE = 64;
+  const CHROME = 40;
   const narrow = new MediaQuery('(max-width: 720px)');
 
   let drawer = $state<HTMLElement | undefined>(undefined);
   let height = $state(readHeight());
   let room = $state(window.innerHeight);
-  let visibleHeight = $derived(Math.min(height, Math.max(MIN_HEIGHT, Math.round(room * 0.7))));
   /** Some handle of the drawer is being dragged. Each handle keeps its own state; this only stills the drawer's height transition. */
   let dragging = $state(false);
   let layout = $derived(store.terminalLayout(threadId));
@@ -41,8 +43,15 @@
     ? panesOf(layout).map((pane) => ({ id: pane, panes: [pane], direction: 'row', sizes: [1] }))
     : layout.tabs);
   let shown = $derived(layout === null ? null : tabs.find((tab) => tab.panes.includes(layout!.active)) ?? tabs[0] ?? null);
-  let more = $derived(layout !== null && store.terminalsMultiple() && panesOf(layout).length < MAX_THREAD_TERMINALS);
-  let splits = $derived(more && !narrow.current && layout !== null && activeTab(layout).panes.length < MAX_PANES);
+  /** A tab split down raises the drawer's least height while it shows, so each of its shells keeps a few rows. */
+  let minHeight = $derived(shown !== null && shown.direction === 'column' && shown.panes.length > 1
+    ? Math.max(MIN_HEIGHT, CHROME + shown.panes.length * STACKED_PANE)
+    : MIN_HEIGHT);
+  let visibleHeight = $derived(Math.min(Math.max(height, minHeight), maxHeight()));
+  /** New terminal and the splits stay at a limit, disabled, their tooltip naming it. */
+  let multiple = $derived(layout !== null && store.terminalsMultiple());
+  let fullThread = $derived(layout === null ? null : store.terminalLimit(threadId, false));
+  let fullTab = $derived(layout === null ? null : store.terminalLimit(threadId, true));
   let hideLabel = $derived(store.keyLabel('terminal'));
   /** The screen with the keyboard: its shell, its live directory and whether a command runs. */
   let screen = $derived(layout === null ? null : store.terminalScreen(layout.active));
@@ -58,7 +67,7 @@
   }
 
   function maxHeight(): number {
-    return Math.max(MIN_HEIGHT, Math.round(room * 0.7));
+    return Math.max(minHeight, Math.round(room * 0.7));
   }
 
   function titled(label: string, command: Parameters<Store['keyLabel']>[0]): string {
@@ -66,20 +75,31 @@
     return key ? `${label} (${key})` : label;
   }
 
-  /** A tab is named by the numbers of its shells, `Terminal 2`, so two tabs in one folder still read apart. */
-  function tabLabel(tab: TerminalTab): string {
-    return tab.panes.map((pane) => fill(strings.terminal.tab, { n: String(paneNumber(threadId, pane)) })).join(' | ');
+  function shellName(pane: string): string {
+    return fill(strings.terminal.tab, { n: String(paneNumber(threadId, pane)) });
   }
 
-  /** The folder the tab's shell with the keyboard is in, else its first's: after the name, cut first when room is short. */
+  /**
+   * A tab is named by the number of its first shell, `Terminal 2`, so two tabs
+   * in one folder still read apart; a split's glyph says more shells share it,
+   * and its tooltip names each.
+   */
+  function tabLabel(tab: TerminalTab): string {
+    return shellName(tab.panes[0]!);
+  }
+
+  /** The folder the tab's shell with the keyboard is in, else its first's. */
   function tabFolder(tab: TerminalTab): string {
     const pane = layout !== null && tab.panes.includes(layout.active) ? layout.active : tab.panes[0]!;
     const where = store.terminalScreen(pane)?.cwd ?? cwd;
     return where ? baseName(where) : '';
   }
 
+  /** Each tab says its folder only when the tabs are not all in one: the same name on every tab tells nothing. */
+  let folders = $derived(new Set(tabs.map(tabFolder)).size > 1);
+
   function tabTitle(tab: TerminalTab): string {
-    return tab.panes.map((pane) => store.terminalScreen(pane)?.cwd ?? cwd).join('\n');
+    return tab.panes.map((pane) => `${shellName(pane)}  ${store.terminalScreen(pane)?.cwd ?? cwd}`).join('\n');
   }
 
   /** `running`, `failed` or nothing: the dot after a tab's or the drawer's name. */
@@ -97,10 +117,17 @@
     return status === 'failed' ? fill(strings.terminal.failed, { code: String(failed?.lastExit ?? '') }) : '';
   }
 
+  /** The tab showing already: the click took the keyboard from its shell, which gets it back. */
   function showTab(tab: TerminalTab): void {
-    if (layout !== null && !tab.panes.includes(layout.active)) store.focusTerminal(threadId, tab.panes[0]!);
+    if (layout === null) return;
+    if (tab.panes.includes(layout.active)) store.focusShell(layout.active);
+    else store.focusTerminal(threadId, tab.panes[0]!);
   }
 
+  /*
+   * The crosses stay put while what they close changes under them: the second
+   * click of a double-click (`detail` 2) would end the next shell too.
+   */
   function closeTab(tab: TerminalTab): void {
     for (const pane of tab.panes) void store.closeTerminal(pane);
   }
@@ -118,6 +145,9 @@
     hiddenEnd = node.scrollLeft < node.scrollWidth - node.clientWidth - 1;
   }
 
+  /** The strip's width at the last measure: a strip that changed width brings the tab showing back into view. */
+  let stripWidth = 0;
+
   function measure(): void {
     const node = strip;
     if (!node || node.clientWidth === 0) return;
@@ -125,6 +155,18 @@
     const room = [...(node.parentElement?.querySelectorAll<HTMLElement>(':scope > .chev') ?? [])].reduce((sum, chevron) => sum + chevron.offsetWidth + gap, 0);
     overflowing = stripOverflows(node.scrollWidth, node.clientWidth, room, untrack(() => overflowing));
     readEdges();
+    if (node.clientWidth !== stripWidth) {
+      stripWidth = node.clientWidth;
+      reveal();
+    }
+  }
+
+  function reveal(): void {
+    const id = untrack(() => shown?.id);
+    if (!id || !strip) return;
+    const tab = strip.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`);
+    // jsdom has no layout, so it has no `scrollIntoView` either.
+    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
   $effect(() => {
@@ -148,20 +190,34 @@
     };
   });
 
-  // The tab showing is always in view: a new one at the end too, opened past the strip's edge.
+  // The tab showing is always in view: a new one at the end too, opened past the strip's edge. Scrolled once the
+  // chevrons it may bring are drawn, which narrow the strip: before, the tab could land under the right one.
   $effect(() => {
-    const id = shown?.id;
+    void shown?.id;
     void overflowing;
-    if (!id || !strip) return;
-    const tab = strip.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`);
-    // jsdom has no layout, so it has no `scrollIntoView` either.
-    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (!strip) return;
+    let live = true;
+    void tick().then(() => { if (live) reveal(); });
+    return () => { live = false; };
   });
 
+  /**
+   * The arrows scroll by whole tabs: the first tab cut at that end comes in
+   * whole at the other, so no end shows a piece of a tab, its cross alone say.
+   */
   function scrollTabs(direction: -1 | 1): void {
     const node = strip;
     if (!node) return;
-    node.scrollBy({ left: Math.max(120, Math.round(node.clientWidth * 0.75)) * direction, behavior: 'smooth' });
+    const view = node.getBoundingClientRect();
+    const fade = parseFloat(getComputedStyle(node).scrollPaddingInlineStart) || 0;
+    const tabs = [...node.querySelectorAll<HTMLElement>('[data-tab-id]')].map((tab) => tab.getBoundingClientRect());
+    const cut = direction > 0
+      ? tabs.find((tab) => tab.right > view.right - fade + 1 && tab.left > view.left + fade + 1)
+      : tabs.findLast((tab) => tab.left < view.left + fade - 1 && tab.right < view.right - fade - 1);
+    const left = cut === undefined
+      ? Math.max(120, Math.round(node.clientWidth * 0.75)) * direction
+      : direction > 0 ? cut.left - view.left - fade : cut.right - view.right + fade;
+    node.scrollBy({ left, behavior: 'smooth' });
   }
 
   /** A mouse wheel, which scrolls up and down, scrolls the strip sideways. */
@@ -193,7 +249,7 @@
   let dragFrom = 0;
 
   function setHeight(next: number): void {
-    height = Math.min(maxHeight(), Math.max(MIN_HEIGHT, Math.round(next)));
+    height = Math.min(maxHeight(), Math.max(minHeight, Math.round(next)));
   }
 
   function saveHeight(): void {
@@ -232,10 +288,10 @@
     </button>
   {/if}
   <div class="tabs" class:hidden-start={overflowing && hiddenStart} class:hidden-end={overflowing && hiddenEnd}
-    role="tablist" aria-label={strings.terminal.tabs} bind:this={strip} {onwheel} onscroll={readEdges} data-testid="terminal-tabs">
+    role="tablist" aria-label={strings.terminal.tabs} bind:this={strip} {onwheel} onscroll={readEdges} data-own-scroll data-testid="terminal-tabs">
     {#each tabs as tab (tab.id)}
       {@const selected = tab === shown}
-      {@const folder = tabFolder(tab)}
+      {@const folder = folders ? tabFolder(tab) : ''}
       <div class="tab" class:selected data-tab-id={tab.id} data-testid="terminal-tab">
         <button type="button" class="ghost label ui-label" role="tab" aria-selected={selected} title={tabTitle(tab)}
           onclick={() => showTab(tab)}>
@@ -247,7 +303,7 @@
           {#if statusOf(tab.panes)}<span class="status {statusOf(tab.panes)}" title={statusTitle(tab.panes)} data-testid="terminal-status"></span>{/if}
         </button>
         <button type="button" class="ghost close" title={strings.terminal.closeTab} aria-label={strings.terminal.closeTab}
-          data-testid="terminal-tab-close" onclick={() => closeTab(tab)}>
+          data-testid="terminal-tab-close" onclick={(event) => { if (event.detail <= 1) closeTab(tab); }}>
           <X size={12} strokeWidth={1.75} />
         </button>
       </div>
@@ -263,7 +319,7 @@
 
 <section class="drawer" class:closing class:dragging inert={closing} use:attach
   ontransitionend={(event) => { if (event.propertyName === 'height') onexit(event); }}
-  style="--terminal-height: {visibleHeight}px" bind:this={drawer} data-testid="terminal-drawer">
+  style="--terminal-height: {visibleHeight}px; --stacked-pane: {STACKED_PANE}px" bind:this={drawer} data-testid="terminal-drawer">
   <!-- Outside the frame, which clips: the handle lies in the gap above it. -->
   <div class="edge">
     <ResizeHandle
@@ -272,7 +328,7 @@
       label={strings.terminal.resize}
       testid="terminal-resize"
       value={visibleHeight}
-      min={MIN_HEIGHT}
+      min={minHeight}
       max={maxHeight()}
       onstart={() => { dragFrom = visibleHeight; dragging = true; }}
       onmove={(delta) => setHeight(dragFrom - delta)}
@@ -291,9 +347,10 @@
       {#if tabs.length > 1}
         {#if !narrow.current}{@render tabStrip()}{/if}
       {:else}
+        <!-- One tab is named as the strip names each: its number, then the folder its shell is in, the whole path on hover. -->
         {@const status = layout === null ? null : statusOf([layout.active])}
-        <span class="title ui-label">{screen?.shell?.name ?? strings.terminal.title}</span>
-        <span class="cwd ui-label" title={liveCwd} data-testid="terminal-cwd">{liveCwd}</span>
+        <span class="title ui-label">{tabs[0] ? tabLabel(tabs[0]) : strings.terminal.title}</span>
+        <span class="cwd ui-label" title={liveCwd} data-testid="terminal-cwd">{liveCwd ? baseName(liveCwd) : ''}</span>
         {#if status}<span class="status {status}" title={statusTitle([layout!.active])} data-testid="terminal-status"></span>{/if}
       {/if}
       <span class="spacer"></span>
@@ -308,19 +365,19 @@
         <History size={15} strokeWidth={1.75} />
       </button>
       <span class="divider" aria-hidden="true"></span>
-      {#if more}
-        <button type="button" class="ghost icon" title={titled(strings.terminal.new, 'terminal-new')}
-          aria-label={strings.terminal.new} data-testid="terminal-new" onclick={() => store.newTerminal(threadId)}>
+      {#if multiple}
+        <button type="button" class="ghost icon" title={fullThread ?? titled(strings.terminal.new, 'terminal-new')}
+          aria-label={strings.terminal.new} data-testid="terminal-new" disabled={fullThread !== null} onclick={() => store.newTerminal(threadId)}>
           <Plus size={15} strokeWidth={1.75} />
         </button>
       {/if}
-      {#if splits}
-        <button type="button" class="ghost icon" title={titled(strings.terminal.splitRight, 'terminal-split')}
-          aria-label={strings.terminal.splitRight} data-testid="terminal-split" onclick={() => store.splitTerminal(threadId, 'row')}>
+      {#if multiple && !narrow.current}
+        <button type="button" class="ghost icon" title={fullTab ?? titled(strings.terminal.splitRight, 'terminal-split')}
+          aria-label={strings.terminal.splitRight} data-testid="terminal-split" disabled={fullTab !== null} onclick={() => store.splitTerminal(threadId, 'row')}>
           <Columns2 size={15} strokeWidth={1.75} />
         </button>
-        <button type="button" class="ghost icon" title={titled(strings.terminal.splitDown, 'terminal-split-vertical')}
-          aria-label={strings.terminal.splitDown} data-testid="terminal-split-down" onclick={() => store.splitTerminal(threadId, 'column')}>
+        <button type="button" class="ghost icon" title={fullTab ?? titled(strings.terminal.splitDown, 'terminal-split-vertical')}
+          aria-label={strings.terminal.splitDown} data-testid="terminal-split-down" disabled={fullTab !== null} onclick={() => store.splitTerminal(threadId, 'column')}>
           <Rows2 size={15} strokeWidth={1.75} />
         </button>
       {/if}
@@ -341,7 +398,7 @@
         aria-label={strings.terminal.close}
         data-testid="terminal-close"
         disabled={layout === null}
-        onclick={() => { if (layout !== null) void store.closeTerminal(layout.active); }}
+        onclick={(event) => { if (layout !== null && event.detail <= 1) void store.closeTerminal(layout.active); }}
       >
         <X size={15} strokeWidth={1.75} />
       </button>
@@ -447,10 +504,12 @@
     top: var(--terminal-gap);
     left: 0;
     right: 0;
-    --resize-gap: var(--terminal-gap);
+    /* The band spans the whole gap and 4 px of the frame under it, so a drag on the drawer's visible edge takes too. */
+    --resize-hit: calc(var(--terminal-gap) + 4px);
+    --resize-gap: calc(var(--terminal-gap) - 4px);
   }
   @media (max-width: 720px) {
-    .edge { --resize-gap: -10px; }
+    .edge { --resize-gap: -10px; --resize-hit: 10px; }
   }
 
   header {
@@ -544,7 +603,7 @@
 
   /* The folder after the number, muted and cut short: the number tells the tabs apart, the tooltip gives the path. */
   .tab .folder {
-    max-width: 14ch;
+    max-width: 18ch;
     overflow: hidden;
     text-overflow: ellipsis;
     font-family: var(--font-mono);
@@ -624,6 +683,7 @@
   }
 
   .panes.column { flex-direction: column; }
+  .panes.column > .pane { min-height: var(--stacked-pane); }
 
   .pane {
     position: relative;

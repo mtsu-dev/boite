@@ -155,9 +155,9 @@
 </div>
 
 <style>
-  /* The hit area spans the frame gap and the 1 px edge of each card beside it. */
+  /* The hit area spans the frame gap and the 1 px edge of each card beside it; `--resize-hit` widens it. */
   .resize {
-    --hit: 10px;
+    --hit: var(--resize-hit, 10px);
     --gap: var(--resize-gap, var(--frame-gap));
     --reveal: 160ms;
     position: absolute;

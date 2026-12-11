@@ -8,9 +8,12 @@ agent works, or to finish a sign-in that asks questions in a terminal.
 
 The shortcuts on this page use Ctrl. On macOS, press Cmd instead.
 
-1. Press `Ctrl+J`, or the terminal button in the conversation header. The
-   shell takes the keyboard at once: what you type while it starts is sent to
-   it. Press `Ctrl+J` again to hide the drawer and go back to the message box.
+1. Press `Ctrl+J`, or press Panel in the conversation header and pick
+   Terminal in its menu. On a computer, the menu lists Terminal once Settings,
+   Appearance, Buttons shows it; on a phone it is always there. The shell
+   takes the keyboard at once: what you type while it starts is sent to it.
+   Press `Ctrl+J` again to hide the drawer and go back to the message box.
+   With no conversation open, `Ctrl+J` says to open one first.
 2. Drag the drawer's top edge to set its height. Each device keeps its own.
 3. Hiding the drawer stops nothing. The cross ends the shell that has the
    keyboard, and a tab's cross ends every shell of that tab.
@@ -28,11 +31,17 @@ shells. Stopping a turn ends what the agent started, never your shell.
 
 - New terminal opens a shell in a new tab. Split right and Split down put a
   shell beside or under the active one. Drag the line between two panes to
-  resize them.
-- A tab holds up to four shells, and a conversation runs at most 16.
-- Tabs are named Terminal 1, Terminal 2 and so on, and show the folder their
-  shells are in. When they do not fit, arrows at both ends of the tabs scroll
-  them, and the tab you open or pick always scrolls into view.
+  resize them. Shells stacked by Split down keep a few rows each: while
+  their tab shows, the drawer does not get shorter than they need.
+- A tab holds up to four shells, and a conversation runs at most 16. At a
+  limit, New terminal or the split buttons are greyed out with the limit in
+  their tooltip, and their keys say it instead of reaching the shell.
+- Tabs are named Terminal 1, Terminal 2 and so on; a split tab takes the name
+  of its first shell, and its tooltip names each. A lone shell shows its
+  folder after its name. With several tabs, each shows its folder only when
+  they are not all in the same one, and a narrow drawer leaves the folders to
+  the tooltips. When the tabs do not fit, arrows at both ends scroll them, and
+  the tab you open or pick always scrolls into view.
 - On a phone-width screen each shell is its own tab, in a row under the
   drawer's buttons. The split comes back on a wider screen.
 
@@ -52,8 +61,9 @@ each prompt; nothing is written into your own files.
 - With bash or PowerShell, each command gets a dot left of its prompt: green
   when it succeeded, red when it failed (the tooltip gives the exit code), and
   pulsing while it runs.
-- Find in the terminal (`Ctrl+Shift+F`) highlights matches. Enter goes up the
-  scrollback, Shift+Enter down.
+- Find in the terminal (`Ctrl+Shift+F`) highlights matches, the current one
+  in the accent colour. Enter goes up the scrollback, Shift+Enter down. Past
+  2000 matches the counter reads 2000+.
 - Recent commands (`Ctrl+Shift+H`) lists the shell's history with a search.
   Enter runs it, Shift+Enter puts it at the prompt.
 - `Ctrl+Up` and `Ctrl+Down` jump to the previous and next prompt. When the

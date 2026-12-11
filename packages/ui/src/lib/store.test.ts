@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, onTestFinished, vi } from 'vitest';
 import { test } from '../test/fake-client';
 import { machineKey } from '../test/machine-key';
-import { INITIAL_PAGE_BYTES, PROTOCOL_VERSION, resumeAnchor, RpcErrorCode, TRACE_LIMIT, type ProcessRecord, type RpcMethodName, type RpcParams, type Thread, type ThreadStatus, type ThreadSummary } from '@boite/contracts';
+import { INITIAL_PAGE_BYTES, MAX_THREAD_TERMINALS, PROTOCOL_VERSION, resumeAnchor, RpcErrorCode, TRACE_LIMIT, type ProcessRecord, type RpcMethodName, type RpcParams, type Thread, type ThreadStatus, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure, WsClient, droppedFailure, type SocketLike } from './client';
 import { FakeClient } from './fake-client';
 import { setNotificationSender, type Toast } from './notify';
@@ -197,7 +197,7 @@ test('Ctrl+N and Ctrl+D reach the shell when they open nothing there', async ({ 
     expect(store.terminalCommand(first, 'terminal-split-vertical')).toBe(false);
     expect(store.terminalLayout(threadId)!.tabs).toHaveLength(1);
   } finally { spy.mockRestore(); }
-  // A tab of four takes no fifth: Ctrl+D is the shell's end of input again.
+  // A tab of four takes no fifth: the key stays the drawer's, never the shell's end of input, and the toast says why.
   const multi = new Store();
   try {
     multi.attach(client);
@@ -207,9 +207,39 @@ test('Ctrl+N and Ctrl+D reach the shell when they open nothing there', async ({ 
     await vi.waitFor(() => expect(multi.terminalLayout(threadId)).not.toBeNull());
     for (let i = 0; i < 3; i++) expect(multi.terminalCommand(first, 'terminal-split')).toBe(true);
     await vi.waitFor(() => expect(multi.terminalLayout(threadId)!.tabs[0]!.panes).toHaveLength(4));
-    expect(multi.terminalCommand(first, 'terminal-split')).toBe(false);
+    expect(multi.error).toBeNull();
+    expect(multi.terminalCommand(first, 'terminal-split')).toBe(true);
+    expect(multi.error).toBe('A tab holds 4 shells at most. Open a new terminal instead.');
+    expect(multi.terminalLimit(threadId, true)).toBe(multi.error);
+    expect(multi.terminalLimit(threadId, false)).toBeNull();
+    expect(multi.terminalLayout(threadId)!.tabs[0]!.panes).toHaveLength(4);
     expect(multi.terminalCommand(first, 'terminal-new')).toBe(true);
   } finally { multi.detach(); }
+});
+
+test('at 16 shells Ctrl+N and Ctrl+D open nothing, end no shell and say the limit', async ({ store, client }) => {
+  await store.open(store.threads[0]!.id);
+  const threadId = store.openThread!.id;
+  const first = `terminal:${threadId}`;
+  store.toggleTerminal();
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)).not.toBeNull());
+  for (let i = 1; i < MAX_THREAD_TERMINALS; i++) expect(store.newTerminal(threadId)).toBe(true);
+  await vi.waitFor(async () => expect(await client.call('terminals.list', { threadId })).toHaveLength(MAX_THREAD_TERMINALS));
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)!.tabs).toHaveLength(MAX_THREAD_TERMINALS));
+  const active = store.terminalLayout(threadId)!.active;
+  const keys = vi.spyOn(store, 'writeTerminal');
+  for (const command of ['terminal-split', 'terminal-split-vertical', 'terminal-new'] as const) {
+    store.error = null;
+    expect(store.terminalCommand(active, command)).toBe(true);
+    expect(store.error).toBe('This conversation already runs 16 shells. Close one to open another.');
+  }
+  expect(keys).not.toHaveBeenCalled();
+  keys.mockRestore();
+  expect(store.terminalLimit(threadId, false)).toBe(store.error);
+  expect(await client.call('terminals.list', { threadId })).toHaveLength(MAX_THREAD_TERMINALS);
+  expect(store.terminalLayout(threadId)!.tabs).toHaveLength(MAX_THREAD_TERMINALS);
+  expect(store.terminalShown(threadId)).toBe(true);
+  expect(first).toBe(store.terminalLayout(threadId)!.tabs[0]!.panes[0]);
 });
 
 test('a drawer hidden before its shells are listed stays shut after a reload', async ({ store, client }) => {

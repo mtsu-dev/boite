@@ -8,6 +8,7 @@ import { AgentsView } from '../lib/agents.svelte';
 import { showTeam } from '../lib/agents-view.svelte';
 import { appCommands } from '../lib/commands.svelte';
 import { setExperiment } from '../lib/experiments';
+import { baseName } from '../lib/terminal-marks';
 import { mountOnFake, openProviderDetails, press, query, test, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
@@ -80,9 +81,12 @@ test('Ctrl+J opens the shell of the thread under the chat, hides it again, and i
   await waitFor(() => document.querySelectorAll('[data-testid=terminal-pane]').length === 2 && focused(`terminal:${threadId}:term-2`));
   expect(inTerminal('n')).toBe(false);
   await waitFor(() => document.querySelectorAll('[data-testid=terminal-tab]').length === 2 && focused(`terminal:${threadId}:term-3`));
-  // Two tabs in one folder still read apart: each is named by its shells' numbers, the folder after.
+  // Two tabs in one folder still read apart: each is named by its first shell's number, a split's tooltip names each,
+  // and the folder they all share is said by no tab.
   const names = [...document.querySelectorAll('[data-testid=terminal-tab] .name')].map((name) => name.textContent);
-  expect(names).toEqual(['Terminal 1 | Terminal 2', 'Terminal 3']);
+  expect(names).toEqual(['Terminal 1', 'Terminal 3']);
+  expect(query('[data-testid=terminal-tab] [role=tab]').title.split('\n').map((line) => line.split('  ')[0])).toEqual(['Terminal 1', 'Terminal 2']);
+  expect(document.querySelectorAll('[data-testid=terminal-tab-folder]')).toHaveLength(0);
   // Ctrl+N stayed the terminal's: no new thread or draft took the chat.
   expect(store.openThread?.id).toBe(threadId);
   expect(inTerminal('w')).toBe(false);
@@ -152,7 +156,10 @@ test('a marked shell shows where it is and how its last command ended, and Ctrl+
   const id = `terminal:${thread.id}`;
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true, cancelable: true }));
   await waitFor(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true);
-  expect(query('[data-testid=terminal-cwd]').textContent).toBe(thread.cwd);
+  // One tab is named as the strip names each: Terminal 1, then its folder, the whole path on hover.
+  expect(query('[data-testid=terminal-drawer] header .title').textContent).toBe('Terminal 1');
+  expect(query('[data-testid=terminal-cwd]').textContent).toBe(baseName(thread.cwd));
+  expect(query('[data-testid=terminal-cwd]').title).toBe(thread.cwd);
 
   // The fake shell marks each command as the core's integrated PowerShell does; `fail…` ends badly.
   store.writeTerminal(id, 'git status\r');

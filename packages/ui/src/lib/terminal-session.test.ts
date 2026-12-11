@@ -178,6 +178,65 @@ test('Ctrl+Up goes to the oldest line kept when the prompt above has left the sc
   }
 });
 
+test('the match Find is on keeps its own colour over the selection that marks it, and loses it with the find', async () => {
+  const setup = mountedSession(false);
+  try {
+    await setup.mount();
+    await vi.waitFor(() => expect(setup.start).toHaveBeenCalledOnce());
+    setup.resolve({ ...integrated, output: `${PROMPT}seq 1 30\r\n${lines(30)}${PROMPT}` });
+    const term = await vi.waitFor(() => {
+      const term = setup.terminal();
+      expect(term?.buffer.active.getLine(term.buffer.active.length - 1)?.translateToString(true).trim()).toBe('$');
+      return term!;
+    });
+    const decorate = vi.spyOn(term, 'registerDecoration');
+    const top = () => decorate.mock.results.filter((result, index) => decorate.mock.calls[index]![0].layer === 'top' && result.value && !result.value.isDisposed);
+    setup.session.find('17', true);
+    const range = term.getSelectionPosition()!;
+    expect(range).toBeDefined();
+    // Both renderers paint a selected cell in the selection's colour unless a top decoration covers it.
+    expect(top()).toHaveLength(1);
+    const call = decorate.mock.calls[decorate.mock.results.indexOf(top()[0]!)]![0];
+    expect(call.marker.line).toBe(range.start.y);
+    expect([call.x, call.width]).toEqual([range.start.x, range.end.x - range.start.x]);
+    setup.session.find('12', true);
+    expect(top()).toHaveLength(1);
+    setup.session.closeSearch();
+    expect(top()).toHaveLength(0);
+  } finally {
+    setup.cleanup();
+  }
+});
+
+test('a failed command\'s dot is set up once, so a redraw of the screen does not touch its tooltip', async () => {
+  const setup = mountedSession(false);
+  try {
+    await setup.mount();
+    await vi.waitFor(() => expect(setup.start).toHaveBeenCalledOnce());
+    setup.resolve({ ...integrated, output: `${PROMPT}false\r\n\x1b]133;C\x07\x1b]133;D;1\x07${PROMPT}` });
+    const dot = await vi.waitFor(() => {
+      const dot = setup.session.element.querySelector<HTMLElement>('.command-mark[data-status=failure]');
+      expect(dot?.title).toBe('exit 1');
+      return dot!;
+    });
+    const changes: string[] = [];
+    const observer = new MutationObserver((records) => { for (const record of records) changes.push(record.attributeName ?? ''); });
+    observer.observe(dot, { attributes: true, attributeFilter: ['title', 'class', 'data-status'] });
+    // The cursor's blink redraws its row, and xterm then renders every decoration again.
+    const term = setup.terminal()!;
+    term.refresh(0, term.rows - 1);
+    term.refresh(0, term.rows - 1);
+    await vi.waitFor(() => new Promise((done) => requestAnimationFrame(done)));
+    await new Promise((done) => setTimeout(done, 50));
+    observer.disconnect();
+    // The webview starts its tooltip delay again at each write of the title, even of the same text.
+    expect(changes).toEqual([]);
+    expect(dot.title).toBe('exit 1');
+  } finally {
+    setup.cleanup();
+  }
+});
+
 test('the scrollbar ruler gets a border colour xterm can read, not its white default', async () => {
   const setup = mountedSession(false);
   try {

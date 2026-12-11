@@ -152,6 +152,16 @@ test('a French query finds commands by their French words, accents or not', asyn
   }
 });
 
+test('Ctrl+J with no conversation open says one is needed', async ({ store }) => {
+  expect(store.openThread).toBeNull();
+  runCommand(store, 'terminal', false);
+  expect(store.error).toBe(strings.terminal.needsThread);
+  store.error = null;
+  await store.open('t-descriptors');
+  runCommand(store, 'terminal', false);
+  expect(store.error).toBeNull();
+});
+
 test('runCommand dispatches: the theme is stored and stamped, settings opens on its tab', ({ store }) => {
   runCommand(store, 'theme-dark', false);
   expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
