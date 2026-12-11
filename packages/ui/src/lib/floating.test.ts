@@ -182,4 +182,45 @@ describe('floating', () => {
     press('pointerdown', 10); press('pointermove', 120); press('pointerup', 120);
     expect(dismiss).toHaveBeenCalledTimes(1);
   });
+  // Tapping above a project's sheet closed it and opened the conversation under the finger: the menu closed on the
+  // press, the scrim left with it, and the click that ended the tap reached the row.
+  it('keeps the click of a press on the scrim from reaching what lies under it', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} }));
+    vi.mocked(mobileOverlay).mockReset().mockReturnValue(() => {});
+    const row = document.createElement('button');
+    const node = document.createElement('div');
+    document.body.append(row, node);
+    const opened = vi.fn();
+    row.addEventListener('click', opened);
+    // As Menu does: any press outside the sheet closes it.
+    let handle: { destroy(): void } | null = null;
+    const outside = () => { handle?.destroy(); handle = null; };
+    window.addEventListener('pointerdown', outside);
+    try {
+      const dismiss = vi.fn();
+      handle = floating(node, { anchor: () => row, dismiss });
+      const scrim = document.querySelector<HTMLElement>('.mobile-sheet-backdrop')!;
+      scrim.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      expect(document.querySelector('.mobile-sheet-backdrop')).toBeNull();
+      // The press ends over the row the scrim covered.
+      row.click();
+      expect(opened).not.toHaveBeenCalled();
+      // The next tap on the row is the user's own.
+      row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      row.click();
+      expect(opened).toHaveBeenCalledTimes(1);
+      // A sheet still open closes on its scrim's click.
+      handle = floating(node, { anchor: () => row, dismiss });
+      window.removeEventListener('pointerdown', outside);
+      const again = document.querySelector<HTMLElement>('.mobile-sheet-backdrop')!;
+      again.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      again.click();
+      expect(dismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('pointerdown', outside);
+      (handle as { destroy(): void } | null)?.destroy();
+    }
+  });
 });
+

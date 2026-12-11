@@ -58,6 +58,27 @@ function grabber(node: HTMLElement, dismiss: () => void): () => void {
   };
 }
 
+/**
+ * A press on the scrim belongs to the scrim. The menus close on a window pointerdown, which lets the scrim
+ * go before the press's click: that click then landed on the row under the finger and opened it. The click
+ * that ends the press is dropped unless it reaches the scrim itself, whose own click closes the sheet.
+ */
+function swallowClick(backdrop: HTMLElement): void {
+  const end = () => {
+    window.removeEventListener('click', drop, true);
+    window.removeEventListener('pointerdown', end, true);
+  };
+  const drop = (event: MouseEvent) => {
+    end();
+    if (event.target === backdrop) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  window.addEventListener('click', drop, true);
+  // A press that never clicks (a drag, a cancel) leaves nothing armed for the next one.
+  window.addEventListener('pointerdown', end, true);
+}
+
 /** Position desktop popovers at their anchor and phone menus above the keyboard. */
 export function floating(node: HTMLElement, options: { anchor: () => HTMLElement | null; side?: 'right'; sideAnchor?: () => HTMLElement | null; layoutAnchor?: () => HTMLElement | null; placement?: 'top' | 'bottom'; floor?: () => HTMLElement | null; align?: 'start' | 'end'; sheet?: boolean; matchWidth?: boolean; cap?: number; fit?: (anchor: DOMRect, height: number, topInset: number, cap: number) => MenuFit; dismiss?: () => void }) {
   let backdrop: HTMLButtonElement | null = null;
@@ -81,6 +102,8 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
       backdrop.setAttribute('popover', 'manual');
       backdrop.setAttribute('aria-label', strings.common.close);
       backdrop.onclick = options.dismiss;
+      const scrim = backdrop;
+      backdrop.onpointerdown = () => swallowClick(scrim);
       document.body.append(backdrop);
       backdrop.showPopover?.();
       // A newly opened backdrop must stay below the menu already in the top layer.
