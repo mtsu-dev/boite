@@ -388,3 +388,14 @@ test('a check the policy refuses says so in the language the page speaks now, no
     await setLocaleSetting('en');
   }
 });
+
+test('a browser whose machine went offline says so instead of "Up to date", and cannot check', async () => {
+  const { store } = await machine('builder', false);
+  view = mount(UpdatesCard, { target: document.body, props: { native: false } });
+  flushSync();
+  expect(one('app-update-status')!.textContent!.trim()).toBe(strings.serverUpdate.current);
+  store.connection = 'closed';
+  flushSync();
+  expect(one('app-update-status')!.textContent!.trim()).toBe(fill(strings.machines.offlineLine, { machine: 'builder' }));
+  expect(one<HTMLButtonElement>('updates-check-all')!.disabled).toBe(true);
+});
