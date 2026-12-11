@@ -5,7 +5,8 @@ import { Store } from './store.svelte';
 import { strings } from './strings';
 import { readDraftJournal, writeDraftJournal } from './draft-journal';
 import { webcrypto } from 'node:crypto';
-import { ATTACHMENTS_PER_TURN } from '@boite/contracts';
+import { ATTACHMENTS_PER_TURN, RpcErrorCode } from '@boite/contracts';
+import { RpcFailure } from './rpc-error';
 import { unresolvedAssetId } from './draft-attachments';
 import { actionNotice } from './action-notice.svelte';
 
@@ -346,6 +347,26 @@ test('unresolved attachment placeholders cannot reach a turn or create a thread'
   expect(store.error).toBe(strings.errors.draftAttachment);
   expect(await store.send('Keep the file', 't-trace', [attachment])).toBe(false);
   expect(store.error).toBe(strings.errors.draftAttachment);
+});
+
+test('a first message on an account nobody is signed in to creates no empty thread', async () => {
+  const store = await ready();
+  store.startDraft(store.projects[0]!.id);
+  store.editComposerText('draft', 'Nothing can answer this yet');
+  const choice = store.defaultChoice()!;
+  store.accounts = store.accounts.map(account => account.id === choice.accountId ? { ...account, status: 'unauthenticated' } : account);
+  // The model check passes, and the core refuses the turn as it does for an account with no login.
+  vi.spyOn(store, 'prepareDraftChoice').mockImplementation(async (picked) => picked);
+  const call = store.client!.call.bind(store.client!);
+  vi.spyOn(store.client!, 'call').mockImplementation(((method: string, params: unknown) => method === 'turns.start'
+    ? Promise.reject(new RpcFailure({ code: RpcErrorCode.Unavailable, message: 'the account Default is not logged in', data: { accountId: choice.accountId, providerId: choice.providerId, providerName: 'Claude' } }))
+    : call(method as never, params as never)) as typeof call);
+  const count = store.threads.length;
+  expect(await store.submit('Nothing can answer this yet', choice)).toBe(false);
+  expect(store.threads).toHaveLength(count);
+  expect(store.openThread).toBeNull();
+  expect(store.composerStates.draft?.text).toBe('Nothing can answer this yet');
+  expect(store.error).toContain(store.providerOf(choice.providerId)!.name);
 });
 
 test('moving a draft into a project that has one keeps both', async () => {
