@@ -37,9 +37,12 @@ export function managedStdioLaunch(server: StdioServer): StdioServer {
 /**
  * Whether this machine can start the server's command as `managedStdioLaunch`
  * would: a program on the PATH the server gets, or a file at an absolute
- * path. A relative path depends on the folder it starts in, so it counts.
+ * path. A relative path depends on the folder it starts in, so it counts; an
+ * address such as `http://host/mcp` does not.
  */
 export function stdioCommandFound(server: StdioServer): boolean {
+  // An address pasted as the command is no program: it needs the HTTP transport.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(server.command.trim())) return false;
   let launch: StdioServer;
   try { launch = managedStdioLaunch(server); } catch { return false; }
   if (isAbsolute(launch.command)) return existsSync(launch.command);

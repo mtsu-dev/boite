@@ -1,7 +1,8 @@
 <script lang="ts">
   import { BookOpen, Bug, Check, Cloud, CreditCard, Database, ExternalLink, FileText, Folder, GitBranch, Layers, ListChecks, LoaderCircle, Mail, Pencil, Play, Plug, Plus, Telescope, Trash2, TriangleAlert, X } from '@lucide/svelte';
-  import { SvelteMap } from 'svelte/reactivity';
-  import { mcpServerSlug, RpcErrorCode, type McpPreset, type ProjectBrowseRefusedData, type McpProbeResult, type McpServer, type McpServerInput, type RpcResult } from '@boite/contracts';
+  import { tick } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+  import { MCP_PRESETS, mcpServerSlug, RpcErrorCode, type McpPreset, type ProjectBrowseRefusedData, type McpProbeResult, type McpServer, type McpServerInput, type RpcResult } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import { confirm } from '../lib/confirm.svelte';
   import { errorText } from '../lib/errors';
@@ -17,13 +18,14 @@
   let { store, phone = false }: { store: Store; phone?: boolean } = $props();
   let catalog = $state.raw<RpcResult<'mcp.list'> | null>(null);
   const tests = new SvelteMap<string, McpProbeResult>();
-  /** A server saved switched off because this machine cannot start it: why, under its row. */
-  const offNotes = new SvelteMap<string, string>();
+  /** Servers an older core saved switched off because this machine cannot start them; a newer one lists them in `missing`. */
+  const savedOff = new SvelteSet<string>();
   const busy = new SvelteMap<string, 'toggle' | 'test' | 'remove'>();
   let error = $state('');
   let edit = $state.raw<{ server?: McpServer; preset?: McpPreset } | null>(null);
   let revision = 0;
   let editor = $state<HTMLDivElement>();
+  let page = $state<HTMLDivElement>();
   const t = strings.mcp;
   let blocked = $derived(store.policy?.values.mcp === false);
   let encrypted = $derived(catalog?.encrypted === true);
@@ -59,7 +61,38 @@
 
   function open(form: NonNullable<typeof edit>): void {
     edit = form;
-    requestAnimationFrame(() => editor?.scrollIntoView({ block: 'nearest' }));
+    requestAnimationFrame(() => {
+      editor?.scrollIntoView({ block: 'nearest' });
+      // Typing goes to the form at once, not to the covered button that opened it.
+      (editor?.querySelector<HTMLElement>('input:not([type=radio]), textarea') ?? editor?.querySelector<HTMLElement>('button, a[href]'))?.focus({ preventScroll: true });
+    });
+  }
+
+  /** Whether this machine cannot find the stdio server's command: from the machine's list, else what an older one said on save. */
+  function commandMissing(server: McpServer): boolean {
+    return server.transport === 'stdio' && (catalog?.missing?.includes(server.id) ?? savedOff.has(server.id));
+  }
+
+  /**
+   * Why a server cannot start, in words that say what to do: an address typed
+   * as the command needs HTTP; npx and uvx name what installs them.
+   */
+  function missingText(server: McpServer): string {
+    const command = server.command ?? '';
+    if (/^https?:\/\//i.test(command.trim())) return fill(t.commandIsAddress, { name: server.name, command });
+    const line = fill(server.enabled ? t.testCommandMissing : t.savedOff, { command, name: server.name });
+    const program = command === 'npx' ? 'Node.js' : command === 'uvx' ? 'uv' : null;
+    return program ? `${line} ${fill(t.commandFrom, { command, program })}` : line;
+  }
+
+  /** The catalog entry a server was added from, for its documentation link. */
+  function presetOf(server: McpServer): McpPreset | undefined {
+    return MCP_PRESETS.find(item => item.id === server.id || item.id === server.id.replace(/-\d+$/, ''));
+  }
+
+  /** What the server runs or reaches, so two of the same kind can be told apart. */
+  function targetOf(server: McpServer): string {
+    return server.transport === 'http' ? server.url ?? '' : [server.command ?? '', ...(server.args ?? [])].join(' ');
   }
 
   function scopeOf(server: McpServer): string {
@@ -75,7 +108,6 @@
     const client = store.client;
     if (!client || busy.has(server.id)) return;
     error = '';
-    offNotes.delete(server.id);
     busy.set(server.id, 'toggle');
     try { await client.call('mcp.toggle', { id: server.id, enabled: !server.enabled }); }
     catch (cause) { error = errorText(cause); }
@@ -88,7 +120,6 @@
     const client = store.client;
     if (!client || busy.has(server.id)) return;
     const wait = Symbol(server.id);
-    offNotes.delete(server.id);
     waits.set(server.id, wait);
     busy.set(server.id, 'test');
     try {
@@ -106,8 +137,10 @@
 
   /** A failed test in this app's words when the machine said why, else the machine's own sentence. */
   function failureText(server: McpServer, result: McpProbeResult): string {
-    if (result.failure === 'commandMissing' && server.transport === 'stdio' && server.command) return fill(t.testCommandMissing, { command: server.command ?? '', name: server.name });
+    if (result.failure === 'commandMissing' && server.transport === 'stdio' && server.command) return missingText({ ...server, enabled: true });
     if (result.failure === 'timeout') return fill(t.testTimeout, { name: server.name });
+    if (result.failure === 'unreachable') return fill(t.testUnreachable, { name: server.name });
+    if (result.failure === 'httpStatus') return fill(t.testHttpStatus, { name: server.name, status: String(result.status ?? '') });
     if (result.failure === 'exited') return fill(t.testExited, { name: server.name });
     if (result.failure === 'signIn') return fill(t.testSignIn, { name: server.name });
     return result.error ?? t.testFailed;
@@ -153,11 +186,13 @@
     }
     const saved = await client.call('mcp.save', input);
     tests.delete(saved.id);
-    offNotes.delete(saved.id);
+    savedOff.delete(saved.id);
     edit = null;
+    // The saved row comes into view, with the line its test or a missing command adds under it.
+    void tick().then(() => requestAnimationFrame(() => page?.querySelector(`[data-server="${CSS.escape(saved.id)}"]`)?.scrollIntoView({ block: 'nearest' })));
     if (input.id !== undefined || !input.enabled) return;
     // A new server: the machine kept one it cannot start switched off, and says so; one it can start is tested at once, so a server that cannot work shows it without a press on Test.
-    if (!saved.enabled && saved.transport === 'stdio') offNotes.set(saved.id, fill(t.savedOff, { name: saved.name, command: saved.command ?? '' }));
+    if (!saved.enabled && saved.transport === 'stdio') savedOff.add(saved.id);
     else if (saved.enabled && saved.oauth === undefined && !blocked) void test(saved);
   }
 
@@ -181,7 +216,13 @@
   }
 </script>
 
-<div class="mcp-page" class:phone data-testid="mcp-page">
+<!-- The documentation of a catalog server whose missing command comes with Node.js or uv: it says how to get them. -->
+{#snippet install(server: McpServer, docs: string | undefined)}
+  {#if docs && (server.command === 'npx' || server.command === 'uvx')}{' '}<a href={docs} target="_blank" rel="noreferrer">{t.docs}</a>{/if}
+{/snippet}
+
+<div class="mcp-page" class:phone data-testid="mcp-page" bind:this={page}>
+  <p class="intro">{t.intro}</p>
   {#if error}<Notice icon={TriangleAlert} tone="danger" detail={error} role="alert" />{/if}
   {#if blocked}<Notice icon={TriangleAlert} tone="caution" detail={t.blocked} />{/if}
   {#if catalog}
@@ -196,12 +237,14 @@
         {#each catalog.servers as server (server.id)}
           {@const result = tests.get(server.id)}
           {@const ServerIcon = icons.get(server.id) ?? icons.get(server.id.replace(/-\d+$/, '')) ?? Plug}
-          <div class="server">
+          {@const docs = presetOf(server)?.docsUrl}
+          <div class="server" data-server={server.id}>
             <div class="server-head">
               <div class="server-icon"><ServerIcon size={17} strokeWidth={1.75} /></div>
               <div class="server-title">
-                <strong>{server.name}</strong>
+                <strong title={server.name}>{server.name}</strong>
                 <div class="metadata"><span class="transport">{t[server.transport]}</span><span title={scopeOf(server)}>{scopeOf(server)}</span></div>
+                <code class="target" title={targetOf(server)} data-testid="mcp-target">{targetOf(server)}</code>
               </div>
               <!-- A test leaves the switch as it is: it only changes with its own click. -->
               <SettingSwitch aria-label={fill(t.toggle, { name: server.name })} checked={server.enabled} disabled={busy.has(server.id) && busy.get(server.id) !== 'test'} onclick={event => { event.preventDefault(); void toggle(server); }} />
@@ -216,7 +259,9 @@
               <button type="button" class="ghost" disabled={busy.has(server.id) && busy.get(server.id) !== 'test'} onclick={() => open({ server })}><Pencil size={14} />{t.edit}</button>
               <button type="button" class="ghost remove" disabled={busy.has(server.id)} onclick={() => remove(server)}><Trash2 size={14} />{t.remove}</button>
             </div>
-            {#if offNotes.has(server.id)}<p class="failure" role="alert" data-testid="mcp-saved-off">{offNotes.get(server.id)}</p>{/if}
+            {#if !result && busy.get(server.id) !== 'test' && commandMissing(server)}
+              <p class="failure" role="alert" data-testid="mcp-saved-off">{missingText(server)}{@render install(server, docs)}</p>
+            {/if}
             {#if result && busy.get(server.id) !== 'test'}
               {#if result.ok}
                 <details class="probe" data-testid="mcp-probe">
@@ -229,7 +274,7 @@
                     </ul>
                   {/if}
                 </details>
-              {:else}<p class="failure" role="alert" data-testid="mcp-probe-failure">{failureText(server, result)}</p>{/if}
+              {:else}<p class="failure" role="alert" data-testid="mcp-probe-failure">{failureText(server, result)}{#if result.failure === 'commandMissing'}{@render install(server, docs)}{/if}</p>{/if}
             {/if}
           </div>
         {/each}
@@ -273,6 +318,8 @@
     .mcp-page:not(.phone) { padding: var(--space-5) max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2)) var(--space-8); }
   }
   .mcp-page, .layout { display: grid; gap: var(--space-4); min-width: 0; }
+  .mcp-page { container-type: inline-size; }
+  .intro { margin: 0; color: var(--color-subtle); font-size: var(--text-sm); }
   .layout:has(.editor) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
   .editor { min-width: 0; }
   .mcp-page :global(.card) { display: grid; gap: var(--space-2); padding: var(--space-3); margin: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--card-fill); }
@@ -287,7 +334,9 @@
   .server + .server { border-top: 1px solid var(--color-border); }
   .server-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
   .server-icon { display: grid; place-items: center; width: var(--control); height: var(--control); flex: none; background: var(--color-surface-2); border-radius: var(--radius-sm); color: var(--color-subtle); }
-  .server-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .server-title { flex: 1; min-width: 0; }
+  .server-title strong, .target { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .target { color: var(--color-subtle); font-size: var(--text-xs); }
   .metadata { display: flex; gap: var(--space-2); align-items: center; color: var(--color-subtle); font-size: var(--text-xs); }
   .metadata > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .transport { padding: 0 var(--space-2); line-height: 1.5; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-2); }
@@ -311,7 +360,8 @@
   .preset p.needs { margin-top: var(--space-1); }
   .preset-actions { display: flex; flex-direction: column-reverse; align-items: flex-end; gap: var(--space-1); }
   .preset-actions a { padding-inline: var(--space-2); color: var(--color-subtle); }
-  @media (max-width: 850px) {
+  /* Side by side only where the form keeps room for its fields; below, it stacks under the list with its buttons in reach. */
+  @container (max-width: 760px) {
     .layout:has(.editor) { grid-template-columns: minmax(0, 1fr); }
   }
 </style>

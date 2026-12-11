@@ -27,6 +27,8 @@
 
   interface Entry { id: number; key: string; value: string; secret: boolean; savedKey?: string; prefix?: string }
   const t = strings.mcp;
+  /** The guide's MCP page, for a server that is not from the catalog. */
+  const GUIDE = 'https://github.com/mtsu-dev/boite/blob/main/docs/mcp.md';
   const start = untrack(() => ({ server, preset, defaultName }));
   const matchedPreset = start.preset ?? (start.server
     ? MCP_PRESETS.find(item => item.id === start.server!.id || item.id === start.server!.id.replace(/-\d+$/, ''))
@@ -98,6 +100,15 @@
   function setTransport(next: McpTransport): void {
     transport = next;
     customized = true;
+    error = '';
+  }
+
+  /** Escape leaves the form as Cancel does; a list or field that handles Escape itself keeps it. */
+  function keydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || event.defaultPrevented || pending) return;
+    event.preventDefault();
+    event.stopPropagation();
+    oncancel();
   }
 
   function customize(): void {
@@ -192,7 +203,8 @@
 </script>
 
 <SettingsSection title={server ? fill(t.editServer, { name: server.name }) : preset ? fill(t.addPreset, { name: defaultName ?? preset.name }) : t.addCustom} testid="mcp-form">
-  <form novalidate onsubmit={save}>
+  <!-- A field being fixed clears the line that asked for it. -->
+  <form novalidate onsubmit={save} oninput={() => error = ''} onkeydown={keydown}>
     {#if needs}<p class="needs" data-testid="mcp-form-needs">{needs}</p>{/if}
     {#if preset && !customized}
       {#each fields as field (field.key)}
@@ -211,6 +223,7 @@
         <button type="button" onclick={customize}>{t.customize}</button>
       </div>
     {:else}
+      <a class="docs" href={matchedPreset?.docsUrl ?? GUIDE} target="_blank" rel="noreferrer" data-testid="mcp-form-docs">{t.docs}<ExternalLink size={13} /></a>
       <label class="input-field">
         <span>{t.name}</span>
         <input required maxlength={80} bind:value={name} />
@@ -225,7 +238,7 @@
       {#if transport === 'stdio'}
         <div class="launch-fields">
           <label class="input-field"><span>{t.command}</span><input required bind:value={command} /></label>
-          <label class="input-field"><span>{t.args}</span><textarea rows={2} placeholder={t.argsHint} bind:value={args}></textarea></label>
+          <label class="input-field"><span>{t.args}</span><textarea rows={Math.min(8, Math.max(2, args.split('\n').length))} placeholder={t.argsHint} bind:value={args}></textarea></label>
         </div>
       {:else}
         <label class="input-field"><span>{t.url}</span><input type="url" required bind:value={url} /></label>
@@ -240,7 +253,7 @@
               type={entry.secret ? 'password' : 'text'} autocomplete="off" bind:value={entry.value} />
             <label class="secret-toggle"><SettingSwitch checked={entry.secret} onchange={event => entry.secret = event.currentTarget.checked} />{t.secret}</label>
             {#if entry.savedKey && entry.secret && entry.value === '' && !originChanged}<span class="saved">{t.saved}</span>{/if}
-            <button type="button" class="icon-button small" aria-label={fill(t.removeEntry, { key: entry.key || t.key })} onclick={() => removeEntry(entry.id)}><X size={15} /></button>
+            <button type="button" class="icon-button small" aria-label={fill(t.removeEntry, { key: entry.key || t.key })} title={fill(t.removeEntry, { key: entry.key || t.key })} onclick={() => removeEntry(entry.id)}><X size={15} /></button>
           </div>
         {/each}
         <button type="button" class="ghost" onclick={addEntry}><Plus size={15} />{transport === 'stdio' ? t.addVariable : t.addHeader}</button>
@@ -297,7 +310,7 @@
   .choices input, .project-picker input { accent-color: var(--color-accent); }
   .project-picker { display: grid; gap: var(--space-1); max-height: 176px; overflow: auto; }
   .project-picker label { min-height: var(--control-sm); overflow-wrap: anywhere; }
-  .preset-options a, button.ghost { display: inline-flex; gap: var(--space-1); align-items: center; justify-self: start; }
+  .preset-options a, .docs, button.ghost { display: inline-flex; gap: var(--space-1); align-items: center; justify-self: start; }
   .actions { justify-content: flex-end; }
   .error { margin: 0; color: var(--color-danger); overflow-wrap: anywhere; }
   @media (max-width: 560px) {

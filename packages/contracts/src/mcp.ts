@@ -136,13 +136,17 @@ export interface McpProbeResult {
    * machine; `timeout`, a server that did not answer before the test's
    * deadline; `exited`, a stdio server that ended before it answered, as a
    * program that is not an MCP server does; `signIn`, a server that signs in
-   * and is not connected, or whose sign-in was withdrawn. `error` keeps the
-   * detail either way.
+   * and is not connected, or whose sign-in was withdrawn; `unreachable`, an
+   * HTTP server whose address refused the connection or whose host name does
+   * not resolve; `httpStatus`, an HTTP server that answered with an error
+   * status, given in `status`. `error` keeps the detail either way.
    */
   failure?: McpProbeFailure;
+  /** The HTTP status of an `httpStatus` failure. */
+  status?: number;
 }
 
-export type McpProbeFailure = 'commandMissing' | 'timeout' | 'exited' | 'signIn';
+export type McpProbeFailure = 'commandMissing' | 'timeout' | 'exited' | 'signIn' | 'unreachable' | 'httpStatus';
 
 /** One installed server as a mochi's settings show it. */
 export interface McpConnector {
@@ -162,7 +166,12 @@ export interface McpConnector {
 }
 
 export interface McpRpcMethods {
-  'mcp.list': { params: Record<string, never>; result: { servers: McpServer[]; presets: McpPreset[]; encrypted: boolean } };
+  /**
+   * `missing` holds the ids of the stdio servers whose command this machine
+   * cannot find, switched on or off: they cannot start until it is installed.
+   * Absent from an older core.
+   */
+  'mcp.list': { params: Record<string, never>; result: { servers: McpServer[]; presets: McpPreset[]; encrypted: boolean; missing?: string[] } };
   /**
    * Add or edit a server. A new stdio server asked on whose command this
    * machine cannot find comes back with `enabled: false`: it is saved
