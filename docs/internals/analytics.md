@@ -39,7 +39,8 @@ second installation or duplicate conversation events.
   queued events and requests deletion of the corresponding profile and events.
   Failed deletions remain on disk and retry after restart. Re-enabling enhanced
   mode immediately creates a new identifier without cancelling earlier deletion
-  requests.
+  requests. A build without a relay keeps the ledger but does not report it as
+  pending: it cannot send it, and the next build with a relay does.
   Pending deletions block usage uploads until accepted; consent switches remain
   available. Settings contains export and deletion status; the analytics card
   does not.
