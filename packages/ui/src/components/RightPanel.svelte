@@ -683,12 +683,13 @@
 
   .solo { display: inline-flex; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  /* Its close, a small cross on its corner, under the pointer or a focused tab only; hidden, a tap there picks the tab. */
+  /* Its close, a small cross at its right, under the pointer or a focused tab only; hidden, a tap there picks the tab. */
   .corner {
     position: absolute;
-    /* Inside the square and its rounded corner: the strip clips what leaves it, and a circle on the corner read as a second tab. */
-    top: 2px;
-    right: 2px;
+    /* Centred on the straight part of the right edge, clear of the rounded
+       corners: on a corner it hung past the pill and read as a second tab. */
+    top: calc(50% - 6px);
+    right: 3px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -703,8 +704,8 @@
     visibility: hidden; pointer-events: none;
   }
   .tab:hover .corner, .tab:focus-within .corner { opacity: 1; visibility: visible; pointer-events: auto; }
-  /* The glyph steps aside to the free corner while its close shows, so the cross never covers it. */
-  .tab:hover .glyph, .tab:focus-within .glyph { transform: translate(-3px, 3px) scale(0.86); }
+  /* The glyph steps left while its close shows, the two side by side: the cross never covers it. */
+  .tab:hover .glyph, .tab:focus-within .glyph { transform: translateX(-6px) scale(0.86); }
   .corner:hover:not(:disabled) { background: var(--color-surface-2); }
 
   .chev {
