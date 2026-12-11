@@ -14,6 +14,7 @@ import { browserBridge, type BrowserEvent } from './browser-bridge';
 import { browserProfiles } from './browser-profiles.svelte';
 import { work } from './work-prefs.svelte';
 import { ZOOM_STEPS } from './zoom';
+import { desktopShell } from './shell-platform';
 import { CONTACTS_RAIL_WIDTH, contactsRail } from './contacts-rail.svelte';
 import { visibleSidebarWidth, type SidebarPage } from './prefs';
 import { FileDocuments, type FileDocument, type FileSaved, type FileWrite } from './file-documents.svelte';
@@ -273,8 +274,10 @@ export class RightPanelStore {
       // On a phone the panel is a sheet over the whole chat: a reload opens on
       // the chat, and the tabs wait for the next open. The stored layout keeps
       // isOpen, so a desktop reading the same storage still finds its panel open.
+      // The desktop shell is never that narrow (880 px at least): a narrow
+      // reading there is its window not laid out yet, as Linux starts it hidden.
       this.phoneShut.clear();
-      if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 720px)').matches) {
+      if (!desktopShell() && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 720px)').matches) {
         for (const [threadId, state] of Object.entries(threads)) if (state.isOpen) this.phoneShut.add(threadId);
       }
       this.threads = threads;

@@ -30,6 +30,8 @@ export const fr: Translation = {
     launcherScript: "{command} dans le PATH est le script de lancement {launcher} : indiquez le programme qu'il démarre.",
     unanswered: "{machine} n'a pas répondu à temps. Vérifiez le fil avant de réessayer : c'est peut-être déjà fait.",
     unansweredHere: "Cette machine n'a pas répondu à temps. Vérifiez le fil avant de réessayer : c'est peut-être déjà fait.",
+    unansweredRead: "{machine} n'a pas répondu à temps : la lecture n'a pas abouti. Réessayez dans un instant.",
+    unansweredReadHere: "Cette machine n'a pas répondu à temps : la lecture n'a pas abouti. Réessayez dans un instant.",
     dropped: "La connexion à {machine} a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.",
     droppedHere: "La connexion à cette machine a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.",
     pairingLink: "Ce n'est pas un lien pour ajouter un appareil. Copiez le lien affiché par Ajouter un appareil sur l'autre machine ; il commence par http et contient ?grant=."

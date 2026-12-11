@@ -6,14 +6,14 @@ export const fr: Translation = {
     show: 'Afficher', hide: 'Masquer', hideHint: 'Arrêter de regarder et recouvrir la vue',
     empty: "Aucun appareil n'est ouvert dans ce fil. Un agent en ouvre un avec boite device open, ou appuyez sur Ouvrir sur un appareil ci-dessous.",
     missing: {
-      'android-sdk': "Android : Android Studio n'est pas installé sur cette machine. Installez-le, puis appuyez sur Actualiser.",
-      'android-platform-tools': "Android : le SDK Android n'a pas les Platform-Tools. Ajoutez-les dans le SDK Manager d'Android Studio, puis appuyez sur Actualiser.",
-      'android-emulator': "Android : pas d'Android Emulator, seuls les téléphones branchés et les émulateurs déjà lancés sont listés. Ajoutez-le dans le SDK Manager d'Android Studio.",
+      'android-sdk': "Android : Android Studio n'est pas installé sur {machine}. Installez-le sur cette machine, puis appuyez sur Actualiser.",
+      'android-platform-tools': "Android : le SDK Android de {machine} n'a pas les Platform-Tools. Ajoutez-les dans le SDK Manager d'Android Studio, puis appuyez sur Actualiser.",
+      'android-emulator': "Android : pas d'Android Emulator sur {machine}, seuls les téléphones branchés et les émulateurs déjà lancés sont listés. Ajoutez-le dans le SDK Manager d'Android Studio.",
       macos: 'iOS : les simulateurs iOS ne tournent que sur un Mac avec Xcode.',
-      xcode: "iOS : Xcode n'est pas installé sur ce Mac. Installez-le depuis l'App Store, puis appuyez sur Actualiser."
+      xcode: "iOS : Xcode n'est pas installé sur {machine}. Installez-le sur ce Mac depuis l'App Store, puis appuyez sur Actualiser."
     },
-    onMachine: 'Sur cette machine', add: 'Ouvrir un appareil',
-    none: 'Aucun simulateur ni émulateur trouvé sur cette machine.',
+    onMachine: 'Sur {machine}', add: 'Ouvrir un appareil',
+    none: 'Aucun simulateur ni émulateur trouvé sur {machine}.',
     starting: 'Démarrage de {name}. Cela peut prendre une minute.', failed: "{name} n'a pas démarré",
     stopped: 'Éteint', running: 'Allumé', booting: 'Démarrage',
     viewOnly: "Lecture seule. L'agent pilote les simulateurs iOS avec xcrun simctl.",

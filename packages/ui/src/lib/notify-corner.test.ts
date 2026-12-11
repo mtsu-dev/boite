@@ -46,6 +46,19 @@ test('on a desktop with threads open as tabs a toast starts under the tab strip,
   slot.destroy();
 });
 
+test('on a desktop with the side panel open a toast starts under the panel\'s bar, never over its close', () => {
+  window.innerWidth = 1440;
+  box('titlebar', { top: 0, bottom: 48, left: 300, right: 1440, height: 48, width: 1140 });
+  box('panel-titlebar', { top: 56, bottom: 96, left: 1000, right: 1432, height: 40, width: 432 });
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  // 12 under the panel bar's bottom at 96.
+  expect(toast.style.getPropertyValue('--toast-top')).toBe('108px');
+  slot.destroy();
+});
+
 test('on a phone list a toast sits in room at the bottom of the list, above the tab bar, never under the header over a row', () => {
   window.innerWidth = 390;
   box('mobile-header', { top: 0, bottom: 56, left: 0, right: 390, height: 56, width: 390 });

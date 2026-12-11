@@ -32,8 +32,11 @@
 
   let content = $state<FileContent | null>(null);
   let problem = $state<string | null>(null);
-  /** The file is not there: a page of its own, with the path looked for, rather than the core's error. */
-  let missing = $state(false);
+  /**
+   * The file is not there, or is no regular file (a socket, a pipe, a device the tree lists):
+   * a page of its own, with the path, rather than the core's error.
+   */
+  let missing = $state<'gone' | 'special' | null>(null);
   let loading = $state(false);
 
   // The editor
@@ -107,11 +110,13 @@
     if (threadId !== id || path !== wanted) return;
     if (!answer.ok) {
       content = null;
-      missing = /does not exist|is not a file|no longer a directory/.test(answer.error);
-      problem = missing ? fill(strings.files.notFoundDetail, { path: wanted, folder: store.openThread?.cwd ?? '' }) : fill(strings.files.readFailed, { reason: answer.error });
+      missing = /is not a file/.test(answer.error) ? 'special' : /does not exist|no longer a directory/.test(answer.error) ? 'gone' : null;
+      problem = missing === 'special' ? fill(strings.files.notRegularDetail, { path: wanted })
+        : missing === 'gone' ? fill(strings.files.notFoundDetail, { path: wanted, folder: store.openThread?.cwd ?? '' })
+        : fill(strings.files.readFailed, { reason: answer.error });
       return;
     }
-    missing = false;
+    missing = null;
     problem = null;
     content = answer.value;
     if (answer.value.kind === 'text') {
@@ -163,7 +168,7 @@
     // in an editor mounted after this one was closed, stays a draft.
     const { text, answer } = await panel.save(wanted, draft, (sent) => store.writeFile(id, wanted, sent));
     if (!answer.ok) {
-      missing = false;
+      missing = null;
       problem = fill(strings.files.writeFailed, { reason: answer.error });
       return;
     }
@@ -378,7 +383,7 @@
     {#if content?.kind === 'text' && (content.language || language)}
       <span class="meta ui-label" data-testid="file-language">{content.language ?? language}</span>
     {/if}
-    {#if content}<span class="meta ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
+    {#if content}<span class="meta size ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
 
     {#if mentionable}
       <button
@@ -411,6 +416,8 @@
         type="button"
         class="small"
         data-testid="file-save"
+        aria-label={saving ? strings.files.saving : strings.common.save}
+        title={saving ? strings.files.saving : strings.common.save}
         disabled={!dirty || saving}
         onclick={() => void save()}
       >
@@ -421,7 +428,7 @@
   </SurfaceHead>
 
   {#if problem !== null && missing}
-    <div class="problem"><Notice icon={FileX} tone="caution" testid="file-missing" title={strings.files.notFound} detail={problem} /></div>
+    <div class="problem"><Notice icon={FileX} tone="caution" testid="file-missing" title={missing === 'special' ? strings.files.notRegular : strings.files.notFound} detail={problem} /></div>
   {:else if problem !== null}
     <div class="problem"><Notice icon={CircleAlert} tone="danger" testid="file-error" detail={problem} /></div>
   {:else if path === null}
@@ -473,6 +480,7 @@
         {/if}
         <textarea
         class="text mono"
+        data-own-scroll
         wrap="off"
         spellcheck="false"
         aria-label={strings.files.editorLabel}
@@ -587,6 +595,12 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* In a narrow strip the file's name and Save come first: the type goes,
+     then the size and Save's word, its icon left. */
+  :global(.surface-head.tight) .meta:not(.size),
+  :global(.surface-head.tighter) .meta,
+  :global(.surface-head.tighter) button.small .ui-label { display: none; }
+
   .percent {
     min-width: 40px;
     text-align: center;
@@ -697,6 +711,12 @@
   .text:focus-visible {
     outline: none;
   }
+
+  /* Long lines run past the side: the editor keeps the app's native bars, drawn
+     whether or not the pointer nears them, so a cut line reads as one that
+     continues (the edge thumbs only show near an edge). */
+  :global(:root.edge-scrollbars) .text { scrollbar-width: auto; }
+  :global(:root.edge-scrollbars) .text::-webkit-scrollbar { display: block; width: 10px; height: 10px; }
 
   /* ------------------------------------------------- the read-only line view */
 

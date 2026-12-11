@@ -20,10 +20,10 @@ export const strings = {
     empty: 'This thread has launched no process yet.',
     /** Under the tracking line: what this machine can see of the processes, by `TraceCapability.reason`. */
     reason: {
-      jobs: 'Every process this conversation launches is reported as it starts and ends, the ones its own processes launch included.',
-      'port-failed': 'Every process this conversation launches is grouped, but their starts and ends are checked every half second: a very short one can be missed.',
-      'jobs-unavailable': 'Windows could not group the processes here: only the ones the conversation launches directly are seen, and a very short one can be missed.',
-      children: 'On this system only the processes the conversation launches directly are seen; the ones they launch in turn are not.',
+      jobs: 'Every process this thread launches is reported as it starts and ends, the ones its own processes launch included.',
+      'port-failed': 'Every process this thread launches is grouped, but their starts and ends are checked every half second: a very short one can be missed.',
+      'jobs-unavailable': 'Windows could not group the processes here: only the ones the thread launches directly are seen, and a very short one can be missed.',
+      children: 'On this system only the processes the thread launches directly are seen; the ones they launch in turn are not.',
     },
     /** One row for the same command that ended the same way several times. */
     runs: '{count} runs',

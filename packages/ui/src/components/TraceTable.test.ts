@@ -34,7 +34,7 @@ test('the tracking line speaks the app language, and a peak the system could not
     mounted = mount(TraceTable, { target: document.body, props: { records, capability: linux } });
     flushSync();
     const note = document.querySelector('[data-testid="trace-note"] p')!.textContent!;
-    expect(note).toContain('seuls les processus que la conversation lance directement');
+    expect(note).toContain('seuls les processus que le fil lance directement');
     expect(note).not.toContain('Job Objects');
     expect(note).not.toContain('poll');
     const rows = [...document.querySelectorAll('[data-testid="trace-row"]')];
@@ -46,5 +46,5 @@ test('the tracking line speaks the app language, and a peak the system could not
 test('an older core without a reason still gets a sentence from its mode', () => {
   mounted = mount(TraceTable, { target: document.body, props: { records: [], capability: { os: 'windows', mode: 'events', note: 'exact' } } });
   flushSync();
-  expect(document.querySelector('[data-testid="trace-note"] p')!.textContent).toBe('Every process this conversation launches is reported as it starts and ends, the ones its own processes launch included.');
+  expect(document.querySelector('[data-testid="trace-note"] p')!.textContent).toBe('Every process this thread launches is reported as it starts and ends, the ones its own processes launch included.');
 });

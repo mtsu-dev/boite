@@ -10,6 +10,7 @@ import { Store } from '../lib/store.svelte';
 import { offeredCards } from '../lib/surface-labels';
 import { work } from '../lib/work-prefs.svelte';
 import { closeCoordination, coordinationRequest } from '../lib/coordination-request.svelte';
+import { contextMenu } from '../lib/context-menu.svelte';
 import RightPanel from './RightPanel.svelte';
 import PanelDoor from './PanelDoor.svelte';
 
@@ -107,6 +108,10 @@ test('the launcher finds a panel by its name or its line: Enter opens the first,
   type('zzz'); await settle();
   expect(rows()).toEqual([]);
   expect(query('[data-testid=panel-find-none]')).not.toBeNull();
+  // A name that holds the letters goes before a line that does: "bro" opens the Browser, not Files ("Browse and read").
+  type('bro'); await settle();
+  expect(rows()).toEqual(expect.arrayContaining(['files', 'agent-browser']));
+  expect(query('[data-testid=panel-add-menu] .row.first')?.dataset['value']).toBe('agent-browser');
   type('files'); await settle();
   expect(rows()[0]).toBe('files');
   // The arrows leave the field for the rows and come back up to it.
@@ -122,6 +127,26 @@ test('the launcher finds a panel by its name or its line: Enter opens the first,
   key('Escape'); await settle();
   expect(query('[data-testid=panel-add-menu]:not(.closing)')).toBeNull();
   expect(document.activeElement).toBe(query('[data-testid=panel-add]'));
+});
+
+test('a right click on a surface row of the launcher offers to put it away, as its card does', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  store.panel.closeAll();
+  store.panel.openChanges();
+  mountPanel();
+  await settle();
+  query<HTMLButtonElement>('[data-testid=panel-add]')!.click(); await settle();
+  const row = (id: string) => query<HTMLButtonElement>(`[data-testid=panel-add-menu] [data-value=${id}]`)!;
+  row('files').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })); await settle();
+  expect(contextMenu.current?.items.map((item) => item.id)).toEqual(['hide', 'customize']);
+  contextMenu.current!.onpick('hide'); contextMenu.close(); await settle();
+  expect(work.shows('panel.files')).toBe(false);
+  // A row that is no surface (the board's drawer) keeps the browser's own menu.
+  row('board-toggle')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  await settle();
+  expect(contextMenu.current).toBeNull();
 });
 
 // A panel switch moves the body only: the head and its selector stay where they were.

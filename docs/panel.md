@@ -11,17 +11,22 @@ that runs it.
 
 1. Press the panel icon at the right of the conversation header, or Ctrl+Alt+B.
 2. Pick a surface in the panel's menu. Its search field takes what you type:
-   a few letters keep the surfaces that match, and Enter opens the first.
+   a few letters keep the surfaces that match, and Enter opens the first
+   whose name holds them. In a short window the list scrolls, and the row cut
+   at its foot fades out.
    An empty panel shows a card per surface with its letter in the corner;
    with the pointer or the keyboard in the panel, that letter opens it: B the
    Browser, D the Device panel, M Messages.
 3. Press **+** in the tab strip to open another surface beside the first.
-4. Drag the panel's left edge to resize it. A double click on the edge, or
-   Home, restores the default width (420 px), and Escape cancels a drag.
+4. Drag the panel's left edge to resize it. A double click on the edge
+   restores the default width (420 px), and Escape cancels a drag. From the
+   keyboard, Tab to the edge: the arrows resize it and Home restores the
+   default width.
 
 The conversation list stays open beside the panel. In a narrow window, where
 the list and the panel would leave the conversation too little room, the panel
-lies over the conversation instead; click outside it to hide it.
+lies over the conversation instead; click outside it to hide it. Maximized
+there, it covers the whole conversation.
 
 Tabs are kept per conversation. The width is shared by every conversation on
 this device. Settings, Keyboard lists the shortcuts that open the panel and
@@ -32,7 +37,7 @@ each surface.
 | Surface | What it shows |
 | --- | --- |
 | Changes | The working tree's changed files, or the files the agent changed in a folder without Git. Click one to see its diff. |
-| Files | The working directory as a tree, with a Filter field. |
+| Files | The working directory as a tree, with a Filter field that searches the open folders (Escape clears it). Press the folder name to read its whole path. |
 | File | One file: a text editor, an image viewer, or a video or sound player. |
 | Goal and todos | Goal and loop, Pull request watches, Agent tasks, Project todos. |
 | Processes | The processes of this conversation ([task manager](task-manager.md)). The menu lists it once Customize shows it. |
@@ -43,9 +48,10 @@ each surface.
 | Subagents | The conversation's subagents and workflow runs ([subagents](subagents.md)). |
 | Messages | What the agents said to each other ([coordination](coordination.md)). |
 
-The menu also offers Project board, the project's todos in columns, and
-Linked threads, which lets other agents find and message this conversation
-([coordination](coordination.md)).
+Below a divider, the menu also offers rows that open no tab: Terminal and
+Project board, drawers under the conversation (the board holds the project's
+todos in columns), and Linked threads, a dialog that lets other agents find
+and message this conversation ([coordination](coordination.md)).
 
 ## Changes and files
 
@@ -57,7 +63,9 @@ Linked threads, which lets other agents find and message this conversation
   folder is a repository.
 - The Changes tab draws additions in green and deletions in red. On a narrow
   panel it shows the list or one diff, with All changes, Previous file and
-  Next file to move between them.
+  Next file to move between them. A long diff shows its first 300 lines and
+  a very long line its start, with a button under them to show the rest. A
+  diff over 1 MB is cut short, with a line saying so.
 - Review, in the Changes tab's bar, writes a request in the message box for
   the agent to review the uncommitted changes and list the problems it finds,
   without editing files. Add to it or send it as it is; on a phone the panel
@@ -125,9 +133,11 @@ machine's project cannot be added to this machine's message.
 ## Choose what the panel offers
 
 - Settings, General, Workspace, The side panel opens on: Its menu, Files
-  or Changes.
+  or Changes. It applies to a panel with no tab yet: a conversation that
+  already has tabs reopens on the tab it showed last.
 - Settings, Appearance, Buttons, Side panel menu hides surfaces you never use.
-  A right click on a card in the menu does the same, and the menu's last row,
+  A right click on a card of the empty panel, or on a surface's row of the
+  menu, does the same, and the menu's last row,
   Customize, leads back there. A phone has no Buttons settings and no
   Customize row.
 
@@ -148,7 +158,6 @@ screen.
   without closing the agent's browser tabs.
 - In a window under 981 px wide, the panel lies over the chat, and Escape
   hides it when the keyboard is not in a field.
-- The phone header's Browser button opens the agent's browser directly.
 - A reload keeps the tabs and starts with the panel closed.
 - A paired phone offers Changes, Files, Subagents, Messages, Browser, Device
   and Window. Files are read only, with no Save. Goal and todos and Processes

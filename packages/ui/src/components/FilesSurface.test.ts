@@ -83,3 +83,33 @@ test.each([true, false])('a failed revalidation invalidates rows only for a conf
     vi.unstubAllGlobals();
   }
 });
+
+test('a double click leaves a folder open, and a press on the root shows the whole folder', async () => {
+  const dir: FileEntry = { name: 'src', path: 'src', kind: 'dir', bytes: null, modifiedAt: 0 };
+  const listFiles = vi.fn(async (_threadId: string, path?: string) => ({
+    ok: true,
+    value: path ? [{ name: 'a.ts', path: 'src/a.ts', kind: 'file', bytes: 0, modifiedAt: 0 }] : [dir],
+  }));
+  const cwd = '/home/user/Drafts/2026-12-11 Draft-a-rather-long-folder-name';
+  const props = { store: { openThread: { id: 't', cwd }, clientGeneration: 0, listFiles },
+    surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
+  const row = (path: string) => document.querySelector<HTMLButtonElement>(`[data-path="${path}"]`);
+  const app = mount(FilesSurface, { target: document.body, props });
+  try {
+    await vi.waitFor(() => expect(row('src')).not.toBeNull());
+    row('src')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    row('src')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    await vi.waitFor(() => expect(row('src/a.ts')).not.toBeNull());
+    expect(row('src')!.getAttribute('aria-expanded')).toBe('true');
+
+    expect(document.querySelector('[data-testid=files-path]')).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-testid=files-root]')!.click();
+    await tick();
+    expect(document.querySelector('[data-testid=files-path]')?.textContent).toBe(cwd);
+    document.querySelector<HTMLButtonElement>('[data-testid=files-root]')!.click();
+    await tick();
+    expect(document.querySelector('[data-testid=files-path]')).toBeNull();
+  } finally {
+    await unmount(app);
+  }
+});

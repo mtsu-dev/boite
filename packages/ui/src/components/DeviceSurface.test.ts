@@ -6,7 +6,7 @@ import { Store } from '../lib/store.svelte';
 import { rightPanel } from '../lib/right-panel.svelte';
 import { watchDevices } from '../lib/device-watch';
 import { offeredCards } from '../lib/surface-labels';
-import { liveViews } from '../lib/live-view.svelte';
+import { liveViews, machineName } from '../lib/live-view.svelte';
 import DeviceSurface from './DeviceSurface.svelte';
 import { setLocaleSetting } from '../lib/i18n.svelte';
 
@@ -381,4 +381,22 @@ test('what this machine lacks reads in the app\'s language, and an older core\'s
     await unmount(app); app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
     await vi.waitFor(() => expect(document.querySelector('[data-testid=device-reason]')?.textContent).toBe('iOS: iOS Simulators need macOS with Xcode.'));
   } finally { await setLocaleSetting('en'); }
+});
+
+test('what is missing names the machine that runs the devices, so a paired phone knows where to install it', async () => {
+  const list = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const reply = await list(method as never, params as never);
+    if (method !== 'devices.list') return reply;
+    const hosts = (reply as { hosts: { platforms: { platform: string; available: boolean; reason?: string; missing?: string }[] }[] }).hosts;
+    for (const host of hosts) for (const platform of host.platforms) if (platform.platform === 'android') Object.assign(platform, { available: false, reason: 'No Android SDK.', missing: 'android-sdk' });
+    return reply;
+  }) as typeof client.call);
+  app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const machine = machineName(store);
+  expect(machine).not.toBe('');
+  await vi.waitFor(() => expect([...document.querySelectorAll('[data-testid=device-reason]')].map((node) => node.textContent))
+    .toContain(`Android: Android Studio is not installed on ${machine}. Install it there, then press Refresh.`));
+  expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain(`On ${machine}`);
+  expect(document.body.textContent).not.toContain('this machine');
 });

@@ -230,6 +230,30 @@ test('every changed file reads as one document, each diff read once it nears the
   }
 });
 
+test('outside Git with nothing changed yet, the panel says so in one line, with no list notice and no diff options', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  let component;
+  try {
+    await store.connect();
+    const drafts = await client.call('projects.add', { path: FAKE_DRAFTS_PATH });
+    const account = (await client.call('accounts.list', {})).find((one) => one.providerId === 'echo')!;
+    const thread = await client.call('threads.create', { projectId: drafts.id, providerId: 'echo', accountId: account.id });
+    await store.open(thread.id);
+    const surface: Surface = { id: 'changes', kind: 'changes' };
+    const panel = { update() {} } as unknown as BoundPanel;
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface, panel } });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=changes-empty]')?.textContent).toContain(strings.changes.agentClean));
+    expect(document.querySelector('[data-testid=changes-own]')).toBeNull();
+    expect(document.querySelector('[data-testid=diff-options]')).toBeNull();
+    expect(document.querySelector('[data-testid=changes-count]')?.textContent).toBe(strings.changes.noFile);
+  } finally {
+    if (component) await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = '';
+  }
+});
+
 /** A thread in the drafts folder, outside any repository, whose agent edited one file. */
 async function draftWithEdit(client: FakeClient, store: Store): Promise<string> {
   const drafts = await client.call('projects.add', { path: FAKE_DRAFTS_PATH });

@@ -4,16 +4,16 @@ export const strings = {
     cover: 'This agent controls a device on {machine}', coverHint: 'Nothing streams to this device until you show it.',
     show: 'Show', hide: 'Hide', hideHint: 'Stop watching and cover the view again',
     empty: 'No device is open in this thread. An agent opens one with boite device open, or press Open on a device below.',
-    /** What this machine lacks for a platform, in the user's words; Refresh reads it again once installed. */
+    /** What the machine lacks for a platform, `{machine}` its name, in the user's words; Refresh reads it again once installed. */
     missing: {
-      'android-sdk': 'Android: Android Studio is not installed on this machine. Install it, then press Refresh.',
-      'android-platform-tools': "Android: the Android SDK has no Platform-Tools. Add them in Android Studio's SDK Manager, then press Refresh.",
-      'android-emulator': "Android: no Android Emulator, so only connected phones and running emulators are listed. Add it in Android Studio's SDK Manager.",
+      'android-sdk': 'Android: Android Studio is not installed on {machine}. Install it there, then press Refresh.',
+      'android-platform-tools': "Android: the Android SDK on {machine} has no Platform-Tools. Add them in Android Studio's SDK Manager, then press Refresh.",
+      'android-emulator': "Android: {machine} has no Android Emulator, so only connected phones and running emulators are listed. Add it in Android Studio's SDK Manager.",
       macos: 'iOS: iOS Simulators run only on a Mac with Xcode.',
-      xcode: 'iOS: Xcode is not installed on this Mac. Install it from the App Store, then press Refresh.'
+      xcode: 'iOS: Xcode is not installed on {machine}. Install it there from the App Store, then press Refresh.'
     },
-    onMachine: 'On this machine', add: 'Open a device',
-    none: 'No simulators or emulators were found on this machine.',
+    onMachine: 'On {machine}', add: 'Open a device',
+    none: 'No simulators or emulators were found on {machine}.',
     starting: 'Starting {name}. This can take a minute.', failed: '{name} did not start',
     stopped: 'Off', running: 'Running', booting: 'Starting',
     viewOnly: 'View only. The agent drives iOS Simulators with xcrun simctl.',

@@ -36,11 +36,15 @@
 
   /** Rows drawn before the show-all button: the box shows about fourteen. */
   const FIRST_ROWS = 300;
+  /** Characters of one line drawn before the show-all button: a minified or generated line would otherwise fill many screens. */
+  const FIRST_CHARS = 2000;
   let width = $state(0);
   let rows = $derived(doc ? diffRowsOf(doc, diffPrefs.ignoreWhitespace) : diffRows(oldText, newText, { ignoreWhitespace: diffPrefs.ignoreWhitespace }));
   let counts = $derived(diffCounts(rows));
   let expanded = $state(false);
   let shown = $derived(expanded ? rows : rows.slice(0, FIRST_ROWS));
+  /** A drawn line longer than the first characters: it shows its start until the button opens it. */
+  let longLine = $derived(!expanded && shown.some((row) => row.kind !== 'gap' && row.text.length > FIRST_CHARS));
   let splittable = $derived(width >= SPLIT_MIN_WIDTH);
   let split = $derived(splittable && diffPrefs.split);
   let pairs = $derived(split ? splitRows(shown) : []);
@@ -82,6 +86,8 @@
    * breaks at a space or an operator, never inside a name. The marks and breaks add only their own tags.
    */
   function lineHtml(row: Exclude<DiffRow, { kind: 'gap' }>): string {
+    // A cut line draws its plain start: the grammar's spans cannot be cut safely.
+    if (!expanded && row.text.length > FIRST_CHARS) return breakAfterOperators(escapeCode(codeRow(row.text.slice(0, FIRST_CHARS))));
     const html = codeOf(row);
     const marks = words.get(row);
     if (html !== undefined) return breakAfterOperators(marks ? markHtml(html, marks) : html);
@@ -139,6 +145,10 @@
     {#if shown.length < rows.length}
       <button type="button" class="ghost small more" data-testid="diff-show-all" onclick={() => (expanded = true)}>
         <span class="ui-label">{fill(strings.chat.diffShowAll, { count: String(rows.length) })}</span>
+      </button>
+    {:else if longLine}
+      <button type="button" class="ghost small more" data-testid="diff-show-all" onclick={() => (expanded = true)}>
+        <span class="ui-label">{strings.chat.diffShowLong}</span>
       </button>
     {/if}
   </div></div>

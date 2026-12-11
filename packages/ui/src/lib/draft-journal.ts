@@ -95,9 +95,10 @@ export async function writeDraftJournal(key: string, value: unknown): Promise<vo
   if (typeof indexedDB === 'undefined') return;
   return withDatabase(db => new Promise((resolve, reject) => {
     const transaction = db.transaction('drafts', 'readwrite', { durability: 'strict' });
-    const timer = setTimeout(() => abortPending(transaction), WAIT_MS);
+    let late = false;
+    const timer = setTimeout(() => { late = true; abortPending(transaction); }, WAIT_MS);
     transaction.objectStore('drafts').put(value, key);
     transaction.oncomplete = () => { clearTimeout(timer); resolve(); };
-    transaction.onabort = () => { clearTimeout(timer); reject(transaction.error ?? new Error('Draft journal write aborted or timed out')); };
+    transaction.onabort = () => { clearTimeout(timer); reject(late ? timedOut('write') : transaction.error ?? new Error('Draft journal write aborted')); };
   }));
 }
