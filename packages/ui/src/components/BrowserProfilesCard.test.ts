@@ -222,6 +222,24 @@ test('a profile name past 40 characters stays whole in the field and says why it
   expect(query<HTMLButtonElement>('[data-testid=browser-profile-add]').disabled).toBe(false);
 });
 
+test('a profile name counts each emoji as one character, as the person sees it', async () => {
+  const save = showDeletableProfile();
+  const input = query<HTMLInputElement>('[data-testid=browser-profile-name]');
+  const type = (value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  type('\u{1F600}'.repeat(41));
+  expect(query('[data-testid=browser-profile-too-long]').textContent).toBe('This name has 41 characters: a profile name takes at most 40.');
+
+  type('\u{1F600}'.repeat(21));
+  expect(document.querySelector('[data-testid=browser-profile-too-long]')).toBeNull();
+  query<HTMLButtonElement>('[data-testid=browser-profile-add]').click();
+  await vi.waitFor(() => expect(save).toHaveBeenCalled());
+  expect(store.settings?.browserProfiles?.map(profile => profile.name)).toContain('\u{1F600}'.repeat(21));
+});
+
 test('a reserved name is refused at every Save, the typed name stays in the field and the profile keeps its own', async () => {
   const save = showDeletableProfile({ browserProfiles: [{ id: 'p-one', name: 'Test Profile' }] });
   query<HTMLButtonElement>('[data-testid=browser-profile-rename]').click();
