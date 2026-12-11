@@ -33,7 +33,6 @@ export const fr: Translation = {
     pause: 'Mettre les sous-agents en pause',
     resume: 'Reprendre les sous-agents',
     backToTeam: 'Retour aux sous-agents',
-    stopAll: 'Tout arrêter',
     send: 'Envoyer au sous-agent',
     groupOne: '1 sous-agent',
     group: '{count} sous-agents',

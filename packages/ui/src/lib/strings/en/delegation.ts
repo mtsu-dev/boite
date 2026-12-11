@@ -31,7 +31,6 @@ export const strings = {
     pause: 'Pause subagents',
     resume: 'Resume subagents',
     backToTeam: 'Back to the subagents',
-    stopAll: 'Stop all',
     send: 'Send to the subagent',
     /** The grouped row where subagents started: how many, then where they stand, one count per state. */
     groupOne: '1 subagent',

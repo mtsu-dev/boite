@@ -259,7 +259,7 @@
       {#if view && !child && (!config.enabled || config.paused)}<span class="state ui-label-box" data-testid="delegation-state"><span class="ui-label">{config.enabled ? strings.delegation.paused : strings.delegation.off}</span></span>{/if}
       <span class="spacer"></span>
       {#if busy && !child}
-        <button type="button" class="quiet small stop-all" aria-label={strings.delegation.stopAll} title={strings.delegation.stopAll} data-testid="delegation-stop-all" onclick={() => void store.stopDelegatedAgent()}><Square size={11} fill="currentColor" /><span class="ui-label">{strings.delegation.stopAll}</span></button>
+        <button type="button" class="quiet small stop-all" aria-label={strings.composer.stopSubagents} title={strings.composer.stopSubagentsHint} data-testid="delegation-stop-all" onclick={() => void store.stopDelegatedAgent()}><Square size={11} fill="currentColor" /><span class="ui-label">{strings.composer.stopSubagents}</span></button>
       {/if}
       {#if store.owner && view && !child}
         <button type="button" class="ghost small icon" class:on={settings} aria-label={strings.delegation.configure} title={strings.delegation.configure} aria-pressed={settings} data-testid="delegation-settings-toggle" onclick={() => (settings = !settings)}><Settings size={15} strokeWidth={1.75} /></button>
@@ -344,12 +344,15 @@
   h2 { min-width: 0; margin: 0; color: var(--color-foreground); font-size: inherit; font-weight: 500; }
   /* Its head stays out of the panel's strip (issue 1318): there the French count wrapped over the window's caption
      buttons, then took the tabs' room and the close's. Under a desktop strip its bar keeps one line, "1 at work"
-     whole and the rest cut at its end; only at the panel's narrowest (300 px), too
-     narrow for its words, is Stop all its square, named by its tooltip. A phone's toolbar wraps and keeps the words. */
+     whole and the rest cut at its end. Stop subagents, named as on the line over the message box, cuts its words
+     before they push the gear out; only at the panel's narrowest (300 px) is it its square, named by its tooltip.
+     A phone's toolbar wraps and keeps the words. */
   .desk h2 { display: flex; flex: 1 1 auto; white-space: nowrap; }
   .desk .head-first { flex: none; }
   .desk .head-rest { width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
   .desk .spacer { display: none; }
+  .desk .stop-all { flex: 0 1 auto; min-width: 0; }
+  .desk .stop-all .ui-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   @container (max-width: 300px) { .desk .stop-all .ui-label { display: none; } }
   .on { background: var(--color-active); color: var(--color-foreground); }
   .state { flex: none; white-space: nowrap; padding: 1px 7px; border-radius: 999px; background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); }

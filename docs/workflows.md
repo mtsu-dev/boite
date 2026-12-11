@@ -88,7 +88,7 @@ output. Back to the graph returns to the run.
   first, then stops the running steps. The rest never starts and finished
   steps keep their results. The question closes by itself if the run ends
   first. Stop workflows on the line above the message box asks the same way.
-- Stop all in the Subagents tab pauses the team, which holds the runs; a
+- Stop subagents in the Subagents tab pauses the team, which holds the runs; a
   paused run counts as paused in the tab's header, not at work.
 - A failed step blocks steps that depend on it. Independent steps and other
   items keep running. Retry starts a fresh conversation for a failed or
