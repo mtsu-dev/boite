@@ -114,9 +114,12 @@ updates it when it checks again.
 
 The Threads tab on a phone shows how many threads are at work across your
 machines. When subagents are at work too, a second, lighter number beside it
-counts them. On a desktop, the same two numbers sit in the sidebar's foot,
-after Contacts: a ring for the threads at work, a bot for their subagents. They
-show only while something runs; point at them to read them in words.
+counts them. On a desktop, the sidebar's foot shows them after Contacts: a ring
+for the threads at work, mochis at work included, then a bot for their
+subagents. They show only while something runs; point at them to read them in
+words. When the sidebar is too narrow for them, the foot drops the limits' time
+left first, then the subagents' number; both stay in the cards you see on
+hover.
 
 Activity lists four things: News from Boite, the questions and permissions
 that wait on you, failures you have not opened, and the threads their agent put
