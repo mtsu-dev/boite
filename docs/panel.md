@@ -145,6 +145,8 @@ screen.
 
 - At 720 px wide and below, the panel covers the chat. Chat or Back hides it
   without closing the agent's browser tabs.
+- In a window under 981 px wide, the panel lies over the chat, and Escape
+  hides it when the keyboard is not in a field.
 - The phone header's Browser button opens the agent's browser directly.
 - A reload keeps the tabs and starts with the panel closed.
 - A paired phone offers Changes, Files, Subagents, Messages, Browser, Device

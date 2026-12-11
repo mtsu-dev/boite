@@ -5,6 +5,7 @@ import { errorText } from './errors';
 import { closeTabs } from './panel-close';
 import { holdingPaletteKeys, holdPaletteKeys, takePaletteKeys } from './palette-typeahead';
 import { pressedInTerminal, terminalKey } from './keybindings';
+import { rightPanel } from './right-panel.svelte';
 import { isQuitChord, type QuitHold } from './quit-hold';
 import type { Store } from './store.svelte';
 import { setZoom, stepZoom, wantedZoom, ZOOM_DEFAULT, zoomKey } from './zoom';
@@ -100,7 +101,11 @@ function activeWork(store: Store): boolean {
 function handleEscape(event: KeyboardEvent, store: Store): void {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
   if (store.sidebarOpen) store.sidebarOpen = false;
-  else if (!typing(event) && store.page === 'chat' && activeWork(store)) {
+  // A panel lying over the chat (a phone's sheet, a narrow window's card) is an overlay: Escape shuts it, as its X does.
+  else if (!typing(event) && store.panelOpen && rightPanel.over) {
+    event.preventDefault();
+    store.panel.hide();
+  } else if (!typing(event) && store.page === 'chat' && activeWork(store)) {
     event.preventDefault();
     void store.stop();
   }
