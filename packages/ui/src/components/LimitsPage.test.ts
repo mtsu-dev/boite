@@ -98,11 +98,50 @@ test('on a phone, which leaves Providers to the desktop, no provider read says s
       store: { client: { call, on: () => () => {} }, connection: 'ready', owner: true, endpointUrl: 'phone-empty-core', accounts: [] } as unknown as Store,
     } });
     await settle();
-    expect(document.querySelector('[data-testid="limits-empty"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="limits-empty"]')?.textContent).toContain(strings.quotas.emptyElsewhere);
     expect(document.querySelector('[data-testid="limits-empty"] button')).toBeNull();
   } finally {
     restore();
   }
+});
+
+test('an unreachable gateway says so in the app\'s language and does not ask to connect a provider', async () => {
+  const error = 'Douane quotas could not reach the configured API URL.';
+  const state: SubscriptionProxyQuotas = { status: 'unavailable', providers: [], updatedAt: null, checkedAt: null, error };
+  const call = vi.fn(async (method: string) => method === 'subscriptionProxy.quotas' ? state : []);
+  mounted = mount(LimitsPage, { target: document.body, props: {
+    store: { client: { call, on: () => () => {} }, connection: 'ready', owner: true, endpointUrl: 'gateway-unreachable', accounts: [],
+      settings: { subscriptionProxy: douane } } as unknown as Store,
+  } });
+  await settle();
+  expect(document.querySelector('[data-testid="gateway-quotas-error"]')!.textContent).toContain(strings.subscriptionProxy.quotasUnreachable);
+  expect(document.body.textContent).not.toContain(error);
+  expect(document.querySelector('[data-testid="limits-empty"]')).toBeNull();
+});
+
+test('the refresh is named for quotas, stands in the band under Settings, and stays off with nothing to read', async () => {
+  const { titleSlot } = await import('../lib/title-slot.svelte');
+  const call = vi.fn(async () => []);
+  mounted = mount(LimitsPage, { target: document.body, props: {
+    store: { client: { call, on: () => () => {} }, connection: 'ready', owner: true, endpointUrl: 'refresh-band-core', accounts: [] } as unknown as Store,
+    showTitle: false,
+  } });
+  await settle();
+  // Settings draws the band's actions; the page itself keeps no row for the refresh.
+  expect(document.querySelector('[data-testid="limits-page"] [data-testid="limits-refresh"]')).toBeNull();
+  expect(titleSlot.actions).not.toBeNull();
+  await unmount(mounted);
+  mounted = undefined;
+  flushSync();
+  expect(titleSlot.actions).toBeNull();
+
+  mounted = mount(LimitsPage, { target: document.body, props: {
+    store: { client: { call, on: () => () => {} }, connection: 'ready', owner: true, endpointUrl: 'refresh-empty-core', accounts: [] } as unknown as Store,
+  } });
+  await settle();
+  const button = document.querySelector<HTMLButtonElement>('[data-testid="limits-refresh"]')!;
+  expect(button.getAttribute('aria-label')).toBe(strings.quotas.refresh);
+  expect(button.disabled).toBe(true);
 });
 
 test('a core that refuses a paired device its limits asks for an update instead of an error', async () => {
@@ -298,8 +337,9 @@ test('a failed Douane read shows once above its dimmed last bars and a successfu
       settings: { subscriptionProxy: douane } } as unknown as Store,
   } });
   await settle();
-  expect(document.querySelector('[data-testid="gateway-quotas-error"]')!.textContent).toContain(error);
-  expect(document.body.textContent!.split(error)).toHaveLength(2);
+  // The core's English reads in the app's language.
+  expect(document.querySelector('[data-testid="gateway-quotas-error"]')!.textContent).toContain('The gateway answered HTTP 502.');
+  expect(document.body.textContent).not.toContain(error);
   expect(document.querySelector('[data-testid="usage-limit-account"]')!.classList.contains('stale')).toBe(true);
   expect(document.querySelector('[data-testid="usage-limit-status"]')!.textContent).toBe('Cooling down');
 

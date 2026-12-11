@@ -26,6 +26,7 @@
   import QuotaLoadState from './QuotaLoadState.svelte';
   import QuotaPin from './QuotaPin.svelte';
   import { pinnedQuotas } from '../lib/pinned-quotas.svelte';
+  import { titleSlot } from '../lib/title-slot.svelte';
 
   /**
    * The subscription windows of every signed-in provider. The last reading
@@ -93,6 +94,17 @@
     return off;
   });
 
+  /** Nothing to read: no account has limits and no gateway answers for them, so a refresh would show nothing. */
+  let nothingToRead = $derived(rows !== null && rows.length === 0 && tracked.length === 0 && !gatewayNative && !reader.error);
+
+  /** Wider than a phone, the band carries the page's title, so the refresh stands in the band's actions, as on Usage. */
+  const inBand = $derived(!phoneWidth.current && !showTitle && !dashboard);
+  $effect(() => {
+    if (!inBand || !store.owner) return;
+    titleSlot.actions = refreshButton;
+    return () => { if (titleSlot.actions === refreshButton) titleSlot.actions = null; };
+  });
+
   /** A paired device reads again what the core holds; only the owner makes it ask the providers. */
   function refresh() {
     if (store.client) void reader.read(store.client, store.owner).catch(() => {});
@@ -118,6 +130,12 @@
   }
 </script>
 
+{#snippet refreshButton()}
+  <button type="button" class="quiet icon refresh" aria-label={strings.quotas.refresh} title={strings.quotas.refresh} data-testid="limits-refresh" aria-busy={reader.busy} disabled={nothingToRead} onclick={refresh}>
+    <RefreshCw size={15} strokeWidth={1.75} class={reader.busy ? 'spinning' : ''} />
+  </button>
+{/snippet}
+
 <div class="page limits-page" data-testid="limits-page">
   {#if dashboard}
     <SubscriptionProxyDashboard {store} onNative={() => native = true} />
@@ -130,11 +148,7 @@
     <!-- Nothing read, nothing to pin; a pinned card can still be taken down. -->
     {#if pinnedQuotas.current.pinned || (shown?.length ?? 0) > 0}<QuotaPin labelled />{/if}
     <PolicyLock {store} keys={['quotaReads']} />
-    {#if store.owner}
-      <button type="button" class="quiet icon refresh" aria-label={strings.usage.refresh} title={strings.usage.refresh} data-testid="limits-refresh" aria-busy={reader.busy} onclick={refresh}>
-        <RefreshCw size={15} strokeWidth={1.75} class={reader.busy ? 'spinning' : ''} />
-      </button>
-    {/if}
+    {#if store.owner && !inBand}{@render refreshButton()}{/if}
   </header>
   <GatewaySwitch {store} />
   {#if lockedBy(store.policy, 'quotaReads')}<p class="hint policy-note" data-testid="limits-policy">{strings.policy.quotasOff}</p>{/if}
@@ -147,7 +161,7 @@
     {#snippet beforeRows()}
       {#if gatewayError}
         <div class="card failed" role="alert" data-testid="gateway-quotas-error">
-          <p>{fill(strings.subscriptionProxy.quotasFailed, { name: proxyName, error: gatewayError })}</p>
+          <p>{fill(strings.subscriptionProxy.quotasFailed, { name: proxyName, error: errorText(gatewayError) })}</p>
           <button type="button" class="ghost small" disabled={reader.loading} onclick={refresh}><span class="ui-label">{strings.common.retry}</span></button>
         </div>
       {/if}
@@ -166,9 +180,9 @@
     {#if rows === null || (gatewayNative && rows.length === 0 && tracked.length === 0)}
       <!-- Everything this machine reads goes through the gateway. -->
     {:else if rows.length === 0 && tracked.length === 0}
-      <!-- A failed read never passes for "no provider connected". -->
-      {#if !reader.error}<div class="card empty" data-testid="limits-empty">
-        <p>{strings.quotas.empty}</p>
+      <!-- A failed read, of the accounts or of the gateway, never passes for "no provider connected". -->
+      {#if !reader.error && !gatewayError}<div class="card empty" data-testid="limits-empty">
+        <p>{providersReachable ? strings.quotas.empty : strings.quotas.emptyElsewhere}</p>
         {#if providersReachable}<button type="button" onclick={() => workspace.active.showSettings('accounts')}><span class="ui-label">{strings.settings.connectProvider}</span></button>{/if}
       </div>{/if}
     {:else}

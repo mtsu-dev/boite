@@ -37,6 +37,24 @@ test('on a phone, which leaves Providers to the desktop, an empty glance offers 
   }
 });
 
+test('an empty glance offers no pin, and its title names the machine by its own name', async () => {
+  const call = vi.fn(async () => []);
+  const store = { client: { call, on: () => () => {} }, owner: true, endpointUrl: 'glance-empty-core', accounts: [], core: { hostname: 'bsw-03' }, localCore: true } as unknown as Store;
+  const { workspace } = await import('../lib/workspace.svelte');
+  workspace.machines = [{ id: 'local', label: 'This computer', store }];
+  try {
+    glance(store);
+    document.querySelector<HTMLButtonElement>('[data-testid="nav-limits"]')!.click();
+    await settle();
+    expect(document.querySelector('[data-testid="quota-empty"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="quota-pin"]')).toBeNull();
+    expect(document.querySelector('[data-testid="quota-machine-scope"]')?.textContent).toContain('bsw-03');
+    expect(document.querySelector('[data-testid="quota-machine-scope"]')?.textContent).not.toContain('This computer');
+  } finally {
+    workspace.machines = [];
+  }
+});
+
 test('a failed first read says so and offers a retry instead of asking to connect a provider', async () => {
   let fail = true;
   const call = vi.fn(async () => { if (fail) throw new Error('core unreachable'); return [quota]; });

@@ -65,6 +65,8 @@ export const strings = {
     checked: 'Updated {time}',
     stale: 'Last successful reading',
     empty: 'Connect a provider to see its subscription limits.',
+    /** Where Providers is out of reach: a phone or a paired device. */
+    emptyElsewhere: 'No provider with limits is connected. Providers are connected in Settings on the computer that runs Boite.',
     unsupported: 'This provider does not expose subscription quotas here.',
     disabled: 'Quota monitoring is off for this account.',
     loading: 'Reading provider limits',
