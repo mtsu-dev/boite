@@ -54,6 +54,10 @@ effort, permissions and Attach files are there. On a phone showing the thread
 list, the commands of the thread left open behind it are not offered. The
 Keyboard page is the computer owner's: a paired device does not show it.
 
+Tab moves through the buttons. A button drawn as an icon alone shows its name
+beside it while the keyboard is on it, as its tooltip does under the mouse. An
+"i" beside a setting opens its explanation on Enter, not as Tab passes it.
+
 ## Change a shortcut
 
 1. Open Settings, Keyboard. Filter commands finds a command by its name, its

@@ -34,6 +34,7 @@
   import MachineStatus from './components/MachineStatus.svelte';
   import { Closing } from './lib/closing.svelte';
   import { focusComposer } from './lib/focus';
+  import { focusNames } from './lib/focus-names';
   import { handleAppKey } from './lib/app-keys';
   import { confirm } from './lib/confirm.svelte';
   import { startGlass } from './lib/glass';
@@ -338,6 +339,8 @@
   const quitHint = new Closing();
   let quitting = $state(false);
   const requestQuit = desktopQuit(() => closingStores(workspace.machines, workspace.primary), () => { quitting = true; });
+  // An icon button's name shows on keyboard focus too, not only in its hover tooltip.
+  onMount(focusNames);
   onMount(() => { if (inShell) return installQuitGuard(() => requestQuit({ reveal: true }), error => { store.error = String(error); }); });
   // The `zoom-wheel` chord, unbound by default, zooms the interface as `Ctrl+=` does (`lib/zoom.ts`), and
   // follows the Keyboard page and the file as the keys do; a browser tab keeps its own wheel.
