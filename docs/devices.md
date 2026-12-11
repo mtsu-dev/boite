@@ -40,7 +40,7 @@ then around an `adb` on your PATH.
    an emulator, and on a phone with the live device stream.
 
 On a computer, click the screen, then type. Escape is Back, and the wheel
-scrolls. A phone uses the text field under the screen instead.
+scrolls. Press Escape twice to give the keyboard back to the app. A phone uses the text field under the screen instead.
 
 iOS Simulators are view only in the panel: the agent drives them itself.
 

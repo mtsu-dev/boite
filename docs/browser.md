@@ -74,6 +74,8 @@ conversation and leaves the tabs open.
 
 - On a computer, click the page, then type. Drag to select, double-click a
   word, scroll with the wheel. Copy, cut and paste use your own clipboard.
+  A ring around the page shows it has your keyboard. Press Escape twice, or
+  click elsewhere, to give the keyboard back to the app; Tab then moves on.
 - On a touch screen, tap to click and drag to scroll. Use the keyboard button
   to show or hide the typing controls. Double-tap a word, then press Copy.
 - A list opens on your screen, and your pick reaches the page.

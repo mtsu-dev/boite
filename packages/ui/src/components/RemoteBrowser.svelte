@@ -21,6 +21,8 @@
   let { store, threadId, tabId, below }: { store: Store; threadId: string; tabId?: string; below?: Snippet } = $props();
   const uid = $props.id();
   let paused = $state(false), busy = $state(false), error = $state(''), text = $state('');
+  /** Whether the page has the keyboard (`liveInput`): its ring says so. */
+  let pageKeys = $state(false);
   let frame = $state.raw<RemoteBrowserFrame | null>(null), picture = $state<HTMLCanvasElement>();
   // Input must name a frame from the current stream. Use local time for its
   // age, including when a pointer gesture still holds an earlier frame.
@@ -323,6 +325,7 @@
       copy: selection,
       cut() { direct({ kind: 'press', keys: ['Backspace'] }); },
       failed(reason) { say(reason); },
+      armed(on) { pageKeys = on; },
     });
     return () => { live.destroy(); clearTimeout(noteTimer); };
   });
@@ -554,7 +557,7 @@
       </div>
     </section>
   {/if}
-  <div class="screen-area" class:zoomed={zoom > 0} title={desk && frame ? strings.remoteBrowser.deskHint : undefined} bind:this={area} bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}>
+  <div class="screen-area" class:zoomed={zoom > 0} class:page-keys={pageKeys && !!frame} title={desk && frame ? strings.remoteBrowser.deskHint : undefined} bind:this={area} bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}>
     {#if frame}
       <button bind:this={screen} type="button" class="screen" style:width={`${(shown?.width ?? frame.width) * previewScale}px`} style:height={`${(shown?.height ?? frame.height) * previewScale}px`} class:stale={paused || error} class:desk aria-label={desk ? strings.remoteBrowser.interactDesk : strings.remoteBrowser.interact} aria-describedby={desk ? hintId : undefined} disabled={!usable} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={cancel} oncontextmenu={e => e.preventDefault()}>
         <canvas bind:this={picture} width="0" height="0" aria-label={strings.remoteBrowser.image} data-testid="remote-browser-frame"></canvas>
@@ -616,6 +619,8 @@
   .screen:disabled { opacity: 1; } .screen.stale { opacity: .55; }
   /* The viewer clips what overflows it: the ring is drawn inside the page. */
   .screen:focus-visible { outline-offset: -2px; }
+  /* The page has the keyboard: a ring the whole time, until a click elsewhere or Escape twice. */
+  .screen-area.page-keys { outline: var(--focus-ring); outline-offset: -2px; }
   canvas { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-select: none; user-select: none; }
   .picker { position: absolute; z-index: 4; overflow: auto; padding: 4px; display: flex; flex-direction: column; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overscroll-behavior: contain;
     /* Placed under the page's select: reduced motion's blanket transition would slide it there. */
