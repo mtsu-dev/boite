@@ -80,6 +80,18 @@ test.each([['archive', false], ['removeThread', false], ['removeThread', true]] 
   } finally { releaseMutation(); releaseOpen(); await Promise.all([mutation, opening]); }
 });
 
+test('reopening with nothing archived says so', async () => {
+  const store = await ready();
+  const client = store.client!, call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    const answer = await call(method, params as never);
+    return method === 'threads.list' ? (answer as { archived?: boolean }[]).filter(thread => !thread.archived) as never : answer;
+  });
+  expect(await reopenLastArchived(store)).toBe(false);
+  expect(store.error).toBe('No archived thread to reopen.');
+  expect(store.errorSeverity).toBe('minor');
+});
+
 test('deleting a just-archived thread removes its undo offer and reopening skips it', async () => {
   const store = await ready();
   expect(await archiveThread(store, 't-trace')).toBe(true);
