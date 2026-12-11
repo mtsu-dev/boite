@@ -651,6 +651,8 @@
   .keys { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
   .keys::-webkit-scrollbar { display: none; }
   .keys button { flex: none; }
+  /* A thumb gets the app's touch size on the typing keys and in Display. */
+  @media (pointer: coarse) { .keys button, .display-settings button { min-height: var(--touch-target); } .keys button.icon { min-width: var(--touch-target); } }
   footer form { display: flex; gap: 4px; align-items: center; margin: 0; }
   footer input { min-width: 0; flex: 1; height: var(--control); border-radius: var(--radius-full); padding: 0 12px; font-size: var(--text-md); }
   .error { padding: 6px 12px; border-bottom: 1px solid var(--color-border); } .error p { margin: 0; font-size: var(--text-sm); color: var(--color-danger); max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
