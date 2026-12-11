@@ -291,6 +291,8 @@ export const fr: Translation = {
     questionCancelled: 'Sans réponse : {question}',
     questionMore: 'Voir {count} autres choix',
     questionMoreOne: 'Voir 1 autre choix',
+    questionEarlier: 'Voir {count} choix précédents',
+    questionEarlierOne: 'Voir 1 choix précédent',
     questionSkip: 'Passer la question',
     questionUpNext: 'Ensuite : {title}',
     questionOpenPage: 'Ouvrir',

@@ -348,6 +348,9 @@ export const strings = {
     questionCancelled: 'Not answered: {question}',
     questionMore: 'Show {count} more options',
     questionMoreOne: 'Show 1 more option',
+    /** Once the list scrolled down, the line counts the choices over its edge. */
+    questionEarlier: 'Show {count} earlier options',
+    questionEarlierOne: 'Show 1 earlier option',
     /** Skips the question on screen only, never the others waiting behind it. */
     questionSkip: 'Skip question',
     /** After the pager of several questions, where there is room: the title of the one it goes to next. */
