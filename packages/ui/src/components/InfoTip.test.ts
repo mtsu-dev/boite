@@ -140,3 +140,21 @@ test('a pinned tip puts itself away when the keyboard moves elsewhere, so its Es
   flushSync();
   expect(document.activeElement).toBe(field);
 });
+
+test('on a phone a mouse over the "i" opens no sheet, and a click pins it open past the pointer leaving', () => {
+  const before = window.matchMedia;
+  window.matchMedia = ((media: string) => ({ media, matches: media.includes('max-width: 720px'), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+  try {
+    const button = mountTip();
+    pointer(button, 'pointerenter', 'mouse');
+    expect(bubble()).toBeNull();
+    button.click();
+    flushSync();
+    expect(bubble()?.textContent).toBe('A toast when a thread finishes.');
+    // The scrim now lies under the pointer: leaving the "i" for it keeps the sheet.
+    pointer(button, 'pointerleave', 'mouse');
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+  } finally {
+    window.matchMedia = before;
+  }
+});

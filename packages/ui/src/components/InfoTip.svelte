@@ -74,8 +74,12 @@
     }
   }
 
+  /**
+   * A phone shows the tip as a sheet over a scrim: opened on hover, the scrim came under the pointer, which left
+   * the "i" and closed the sheet, or took the click meant to pin it. There, only a press opens it.
+   */
   function onpointerenter(event: PointerEvent): void {
-    if (event.pointerType === 'mouse') open();
+    if (event.pointerType === 'mouse' && !window.matchMedia?.('(max-width: 720px)').matches) open();
   }
 
   function onpointerleave(event: PointerEvent): void {
