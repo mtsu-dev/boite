@@ -7,6 +7,7 @@
   import { canDecode, playDeviceStream, streamSize, type StreamFallback, type StreamPicture } from '../lib/device-stream';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
+  import { localDefault } from '../lib/machine-names';
   import { FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay } from '../lib/remote-browser-view';
   import { liveViews, machineName } from '../lib/live-view.svelte';
   import { SnapshotFeed } from '../lib/snapshot-feed';
@@ -44,7 +45,8 @@
   const session = $derived(sessions.find(one => one.deviceId === selected) ?? sessions[0] ?? null);
   const key = $derived(store.threadKey(threadId));
   const revealed = $derived(liveViews.shown('device', key));
-  const machine = $derived(machineName(store));
+  // Named in a sentence: this computer's own name reads in lower case there ("on this computer").
+  const machine = $derived.by(() => { const name = machineName(store); return localDefault(name) ? strings.group.thisComputer : name; });
   const showing = $derived(session?.state === 'ready' && revealed ? session : null);
   const live = $derived(!!stream && !!showing);
   const streamDevice = $derived(showing?.platform === 'android' ? showing.deviceId : null);

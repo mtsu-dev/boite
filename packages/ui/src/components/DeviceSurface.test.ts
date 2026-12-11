@@ -9,6 +9,7 @@ import { offeredCards } from '../lib/surface-labels';
 import { liveViews, machineName } from '../lib/live-view.svelte';
 import DeviceSurface from './DeviceSurface.svelte';
 import { setLocaleSetting } from '../lib/i18n.svelte';
+import { workspace } from '../lib/workspace.svelte';
 
 let app: ReturnType<typeof mount> | undefined, client: FakeClient, store: Store;
 const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } };
@@ -399,6 +400,17 @@ test('the empty surface points at Open only when a device is listed, and never a
   await vi.waitFor(() => expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain('No simulators or emulators were found'));
   expect(empty()).toBe('No device is open in this thread.');
   expect(document.body.textContent).not.toContain('boite device');
+});
+
+test('this computer, named in a French sentence, reads in French and in lower case', async () => {
+  const before = workspace.machines;
+  workspace.machines = [{ id: 'local', label: 'This computer', store }];
+  await setLocaleSetting('fr');
+  try {
+    app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=device-picker] .section-label')?.textContent).toBe('Sur cet ordinateur'));
+    expect(document.querySelector('[data-testid=device-picker]')!.textContent).not.toContain('This computer');
+  } finally { workspace.machines = before; await setLocaleSetting('en'); }
 });
 
 test('what is missing names the machine that runs the devices, so a paired phone knows where to install it', async () => {
