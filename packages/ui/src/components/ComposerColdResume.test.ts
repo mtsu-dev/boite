@@ -94,6 +94,14 @@ const userTexts = () => (store.openThread?.messages ?? []).filter(message => mes
   .map(message => message.parts.map(part => part.type === 'text' ? part.text : '').join(''));
 const compactions = () => (store.openThread?.turns ?? []).filter(turn => turn.execution?.operation === 'compact').length;
 
+test('pointing at the cold word beside the context meter says what a cold cache means', async ({ app: _app }) => {
+  coldThread();
+  await waitFor(() => document.querySelector('[data-testid=prompt-cache][data-state=cold]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-trigger]').click();
+  await waitFor(() => document.querySelector('[data-testid=prompt-cache-cold]') !== null);
+  expect(query('[data-testid=prompt-cache-cold]').textContent).toBe(strings.thread.cacheColdNote);
+});
+
 test('compacting first runs the compaction, then sends the message as the next turn', async ({ app: _app }) => {
   coldThread();
   const before = compactions();

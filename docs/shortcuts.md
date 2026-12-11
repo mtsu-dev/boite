@@ -15,6 +15,7 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+Alt+C | Copy the last answer |
 | Ctrl+Shift+M | Open the model menu of the message box |
 | Ctrl+Shift+T | Reopen the thread archived last |
+| F2 | Rename the open thread (on a row of the sidebar, that row's thread) |
 | Alt+1 to Alt+9 | Go to the thread in that row of the sidebar |
 | Ctrl+S | Fold or unfold the sidebar; in a file editor, save the file |
 | Ctrl+, | Settings |
@@ -38,7 +39,7 @@ While a terminal has the keyboard, its own shortcuts come first:
 | Ctrl+Shift+H | Recent commands of the shell |
 | Ctrl+Up, Ctrl+Down | Go to the previous or next command |
 
-Pin, rename, archive, Regenerate title, the theme, a few Settings tabs and the
+Pin, archive, Regenerate title, the theme, a few Settings tabs and the
 effort, permissions and Attach files of the message box have no default
 shortcut; you can give them one. The + menu and the / menu of the message box
 print a shortcut at the end of each row that has one. Alt+1 to Alt+9 follow the

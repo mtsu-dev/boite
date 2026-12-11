@@ -1,7 +1,7 @@
 import { AlarmClock, AlarmClockOff, CalendarClock, Moon, Sun, Sunrise } from '@lucide/svelte';
 import { threadSnoozed, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { MenuItem } from './menu';
-import { dateTime } from './schedule';
+import { clock, dateTime } from './schedule';
 import type { Store } from './store.svelte';
 import { fill, strings } from './strings';
 
@@ -44,7 +44,10 @@ const GLYPHS: Record<SnoozeChoice, MenuItem['glyph']> = { hour: AlarmClock, even
 export function snoozeChoiceItems(now = Date.now()): MenuItem[] {
   const choices = (['hour', 'evening', 'morning', 'week'] as const).flatMap(choice => {
     const at = snoozeTime(choice, now);
-    return at === null ? [] : [{ id: `snooze:${choice}`, label: strings.snooze[choice], glyph: GLYPHS[choice], hint: dateTime(at, now) }];
+    if (at === null) return [];
+    // This evening and Tomorrow morning already name the day: their hint is the time alone.
+    const hint = choice === 'evening' ? clock(`${EVENING_HOUR}:00`) : choice === 'morning' ? clock(`${MORNING_HOUR}:00`) : dateTime(at, now);
+    return [{ id: `snooze:${choice}`, label: strings.snooze[choice], glyph: GLYPHS[choice], hint }];
   });
   return [
     { id: 'back', label: strings.snooze.title, title: strings.sidebar.backToThreadMenu, back: true },

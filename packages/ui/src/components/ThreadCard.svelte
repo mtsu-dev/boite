@@ -107,9 +107,17 @@
     await tick();
     focusComposer();
   }
+  /** When a character was last typed on the row: a space right after it is more typing (a rename just left), not a press. */
+  let typedAt = Number.NEGATIVE_INFINITY;
+  const TYPING_SPACE_MS = 1000;
   function rowKey(event: KeyboardEvent) {
-    if (event.key !== 'F2' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === ' ' && event.timeStamp - typedAt < TYPING_SPACE_MS) { typedAt = event.timeStamp; event.preventDefault(); return; }
+    if (event.key.length === 1 && event.key !== ' ') { typedAt = event.timeStamp; return; }
+    if (event.key !== 'F2' || event.shiftKey) return;
+    // The row renames in place: the window's F2 would open the header's field too.
     event.preventDefault();
+    event.stopPropagation();
     rename();
   }
   async function save() {
@@ -191,8 +199,10 @@
     onclick={pick}
     onauxclick={(event) => { if (event.button === 1 && tabbable(owner, thread)) { event.preventDefault(); openInTab(owner, thread.id); } }}
     onmousedown={(event) => { if (event.button === 1) event.preventDefault(); }}
+    onmouseup={(event) => { if (event.button === 1) event.preventDefault(); }}
     ondblclick={() => void openToWrite()}
     onkeydown={rowKey}
+    onkeyup={(event) => { if (event.key === ' ' && event.timeStamp - typedAt < TYPING_SPACE_MS) event.preventDefault(); }}
   >
     {#if lead}<span class="kind-line">{@render lead()}</span>{/if}
     <!-- Activity uses its kind or its own mark, and puts the time on the place line. -->
@@ -497,9 +507,13 @@
   .metadata > :global(.branch) { margin-left: auto; }
   .has-bot .metadata > :is(.project-name, :global(.branch)) { flex: 1 1 0; overflow: hidden; }
   .has-bot .metadata > :global(.branch) { justify-content: flex-end; }
+  /* The field takes the row's place and box: its text starts where the row's title did, past the row's side (8),
+     the agent's mark (14) and its gap (8), less the field's border. */
   .rename {
+    display: block;
     width: 100%;
-    height: 32px;
+    height: 34px;
+    padding-inline: calc(8px + 14px + 8px - 1px) 8px;
   }
   /* A phone has no pointer to wait for: the buttons always show, and the title's line always ends before them. */
   @media (max-width: 720px) {

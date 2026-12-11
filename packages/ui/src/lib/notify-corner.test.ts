@@ -33,6 +33,19 @@ test('on a desktop a toast sits in the top-right corner under the title bar with
   expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
 });
 
+test('on a desktop with threads open as tabs a toast starts under the tab strip, never over the tabs', () => {
+  window.innerWidth = 900;
+  box('titlebar', { top: 0, bottom: 48, left: 300, right: 900, height: 48, width: 600 });
+  box('thread-tabs', { top: 48, bottom: 90, left: 300, right: 900, height: 42, width: 600 });
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  // 12 under the strip's bottom at 90.
+  expect(toast.style.getPropertyValue('--toast-top')).toBe('102px');
+  slot.destroy();
+});
+
 test('on a phone list a toast sits in room at the bottom of the list, above the tab bar, never under the header over a row', () => {
   window.innerWidth = 390;
   box('mobile-header', { top: 0, bottom: 56, left: 0, right: 390, height: 56, width: 390 });

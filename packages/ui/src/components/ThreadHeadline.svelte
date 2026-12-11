@@ -85,7 +85,7 @@
 <span class="headline" class:unread={thread.unread} class:hot={open || kind !== null} class:offline>
   {#if tile}<ProjectTile project={tile} store={owner} size={16} />{/if}
   {#if !tile || showProvider}<span class="provider" title={agentLabel(owner, thread)} data-testid="thread-provider"><ProviderLogo providerId={thread.providerId} size={14} /></span>{/if}
-  {#if ask}<span class="lead"><span class="title ui-label" use:wordFit={thread.title}></span>{@render ask()}</span>{:else}<span class="title ui-label" use:wordFit={thread.title}></span>{/if}
+  {#if ask}<span class="lead"><span class="title ui-label" dir="auto" use:wordFit={thread.title}></span>{@render ask()}</span>{:else}<span class="title ui-label" dir="auto" use:wordFit={thread.title}></span>{/if}
   {#if draft}<span class="draft" data-testid="thread-draft" title={strings.sidebar.unsentDraft} aria-label={strings.sidebar.unsentDraft}><PencilLine size={12} /></span>{/if}
   {#if thread.pinned}<span class="pin"><Pin size={12} /></span>{/if}
   {#if pullRequest}

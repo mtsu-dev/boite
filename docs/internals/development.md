@@ -444,7 +444,7 @@ a reason is looked at again an hour later, or as soon as its HEAD moves.
 
 Each thread that stood there gets `worktreeRemoved` on its summary: the path,
 branch, whether the branch went, the reason (`pr-merged` or `clean`) and the
-pull request. The done notice and, after Move to Recent, the composer show it:
+pull request. The done notice and, after Restore, the composer show it:
 the thread can be read but a turn is refused because the folder is gone, and
 the thread offers the recovery above. The field disappears once the thread
 moves to another folder.
@@ -505,7 +505,7 @@ that cannot read their drafts still protect automatic expiry and merged-PR quest
 A paused workflow run holds expiry but not Mark done,
 which stops it as archiving does. Done reads archived summaries only on expansion,
 respecting the project and machine filters. A completed conversation opens for
-reading with a Move to Recent button in place of the composer. Reopening keeps
+reading with a Restore button in place of the composer. Reopening keeps
 history without restarting work. Mark done records its own date; `boite thread done`
 and the merged-PR archives of older cores do the same. Settings > General > Archived threads controls the
 delay before deletion, 3 days by default, or 0 to disable it. Restoring clears the

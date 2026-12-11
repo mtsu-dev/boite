@@ -11,8 +11,8 @@ draft folder when you have no project yet.
 2. The heading reads Start a thread, followed by the project. Open the project
    name to change it, or pick Open a folder to add one. What you already typed
    moves with it, even to a project on another machine.
-3. Turn on Worktree under the message box to work in a git worktree on its own
-   branch instead of the project folder.
+3. Turn on Worktree in the + menu of the message box (Add to the message) to
+   work in a git worktree on its own branch instead of the project folder.
 4. Type your request and send it.
 
 The chat shows Starting agent while the agent launches, then Working for once
@@ -105,8 +105,8 @@ when the machine answers.
 If a machine's conversation list is incomplete, press Try again in the list.
 The conversations already loaded stay available while Boite reloads it.
 
-Fold a project to hide its threads. Its heading shows the thread count just
-after the project name, on desktop and phone.
+Fold a project to hide its threads. Only while it is folded, its heading shows
+how many threads it holds, just after the project name, on desktop and phone.
 
 In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no thread runs and nothing
@@ -271,8 +271,8 @@ leaves the subject unclear ("fix this", a bare link or image), the title is
 refined once the first answer is done. A title you set yourself is never
 replaced.
 
-- Rename a thread with Rename in its thread menu, in the header, or with F2
-  on its row in the sidebar. A double click on a row opens the thread and puts
+- Rename a thread with Rename in its thread menu, in the header, or with F2:
+  on its row in the sidebar it renames that row, anywhere else the open thread. A double click on a row opens the thread and puts
   the cursor in its message box.
 - Choose Copy thread ID in the thread menu to put the thread's ID on the clipboard.
 - Pin and Unpin, in the thread menu, pin a thread in the sidebar or release

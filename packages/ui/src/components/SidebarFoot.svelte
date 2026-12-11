@@ -59,6 +59,7 @@
     store.showHome();
   }
 
+  /** The middle button: its press would start an autoscroll, and on Linux its release pastes the primary selection into the focused box. */
   function holdMiddle(event: MouseEvent) {
     if (event.button === 1) event.preventDefault();
   }
@@ -96,7 +97,7 @@
     <div class="slot" class:selected={onActivity}>
       <button type="button" class="ghost icon foot-btn" class:on={onActivity} aria-current={onActivity ? 'page' : undefined}
         aria-label={waiting ? `${strings.mobile.activity}, ${waitingLabel}` : strings.mobile.activity} aria-describedby="nav-activity-news"
-        data-testid="nav-activity" onclick={toggleActivity} onmousedown={holdMiddle} onauxclick={clearFinished}>
+        data-testid="nav-activity" onclick={toggleActivity} onmousedown={holdMiddle} onmouseup={holdMiddle} onauxclick={clearFinished}>
         <Inbox size={17} strokeWidth={1.75} />
         {#if waiting}<span class="count" data-testid="rail-activity-waiting">{tally(waiting)}</span>{/if}
         <!-- Unread news from the Boite team: a dot, never part of the count, shown while nothing waits. -->

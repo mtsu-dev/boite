@@ -84,6 +84,7 @@
           onclick={() => { if (!active) showTab(tab); }}
           onauxclick={(event) => middle(event, tab)}
           onmousedown={(event) => { if (event.button === 1) event.preventDefault(); }}
+          onmouseup={(event) => { if (event.button === 1) event.preventDefault(); }}
           onkeydown={(event) => onkey(event, index)}>
           {#if row.unread && !active}<span class="dot" aria-hidden="true"></span>{/if}
           <span class="name ui-label">{title}</span>
@@ -117,7 +118,8 @@
     display: flex;
     align-items: center;
     flex: 0 1 220px;
-    min-width: 96px;
+    /* Past this the strip scrolls instead: narrower, a tab kept its first three letters and every one read alike. */
+    min-width: 136px;
     height: var(--control);
     border-radius: var(--radius-md);
     color: var(--color-muted-foreground);

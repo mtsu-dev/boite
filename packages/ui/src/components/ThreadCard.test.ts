@@ -72,6 +72,12 @@ test('a parent row shows its pulsing subagent chip and elapsed clock on line one
   expect(chip?.classList.contains('pulse')).toBe(true);
 });
 
+test('a right-to-left title reads in its own direction on its row', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  expect(document.querySelector('[data-testid=thread-row] .title')?.getAttribute('dir')).toBe('auto');
+});
+
 test('child question links stay out of sidebar thread rows', async () => {
   await connect();
   const thread = store.threads.find(row => !row.parentThreadId && row.projectId)!;
@@ -526,4 +532,33 @@ test('an unreachable machine is said once: by the card head above, by its place,
   // Recent names the machine as a place, with its state: no second chip.
   const host = hostMark(machine.label, 'offline');
   expect(await showRow({ where: { project: project.name, host, text: `${project.name} ${host.text}` } })).toMatchObject({ chips: 0, places: 1 });
+});
+
+test('a middle click on a row keeps its release from pasting the primary selection into the message box', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  const row = document.querySelector<HTMLElement>('[data-testid=thread-row]')!;
+  for (const type of ['mousedown', 'mouseup']) {
+    const event = new MouseEvent(type, { button: 1, bubbles: true, cancelable: true });
+    row.dispatchEvent(event);
+    expect(event.defaultPrevented, type).toBe(true);
+  }
+  const left = new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true });
+  row.dispatchEvent(left);
+  expect(left.defaultPrevented).toBe(false);
+});
+
+test('a space typed on a row right after a character is more typing, not a press that opens the thread', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  const row = document.querySelector<HTMLElement>('[data-testid=thread-row]')!;
+  const key = (key: string, type = 'keydown') => {
+    const event = new KeyboardEvent(type, { key, bubbles: true, cancelable: true });
+    row.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(key(' ')).toBe(false);
+  expect(key('d')).toBe(false);
+  expect(key(' ')).toBe(true);
+  expect(key(' ', 'keyup')).toBe(true);
 });

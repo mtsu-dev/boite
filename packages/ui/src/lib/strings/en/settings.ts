@@ -341,7 +341,7 @@ export const strings = {
     archived: {
       inProject: 'In {project}',
       allProjects: 'All projects',
-      emptyProject: 'No archived thread in {project}.',
+      emptyProject: 'No archived threads in {project}.',
       doneRetentionLabel: 'Delete done threads after',
       doneRetentionHint: 'Counted from Mark done, an automatic archive after a PR merge or a plugin\'s archive. 3 days by default; 0 disables deletion. Manual archives are kept. Deleted conversations remain recoverable for the configured deletion retention.',
       deletesAt: 'Deletion: {date}',
@@ -349,7 +349,7 @@ export const strings = {
       mergedReason: 'Archived after PR #{number} merged',
       intro: 'The agent of an archived thread stops. It starts again with the first message after a restore.',
       show: 'Show archived threads',
-      empty: 'No archived thread on this machine.',
+      empty: 'No archived threads on this machine.',
       restore: 'Restore',
     },
     deleted: {

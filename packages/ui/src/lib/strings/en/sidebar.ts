@@ -69,8 +69,8 @@ export const strings = {
     prOpen: '#{number} open',
     /** Under a conversation a plugin with the `threads.archive` permission marked done. */
     archivedByPlugin: 'Archived by plugin {name}',
-    reopenThread: 'Move to Recent',
-    reopenNamedThread: 'Move "{title}" to Recent',
+    reopenThread: 'Restore',
+    reopenNamedThread: 'Restore "{title}"',
     doneNotice: 'This thread is done',
     archivedNotice: 'This thread was set aside',
     /** Above the composer, or the done notice, of a thread whose worktree Boite removed. */
