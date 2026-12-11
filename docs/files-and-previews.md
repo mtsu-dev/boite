@@ -100,8 +100,11 @@ than text. The page takes the app's theme and colors, and nothing turns it off.
 
 ![A page with sliders, placed between two paragraphs](images/inline-view-placed-desktop.png)
 
-- Pointing at a page shows Play again, View full size and Download over its
-  corner. On a phone the same actions sit in a row under it.
+- A page written in the answer has the bar of a diagram: Code shows its HTML
+  and Copy copies it.
+- A page the agent keeps as a file (`boite view`) shows Play again, View full
+  size and Download over its corner when you point at it. On a phone the same
+  actions sit in a row under it.
 - The page runs offline in a sandbox: it reaches no site, keeps nothing and
   cannot touch the app. A link in it opens in your system browser.
 - A page that fails to load shows as a plain file card.
