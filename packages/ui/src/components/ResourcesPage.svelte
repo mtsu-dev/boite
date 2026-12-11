@@ -49,6 +49,17 @@
     return () => { stopped = true; clearTimeout(timer); };
   });
   const cpu = (percent: number) => `${Math.round(percent)} %`;
+  /**
+   * The open conversation's last stop, by the limits that make it: the memory
+   * notice leads here, and a reading of "enough memory" alone would not say
+   * which limit to raise.
+   */
+  const lastStop = $derived.by(() => {
+    const event = store.openThread?.memoryEvents?.findLast(stopped => stopped.kind === 'killed');
+    if (!event || event.kind !== 'killed') return null;
+    const what = [event.exe?.split(/[\\/]/).pop(), event.bytes !== undefined ? bytes(event.bytes) : null].filter(Boolean).join(', ');
+    return strings.resources.lastStop(what || strings.resources.unknown, strings.resources.killReason[event.reason](bytes(event.limitBytes)));
+  });
 </script>
 
 <!-- Settings' header names the page, on a desktop and a phone alike. -->
@@ -63,6 +74,7 @@
         if (!await store.saveSettings({ memoryProtection: input.checked })) input.checked = memoryEnabled;
       }} />
     </label>
+    {#if memoryEnabled && lastStop}<p class="hint" data-testid="memory-last-stop">{lastStop}</p>{/if}
     <form onsubmit={(event) => { event.preventDefault(); void limitsSave.flush(); }} {...typed(limitsSave)}>
       <label><span class="name"><span class="ui-label">{strings.settings.agentCpuCapPercent}</span><InfoTip topic={strings.settings.agentCpuCapPercent} text={strings.settings.agentCpuCapHint} /></span><input disabled={offWindows} aria-label={strings.settings.agentCpuCapPercent} data-testid="cpu-cap" type="number" min="0" max="100" required bind:value={cpuCap} />
         {#if offWindows}<span class="hint" data-testid="cpu-cap-windows-only">{strings.protection.windowsOnly}</span>{/if}
@@ -70,8 +82,9 @@
       <label><span class="name"><span class="ui-label">{strings.settings.agentMemoryBudgetPercent}</span><InfoTip topic={strings.settings.agentMemoryBudgetPercent} text={strings.settings.agentMemoryBudgetHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.agentMemoryBudgetPercent} data-testid="memory-budget" type="number" min="10" max="90" step="1" required bind:value={memoryBudget} />
         {#if memoryEnabled && store.memory}<span class="hint" data-testid="memory-budget-resolved">{strings.resources.resolved(store.memory.limits.budgetMb)}</span>{/if}
       </label>
-      <label><span class="name"><span class="ui-label">{strings.settings.threadMemoryCapMb}</span><InfoTip topic={strings.settings.threadMemoryCapMb} text={strings.settings.threadMemoryCapHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.threadMemoryCapMb} data-testid="memory-cap" type="number" min="0" required bind:value={memoryCap} />
-        {#if memoryEnabled && memoryCap === 0 && store.memory}<span class="hint" data-testid="memory-cap-auto">{strings.resources.auto(store.memory.limits.threadMemoryCapMb)}</span>{/if}
+      <label><span class="name"><span class="ui-label">{strings.settings.threadMemoryCapMb}</span><InfoTip topic={strings.settings.threadMemoryCapMb} text={strings.settings.threadMemoryCapHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.threadMemoryCapMb} data-testid="memory-cap" type="number" min="0" placeholder={store.memory ? strings.resources.auto(store.memory.limits.threadMemoryCapMb) : undefined} bind:value={() => memoryCap || null, (value) => { memoryCap = value ?? 0; }} />
+        {#if memoryEnabled && memoryCap === 0 && store.memory}<span class="hint" data-testid="memory-cap-auto">{strings.resources.auto(store.memory.limits.threadMemoryCapMb)}</span>
+        {:else if memoryEnabled && store.memory && memoryCap > store.memory.limits.budgetMb}<span class="hint" data-testid="memory-cap-capped">{strings.resources.capped(store.memory.limits.budgetMb)}</span>{/if}
       </label>
       <label><span class="name"><span class="ui-label">{strings.settings.memoryReserveMb}</span><InfoTip topic={strings.settings.memoryReserveMb} text={strings.settings.memoryReserveHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.memoryReserveMb} data-testid="memory-reserve" type="number" min="0" required bind:value={memoryReserve} />
         {#if memoryEnabled && memoryReserve === 0 && store.memory}<span class="hint" data-testid="memory-reserve-auto">{strings.resources.auto(store.memory.limits.memoryReserveMb)}</span>{/if}

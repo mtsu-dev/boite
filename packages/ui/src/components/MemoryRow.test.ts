@@ -191,3 +191,13 @@ test('neither a stop the thread had nor a live one becomes a row of the timeline
     expect(document.querySelectorAll('[data-testid=timeline] [data-testid=message]').length).toBeGreaterThan(0);
   } finally { store.detach(); client.close(); }
 });
+
+test('a floating memory card goes on Escape from one of its buttons', () => {
+  const ondismiss = vi.fn();
+  mounted = mount(MemoryRow, { target: document.body, props: { event: { threadId: 't', kind: 'killed', reason: 'machine', limitBytes: 1048576, state: 'critical', at: 1 }, ondismiss, onconfigure: () => {} } });
+  flushSync();
+  const configure = document.querySelector<HTMLButtonElement>('[data-testid=memory-row] .configure')!;
+  configure.focus();
+  configure.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  expect(ondismiss).toHaveBeenCalledTimes(1);
+});

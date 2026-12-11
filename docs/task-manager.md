@@ -89,14 +89,18 @@ These are in Settings, Memory and processes, Resource limits.
   memory caps.
 - CPU cap, %: for all agents together. 0 means no cap. Windows only.
 - Memory budget for all agents, %: from 10 to 90%. The default is 60%.
-- Memory cap per conversation, MB: 0 takes half the agents' budget.
+- Memory cap per conversation, MB: empty or 0 takes half the agents' budget,
+  shown in the field. A cap above the budget applies as the budget, and the
+  page says so.
 - Memory reserved for other apps, MB: 0 uses 10% of RAM, at least 3072 MB.
   Below 12288 MB of RAM it uses 25%.
 
 When Boite stops a process, a card "A process was stopped to free memory"
 appears in the notification corner, with the reason and a Memory settings
-button, whichever page or conversation is open. Close it with its X. Only the
-owner changes these settings: a paired phone cannot.
+button, whichever page or conversation is open. Close it with its X or
+Escape. Memory settings names the conversation's last stop and the limit it
+crossed, above the caps. Only the owner changes these settings: a paired
+phone cannot.
 
 ## On Linux and macOS
 
