@@ -2656,6 +2656,24 @@ function slashMenu(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-testid=slash-menu]');
 }
 
+test('Commands in the + menu opens the slash menu, and Escape takes its slash out of the box again', async ({ app: _app }) => {
+  await waitFor(() => store.openThread?.id === 't-descriptors' && !store.busy);
+  plusItem('composer-commands')!.click();
+  await waitFor(() => slashMenu() !== null);
+  expect(input().value).toBe('/');
+  input().focus();
+  press('Escape');
+  await waitFor(() => slashMenu() === null);
+  expect(input().value).toBe('');
+  // A slash typed by hand stays, its menu shut.
+  await type('/mo');
+  await waitFor(() => slashMenu() !== null);
+  input().focus();
+  press('Escape');
+  await waitFor(() => slashMenu() === null);
+  expect(input().value).toBe('/mo');
+});
+
 test('/undo takes back the last exchange and returns its message to the box', async ({ app: _app }) => {
   await waitFor(() => store.openThread?.id === 't-descriptors' && !store.busy);
   const thread = store.openThread!;

@@ -373,7 +373,17 @@
   /** The "+" menu's commands: the slash menu opens on an empty box only, the same way a typed `/` does. */
   function startCommand() {
     put('/');
+    slashFromMenu = true;
     box?.focus();
+  }
+
+  /** The `/` alone in the box is the "+" menu's: Escape on its menu takes it out again, as the menu leaves no word. */
+  let slashFromMenu = false;
+
+  function dismissSlash() {
+    if (slashFromMenu && text === '/') put('');
+    else slashDismissed = true;
+    slashFromMenu = false;
   }
 
   /** Writes a recalled or restored prompt in, caret at its end. One undo step, with whatever else the caller changes. */
@@ -704,7 +714,7 @@
       return listKey(event, mentions.items, mentions.at, (index) => (mentions.at = index), () => (mentions.dismissed = true), pickMention);
     }
     if (slashOpen) {
-      return listKey(event, slashItems, slashAt, (index) => (slashAt = index), () => (slashDismissed = true), pickSlash);
+      return listKey(event, slashItems, slashAt, (index) => (slashAt = index), dismissSlash, pickSlash);
     }
     return false;
   }
