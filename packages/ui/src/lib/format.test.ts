@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, threadTitle } from './format';
+import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, shortProjectName, threadTitle } from './format';
 import { setLocaleSetting } from './i18n.svelte';
 
 test('elapsed reads like a stopwatch', () => {
@@ -166,4 +166,13 @@ test('French thousands are grouped with a space every bundled face draws', async
     expect(count(1_700)).toBe('1\u00a0700');
     expect(count(2_000_000)).toBe('2\u00a0000\u00a0000');
   } finally { await setLocaleSetting('en'); }
+});
+
+test('a long project name is cut for a toast or a tooltip, a short one stays whole', () => {
+  expect(shortProjectName({ name: 'boite' })).toBe('boite');
+  const long = shortProjectName({ name: 'Quarterly-planning-workspace-'.repeat(7) });
+  expect(Array.from(long)).toHaveLength(40);
+  expect(long.endsWith('…')).toBe(true);
+  // A character outside the basic plane is never split in two.
+  expect(shortProjectName({ name: '\u{1F680}'.repeat(50) }, 5)).toBe('\u{1F680}'.repeat(4) + '…');
 });

@@ -303,6 +303,12 @@ export function projectName(project: { name: string; kind?: 'drafts' } | null | 
   return project.kind === 'drafts' ? strings.drafts.name : project.name;
 }
 
+/** A project's name for a line that cannot cut it itself, a toast or a tooltip: past `max` characters it ends in an ellipsis. */
+export function shortProjectName(project: { name: string; kind?: 'drafts' } | null | undefined, max = 40): string {
+  const chars = Array.from(projectName(project));
+  return chars.length <= max ? chars.join('') : `${chars.slice(0, max - 1).join('').trimEnd()}\u2026`;
+}
+
 /** How the core names a council's salon (`council/store.ts`), in English whatever the reader's language. */
 const SALON_TITLE = 'Council · ';
 
