@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { workspace } from '../lib/workspace.svelte';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { liveViews } from '../lib/live-view.svelte';
@@ -268,4 +269,15 @@ test('the page state shows under the toolbar, so the address field stays where i
   expect(health).not.toBeNull();
   // After the toolbar in the document: a line that comes and goes pushes the page, not the address.
   expect(nav.compareDocumentPosition(health) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test('this computer, named in the new-tab sentence, reads in lower case', async () => {
+  const before = workspace.machines;
+  workspace.machines = [{ id: 'local', label: 'This computer', store }];
+  onTestFinished(() => { workspace.machines = before; });
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  await open('https://example.com/docs'); await settle();
+  query('agent-browser-new')!.click(); await settle();
+  const hint = query('agent-browser-start')!.textContent ?? '';
+  expect(hint).toContain('browser on this computer.');
 });
