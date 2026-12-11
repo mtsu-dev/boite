@@ -155,7 +155,7 @@ test('French counts one checked item in the singular and two in the plural', asy
     expect(document.querySelector('[data-testid=activity-checklist-count]')!.textContent).toBe('1/2 fait');
     unmount(view!, { outro: false });
     const both = checklistGoal();
-    both.goal!.checklist!.items[1].status = 'done';
+    both.goal!.checklist!.items[1]!.status = 'done';
     render(both);
     expect(document.querySelector('[data-testid=activity-checklist-count]')!.textContent).toBe('2/2 faits');
   } finally { await setLocaleSetting('en'); }
