@@ -74,7 +74,8 @@ and message this conversation ([coordination](coordination.md)).
   working while you read.
 - A text file opens in an editor. Save with the Save button or your system's
   save shortcut. When the head is narrow, the file's name keeps its room: the
-  file type hides and Save shows its icon only. A file cut short at its size
+  file type hides and Save shows its icon only. Saving a file your account may
+  not change, such as a system file, says so. A file cut short at its size
   limit opens read only. An
   unsaved edit stays with its tab when you switch tabs or conversations, and
   closing the tab asks first.

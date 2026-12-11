@@ -504,6 +504,19 @@ describe('files.write', () => {
     expect(readFileSync(join(harness.dataDir, 'note.txt'), 'utf8')).toBe('SHORT\n');
   });
 
+  // A file this user may not write (a system file opened from the panel) was refused as a path swapped while it opened.
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a file this user may not write is refused for its permissions, not as a moved path', async () => {
+    const file = join(harness.dataDir, 'locked.txt');
+    writeFileSync(file, 'KEEP');
+    chmodSync(file, 0o444);
+    try {
+      expect(await thrown(client.call('files.write', { threadId, path: 'locked.txt', text: 'no' }))).toThrow('files.write path cannot be written by this user: locked.txt');
+      expect(readFileSync(file, 'utf8')).toBe('KEEP');
+    } finally {
+      chmodSync(file, 0o644);
+    }
+  });
+
   test('a new file lands inside the working directory and reads back as text', async () => {
     const written = await client.call('files.write', { threadId, path: 'notes/../saved.md', text: '# saved\n' });
     expect(written.bytes).toBe(8);

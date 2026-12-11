@@ -322,7 +322,13 @@ export async function openChecked(
   let handle: FileHandle;
   try {
     handle = await open(real, flags | NOFOLLOW);
-  } catch {
+  } catch (error) {
+    // A file this user may not open so, a system file to save: nothing moved, it is its permissions.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EACCES' || code === 'EPERM') {
+      const writes = (flags & (constants.O_WRONLY | constants.O_RDWR)) !== 0;
+      throw refused(`${what} cannot be ${writes ? 'written' : 'read'} by this user: ${path}`, { what, path });
+    }
     throw refused(`${what} changed while it was opened: ${path}`, { what, path });
   }
   try {

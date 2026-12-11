@@ -127,3 +127,12 @@ test('a paired device\'s refused project and a spent pairing link read as senten
   setLocaleSetting('fr');
   expect(errorText(spent)).toBe("Ce lien pour ajouter un appareil a déjà servi ou a expiré. Créez-en un nouveau avec Ajouter un appareil sur l'autre machine.");
 });
+
+// Saving a system file read "files.write path changed while it was opened": the core now names its permissions, the screen says it plainly.
+test('a file this account may not save or read says so without the method name', async () => {
+  const denied = (message: string) => new RpcFailure({ code: RpcErrorCode.Refused, message, data: { what: 'files.write path', path: 'apt/copyright' } });
+  expect(errorText(denied('files.write path cannot be written by this user: apt/copyright'))).toBe('Your account is not allowed to change it.');
+  expect(errorText(denied('files.read path cannot be read by this user: apt/copyright'))).toBe('Your account is not allowed to read it.');
+  await setLocaleSetting('fr');
+  expect(errorText(denied('files.write path cannot be written by this user: apt/copyright'))).toBe('Votre compte n\'a pas le droit de le modifier.');
+});

@@ -18,6 +18,8 @@ export const fr: Translation = {
     notRegular: 'Ce fichier ne peut pas être ouvert',
     notRegularDetail: "{path} n’est pas un fichier ordinaire : un socket, un tube ou un périphérique n’a pas de texte à montrer.",
     writeFailed: "Ce fichier n'a pas pu être enregistré. {reason}",
+    writeDenied: "Votre compte n'a pas le droit de le modifier.",
+    readDenied: "Votre compte n'a pas le droit de le lire.",
     readingFile: 'Lecture de ce fichier',
     noFile: 'Cet onglet ne porte aucun chemin',
     truncated: "Ce fichier a été coupé à sa limite de taille : ce qui suit n'est pas le fichier entier et ne peut pas être enregistré.",
