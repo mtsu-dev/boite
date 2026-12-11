@@ -53,6 +53,9 @@ export const strings = {
     pause: 'Pause',
     resume: 'Resume',
     remove: 'Remove',
+    /** The Undo toast after the goal bar's X. */
+    removedGoal: 'Removed goal "{text}"',
+    removedLoop: 'Removed the loop',
     finish: 'Mark complete',
     every: 'Every {interval}',
     iterations: '{count} runs',

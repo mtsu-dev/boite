@@ -16,6 +16,8 @@ reviewed goals.
    slash menu.
 2. Send it. A bar above the box shows the goal, its state and its progress.
 3. Use Pause, Resume, Remove or Mark complete on that bar when you need to.
+   Remove pauses the goal and shows Undo for a few seconds (Ctrl+Z works too);
+   Undo brings it back as it was, running again if it ran.
 
 When the agent stops on a blocker, the bar reads Waiting for your answer, and
 your next message resumes the goal. Goals work with every agent. `/goal2`

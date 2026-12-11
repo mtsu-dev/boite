@@ -2,6 +2,7 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Thread, ThreadActivity } from '@boite/contracts';
 import { Store } from '../lib/store.svelte';
+import { undo, UNDO_MS } from '../lib/undo.svelte';
 import ThreadActivityView from './ThreadActivity.svelte';
 
 let view: ReturnType<typeof mount> | undefined;
@@ -214,7 +215,41 @@ test('an automatic goal says so in the goal bar and one click removes it', async
   expect(goal.querySelector('.kind .narrow')!.textContent).toBe('Auto');
   const call = vi.fn().mockResolvedValue({ tasks: [], loop: null, goal: null });
   vi.spyOn(store, 'client', 'get').mockReturnValue({ call } as unknown as Store['client']);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); undo.dismiss(); });
   goal.querySelector<HTMLButtonElement>('[aria-label=Remove]')!.click();
+  await vi.waitFor(() => expect(undo.current?.message).toBe('Removed goal "Fix the login page."'));
+  vi.advanceTimersByTime(UNDO_MS);
   await Promise.resolve();
   expect(call).toHaveBeenCalledWith('threads.activity.control', { threadId: 'thread', kind: 'goal', action: 'remove' });
+});
+
+test('the X pauses a goal and offers it back with Undo; Mark complete spins while it is sent', async () => {
+  const goal = { objective: 'Write the release note', status: 'active' as const, iterations: 1, error: null };
+  const store = render({ tasks: [], loop: null, goal });
+  let answer: (value: ThreadActivity) => void = () => undefined;
+  const call = vi.fn((_method: string, params: { action: string }) => params.action === 'complete'
+    ? new Promise<ThreadActivity>((resolve) => { answer = resolve; })
+    : Promise.resolve({ tasks: [], loop: null, goal: { ...goal, status: params.action === 'pause' ? 'paused' : 'active' } }));
+  vi.spyOn(store, 'client', 'get').mockReturnValue({ call } as unknown as Store['client']);
+  onTestFinished(() => undo.dismiss());
+  const bar = () => document.querySelector('[data-testid=activity-goal]');
+
+  bar()!.querySelector<HTMLButtonElement>('[aria-label=Remove]')!.click();
+  await vi.waitFor(() => expect(bar()).toBeNull());
+  expect(call).toHaveBeenCalledWith('threads.activity.control', { threadId: 'thread', kind: 'goal', action: 'pause' });
+  expect(call).not.toHaveBeenCalledWith('threads.activity.control', expect.objectContaining({ action: 'remove' }));
+  expect(undo.current?.message).toBe('Removed goal "Write the release note"');
+  await undo.take();
+  flushSync();
+  expect(call).toHaveBeenLastCalledWith('threads.activity.control', { threadId: 'thread', kind: 'goal', action: 'resume' });
+  expect(bar()!.querySelector('.status')!.textContent).toBe('Active');
+
+  const finish = bar()!.querySelector<HTMLButtonElement>('[data-testid=activity-goal-finish]')!;
+  finish.click();
+  flushSync();
+  expect(finish.getAttribute('aria-busy')).toBe('true');
+  expect(finish.querySelector('.spinner')).not.toBeNull();
+  answer({ tasks: [], loop: null, goal: { ...goal, status: 'complete' } });
+  await vi.waitFor(() => expect(bar()!.querySelector('.status')!.textContent).toBe('Complete'));
 });

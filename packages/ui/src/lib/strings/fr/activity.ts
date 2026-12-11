@@ -46,6 +46,8 @@ export const fr: Translation = {
     pause: 'Mettre en pause',
     resume: 'Reprendre',
     remove: 'Retirer',
+    removedGoal: 'Objectif « {text} » retiré',
+    removedLoop: 'Boucle retirée',
     finish: 'Marquer terminée',
     every: 'Toutes les {interval}',
     iterations: '{count} exécutions',
