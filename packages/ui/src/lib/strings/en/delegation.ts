@@ -23,6 +23,8 @@ export const strings = {
     profiles: 'Suggested models',
     profilesHint: 'The agent sees these by name. Add one to suggest a model and reasoning level for a kind of task.',
     empty: 'No subagents yet. Ask the agent to split the work: each subagent appears here, and opening it shows its own thread.',
+    /** Under the empty list, when the conversation started a council: its members are not listed here. */
+    councilElsewhere: 'The council members of this conversation answer in its salon.',
     addProfile: 'Add a model',
     profileName: 'Model {count}',
     profileLabel: 'Model for the subagent',

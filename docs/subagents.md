@@ -35,7 +35,9 @@ usage. It starts in the parent's project, folder and permission mode.
   them as at work, done, failed and stopped: a stopped or failed child is
   never counted as done. Open it with
   "View subagents" beside Stop, from the side panel, the title's menu or
-  the palette's "Show the subagents".
+  the palette's "Show the subagents". A [council](council.md)'s members are
+  not listed there: with no subagent, the tab says they answer in the salon
+  and its Open the salon button opens the newest council's salon.
 - Click the count above the message box to unfold the active subagents and
   running workflows over it; click it again to fold them. Each row shows its
   elapsed time, with the known model and reasoning level when they fit, and an

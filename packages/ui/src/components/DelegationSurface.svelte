@@ -25,6 +25,7 @@
   import { ADD_MENTION, addMentionFromPanel, mentionItems, startMentionDrag, type MentionSource } from '../lib/composer-mention.svelte';
   import { agentProgress } from '../lib/delegation-progress';
   import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
+  import { councilsOf, followCouncil } from '../lib/council.svelte';
 
   /**
    * What this conversation handed out: its workflow runs, its subagents and the
@@ -38,6 +39,10 @@
   let view = $derived(store.delegation);
   let config = $derived(view?.config ?? DEFAULT_DELEGATION_CONFIG);
   let openThreadId = $derived(store.openThread?.id ?? null);
+  /** A council's members are no subagents: they answer in its salon, which an empty list points to. */
+  const councils = $derived(openThreadId ? councilsOf(store, openThreadId) : null);
+  followCouncil(() => councils);
+  const council = $derived(councils?.value?.[0] ?? null);
   let runs = $derived(openThreadId ? store.workflowsOf(openThreadId) : []);
   let run = $derived(runs.find(entry => entry.id === surface.runId) ?? null);
   /** A subagent's tab: the core answers with its parent's team, of which it owns none, nor the team's controls. */
@@ -327,7 +332,10 @@
           </div>
 
         </div>
-        {#if !agents.length && !runs.length && !native.length && !processes.length}<p class="empty" data-testid="delegation-empty">{config.enabled ? strings.delegation.empty : strings.delegation.enabledHint}</p>{/if}
+        {#if !agents.length && !runs.length && !native.length && !processes.length}<p class="empty" data-testid="delegation-empty">{config.enabled ? strings.delegation.empty : strings.delegation.enabledHint}</p>
+          {#if council}<p class="empty council" data-testid="delegation-council"><span>{strings.delegation.councilElsewhere}</span>
+            <button type="button" class="small" onclick={() => store.panel.openCouncil(council.id, council.request)} data-testid="delegation-council-open">{strings.council.open}</button></p>{/if}
+        {/if}
         {#if native.length}<NativeAgents agents={native} />{/if}
         {#if processes.length}<NativeAgents agents={processes} source="process" />{/if}
       {/if}
@@ -365,6 +373,7 @@
   .switch-row > span, .profiles-head > span { flex: 1; min-width: 0; }
   .switch-row small, .profiles-head small { display: block; margin-top: 2px; color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.4; font-weight: normal; }
   .empty { margin: 16px; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; }
+  .empty.council { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 0; }
   .profiles { margin-top: 7px; display: grid; gap: 5px; }
   .profile { display: grid; grid-template-columns: minmax(90px, .8fr) minmax(140px, 1fr) auto var(--control-sm); gap: 6px; align-items: center; }
   .profile > input { min-width: 0; }
