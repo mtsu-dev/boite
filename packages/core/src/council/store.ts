@@ -134,6 +134,11 @@ export class CouncilStore {
 
   // -- ownership ----------------------------------------------------------------
 
+  /** The salons of the councils this thread started: deleting the thread hides them with it, and undoing brings them back. */
+  salonsOf(parentId: string): ThreadSummary[] {
+    const ids = this.#core.journal.db.query('SELECT salon_thread_id AS id FROM debates WHERE parent_thread_id = ?').all(parentId) as { id: string }[];
+    return this.#core.journal.listThreadsIn(ids.map(row => row.id));
+  }
   /** A member's thread. */
   owns(threadId: string): boolean { return this.#children.has(threadId); }
   /** That thread is a member of a council this parent started, whose answers are the parent's to read. */

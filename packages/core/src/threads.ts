@@ -517,7 +517,7 @@ export class ThreadStore {
       throw refused('threadId: delete a conversation from its parent; a mochi\'s thread goes when the mochi is archived', { threadId, field: 'threadId', expected: 'a top-level conversation without agentSessionId' });
     }
     if (this.#removing.has(threadId)) throw refused('threadId: this conversation is already being deleted', { threadId, field: 'threadId', expected: 'a conversation not being deleted' });
-    const family = this.#core.journal.listThreadFamily(threadId);
+    const family = [...this.#core.journal.listThreadFamily(threadId), ...this.#core.council.salonsOf(threadId)];
     for (const thread of family) this.#removing.add(thread.id);
     try {
       // One write hides the family; until it commits, its runs and steps go on.

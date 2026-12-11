@@ -97,6 +97,8 @@ plan mode.
   an archived conversation or one whose subagents are paused.
 - Stopping the conversation's subagents or archiving it stops a round under
   way.
+- Deleting the conversation deletes its salons with it. Undoing the delete
+  brings them back.
 - After a crash, a running round stops and the agent is told. An update or a
   restart from the app lets the round go on.
 

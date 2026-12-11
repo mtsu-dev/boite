@@ -142,6 +142,21 @@ test('a council started while a cache keepalive runs puts its card on the last t
   expect(delivered?.type === 'text' && delivered.council).toEqual({ councilId: council.id, topic: REQUEST, round: 1 });
 });
 
+test('deleting the conversation hides its council\'s salon with it, and undoing the delete brings both back', async () => {
+  driver(() => 'Fine.\nScore: 8/10');
+  const { h, owner, threadId, start, read } = await setup();
+  const council = await start();
+  const visible = () => h.core.journal.listThreads().map(thread => thread.id);
+  expect(visible()).toContain(council.salonThreadId);
+  await h.core.threads.remove(threadId);
+  expect(visible()).not.toContain(threadId);
+  expect(visible()).not.toContain(council.salonThreadId);
+  h.core.threads.restoreDeleted(threadId);
+  expect(visible()).toEqual(expect.arrayContaining([threadId, council.salonThreadId]));
+  expect((await read(council.id)).council.salonThreadId).toBe(council.salonThreadId);
+  expect((await owner.call('council.list', {})).councils.map(entry => entry.id)).toContain(council.id);
+});
+
 test('a member\'s guide lists neither the council skill nor the one about proving a change; its parent\'s lists both', async () => {
   const d = driver(() => 'Fine.\nScore: 8/10');
   const { h, owner, threadId, start } = await setup();
