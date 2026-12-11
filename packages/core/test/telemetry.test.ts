@@ -225,13 +225,13 @@ test('retry keeps event UUIDs and opting out discards failed batches', async () 
 test('without a relay, a withdrawal shows no deletion it cannot send', async () => {
   const f = fixture();
   await f.telemetry.close();
-  const local = new Telemetry(f.host, null, f.send);
+  const local = new Telemetry(f.host, '', f.send);
   try {
     await local.configure('enhanced');
     await local.configure('off');
     expect(local.state()).toEqual({ mode: 'off', configured: false, pendingDeletion: false });
   } finally { await local.close(); }
-  const restarted = new Telemetry(f.host, null, f.send);
+  const restarted = new Telemetry(f.host, '', f.send);
   try { expect(restarted.state().pendingDeletion).toBe(false); } finally { await restarted.close(); }
   expect(f.requests.filter(r => r.path === '/forget')).toEqual([]);
 });
