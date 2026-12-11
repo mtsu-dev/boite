@@ -126,6 +126,31 @@ test('the owner opens a page from a new tab, watches it without a cover and clos
   expect(opens()).toHaveLength(before + 2);
 });
 
+test('the arrow keys move along the tab strip, which is one Tab stop and keeps the shown tab in view', async () => {
+  const seen: string[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.textContent ?? ''); };
+  onTestFinished(() => { delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; });
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  for (const page of ['one', 'two', 'three']) await open(`https://example.com/${page}`);
+  await settle();
+  const tabs = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid=agent-browser-tab]')];
+  const selected = () => tabs().findIndex(tab => tab.getAttribute('aria-selected') === 'true');
+  const press = (key: string) => (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  tabs()[0]!.click(); await settle();
+  expect(tabs().map(tab => tab.tabIndex)).toEqual([0, -1, -1]);
+  tabs()[0]!.focus();
+  press('ArrowRight'); await settle();
+  expect([selected(), tabs().indexOf(document.activeElement as HTMLButtonElement)]).toEqual([1, 1]);
+  expect(tabs().map(tab => tab.tabIndex)).toEqual([-1, 0, -1]);
+  press('End'); await settle();
+  expect(selected()).toBe(2);
+  press('ArrowRight'); await settle();
+  expect(selected()).toBe(0);
+  press('ArrowLeft'); await settle();
+  expect(document.activeElement).toBe(tabs()[2]);
+  expect(seen.at(-1)).toContain('example.com/three');
+});
+
 test('a full tab strip says so instead of a draft, and closing a tab already gone shows no error', async () => {
   app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
   const opened = [];

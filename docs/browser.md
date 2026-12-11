@@ -83,6 +83,9 @@ conversation and leaves the tabs open.
   it and can use it. A tab's close button closes it, the agent's tabs
   included. A page that cannot be reached shows the browser's error page,
   and the address bar keeps the address you entered to correct it.
+- Tabs narrow to share the bar; past that, the tabs scroll with the wheel
+  while **+** and the cookies pill stay in place. The left and right arrows,
+  Home and End move between tabs.
 - The preview fits your screen. Use Display to change the shared page size
   to Phone, Tablet or your own dimensions, from 240 to 3840 pixels on each
   side. The agent sees that page size too. Escape or a click outside closes

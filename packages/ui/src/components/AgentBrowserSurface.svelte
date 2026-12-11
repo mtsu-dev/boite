@@ -87,6 +87,12 @@
   const canManage = $derived(store.owner);
   const drafted = $derived(drafting || (canManage && tabs.length === 0));
   $effect(() => { if (drafting && field) field.focus(); });
+  // A strip too narrow for its tabs scrolls; the tab on show, or the draft, stays in view.
+  let strip = $state<HTMLElement>();
+  $effect(() => {
+    void [watched?.tabId, drafted, tabs.length];
+    strip?.querySelector('.tab.selected')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  });
   /** A full strip says so in the app's language rather than opening a draft the core refuses. */
   function newTab() {
     if (tabs.length >= BROWSER_TABS_PER_THREAD) { failure = fill(strings.agentBrowser.tabLimit, { count: String(BROWSER_TABS_PER_THREAD) }); return; }
@@ -124,6 +130,18 @@
     }
   }
   function pick(tab: AgentBrowserTab) { picked = tab.tabId; drafting = false; failure = ''; }
+  /** The strip is one stop for Tab: the arrows, Home and End move along it and show the tab they land on. */
+  function tabKeys(event: KeyboardEvent) {
+    const from = tabs.findIndex((tab) => tab.tabId === watched?.tabId), last = tabs.length - 1;
+    const to = { ArrowRight: from + 1, ArrowLeft: from - 1, Home: 0, End: last }[event.key];
+    if (to === undefined || (event.target as HTMLElement).getAttribute('role') !== 'tab' || last < 0) return;
+    event.preventDefault();
+    const next = to > last ? 0 : to < 0 ? last : to;
+    pick(tabs[next]!);
+    strip?.querySelectorAll<HTMLElement>('[data-testid=agent-browser-tab]')[next]?.focus();
+  }
+  /** A wheel without a sideways part scrolls a strip too narrow for its tabs. */
+  function stripWheel(event: WheelEvent) { if (strip && !event.deltaX) strip.scrollLeft += event.deltaY; }
 
   // Follows the agent's tabs on the client that owns the conversation, again after a reconnect.
   $effect(() => {
@@ -176,13 +194,13 @@
     </div>
   {:else}
     <div class="strip">
-      <div class="tabs" role="tablist" aria-label={strings.agentBrowser.tabs}>
+      <div class="tabs" role="tablist" aria-label={strings.agentBrowser.tabs} bind:this={strip} onkeydown={tabKeys} onwheel={stripWheel}>
         {#each tabs as tab (tab.tabId)}
           {@const label = name(tab)}
           {@const closing = fill(strings.agentBrowser.closeTab, { name: label })}
           {@const selected = !drafting && tab.tabId === watched?.tabId}
           <div class="tab" class:selected title={tab.url}>
-            <button type="button" role="tab" class="pick" aria-selected={selected} data-testid="agent-browser-tab" onclick={() => pick(tab)}>
+            <button type="button" role="tab" class="pick" aria-selected={selected} tabindex={tab.tabId === watched?.tabId ? 0 : -1} data-testid="agent-browser-tab" onclick={() => pick(tab)}>
               <Globe size={13} strokeWidth={1.75} /><span class="label">{label}</span>
             </button>
             {#if canManage}
@@ -273,7 +291,9 @@
   /* A browser's tab strip: the selected tab joins the toolbar under it. */
   .strip { display: flex; align-items: flex-end; gap: 2px; height: 36px; padding: 0 6px; flex: none; background: var(--color-background); }
   .strip > .ghost { align-self: center; flex: none; }
-  .cookies { align-self: center; max-width: 42%; min-width: 0; }
+  /* The pill keeps its size and shortens its name; the tabs give way and scroll. */
+  .cookies { align-self: center; flex: none; max-width: 42%; min-width: 0; }
+  .cookies > :global(.menu) { max-width: 100%; min-width: 0; }
   .cookies :global(.trigger), .cookie-label { display: flex; align-items: center; min-width: 0; max-width: 100%; gap: 4px; padding-inline: 7px; border-radius: var(--radius-full); font-size: var(--text-xs); }
   .cookies :global(svg) { flex: none; }
   .cookies span span, .cookies :global(.trigger > span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
