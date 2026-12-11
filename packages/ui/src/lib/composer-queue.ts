@@ -87,7 +87,7 @@ export function sentPrompts(messages: Message[]): SentPrompt[] {
     .reverse();
 }
 
-/** Words or files typed in a thread's box and not sent yet: what its row marks as a draft. */
+/** Words, files or design pins in a thread's box and not sent yet: what its row marks as a draft. */
 export function hasUnsentDraft(state: ComposerState | undefined): boolean {
-  return state !== undefined && (state.text.trim().length > 0 || state.attachments.length > 0);
+  return state !== undefined && (state.text.trim().length > 0 || state.attachments.length > 0 || (state.previewReferences?.length ?? 0) > 0);
 }

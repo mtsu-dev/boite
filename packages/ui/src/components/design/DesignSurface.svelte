@@ -19,7 +19,7 @@
     type DesignBridgeMode,
     type SelectedElementInfo
   } from '../../lib/design/frame-doc';
-  import { buildPresetFrame, fileToImportSource, formatPinsPrompt, nextDuplicateFrameId } from '../../lib/design/io';
+  import { buildPresetFrame, designPinsToReferences, fileToImportSource, nextDuplicateFrameId } from '../../lib/design/io';
   import { framesBounds } from '../../lib/design/view';
   import { previewReferenceLabel } from '../../lib/preview-comments';
   import type { BoundPanel, Surface } from '../../lib/right-panel.svelte';
@@ -594,10 +594,10 @@
 
   function sendPinsToAgent(): void {
     if (!doc || !threadId) return;
-    const { text, count } = formatPinsPrompt(doc);
-    if (count === 0) return;
-    store.appendComposerText(threadId, text);
-    showNotice(fill(strings.design.pinsSent, { count: String(count) }));
+    const pins = designPinsToReferences(doc);
+    if (!pins.length) return;
+    const count = store.attachDesignPins(threadId, doc.slug, pins);
+    if (count > 0) showNotice(fill(strings.design.pinsSent, { count: String(count) }));
   }
 
   function onCanvasPointerDown(e: PointerEvent): void {

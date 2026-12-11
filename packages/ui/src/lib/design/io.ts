@@ -1,5 +1,5 @@
 /** Pure helpers for DesignSurface: dropped file parsing, starter frames, and pin feedback prompts. */
-import { DESIGN_ROOT, type DesignDevice, type DesignDocument, type DesignFrame, type DesignImportSource } from '@boite/contracts';
+import { DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_ROOT, type DesignDevice, type DesignDocument, type DesignFrame, type DesignImportSource, type PreviewReference } from '@boite/contracts';
 
 export function bytesToBase64(bytes: Uint8Array): string {
   let bin = '';
@@ -61,6 +61,33 @@ export function nextDuplicateFrameId(baseId: string, existingIds: ReadonlySet<st
     candidate = `${stem}-copy-${n++}`;
   }
   return candidate;
+}
+
+/** Build structured composer attachment cards from a design's open annotation pins. */
+export function designPinsToReferences(doc: DesignDocument, pinIds?: readonly string[]): PreviewReference[] {
+  const filter = pinIds ? new Set(pinIds) : null;
+  const open = doc.annotations.filter((a) => !a.resolved && (!filter || filter.has(a.id)));
+  const frameMap = new Map(doc.frames.map((f) => [f.id, f]));
+  return open.slice(0, DESIGN_PIN_REFERENCES_PER_TURN).map((pin) => {
+    const frame = frameMap.get(pin.frameId);
+    const id = `pin-${doc.slug.slice(0, 32)}-${pin.id.slice(0, 40)}`.replace(/[^\w-]/g, '-');
+    return {
+      id,
+      url: 'about:srcdoc',
+      selector: (pin.selector ?? '').slice(0, 1000),
+      text: pin.text.slice(0, 1000),
+      bounds: { x: Math.round(pin.x), y: Math.round(pin.y), width: 0, height: 0 },
+      design: {
+        slug: doc.slug,
+        frameId: pin.frameId,
+        pinId: pin.id,
+        title: doc.title.slice(0, 200),
+        ...(frame?.title ? { frameTitle: frame.title.slice(0, 200) } : {}),
+        ...(frame?.file ? { frameFile: frame.file.slice(0, 240) } : {}),
+        ...(pin.stroke?.length ? { hasStroke: true } : {}),
+      },
+    };
+  });
 }
 
 export function formatPinsPrompt(doc: DesignDocument): { text: string; count: number } {

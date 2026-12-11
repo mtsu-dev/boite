@@ -1157,7 +1157,13 @@ export const fr: Translation = {
     noFramesBody: 'Ajoutez un écran bureau, tablette ou mobile pour commencer.',
     moreActions: 'Plus d’actions',
     actionFailed: 'Action design échouée : {reason}',
-    closeInspector: 'Fermer l’inspecteur'
+    closeInspector: 'Fermer l’inspecteur',
+    pinPreview: 'Aperçu de l’épingle #{index}',
+    pinPreviewClose: 'Fermer l’aperçu',
+    pinOpenOnCanvas: 'Voir sur le canvas',
+    pinRemove: 'Retirer l’épingle #{index}',
+    pinSketch: 'Tracé',
+    pinsQueued: '{count} épingles design'
   },
 
   changes: {

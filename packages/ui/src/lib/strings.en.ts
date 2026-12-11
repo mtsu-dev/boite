@@ -1211,7 +1211,13 @@ export const strings = {
     noFramesBody: 'Add a desktop, tablet, or mobile artboard to start designing.',
     moreActions: 'More actions',
     actionFailed: 'Design action failed: {reason}',
-    closeInspector: 'Close inspector'
+    closeInspector: 'Close inspector',
+    pinPreview: 'Preview design pin #{index}',
+    pinPreviewClose: 'Close pin preview',
+    pinOpenOnCanvas: 'Show on canvas',
+    pinRemove: 'Remove pin #{index}',
+    pinSketch: 'Sketch',
+    pinsQueued: '{count} design pins'
   },
 
   /** The changes surface: `git status` of the thread's working directory. */

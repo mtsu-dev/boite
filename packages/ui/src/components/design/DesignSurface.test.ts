@@ -47,6 +47,7 @@ async function setup(width = 1200) {
       await unmount(component);
       store.detach();
       client.close();
+      localStorage.clear();
       globalThis.ResizeObserver = OriginalRO;
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevInnerWidth });
       document.body.innerHTML = '';
@@ -82,9 +83,16 @@ test('desktop canvas loads seeded design with sandboxed iframes, minimap, tweaks
     const sendBtn = document.querySelector<HTMLButtonElement>('[data-testid=design-send-pins]');
     expect(sendBtn).not.toBeNull();
     sendBtn!.click();
+    sendBtn!.click();
     flushSync();
 
-    expect(ctx.store.composerStates['t-trace']?.text).toContain('onboarding-flow');
+    const composerState = ctx.store.composerStates['t-trace'];
+    expect(composerState?.text ?? '').toBe('');
+    const pins = composerState?.previewReferences ?? [];
+    expect(pins.length).toBeGreaterThanOrEqual(1);
+    expect(pins.every((p) => p.design?.slug === 'onboarding-flow' && typeof p.design?.pinId === 'string')).toBe(true);
+    // Clicking send-pins twice deduplicates by slug/pinId instead of duplicating entries
+    expect(new Set(pins.map((p) => p.id)).size).toBe(pins.length);
   } finally {
     await ctx.cleanup();
   }

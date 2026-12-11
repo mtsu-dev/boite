@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Paperclip } from '@lucide/svelte';
-  import type { Attachment, PreviewReference } from '@boite/contracts';
-  import { strings } from '../lib/strings';
+  import { MapPin, Paperclip } from '@lucide/svelte';
+  import { isDesignPinReference, type Attachment, type PreviewReference } from '@boite/contracts';
+  import { fill, strings } from '../lib/strings';
 
   /**
    * The prompts waiting behind the running turn, drawn where they will land: a
@@ -30,15 +30,18 @@
 
 <div class="queued" data-testid="composer-queued">
   {#each queued as entry, at (entry)}
+    {@const pinCount = (entry.previewReferences ?? []).filter(isDesignPinReference).length}
+    {@const inlineCount = (entry.previewReferences ?? []).length - pinCount}
     <button type="button" class="queued-bubble"
       title={strings.composer.editQueued}
       {disabled}
       onclick={() => onrestore(at)}>
-      <span class="queued-text">{entry.text || strings.composer.attachAlt}</span>
-      {#if entry.attachments.length || entry.previewReferences?.length}
+      <span class="queued-text">{entry.text || (pinCount ? fill(strings.design.pinsQueued, { count: String(pinCount) }) : strings.composer.attachAlt)}</span>
+      {#if entry.attachments.length || pinCount || inlineCount}
         <span class="queued-extras">
           {#if entry.attachments.length}<span>{entry.attachments.length} <Paperclip size={12} /></span>{/if}
-          {#if entry.previewReferences?.length}<span>@{entry.previewReferences.length}</span>{/if}
+          {#if pinCount}<span>{pinCount} <MapPin size={12} /></span>{/if}
+          {#if inlineCount}<span>@{inlineCount}</span>{/if}
         </span>
       {/if}
     </button>

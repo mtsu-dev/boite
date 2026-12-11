@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { Pencil, X } from '@lucide/svelte';
-  import type { Attachment, PreviewReference } from '@boite/contracts';
+  import { isDesignPinReference, type Attachment, type PreviewReference } from '@boite/contracts';
   import { restorePreviewMentions } from '../lib/preview-mentions';
   import { AGENT_PREFIX, isAgentCommand, runCommand } from '../lib/commands.svelte';
   import { agentSlashItems, boiteSlashItems, listKey, mentionQueryOf, mentionRows, slashQueryOf, type ChipCommand } from '../lib/composer-menus';
@@ -15,6 +15,7 @@
   import { fill, strings } from '../lib/strings';
   import type { Choice, Store } from '../lib/store.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
+  import ComposerDesignPins from './ComposerDesignPins.svelte';
   import ComposerImageReferences from './ComposerImageReferences.svelte';
   import ComposerBar from './ComposerBar.svelte';
   import ComposerQueue from './ComposerQueue.svelte';
@@ -38,6 +39,8 @@
   /** The attachments this prompt carries, the same array the strip above the box draws. */
   let attachments = $derived<Attachment[]>(composer?.attachments ?? []);
   let previewReferences = $derived(composer?.previewReferences ?? []);
+  let designPins = $derived(previewReferences.filter(isDesignPinReference));
+  let inlineReferences = $derived(previewReferences.filter((ref) => !isDesignPinReference(ref)));
   let choice = $state<Choice | null>(null);
   let picking = $state(false);
   let readingFiles = $state(0);
@@ -48,6 +51,7 @@
   let inputScroll = $state(0);
   let toolbar = $state<ReturnType<typeof ComposerBar> | undefined>(undefined);
   let attachmentStrip = $state<ReturnType<typeof ComposerAttachments> | undefined>();
+  let pinStrip = $state<ReturnType<typeof ComposerDesignPins> | undefined>();
   let highlightedImage = $state<Attachment | null>(null);
   /** Where ArrowUp stands in this thread's sent prompts, or null outside recall. */
   let recall = $state<number | null>(null);
@@ -681,7 +685,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="composer-wrap" class:centered onkeydowncapture={(event) => {
-  if (!event.isComposing && event.key === 'Escape' && !mentionOpen && !slashOpen && attachmentStrip?.closePreview()) {
+  if (!event.isComposing && event.key === 'Escape' && !mentionOpen && !slashOpen && (attachmentStrip?.closePreview() || pinStrip?.closePreview())) {
     event.preventDefault(); event.stopPropagation();
   }
 }}>
@@ -707,17 +711,20 @@
     {#if attachments.length > 0}
       {#key composer}<ComposerAttachments bind:this={attachmentStrip} {attachments} highlighted={highlightedImage} onremove={removeAttachment} onfocus={() => box?.focus()} />{/key}
     {/if}
+    {#if designPins.length > 0}
+      {#key composer}<ComposerDesignPins bind:this={pinStrip} pins={designPins} {store} threadId={key} compactTop={attachments.length > 0} onremove={(id) => { store.removePreviewReference(key, id); box?.focus(); }} onfocus={() => box?.focus()} />{/key}
+    {/if}
 
     <div class="input-wrap">
-    {#if painted || previewReferences.length || attachments.some(item => item.kind === 'image')}
-      <div class="input-highlight" aria-hidden={previewReferences.length || attachments.length ? undefined : true} data-testid="composer-highlight" style:width={`${inputWidth}px`}>
-        <div class="input-paint input-mirror" style:transform={`translateY(${-inputScroll}px)`}><PreviewReferences {text} references={previewReferences} {store} threadId={key} editing {keywords} command={commandToken || undefined} onreference={(reference) => {
+    {#if painted || inlineReferences.length || attachments.some(item => item.kind === 'image')}
+      <div class="input-highlight" aria-hidden={inlineReferences.length || attachments.length ? undefined : true} data-testid="composer-highlight" style:width={`${inputWidth}px`}>
+        <div class="input-paint input-mirror" style:transform={`translateY(${-inputScroll}px)`}><PreviewReferences {text} references={inlineReferences} {store} threadId={key} editing {keywords} command={commandToken || undefined} onreference={(reference) => {
           if (box && reference.mention) { box.focus(); box.setSelectionRange(reference.mention.end, reference.mention.end); track(); }
         }}>{#snippet paint(parts)}<ComposerImageReferences segments={parts} {attachments} onopen={(attachment) => attachmentStrip?.open(attachment)} onhover={(attachment) => highlightedImage = attachment} />{/snippet}</PreviewReferences>{'\n'}</div>
       </div>
     {/if}
     <textarea
-      class:highlighted={painted || previewReferences.length > 0 || attachments.some(item => item.kind === 'image')}
+      class:highlighted={painted || inlineReferences.length > 0 || attachments.some(item => item.kind === 'image')}
       bind:this={box}
       value={text}
       onbeforeinput={() => { pendingEdit = box ? { start: box.selectionStart, end: box.selectionEnd } : undefined; }}
