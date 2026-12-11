@@ -208,6 +208,35 @@ test('the match Find is on keeps its own colour over the selection that marks it
   }
 });
 
+test('a failed command\'s dot is set up once, so a redraw of the screen does not touch its tooltip', async () => {
+  const setup = mountedSession(false);
+  try {
+    await setup.mount();
+    await vi.waitFor(() => expect(setup.start).toHaveBeenCalledOnce());
+    setup.resolve({ ...integrated, output: `${PROMPT}false\r\n\x1b]133;C\x07\x1b]133;D;1\x07${PROMPT}` });
+    const dot = await vi.waitFor(() => {
+      const dot = setup.session.element.querySelector<HTMLElement>('.command-mark[data-status=failure]');
+      expect(dot?.title).toBe('exit 1');
+      return dot!;
+    });
+    const changes: string[] = [];
+    const observer = new MutationObserver((records) => { for (const record of records) changes.push(record.attributeName ?? ''); });
+    observer.observe(dot, { attributes: true, attributeFilter: ['title', 'class', 'data-status'] });
+    // The cursor's blink redraws its row, and xterm then renders every decoration again.
+    const term = setup.terminal()!;
+    term.refresh(0, term.rows - 1);
+    term.refresh(0, term.rows - 1);
+    await vi.waitFor(() => new Promise((done) => requestAnimationFrame(done)));
+    await new Promise((done) => setTimeout(done, 50));
+    observer.disconnect();
+    // The webview starts its tooltip delay again at each write of the title, even of the same text.
+    expect(changes).toEqual([]);
+    expect(dot.title).toBe('exit 1');
+  } finally {
+    setup.cleanup();
+  }
+});
+
 test('the scrollbar ruler gets a border colour xterm can read, not its white default', async () => {
   const setup = mountedSession(false);
   try {

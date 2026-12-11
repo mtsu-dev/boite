@@ -698,7 +698,10 @@ export class TerminalSession {
       overviewRulerOptions: mark.status === 'running' ? undefined : { color: colour, position: 'left' }
     }) ?? null;
     mark.decoration = decoration;
+    // xterm calls this at every render of the screen, each blink of the cursor included: the element, made once per
+    // decoration, is set up once. A title written again, even the same, starts the webview's tooltip delay over.
     decoration?.onRender((element) => {
+      if (element.classList.contains('command-mark')) return;
       element.classList.add('command-mark');
       element.dataset['status'] = mark.status ?? '';
       element.style.setProperty('--mark-colour', colour);
