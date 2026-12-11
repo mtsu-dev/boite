@@ -296,6 +296,10 @@ test('an issue is a draft until submitted, and without gh the user gets a prefil
     expect(draft.title).not.toContain(harness.dataDir);
     expect(draft.body).toContain('### Environment');
     expect(new URL(draft.prefillUrl).searchParams.get('title')).toBe(draft.title);
+    // GitHub's sign-in redirect fails on a long address: the prefilled form stays short whatever the description holds.
+    const long = await owner.call('diagnostics.issue', { title: 'Une fenêtre gelée à l’ouverture', description: 'é'.repeat(20_000) });
+    expect(long.prefillUrl.length).toBeLessThanOrEqual(3_000);
+    expect(new URL(long.prefillUrl).searchParams.get('body')).toStartWith('### What happened');
     const submitted = await owner.call('diagnostics.issue', { title: 'Window froze', description: 'x', includeLogs: false, submit: true });
     expect(submitted.url).toBeNull();
     expect(submitted.error).toContain('not installed');
