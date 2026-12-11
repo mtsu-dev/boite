@@ -59,7 +59,7 @@ test('creating an agent creates its thread and starts its introduction there', a
   await waitFor(() => settled(h, threadId), 10_000);
   const snapshot = await client.call('agents.snapshot', {});
   expect(snapshot.sessions).toEqual([expect.objectContaining({ agentId: agent.id, threadId })]);
-  expect(snapshot.status[0]).toMatchObject({ agentId: agent.id, threadId, state: 'idle', problem: null, today: { turns: expect.any(Number), wakes: 1 } });
+  expect(snapshot.status[0]).toMatchObject({ agentId: agent.id, threadId, state: 'idle', problem: null, today: { turns: expect.any(Number), wakes: 0 } });
   expect(snapshot.status[0]!.last?.text.length).toBeGreaterThan(0);
   expect(snapshot.watches).toEqual([]);
 });

@@ -62,7 +62,8 @@ export class FakeAgents {
       if (agent.status !== 'active' || this.limits.paused || (cap != null && (this.spend.get(agent.id) ?? 0) >= cap)) return 'skipped';
       return this.busyThread(agent.id) || this.queued.has(agent.id) ? 'queued' : null;
     },
-    wake: (trigger, mails) => this.wake(trigger.agentId, triggerWakePrompt(trigger, mails), 'event', `Trigger · ${trigger.name}`)?.id ?? null,
+    // Without mails it is the owner's Test (fake-agent-triggers.ts).
+    wake: (trigger, mails) => (mails ? this.wake : this.ownerWake).call(this, trigger.agentId, triggerWakePrompt(trigger, mails), 'event', `Trigger · ${trigger.name}`)?.id ?? null,
     changed: () => this.bump(),
     ownerOf: threadId => this.ownerOf(threadId),
     mail: this.mail,
@@ -80,6 +81,8 @@ export class FakeAgents {
   private limits: AgentsSnapshot['limits'] = { paused: false };
   /** Turns whose answer ended with `[quiet]`: folded, never unread. */
   private quiet = new Set<string>();
+  /** Turns the owner started (`ownerWake`). */
+  private owned = new Set<string>();
   /** The problem an agent cannot run past, as the core reports a provider that left. */
   private problems = new Map<string, string>();
   private unread = new Map<string, number>();
@@ -275,6 +278,12 @@ export class FakeAgents {
     if (!threadId || !this.runner) return null;
     return this.runner.wake(threadId, prompt, operation, label);
   }
+  /** A turn the owner started (a Run now, a trigger Test, the turn after a change of theirs): today's wakes leave it out, as the core's `OWNER_REQUEST`. */
+  private ownerWake(agentId: string, prompt: string, operation: 'routine' | 'event', label: string): Turn | null {
+    const turn = this.wake(agentId, prompt, operation, label);
+    if (turn) this.owned.add(turn.id);
+    return turn;
+  }
 
   // The snapshot.
 
@@ -297,7 +306,7 @@ export class FakeAgents {
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
     const merged = this.merges.info(agent.id);
     const today = turns.filter(t => (t.startedAt ?? t.queuedAt) >= midnight.getTime());
-    const wakes = today.filter(t => t.execution?.operation === 'routine' || t.execution?.operation === 'event');
+    const wakes = today.filter(t => (t.execution?.operation === 'routine' || t.execution?.operation === 'event') && !this.owned.has(t.id));
     return {
       agentId: agent.id, threadId, state, activity, problem,
       nextWake: next ? { at: next.nextAt!, routineId: next.id, label: next.name } : null,
@@ -569,9 +578,9 @@ export class FakeAgents {
       // As the core: its thread at once, its morning brief unless it is a built-in, and a first turn where it introduces itself and proposes routines.
       this.makeThread(agent);
       if (morning) this.morning(agent.id, AGENT_MORNING_TIME);
-      if (wakes) this.wake(agent.id, `You were just created. Introduce yourself in two sentences, read your instructions, create the routines they call for, then look at your projects and propose one to three routines without creating them, and say what you will do and when.\n\nYour instructions:\n${agent.instructions || '(none yet)'}`, 'event', 'Just created');
+      if (wakes) this.ownerWake(agent.id, `You were just created. Introduce yourself in two sentences, read your instructions, create the routines they call for, then look at your projects and propose one to three routines without creating them, and say what you will do and when.\n\nYour instructions:\n${agent.instructions || '(none yet)'}`, 'event', 'Just created');
     } else if (wakes && previous.instructions !== agent.instructions && agent.status !== 'archived') {
-      this.wake(agent.id, `Your instructions changed. Check your routines still match them and tell the user in one or two lines what changed.\n\nYour instructions:\n${agent.instructions}`, 'event', 'Instructions changed');
+      this.ownerWake(agent.id, `Your instructions changed. Check your routines still match them and tell the user in one or two lines what changed.\n\nYour instructions:\n${agent.instructions}`, 'event', 'Instructions changed');
     }
     this.bump();
     return structuredClone(agent);
@@ -625,7 +634,7 @@ export class FakeAgents {
     this.brains.set(agent.id, { path: '', instructions: shipped.instructions, memory: '', revision: String(Number(brain?.revision ?? 0) + 1) });
     this.problems.delete(agent.id);
     this.makeThread(agent);
-    this.wake(agent.id, `You were just reset. Introduce yourself in two sentences, read your instructions, create the routines they call for, then say what you will do and when.\n\nYour instructions:\n${agent.instructions}`, 'event', 'Just created');
+    this.ownerWake(agent.id, `You were just reset. Introduce yourself in two sentences, read your instructions, create the routines they call for, then say what you will do and when.\n\nYour instructions:\n${agent.instructions}`, 'event', 'Just created');
     this.bump();
     return structuredClone(agent);
   }
@@ -777,7 +786,7 @@ export class FakeAgents {
       const routine = this.routines.get(p.routineId);
       if (!routine) this.refuse(`routineId: unknown routine ${p.routineId}`);
       if (this.profile(routine.agentId).status === 'archived') this.refuse('routine: its agent is archived');
-      const turn = this.wake(routine.agentId, routine.prompt, 'routine', `Routine · ${routine.name}`);
+      const turn = this.ownerWake(routine.agentId, routine.prompt, 'routine', `Routine · ${routine.name}`);
       if (!turn) this.refuse('routine: its agent has no thread');
       // The core's run: the next date moves on, and a once routine is done.
       Object.assign(routine, { lastTurnId: turn.id, lastOutcome: null, lastScheduledAt: Date.now(), nextAt: routine.enabled && routine.schedule.kind !== 'once' ? nextOccurrence(routine.schedule, Date.now()) : null, enabled: routine.enabled && routine.schedule.kind !== 'once', revision: routine.revision + 1, updatedAt: Date.now() });
@@ -884,7 +893,7 @@ export class FakeAgents {
       restoreThread: threadId => this.runner?.restore?.(threadId),
       connectors: agentIds => this.runner?.connectors?.(agentIds) ?? [],
       gatherConnectors: (agentId, from) => this.runner?.gatherConnectors?.(agentId, from),
-      wake: (agentId, prompt, operation, label) => { this.wake(agentId, prompt, operation, label); },
+      wake: (agentId, prompt, operation, label) => { this.ownerWake(agentId, prompt, operation, label); },
       refuse: message => this.refuse(message),
       bump: () => this.bump(),
     });

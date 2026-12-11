@@ -287,18 +287,22 @@ test('a due routine wakes the agent with a routine turn and records how it ended
   expect(read(saved.id).nextAt).toBeGreaterThan(Date.now() + 50 * 60_000);
   const status = (await client.call('agents.snapshot', {})).status[0]!;
   expect(status.nextWake).toMatchObject({ routineId: saved.id, label: 'Check the PRs' });
-  expect(status.today.wakes).toBe(2);
+  expect(status.today.wakes).toBe(1);
 });
 
-test('Run now is the owner\'s own start: today counts it as a turn, not as a wake on its own', async () => {
-  const { agent } = await makeAgent(h, client);
+test('the owner\'s own starts count as turns, not as wakes on its own: creating it, Run now, a trigger Test', async () => {
+  const { agent, threadId } = await makeAgent(h, client);
+  const today = async () => (await client.call('agents.snapshot', {})).status[0]!.today;
+  // The turn after creating it is the owner's doing.
+  expect(await today()).toMatchObject({ turns: 1, wakes: 0 });
   const saved = await routine(agent.id);
-  const before = (await client.call('agents.snapshot', {})).status[0]!.today;
   await client.call('agents.routine.run', { routineId: saved.id, requestId: 'by-hand-1' });
   await waitFor(() => read(saved.id).lastOutcome === 'done');
-  const after = (await client.call('agents.snapshot', {})).status[0]!.today;
-  expect(after.turns).toBe(before.turns + 1);
-  expect(after.wakes).toBe(before.wakes);
+  expect(await today()).toMatchObject({ turns: 2, wakes: 0 });
+  const { trigger } = await client.call('agents.trigger.save', { value: { agentId: agent.id, source: { kind: 'webhook' }, name: 'On news', prompt: 'Tell me what happened.', enabled: true, cooldownSeconds: 60 } });
+  expect((await client.call('agents.trigger.test', { triggerId: trigger.id, requestId: 'trigger-try-1' })).outcome).toBe('fired');
+  await waitFor(() => turnsOf(h, threadId).length === 3 && settled(h, threadId));
+  expect(await today()).toMatchObject({ turns: 3, wakes: 0 });
 });
 
 test('a failed occurrence never blocks the next; a running one skips the next and still moves on', async () => {
