@@ -400,6 +400,20 @@ test('asked for again from the palette or Settings, the tour takes the keyboard 
   closeTour();
 });
 
+test('a screen cut by a short window fades under the footer until scrolled to its end', async () => {
+  const height = (name: 'scrollHeight' | 'clientHeight', value: number) => vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('screen') ? value : 0; });
+  height('scrollHeight', 900);
+  height('clientHeight', 400);
+  await open();
+  const footer = query('[data-testid=onboarding-footer]');
+  expect(footer.classList.contains('more')).toBe(true);
+  const screen = query('[data-testid=onboarding-step]');
+  Object.defineProperty(screen, 'scrollTop', { configurable: true, value: 500 });
+  screen.dispatchEvent(new Event('scroll'));
+  flushSync();
+  expect(footer.classList.contains('more')).toBe(false);
+});
+
 test('a double click on Next or Back moves one screen, never past the profile question', async () => {
   await open();
   const next = query<HTMLButtonElement>('[data-testid=onboarding-next]');

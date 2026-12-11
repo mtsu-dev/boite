@@ -66,6 +66,22 @@
     if (inside) restoreFocus(previous);
   }
   $effect(() => { if (overlay.open) return mobileOverlay(finish); });
+  /**
+   * Content below the fold of a short window: the footer's edge fades over it.
+   * WebKitGTK's overlay scrollbar shows only while scrolling, so without it a
+   * cut row read as the end of the screen. Measured on scroll and on any
+   * change of size of the screen or of what it holds.
+   */
+  let more = $state(false);
+  function scrollCue(screen: HTMLElement) {
+    const measure = () => { more = screen.scrollHeight - screen.clientHeight - screen.scrollTop > 1; };
+    measure();
+    screen.addEventListener('scroll', measure, { passive: true });
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    resize?.observe(screen);
+    for (const child of screen.children) resize?.observe(child);
+    return () => { screen.removeEventListener('scroll', measure); resize?.disconnect(); more = false; };
+  }
   /** The second click of a double click is the same intent: one screen, never a skipped one. */
   function turn(event: MouseEvent, next: number) {
     if (event.detail > 1) return;
@@ -144,7 +160,7 @@
   <section class="panel" class:shell={inShell} class:closing={overlay.closing} data-testid="onboarding" data-tour-docked aria-labelledby="onboarding-title" tabindex="-1" bind:this={panel} use:overlay.attach onanimationend={overlay.end}>
     <header><BoiteMark size={18} /><span class="ui-label">{strings.onboarding.label}</span><button class="ghost icon" data-testid="onboarding-skip" aria-label={strings.onboarding.skip} title={strings.onboarding.skip} onclick={finish}><X size={16} /></button></header>
     {#key step}
-      <div class="screen" data-testid="onboarding-step" data-step={step}>
+      <div class="screen" data-testid="onboarding-step" data-step={step} {@attach scrollCue}>
         <h1 id="onboarding-title" tabindex="-1">{phone && step === 'reach' ? strings.onboarding.reach.onPhoneTitle : strings.onboarding[step].title}</h1>
         {#if step === 'welcome'}
           <p class="lead">{strings.onboarding.welcome.body}</p>
@@ -208,7 +224,7 @@
         {/if}
       </div>
     {/key}
-    <footer>
+    <footer class:more data-testid="onboarding-footer">
       <div class="dots" role="group" aria-label={strings.onboarding.label}>
         {#each screens as id, position (id)}<button class="dot" class:on={position === index} aria-current={position === index ? 'step' : undefined} aria-label={fill(strings.onboarding.progress, { index: String(position + 1), title: phone && id === 'reach' ? strings.onboarding.reach.onPhoneTitle : strings.onboarding[id].title })} data-testid="onboarding-dot-{id}" onclick={() => go(position)}></button>{/each}
       </div>
@@ -271,7 +287,9 @@
   input::after { content: ''; position: absolute; width: 14px; height: 14px; top: 3px; left: 3px; border-radius: 50%; background: var(--color-muted-foreground); transition: transform var(--dur-2) var(--ease-out-quint); }
   input:checked { background: var(--color-foreground); } input:checked::after { background: var(--color-background); transform: translateX(14px); }
   [role=alert] { color: var(--color-danger); overflow-wrap: anywhere; }
-  footer { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--color-border); }
+  footer { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--color-border); }
+  /* More below: the screen's last line fades under the footer's edge. Static, so it costs no frame while a scene plays. */
+  footer.more::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: var(--space-6); background: linear-gradient(transparent, var(--overlay-surface)); pointer-events: none; }
   .dots { display: flex; margin-right: auto; }
   .dot { position: relative; width: 22px; height: 32px; padding: 0; border: 0; background: transparent; }
   .dot::after { content: ''; position: absolute; width: 6px; height: 6px; left: 8px; top: 13px; border-radius: 999px; background: var(--color-edge); }

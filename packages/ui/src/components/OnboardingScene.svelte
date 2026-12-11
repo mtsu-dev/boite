@@ -321,7 +321,7 @@
   .spinner { display: block; width: 12px; height: 12px; border: 2px solid var(--color-edge); border-top-color: var(--color-accent); border-radius: 50%; animation: spin calc(var(--demo-step) * 4) linear 4; }
   .devices { display: flex; align-items: flex-end; justify-content: center; gap: 12px; padding-top: 4px; }
   .computer, .phone-side { display: grid; justify-items: center; gap: 0; }
-  .device-label { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
+  .device-label { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); white-space: nowrap; }
   .monitor, .phone { display: flex; flex-direction: column; gap: 9px; padding: 14px; border: 2px solid var(--color-edge); background: var(--color-surface-2); }
   .monitor { width: 200px; height: 120px; border-radius: var(--radius-md); }
   .phone { width: 84px; height: 146px; padding: 18px 10px 10px; border-radius: 18px; }
@@ -370,9 +370,11 @@
   @container (max-width: 400px) {
     .voice-sequence { gap: 8px; font-size: var(--text-xs); } .voice-sequence > span { flex-direction: column; align-items: flex-start; gap: 5px; }
     .task { padding: 10px 12px; gap: 9px; } .task-state { font-size: var(--text-xs); }
+    /* A narrow scene wraps a long task name (French) rather than cut it beside its state. */
+    .task strong { white-space: normal; }
     .split-view { grid-template-columns: 1fr; } .chat-side { flex-direction: row; align-items: start; gap: 12px; } .chat-side .user { flex: 1; } .chat-side .assistant { flex: 1; } .file-chip { display: none; }
     .diff-side { border-left: 0; border-top: 1px solid var(--color-edge); } .preview { grid-template-columns: 1fr 1fr; align-items: center; } .preview > span { grid-column: 1; } .preview > div { grid-column: 2; } .old-button { justify-self: stretch; text-align: center; }
-    .devices { gap: 8px; } .monitor { width: 168px; height: 112px; padding: 12px; } .sync-link { width: 24px; }
+    .devices { gap: 8px; } .monitor { width: 160px; height: 112px; padding: 12px; } .sync-link { width: 24px; }
     .notification { left: 12px; right: 0; gap: 7px; font-size: var(--text-xs); }
     .quota-popup { margin-right: 14px; } .tray-instruction { margin-right: 16px; } .desktop-app { display: none; }
   }
