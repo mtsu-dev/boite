@@ -205,6 +205,29 @@ test('Ctrl+J opens the drawer on the tab picked last, the terminal until then; a
     unmount(tabs);
   }
 
+  // From the keyboard: Right and Left step between the tabs and the focus follows.
+  const keyed = mount(DrawerTabs, { target: document.body, props: { store, current: 'board' } });
+  try {
+    const board = document.querySelector<HTMLButtonElement>('[data-testid=drawer-tab-board]')!;
+    expect([board.tabIndex, document.querySelector<HTMLButtonElement>('[data-testid=drawer-tab-terminal]')!.tabIndex]).toEqual([0, -1]);
+    board.focus();
+    board.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    await settle();
+    expect([store.boardShown, store.terminalShown('t-trace')]).toEqual([false, true]);
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('drawer-tab-terminal');
+  } finally {
+    unmount(keyed);
+  }
+  const back = mount(DrawerTabs, { target: document.body, props: { store, current: 'terminal' } });
+  try {
+    document.querySelector<HTMLButtonElement>('[data-testid=drawer-tab-terminal]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    await settle();
+    expect([store.boardShown, store.terminalShown('t-trace')]).toEqual([true, false]);
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('drawer-tab-board');
+  } finally {
+    unmount(back);
+  }
+
   // A terminal left open in another thread stays put away once the board took the drawer.
   store.hideBoard();
   await store.open('t-board-dark');
@@ -445,7 +468,11 @@ test('the drawer names the drafts project in the app language', async () => {
   const drawer = mount(BoardDrawer, { target: document.body, props: { store, threadId: 't-trace', closing: false, attach: () => ({ destroy() {} }), onexit: () => {} } });
   try {
     await settle();
-    expect(document.querySelector('[data-testid=board-drawer] .project')!.textContent).toBe('Brouillons');
+    const name = document.querySelector('[data-testid=board-drawer] [data-testid=board-project]')!;
+    expect(name.textContent).toBe('Brouillons');
+    // A name behind its folder, outside the tab strip: nothing there reads as a third tab.
+    expect(name.closest('[role=tablist]')).toBeNull();
+    expect(name.querySelector('svg')).not.toBeNull();
   } finally {
     unmount(drawer);
     await setLocaleSetting('en');

@@ -87,7 +87,8 @@ review and Done. Every conversation of the project shows the same board.
 
 1. Press Panel in the conversation header and pick Project board, under
    Tools, on a desktop or a phone. Ctrl+J also opens the drawer under the chat
-   on Project board or Terminal, whichever you used last.
+   on Project board or Terminal, whichever you used last. Left and Right
+   switch between those two tabs.
 2. Press Add a card and write what needs doing.
 3. Move the card to In progress. Boite starts a new conversation with the
    card's text as a `/goal2` objective, on the agent, model and mode of the
