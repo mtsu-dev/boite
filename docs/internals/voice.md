@@ -163,7 +163,10 @@ no model in use.
 
 `speech.install {model}` or `speech.install {url}` starts a download,
 `speech.uninstall {model}` removes one model and `speech.uninstall {}` removes
-the runtime and every model Boite downloaded.
+the runtime and every model Boite downloaded. `speech.installCancel` aborts the
+download and drops its part; when the download finished while the Cancel was on
+its way, and nothing changed the configuration since, it removes the model that
+download brought and restores the model chosen before it.
 
 ## Resident server
 

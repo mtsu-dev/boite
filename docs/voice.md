@@ -62,7 +62,8 @@ Whisper Large v3 Turbo, Base and Small stay under Advanced for setups that
 already use them.
 
 - One model is in use at a time. Picking one that is not downloaded downloads
-  it first. Each model has its own remove button, which asks before it
+  it first. Cancel stops the download and keeps nothing of it, even when the
+  last bytes came in just before the click. Each model has its own remove button, which asks before it
   deletes the download.
 - Add from a link takes an https link to a whisper.cpp ggml model, such as
   one on Hugging Face.

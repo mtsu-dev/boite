@@ -119,8 +119,8 @@
     busy = true; error = '';
     try {
       status = await store.client.call(method, params as never);
-      // A finished pick or a removal can change the model in use.
-      if (config && method !== 'speech.installCancel') config = await store.client.call('speech.config', {});
+      // A finished pick, a removal or a Cancel that undid a finished download can change the model in use.
+      if (config) config = await store.client.call('speech.config', {});
       return true;
     } catch (cause) { fail(message(cause)); return false; }
     finally { busy = false; }

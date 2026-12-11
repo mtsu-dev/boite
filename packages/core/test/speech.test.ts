@@ -357,6 +357,23 @@ describe('the model choice', () => {
     expect(existsSync(join(speech.local.models.customDir, `${custom.id}.bin`))).toBe(false);
   });
 
+  test('a Cancel that arrives after the last byte undoes the download: the model goes and the choice before it is back', async () => {
+    const speech = harness.core.speech;
+    const client = await harness.connect();
+    const started = await client.call('speech.install', { url: 'https://models.example/ggml-tiny-fixture.bin' });
+    await waitFor(() => !speech.local.installing);
+    expect(speech.get().model).toBe(started.downloading!);
+    const cancelled = await client.call('speech.installCancel', {});
+    expect(cancelled.models.some(model => model.id === started.downloading && model.installed)).toBe(false);
+    expect(await client.call('speech.config', {})).toMatchObject({ model: 'small-q5_1', modelPath: '' });
+    // A second Cancel, or one after any other change, undoes nothing more.
+    speech.install({ url: 'https://models.example/ggml-tiny-fixture.bin' });
+    await waitFor(() => !speech.local.installing);
+    speech.configure({ ...speech.get(), language: 'fr' });
+    await client.call('speech.installCancel', {});
+    expect(speech.status().models.some(model => model.kind === 'custom' && model.installed)).toBe(true);
+  });
+
   test.each([
     ['https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.bin', 'web page'],
     ['https://models.example/model.gguf', 'GGUF'],

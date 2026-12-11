@@ -61,6 +61,8 @@ export class SpeechStore {
   /** What each provider made of its key since it was saved or this core started: a key is known good or bad only once a dictation used it. */
   #keyStates: Record<'groq' | 'openrouter', SpeechKeyState> = { groq: 'unchecked', openrouter: 'unchecked' };
   #loadError: string | null = null;
+  /** The model a download just made the one in use, and the choice before it: a Cancel that lands after the last byte undoes it. */
+  #landed: { id: string; model: string; modelPath: string } | null = null;
   readonly #running = new Map<string, SpeechJob>();
   readonly streams: SpeechStreams;
   readonly #file: string;
@@ -127,6 +129,7 @@ export class SpeechStore {
     return this.#save({ ...this.#publicConfig({ ...p, model }) }, { groqKey: p.groqKey ?? this.#keys.groqKey, openrouterKey: p.openrouterKey ?? this.#keys.openrouterKey });
   }
   #save(config: SpeechConfig, keys: Credentials): SpeechStatus {
+    this.#landed = null;
     writeFileSync(`${this.#file}.tmp`, JSON.stringify({ ...config, ...keys }), { mode: 0o600 });
     renameSync(`${this.#file}.tmp`, this.#file);
     const before = this.#config;
@@ -144,8 +147,26 @@ export class SpeechStore {
     return this.status();
   }
   /** A finished download becomes the model in use; a path set by hand gives way to it. */
-  #activate(id: string): void {
+  #activate(id: string, landed?: { model: string; modelPath: string }): void {
     this.#save({ ...this.#config, model: id, modelPath: '' }, { ...this.#keys });
+    if (landed) this.#landed = { id, ...landed };
+  }
+  /**
+   * Stops the download; one that finished while the Cancel was on its way is undone too, its model
+   * removed and the choice before it back, so a Cancel never ends on a model the user turned down.
+   */
+  async cancelInstall(): Promise<SpeechStatus> {
+    await this.local.cancel();
+    const landed = this.#landed;
+    if (landed && landed.id === this.#config.model && !this.#config.modelPath && !this.#removing) {
+      this.#removing = true;
+      try {
+        await this.local.remove(landed.id);
+        this.#save({ ...this.#config, model: landed.model, modelPath: landed.modelPath }, { ...this.#keys });
+      } finally { this.#removing = false; }
+    }
+    this.#landed = null;
+    return this.status();
   }
   install(p: { model?: string; url?: string } = {}): SpeechStatus {
     if (this.#running.size || this.#removing) throw refused('speech: wait for the current operation to finish before installing');
@@ -169,7 +190,10 @@ export class SpeechStore {
       else if (custom) target = customTarget(custom);
       else throw invalidParams(`speech.model: ${id} is not a model on this core; add it from a link first`);
     }
-    if (!this.local.start(target, id => this.#activate(id))) this.#activate(target.id);
+    this.#landed = null;
+    // Only a model this download brings is removed by a late Cancel; one already here stays.
+    const before = this.local.models.installed(target.id) ? undefined : { model: this.#config.model, modelPath: this.#config.modelPath };
+    if (!this.local.start(target, id => this.#activate(id, before))) this.#activate(target.id);
     return this.status();
   }
   async uninstall(p: { model?: string } = {}): Promise<SpeechStatus> {
@@ -177,6 +201,7 @@ export class SpeechStore {
     const model = p?.model;
     if (model !== undefined && !isSpeechModelId(model)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
     this.#removing = true;
+    this.#landed = null;
     try {
       await this.local.remove(model);
       // The model in use went away: another one already here takes over, else a link's row falls back to the default.
@@ -320,7 +345,7 @@ export function registerSpeechMethods(core: Core): void {
   core.router.register('speech.config', () => core.speech.get());
   core.router.register('speech.configure', p => core.speech.configure(p));
   core.router.register('speech.install', p => core.speech.install(p));
-  core.router.register('speech.installCancel', async () => { await core.speech.local.cancel(); return core.speech.status(); });
+  core.router.register('speech.installCancel', () => core.speech.cancelInstall());
   core.router.register('speech.uninstall', p => core.speech.uninstall(p));
   core.router.register('speech.warm', () => core.speech.warm());
   core.router.register('speech.transcribe', (p, ctx) => core.speech.transcribe(ctx.connection.id, p));
