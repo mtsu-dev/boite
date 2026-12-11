@@ -780,7 +780,7 @@
   }}>
     <ComposerDeck {store} {thread} />
     <ComposerIntent editing={!!composer?.editing} oncancel={cancelEdit} />
-    <ComposerRuns command={shellCommandOf(text) !== null} runs={runs.waiting(thread?.id, thread?.messages ?? [])} onstop={run => runs.stop(store, run)} />
+    <ComposerRuns command={shellCommandOf(text) !== null} owner={store.owner} runs={runs.waiting(thread?.id, thread?.messages ?? [])} onstop={run => runs.stop(store, run)} />
 
     {#if side.current && side.current.threadId === thread?.id}<SideAnswer {...side.current} {store} onclose={() => { side.clear(); focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]')); }} />{/if}
     {#if attachments.length > 0}

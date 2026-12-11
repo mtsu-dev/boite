@@ -3155,6 +3155,8 @@ test('a ! command can be stopped from above the box, and a paired device keeps i
   vi.spyOn(store, 'owner', 'get').mockReturnValue(false);
   const call = vi.spyOn(store.client!, 'call');
   await type('!ls');
+  // The hint says it before the send: no promise of a run there.
+  expect(query('[data-testid=composer-run-intent]').textContent).toContain(strings.terminal.run.ownerOnly);
   press('Enter');
   await waitFor(() => store.error === strings.terminal.run.ownerOnly);
   expect(input().value).toBe('!ls');
