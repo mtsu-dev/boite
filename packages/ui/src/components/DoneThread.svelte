@@ -38,6 +38,8 @@
   const agent = $derived(agentLabel(owner, thread));
   const reason = $derived(thread.archiveReason);
   const at = $derived(reason?.archivedAt ?? archivedTime(thread));
+  /** Under the pointer the time fades for the row's buttons: the tooltip still says when it was put away. */
+  const tooltip = $derived([thread.title, agent, ...(thread.archived ? [exactTime(at)] : [])].join(' · '));
   /** The merge that archived it, else the pull request its branch last had. */
   const pr = $derived(reason?.type === 'pr-merged'
     ? { number: reason.number, url: reason.url, state: 'MERGED' as const }
@@ -93,7 +95,7 @@
 <div class="done-thread" class:open class:restorable={thread.archived} data-testid="done-thread" data-thread-id={thread.id} data-machine-id={machine?.id ?? workspace.machines.find(m => m.store === owner)?.id}
   oncontextmenu={(event) => contextMenu.open(event, items, pick)} use:longPress={(target) => !!target.closest('.row')}
   onpointerdown={drag}>
-  <button type="button" class="ghost row" data-testid="done-thread-open" data-preload-thread={thread.id} title="{thread.title} · {agent}" disabled={deleting} onclick={select}>
+  <button type="button" class="ghost row" data-testid="done-thread-open" data-preload-thread={thread.id} title={tooltip} disabled={deleting} onclick={select}>
     <span class="headline">
       <span class="provider" aria-hidden="true"><ProviderLogo providerId={thread.providerId} size={14} /></span>
       {#if machine}
