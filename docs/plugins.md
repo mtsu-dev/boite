@@ -30,7 +30,10 @@ Git credentials.
    and reaches. The plugin's download is not fetched or run yet. When Boite
    cannot read the repository (a wrong address, a private repository, no
    network) or Git is missing on the machine, one line under the field says
-   so.
+   so. A repository with no `boite-plugin.json` at its root is not a plugin,
+   and one of the recommended plugins installs from its own card; the preview
+   says so in a sentence. Changing the address or the ref clears the preview,
+   and Escape closes the form.
 4. Press Install. Boite installs exactly what the preview showed, even if the
    repository changed in between. A preview is valid for ten minutes.
 
@@ -75,8 +78,8 @@ the plugin should not get, then press Allow.
 - A message sent by a plugin names it under "By plugin". A conversation
   resumed by a plugin shows its name where work resumed. An archived thread
   also records which plugin archived it.
-- An older plugin shows Reaches all of Boite: its program gets your own
-  access, not a list of permissions.
+- An older plugin shows Reaches all of Boite: its program gets your full
+  access to Boite, not a list of permissions.
 
 ## Update a plugin
 

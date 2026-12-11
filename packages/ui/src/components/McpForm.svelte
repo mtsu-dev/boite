@@ -204,6 +204,7 @@
 
 <SettingsSection title={server ? fill(t.editServer, { name: server.name }) : preset ? fill(t.addPreset, { name: defaultName ?? preset.name }) : t.addCustom} testid="mcp-form">
   <!-- A field being fixed clears the line that asked for it. -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions: Escape from any of its fields closes the form. -->
   <form novalidate onsubmit={save} oninput={() => error = ''} onkeydown={keydown}>
     {#if needs}<p class="needs" data-testid="mcp-form-needs">{needs}</p>{/if}
     {#if preset && !customized}

@@ -6,7 +6,7 @@ export const strings = {
     /** A desktop app asked to show a thread or a mochi on a machine this window does not have. */
     revealUnknownMachine: 'The thread or mochi an app asked to show is on a machine this window is not connected to. Add it in Settings, Machines and updates.',
     revealMachineOffline: 'The thread or mochi an app asked to show is on {machine}, which is not connected right now.',
-    intro: 'Plugins add agent commands, skills, slash commands, desktop apps and gateways. The switch on a card turns one off without uninstalling it; the gear holds its settings and details. A program a plugin downloads is checked against the SHA-256 its manifest publishes.',
+    intro: 'Plugins add agent commands, skills, slash commands, desktop apps and gateways. The switch on a card turns one off without uninstalling it; the gear holds its settings and details. A program a plugin downloads is checked against the SHA-256 its manifest publishes. That program runs on this machine with your rights: install only from a publisher you trust.',
     install: 'Install',
     update: 'Update to {version}',
     reinstall: 'Reinstall',
@@ -100,7 +100,7 @@ export const strings = {
       program: 'Runs a program on this machine',
       programLine: 'It runs with Boite\'s rights. It cannot be unticked: the plugin does not work without it.',
       ownerAccess: 'Reaches all of Boite',
-      ownerAccessLine: 'An older plugin: its program gets your own access, not a list of permissions.',
+      ownerAccessLine: 'Its program gets your full access to Boite, not a list of permissions.',
       nothing: 'It asks for nothing in Boite.',
       /** The row's button that opens the dialog on an installed plugin. */
       edit: 'Permissions',
@@ -136,6 +136,9 @@ export const strings = {
     refusedFile: 'File',
     refusedField: 'Field',
     refusedExpected: 'Expected',
+    /** A URL whose manifest takes a recommended plugin's id: that plugin installs from its own card. */
+    refusedRecommended: '{name} is in the recommended plugins: install it with Install on its card below.',
+    refusedNoManifest: 'This repository has no boite-plugin.json at its root, so it is not a Boite plugin.',
     /** Recommended plugins whose entry names an update source: the check, and what it last found. */
     checkUpdates: 'Check for updates',
     checkingUpdates: 'Checking for updates',
@@ -156,6 +159,8 @@ export const strings = {
     filterDisabled: 'Off',
     fromUrl: 'From a URL',
     noMatch: 'No plugin matches.',
+    noneEnabled: 'No plugin is on.',
+    noneDisabled: 'No plugin is off.',
     /** Who publishes it, read from its repository's owner. */
     byAuthor: 'by {author}',
     /** The card's switch, said to a screen reader. */
