@@ -397,6 +397,18 @@ describe('the right panel', () => {
     }
   });
 
+  test('the desktop shell, read before its window is laid out, keeps an open panel open', () => {
+    panel('t-1').bound.open('trace');
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((media: string) => ({ media, matches: media === '(max-width: 720px)' })) as unknown as typeof window.matchMedia;
+    vi.stubGlobal('__TAURI_INTERNALS__', {});
+    try {
+      expect(new RightPanelStore().for('t-1').isOpen).toBe(true);
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
   test('a panel write after a phone load keeps every desktop panel stored open', () => {
     const first = panel('t-1');
     first.bound.open('trace');
