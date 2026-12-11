@@ -691,6 +691,8 @@
     line-height: 1.3;
     color: var(--color-muted-foreground);
   }
+  /* The nav scrolls, so a ring drawn outside a row is cut at the window's edge: it is drawn inside. */
+  .tab:focus-visible, .title:focus-visible { outline-offset: -2px; }
   /* The open page shows by its fill and its icon's accent, never by a bar on the row's side. */
 
   /* A full width row does not shrink under the finger, it fills one step more. */

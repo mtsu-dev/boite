@@ -158,7 +158,8 @@
 
   .chips { margin: auto 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px; }
   .chips .ui-chip { height: auto; padding: 1px 6px; font-size: var(--text-xs); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .chips .ui-chip.accent { border-color: transparent; background: var(--color-accent-soft); color: var(--color-accent); }
+  /* The accent's own lightness is for fills: on its soft tint the words take it toward the ink, or a light theme drops them near 2:1. */
+  .chips .ui-chip.accent { border-color: transparent; background: var(--color-accent-soft); color: color-mix(in oklch, var(--color-accent) 45%, var(--color-foreground)); }
   .chips .ui-chip.danger { color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 40%, transparent); }
 
   .act { display: flex; flex-wrap: wrap; gap: 4px; }
