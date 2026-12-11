@@ -83,9 +83,9 @@ Release build.
 The board lists a project's cards in four columns: To do, In progress, In
 review and Done. Every conversation of the project shows the same board.
 
-1. Open it with the header's board button, or Ctrl+J, which opens the drawer
-   under the chat on Board or Terminal. On a phone, use Project board in the
-   title menu.
+1. Press Panel in the conversation header and pick Project board, under
+   Tools, on a desktop or a phone. Ctrl+J also opens the drawer under the chat
+   on Project board or Terminal, whichever you used last.
 2. Press Add a card and write what needs doing.
 3. Move the card to In progress. Boite starts a new conversation with the
    card's text as a `/goal2` objective, on the agent, model and mode of the
