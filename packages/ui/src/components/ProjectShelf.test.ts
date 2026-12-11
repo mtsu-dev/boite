@@ -124,6 +124,31 @@ test('an archived row offers only its restore under the pointer; the owner remov
   expect(removeProject).toHaveBeenCalledWith('p-1');
 });
 
+test('removing a project that never held a conversation does not warn that its conversations stop', async () => {
+  const { confirm } = await import('../lib/confirm.svelte');
+  const { strings } = await import('../lib/strings');
+  const store = { ...iconless, owner: true, connection: 'ready', projects: [], threadsOf: () => [], archiveProject: vi.fn(), removeProject: vi.fn() };
+  const held = project({ archived: true });
+  running = mount(ProjectShelf, {
+    target: document.body,
+    props: { kind: 'archived', projects: [{ machine: { id: 'local', label: 'Workstation', store } as never, project: held }], multi: false, now: 0 }
+  });
+  flushSync();
+  await unfold();
+  const ask = vi.spyOn(confirm, 'ask').mockResolvedValue(false);
+  const remove = async () => {
+    document.querySelector('[data-testid=archived-project]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    for (const id of ['manage', 'remove']) { contextMenu.current!.onpick(id); await settle(); }
+  };
+  await remove();
+  expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ body: strings.sidebar.removeEmptyProjectBody }));
+
+  // One archived conversation is enough for the usual warning.
+  held.archivedThreads = 1;
+  await remove();
+  expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ body: strings.sidebar.removeProjectBody }));
+});
+
 test('an idle project starts a thread on its own machine when chosen, and archives from its row with an undo', async () => {
   const select = vi.spyOn(workspace, 'select').mockResolvedValue();
   const offer = vi.spyOn(undo, 'offer').mockImplementation(() => {});
@@ -150,6 +175,10 @@ test('an idle project starts a thread on its own machine when chosen, and archiv
   const rows = document.querySelectorAll('[data-testid=idle-project]');
   // An idle row takes a dragged thread like a project section does; an archived one never does.
   expect(rows[0]!.hasAttribute('data-thread-drop')).toBe(true);
+  // The row's action is told on its name alone: the pointer that reaches for the archive button reads that button's own title.
+  expect(rows[1]!.querySelector('[data-testid=idle-project-open]')!.hasAttribute('title')).toBe(false);
+  expect(rows[1]!.querySelector('.name')!.getAttribute('title')).toBe('New thread in boite · Workstation\n/w/boite');
+  expect(rows[1]!.querySelector('[data-testid=idle-project-archive]')!.getAttribute('title')).toBe('Archive project');
 
   // By name, then machine: Build server's copy first.
   click('[data-testid=idle-project-open]', rows[0]!);

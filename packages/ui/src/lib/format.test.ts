@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, percent, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, threadTitle, titleFrom } from './format';
+import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, percent, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, shortProjectName, threadTitle, titleFrom } from './format';
 import { setLocaleSetting } from './i18n.svelte';
 
 test('elapsed reads like a stopwatch', () => {
@@ -182,4 +182,13 @@ test('a title cut from a long prompt ends with a mark, a short one stays whole',
   const long = 'orchard planning meeting notes for the big autumn harvest with all the growers';
   expect(titleFrom(long)).toBe('orchard planning meeting notes for the big autumn harvest...');
   expect(titleFrom('Fix the scheduler\nmore lines')).toBe('Fix the scheduler');
+});
+
+test('a long project name is cut for a toast or a tooltip, a short one stays whole', () => {
+  expect(shortProjectName({ name: 'boite' })).toBe('boite');
+  const long = shortProjectName({ name: 'Quarterly-planning-workspace-'.repeat(7) });
+  expect(Array.from(long)).toHaveLength(40);
+  expect(long.endsWith('…')).toBe(true);
+  // A character outside the basic plane is never split in two.
+  expect(shortProjectName({ name: '\u{1F680}'.repeat(50) }, 5)).toBe('\u{1F680}'.repeat(4) + '…');
 });

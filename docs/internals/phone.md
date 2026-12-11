@@ -282,7 +282,9 @@ list, and `access.test.ts` checks it against every shipped descriptor), so a dev
 projects, never begin in one of them. Other folders of `.config` and boite's
 own data folder stay usable. A project the owner already registered inside one
 of those login folders gives a device no read either: Files and Changes refuse
-it by the folder's name. The refusal names the path and the reason. A paired device can
+it by the folder's name. The refusal names the path and the reason, and its data
+(`ProjectBrowseRefusedData`, reason `device-kept`) lets the form say it in the
+app's language. A paired device can
 already start agents that run commands in those projects. `settings.set` and
 `accounts.add` stay the owner's.
 

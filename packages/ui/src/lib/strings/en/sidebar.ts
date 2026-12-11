@@ -14,6 +14,8 @@ export const strings = {
     threadListRetrying: 'Reloading conversations from {machine}.',
     projectDoneThreads: '{project}: {count} done',
     projectArchivedThreads: '{project}: {count} archived',
+    projectDoneThreadsOne: '{project}: 1 done',
+    projectArchivedThreadsOne: '{project}: 1 archived',
     /** The fold under the list for projects without a single conversation, and what choosing one does. */
     idleProjects: 'No threads',
     /** The section on top of the Projects view: projects whose every conversation is at work, so nothing there waits on the user. */
@@ -151,6 +153,7 @@ export const strings = {
     projectMissingCheck: 'Check again',
     removeProjectTitle: 'Remove {project} from Boite?',
     removeProjectBody: 'Its conversations stop. Add the same folder again to recover their history and reopen the ones that were open. Files on disk stay in place.',
+    removeEmptyProjectBody: 'It has no conversation yet. Add the same folder again to get it back. Files on disk stay in place.',
     remove: 'Remove',
     threadMenu: 'Thread actions',
     /** A pencil on a thread's row: something typed in its box and not sent. */

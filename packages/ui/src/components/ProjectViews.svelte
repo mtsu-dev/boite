@@ -4,7 +4,7 @@
   import { projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { work } from '../lib/work-prefs.svelte';
-  import { projectName } from '../lib/format';
+  import { shortProjectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import DisplayOptions from './DisplayOptions.svelte';
@@ -26,7 +26,7 @@
   const selected = $derived(projectView.selected(entries));
   const target = $derived(workspace.view === 'recent' && selected ? selected.project : store.openProject ?? store.projects.find(p => !p.archived));
   const targetOwner = $derived(workspace.view === 'recent' && selected ? selected.machine.store : store);
-  const newLabel = $derived(target ? fill(strings.sidebar.newThreadIn, { project: projectName(target) }) : strings.sidebar.newThread);
+  const newLabel = $derived(target ? fill(strings.sidebar.newThreadIn, { project: shortProjectName(target) }) : strings.sidebar.newThread);
   /** The filters that hide threads, counted on the display button: the project Recent lists, the machine. */
   const filters = $derived(Number(workspace.view === 'recent' && selected !== undefined) + Number(machineFilter.shown(workspace.machinesOr(store)) !== null));
   const addProject = $derived(store.addsProjects && work.shows('sidebar.add-project') ? () => { store.projectPickerOpen = true; } : undefined);

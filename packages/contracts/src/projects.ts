@@ -97,14 +97,16 @@ export type ProjectIcon =
   | { kind: 'tech'; id: TechIconId };
 
 /**
- * The `data` of the Refused error `projects.browse` answers for a path it cannot list: `missing` when nothing is there,
- * `not-a-folder` for a file, `unreadable` when the folder exists but cannot be read (permissions, say).
+ * The `data` of the Refused error `projects.browse` and `projects.add` answer for a path they cannot take: `missing`
+ * when nothing is there, `not-a-folder` for a file, `unreadable` when the folder exists but cannot be read
+ * (permissions, say), `relative` for a path that does not start at the root, and `device-kept` for a folder a paired
+ * device may not add (Boite's data, the home folder or a parent of it, a folder that holds logins).
  */
 export interface ProjectBrowseRefusedData {
   field: 'path';
   path: string;
-  reason: 'missing' | 'not-a-folder' | 'unreadable';
-  expected: 'a readable folder';
+  reason: 'missing' | 'not-a-folder' | 'unreadable' | 'relative' | 'device-kept';
+  expected: string;
 }
 
 export interface ProjectsRpcMethods {
@@ -121,7 +123,8 @@ export interface ProjectsRpcMethods {
    * project. `path` is absolute on that machine, checked there, and must be a
    * directory; `name` (1 to PROJECT_NAME_MAX after trimming) defaults to the
    * folder's name. A folder already registered answers that project. Paired
-   * devices may add too (`CoreInfo.features.deviceProjects`).
+   * devices may add too (`CoreInfo.features.deviceProjects`). A path it cannot
+   * take is refused with `ProjectBrowseRefusedData`.
    */
   'projects.add': { params: { path: string; name?: string }; result: Project };
   /** Change a project's display name without moving its folder. Trimmed names hold 1 to PROJECT_NAME_MAX code units. Paired devices may rename too. Refused for the system drafts project. */

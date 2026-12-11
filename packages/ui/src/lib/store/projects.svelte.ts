@@ -171,7 +171,8 @@ export class Projects {
     return this.ctx.client.call('projects.browse', path ? { path } : {});
   }
 
-  async addProject(path: string, options: { navigate?: boolean } = {}): Promise<Project | null> {
+  /** `inline`: the caller's form shows a refusal beside the path typed there, so it is thrown instead of toasted. */
+  async addProject(path: string, options: { navigate?: boolean; inline?: boolean } = {}): Promise<Project | null> {
     const client = this.ctx.client;
     if (!client) return null;
     const generation = this.ctx.threads.openGeneration;
@@ -184,6 +185,7 @@ export class Projects {
       if (options.navigate !== false && this.ctx.currentNavigation(client, generation)) this.ctx.store.startDraft(project.id);
       return project;
     } catch (error) {
+      if (options.inline) throw error;
       if (this.ctx.currentNavigation(client, generation)) this.ctx.fail(error);
       return null;
     }

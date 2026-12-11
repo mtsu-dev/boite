@@ -8,14 +8,17 @@ import { contextMenu } from './context-menu.svelte';
 import { experimentOn } from './experiments.svelte';
 import { separator, type MenuItem } from './menu';
 import { fill, strings } from './strings';
-import { projectName } from './format';
+import { projectName, shortProjectName } from './format';
 import { undo } from './undo.svelte';
 
 /** Asks before a project leaves Boite, then removes it. Its folder, when there is one left, stays. */
 async function confirmRemoveProject(owner: Store, project: Project): Promise<void> {
+  // Only a connected machine's list can tell that a project holds no conversation at all, live, put off or archived.
+  const empty = owner.connection === 'ready' && owner.threadsOf(project.id).length === 0
+    && owner.threadsOf(project.id, true).length === 0 && (project.archivedThreads ?? 0) === 0;
   const sure = await confirm.ask({
     title: fill(strings.sidebar.removeProjectTitle, { project: projectName(project) }),
-    body: strings.sidebar.removeProjectBody,
+    body: empty ? strings.sidebar.removeEmptyProjectBody : strings.sidebar.removeProjectBody,
     confirmLabel: strings.sidebar.remove,
     cancelLabel: strings.common.cancel,
     danger: true
@@ -26,7 +29,7 @@ async function confirmRemoveProject(owner: Store, project: Project): Promise<voi
 /** Puts a project out of the list and offers to bring it back. An archived or unknown project is left alone. */
 export async function archiveProjectWithUndo(owner: Store, project: Project): Promise<void> {
   if (!owner.projects.some(p => p.id === project.id && !p.archived) || !(await owner.archiveProject(project.id, true))) return;
-  undo.offer(fill(strings.sidebar.projectArchivedToast, { project: projectName(project) }), async () => {
+  undo.offer(fill(strings.sidebar.projectArchivedToast, { project: shortProjectName(project) }), async () => {
     await owner.archiveProject(project.id, false);
   });
 }

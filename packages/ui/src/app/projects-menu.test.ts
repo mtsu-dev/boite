@@ -142,3 +142,35 @@ test('a project rename belongs to its own machine and a prompt cannot follow a r
   expect(asked.mock.calls.some(([method]) => method === 'projects.rename')).toBe(false);
   expect(remote.store.projects.find(p => p.id === project.id)?.name).toBe('Remote project');
 });
+
+test('the project filter cuts a long name on one line and shows each folder as the picker does', async ({ app: _app }) => {
+  const { workspace } = await import('../lib/workspace.svelte');
+  const { shortPath } = await import('../lib/format');
+  const project = store.projects.find(p => p.id === 'p-boite')!;
+  await store.renameProject(project.id, 'ProjetAvecUnNomSansAucunEspace'.repeat(4));
+  workspace.view = 'recent';
+  await waitFor(() => document.querySelector('[data-testid=grouping-options]') !== null);
+  query<HTMLButtonElement>('[data-testid=grouping-options]').click();
+  await waitFor(() => document.querySelector('[data-testid=project-filter]') !== null);
+  query<HTMLButtonElement>('[data-testid=project-filter]').click();
+  const rowOf = () => [...document.querySelectorAll<HTMLElement>('[data-testid=project-filter-menu] .item')].find(item => item.textContent?.includes('ProjetAvec'));
+  await waitFor(() => rowOf() !== undefined);
+  const item = rowOf()!;
+  expect(item.classList.contains('clip')).toBe(true);
+  expect(item.title).toBe(project.path);
+  expect(item.querySelector('.hint')?.textContent).toBe(shortPath(project.path));
+  workspace.view = 'projects';
+});
+
+test('a right click on an empty card opens its project menu, as on its name', async ({ app: _app }) => {
+  const { contextMenu } = await import('../lib/context-menu.svelte');
+  const project = (await store.addProject('C:/Dev/Empty', { navigate: false }))!;
+  // A card without a thread sits in the No threads fold unless it is open: starting a draft there keeps it a card.
+  const { workspace } = await import('../lib/workspace.svelte');
+  await workspace.select(store, undefined, project.id);
+  const line = () => document.querySelector<HTMLElement>(`[data-testid=sidebar] section[data-project-id="${project.id}"] .none`);
+  await waitFor(() => line() !== null);
+  line()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+  expect(contextMenu.current?.items.some(item => 'id' in item && item.id === 'rename')).toBe(true);
+  contextMenu.close();
+});

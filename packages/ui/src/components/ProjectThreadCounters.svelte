@@ -38,10 +38,10 @@
     { count: String(waiting), waiting: String(waiting - failed), failed: String(failed), project: name }));
   const done = $derived(archiveCount(entry.project, 'done'));
   const doneOpen = $derived(!collapsed && projectGroupOpen(entry, 'done'));
-  const doneLabel = $derived(fill(strings.sidebar.projectDoneThreads, { count: String(done), project: name }));
+  const doneLabel = $derived(fill(done === 1 ? strings.sidebar.projectDoneThreadsOne : strings.sidebar.projectDoneThreads, { count: String(done), project: name }));
   const archived = $derived(archiveCount(entry.project, 'archived'));
   const archivedOpen = $derived(!collapsed && projectGroupOpen(entry, 'archived'));
-  const archivedLabel = $derived(fill(strings.sidebar.projectArchivedThreads, { count: String(archived), project: name }));
+  const archivedLabel = $derived(fill(archived === 1 ? strings.sidebar.projectArchivedThreadsOne : strings.sidebar.projectArchivedThreads, { count: String(archived), project: name }));
   const workingLabel = $derived(fill(strings.sidebar.projectWorkingThreads, { count: String(working), project: name }));
 </script>
 

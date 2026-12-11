@@ -2,7 +2,7 @@
   import ModalScrim from './ModalScrim.svelte';
   import { errorText } from '../lib/errors';
   import { tick, untrack } from 'svelte';
-  import { ArrowUp, ChevronDown, ChevronRight, Folder, FolderOpen, Monitor, X } from '@lucide/svelte';
+  import { ArrowUp, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, Monitor, X } from '@lucide/svelte';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { focusInitial, trapModalTab } from '../lib/focus';
@@ -87,13 +87,17 @@
     const current = () => currentRevision === revision && selected === owner && client === owner.client && generation === owner.navigationGeneration && store.projectPickerOpen;
     busy = true;
     try {
-      const project = native ? await owner.pickProject({ navigate: false, current }) : await owner.addProject(path.trim(), { navigate: false });
+      const project = native ? await owner.pickProject({ navigate: false, current }) : await owner.addProject(path.trim(), { navigate: false, inline: true });
       if (!current()) return;
       if (project) { close(); await workspace.select(owner, undefined, project.id); }
       else if (!native) error = owner.error ?? strings.connection.unavailable;
     } catch (failure) {
       if (current()) error = errorText(failure);
     } finally { if (current()) busy = false; }
+  }
+  /** A refusal named the path that was there: a new path is not refused yet. Why the machine cannot add at all stays. */
+  function edited() {
+    if (selected.addsProjects && selected.connection === 'ready') error = '';
   }
   function keydown(event: KeyboardEvent) {
     if (!store.projectPickerOpen) return;
@@ -114,7 +118,7 @@
         {/if}
         <label for="project-folder">{strings.connection.folder}</label>
         <form onsubmit={e => { e.preventDefault(); void browse(path); }} data-testid="add-project-form">
-          <input id="project-folder" data-testid="project-path" bind:this={input} bind:value={path} spellcheck="false" autocomplete="off" placeholder={strings.firstRun.pathPlaceholder} />
+          <input id="project-folder" data-testid="project-path" bind:this={input} bind:value={path} oninput={edited} spellcheck="false" autocomplete="off" placeholder={strings.firstRun.pathPlaceholder} />
           <button type="submit" class="ghost icon" disabled={busy || !path.trim()} aria-label={strings.connection.browse} title={strings.connection.browse}><ChevronRight size={16} /></button>
           {#if selected.pickerAvailable}<button type="button" class="ghost icon" data-testid="pick-project" disabled={busy} aria-label={strings.connection.nativeBrowse} title={strings.connection.nativeBrowse} onclick={() => void native()}><FolderOpen size={17} /></button>{/if}
         </form>
@@ -125,7 +129,7 @@
         </div>
         {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
-      <footer><button type="button" class="ghost" data-testid="project-cancel" onclick={close}><span class="ui-label">{strings.common.cancel}</span></button><button type="button" class="primary" data-testid="project-add" disabled={busy || !path.trim() || !selected.addsProjects || selected.connection !== 'ready'} onclick={() => void open()}><FolderOpen size={15} /><span class="ui-label">{strings.common.open}</span></button></footer>
+      <footer><button type="button" class="ghost" data-testid="project-cancel" onclick={close}><span class="ui-label">{strings.common.cancel}</span></button><button type="button" class="primary" data-testid="project-add" disabled={busy || !path.trim() || !selected.addsProjects || selected.connection !== 'ready'} onclick={() => void open()}><FolderPlus size={15} /><span class="ui-label">{strings.firstRun.add}</span></button></footer>
     </div>
   </ModalScrim>
 {/if}
