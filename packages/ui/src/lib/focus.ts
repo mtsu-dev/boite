@@ -81,3 +81,16 @@ export function restoreFocus(previous: HTMLElement | null): void {
   if (previous?.isConnected && focusInitial(previous)) return;
   focusComposer();
 }
+
+/**
+ * A press on the composer card's bare surface, beside the field or between the chips, lands in the field. The card
+ * holds a focus of its own for a touch screen's script (`focusInitial`): a click there took it, lit the ring, and every
+ * key after it went nowhere.
+ */
+export function reachField(event: MouseEvent, card: HTMLElement | undefined, field: HTMLElement | undefined): void {
+  const target = event.target as Element;
+  if (event.button !== 0 || !field || target.closest('button, a, input, textarea, select, label, [role], [tabindex], [contenteditable]') !== card) return;
+  if (target !== card && !target.closest('[data-composer-bar]')) return; // Text in the deck above stays selectable.
+  event.preventDefault();
+  field.focus();
+}

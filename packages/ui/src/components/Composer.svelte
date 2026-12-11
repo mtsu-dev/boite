@@ -16,11 +16,11 @@
   import { bringsPictures, ResumedImages } from '../lib/resumed-images.svelte';
   import { editComposerInput, imageRefusalOf, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
   import { checkpoint, editKind, recordEdit, resetHistory, settled } from '../lib/composer-history';
-  import { boxSelection, closeDraftUndo, copySelection, offerDraftUndo, pasteImages, travel, type EditingHost } from '../lib/composer-editing';
+  import { boxSelection, closeDraftUndo, copySelection, nativeInsertion, offerDraftUndo, pasteImages, travel, type EditingHost } from '../lib/composer-editing';
   import { ComposerMentions } from '../lib/composer-mentions.svelte';
   import { mentionDropTarget } from '../lib/composer-mention.svelte';
   import { isLoading, unresolvedAssetId } from '../lib/draft-attachments';
-  import { focusInitial, focusWithin } from '../lib/focus';
+  import { focusInitial, focusWithin, reachField } from '../lib/focus';
   import { touchScreen } from '../lib/device';
   import { machineAway } from '../lib/machine-away';
   import { noteTyping, pickOption, repliesOf, replyTarget, sendAnswer } from '../lib/question-reply.svelte';
@@ -32,7 +32,7 @@
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
   import type { Choice, Store } from '../lib/store.svelte';
-  import type { QueuedPrompt } from '../lib/store/composer.svelte';
+  import { TakenPrompt } from '../lib/composer-taken.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
   import AccountGoneNotice from './AccountGoneNotice.svelte';
@@ -93,9 +93,7 @@
   let recall = $state<number | null>(null);
   let recallRead = $state<Promise<boolean> | null>(null);
   $effect(() => { if (recall === null) recallRead = null; });
-  /** The queued prompt ArrowUp took back into the box, and its place: Escape returns it there unchanged. */
-  let taken = $state<{ store: Store; key: string; at: number; entry: QueuedPrompt } | null>(null);
-  const takenHere = $derived(taken && taken.store === store && taken.key === key ? taken : null);
+  const taken = new TakenPrompt(() => ({ store, key, empty: !text && !attachments.length })); // A queued prompt ArrowUp took back: Escape returns it.
   /** The box has the keyboard: one of the two things that open the slash menu. */
   let focused = $state(false);
   /**
@@ -277,10 +275,7 @@
     return () => { observer.disconnect(); cancelAnimationFrame(resizeFrame); };
   });
 
-  $effect(() => {
-    void slashItems;
-    slashAt = 0;
-  });
+  $effect(() => { void slashItems; slashAt = 0; });
 
   let grown = ''; // Last value measured.
   const keys = sendAfterKeys(); // A click on Send waits for the keys still landing.
@@ -314,17 +309,7 @@
     });
   });
 
-  $effect(() => {
-    const element = box;
-    if (!element) return;
-    return store.registerComposerInsertion(key, (start, end, replacement) => {
-      element.focus();
-      element.setSelectionRange(start, end);
-      // Chromium and WebKit keep insertText in the textarea's native undo stack.
-      // Hosts without that editing command still receive the shared draft below.
-      if (typeof document.execCommand === 'function') document.execCommand('insertText', false, replacement);
-    });
-  });
+  $effect(() => { if (box) return store.registerComposerInsertion(key, nativeInsertion(box)); });
 
   /** Typing is the user's own, so it takes the composer out of recall. A box that sizes itself is measured by the observer, but a scrollbar the key brought under the paint layer is read now. */
   function oninput(event: Event) {
@@ -506,8 +491,8 @@
   function take(files: File[]) {
     if (files.length === 0) return;
     track(); resumed.refresh(bringsPictures(files));
-    const taken = stateForInput();
-    void takeFiles(store, taken, files, imageRefusal, () => { if (sendWhenLoaded?.state === taken) sendWhenLoaded = null; });
+    const into = stateForInput();
+    void takeFiles(store, into, files, imageRefusal, () => { if (sendWhenLoaded?.state === into) sendWhenLoaded = null; });
   }
 
   function onpaste(event: ClipboardEvent) {
@@ -614,25 +599,14 @@
     state.attachments = entry.attachments;
     recall = null;
     restorePrompt(entry.text, entry.previewReferences ?? []);
-    taken = { store, key, at, entry };
+    taken.take(at, entry);
     box?.focus({ preventScroll: true });
   }
 
   /** Escape on a queued prompt taken back: the box empties and the prompt waits where it was, as it was. */
   function returnToQueue() {
-    const back = takenHere;
-    if (!back) return;
-    taken = null;
-    const state = stateForInput();
-    checkpoint(state);
-    state.attachments = [];
-    state.previewReferences = [];
-    put('');
-    store.returnQueued(back.key, back.at, back.entry);
-    box?.focus({ preventScroll: true });
+    if (taken.giveBack(() => { const state = stateForInput(); checkpoint(state); state.attachments = []; state.previewReferences = []; put(''); })) box?.focus({ preventScroll: true });
   }
-  // Sent again or cleared by hand, the taken prompt is the box's own: nothing waits to go back.
-  $effect(() => { if (takenHere && !text && !attachments.length) taken = null; });
 
   /** ArrowDown: one prompt newer, and past the newest the composer is empty again. */
   function newer(): boolean {
@@ -726,19 +700,6 @@
     track();
   }
 
-  /**
-   * A press on the card's bare surface, beside the field or between the chips, lands in the field. The card holds a
-   * focus of its own for a touch screen's script (`focusInitial`): a click there took it, lit the ring, and every key
-   * after it went nowhere.
-   */
-  function reach(event: MouseEvent) {
-    const target = event.target as Element;
-    if (event.button !== 0 || !box || stopped || accountGone || target.closest('button, a, input, textarea, select, label, [role], [tabindex], [contenteditable]') !== shell) return;
-    if (target !== shell && !target.closest('[data-composer-bar]')) return; // Text in the deck above stays selectable.
-    event.preventDefault();
-    box.focus();
-  }
-
   function onkeydown(event: KeyboardEvent) {
     keys.pressed(event.timeStamp);
     if (event.isComposing) return;
@@ -788,7 +749,7 @@
       if (older()) event.preventDefault();
     } else if (event.key === 'ArrowDown' && !event.shiftKey) {
       if (newer()) event.preventDefault();
-    } else if (event.key === 'Escape' && takenHere && !composer?.editing) {
+    } else if (event.key === 'Escape' && taken.here && !composer?.editing) {
       // Ahead of the stop: leaving a queued prompt's edit neither ends the turn nor drops the prompt.
       event.preventDefault();
       returnToQueue();
@@ -817,14 +778,14 @@
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={reach} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
+  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={event => { if (!stopped && !accountGone) reachField(event, shell, box); }} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
     if (event.target !== event.currentTarget || event.key !== 'Escape') return;
     // The touch focus target shares the box's Escape handling, including pending questions.
     onkeydown(event);
     event.stopPropagation();
   }}>
     <ComposerDeck {store} {thread} />
-    <ComposerIntent editing={!!composer?.editing} queued={!!takenHere} oncancel={takenHere && !composer?.editing ? returnToQueue : cancelEdit} />
+    <ComposerIntent editing={!!composer?.editing} queued={!!taken.here} oncancel={taken.here && !composer?.editing ? returnToQueue : cancelEdit} />
     <ComposerRuns command={shellCommandOf(text) !== null} owner={store.owner} runs={runs.waiting(thread?.id, thread?.messages ?? [])} onstop={run => runs.stop(store, run)} />
 
     {#if side.current && side.current.threadId === thread?.id}<SideAnswer {...side.current} {store} onclose={() => { side.clear(); focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]')); }} />{/if}
