@@ -302,6 +302,9 @@
   }
 
   let addButton = $state<HTMLButtonElement>();
+  const addOpen = $derived(contextMenu.current !== null && contextMenu.anchor === addButton);
+  /** It promises a team only when its menu offers one. */
+  const addLabel = $derived(teamsOn && store.owner ? labels.add : strings.agents.newAgent);
   /** What the Mochis page's forms offer, from here: the page owns them (agents-view.svelte.ts). */
   function addMenu(anchor: HTMLElement) {
     const rect = anchor.getBoundingClientRect();
@@ -335,8 +338,9 @@
           {#snippet icon()}<span class="glyph"><BotIcon size={14} aria-hidden="true" /></span>{/snippet}
           {#snippet badge()}{#if asks > 0}{@const asksLabel = asks === 1 ? labels.yourTurnOne : fill(labels.yourTurnMany, { count: String(asks) })}<span class="asks" data-testid="sidebar-mochis-asks" data-count={asks} title={asksLabel} aria-label={asksLabel} role="img"><span class="dot" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.yourTurn}</span><span class="ui-label number" aria-hidden="true">{count(asks)}</span></span>{/if}{/snippet}
         </FoldHeader>
-        <button type="button" class="ghost icon small add" title={labels.add} aria-label={labels.add} aria-haspopup="menu"
-          aria-expanded={contextMenu.current !== null && contextMenu.anchor === addButton} bind:this={addButton}
+        <!-- Its tooltip leaves once the menu opens, never over the first item. -->
+        <button type="button" class="ghost icon small add" title={addOpen ? undefined : addLabel} aria-label={addLabel} aria-haspopup="menu"
+          aria-expanded={addOpen} bind:this={addButton}
           data-testid="sidebar-mochis-add" onclick={(event) => addMenu(event.currentTarget)}><Plus size={15} strokeWidth={1.75} /></button>
       </div>
       <div id={uid} class="disclosure-fold" class:open inert={!open}><div class="cards">

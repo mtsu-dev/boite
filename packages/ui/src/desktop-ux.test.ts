@@ -474,11 +474,15 @@ test("the Mochis head's + says its menu is open only while the menu is its own",
   try {
     await waitFor(() => document.querySelector('[data-testid=sidebar-mochi]') !== null);
     const add = query<HTMLButtonElement>('[data-testid=sidebar-mochis-add]');
-    expect(add.getAttribute('aria-label')).toBe(strings.sidebar.mochis.add);
+    // Teams are off: it promises the mochi its menu offers, not a team.
+    expect(add.getAttribute('aria-label')).toBe(strings.agents.newAgent);
+    expect(add.getAttribute('title')).toBe(strings.agents.newAgent);
     expect(add.getAttribute('aria-expanded')).toBe('false');
     add.click();
     await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
     expect(add.getAttribute('aria-expanded')).toBe('true');
+    // Its tooltip leaves while the menu is open, never over the first item.
+    expect(add.hasAttribute('title')).toBe(false);
     // Another opener's menu is not Add's.
     const bot = query<HTMLButtonElement>('[data-testid=sidebar-mochi][data-kind=bot]');
     bot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 80 }));
