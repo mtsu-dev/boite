@@ -85,6 +85,32 @@ describe('memory policy', () => {
     expect(decideMemory(policy, { ...low, at: 3100 }).kills).toHaveLength(2);
     expect(first.policy.nextKillAt.get('third')).toBeUndefined();
   });
+  test('leaves a program that comes back after three stops in a row running until the thread calms down', () => {
+    // A browser the panel reopens: each stop frees it for a moment, then it is back over the quota.
+    const over = (at: number, pid: number) => sample({ at, processes: [{ threadId: 'thread', pid, exe: 'chromium', bytes: 2500, root: false }] });
+    let policy = initialMemoryPolicy();
+    const stopped: number[] = [];
+    const left: number[] = [];
+    let pid = 10;
+    let justStopped = false;
+    for (let at = 0; at < 30_000; at += 1000) {
+      // The sample just after a stop finds the thread under its quota.
+      const result = decideMemory(policy, justStopped ? sample({ at }) : over(at, pid));
+      policy = result.policy;
+      justStopped = result.kills.length > 0;
+      if (justStopped) stopped.push(pid++);
+      left.push(...result.leftRunning.map(process => process.pid));
+    }
+    expect(stopped).toEqual([10, 11, 12]);
+    expect(left).toEqual([13]);
+    // Another program of the thread is still stopped.
+    expect(decideMemory(policy, sample({ at: 30_000, processes: [{ threadId: 'thread', pid: 50, exe: 'cargo', bytes: 2500, root: false }] })).kills).toHaveLength(1);
+    // Under the quota for less than a minute, it is still left running; after a minute its stops count afresh.
+    const calm = decideMemory(policy, sample({ at: 88_000 })).policy;
+    expect(decideMemory(calm, over(88_500, 20)).leftRunning.map(process => process.pid)).toEqual([20]);
+    const fresh = decideMemory(calm, sample({ at: 89_000 })).policy;
+    expect(decideMemory(fresh, over(89_500, 21)).kills).toHaveLength(1);
+  });
   test('spares roots without punishing a lighter thread and reports nothing killable once', () => {
     const low = sample({ availableBytes: 50, processes: [child(1, 1900, true), child(2, 100, false, 'other')] });
     const first = decideMemory(initialMemoryPolicy(), low);

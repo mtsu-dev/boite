@@ -23,11 +23,22 @@ export interface MemoryPolicy {
   recoverySamples: number;
   nextKillAt: Map<string, number>;
   reportedEmpty: Set<string>;
+  /** Per thread, the program last stopped, how many times in a row and when it last counted. */
+  repeats: Map<string, { exe: string; count: number; at: number }>;
 }
 
 export function initialMemoryPolicy(): MemoryPolicy {
-  return { state: 'ok', recoverySamples: 0, nextKillAt: new Map(), reportedEmpty: new Set() };
+  return { state: 'ok', recoverySamples: 0, nextKillAt: new Map(), reportedEmpty: new Set(), repeats: new Map() };
 }
+
+/**
+ * Stops of one program in a row after which the guard leaves it running: a
+ * program that comes straight back (a browser the panel reopens) only turns
+ * each stop into one more notice.
+ */
+export const REPEATED_STOPS = 3;
+/** How long a thread's program must leave the guard alone before its stops count afresh. */
+export const REPEAT_WINDOW_MS = 60_000;
 
 /**
  * Whether the per-conversation quota applies to a thread. A plugin's desktop
@@ -65,6 +76,8 @@ export function decideMemory(previous: MemoryPolicy, sample: MemorySample): {
   policy: MemoryPolicy;
   kills: { process: MemoryProcess; reason: MemoryKillReason; limitBytes: number }[];
   nothingKillable: string[];
+  /** Programs left running from this sample on, each reported once. */
+  leftRunning: MemoryProcess[];
 } {
   const totals = new Map<string, number>();
   for (const process of sample.processes) {
@@ -89,6 +102,7 @@ export function decideMemory(previous: MemoryPolicy, sample: MemorySample): {
   }
   const policy: MemoryPolicy = {
     ...previous, nextKillAt: new Map(previous.nextKillAt), reportedEmpty: new Set(previous.reportedEmpty),
+    repeats: new Map(previous.repeats),
   };
   if (targets.size || overBudget || underReserve) {
     policy.state = 'critical';
@@ -101,8 +115,10 @@ export function decideMemory(previous: MemoryPolicy, sample: MemorySample): {
   }
   for (const threadId of policy.reportedEmpty) if (!targets.has(threadId)) policy.reportedEmpty.delete(threadId);
   for (const [threadId, until] of policy.nextKillAt) if (sample.at >= until) policy.nextKillAt.delete(threadId);
+  for (const [threadId, repeat] of policy.repeats) if (sample.at - repeat.at >= REPEAT_WINDOW_MS) policy.repeats.delete(threadId);
   const kills: ReturnType<typeof decideMemory>['kills'] = [];
   const nothingKillable: string[] = [];
+  const leftRunning: MemoryProcess[] = [];
   for (const [threadId, limit] of targets) {
     const killable = sample.processes.filter(process => process.threadId === threadId && !process.root && process.pid > 0)
       .sort((a, b) => b.bytes - a.bytes);
@@ -110,14 +126,22 @@ export function decideMemory(previous: MemoryPolicy, sample: MemorySample): {
     // process) is not what fills the machine: stopping it only breaks the agent.
     const worthStopping = limit.reason !== 'machine' || killable.reduce((sum, process) => sum + process.bytes, 0) >= machineFloor;
     const victim = worthStopping ? killable[0] : undefined;
+    const repeat = policy.repeats.get(threadId);
+    const same = victim !== undefined && repeat?.exe === victim.exe;
     if (victim === undefined) {
       if (!policy.reportedEmpty.has(threadId)) nothingKillable.push(threadId);
+      policy.reportedEmpty.add(threadId);
+    } else if (same && repeat.count >= REPEATED_STOPS) {
+      // Left running for as long as it keeps the thread over: the window restarts.
+      policy.repeats.set(threadId, { ...repeat, at: sample.at });
+      if (!policy.reportedEmpty.has(threadId)) leftRunning.push(victim);
       policy.reportedEmpty.add(threadId);
     } else if (!policy.nextKillAt.has(threadId)) {
       policy.reportedEmpty.delete(threadId);
       kills.push({ process: victim, ...limit });
       policy.nextKillAt.set(threadId, sample.at + 3000);
+      policy.repeats.set(threadId, { exe: victim.exe, count: same ? repeat.count + 1 : 1, at: sample.at });
     }
   }
-  return { policy, kills, nothingKillable };
+  return { policy, kills, nothingKillable, leftRunning };
 }

@@ -580,7 +580,10 @@ roots and their descendants, once per PID. A separately registered conversation
 owns its subtree. CPU still reports zero, with `cpuMeasured: false`:
 `resources.list` and `resources.usage` carry it as `loadAvailable.cpu`, and
 Resources, the Task manager and the Trace surface print Not available. The automatic memory guard can
-stop the heaviest child tree when a thread exceeds its share. CPU job caps,
+stop the heaviest child tree when a thread exceeds its share, at most once
+every 3 s per thread and 3 times in a row for the same executable; after the
+third it leaves that executable running until the thread has stayed a minute
+without a stop of it (`memory-guard-logic.ts`, log `memory.left-running`). CPU job caps,
 focus guard and audio mute remain Windows-only; Settings and the tour grey
 their controls out when `core.os` is not `windows`.
 

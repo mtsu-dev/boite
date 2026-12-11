@@ -110,7 +110,10 @@ When Boite stops a process, a card "A process was stopped to free memory"
 appears in the notification corner, whichever page or conversation is open.
 It names the process, its size and the limit it crossed, with a Memory
 settings button. Several stops at once list their processes behind the "i". Close it with its X or
-Escape. Memory settings names the conversation's last stop and the limit it
+Escape. A program that comes straight back, such as the agent's browser, is
+stopped at most 3 times in a row; after that Boite leaves it running until
+the conversation stays under its limit for a minute. Once you close the card,
+more stops of the same program in the next minute do not bring it back. Memory settings names the conversation's last stop and the limit it
 crossed, above the caps. Only the owner changes these settings: a paired
 phone cannot.
 

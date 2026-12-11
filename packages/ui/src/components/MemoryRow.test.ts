@@ -132,6 +132,38 @@ test('a stop in a thread off screen, or on another page, still reaches the corne
   } finally { store.detach(); client.close(); }
 });
 
+test.each([true, false])('the same program stopped again soon after a card is put away does not bring it back (chat %s)', async chat => {
+  const client = new FakeClient({ delayMs: 0 }); const store = new Store(); store.attach(client);
+  try {
+    await store.connect(); await store.open('t-trace');
+    const threadId = chat ? store.openThread!.id : store.threads.find(thread => thread.id !== 't-trace')!.id;
+    store.openThread!.memoryEvents = [];
+    mounted = mount(MemoryCorner, { target: document.body, props: { store, chat } });
+    flushSync();
+    const at = Date.now();
+    const stop = (exe: string, after: number) => {
+      client.emitMemory({ threadId, kind: 'killed', reason: 'thread-quota', limitBytes: 256 * 1048576, bytes: 70 * 1048576, exe, state: 'critical', at: at + after });
+      flushSync();
+    };
+    const corner = () => document.querySelector('[data-testid=memory-corner]');
+    stop('chromium', 0);
+    await vi.waitFor(() => expect(corner()).not.toBeNull());
+    document.querySelector<HTMLButtonElement>('[data-testid=memory-row-dismiss]')!.click();
+    flushSync();
+    stop('chromium', 3000);
+    stop('chromium', 6000);
+    await new Promise(resolve => setTimeout(resolve, 20)); flushSync();
+    expect(corner()).toBeNull();
+    // Another program, or the same one a minute after its last stop, is news again.
+    stop('chromium', 66_000);
+    await vi.waitFor(() => expect(corner()).not.toBeNull());
+    document.querySelector<HTMLButtonElement>('[data-testid=memory-row-dismiss]')!.click();
+    flushSync();
+    stop('cargo', 67_000);
+    await vi.waitFor(() => expect(corner()).not.toBeNull());
+  } finally { store.detach(); client.close(); }
+});
+
 /** A stop that lands in the open thread, with the corner following the page as App passes it. */
 async function openThreadStop(events: MemoryEvent[] | undefined) {
   const client = new FakeClient({ delayMs: 0 }); const store = new Store(); store.attach(client);
