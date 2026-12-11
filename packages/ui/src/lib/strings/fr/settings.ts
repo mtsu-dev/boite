@@ -314,6 +314,8 @@ export const fr: Translation = {
     goalTrackerEffortDefault: 'Par défaut',
     numberRange: 'Un nombre entier de {min} à {max}.',
     numberRefused: '{value} a été refusé : le champ revient à {saved}.',
+    numberNotWhole: "Ce n'est pas un nombre entier : le champ revient à {saved}.",
+    reserveRange: '0 pour automatique, ou un nombre entier de {min} à {max}.',
     saved: 'Enregistré',
     core: 'Cœur',
     version: 'Version',

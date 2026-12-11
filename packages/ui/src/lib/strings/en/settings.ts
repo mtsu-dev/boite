@@ -331,6 +331,10 @@ export const strings = {
     numberRange: 'A whole number from {min} to {max}.',
     /** A number field left on a value it refuses goes back to the saved one and says so. */
     numberRefused: '{value} was refused: the field is back on {saved}.',
+    /** Letters, or nothing, left in a number field. */
+    numberNotWhole: 'That is not a whole number: the field is back on {saved}.',
+    /** A memory reserve: 0 leaves it to Boite. */
+    reserveRange: '0 for automatic, or a whole number from {min} to {max}.',
     saved: 'Saved',
     core: 'Core',
     version: 'Version',
