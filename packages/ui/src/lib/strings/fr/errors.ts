@@ -34,6 +34,8 @@ export const fr: Translation = {
     unansweredReadHere: "Cette machine n'a pas répondu à temps : la lecture n'a pas abouti. Réessayez dans un instant.",
     dropped: "La connexion à {machine} a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.",
     droppedHere: "La connexion à cette machine a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.",
+    pairingLinkSpent: 'Ce lien a déjà servi ou a expiré. Sur l’une de vos machines, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil, et utilisez le nouveau code.',
+    threadArchived: 'Ce fil est archivé. Restaurez-le pour vous en servir à nouveau.',
     pairingLink: "Ce n'est pas un lien pour ajouter un appareil. Copiez le lien affiché par Ajouter un appareil sur l'autre machine ; il commence par http et contient ?grant=."
   }
 };

@@ -37,6 +37,10 @@ export const strings = {
     /** A call the connection lost before its answer: it may have been done. */
     dropped: 'The connection to {machine} was lost before it answered. Check whether it was done before trying again.',
     droppedHere: 'The connection to this machine was lost before it answered. Check whether it was done before trying again.',
+    /** A pairing link opened again once it was spent or after it expired. */
+    pairingLinkSpent: 'This link was already used or has expired. On one of your machines, open Settings, Machines and updates, Add a device, and use the new code.',
+    /** An action an archived thread refuses, such as its terminal. */
+    threadArchived: 'This thread is archived. Restore it to use it again.',
     pairingLink: 'That is not a link to add a device. Copy the link shown by Add a device on the other machine; it starts with http and contains ?grant=.'
   }
 } as const;

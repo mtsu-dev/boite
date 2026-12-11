@@ -74,8 +74,12 @@ function knownRefusal(error: unknown, message: string): string | null {
   if (off) return fill(strings.errors.providerOff, { name: off[1]! });
   // The core names the account for its logs; the screen names the agent the user knows.
   if (typeof data?.providerName === 'string' && message.endsWith(' is not logged in')) return fill(strings.errors.signedOut, { name: data.providerName });
+  // The core names the link and the thread for its logs; the screen says what to do in its own language.
+  if (error instanceof RpcFailure && error.code === RpcErrorCode.Unauthorized && message === 'the pairing link was already used, expired, or never issued') return strings.errors.pairingLinkSpent;
+  const refusal = error instanceof RpcFailure ? error.data as { field?: unknown; expected?: unknown } | null | undefined : undefined;
+  const field = refusal?.field;
+  if (field === 'archived' && refusal?.expected === false) return strings.errors.threadArchived;
   // A local ACP command the machine cannot start (`providers.addLocal`, field `command`).
-  const field = error instanceof RpcFailure ? (error.data as { field?: unknown } | undefined)?.field : undefined;
   if (field === 'command') {
     const missing = /^Boite cannot find ([\s\S]+) on this machine$/.exec(message);
     if (missing) return fill(strings.errors.commandNotFound, { command: missing[1]! });

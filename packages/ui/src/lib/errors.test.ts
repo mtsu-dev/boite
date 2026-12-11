@@ -104,3 +104,14 @@ test('a local command the machine cannot start reads in the screen language', ()
   expect(errorText(launcher)).toBe("agent dans le PATH est le script de lancement /usr/bin/agent : indiquez le programme qu'il démarre.");
   setLocaleSetting('en');
 });
+
+test('an archived thread and a spent pairing link read in the screen language, without the thread id', async () => {
+  const archived = new RpcFailure({ code: RpcErrorCode.Refused, message: 'the thread thr_vz5csyey3wcwdmtas7kg is archived', data: { threadId: 'thr_vz5csyey3wcwdmtas7kg', field: 'archived', expected: false } });
+  const spent = new RpcFailure({ code: RpcErrorCode.Unauthorized, message: 'the pairing link was already used, expired, or never issued' });
+  await setLocaleSetting('fr');
+  expect(errorText(archived)).toBe('Ce fil est archivé. Restaurez-le pour vous en servir à nouveau.');
+  expect(errorText(spent)).toMatch(/^Ce lien a déjà servi/);
+  await setLocaleSetting('en');
+  expect(errorText(archived)).toBe('This thread is archived. Restore it to use it again.');
+  expect(errorText(spent)).toMatch(/^This link was already used/);
+});
