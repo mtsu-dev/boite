@@ -137,6 +137,12 @@ function inventory(given: string): Inventory {
       if (['.git', 'node_modules', '.secrets', '.claude-plugin', '.codex-plugin'].includes(entry.name)) continue;
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       const child = join(dir, entry.name);
+      // A link out of the folder is reported whatever it points to: a file there would otherwise vanish without a word.
+      if (entry.isSymbolicLink()) {
+        let target: string | null = null;
+        try { target = realpathSync(child); } catch { /* A broken link is no folder: skipped, as before. */ }
+        if (target !== null && !inside(root, target)) { problems.push(`${child}: link points outside the brain folder`); continue; }
+      }
       if (depth >= 6) { problems.push(`${child}: inventory depth limit reached`); continue; }
       try { if (statSync(child).isDirectory()) walk(child, depth + 1); }
       catch (cause) { problems.push(`${child}: ${messageOf(cause)}`); }
@@ -270,13 +276,25 @@ export class BrainStore {
     status.links = this.links.status(this.#globalRoot());
     if (!config.path) return status;
     try {
-      Object.assign(status, scanBrain(config.path));
+      // The scan turns read too, so the check below costs no second walk of the folder.
+      const { entries, problems } = this.current(config.path);
+      Object.assign(status, { entries, problems: [...problems] });
       // A folder within another repository is not itself a synchronizable brain.
       if (exists(join(config.path, '.git'))) {
         const { head: _head, ...git } = await this.#gitStatus(config.path);
         status.git = git;
       }
     } catch (cause) { status.problems.push(messageOf(cause)); }
+    // What would make every turn fail is said here first: the text over its limit, or an entry file it cannot read.
+    if (config.enabled) {
+      for (const providerId of [undefined, 'claude', 'antigravity']) {
+        try { this.instructions(providerId); } catch (cause) {
+          const problem = messageOf(cause);
+          if (!status.problems.includes(problem)) status.problems.push(problem);
+          break;
+        }
+      }
+    }
     const pullError = this.#core.journal.getSetting('brain.pullError');
     if (typeof pullError === 'string') status.problems.push(pullError);
     return status;
@@ -299,6 +317,8 @@ export class BrainStore {
       blocks.push(`Instructions from ${entry.path}:\n${texts.get(entry.path) ?? read(path, join(path, entry.path))}`);
     }
     const skills = entries.filter(entry => entry.kind === 'skill' && !entry.error && !entry.disableModelInvocation && !listedSkill(listed, join(path, entry.path)));
+    // A folder with nothing to share adds nothing: no header promising instructions.
+    if (blocks.length === 1 && !skills.length) return '';
     if (skills.length) blocks.push('Available skills. Read the named SKILL.md before using a skill.\n' + skills.map(entry => `${entry.name}: ${entry.description}\nFile: ${join(path, entry.path)}`).join('\n'));
     const text = blocks.join('\n\n');
     if (Buffer.byteLength(text) > INSTRUCTIONS_LIMIT) throw refused(`Brain instructions and skill catalog exceed ${INSTRUCTIONS_LIMIT} bytes; reduce the entry files or catalog`);

@@ -12,6 +12,8 @@ export const fr: Translation = {
     readOnlyHint: 'Boite écrit ce texte lui-même. Chaque partie surlignée est une valeur qu\'il remplit pour la conversation.',
     leftOut: 'Retiré : les agents ne reçoivent pas ce bloc.',
     length: '{count} sur {max} caractères',
+    resetTitle: 'Rétablir {block} ?',
+    resetBody: 'Votre modification est perdue et le bloc reprend le texte par défaut de Boite.',
     resetAllTitle: 'Rétablir toutes les instructions de Boite ?',
     resetAllBodyOne: 'Le bloc modifié reprend le texte par défaut de Boite.',
     resetAllBody: 'Les {count} blocs modifiés reprennent le texte par défaut de Boite.',

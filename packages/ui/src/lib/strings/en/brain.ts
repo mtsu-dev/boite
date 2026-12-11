@@ -9,7 +9,8 @@ export const strings = {
     save: 'Connect folder', browse: 'Browse', useFolder: 'Choose this folder',
     enabled: 'Share instructions automatically', enabledHint: 'Adds instructions and the skill catalog to each turn. Manual /skill commands stay available while the folder is connected.',
     disconnect: 'Disconnect', sync: 'Synchronize', working: 'Working',
-    empty: 'Connect your brain', emptyHint: 'Choose the folder with your instructions and skills.',
+    empty: 'Connect your brain', emptyHint: 'Choose the folder with your instructions and skills: an AGENTS.md at its top, and a skills/<name>/SKILL.md for each skill.',
+    guide: 'How to set up a brain folder',
     change: 'Change folder',
     autoPull: 'Pull automatically', onStartup: 'At startup', periodic: 'Periodically', minutes: 'min',
     globalInstructions: 'Global AGENTS.md', globalDetails: 'Connected harnesses',
@@ -18,6 +19,10 @@ export const strings = {
     linked: 'Linked', existing: 'Already linked', blocked: 'Needs attention',
     linkFailure: 'Some global instruction files could not be linked or restored. Check the errors below, then try again.',
     linkErrorDetails: 'Technical details',
+    /** Once, when the brain folder has no AGENTS.md the harness files can link to. */
+    noAgentsMd: 'This brain folder has no AGENTS.md to share. Add one at the top of the folder (a text file of at most 64 KB), or turn Global AGENTS.md off.',
+    /** Under a switch greyed while automatic sharing is off. */
+    needsEnabled: 'Turn on Share instructions automatically to change this.',
     windowsPermission: 'Windows blocked the instruction links. Developer Mode lets Boite create these links without running as administrator.',
     windowsOpen: 'On the computer that holds the brain, press Win+R and open',
     windowsEnable: 'Turn on Developer Mode and accept the Windows confirmation.',
@@ -30,6 +35,15 @@ export const strings = {
     noUpstream: 'Set an upstream branch in Git to enable sync.', dirty: 'Commit your changes in Git before syncing.',
     counts: '{ahead} to send, {behind} to receive', lastSync: 'Last synchronized', never: 'Not synchronized yet',
     upToDate: 'Up to date', noEntries: 'Nothing detected in this category.',
+    noInstructions: 'No AGENTS.md, CLAUDE.md or GEMINI.md at the top of this folder.',
+    noSkills: 'No skills/<name>/SKILL.md in this folder.',
+    entryNoHeader: 'This SKILL.md needs a header with a name and a description, between two --- lines at its top:',
+    entryHeaderExample: '---\nname: my-skill\ndescription: What the skill does and when to use it.\n---',
+    entryTooBig: 'This file is larger than 64 KB, so it is left out. Shorten it or split it.',
+    entryOutside: 'This file links outside the brain folder, so it is left out. Move it into the folder.',
+    tooLarge: 'The instructions and skill catalog are larger than 128 KB together, so turns cannot start with them. Shorten the instruction files or remove skills.',
+    linkOutside: '{path} links outside the brain folder and is left out. Move what it points to into the folder.',
+    tooMany: 'This folder holds more than 500 entries: only the first 500 are listed and shared.',
     missing: 'Update Boite on this machine to connect a brain.',
   }
 } as const;
