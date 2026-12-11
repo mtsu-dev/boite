@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ExternalLink, Plus, TriangleAlert, X } from '@lucide/svelte';
+  import { ExternalLink, Folder, Plus, TriangleAlert, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import { MCP_PRESETS, mcpEnvKey, mcpHttpOriginChanged, type McpOAuthConfig, type McpPreset, type McpPresetField, type McpScope, type McpServer, type McpServerInput, type McpTransport, type Os, type Project } from '@boite/contracts';
   import { errorText } from '../lib/errors';
@@ -10,7 +10,7 @@
   import SettingsSection from './SettingsSection.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
 
-  let { server, preset, defaultName, projects, os, encrypted = true, needs = null, checkFolder, onsave, oncancel }: {
+  let { server, preset, defaultName, projects, os, encrypted = true, needs = null, checkFolder, pickFolder, onsave, oncancel }: {
     server?: McpServer;
     preset?: McpPreset;
     defaultName?: string;
@@ -21,6 +21,8 @@
     needs?: string | null;
     /** Whether a folder is there on the machine: a root directory that is not is refused before saving. */
     checkFolder?: (path: string) => Promise<boolean>;
+    /** The system's folder dialog, given only when this window sits on the machine the server runs on. */
+    pickFolder?: (current: string) => Promise<string | null>;
     onsave: (input: McpServerInput) => Promise<void>;
     oncancel: () => void;
   } = $props();
@@ -61,6 +63,14 @@
       ...(secret ?? []).map(key => ({ id: ++sequence, key, value: '', secret: true, savedKey: key })),
       ...fields.filter(field => field.target === target).map(field => ({ id: ++sequence, key: field.key, value: '', secret: true, prefix: field.prefix })),
     ];
+  }
+
+  /** What a root directory looks like on the machine the server runs on. */
+  const folderExample = $derived(os === 'windows' ? 'C:\\Users\\you\\Projects' : os === 'macos' ? '/Users/you/Projects' : '/home/you/projects');
+
+  async function browseRoot(key: string) {
+    const picked = await pickFolder?.(presetArgs[key]?.trim() ?? '');
+    if (picked) { presetArgs[key] = picked; error = ''; }
   }
 
   function fieldLabel(field: McpPresetField): string {
@@ -211,7 +221,12 @@
       {#each fields as field (field.key)}
         <label class="input-field">
           <span>{fieldLabel(field)}{#if !field.required} <small>{t.optional}</small>{/if}</span>
-          {#if field.target === 'arg'}
+          {#if field.target === 'arg' && field.key === 'root'}
+            <div class="folder-field">
+              <input required={field.required} placeholder={folderExample} spellcheck="false" bind:value={presetArgs[field.key]} />
+              {#if pickFolder}<button type="button" data-testid="mcp-root-browse" disabled={pending} onclick={() => void browseRoot(field.key)}><Folder size={15} /><span class="ui-label">{strings.brain.browse}</span></button>{/if}
+            </div>
+          {:else if field.target === 'arg'}
             <input required={field.required} bind:value={presetArgs[field.key]} />
           {:else}
             {@const entry = (field.target === 'header' ? headers : env).find(item => item.key === field.key)}
@@ -298,6 +313,8 @@
   legend, .input-field span { color: var(--color-foreground); font-size: var(--text-sm); font-weight: 550; }
   legend { padding: 0; margin-bottom: var(--space-2); }
   .input-field input, textarea, .entry > input { width: 100%; min-width: 0; }
+  .folder-field { display: flex; gap: var(--space-2); min-width: 0; }
+  .folder-field button { flex: none; }
   textarea { resize: vertical; }
   small { color: var(--color-subtle); font-weight: normal; }
   .launch-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-3); align-items: start; }

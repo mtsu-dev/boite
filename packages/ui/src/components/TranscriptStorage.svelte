@@ -73,9 +73,28 @@
     if (mode === 'custom') open = true;
   }
 
-  function setDays(field: keyof TranscriptPolicy, text: string): void {
-    const value = text.trim() === '' ? null : Math.min(TRANSCRIPT_DAYS_MAX, Math.max(0, Math.floor(Number(text))));
-    edited = { ...custom, [field]: value !== null && Number.isFinite(value) ? value : null };
+  /** A delay typed out of range, or letters: said under the table, never clamped or read as never. */
+  let invalid = $state<{ field: keyof TranscriptPolicy; text: string } | null>(null);
+  /** A delay left out of range: the field went back to the custom value, and the line says what was refused. */
+  let refused = $state<{ text: string; back: string } | null>(null);
+
+  function setDays(field: keyof TranscriptPolicy, input: HTMLInputElement): void {
+    refused = null;
+    const text = input.value.trim();
+    // Letters leave a number field empty, with its validity saying why.
+    if (input.validity?.badInput) { invalid = { field, text: '' }; return; }
+    const value = text === '' ? null : Number(text);
+    if (value !== null && (!Number.isInteger(value) || value < 0 || value > TRANSCRIPT_DAYS_MAX)) { invalid = { field, text }; return; }
+    invalid = null;
+    edited = { ...custom, [field]: value };
+  }
+
+  function leaveDays(field: keyof TranscriptPolicy, input: HTMLInputElement): void {
+    if (invalid?.field !== field) return;
+    const back = custom[field];
+    refused = { text: invalid.text, back: back === null ? words.never : String(back) };
+    invalid = null;
+    input.value = back === null ? '' : String(back);
   }
 
   async function apply(): Promise<void> {
@@ -157,7 +176,7 @@
             <span class="subtle" data-testid="transcript-progress">{fill(words.finished, { size: bytes(progress.freedBytes) })}</span>
           {/if}
         </div>
-        <button type="button" class="primary" data-testid="transcript-apply" disabled={!dirty || saving || measuring || store.connection !== 'ready'} onclick={() => void apply()}>
+        <button type="button" class="primary" data-testid="transcript-apply" disabled={!dirty || invalid !== null || saving || measuring || store.connection !== 'ready'} onclick={() => void apply()}>
           <span class="ui-label">{preview && preview.erase.threads > 0 && dirty ? fill(words.applyErases, { count: String(preview.erase.threads) }) : words.apply}</span>
         </button>
       </div>
@@ -181,12 +200,17 @@
               <span role="cell" class:on={picked === mode} class:never={value === null}>
                 {#if mode === 'custom' && picked === 'custom'}
                   <label class="days"><input type="number" inputmode="numeric" min="0" max={TRANSCRIPT_DAYS_MAX} step="1" placeholder={words.never} aria-label={words.fields[field].label}
-                    data-testid="transcript-custom-{field}" value={value ?? ''} oninput={event => setDays(field, event.currentTarget.value)} /><span>{words.dayUnit}</span></label>
+                    data-testid="transcript-custom-{field}" aria-invalid={invalid?.field === field} value={value ?? ''} oninput={event => setDays(field, event.currentTarget)} onchange={event => leaveDays(field, event.currentTarget)} /><span>{words.dayUnit}</span></label>
                 {:else}{cell(value)}{/if}
               </span>
             {/each}
           </div>
         {/each}
+        {#if invalid}
+          <p class="field-error" data-testid="transcript-days-error">{strings.settings.deleted.retentionError}</p>
+        {:else if refused}
+          <p class="field-error" role="alert" data-testid="transcript-days-error">{fill(refused.text ? strings.settings.numberRefused : strings.settings.numberNotWhole, { value: refused.text, saved: refused.back })} {strings.settings.deleted.retentionError}</p>
+        {/if}
         <div class="tr always" role="row">
           <span role="rowheader"><Lock size={12} strokeWidth={2} /> {words.usage}</span>
           <span role="cell" class="span">{words.usageKept}</span>
@@ -251,6 +275,8 @@
   .always .span { grid-column: 2 / -1; }
   .days { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-subtle); font-size: var(--text-sm); }
   .days input { width: 84px; height: 28px; text-align: right; }
+  .days input[aria-invalid='true'] { border-color: var(--color-danger); }
+  .field-error { margin: var(--space-1) 0; color: var(--color-danger); font-size: var(--text-sm); }
 
   .unlinked { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3); padding-block: var(--space-3); border-top: 1px solid var(--color-border); }
   .unlinked > span { flex: 1; min-width: 0; }

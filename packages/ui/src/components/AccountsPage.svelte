@@ -793,6 +793,8 @@
     background: transparent;
     box-shadow: none;
     font-weight: normal;
+    /* A button keeps its words on one line; this one's need line wraps like the rows without a fold. */
+    white-space: normal;
   }
   button.summary:hover { background: var(--color-hover); }
   .summary:active:not(:disabled) { transform: none; }
@@ -873,12 +875,12 @@
   .pending-effort { color: var(--color-muted-foreground); font-size: var(--text-sm); text-transform: capitalize; padding: 2px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 
 
-  /* Phones never reach this page. Beside the settings nav a small window leaves
-     the row about 480 px, where the action drops under the name. */
+  /* Beside the settings nav a small window leaves the row about 480 px, and a
+     phone less: the action drops under the name, and its buttons wrap inside the row. */
   @media (max-width: 900px) {
     .line, .member-line { flex-wrap: wrap; }
     .line .summary { flex: 1 1 200px; }
-    .line .act { margin-left: auto; }
+    .line .act { flex: 0 1 auto; min-width: 0; margin-left: auto; }
     .member-line .act { order: 3; flex-basis: 100%; justify-content: flex-start; }
     .details { margin-left: 0; }
     .fact { grid-template-columns: 1fr; gap: 2px; }

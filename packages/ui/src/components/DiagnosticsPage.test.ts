@@ -235,6 +235,27 @@ test('a problem of a known kind reads in the app\'s language, the machine\'s lin
   }
 });
 
+test('a sign-in problem names the provider of its account', async () => {
+  await setLocaleSetting('fr');
+  const problem = { origin: 'core', source: 'accounts', event: 'account.status', level: 'warn', count: 1, firstAt: Date.now() - 3_600_000, lastAt: Date.now() - 3_600_000, message: 'Account acc_1 of opencode went from unknown to unauthenticated', threadIds: [], providerId: 'opencode' };
+  const call = vi.fn(async (method: string) => {
+    if (method === 'diagnostics.summary') return { problems: [problem], counts: { debug: 26, info: 125, warn: 1, error: 0 } };
+    if (method === 'core.logs') return [];
+    return new Promise(() => {});
+  });
+  const providerOf = (id: string) => id === 'opencode' ? { id, name: 'OpenCode' } : undefined;
+  const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null, providerOf } as unknown as Store;
+  try {
+    running = mount(DiagnosticsPage, { target: document.body, props: { store } });
+    await settle();
+    const row = document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-problem]')!;
+    expect(row.querySelector('.name')?.textContent).toBe('Un compte OpenCode n’est plus connecté, ou sa connexion ne fonctionne plus.');
+    expect(document.body.textContent).toContain('125 infos');
+  } finally {
+    await setLocaleSetting('en');
+  }
+});
+
 test('a count of one takes the singular word: "1 detail", never "1 details"', async () => {
   const environment = { version: '2.4.0', channel: 'stable', platform: 'linux', osRelease: '6.8', arch: 'x64', uptimeMs: 60_000 };
   const call = vi.fn(async (method: string) => {

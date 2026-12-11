@@ -370,6 +370,8 @@
   .machines-page > :global(*) { max-width: var(--settings-width); }
   /* The windows cards' machine, over their first title's room. */
   .cards-scope { display: flex; margin: var(--space-8) 0 0; }
+  /* A phone wraps that title onto a second line, which grows up over the caption: leave it a line of its own. */
+  @media (max-width: 720px) { .cards-scope { padding-bottom: var(--card-head); } }
   .connections-section { scroll-margin-top: 24px; }
   .connections-section > :global(.card) { margin-bottom: 20px; }
 

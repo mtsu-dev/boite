@@ -7,6 +7,7 @@ import { archiveThread } from '../lib/archive';
 import type { FakeClient } from '../lib/fake-client';
 import { workspace } from '../lib/workspace.svelte';
 import { strings } from '../lib/strings';
+import { voice as voicePrefs } from '../lib/voice-prefs.svelte';
 
 /** The phone has no General page: the archive it can fill must be reachable from its own settings list. */
 
@@ -161,7 +162,11 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   expect(query('[data-testid=settings-tab-appearance-value]').textContent).toBe(`${strings.settings.themeSystem} · ${strings.settings.languageNames.en}`);
   expect(query('[data-testid=mobile-settings-connection-value]').textContent?.trim()).not.toBe('');
   await waitFor(shown('settings-tab-voice-value'));
-  expect([strings.settings.homeOn, strings.settings.homeOff]).toContain(query('[data-testid=settings-tab-voice-value]').textContent);
+  // Dictation switched on reads On with an engine ready and Not set up without one; Off only follows the switch.
+  expect([strings.settings.homeOn, strings.settings.homeNotSetUp]).toContain(query('[data-testid=settings-tab-voice-value]').textContent);
+  voicePrefs.setEnabled(false);
+  await waitFor(() => query('[data-testid=settings-tab-voice-value]').textContent === strings.settings.homeOff);
+  voicePrefs.setEnabled(true);
   // The rows stand under the desktop's four family heads, Advanced named like the others.
   expect([...document.querySelectorAll<HTMLElement>('[data-testid=mobile-settings-home] [data-testid=settings-family]')].map(family => [family.dataset.family, family.querySelector('h2')?.textContent ?? null])).toEqual([
     ['app', 'App'], ['agents', 'Agents'], ['connections', 'Connections'], ['advanced', 'Advanced']

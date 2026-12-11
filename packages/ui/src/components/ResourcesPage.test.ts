@@ -71,6 +71,36 @@ test('saves a percentage by itself and can return the quota and reserve to auto'
   expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9728));
 });
 
+test('a field left out of its range says so under itself, goes back to the saved value, and the others keep saving', async () => {
+  await setup();
+  const save = vi.spyOn(store, 'saveSettings');
+  const field = (name: string) => document.querySelector<HTMLInputElement>(`[data-testid=${name}]`)!;
+  function input(name: string, value: string) {
+    field(name).value = value; field(name).dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  input('memory-reserve', '20');
+  await settle();
+  expect(document.querySelector('[data-testid=limit-error-reserve]')?.textContent).toBe(strings.settings.reserveRange.replace('{min}', '256').replace('{max}', '1048576'));
+  field('memory-reserve').dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(field('memory-reserve').value).toBe('0');
+  expect(document.querySelector('[data-testid=limit-error-reserve]')?.textContent).toContain('20 was refused: the field is back on 0.');
+  // No raw core refusal: what reached the core was the saved reserve.
+  expect(save).not.toHaveBeenCalledWith(expect.objectContaining({ memoryReserveMb: 20 }));
+  input('memory-budget', '101');
+  field('memory-budget').dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(field('memory-budget').value).toBe('60');
+  expect(document.querySelector('[data-testid=limit-error-budget]')?.textContent).toContain('101 was refused');
+  input('memory-cap', '4096');
+  field('memory-cap').dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(save).toHaveBeenLastCalledWith({ agentCpuCapPercent: 75, agentMemoryBudgetPercent: 60, threadMemoryCapMb: 4096, memoryReserveMb: 0 });
+  input('memory-cap', '999999999999');
+  await settle();
+  expect(document.querySelector('[data-testid=limit-error-cap]')?.textContent).toBe('A whole number from 0 to 1048576.');
+});
+
 test('memory protection toggles immediately, keeps configured values and explains auto sizing', async () => {
   await setup();
   const toggle = document.querySelector<HTMLInputElement>('[data-testid=setting-memory-protection]')!;

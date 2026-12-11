@@ -45,6 +45,7 @@ export const fr: Translation = {
     tiers: { fast: 'Petit téléchargement', balanced: 'Rapide et précis', accurate: 'Le plus précis', live: 'Texte en direct' },
     download: 'Télécharger', downloading: 'Téléchargement', remove: 'Supprimer {model}',
     link: 'Ajouter depuis un lien', linkPlaceholder: 'https://huggingface.co/.../ggml-model.bin',
+    linkInvalid: "Entrez un lien https vers un fichier de modèle Whisper ggml, sans nom d'utilisateur ni mot de passe.",
     linkHint: 'Un lien https vers un fichier ggml de whisper.cpp, comme ceux de huggingface.co/ggerganov/whisper.cpp.',
     add: 'Ajouter',
     advanced: 'Avancé', executable: 'Exécutable Whisper', modelPath: 'Fichier du modèle',

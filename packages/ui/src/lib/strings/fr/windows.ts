@@ -29,7 +29,7 @@ export const fr: Translation = {
       remove: 'Retirer', removeTitle: 'Ne plus autoriser {process} ?', removeBody: 'Les agents du projet {project} demanderont de nouveau votre accord avant de capturer {process}.',
       exclusionsHeading: 'Fenêtres jamais montrées aux agents', exclusionsIntro: 'Aucun agent ne peut capturer les fenêtres de ces exécutables, même avec votre accord. Indiquez leur nom ou leur chemin.',
       always: "Les gestionnaires de mots de passe et l'écran de connexion sont toujours exclus : {list}.",
-      add: 'Ajouter', addLabel: "Nom ou chemin de l'exécutable", placeholder: 'game.exe ou C:\\Games\\game.exe',
+      add: 'Ajouter', addLabel: "Nom ou chemin de l'exécutable", placeholder: { windows: 'game.exe ou C:\\Games\\game.exe', linux: 'game ou /usr/bin/game', macos: 'Game ou /Applications/Game.app' },
       none: 'Aucune application ajoutée.', removeExclusion: 'Ne plus exclure {name}',
       exclusionListed: '{name} est déjà dans la liste.', exclusionLong: 'Un nom ou un chemin compte {count} caractères au plus.'
     }

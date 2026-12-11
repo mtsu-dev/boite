@@ -36,6 +36,13 @@
   }
   const info = $derived(infoOf(page));
   const picks = $derived(kind === 'machine' ? picker : undefined);
+  /** The line around the machine's name, so the name never breaks at its hyphen ("bsw-" then "03"). */
+  const named = $derived.by(() => {
+    if (!scope || kind !== 'machine') return null;
+    const [before = '', after = ''] = (scopeTemplate ?? strings.settings.scopeMachine).split('{machine}');
+    if (!scope.startsWith(before) || !scope.endsWith(after) || scope.length <= before.length + after.length) return null;
+    return { before, name: scope.slice(before.length, scope.length - after.length), after };
+  });
 </script>
 
 <div class="heading" class:mobile class:quota class:section>
@@ -49,7 +56,7 @@
     <p class="scope page-scope" class:picks data-testid={mobile ? 'mobile-settings-page-scope' : 'settings-scope'} data-scope={kind}>
       {#if kind === 'device'}<MonitorSmartphone size={14} strokeWidth={1.75} aria-hidden="true" />
       {:else if !picks}<Monitor size={14} strokeWidth={1.75} aria-hidden="true" />{/if}
-      {#if picks}{@render picks(scopeTemplate ?? strings.settings.scopeMachine)}{:else}<span class="ui-label">{scope}</span>{/if}
+      {#if picks}{@render picks(scopeTemplate ?? strings.settings.scopeMachine)}{:else if named}<span class="ui-label">{named.before}<span class="machine-name">{named.name}</span>{named.after}</span>{:else}<span class="ui-label">{scope}</span>{/if}
     </p>
   {/if}
 </div>
@@ -62,6 +69,7 @@
   .mobile.quota .title { margin-right: 54px; }
   .mobile .page-scope { min-width: 0; margin: 2px 0 0; color: var(--color-subtle); line-height: 1.3; }
   .page-scope > .ui-label { min-width: 0; overflow-wrap: anywhere; }
+  .machine-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   .page-scope > :global(svg) { flex: none; }
   .scope :global(.trigger.text) { margin: -2px 0; color: var(--color-foreground); box-shadow: inset 0 0 0 1px var(--color-edge); }
   .scope :global(.pick-name) { overflow: hidden; max-width: 28ch; text-overflow: ellipsis; white-space: nowrap; }

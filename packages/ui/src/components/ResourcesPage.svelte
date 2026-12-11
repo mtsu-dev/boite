@@ -4,7 +4,7 @@
   import { untrack } from 'svelte';
   import type { ThreadId } from '@boite/contracts';
   import { bytes, duration } from '../lib/format';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import StatusMark from './StatusMark.svelte';
   import SaveStatus from './SaveStatus.svelte';
@@ -23,9 +23,31 @@
   /** Only Windows caps the agents' CPU (a Job Object): elsewhere the field says so and stays put. */
   const offWindows = $derived(!!store.core && store.core.os !== 'windows');
   let confirming = $state<ThreadId | null>(null);
+  /** Each field's range, the core's own (`settings-validation.ts`): the reserve also takes 0 for automatic. */
+  type LimitKey = 'cpu' | 'budget' | 'cap' | 'reserve';
+  const RANGES: Record<LimitKey, { min: number; max: number }> = { cpu: { min: 0, max: 100 }, budget: { min: 10, max: 90 }, cap: { min: 0, max: 1048576 }, reserve: { min: 256, max: 1048576 } };
+  const valueOf = (key: LimitKey): unknown => key === 'cpu' ? cpuCap : key === 'budget' ? memoryBudget : key === 'cap' ? memoryCap : memoryReserve;
+  const inRange = (key: LimitKey) => whole(valueOf(key), RANGES[key].min, RANGES[key].max) || (key === 'reserve' && memoryReserve === 0);
+  const rangeText = (key: LimitKey) => key === 'reserve'
+    ? fill(strings.settings.reserveRange, { min: String(RANGES.reserve.min), max: String(RANGES.reserve.max) })
+    : fill(strings.settings.numberRange, { min: String(RANGES[key].min), max: String(RANGES[key].max) });
+  /** A value a field refused when it was left: the field went back to the saved number, and says what was refused under it. */
+  let refused = $state<{ key: LimitKey; value: string } | null>(null);
+  /** Left with a value it refuses, a field goes back to what the core has, so the other fields keep saving. */
+  function leave(key: LimitKey, input: HTMLInputElement) {
+    const settings = store.settings;
+    if (!settings || (inRange(key) && !input.validity?.badInput)) return;
+    refused = { key, value: input.validity?.badInput ? '' : input.value };
+    if (key === 'cpu') cpuCap = settings.agentCpuCapPercent ?? 75;
+    else if (key === 'budget') memoryBudget = settings.agentMemoryBudgetPercent ?? 60;
+    else if (key === 'cap') memoryCap = settings.threadMemoryCapMb ?? 0;
+    else memoryReserve = settings.memoryReserveMb ?? 0;
+    // The bound number may not have changed, so letters would stay on screen; an automatic cap shows empty.
+    input.value = key === 'cap' && memoryCap === 0 ? '' : String(valueOf(key));
+  }
   const limitsSave = new Autosave(async () => {
     if (!await store.saveSettings({ agentCpuCapPercent: cpuCap, ...(memoryEnabled ? { agentMemoryBudgetPercent: memoryBudget, threadMemoryCapMb: memoryCap, memoryReserveMb: memoryReserve } : {}) })) throw new Error('');
-  }, () => whole(cpuCap, 0, 100) && (!memoryEnabled || whole(memoryBudget, 10, 90) && whole(memoryCap, 0) && whole(memoryReserve, 0)) ? null : strings.settings.autosave.invalid);
+  }, () => inRange('cpu') && (!memoryEnabled || inRange('budget') && inRange('cap') && inRange('reserve')) ? null : strings.settings.autosave.invalid);
   $effect(() => () => void limitsSave.flush());
 
   async function kill(threadId: ThreadId) {
@@ -62,6 +84,11 @@
   });
 </script>
 
+{#snippet fieldError(key: LimitKey)}
+  {#if !inRange(key)}<span class="field-error" data-testid="limit-error-{key}">{rangeText(key)}</span>
+  {:else if refused?.key === key}<span class="field-error" role="alert" data-testid="limit-error-{key}">{refused.value ? fill(strings.settings.numberRefused, { value: refused.value, saved: String(valueOf(key)) }) : fill(strings.settings.numberNotWhole, { saved: String(valueOf(key)) })} {rangeText(key)}</span>{/if}
+{/snippet}
+
 <!-- Settings' header names the page, on a desktop and a phone alike. -->
 <div class="page" data-testid="resources-page">
 
@@ -76,17 +103,21 @@
     </label>
     {#if memoryEnabled && lastStop}<p class="hint" data-testid="memory-last-stop">{lastStop}</p>{/if}
     <form onsubmit={(event) => { event.preventDefault(); void limitsSave.flush(); }} {...typed(limitsSave)}>
-      <label><span class="name"><span class="ui-label">{strings.settings.agentCpuCapPercent}</span><InfoTip topic={strings.settings.agentCpuCapPercent} text={strings.settings.agentCpuCapHint} /></span><input disabled={offWindows} aria-label={strings.settings.agentCpuCapPercent} data-testid="cpu-cap" type="number" min="0" max="100" required bind:value={cpuCap} />
+      <label><span class="name"><span class="ui-label">{strings.settings.agentCpuCapPercent}</span><InfoTip topic={strings.settings.agentCpuCapPercent} text={strings.settings.agentCpuCapHint} /></span><input disabled={offWindows} aria-label={strings.settings.agentCpuCapPercent} data-testid="cpu-cap" aria-invalid={!inRange('cpu')} oninput={() => { refused = null; }} onchange={(event) => leave('cpu', event.currentTarget)} type="number" min="0" max="100" required bind:value={cpuCap} />
+        {@render fieldError('cpu')}
         {#if offWindows}<span class="hint" data-testid="cpu-cap-windows-only">{strings.protection.windowsOnly}</span>{/if}
       </label>
-      <label><span class="name"><span class="ui-label">{strings.settings.agentMemoryBudgetPercent}</span><InfoTip topic={strings.settings.agentMemoryBudgetPercent} text={strings.settings.agentMemoryBudgetHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.agentMemoryBudgetPercent} data-testid="memory-budget" type="number" min="10" max="90" step="1" required bind:value={memoryBudget} />
+      <label><span class="name"><span class="ui-label">{strings.settings.agentMemoryBudgetPercent}</span><InfoTip topic={strings.settings.agentMemoryBudgetPercent} text={strings.settings.agentMemoryBudgetHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.agentMemoryBudgetPercent} data-testid="memory-budget" aria-invalid={!inRange('budget')} oninput={() => { refused = null; }} onchange={(event) => leave('budget', event.currentTarget)} type="number" min="10" max="90" step="1" required bind:value={memoryBudget} />
+        {@render fieldError('budget')}
         {#if memoryEnabled && store.memory}<span class="hint" data-testid="memory-budget-resolved">{strings.resources.resolved(store.memory.limits.budgetMb)}</span>{/if}
       </label>
-      <label><span class="name"><span class="ui-label">{strings.settings.threadMemoryCapMb}</span><InfoTip topic={strings.settings.threadMemoryCapMb} text={strings.settings.threadMemoryCapHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.threadMemoryCapMb} data-testid="memory-cap" type="number" min="0" placeholder={store.memory ? strings.resources.auto(store.memory.limits.threadMemoryCapMb) : undefined} bind:value={() => memoryCap || null, (value) => { memoryCap = value ?? 0; }} />
+      <label><span class="name"><span class="ui-label">{strings.settings.threadMemoryCapMb}</span><InfoTip topic={strings.settings.threadMemoryCapMb} text={strings.settings.threadMemoryCapHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.threadMemoryCapMb} data-testid="memory-cap" aria-invalid={!inRange('cap')} oninput={() => { refused = null; }} onchange={(event) => leave('cap', event.currentTarget)} type="number" min="0" max="1048576" placeholder={store.memory ? strings.resources.auto(store.memory.limits.threadMemoryCapMb) : undefined} bind:value={() => memoryCap || null, (value) => { memoryCap = value ?? 0; }} />
+        {@render fieldError('cap')}
         {#if memoryEnabled && memoryCap === 0 && store.memory}<span class="hint" data-testid="memory-cap-auto">{strings.resources.auto(store.memory.limits.threadMemoryCapMb)}</span>
         {:else if memoryEnabled && store.memory && memoryCap > store.memory.limits.budgetMb}<span class="hint" data-testid="memory-cap-capped">{strings.resources.capped(store.memory.limits.budgetMb)}</span>{/if}
       </label>
-      <label><span class="name"><span class="ui-label">{strings.settings.memoryReserveMb}</span><InfoTip topic={strings.settings.memoryReserveMb} text={strings.settings.memoryReserveHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.memoryReserveMb} data-testid="memory-reserve" type="number" min="0" required bind:value={memoryReserve} />
+      <label><span class="name"><span class="ui-label">{strings.settings.memoryReserveMb}</span><InfoTip topic={strings.settings.memoryReserveMb} text={strings.settings.memoryReserveHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.memoryReserveMb} data-testid="memory-reserve" aria-invalid={!inRange('reserve')} oninput={() => { refused = null; }} onchange={(event) => leave('reserve', event.currentTarget)} type="number" min="0" max="1048576" required bind:value={memoryReserve} />
+        {@render fieldError('reserve')}
         {#if memoryEnabled && memoryReserve === 0 && store.memory}<span class="hint" data-testid="memory-reserve-auto">{strings.resources.auto(store.memory.limits.memoryReserveMb)}</span>{/if}
       </label>
     </form>
@@ -168,6 +199,8 @@
   form label { display: grid; gap: 6px; justify-items: start; }
   /* A field that cannot act here (memory guard off, a CPU cap off Windows) reads as such, like a disabled switch. */
   form input:disabled { opacity: .45; cursor: not-allowed; }
+  form input[aria-invalid='true'] { border-color: var(--color-danger); }
+  .field-error { color: var(--color-danger); font-size: var(--text-sm); }
   form .name { display: inline-flex; align-items: center; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   /* A PID and a run time are figures, not code: the sans in tabular figures, at the size of the name beside them. */
   td { font-size: var(--text-sm); }

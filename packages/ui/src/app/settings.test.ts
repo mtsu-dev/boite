@@ -284,6 +284,11 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   field.value = 'background compaction';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Background compaction')));
+  // A broad word lists every match, past the first dozen, from more than one page.
+  field.value = 'e';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => document.querySelectorAll('[data-testid=settings-search-result]').length > 12);
+  expect(new Set([...document.querySelectorAll('[data-testid=settings-search-result] .trail')].map((trail) => trail.textContent?.split(' ')[0])).size).toBeGreaterThan(1);
   field.value = 'font';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => document.querySelector('[data-testid=settings-search-results]') !== null);

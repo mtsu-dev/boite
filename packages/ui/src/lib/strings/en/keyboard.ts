@@ -30,6 +30,7 @@ export const strings = {
     replace: 'Move it here',
     needsModifier: 'Hold Ctrl, Alt or Win with the key. A key alone, or with Shift only, is typing.',
     wheelNeedsModifier: 'Hold Ctrl, Alt or Win while you turn the wheel. The wheel alone, or with Shift only, scrolls.',
+    alreadyHas: 'This command already has {keys}.',
     wheelOnly: 'This one runs on the wheel: hold the keys, then turn it.',
     wheelHint: 'In the desktop app. Wheel up enlarges, wheel down shrinks.',
     noMatch: 'No command matches.',

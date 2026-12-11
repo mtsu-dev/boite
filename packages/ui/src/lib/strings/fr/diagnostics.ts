@@ -10,7 +10,7 @@ export const fr: Translation = {
     system: 'Système',
     uptime: 'Cœur lancé depuis',
     lastDay: 'Dernières 24 heures',
-    levels: { debug: 'détails', info: 'info', warn: 'avertissements', error: 'erreurs' },
+    levels: { debug: 'détails', info: 'infos', warn: 'avertissements', error: 'erreurs' },
     levelOne: { debug: 'détail', info: 'info', warn: 'avertissement', error: 'erreur' },
     files: 'Fichiers de journal',
     about: 'Cette machine',
@@ -47,6 +47,12 @@ export const fr: Translation = {
       'startup.listen-failed': 'Boite n’a pas pu ouvrir son port au démarrage.',
       'turn.failed.stderr': 'Un agent s’est arrêté sur une erreur.',
       'turn.settlement.abandoned': 'Un tour terminé n’a pas pu être enregistré en entier.',
+    },
+    providerEvents: {
+      'account.status': 'Un compte {provider} n’est plus connecté, ou sa connexion ne fonctionne plus.',
+      'account.auth-rejected': '{provider} a refusé la connexion d’un compte.',
+      'account.login.failed': 'Une connexion à {provider} n’a pas abouti.',
+      'quota.read-failed': 'Les limites d’utilisation d’un compte {provider} n’ont pas pu être lues.',
     },
     /** Over the machine's own line, under an expanded problem. */
     logLine: 'Ligne du journal',

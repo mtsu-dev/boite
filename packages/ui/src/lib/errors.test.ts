@@ -84,3 +84,14 @@ test('a call the connection lost reads as plain words in the app language, not a
   await setLocaleSetting('fr');
   expect(errorText(failure, 'studio')).toBe("La connexion à studio a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.");
 });
+
+test('a local command the machine cannot start reads in the screen language', () => {
+  const missing = new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'Boite cannot find not-a-binary on this machine', data: { field: 'command', expected: 'a program this machine can start' } });
+  setLocaleSetting('en');
+  expect(errorText(missing)).toBe('Boite cannot find not-a-binary on this machine.');
+  setLocaleSetting('fr');
+  expect(errorText(missing)).toBe('Boite ne trouve pas not-a-binary sur cette machine.');
+  const launcher = new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'agent on PATH is the launcher script /usr/bin/agent: enter the program it starts', data: { field: 'command', expected: 'a program this machine can start' } });
+  expect(errorText(launcher)).toBe("agent dans le PATH est le script de lancement /usr/bin/agent : indiquez le programme qu'il démarre.");
+  setLocaleSetting('en');
+});

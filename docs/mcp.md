@@ -9,7 +9,8 @@ Only the owner opens this page; a paired device does not have it.
 1. Choose **Add** next to a server in **Server catalog**. A server that runs
    on your machine says what it needs there: Node.js (`npx`) or uv (`uvx`).
 2. Enter any directory or credentials the form requests. A root directory
-   must be a folder that exists on the machine, or the form says so. For HTTP
+   must be a folder that exists on the machine, or the form says so; in the
+   desktop app on that machine, **Browse** picks it in the folder dialog. For HTTP
    servers, paste the token directly when adding or editing: the Settings form
    adds the expected authorization scheme (`Bearer `) when none is present, and
    keeps any scheme you include explicitly. Gmail, Linear, Notion, Sentry,

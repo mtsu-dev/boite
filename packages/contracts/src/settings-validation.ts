@@ -334,7 +334,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   },
   warmProcessMinutes: amount('warmProcessMinutes') as FieldRule<'warmProcessMinutes'>,
   agentCpuCapPercent: amount('agentCpuCapPercent', 100) as FieldRule<'agentCpuCapPercent'>,
-  threadMemoryCapMb: amount('threadMemoryCapMb') as FieldRule<'threadMemoryCapMb'>,
+  threadMemoryCapMb: amount('threadMemoryCapMb', 1048576) as FieldRule<'threadMemoryCapMb'>,
   agentMemoryBudgetPercent: value => typeof value === 'number' && Number.isInteger(value) && value >= 10 && value <= 90 ? value
     : refuse('agentMemoryBudgetPercent must be an integer between 10 and 90'),
   autoGoals: bool('autoGoals') as FieldRule<'autoGoals'>,

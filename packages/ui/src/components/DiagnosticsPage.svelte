@@ -7,7 +7,7 @@
   import { tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { ChevronDown, ChevronRight, FileDown, Bug } from '@lucide/svelte';
-  import { ATTACHMENT_MAX_BYTES, buildTrack, formatLogDuration, LOG_LEVELS, type CoreLogLevel, type CoreLogRecord, type CoreLogsQuery, type DiagnosticsFileExport, type DiagnosticSummary, type LogOrigin } from '@boite/contracts';
+  import { ATTACHMENT_MAX_BYTES, buildTrack, formatLogDuration, LOG_LEVELS, type CoreLogLevel, type CoreLogRecord, type CoreLogsQuery, type DiagnosticsFileExport, type DiagnosticProblem, type DiagnosticSummary, type LogOrigin } from '@boite/contracts';
   import InfoTip from './InfoTip.svelte';
   import Menu from './Menu.svelte';
   import DiagnosticsReport from './DiagnosticsReport.svelte';
@@ -279,7 +279,12 @@
   /** Errors and warnings of the last day: the status line's tone. */
   let tone = $derived(!summary?.counts ? null : summary.counts.error > 0 ? 'error' : summary.counts.warn > 0 ? 'warn' : 'ok');
   /** A problem in this app's language when its kind is known; the machine's English line otherwise, and always in its detail. */
-  const problemTitle = (event: string, message: string): string => (s.events as Record<string, string | undefined>)[event] ?? message;
+  const problemTitle = (problem: DiagnosticProblem): string => {
+    // A sign-in problem says whose account it is, by the provider's name where this machine knows it.
+    const named = problem.providerId === undefined ? undefined : (s.providerEvents as Record<string, string | undefined>)[problem.event];
+    if (named !== undefined) return fill(named, { provider: store.providerOf(problem.providerId!)?.name ?? problem.providerId! });
+    return (s.events as Record<string, string | undefined>)[problem.event] ?? problem.message;
+  };
   let errorsFirst = $derived(summary ? summary.problems.slice().sort((a, b) => (b.level === 'error' ? 1 : 0) - (a.level === 'error' ? 1 : 0) || b.lastAt - a.lastAt) : []);
   /** A level's word by its count: "1 error", "2 errors", in the app's language. */
   function levelWord(level: CoreLogLevel, value: number): string {
@@ -351,7 +356,7 @@
             <button type="button" class="ghost problem" aria-expanded={expanded} data-testid="diagnostics-problem" onclick={() => { if (expanded) openProblems.delete(key); else openProblems.add(key); }}>
               <ChevronRight size={14} class={expanded ? 'turned' : ''} />
               <span class="level" data-level={problem.level}>{levelWord(problem.level, 1)}</span>
-              <span class="name">{problemTitle(problem.event, problem.message)}</span>
+              <span class="name">{problemTitle(problem)}</span>
               <span class="meta"><span class="times">{fill(s.times, { count: count(problem.count) })}</span><span class="when" title={exactTime(problem.lastAt)}>{fill(s.lastSeen, { time: relativeTime(problem.lastAt) })}</span></span>
             </button>
             {#if expanded}
