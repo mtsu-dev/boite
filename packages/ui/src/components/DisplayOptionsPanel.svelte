@@ -14,7 +14,7 @@
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { recentPreferences } from '../lib/recent.svelte';
   import { doneFilter } from '../lib/inbox.svelte';
-  import { projectName } from '../lib/format';
+  import { projectName, shortPath } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Project } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
@@ -59,7 +59,7 @@
   const shownMachine = $derived(machineFilter.shown(machines));
   const filterItems = $derived([
     { id: 'all', label: strings.sidebar.allProjects, active: !selected },
-    ...entries.map(entry => ({ id: projectKey(entry), label: projectName(entry.project), hint: workspace.machines.length > 1 ? entry.machine.label : entry.project.path, active: projectKey(entry) === projectView.filter, projectTile: { project: entry.project, store: entry.machine.store } }))
+    ...entries.map(entry => ({ id: projectKey(entry), label: projectName(entry.project), hint: workspace.machines.length > 1 ? entry.machine.label : shortPath(entry.project.path), title: entry.project.path, clip: true, active: projectKey(entry) === projectView.filter, projectTile: { project: entry.project, store: entry.machine.store } }))
   ]);
   /** The merged-PR switch is the project's, on cores that know it, for a repository the owner controls. */
   const merged = $derived(!compact && target && owner.owner && target.autoArchiveMergedPr !== undefined && target.repository !== false && target.kind !== 'drafts' ? target : null);
