@@ -97,7 +97,9 @@ Open the three-dot menu to move a conversation when it offers Move. Its plan
 appears in the chat. On a phone connected as the owner, Settings includes
 Providers, Plugins, MCP Servers, Instructions and skills, Browser, Voice,
 Memory and processes, Task manager and Diagnostics, with Worktrees under
-General. A paired phone gets the task manager too. The owner can open the terminal, with each shell in its own tab.
+General. A paired phone gets Voice too, which shows whether the machine is
+ready to dictate and turns dictation on or off on that phone alone, and the
+task manager. The owner can open the terminal, with each shell in its own tab.
 Keyboard shortcut settings, server settings and conversation forks are on desktop.
 
 ## What a phone may do
