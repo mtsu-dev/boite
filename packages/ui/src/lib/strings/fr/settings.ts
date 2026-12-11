@@ -335,6 +335,8 @@ export const fr: Translation = {
       deletesAt: 'Supprimé le {date}',
       heading: 'Fils archivés',
       mergedReason: 'Archivé après la fusion de la PR #{number}',
+      doneReason: 'Marqué terminé',
+      manualReason: 'Archivé par vous, gardé jusqu\'à sa suppression',
       intro: 'L\'agent d\'un fil archivé s\'arrête. Il repart au premier message après une restauration.',
       show: 'Afficher les fils archivés',
       empty: 'Aucun fil archivé sur cette machine.',

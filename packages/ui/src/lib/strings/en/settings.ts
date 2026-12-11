@@ -354,6 +354,9 @@ export const strings = {
       deletesAt: 'Deleted on {date}',
       heading: 'Archived threads',
       mergedReason: 'Archived after PR #{number} merged',
+      /** Why a row with no merge or plugin behind it left: marked done (deleted on a date), or archived by hand and kept. */
+      doneReason: 'Marked done',
+      manualReason: 'Archived by you, kept until you delete it',
       intro: 'The agent of an archived thread stops. It starts again with the first message after a restore.',
       show: 'Show archived threads',
       empty: 'No archived threads on this machine.',

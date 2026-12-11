@@ -344,8 +344,9 @@ The time must be in the future and within a year.
   Select a row to read the conversation.
 - Archived threads is also a section of Settings, General, for every project.
   Filter and the command palette open it there. Each row shows the
-  project, why the thread was archived and when it will be deleted, with
-  Restore and Delete. Select a title to read the conversation. Restore it from
+  project, why the thread was archived (marked done, archived by you, a merged
+  pull request or a plugin) and when it will be deleted, with Restore and
+  Delete. A thread you archived yourself says it is kept until you delete it. Select a title to read the conversation. Restore it from
   the row or from the open conversation before sending a message. Restoring brings back your message
   draft. Its agent starts again with your first message.
 - A project's Done list opens from the Done count in its heading, on desktop
