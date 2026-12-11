@@ -195,7 +195,7 @@
     </div>
   {:else}
     <div class="strip">
-      <div class="tabs" role="tablist" aria-label={strings.agentBrowser.tabs} bind:this={strip} onkeydown={tabKeys} onwheel={stripWheel}>
+      <div class="tabs" role="tablist" tabindex="-1" aria-label={strings.agentBrowser.tabs} bind:this={strip} onkeydown={tabKeys} onwheel={stripWheel}>
         {#each tabs as tab (tab.tabId)}
           {@const label = name(tab)}
           {@const closing = fill(strings.agentBrowser.closeTab, { name: label })}
