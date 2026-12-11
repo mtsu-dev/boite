@@ -8,6 +8,7 @@
   import QuotaPopup from './QuotaPopup.svelte';
   import QuotaMachineScope from './QuotaMachineScope.svelte';
   import QuotaPin from './QuotaPin.svelte';
+  import { pinnedQuotas } from '../lib/pinned-quotas.svelte';
 
   /**
    * The sidebar foot's Limits: the tray's glance at every account's subscription
@@ -68,5 +69,6 @@
   order={store.settings?.quotaOrder ?? []} reorder={store.owner ? (quotaOrder) => store.saveSettings({ quotaOrder }) : undefined}
   refresh={() => read(true)} connect={providersReachable ? () => page('accounts') : undefined} settings={() => page('limits')} close={() => close()} testPrefix="limits-glance">
   {#snippet title()}<QuotaMachineScope {store} />{/snippet}
-  {#snippet actions()}<QuotaPin />{/snippet}
+  <!-- Nothing read, nothing to pin, as on the Limits page; a pinned card can still be taken down. -->
+  {#snippet actions()}{#if pinnedQuotas.current.pinned || (rows?.length ?? 0) > 0}<QuotaPin />{/if}{/snippet}
 </QuotaPopup>

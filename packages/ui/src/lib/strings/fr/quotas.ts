@@ -73,6 +73,7 @@ export const fr: Translation = {
     checked: 'Mis à jour {time}',
     stale: 'Dernière lecture réussie',
     empty: "Connectez un fournisseur pour voir ses limites d'abonnement.",
+    emptyElsewhere: "Aucun fournisseur avec des limites n'est connecté. Les fournisseurs se connectent dans Réglages, sur l'ordinateur où tourne Boite.",
     unsupported: "Ce fournisseur n'expose pas ses quotas d'abonnement ici.",
     disabled: 'Le suivi des quotas est désactivé pour ce compte.',
     loading: 'Lecture des limites du fournisseur',

@@ -79,6 +79,10 @@ function knownRefusal(error: unknown, message: string): string | null {
   const refusal = error instanceof RpcFailure ? error.data as { field?: unknown; expected?: unknown } | null | undefined : undefined;
   const field = refusal?.field;
   if (field === 'archived' && refusal?.expected === false) return strings.errors.threadArchived;
+  // A gateway's quota read fails in the core's English; its known cases read in the app's language.
+  if (message === 'Douane quotas could not reach the configured API URL.') return strings.subscriptionProxy.quotasUnreachable;
+  const status = /^Douane quotas returned HTTP (\d+)\.$/.exec(message);
+  if (status) return fill(strings.subscriptionProxy.quotasStatus, { status: status[1]! });
   // A local ACP command the machine cannot start (`providers.addLocal`, field `command`).
   if (field === 'command') {
     const missing = /^Boite cannot find ([\s\S]+) on this machine$/.exec(message);

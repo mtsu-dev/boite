@@ -160,7 +160,7 @@
           {#if metric !== 'turns'}<div><dt>{strings.usage.turns}</dt><dd>{formatMetric('turns', totals.turns)}</dd></div>{/if}
           {#if metric !== 'tokens'}<div><dt>{strings.usage.tokens}</dt><dd>{reportedValue('tokens', totalTokens(totals.usage), totals)}</dd></div>{/if}
           {#if metric !== 'cost'}<div><dt>{strings.usage.metrics.cost}</dt><dd>{money(totals)}</dd></div>{/if}
-          {#if metric !== 'turns' && totals.turns > 0}<div><dt>{strings.usage.threadStats.perTurn}</dt><dd>{formatMetric(metric, perTurn)}</dd></div>{/if}
+          {#if metric !== 'turns' && totals.turns > 0}<div><dt>{strings.usage.threadStats.perTurn}</dt><dd data-testid="usage-thread-per-turn">{metric === 'cost' ? reportedValue('cost', perTurn, totals) : totals.reported === 0 ? strings.usage.noUsage : fill(strings.usage.tokensOf, { tokens: formatMetric('tokens', perTurn) })}</dd></div>{/if}
         </dl>
       </section>
 
@@ -173,7 +173,7 @@
             <p class="muted note" data-testid="usage-thread-chart-note">{fill(strings.usage.truncated, { count: formatMetric('turns', detail.turns.length) })}</p>
           {/if}
           {#if (metric === 'cost' && !view.buckets.some((bucket) => bucket.priced > 0)) || (metric === 'tokens' && !view.buckets.some((bucket) => bucket.reported > 0))}
-            <p class="muted">{metric === 'cost' ? strings.usage.noPrice : strings.usage.noUsage}</p>
+            <p class="muted" data-testid="usage-thread-chart-empty">{metric === 'cost' ? fill(strings.usage.unpriced, { providers: providerName(thread.providerId) }) : strings.usage.noUsage}</p>
           {:else}
             <UsageChart
               buckets={view.buckets}
@@ -232,7 +232,7 @@
                   {@const model = ownModel(thread.providerId, turn.model)}
                   {@const label = name(model)}
                   <tr>
-                    <td title={exactTime(turn.finishedAt)}>{clockTime(turn.finishedAt)}</td>
+                    <td title={exactTime(turn.finishedAt)}>{@render finished(turn.finishedAt)}</td>
                     <td class="model"><span class="model-cell"><span class="swatch" style:background={colors.get(model ?? '')}></span><span class="model-label" title={label}>{label}</span></span></td>
                     <td class="num" class:muted={turn.usage === null}>{turn.usage === null ? strings.usage.noUsageTurn : formatMetric('tokens', totalTokens(turn.usage))}</td>
                     <td class="num wide">{turn.usage === null ? '' : formatMetric('tokens', turn.usage.outputTokens)}</td>
@@ -251,6 +251,13 @@
       {/if}
     </div>
   {/if}
+
+<!-- A phone may put the date over its time; the time itself never splits ("08:49" over "PM"). -->
+{#snippet finished(at: number)}
+  {@const text = clockTime(at)}
+  {@const time = clockTime(at, at)}
+  {#if text !== time && text.endsWith(time)}{text.slice(0, -time.length)}{/if}<span class="clock">{text.endsWith(time) ? time : text}</span>
+{/snippet}
 
 <style>
   .top, .failure, .body { max-width: var(--settings-width); }
@@ -300,6 +307,7 @@
   th:last-child, td:last-child { padding-right: var(--settings-padding); }
   td.model { width: 38%; max-width: 0; }
   .model-cell { font-variant-numeric: normal; display: flex; align-items: center; gap: 8px; }
+  .clock { white-space: nowrap; }
   .model-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   tbody tr:hover td { background: var(--color-hover); }
   .more { margin-top: 12px; }

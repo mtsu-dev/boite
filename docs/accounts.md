@@ -115,7 +115,9 @@ Douane and CLIProxyAPI.
 2. Under Where the gateway runs, pick Remote gateway or Douane on this
    machine (the Douane plugin, from Settings, Plugins).
 3. For a remote gateway, choose Douane or CLIProxyAPI and enter the API URL,
-   the Limits dashboard URL and, if needed, the API key (optional).
+   the Limits dashboard URL and, if needed, the API key (optional). Both
+   URLs start with http:// or https://; one that does not is pointed out
+   under its field. Switching gateways keeps a dashboard URL you typed.
 4. Turn on Use a subscription proxy and press Save proxy.
 
 While it is on:
