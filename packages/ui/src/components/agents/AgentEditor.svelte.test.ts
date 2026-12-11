@@ -73,8 +73,9 @@ test('archiving still asks for the stored agent name, a cancelled archive saves 
 
 test('an imported picture is stored on the agent machine, worn and saved in place of the robot; the dice bring a robot back', async () => {
   const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==';
-  const put = vi.fn(async (_method: string, _params: { dataUrl: string }) => ({ avatar: 'img:00112233aabbccdd' }));
-  const { call, view } = viewOf(profile, { accounts: [], providerOf: () => undefined, projects: [], client: { call: put }, connection: 'ready' });
+  // The owner's editor also lists the mochi's connectors: none here, and no change to follow.
+  const put = vi.fn(async (method: string, _params: { dataUrl: string }) => method === 'mcp.agent.list' ? { connectors: [] } : { avatar: 'img:00112233aabbccdd' });
+  const { call, view } = viewOf(profile, { accounts: [], providerOf: () => undefined, projects: [], client: { call: put, on: () => () => {} }, connection: 'ready' });
   mounted = mount(AgentEditor, { target: document.body, props: { view, record: profile, embedded: true, ondone() {}, oncancel() {} } });
   await settle();
   const input = document.querySelector<HTMLInputElement>('[data-testid="agent-picture-input"]')!;
