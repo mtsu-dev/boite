@@ -87,7 +87,8 @@ screen lit while the conversation you look at, or one of its agents, works.
 It is off by default and set on each device; the desktop app does not offer
 it. See [Phone](phone.md) for when the screen may turn off again.
 
-Add a project with Add a project at the bottom of the sidebar. The sidebar
+Add a project with the folder button at the top of the sidebar, beside New
+thread, or with Add a project at the end of the Filter menu. The sidebar
 lists threads by project or by recent activity: on a desktop, switch between
 Projects and Recent under View in the Filter menu; on a phone, in the list's
 title. Recent puts pinned threads on top, then groups the rest under Today,
