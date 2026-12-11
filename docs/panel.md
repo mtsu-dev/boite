@@ -37,7 +37,7 @@ each surface.
 | Surface | What it shows |
 | --- | --- |
 | Changes | The working tree's changed files, or the files the agent changed in a folder without Git. Click one to see its diff. |
-| Files | The working directory as a tree, with a Filter field that searches the open folders (Escape clears it). Press the folder name to read its whole path. |
+| Files | The working directory as a tree, with a Filter field that searches the open folders (Escape clears it). Press the folder name, Drafts for a draft, to read its whole path. |
 | File | One file: a text editor, an image viewer, or a video or sound player. |
 | Goal and todos | Goal and loop, Pull request watches, Agent tasks, Project todos. |
 | Processes | The processes of this conversation ([task manager](task-manager.md)). The menu lists it once Customize shows it. |
