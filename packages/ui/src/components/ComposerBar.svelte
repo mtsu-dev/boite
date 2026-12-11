@@ -22,6 +22,7 @@
   import { controlMenu } from '../lib/controls';
   import { keepFocus } from '../lib/focus';
   import { touchScreen } from '../lib/device';
+  import { linuxShell } from '../lib/shell-platform';
   import { contextLevel, contextPercent } from '../lib/tokens';
   import { speedControl } from '../lib/model-speeds';
   import { desktopSettings, settingsDestination } from '../lib/settings-tabs';
@@ -125,8 +126,11 @@
 
   let picker = $state<HTMLInputElement | undefined>(undefined);
   let folderPicker = $state<HTMLInputElement | undefined>(undefined);
-  /** A desktop chooser picks a folder; a phone's has no such mode, so it keeps Attach files alone. */
-  const folders = typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype && !touchScreen();
+  /**
+   * A desktop chooser picks a folder; a phone's has no such mode, so it keeps Attach files alone.
+   * Nor does the Linux app's: its webview knows `webkitdirectory` yet opens a chooser of one file.
+   */
+  const folders = typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype && !touchScreen() && !linuxShell();
   let bar = $state<HTMLDivElement | undefined>(undefined);
 
   let bound = $derived(store.openThread !== null);

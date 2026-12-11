@@ -94,6 +94,24 @@ test('a PC drive path in a thread on a Linux machine opens on this computer, and
   expect(calls('open_client_path')).toHaveLength(1);
 });
 
+test('a path into a thread folder whose name holds a space links whole and opens that file', async () => {
+  const cwd = '/home/ada/Documents/Boite/2026-12-10 Draft-s2rb';
+  const { store, panel } = storeOf({ cwd });
+  show(`Voici ${cwd}/rapport.md et ${cwd}/notes/plan.md.`, store);
+  await vi.waitFor(() => expect(document.querySelectorAll('a.file-link')).toHaveLength(2));
+  const [report, plan] = document.querySelectorAll<HTMLAnchorElement>('a.file-link');
+  expect(report!.textContent).toBe(`${cwd}/rapport.md`);
+  expect(report!.dataset.filePath).toBe(`${cwd}/rapport.md`);
+  expect(plan!.dataset.filePath).toBe(`${cwd}/notes/plan.md`);
+  // The words around stay as written, the sentence's full stop outside the link.
+  expect(query('[data-testid=text-part]').textContent).toBe(`Voici ${cwd}/rapport.md et ${cwd}/notes/plan.md.`);
+  report!.click();
+  await vi.waitFor(() => expect(panel.openFile).toHaveBeenCalledWith('rapport.md', undefined));
+  // A file of the conversation's folder: its menu copies the path relative to it.
+  report!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  expect(contextMenu.current?.items.map(item => item.id)).toContain('copy-relative');
+});
+
 test('a file found nowhere drops its underline and says where it was looked for, with the path to copy', async () => {
   const { calls } = shell({ 'N:\\dev\\notes.md': 'document' });
   const { store } = storeOf({ os: 'linux', locateFile: async (_thread, path) => ({ ok: true, value: path === 'here.txt' ? [path] : [] }) });

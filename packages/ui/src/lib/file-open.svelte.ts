@@ -285,6 +285,43 @@ export function linkMenu(ctx: LinkContext, written: string, line: number | undef
 }
 
 /**
+ * A path into a folder whose name holds a space, as a Drafts thread's
+ * `2026-12-10 Draft-x` does, is cut at that space when the answer is drawn:
+ * the link stops inside the folder's name and the rest is plain text or a link
+ * of its own. A link that stops inside the thread's own folder takes back what
+ * follows it, up to the next space after the folder.
+ */
+function joinSpacedPath(link: HTMLElement, cwd: string | undefined): void {
+  const written = link.dataset.filePath;
+  if (!cwd || !written || link.textContent !== written || !cwd.startsWith(written) || !/\s/.test(cwd[written.length] ?? '')) return;
+  const pieces: { node: ChildNode; text: string }[] = [];
+  let text = written;
+  for (let node = link.nextSibling; node && text.length <= cwd.length; node = node.nextSibling) {
+    const bare = node instanceof HTMLElement && node.matches('a.file-link') && node.textContent === node.dataset.filePath;
+    if (node.nodeType !== Node.TEXT_NODE && !bare) break;
+    pieces.push({ node, text: node.textContent ?? '' });
+    text += node.textContent ?? '';
+  }
+  if (!text.startsWith(cwd)) return;
+  const rest = /\s/.exec(text.slice(cwd.length));
+  const path = text.slice(0, rest ? cwd.length + rest.index : text.length).replace(/[.,;!?]+$/, '');
+  let at = written.length;
+  for (const piece of pieces) {
+    if (at >= path.length) break;
+    if (at + piece.text.length > path.length) {
+      // A link cut from the path ends on its last character, so only text is split.
+      if (piece.node.nodeType !== Node.TEXT_NODE) return;
+      (piece.node as Text).splitText(path.length - at);
+    }
+    at += piece.text.length;
+    piece.node.remove();
+  }
+  link.textContent = path;
+  link.dataset.filePath = path;
+  link.dataset.kind = fileKind(path);
+}
+
+/**
  * Marks the file links of `node` whose file is nowhere to be found
  * (`data-missing`), each once it scrolls near the screen: such a link drops
  * its underline. Only the owner can look; a phone's links stay as drawn.
@@ -314,9 +351,12 @@ export function fileChecks(node: HTMLElement, read: () => { store?: Store; threa
   let frame = 0;
   const scan = (): void => {
     frame = 0;
+    const { store, threadId } = read();
+    const cwd = store && threadId ? cwdOf(store, threadId) : undefined;
     for (const link of node.querySelectorAll<HTMLElement>('a.file-link')) {
       if (seen.has(link)) continue;
       seen.add(link);
+      if (cwd && /\s/.test(cwd)) joinSpacedPath(link, cwd);
       if (near) near.observe(link); else look(link);
     }
   };

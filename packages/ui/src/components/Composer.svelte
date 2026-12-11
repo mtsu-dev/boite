@@ -285,6 +285,7 @@
 
   let grown = ''; // Last value measured.
   const keys = sendAfterKeys(); // A click on Send waits for the keys still landing.
+  let pointedAt = Number.NEGATIVE_INFINITY; // When the latest press of a pointer was made: the click on Send's own time.
   /** `added`, a literal true and not a frame's time: the edit only put text in, so a key the box still fits lays nothing out. */
   function grow(added?: unknown) {
     if (!box) return;
@@ -719,7 +720,22 @@
     return false;
   }
 
+  /**
+   * A click on an image's name in the box opens its preview and, with a
+   * keyboard, leaves the caret in the box: a click there was often meant for
+   * the box itself, and the keys that follow write in it. A tap keeps the
+   * phone's keyboard shut.
+   */
+  function openImage(attachment: Attachment) {
+    attachmentStrip?.open(attachment);
+    if (!box || touchScreen() || document.activeElement === box) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    track();
+  }
+
   function onkeydown(event: KeyboardEvent) {
+    keys.pressed(event.timeStamp);
     if (event.isComposing) return;
     const meta = event.ctrlKey || event.metaKey;
     // Ahead of the modifier return below: the box's undo is the composer's, never the textarea's.
@@ -780,7 +796,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={() => { viaKeys = true; }} onpointerdowncapture={() => { viaKeys = false; }} />
+<svelte:window onkeydowncapture={() => { viaKeys = true; }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; }} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="composer-wrap" class:centered class:stopped onkeydowncapture={(event) => {
   if (!event.isComposing && event.key === 'Escape' && !mentionOpen && !slashOpen && attachmentStrip?.closePreview()) {
@@ -810,7 +826,7 @@
     <ComposerField bind:box {store} {key} {text} {highlighted} {keywords} command={commandToken} references={previewReferences} {attachments}
       gutter={inputGutter} scroll={inputScroll} {placeholder} disabled={stopped || accountGone} suggest={boxEmpty && !composer?.sending && !composer?.editing && recall === null && !reply && !permission && !offline ? thread : null}
       onreference={(reference) => { if (box && reference.mention) { box.focus({ preventScroll: true }); box.setSelectionRange(reference.mention.end, reference.mention.end); track(); } }}
-      onopenimage={(attachment) => attachmentStrip?.open(attachment)} onhoverimage={(attachment) => highlightedImage = attachment} onsuggested={put}
+      onopenimage={openImage} onhoverimage={(attachment) => highlightedImage = attachment} onsuggested={put}
       onbeforeinput={(event) => {
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') { event.preventDefault(); travel(editing(), event.inputType === 'historyUndo'); return; }
         pendingEdit = boxSelection(box);
@@ -828,7 +844,7 @@
 
     <ComposerBar bind:this={toolbar} {store} {key} {bot} {botGone} {botRoute} {provider} canSend={sendable && !stopped && !accountGone} typed={!reply || text.trim().length > 0 || attachments.length > 0} waiting={sendWhenLoaded !== null} answering={reply} declining={!reply && !offline ? permission : null}
       onmention={!reply && mentionProject !== null ? startMention : undefined} oncommand={!reply && text.trim() === '' ? startCommand : undefined} bind:choice bind:picking bind:dictating
-      onsubmit={() => keys.send(() => void submit())}
+      onsubmit={() => keys.send(() => void submit(), pointedAt)}
       onfiles={(files) => void take(files)}
       onpreview={(text, status, error) => { speechPreview = text; speechStatus = status; speechError = error; }}
       ontranscript={(transcript) => {

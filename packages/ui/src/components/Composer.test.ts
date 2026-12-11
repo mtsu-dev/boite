@@ -1994,6 +1994,18 @@ test('image references follow the caret, mixed attachments and removal without l
   expect(document.querySelector('[data-testid=composer-image-preview]')).toBeNull();
 });
 
+test('a click on an image name in a box without the focus opens its preview and leaves the caret in the box', async ({ app: _app }) => {
+  await store.open('t-trace');
+  paste(pngFile('pic2.png'));
+  await waitFor(() => input().value === '[Image 1] ' && loaded());
+  input().blur();
+  query<HTMLElement>('[data-testid=composer-image-reference]').click();
+  await waitFor(() => document.querySelector('[data-testid=composer-image-preview]') !== null);
+  // The keys that follow land in the box, after the name.
+  expect(document.activeElement).toBe(input());
+  expect(input().selectionStart).toBe(input().value.length);
+});
+
 test('deleting one character of an image reference removes the reference and its image', async ({ app: _app }) => {
   await store.open('t-trace');
   await type('A ');
