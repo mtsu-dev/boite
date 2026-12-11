@@ -121,6 +121,7 @@ export const fr: Translation = {
     modelNoLevels: 'Ce modèle n’a pas de niveaux d’effort',
     effortTitle: 'Effort',
     chipValue: '{name} : {value}',
+    chipLevel: (level: string) => level.toLocaleLowerCase('fr'),
     speed: 'Vitesse de réponse',
     effortDefault: 'Par défaut',
     effortDefaultHint: "Laisser l'agent choisir son propre niveau pour ce modèle",

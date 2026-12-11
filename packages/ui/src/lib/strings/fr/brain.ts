@@ -16,7 +16,7 @@ export const fr: Translation = {
     autoPull: 'Pull automatique', onStartup: 'Au démarrage', periodic: 'À intervalle régulier', minutes: 'min',
     globalInstructions: 'AGENTS.md global', globalDetails: 'Harness reliés',
     globalHint: 'Ce cerveau s\'applique à tous les projets, même hors de Boite. Les fichiers existants sont sauvegardés puis restaurés à la désactivation.',
-    boiteGuide: 'Guide Boite', boiteGuideHint: 'Une note après AGENTS.md au début d\'une session d\'agent : la commande boite et le panneau. Environ 300 tokens.',
+    boiteGuide: 'Guide Boite', boiteGuideHint: 'Une note après AGENTS.md au début d\'une session d\'agent : la commande boite et le panneau. Environ 300 jetons.',
     linked: 'Relié', existing: 'Déjà relié', blocked: 'À vérifier',
     linkFailure: 'Certains fichiers d\'instructions globales n\'ont pas pu être reliés ou restaurés. Vérifiez les erreurs ci-dessous, puis réessayez.',
     linkErrorDetails: 'Détails techniques',

@@ -51,7 +51,7 @@ export const fr: Translation = {
 
   chat: {
     accepted: 'Requête acceptée',
-    responseStarted: 'Activité reçue',
+    responseStarted: 'L’agent a commencé à répondre',
     working: 'Travaille',
     writing: 'Écrit',
     stopped: 'Arrêté',

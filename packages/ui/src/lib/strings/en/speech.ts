@@ -35,7 +35,7 @@ export const strings = {
     linuxApp: 'The Linux app cannot record, so its microphone stays off. Dictation set up on this machine works when you open Boite in a browser or on a paired phone.',
     removeTitle: 'Remove {model}?', removeSize: 'This frees {size}.', removeBody: 'Using it again means downloading it again.',
     fallbackNeedsKeys: 'Save both keys to turn this on.',
-    linux: 'Dictation is not available in the Linux app yet: its webview does not grant the microphone. Open Boite in a browser to dictate.',
+    linux: 'Dictation does not work in the Linux app yet. Dictate from Boite in a browser or on a paired phone.',
     denied: 'Microphone permission was denied. Allow it in your browser or system settings, then try again.',
     noMicrophone: 'No microphone was found. Connect one and try again.', microphoneBusy: 'The microphone is unavailable. Check whether another app is using it.',
     silence: 'No speech was detected. Try again closer to the microphone.', failed: 'Could not record audio. Try again.',

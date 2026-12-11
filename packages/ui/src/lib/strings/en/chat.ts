@@ -49,7 +49,7 @@ export const strings = {
 
   chat: {
     accepted: 'Request accepted',
-    responseStarted: 'Agent activity received',
+    responseStarted: 'The agent started answering',
     working: 'Working',
     writing: 'Writing',
     stopped: 'Stopped',

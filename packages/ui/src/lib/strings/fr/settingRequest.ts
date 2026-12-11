@@ -69,7 +69,7 @@ export const fr: Translation = {
     none: 'Aucun',
     worktreeProject: 'Dans chaque projet',
     worktreeShared: 'Dans {dir}',
-    compactAt: 'À partir de {tokens} tokens',
+    compactAt: 'À partir de {tokens} jetons',
     compactAny: 'Quelle que soit la taille',
     keys: {
       asyncQuestions: 'Laisser les agents demander sans s\'arrêter',

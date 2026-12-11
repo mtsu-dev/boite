@@ -153,6 +153,8 @@ export const strings = {
     effortTitle: 'Effort',
     /** A chip's tooltip and name: what it sets and its value, read even when a narrow box hides the words. */
     chipValue: '{name}: {value}',
+    /** A level after the chip's name ("Effort High"). */
+    chipLevel: (level: string) => level,
     speed: 'Response speed',
     /** The reasoning chip of a model whose agent keeps its own level until one is picked. */
     effortDefault: 'Default',

@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { EffortLevel } from '@boite/contracts';
 import EffortSlider from './EffortSlider.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 
 const LEVELS: EffortLevel[] = [
   { id: 'off', label: 'Off' },
@@ -220,4 +221,13 @@ test("a mochi's effort chip on a device that cannot change it names its level, a
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   flushSync();
   expect(chip.getAttribute('aria-expanded')).toBe('false');
+});
+
+test('in French the chip writes its level in lower case after its name, as a sentence does', async () => {
+  await setLocaleSetting('fr');
+  try {
+    mounted = mount(EffortSlider, { target: document.body, props: { levels: LEVELS, active: 'high', onpick() {} } });
+    flushSync();
+    expect(query('[data-testid=composer-effort] .ui-label').textContent).toBe('Effort élevé');
+  } finally { await setLocaleSetting('system'); }
 });

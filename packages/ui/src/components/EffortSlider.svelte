@@ -251,7 +251,7 @@
 {#snippet face()}
   {@const fast = levels.length > 0 && !!selectedSpeed}
   <span class="bolt-mark" class:fast data-testid={fast ? 'effort-fast-mark' : undefined} title={fast && selectedSpeed ? levelName(selectedSpeed) : undefined}><Zap size={14} strokeWidth={1.75} fill={fast ? 'currentColor' : 'none'} /></span>
-  <span class="ui-label" class:accented-cap={accentedCap}>{#if named}<span class="name">{strings.composer.effortTitle}</span>{' '}<span class="level">{label}</span>{:else}{label}{/if}</span>
+  <span class="ui-label" class:accented-cap={accentedCap}>{#if named}<span class="name">{strings.composer.effortTitle}</span>{' '}<span class="level">{strings.composer.chipLevel(label)}</span>{:else}{label}{/if}</span>
 {/snippet}
 
 <div class="effort" bind:this={root}>
