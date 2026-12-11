@@ -329,3 +329,11 @@ test('the time format picks 12 or 24 hours for every time shown, and System give
     expect(localStorage.getItem(CLOCK_STORAGE_KEY)).toBeNull();
   } finally { setClockSetting('system'); }
 });
+
+test('each place of the buttons is a target a link can land on', () => {
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const row = document.getElementById('settings-buttons-panel')!;
+  expect(row.dataset['testid']).toBe('control-group-panel');
+  expect(row.querySelector('[data-testid="control-panel.trace"]')).not.toBeNull();
+});

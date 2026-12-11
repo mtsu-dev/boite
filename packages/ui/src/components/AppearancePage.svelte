@@ -302,7 +302,7 @@
     </div>
     <div class="places">
       {#each groups as group (group.id)}
-        <div class="place" role="group" aria-labelledby="{uid}-place-{group.id}" data-testid="control-group-{group.id}">
+        <div class="place" id="settings-buttons-{group.id}" role="group" aria-labelledby="{uid}-place-{group.id}" data-testid="control-group-{group.id}">
           <span class="place-name" id="{uid}-place-{group.id}">{group.label}</span>
           <div class="chips">
             {#each group.entries as entry (entry.id)}
