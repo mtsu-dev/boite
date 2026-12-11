@@ -32,6 +32,7 @@
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { inbox } from '../lib/inbox.svelte';
   import { hostMark, hostName } from '../lib/machine-host';
+  import { moreBelow } from '../lib/scroll-cue';
 
   /** `listShown`: a phone shows its thread list, not the thread it left open. */
   let { store, onopen, listShown = false }: { store: Store; onopen?: () => void; listShown?: boolean } = $props();
@@ -497,7 +498,7 @@
           <button type="button" class="icon-button" aria-label={strings.common.close} onclick={close}><X size={16} /></button>
         {/if}
       </div>
-      <div class="list" role="listbox" bind:this={list} data-testid="palette-list">
+      <div class="list" role="listbox" bind:this={list} data-testid="palette-list" {@attach moreBelow}>
         {#each sections as section, at (section.id)}
           {@const first = offset(at)}
           <div class="section" data-testid="palette-section" data-section={section.id}>
@@ -672,7 +673,11 @@
     scroll-padding-block: var(--palette-heading) var(--space-6);
     /* A scroll comes to rest on a row's top under the heading, never on a row or a heading cut in half. */
     scroll-snap-type: y proximity;
-    mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent);
+  }
+  /* More below the fold (`lib/scroll-cue.ts`): the fade runs deeper than a row, so a row's words always fade
+     into it. Rows come to rest on whole rows, and a shallow fade then fell on the next row's empty top. */
+  .list[data-more-below] {
+    mask-image: linear-gradient(to bottom, black calc(100% - var(--space-8) - var(--space-2)), transparent);
   }
 
   .section + .section {
