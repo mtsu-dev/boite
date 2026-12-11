@@ -370,14 +370,14 @@ test('boite secret: an agent asks, lists and runs by ref from the command line, 
   const listed = (await cli(['secret', 'list'])).out;
   expect(listed).toStartWith(`${ref} API_KEY: any number of uses for an hour, until `);
   // The local clock the card's receipt shows, not an ISO instant in UTC.
-  expect(listed).toMatch(/, until (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}; used 0x/);
+  expect(listed).toMatch(/, until (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}; not used yet\n/);
 
   writeFileSync(join(root, 'echo-args.js'), 'console.log(process.argv.slice(2).join(" ") + " " + process.env.API_KEY); process.exit(4);\n');
   const ran = await cli(['secret', 'run', ref!, '--as', 'API_KEY', '--', bun, 'echo-args.js', '--json']);
   expect(ran.code).toBe(4);
   expect(ran.out).toBe(`--json ${secretMask('API_KEY')}\n`);
   expect(ran.out + ran.err).not.toContain(value);
-  expect((await cli(['secret', 'list'])).out).toContain('used 1x');
+  expect((await cli(['secret', 'list'])).out).toContain('used once');
   expect((await cli(['secret', 'revoke', ref!])).out).toBe(`revoked ${ref}\n`);
   expect((await cli(['secret', 'list'])).out).toContain('no keys held');
   expect((await cli(['secret', 'delete'])).code).not.toBe(0);

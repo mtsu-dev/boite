@@ -70,7 +70,8 @@ export function heldUntil(at: number, now = Date.now()): string {
 
 function heldLine(held: SecretHeld): string {
   const until = held.expiresAt === null ? '' : `, until ${heldUntil(held.expiresAt)}`;
-  return `${held.ref} ${held.name}: ${LIFETIME_NOTES[held.lifetime]}${until}; used ${held.uses}x`;
+  const used = held.uses === 0 ? 'not used yet' : held.uses === 1 ? 'used once' : `used ${held.uses} times`;
+  return `${held.ref} ${held.name}: ${LIFETIME_NOTES[held.lifetime]}${until}; ${used}`;
 }
 
 function useLines(result: SecretUseResult): string[] {

@@ -44,6 +44,11 @@ test('configuration never returns keys or journals them, preserves and removes k
   expect((await client.call('speech.configure', { ...config, groqKey: '' })).ready).toBe(false);
   expect(readFileSync(join(harness.dataDir, 'speech.json'), 'utf8')).not.toContain('fixture-secret');
   expect(await thrown(client.call('speech.configure', { ...config, executable: 'relative.exe' }))).toThrow('absolute path');
+  // Each refusal says its own reason: a long key is not called a key with spaces.
+  expect(await thrown(client.call('speech.configure', { ...config, groqKey: 'a'.repeat(5000) }))).toThrow('at most 512 characters');
+  expect(await thrown(client.call('speech.configure', { ...config, groqKey: 'gsk with space' }))).toThrow('no spaces');
+  expect(await thrown(client.call('speech.configure', { ...config, language: 'zz' }))).toThrow('zz is no language code');
+  expect((await client.call('speech.configure', { ...config, language: 'fr' })).revision).toBeString();
 });
 
 test('paired phone transcribes on the core but cannot read config, change keys or install a runtime', async () => {
@@ -355,6 +360,23 @@ describe('the model choice', () => {
     expect(removed.models.some(model => model.kind === 'custom')).toBe(false);
     expect(speech.get().model).toBe(CURRENT_DEFAULT_SPEECH.model);
     expect(existsSync(join(speech.local.models.customDir, `${custom.id}.bin`))).toBe(false);
+  });
+
+  test('a Cancel that arrives after the last byte undoes the download: the model goes and the choice before it is back', async () => {
+    const speech = harness.core.speech;
+    const client = await harness.connect();
+    const started = await client.call('speech.install', { url: 'https://models.example/ggml-tiny-fixture.bin' });
+    await waitFor(() => !speech.local.installing);
+    expect(speech.get().model).toBe(started.downloading!);
+    const cancelled = await client.call('speech.installCancel', {});
+    expect(cancelled.models.some(model => model.id === started.downloading && model.installed)).toBe(false);
+    expect(await client.call('speech.config', {})).toMatchObject({ model: 'small-q5_1', modelPath: '' });
+    // A second Cancel, or one after any other change, undoes nothing more.
+    speech.install({ url: 'https://models.example/ggml-tiny-fixture.bin' });
+    await waitFor(() => !speech.local.installing);
+    speech.configure({ ...speech.get(), language: 'fr' });
+    await client.call('speech.installCancel', {});
+    expect(speech.status().models.some(model => model.kind === 'custom' && model.installed)).toBe(true);
   });
 
   test.each([
