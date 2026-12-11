@@ -766,3 +766,18 @@ test('the phone Filter sheet sorts projects, says under each switch what it does
   outside.focus(); await settle();
   expect(button.getAttribute('aria-expanded')).toBe('false');
 });
+
+test("a phone's Recent names each row's project in words, even when every row is in one project", async () => {
+  await onPhone();
+  const thread = store.threads.find(t => !t.parentThreadId && !t.archived && t.projectId !== null)!;
+  const project = store.projects.find(p => p.id === thread.projectId)!;
+  // One project and no repeated title: the rows alone used to carry its one-letter tile only.
+  store.threads = store.threads.filter(t => t.projectId === project.id && !t.parentThreadId).map((t, index) => ({ ...t, title: `Thread ${index}` }));
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.view = 'recent';
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const rows = [...document.querySelectorAll<HTMLElement>('.mobile-list [data-testid=mobile-row]')];
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) expect(row.querySelector('[data-testid=mobile-row-where]')?.textContent).toContain(projectName(project));
+});

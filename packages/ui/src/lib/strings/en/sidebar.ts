@@ -123,6 +123,8 @@ export const strings = {
     settings: 'Settings',
     projectMenu: 'Project actions',
     copyPath: 'Copy path',
+    /** The toast after Copy path, the path under it. */
+    pathCopied: 'Path copied',
     copyThreadId: 'Copy thread ID',
     openInTab: 'Open in a new tab',
     /** The strip of conversations kept open above the chat, for a screen reader. */
@@ -143,6 +145,8 @@ export const strings = {
     archiveProject: 'Archive project',
     refreshIcon: 'Refresh icon',
     projectArchivedToast: 'Archived {project}',
+    /** After an archived project's row was chosen to start a thread: it is back in the list. */
+    projectRestoredToast: 'Restored {project}',
     archivedProjects: 'Archived projects',
     restoreProject: 'Restore',
     restoreAndStart: 'Restore {project} and start a thread',

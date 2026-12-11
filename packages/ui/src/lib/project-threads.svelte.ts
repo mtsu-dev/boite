@@ -1,5 +1,6 @@
 import type { Project, ThreadSummary } from '@boite/contracts';
-import { projectKey, type ProjectEntry } from './project-view.svelte';
+import { projectKey, projectView, type ProjectEntry } from './project-view.svelte';
+import { projectName } from './format';
 import type { Store } from './store.svelte';
 import { groupWorkingThread, recentPreferences, workingThread } from './recent.svelte';
 import { threadOrder } from './thread-order';
@@ -88,6 +89,17 @@ export function projectSections(entries: readonly ProjectEntry[], groupInactive:
     sections[grouped ? section : 'open'].push(entry);
   }
   return sections;
+}
+
+/** The fold's rows (ProjectShelfRows): by name, a machine's label settling a tie. */
+export function byProjectName(a: ProjectEntry, b: ProjectEntry): number {
+  return projectName(a.project).localeCompare(projectName(b.project)) || a.machine.label.localeCompare(b.machine.label);
+}
+
+/** The projects in the order the list draws them: its cards section by section, then those with no conversation by name. */
+export function listedOrder(entries: readonly ProjectEntry[]): ProjectEntry[] {
+  const sections = projectSections(projectView.sorted([...entries]), recentPreferences.groupOtherProjects, recentPreferences.groupWorking);
+  return [...sections.working, ...sections.open, ...sections.paused, ...sections.idle.sort(byProjectName)];
 }
 
 /** Protected working rows stay visible while folded and appear only once when unfolded. */

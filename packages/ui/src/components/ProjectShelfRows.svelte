@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { Archive, ArchiveRestore, CheckCheck, FolderX } from '@lucide/svelte';
+  import { Archive, ArchiveRestore, CheckCheck, Ellipsis, FolderX } from '@lucide/svelte';
   import type { Project, ThreadId } from '@boite/contracts';
   import { count as formatCount, projectName } from '../lib/format';
-  import { archiveProjectWithUndo, projectMenu } from '../lib/project-menu';
+  import { archiveProjectWithUndo, projectMenu, restoreProjectWithUndo } from '../lib/project-menu';
   import { projectKey, type ProjectEntry } from '../lib/project-view.svelte';
   import type { Store } from '../lib/store.svelte';
-  import { archiveCount, projectGroupOpen, toggleProjectGroup, type ProjectShelfKind } from '../lib/project-threads.svelte';
+  import { archiveCount, byProjectName, projectGroupOpen, toggleProjectGroup, type ProjectShelfKind } from '../lib/project-threads.svelte';
   import { fill, strings } from '../lib/strings';
   import { dropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
   import { workspace, type Machine } from '../lib/workspace.svelte';
@@ -22,7 +22,7 @@
    * one list sorted by name whatever its machine; choosing it starts a conversation there,
    * restoring an archived project first. A row's one quick action shows under
    * the pointer (archive an idle project, restore an archived one) and its
-   * full menu, removal included, opens with a right click or a long press.
+   * full menu, removal included, opens from the dots beside it, a right click or a long press.
    * Removal never sits on the row: a pointer reaching for the quick action
    * would land on it when the hover swaps the buttons in. An idle project that
    * still has done conversations shows their count, which unfolds that history
@@ -48,7 +48,7 @@
   let busy = $state<string | null>(null);
 
   /** One list by name, a machine's label settling a tie: the header's icon says where each lives. */
-  let rows = $derived(projects.slice().sort((a, b) => projectName(a.project).localeCompare(projectName(b.project)) || a.machine.label.localeCompare(b.machine.label)));
+  let rows = $derived(projects.slice().sort(byProjectName));
 
   const key = (machine: Machine, project: Project) => dropKey(machine.id, project.id);
 
@@ -87,7 +87,7 @@
     // No conversation can start in a folder that is gone: the menu offers what can still be done with it.
     if (kind === 'idle' && project.missing === true) return projectMenu(event, owner, project);
     void run(machine, project, async () => {
-      if (kind === 'archived' && !(await owner.archiveProject(project.id, false))) return;
+      if (kind === 'archived' && !(await restoreProjectWithUndo(owner, project))) return;
       if (project.missing === true) return;
       await workspace.select(owner, undefined, project.id);
       onopen?.();
@@ -171,6 +171,15 @@
                 onclick={() => void run(machine, project, () => machine.store.archiveProject(project.id, false))}><ArchiveRestore size={13} /></button
               >
             {/if}
+            <!-- The card's menu, as a project with conversations has it: a phone has no right click to reach Rename. -->
+            <button
+              type="button"
+              class="ghost small icon"
+              data-testid="{kind}-project-menu"
+              title={strings.sidebar.projectMenu}
+              aria-label={`${strings.sidebar.projectMenu}: ${projectName(project)}`}
+              onclick={(event) => projectMenu(event, machine.store, project, undefined, onopen)}><Ellipsis size={13} /></button
+            >
           </span>
         </div>
         {#each kept as list (list)}

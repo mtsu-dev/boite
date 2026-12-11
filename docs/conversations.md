@@ -88,12 +88,15 @@ It is off by default and set on each device; the desktop app does not offer
 it. See [Phone](phone.md) for when the screen may turn off again.
 
 Add a project with the folder button at the top of the sidebar, beside New
-thread, or with Add a project at the end of the Filter menu. The sidebar
-lists threads by project or by recent activity: on a desktop, switch between
+thread, or with Add a project at the end of the Filter menu. Before it adds
+your whole home folder or a disk root, Boite asks you to confirm: an agent there
+could reach every file of the machine, so a folder inside it is usually enough.
+The sidebar lists threads by project or by recent activity: on a desktop, switch between
 Projects and Recent under View in the Filter menu; on a phone, in the list's
 title. Recent puts pinned threads on top, then groups the rest under Today,
 Yesterday and older dates, by when you last wrote in each; a list from a
-single day has no headings. On a desktop, your mochis and teams head the
+single day has no headings. On a phone, each Recent row names its project
+under its title. On a desktop, your mochis and teams head the
 sidebar, above the threads ([mochis](mochis.md)), and Activity, Contacts, machines, updates, limits and
 Settings sit in a compact bar at its foot. The two arrows at the start of the
 list's head go back and forward through the conversations and pages you opened,
@@ -113,7 +116,10 @@ In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no thread runs and nothing
 waits on you; fold it to hide them. No threads, closed at launch, lists the
 projects without a single thread: choose one to start a thread there. Archived
-projects come last, closed too. Turn off Inactive projects in the Filter menu
+projects come last, closed too: choosing one restores it and starts a thread
+there, and a toast says it was restored, with Undo. A project in either list keeps its menu (Rename,
+Copy path, Manage project) on the dots at the end of its row; Copy path says in
+a toast that the path is copied. Turn off Inactive projects in the Filter menu
 to keep every project in the main list. Each switch of the menu says under its
 name what it does. Under Sort by, on desktop and phone, choose Last activity or
 Custom order; with Custom order, drag a project on a desktop, or use the arrows
@@ -198,14 +204,18 @@ Drafts live in `Documents/Boite`, and each
 conversation started there gets a folder of its own, named after the day and
 the first words of its title, such as `2026-09-23 Plan the trip to Lisbon`.
 The agent works in that folder, so what it writes stays with the conversation.
-The folder keeps its name when the title changes later.
+The folder keeps its name when the title changes later. A folder Boite made
+ready while you were still typing the first message keeps a provisional name,
+the day then `Draft-` and a code, since the agent already works there.
 
 - The drafts folder is not a git repository, so the Worktree switch is hidden
   there.
 - Under the message box, Work in a folder of mine opens a folder instead.
 - A draft that grew can become a project: right-click its row, or press and
   hold it on a phone, then Make its folder a project. Its folder is added as
-  a project named after the folder, and the conversation moves into it.
+  a project named after the folder, or after the day and the first words of
+  the title when the folder still has its provisional name, and the
+  conversation moves into it.
 - On Windows, Boite follows a Documents folder that OneDrive or you moved. On
   Linux it reads the Documents folder your desktop sets.
 - A paired phone can start a draft too.

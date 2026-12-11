@@ -1,7 +1,9 @@
 import { expect, vi } from 'vitest';
 import { confirm } from '../lib/confirm.svelte';
 import { store } from '../lib/store.svelte';
-import { projectMenu } from '../lib/project-menu';
+import { projectMenu, renameProject } from '../lib/project-menu';
+import { actionNotice } from '../lib/action-notice.svelte';
+import { projectName } from '../lib/format';
 import { query, test, type, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
@@ -173,4 +175,52 @@ test('a right click on an empty card opens its project menu, as on its name', as
   line()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
   expect(contextMenu.current?.items.some(item => 'id' in item && item.id === 'rename')).toBe(true);
   contextMenu.close();
+});
+
+test('Copy path says in a toast that the path is on the clipboard', async ({ app: _app }) => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  try {
+    const project = store.projects.find(p => p.id === 'p-boite')!;
+    projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
+    await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=copy]') !== null);
+    query<HTMLButtonElement>('[data-testid=context-menu] [data-value=copy]').click();
+    await waitFor(() => document.querySelector('[data-testid=action-toast]') !== null);
+    expect(writeText).toHaveBeenCalledWith(project.path);
+    expect(query('[data-testid=action-toast]').textContent).toContain('Path copied');
+    expect(query('[data-testid=action-toast]').textContent).toContain(project.path);
+    // It only tells: no button to run.
+    expect(document.querySelector('[data-testid=action-toast-run]')).toBeNull();
+  } finally {
+    actionNotice.dismiss();
+    delete (navigator as { clipboard?: unknown }).clipboard;
+  }
+});
+
+test('Keys for agents from Manage project says the keys are every project\'s and leads back', async ({ app: _app }) => {
+  const project = store.projects.find(p => p.id === 'p-boite')!;
+  projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=secrets]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=secrets]').click();
+  await waitFor(() => document.querySelector('[data-testid=secrets-from]') !== null);
+  expect(query('[data-testid=secrets-from]').textContent).toContain(`shared by every project, ${projectName(project)} included`);
+  query<HTMLButtonElement>('[data-testid=secrets-from-back]').click();
+  await waitFor(() => store.page !== 'settings');
+});
+
+test('F2 on a project card renames that project, as its menu does; Drafts keeps its name', async ({ app: _app }) => {
+  const row = query<HTMLButtonElement>('[data-project-id="p-boite"][data-testid=project-row]');
+  row.focus();
+  row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+  await waitFor(() => document.activeElement?.getAttribute('data-testid') === 'confirm-name');
+  const input = query<HTMLInputElement>('[data-testid=confirm-name]');
+  await type(input, 'Renamed by F2');
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  await waitFor(() => store.projects.find(p => p.id === 'p-boite')?.name === 'Renamed by F2');
+  await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') === null);
+  const drafts = await store.client!.call('projects.drafts', {});
+  await renameProject(store, drafts);
+  expect(confirm.current).toBeNull();
 });

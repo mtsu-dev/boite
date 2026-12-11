@@ -72,6 +72,9 @@ longer needs.
 
 Boite keeps nothing for the project. There is no key store and no option to
 keep a value.
+A project's menu, Manage project, Keys for agents, opens that same list: a line
+above it says the keys are shared by every project, with a Back button to the
+view you came from.
 
 ## From a phone or another device
 

@@ -22,7 +22,7 @@
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { dropKey as threadDropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
   import { sidebarRows } from '../lib/sidebar-rows.svelte';
-  import { projectMenu } from '../lib/project-menu';
+  import { projectMenu, renameProject } from '../lib/project-menu';
   import { work } from '../lib/work-prefs.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
@@ -369,6 +369,7 @@
               aria-expanded={!collapsed}
               aria-controls="{controls}-body"
               onclick={() => toggleProject(entry, lists, draftsHere.length)}
+              onkeydown={(event) => { if (event.key === 'F2' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopPropagation(); void renameProject(owner, project); } }}
             >
               {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<span class="mark"><ProjectTile {project} store={owner} size={18} /><span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span></span
               >{#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}

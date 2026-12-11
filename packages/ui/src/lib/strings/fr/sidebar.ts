@@ -105,6 +105,7 @@ export const fr: Translation = {
     settings: 'Réglages',
     projectMenu: 'Actions du projet',
     copyPath: 'Copier le chemin',
+    pathCopied: 'Chemin copié',
     copyThreadId: 'Copier l’identifiant du fil',
     openInTab: 'Ouvrir dans un nouvel onglet',
     /** The strip of conversations kept open above the chat, for a screen reader. */
@@ -124,6 +125,7 @@ export const fr: Translation = {
     archiveProject: 'Archiver le projet',
     refreshIcon: "Rafraîchir l'icône",
     projectArchivedToast: '{project} archivé',
+    projectRestoredToast: '{project} restauré',
     archivedProjects: 'Projets archivés',
     restoreProject: 'Restaurer',
     restoreAndStart: 'Restaurer {project} et démarrer un fil',

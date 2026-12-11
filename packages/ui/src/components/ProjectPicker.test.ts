@@ -9,10 +9,13 @@ import { workspace } from '../lib/workspace.svelte';
 import { strings } from '../lib/strings';
 import { RpcFailure } from '../lib/client';
 import { RpcErrorCode } from '@boite/contracts';
+import { confirm } from '../lib/confirm.svelte';
+import { holdingPaletteKeys, holdPaletteKeys } from '../lib/palette-typeahead';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 let component: Record<string, unknown> | undefined;
 afterEach(async () => {
+  confirm.answer(false);
   if (component) await unmount(component, { outro: false });
   component = undefined;
   workspace.machines = [];
@@ -195,4 +198,51 @@ test('a refused folder reads once, in the dialog, and no toast outlives it', asy
   document.querySelector<HTMLButtonElement>('[data-testid=project-add]')!.click(); await settle();
   await vi.waitFor(() => expect(a.projects.some(project => project.path === '/home/me/Documents')).toBe(true));
   expect(a.error).toBeNull();
+});
+
+test('the home folder or a whole disk becomes a project only once the user confirms it', async ({ createStore }) => {
+  const { store, client } = createStore();
+  store.attach(client); await store.connect();
+  workspace.machines = [{ id: 'machine-a', label: 'Machine A', store }]; workspace.active = store;
+  store.projectPickerOpen = true;
+  component = mount(ProjectPicker, { target: document.body, props: { store } }); await settle();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=project-path]')!;
+  // The dialog starts at the machine's home folder (/workspace here): Open as it is asks first.
+  expect(input.value).toBe('/workspace');
+  document.querySelector<HTMLButtonElement>('[data-testid=project-add]')!.click(); await settle();
+  expect(confirm.current?.title).toBe(strings.firstRun.homeTitle);
+  confirm.answer(false); await settle();
+  expect(store.projects.some(project => project.path === '/workspace')).toBe(false);
+  expect(store.projectPickerOpen).toBe(true);
+  input.value = '/'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=project-add]')!.click(); await settle();
+  expect(confirm.current?.title).toBe(strings.firstRun.rootTitle);
+  confirm.answer(false); await settle();
+  // A folder inside the home folder opens at once; the home folder itself, once confirmed.
+  input.value = '/workspace/notes'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=project-add]')!.click(); await settle();
+  expect(confirm.current).toBeNull();
+  await vi.waitFor(() => expect(store.projects.some(project => project.path === '/workspace/notes')).toBe(true));
+  store.projectPickerOpen = true; await settle();
+  input.value = '/workspace/'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=project-add]')!.click(); await settle();
+  expect(confirm.current?.title).toBe(strings.firstRun.homeTitle);
+  confirm.answer(true);
+  await vi.waitFor(() => expect(store.projects.some(project => project.path.replace(/\/$/, '') === '/workspace')).toBe(true));
+});
+
+test('keys typed while the dialog loaded land in its Folder field, not in the message box behind it', async ({ createStore }) => {
+  const { store, client } = createStore();
+  store.attach(client); await store.connect();
+  const box = document.createElement('textarea');
+  document.body.append(box); box.focus();
+  store.projectPickerOpen = true;
+  holdPaletteKeys(() => store.projectPickerOpen, () => { store.projectPickerOpen = false; });
+  for (const key of '/tmp/x') window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  component = mount(ProjectPicker, { target: document.body, props: { store } }); await settle();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=project-path]')!;
+  expect(input.value).toBe('/tmp/x');
+  expect(document.activeElement).toBe(input);
+  expect(box.value).toBe('');
+  expect(holdingPaletteKeys()).toBe(false);
 });
