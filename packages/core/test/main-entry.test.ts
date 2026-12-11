@@ -58,6 +58,20 @@ test.each(['cli', 'pair', 'update-apply', 'update-recover'])('%s reaches its com
   expect(readdirSync(dataDir)).toEqual([]);
 });
 
+test('a command piped into a reader that stopped early, as `boite delegate list | head` does, ends quietly', async () => {
+  // Rows written once the reader is gone, as a long list's later rows are.
+  const late = join(dir, 'late-rows.ts');
+  writeFileSync(late, `setTimeout(() => { for (let i = 0; i < 2000; i++) process.stdout.write('row ' + i + ' ' + 'x'.repeat(80) + '\\n'); }, 300);\n`);
+  const child = Bun.spawn([process.execPath, '--preload', late, entry, 'cli', '--help'], {
+    env: { ...process.env, BOITE_DATA_DIR: dataDir, BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '' },
+    stdout: 'pipe', stderr: 'pipe', windowsHide: true,
+  });
+  await child.stdout.cancel();
+  const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  expect(error).not.toContain('EPIPE');
+  expect(code).toBe(0);
+});
+
 test('a refused listen closes the initialized core and releases its data lock', async () => {
   const busy = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('occupied') });
   const child = Bun.spawn([process.execPath, entry, '--host', '127.0.0.1', '--port', String(busy.port), '--data-dir', dataDir], {
