@@ -111,7 +111,8 @@
     const before = picked;
     try {
       const reply = await client.call('browser.command', { threadId, action: { kind: 'open', url, manual: true } });
-      drafting = false; address = ''; failure = '';
+      // The address stays for the draft that comes back if the page goes at once, its browser stopped.
+      drafting = false; failure = '';
       if (reply.tabId && picked === before) picked = reply.tabId;
       // The user opened it himself: no cover over his own page.
       liveViews.show('agent-browser', key);
@@ -240,10 +241,12 @@
         <Globe size={22} strokeWidth={1.5} />
         <p class="muted">{fill(strings.agentBrowser.newTabHint, { machine })}</p>
         <div class="omnibox">
-          <input bind:this={field} bind:value={address} data-testid="agent-browser-start-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} />
+          <input bind:this={field} bind:value={address} oninput={() => { failure = ''; }} data-testid="agent-browser-start-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} />
           <button type="submit" class="primary small" disabled={!address.trim() || opening}><span class="ui-label">{strings.common.open}</span></button>
         </div>
-        {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
+        <!-- A browser that starts takes a second or two: the draft says the page is on its way. -->
+        {#if opening}<p class="opening" role="status"><LoaderCircle size={13} class="spin" />{strings.agentBrowser.pageLoading}</p>
+        {:else if failure}<p class="failure" role="alert">{failure}</p>{/if}
       </form>
     {:else if watched && !shown}
       <div class="cover" data-testid="agent-browser-cover">
@@ -318,6 +321,8 @@
   .start .omnibox:focus-within { border-color: var(--color-muted-foreground); }
   .start input { flex: 1; min-width: 0; height: var(--control-sm); padding: 0; border: 0; background: transparent; box-shadow: none; font-size: var(--text-sm); outline: none; }
   .failure { color: var(--color-danger); font-size: var(--text-sm); }
+  .opening { display: inline-flex; align-items: center; gap: 5px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .opening :global(.spin) { animation: spin 1s steps(60) infinite var(--loops); }
   .failure.banner { margin: 0; padding: 6px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
   .page-health { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 10px; font-size: var(--text-sm); color: var(--color-muted-foreground); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
   .page-health span { display: inline-flex; align-items: center; gap: 5px; }

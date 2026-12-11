@@ -151,6 +151,43 @@ test('the arrow keys move along the tab strip, which is one Tab stop and keeps t
   expect(seen.at(-1)).toContain('example.com/three');
 });
 
+test('a refused address stops being called wrong once edited, and a page gone at once leaves its address to try again', async () => {
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const field = query('agent-browser-start-address') as HTMLInputElement;
+  const type = async (text: string) => { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); await settle(); };
+  const submit = async () => { query('agent-browser-start')!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await settle(); };
+  await type('file:///etc/passwd'); await submit();
+  expect(query('agent-browser-start')!.querySelector('.failure')).not.toBeNull();
+  await type('example.c');
+  expect(query('agent-browser-start')!.querySelector('.failure')).toBeNull();
+  await type('example.com'); await submit();
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-testid=agent-browser-tab]')).toHaveLength(1));
+  // Its browser stops before the page is used: the draft comes back with what was typed.
+  const { tabs } = await client.call('browser.remoteStatus', { threadId: thread });
+  await client.call('browser.command', { threadId: thread, tabId: tabs[0]!.tabId, action: { kind: 'close' } }); await settle();
+  await vi.waitFor(() => expect((query('agent-browser-start-address') as HTMLInputElement).value).toBe('example.com'));
+  // + starts a draft of its own, empty.
+  await open('https://example.org/'); await settle();
+  query('agent-browser-new')!.click(); await settle();
+  expect((query('agent-browser-start-address') as HTMLInputElement).value).toBe('');
+});
+
+test('the draft says the page is loading while its browser starts', async () => {
+  let release = () => {};
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: { action?: { kind: string } }) => {
+    if (method === 'browser.command' && params.action?.kind === 'open') await new Promise<void>(done => { release = done; });
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const field = query('agent-browser-start-address') as HTMLInputElement;
+  field.value = 'example.com'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  query('agent-browser-start')!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await settle();
+  expect(query('agent-browser-start')!.querySelector('[role=status]')!.textContent).toBe('Page loading');
+  release(); await settle();
+  await vi.waitFor(() => expect(query('agent-browser-start')).toBeNull());
+});
+
 test('a full tab strip says so instead of a draft, and closing a tab already gone shows no error', async () => {
   app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
   const opened = [];

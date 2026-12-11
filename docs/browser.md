@@ -80,7 +80,8 @@ conversation and leaves the tabs open.
   to show or hide the typing controls. Double-tap a word, then press Copy.
 - A list opens on your screen, and your pick reaches the page.
 - Press **+** to open a tab of your own, then enter an address. The agent sees
-  it and can use it. A tab's close button closes it, the agent's tabs
+  it and can use it. While the browser starts, the new tab says the page is
+  loading; if the page goes at once, its address stays to try again. A tab's close button closes it, the agent's tabs
   included. A page that cannot be reached shows the browser's error page,
   and the address bar keeps the address you entered to correct it.
 - Tabs narrow to share the bar; past that, the tabs scroll with the wheel
