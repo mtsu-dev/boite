@@ -10,7 +10,7 @@
   import { focusedElement, restoreFocus } from '../lib/focus';
   import { mobileOverlay } from '../lib/mobile-history';
   import { fill, LOCALES, localeSetting, setLocaleSetting, strings, type LocaleSetting } from '../lib/i18n.svelte';
-  import { onPhone, steps, type OnboardingStep } from '../lib/onboarding';
+  import { phoneTour, steps, type OnboardingStep } from '../lib/onboarding';
   import { closeTour, tourRequested } from '../lib/onboarding.svelte';
   import { readTheme, setTheme, type Theme } from '../lib/theme';
   import { work, type Profile } from '../lib/work-prefs.svelte';
@@ -25,7 +25,7 @@
   /** Focus guard and Mute agents act only on a Windows machine: elsewhere they say so and stay put. */
   const offWindows = $derived(!!store.core && store.core.os !== 'windows');
   /** Read once, as the tour opens: a window resized halfway keeps the screens it started with. */
-  const phone = onPhone();
+  const phone = phoneTour();
   const screens = steps(phone);
   let index = $state(0);
   const step = $derived<OnboardingStep>(screens[index] ?? 'welcome');

@@ -24,7 +24,8 @@ stays editable in Settings afterwards.
   the keyboard. Leaving early counts as seen, and nothing you already chose is
   lost.
 - A paired device sees the same six screens. A phone sees two, Welcome and
-  Reach, in a card at the top of the screen with the message box free below.
+  Reach, turned sideways too; upright, they sit in a card at the top of the
+  screen with the message box free below.
 - The tour opens once per device. To see it again, use Settings, General,
   Getting started, Replay the tour, or Show the tour again in the command
   palette. Asked for this way, the tour takes the keyboard on Next, so Return

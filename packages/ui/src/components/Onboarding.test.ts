@@ -341,6 +341,12 @@ test('at phone width the tour is two screens: no profile question, no host switc
   expect(work.current.profile).toBeNull();
 });
 
+test('a phone turned sideways, wider than the phone layout, still gets the two phone screens', async () => {
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query === '(pointer: coarse) and (max-height: 500px)', media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+  await open();
+  expect([...document.querySelectorAll('.dot')].map(dot => dot.getAttribute('data-testid'))).toEqual(['onboarding-dot-welcome', 'onboarding-dot-reach']);
+});
+
 test('the tour drops a whip that is out, so its canvas never draws over the tour', async () => {
   const { whip } = await import('../lib/whip.svelte');
   whip.throw(10, 10);
