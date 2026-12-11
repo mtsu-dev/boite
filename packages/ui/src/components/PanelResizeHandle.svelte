@@ -73,9 +73,14 @@
     top: 0;
     bottom: 0;
     width: 8px;
+    height: auto;
     z-index: 10;
     cursor: col-resize;
     touch-action: none;
+  }
+
+  :global(.panel.maximized) .handle {
+    display: none;
   }
 
   .handle::after {
