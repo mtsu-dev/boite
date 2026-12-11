@@ -10,6 +10,9 @@ export const fr: Translation = {
     speakers: { user: 'Vous :', assistant: 'Agent :' },
     matchFields: { project: 'Projet :', model: 'Modèle :', branch: 'Branche :', pr: 'Pull request :', machine: 'Machine :', parent: 'Fil parent :' },
     groups: { running: 'En cours', finished: 'Finis', done: 'Terminés', archived: 'Archivés' },
+    moreOne: '1 de plus',
+    more: '{count} de plus',
+    moreHint: 'Tapez un nom pour trouver les autres',
     projects: 'Projets',
     machines: 'Machines',
     /** Extra words a machine row answers to. */
