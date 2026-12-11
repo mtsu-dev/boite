@@ -78,7 +78,7 @@ export const strings = {
     reopenThread: 'Restore',
     reopenNamedThread: 'Restore "{title}"',
     doneNotice: 'This thread is done',
-    archivedNotice: 'This thread was set aside',
+    archivedNotice: 'This thread is archived',
     /** Above the composer, or the done notice, of a thread whose worktree Boite removed. */
     contactHold: {
       title: 'Contact mail holds this thread',

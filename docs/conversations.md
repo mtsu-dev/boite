@@ -337,7 +337,8 @@ The time must be in the future and within a year.
 
 - Mark done moves a thread to the Done group; its toast says the day the
   conversation will be deleted (Settings, General, Delete done threads after).
-  Archive puts it aside to pick up later; the toast offers Undo, or press Ctrl+Z.
+  Archive keeps it in the Archived list to pick up later; the toast offers Undo,
+  or press Ctrl+Z. An archived conversation says so over the message box.
 - A project's archived threads open under its card from the archive count in
   its heading, beside the Done count, on desktop and phone, ten rows at a time.
   Select a row to read the conversation.

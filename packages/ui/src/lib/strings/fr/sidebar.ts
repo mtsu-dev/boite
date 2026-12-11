@@ -62,7 +62,7 @@ export const fr: Translation = {
     reopenThread: 'Restaurer',
     reopenNamedThread: 'Restaurer « {title} »',
     doneNotice: 'Ce fil est terminé',
-    archivedNotice: 'Ce fil a été mis de côté',
+    archivedNotice: 'Ce fil est archivé',
     contactHold: {
       title: 'Courrier d’un contact : fil bloqué',
       toolsTitle: 'Courrier d’un contact : outils restreints',

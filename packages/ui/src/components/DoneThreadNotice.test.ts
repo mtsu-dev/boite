@@ -20,7 +20,7 @@ test('Restore in the set-aside notice brings the open thread back and its box wi
   await store.open(thread.id);
   view = mount(ChatView, { target: document.body, props: { store } });
   flushSync();
-  await vi.waitFor(() => expect(notice()?.textContent).toContain('This thread was set aside'));
+  await vi.waitFor(() => expect(notice()?.textContent).toContain('This thread is archived'));
   document.querySelector<HTMLButtonElement>('[data-testid=done-thread-reopen]')!.click();
   await vi.waitFor(() => expect(notice()).toBeNull());
   expect(store.openThread?.archived).toBe(false);
