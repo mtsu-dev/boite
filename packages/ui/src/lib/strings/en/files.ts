@@ -18,6 +18,8 @@ export const strings = {
     notRegular: 'This file cannot be opened',
     notRegularDetail: '{path} is not a regular file: a socket, a pipe or a device has no text to show.',
     writeFailed: 'This file could not be saved. {reason}',
+    writeDenied: 'Your account is not allowed to change it.',
+    readDenied: 'Your account is not allowed to read it.',
     readingFile: 'Reading this file',
     noFile: 'This tab carries no path',
     truncated: 'This file was cut short at its size limit, so what is below is not the whole file and cannot be saved.',

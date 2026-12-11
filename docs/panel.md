@@ -37,7 +37,7 @@ each surface.
 | Surface | What it shows |
 | --- | --- |
 | Changes | The working tree's changed files, or the files the agent changed in a folder without Git. Click one to see its diff. |
-| Files | The working directory as a tree, with a Filter field that searches the open folders (Escape clears it). Press the folder name, Drafts for a draft, to read its whole path. |
+| Files | The working directory as a tree, with a Filter field that searches the open folders (Escape clears it). It reads the folders again when a turn ends, so files the agent wrote appear; Refresh does it at any time. Press the folder name, Drafts for a draft, to read its whole path. |
 | File | One file: a text editor, an image viewer, or a video or sound player. |
 | Goal and todos | Goal and loop, Pull request watches, Agent tasks, Project todos. |
 | Processes | The processes of this conversation ([task manager](task-manager.md)). The menu lists it once Customize shows it. |
@@ -73,11 +73,16 @@ and message this conversation ([coordination](coordination.md)).
 - The panel never locks the repository: the agent's own git commands keep
   working while you read.
 - A text file opens in an editor. Save with the Save button or your system's
-  save shortcut. A file cut short at its size limit opens read only. An
+  save shortcut. When the head is narrow, the file's name keeps its room: the
+  file type hides and Save shows its icon only. Saving a file your account may
+  not change, such as a system file, says so. A file cut short at its size
+  limit opens read only. An
   unsaved edit stays with its tab when you switch tabs or conversations, and
   closing the tab asks first.
-- An image opens fitted to the panel. The wheel zooms, a drag pans, and the
-  bar has Fit and 1:1. Any other file shows its size and a download link.
+- An image opens fitted to the panel; one smaller than the panel opens at its
+  own size. The wheel zooms, a drag pans, and the
+  bar has Fit and 1:1. A PDF up to 8 MB shows its pages, with a download link
+  under them. Any other file shows its size and a download link.
 - Syntax colors follow the file's extension. A text over 200,000 characters
   stays plain.
 

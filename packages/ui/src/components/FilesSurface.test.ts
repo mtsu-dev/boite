@@ -17,7 +17,7 @@ test('a directory expanded after remount shows its cached rows and refreshes onc
     ok: true,
     value: path ? [{ name, path: `src/${name}`, kind: 'file', bytes: 0, modifiedAt: 0 }] : [dir],
   }));
-  const props = { store: { openThread: { id: 't', cwd: '/work' }, projects: [], clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd: '/work', turns: [] }, projects: [], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const row = (path: string) => document.querySelector<HTMLButtonElement>(`[data-path="${path}"]`);
   let app = mount(FilesSurface, { target: document.body, props });
@@ -53,7 +53,7 @@ test.each([true, false])('a failed revalidation invalidates rows only for a conf
   const entry: FileEntry = { name: 'old.txt', path: 'old.txt', kind: 'file', bytes: 1, modifiedAt: 0 };
   let failure = false;
   const listFiles = vi.fn(async () => failure ? { ok: false, error: 'Directory unavailable', ...(inaccessible ? { inaccessible: true } : {}) } : { ok: true, value: [entry] });
-  const props = { store: { openThread: { id: 't', cwd: '/work' }, projects: [], clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd: '/work', turns: [] }, projects: [], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const shown = () => document.querySelector('[data-path="old.txt"]') !== null;
   let app = mount(FilesSurface, { target: document.body, props });
@@ -91,7 +91,7 @@ test('a double click leaves a folder open, and a press on the root shows the who
     value: path ? [{ name: 'a.ts', path: 'src/a.ts', kind: 'file', bytes: 0, modifiedAt: 0 }] : [dir],
   }));
   const cwd = '/home/user/Drafts/2026-12-11 Draft-a-rather-long-folder-name';
-  const props = { store: { openThread: { id: 't', cwd, projectId: 'p-drafts' }, projects: [{ id: 'p-drafts', kind: 'drafts' }], clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd, projectId: 'p-drafts', turns: [] }, projects: [{ id: 'p-drafts', kind: 'drafts' }], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const row = (path: string) => document.querySelector<HTMLButtonElement>(`[data-path="${path}"]`);
   const app = mount(FilesSurface, { target: document.body, props });

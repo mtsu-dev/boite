@@ -266,7 +266,8 @@ a proxy that forwards only the core port does not forward artifact previews.
 The Files tree loads directories on expansion. When opened at a known path,
 it requests any missing ancestors together. Recent listings for the same
 thread and working directory are reused when the tab remounts, then refreshed
-when idle. The cache holds at most 32 directories and four full directory
+when idle. Each turn of the thread that finishes refreshes the directories on
+screen the same way, at idle. The cache holds at most 32 directories and four full directory
 listings' worth of entries per connection.
 
 A text file is edited in place and saved with the Save button or the platform's
@@ -290,8 +291,11 @@ the restored thread takes back.
 An image opens fitted to the panel; the wheel zooms
 around the pointer, a drag pans, the bar has fit, 100% and the zoom steps, and
 the checkerboard behind it tells transparency from white. A video or a sound
-uses the native player over the ticketed file route below. Anything else is a
-size and a download link. A text file downloads too, as the editor shows it,
+uses the native player over the ticketed file route below. A PDF up to
+`FILE_PDF_PREVIEW_BYTES` whose bytes start with `%PDF-` also comes with them,
+base64, in `files.read`'s `data`: the ticket only downloads, so the panel draws
+the pages from a blob URL in the webview's own viewer, as the chat does.
+Anything else is a size and a download link. A text file downloads too, as the editor shows it,
 unsaved edits included.
 
 Text files and diffs choose syntax highlighting from the file extension or

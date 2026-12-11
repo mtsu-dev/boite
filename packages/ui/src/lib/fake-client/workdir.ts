@@ -418,7 +418,9 @@ const ready = true;
           bytes: fakeBytes(path, undefined),
           modifiedAt: fileTime(ctx, path),
           mime: media.mime,
-          url
+          url,
+          // A PDF carries its bytes for the panel's preview, as the core's does.
+          ...(media.mime === 'application/pdf' ? { data: url.slice(url.indexOf(',') + 1) } : {})
         };
         return blob;
       }

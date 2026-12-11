@@ -73,8 +73,10 @@ convert the image, the browser can draw its original when the header fits the
 requested size and its base64 stays within 8 KiB. Larger images that could
 not be converted still open in the viewer. The viewer requests the original
 on selection and requests a current link when saving. Published PDFs
-have an inline preview while the switch is on; other types remain
-downloadable. Mutable file editing and viewing belong to the
+have an inline preview while the switch is on, and so does a PDF attached to a
+prompt: its deferred bytes are read with `messages.attachment` on the first
+click of its name or Preview, checked for `%PDF-`, and never saved into
+Downloads first. Other types remain downloadable. Mutable file editing and viewing belong to the
 [right panel](panel.md).
 
 With the switch on, or Open chat links in their apps, answers recognize

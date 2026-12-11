@@ -238,6 +238,26 @@ test('a media decoding failure keeps download available and can retry the previe
   expect(document.querySelector('[role=status]')).toBeNull();
 });
 
+test('a PDF attached to a prompt previews here from its name and from Preview, never saved into Downloads', async () => {
+  const invoke = vi.fn(async () => ({ path: '/home/me/Downloads/report.pdf', opened: true }));
+  window.__TAURI_INTERNALS__ = { invoke } as unknown as typeof window.__TAURI_INTERNALS__;
+  setFeature('chat-artifacts', true);
+  const loadMessageAttachment = vi.fn(async () => btoa('%PDF-1.4\n%%EOF'));
+  running = mount(ChatFile, { target: document.body, props: {
+    file: { type: 'file', name: 'report.pdf', mimeType: 'application/pdf', data: '', dataDeferred: true, bytes: 14 },
+    store: { loadMessageAttachment } as unknown as Store, threadId: 'thread', messageId: 'message', partIndex: 0
+  } });
+  flushSync();
+  query<HTMLButtonElement>('[data-testid=artifact-launch]').click();
+  await vi.waitFor(() => expect(query<HTMLIFrameElement>('[data-testid=artifact-content] iframe').src).toBe('blob:attachment'));
+  query<HTMLButtonElement>('[data-testid=artifact-preview]').click(); flushSync();
+  expect(document.querySelector('iframe')).toBeNull();
+  query<HTMLButtonElement>('[data-testid=artifact-preview]').click(); flushSync();
+  expect(document.querySelector('iframe')).not.toBeNull();
+  expect(loadMessageAttachment).toHaveBeenCalledTimes(1);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 test.each([false, true])('large images wait for a click, with rich previews %j', async rich => {
   setFeature('chat-artifacts', rich);
   const url = `https://core.example/file/${'b'.repeat(64)}`;

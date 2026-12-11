@@ -138,6 +138,16 @@ test('PDF links are binary tickets even when the document contains no NUL bytes'
   expect(file).toMatchObject({ kind: 'binary', mime: 'application/pdf' });
 });
 
+test('a PDF of the folder comes with its bytes for the panel preview, a file only named .pdf does not', async () => {
+  writeFileSync(join(harness.dataDir, 'report.pdf'), '%PDF-1.4\n%%EOF');
+  writeFileSync(join(harness.dataDir, 'fake.pdf'), '<html>not a pdf</html>');
+  const real = await client.call('files.read', { threadId, path: 'report.pdf' });
+  expect(real).toMatchObject({ kind: 'binary', mime: 'application/pdf', data: Buffer.from('%PDF-1.4\n%%EOF').toString('base64') });
+  const fake = await client.call('files.read', { threadId, path: 'fake.pdf' });
+  expect(fake).toMatchObject({ kind: 'binary', mime: 'application/pdf' });
+  expect('data' in fake).toBe(false);
+});
+
 test('large snapshots stay out of JSON, seek over HTTP, renew, survive restart and remain scoped', async () => {
   const original = join(harness.dataDir, 'long video.mp4');
   const bytes = Buffer.alloc(24 * 1024 * 1024, 73);

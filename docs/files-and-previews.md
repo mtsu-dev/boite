@@ -14,7 +14,8 @@ page shows what each looks like and where its limits are.
 3. Send the message.
 
 A file you upload weighs at most 5 MB once Boite has shrunk any image, and one
-message holds at most 50 files and 10 MB in all. Some agents take no images: the
+message holds at most 50 files and 10 MB in all. A PDF you attached shows its
+preview in the message, as one the agent sends: click its name or Preview. Some agents take no images: the
 composer says so, and [supported agents](supported-agents.md) lists them.
 
 ## Files the agent sends
@@ -29,8 +30,8 @@ most 512 MB.
   Click the preview to load the original in a viewer with zoom, fit and
   download. Animated images play in the viewer. If a preview is unavailable,
   open the image from its card.
-- A PDF has an inline preview while Chat files and previews is on (below).
-  Other files are a download.
+- A PDF has an inline preview while Chat files and previews is on (below):
+  click its name or Preview. Other files are a download.
 - The file is a copy taken when the agent sent it. It stays downloadable after
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.
@@ -99,8 +100,11 @@ than text. The page takes the app's theme and colors, and nothing turns it off.
 
 ![A page with sliders, placed between two paragraphs](images/inline-view-placed-desktop.png)
 
-- Pointing at a page shows Play again, View full size and Download over its
-  corner. On a phone the same actions sit in a row under it.
+- A page written in the answer has the bar of a diagram: Code shows its HTML
+  and Copy copies it.
+- A page the agent keeps as a file (`boite view`) shows Play again, View full
+  size and Download over its corner when you point at it. On a phone the same
+  actions sit in a row under it.
 - The page runs offline in a sandbox: it reaches no site, keeps nothing and
   cannot touch the app. A link in it opens in your system browser.
 - A page that fails to load shows as a plain file card.
@@ -122,7 +126,8 @@ Answers, plans and Markdown previews draw these blocks:
 | `$...$` | Text, so a price or `$PATH` stays as written |
 
 - A diagram has a bar with a copy button, a switch between Diagram and Code,
-  and Enlarge. On a touch screen the bar sits above the diagram.
+  and Enlarge. On a touch screen the bar sits above the diagram. Enlarge
+  opens it fitted to the screen, over a plain background.
 - A diagram wider than the column shrinks to fit, then scrolls. A wide formula
   scrolls sideways.
 - Copying a selection that holds a diagram or a formula copies its source.

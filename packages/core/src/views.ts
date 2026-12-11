@@ -17,7 +17,8 @@ import {
   type InlineView, type Message, type RpcParams, type RpcResult,
 } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { existingInside, openChecked } from './workdir.ts';
+import { existingInside } from './workdir.ts';
+import { openChecked } from './held-files.ts';
 import { messageOf, refused } from './errors.ts';
 import { newId } from './ids.ts';
 
