@@ -653,6 +653,32 @@ test('a model probe that resolves after navigation cannot update the next thread
   } finally { gate.resolve(); }
 });
 
+test('another login of the same agent keeps the level picked when its model has it', async () => {
+  const client = await mountAt('landing');
+  await client.call('accounts.login', { accountId: 'a-claude-side' });
+  await client.call('accounts.loginInput', { accountId: 'a-claude-side', text: 'test-code' });
+  await waitFor(() => store.accountOf('a-claude-side')?.status === 'ok');
+  await store.probeModels('claude', 'a-claude-main');
+  await store.probeModels('claude', 'a-claude-side');
+  // The login's own default model, the one a seat pick lands on.
+  const target = store.defaultModelOf(store.providerOf('claude')!, 'a-claude-side');
+  const model = store.modelsOf('claude', 'a-claude-main').find(entry => entry.id === target)!;
+  const level = model.effort!.levels.find(entry => entry.id !== model.effort!.default)!.id;
+  const thread = await client.call('threads.create', {
+    projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: model.id, effort: level, title: 'Seat keeps level'
+  });
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id && store.openThread.effort === level);
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => accountButton() !== null);
+  accountButton()!.click();
+  await waitFor(() => document.querySelector('[data-instance="claude::a-claude-side"]') !== null);
+  query<HTMLButtonElement>('[data-instance="claude::a-claude-side"]').click();
+  await waitFor(() => store.openThread?.accountId === 'a-claude-side');
+  expect(store.openThread?.model).toBe(model.id);
+  expect(store.openThread?.effort).toBe(level);
+});
+
 test('a signed-in Claude seat is probed before its model and account are applied to a thread', async () => {
   const client = await mountAt('landing');
   await client.call('accounts.login', { accountId: 'a-claude-side' });

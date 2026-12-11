@@ -95,7 +95,9 @@
       const native = agentListed(provider.protocol);
       const select = (rows: ModelInfo[], id: string | null) => {
         const resolved = resolveModelSelection(rows, id, effort);
-        return { ...instance, model: resolved?.model.id ?? id, ...(resolved?.effort ? { effort: resolved.effort } : {}) };
+        // A level the landing model does not offer (another login's) leaves it on its default.
+        const level = resolved?.effort && (resolved.effort !== effort || resolved.model.effort?.levels.some(entry => entry.id === effort)) ? resolved.effort : null;
+        return { ...instance, model: resolved?.model.id ?? id, ...(level ? { effort: level } : {}) };
       };
       // A row from a list the core already gave lands now: a refresh still
       // reading behind it changes nothing, and the core keeps that list meanwhile.
@@ -320,10 +322,12 @@
     modelQuery = '';
   }
 
+  /** Another login of the same agent keeps the level picked, where its model offers it. */
   function pickSeat(seat: Account) {
     if (!shown) return;
     modelQuery = '';
-    return applyPick({ providerId: shown.id, accountId: seat.id }, undefined, false);
+    const level = choice?.providerId === shown.id ? choice.effort ?? undefined : undefined;
+    return applyPick({ providerId: shown.id, accountId: seat.id }, undefined, false, level);
   }
 
   /** A signed-out account signs in again where the composer's reconnect chip sends it. */
