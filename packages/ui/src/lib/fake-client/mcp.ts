@@ -183,9 +183,16 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
       if (ctx.plainLink && typeof input?.client?.secret === 'string' && input.client.secret) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'mcp.oauth.start: a client secret travels only over an encrypted link', data: { field: 'connection', expected: 'loopback, Tailscale or HTTPS' } });
       }
-      // Google registers no client: the Gmail connector signs in with the owner's own.
+      // Google registers no client: the Gmail connector signs in with the owner's own, its secret included; the form stays until one is taken.
+      if (isGmail(server) && input?.client !== undefined && !input.client.secret) {
+        throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `Could not start the sign-in to ${server.name}: The authorization server needs a client secret`, data: { id: server.id } });
+      }
       if (isGmail(server) && input?.client !== undefined) clients.add(server.id);
-      if (isGmail(server) && !clients.has(server.id)) return { id: server.id, state: 'disconnected' as const, needsClient: true, redirectUri: REDIRECT_URI };
+      if (isGmail(server) && !clients.has(server.id)) {
+        signIns.set(server.id, { status: { id: server.id, state: 'disconnected', needsClient: true, needsSecret: true, redirectUri: REDIRECT_URI } });
+        ctx.emit('mcp.changed', {});
+        return structuredClone(signIns.get(server.id)!.status);
+      }
       const state = crypto.randomUUID();
       const redirectUri = REDIRECT_URI;
       const url = pageFor(server, state);

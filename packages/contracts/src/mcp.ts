@@ -68,6 +68,8 @@ export interface McpAuthStatus {
    * `mcp.oauth.start`.
    */
   needsClient?: boolean;
+  /** With `needsClient`: the authorization server takes no client without its secret, so the secret is required too. */
+  needsSecret?: boolean;
   /** The server refused a call for want of a scope; signing in again asks for it. */
   insufficientScope?: boolean;
   /** When the saved access token ends, in ms since the epoch; the core renews it before. */

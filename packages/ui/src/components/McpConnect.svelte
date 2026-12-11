@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Check, LoaderCircle, LogIn, LogOut, RotateCw } from '@lucide/svelte';
-  import { RpcErrorCode, type McpAuthStatus, type McpServer } from '@boite/contracts';
+  import { Check, ExternalLink, LoaderCircle, LogIn, LogOut, RotateCw } from '@lucide/svelte';
+  import { GMAIL_MCP_URL, RpcErrorCode, type McpAuthStatus, type McpServer } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import { errorText } from '../lib/errors';
+  import { besideCore } from '../lib/gateway-dashboard';
   import { openExternal } from '../lib/links';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
@@ -28,9 +29,21 @@
   let clientId = $state('');
   let clientSecret = $state('');
   const uid = $props.id();
+  const GMAIL_CLIENT_GUIDE = 'https://github.com/mtsu-dev/boite/blob/main/docs/mail-trigger.md#create-your-own-google-client';
+  const MCP_GUIDE = 'https://github.com/mtsu-dev/boite/blob/main/docs/mcp.md';
   /** Only a web page: the address comes from the server's metadata. */
   const page = $derived(status?.url !== undefined && /^https?:\/\//i.test(status.url) ? status.url : undefined);
-  const failure = $derived(error || statusError || status?.error || '');
+  const failure = $derived(signInFailure(error || statusError || status?.error || ''));
+  /** How to make the client the server asks for: Gmail's has its own walkthrough. */
+  const clientGuide = $derived(server.url === GMAIL_MCP_URL ? GMAIL_CLIENT_GUIDE : MCP_GUIDE);
+
+  /** The core words a sign-in failure in English for its logs; the two the owner can act on read in the app's language. */
+  function signInFailure(text: string): string {
+    const reason = /^Could not start the sign-in to .+?: (.+)$/s.exec(text)?.[1] ?? text;
+    if (reason === 'The authorization server needs a client secret') return fill(t.needsSecret, { name: server.name });
+    if (reason === 'The sign-in page was not completed within 10 minutes') return t.lapsed;
+    return text;
+  }
 
   $effect(() => {
     const client = store.client;
@@ -47,6 +60,8 @@
       const request = ++latest;
       void client.call('mcp.oauth.status', { id: server }).then(next => {
         if (live && request === latest) {
+          // A sign-in that moved on (started elsewhere, connected, cancelled) leaves the last failure behind.
+          if (status !== null && next.state !== status.state) error = '';
           status = next;
           statusError = '';
         }
@@ -115,14 +130,18 @@
       {/if}
     {:else if status.state === 'pending'}
       <p class="line" role="status">{page ? t.pending : t.starting}</p>
+      {#if !besideCore(store)}<p class="line" data-testid="mcp-sign-in-elsewhere">{t.elsewhere}</p>{/if}
       <div class="row">
         {#if page}<a class="button" href={page} target="_blank" rel="noreferrer" data-testid="mcp-sign-in-open"><LogIn size={14} />{t.open}</a>{/if}
         <button type="button" class="ghost small" disabled={busy !== ''} onclick={disconnect} data-testid="mcp-sign-in-cancel">{strings.common.cancel}</button>
       </div>
       {#if status.redirectUri}
-        <form class="row paste" onsubmit={finish}>
-          <input aria-label={t.pasteLabel} placeholder={t.paste} bind:value={pasted} autocomplete="off" spellcheck="false" data-testid="mcp-sign-in-paste" />
-          <button type="submit" class="small" disabled={busy !== '' || !pasted.trim()} data-testid="mcp-sign-in-finish">{t.finish}</button>
+        <form class="paste" onsubmit={finish}>
+          <label class="field" for="{uid}-paste">{t.paste}</label>
+          <div class="row">
+            <input id="{uid}-paste" bind:value={pasted} autocomplete="off" spellcheck="false" data-testid="mcp-sign-in-paste" />
+            <button type="submit" class="small" disabled={busy !== '' || !pasted.trim()} data-testid="mcp-sign-in-finish">{t.finish}</button>
+          </div>
         </form>
       {/if}
     {:else}
@@ -130,14 +149,15 @@
       {:else}<p class="line"><strong>{t.notConnected}</strong> · {t.hint}</p>{/if}
       {#if status.needsClient && status.redirectUri}
         <form class="client" onsubmit={event => { event.preventDefault(); void connect(); }}>
-          <p class="line">{fill(t.needsClient, { name: server.name })}</p>
+          <p class="line">{fill(t.needsClient, { name: server.name })}
+            <a class="guide" href={clientGuide} target="_blank" rel="noreferrer" data-testid="mcp-sign-in-guide">{t.clientGuide}<ExternalLink size={12} /></a></p>
           <span class="field"><span class="label">{t.redirect}</span><code class="redirect" data-testid="mcp-sign-in-redirect">{status.redirectUri}</code></span>
           <label class="field" for="{uid}-client">{t.clientId}</label>
           <input id="{uid}-client" bind:value={clientId} autocomplete="off" spellcheck="false" data-testid="mcp-sign-in-client-id" />
-          <label class="field" for="{uid}-secret">{t.clientSecret} <span class="optional">({strings.mcp.optional})</span></label>
+          <label class="field" for="{uid}-secret">{t.clientSecret}{#if !status.needsSecret} <span class="optional">({strings.mcp.optional})</span>{/if}</label>
           <input id="{uid}-secret" type="password" bind:value={clientSecret} autocomplete="off" data-testid="mcp-sign-in-client-secret" />
           <div class="row">
-            <button type="submit" class={compact ? 'primary small' : 'primary'} disabled={busy !== '' || !clientId.trim()} aria-label={fill(t.connectServer, { name: server.name })} data-testid="mcp-sign-in-connect">
+            <button type="submit" class={compact ? 'primary small' : 'primary'} disabled={busy !== '' || !clientId.trim() || (status.needsSecret && !clientSecret)} aria-label={fill(t.connectServer, { name: server.name })} data-testid="mcp-sign-in-connect">
               {#if busy === 'start'}<LoaderCircle class="mcp-sign-in-spinner" size={14} />{t.starting}{:else}<LogIn size={14} />{t.connect}{/if}
             </button>
           </div>
@@ -166,7 +186,9 @@
   .caution { color: var(--color-caution); }
   .failure { color: var(--color-danger); }
   .connected { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-success); font-size: var(--text-sm); }
+  .paste { display: grid; gap: var(--space-1); min-width: 0; }
   .paste input { flex: 1 1 14rem; min-width: 0; }
+  .guide { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
   .client { display: grid; gap: var(--space-1); min-width: 0; }
   .field { display: grid; gap: var(--space-1); font-size: var(--text-sm); color: var(--color-subtle); }
   .optional { color: var(--color-subtle); }

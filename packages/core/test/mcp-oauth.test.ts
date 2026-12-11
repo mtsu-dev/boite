@@ -226,6 +226,18 @@ test('a client comes from the owner, the server\'s settings or Boite\'s metadata
   expect((await client.call('mcp.oauth.status', { id: cimd.id })).state).toBe('disconnected');
 });
 
+test('a server that takes no client without its secret says so, and a client refused for it asks again with the same redirect address', async () => {
+  const client = await harness.connect();
+  const closed = fixture({ registration: false, authMethods: ['client_secret_basic'], clients: { 'owner-client': 'owner-client-secret-value' } });
+  const owned = await client.call('mcp.save', signsIn(closed.mcpUrl, { name: 'Closed' }));
+  const asked = await client.call('mcp.oauth.start', { id: owned.id });
+  expect(asked).toMatchObject({ state: 'disconnected', needsClient: true, needsSecret: true });
+  expect(await failure(client.call('mcp.oauth.start', { id: owned.id, client: { id: 'owner-client' } }))).toMatchObject({ message: 'Could not start the sign-in to Closed: The authorization server needs a client secret' });
+  expect(await client.call('mcp.oauth.status', { id: owned.id })).toEqual({ id: owned.id, state: 'disconnected', needsClient: true, needsSecret: true, redirectUri: asked.redirectUri });
+  const pending = await client.call('mcp.oauth.start', { id: owned.id, client: { id: 'owner-client', secret: 'owner-client-secret-value' } });
+  expect(pending).toMatchObject({ state: 'pending', redirectUri: asked.redirectUri });
+});
+
 test('a server that takes only the owner\'s client keeps the port of its redirect address: a busy one is said, never swapped, and a renewal needs none', async () => {
   const client = await harness.connect();
   const closed = fixture({ registration: false, clients: { 'owner-client': 'owner-client-secret-value' }, expiresIn: [30, 3600] });
