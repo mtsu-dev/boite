@@ -132,6 +132,8 @@ The app gets the notifications of the machine it was installed from, and
 through it those of every other machine of the group. A finished turn waits
 while you watch that conversation on another device, and reaches the phone at
 most 45 seconds after you stop. Questions and approvals arrive at once.
+Opened over plain HTTP, the screen says so first and its switches stay greyed
+out.
 
 ## When the connection drops
 

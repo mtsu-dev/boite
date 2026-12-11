@@ -44,5 +44,18 @@ for (const native of [true, false]) {
       expect(pushCopy).toContain(strings.phone.httpsRequired);
       expect(statusCalls).toHaveLength(1);
     }
+    // Over plain HTTP the page says why first, above switches that rest; the app's own notifications need no HTTPS.
+    const note = document.querySelector('[data-testid=phone-https-required]');
+    const kinds = document.querySelector('[data-testid=phone-notification-kinds]')!;
+    const switches = [...kinds.querySelectorAll<HTMLInputElement>('input[role=switch]')];
+    expect(switches.length).toBeGreaterThan(1);
+    if (native) {
+      expect(note).toBeNull();
+      expect(switches.every(input => !input.matches(':disabled'))).toBe(true);
+    } else {
+      expect(note!.compareDocumentPosition(kinds) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(document.body.textContent!.split(strings.phone.httpsRequired)).toHaveLength(2);
+      expect(switches.every(input => input.matches(':disabled'))).toBe(true);
+    }
   });
 }

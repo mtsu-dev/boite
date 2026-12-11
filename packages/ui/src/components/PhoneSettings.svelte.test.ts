@@ -52,6 +52,8 @@ test('a machine carried by the one that serves this page sends its notifications
 test('the phone screen turns notifications and each kind on and off, and a device with push tells its core', async ({ store }) => {
   localStorage.clear();
   localStorage.setItem('boite.web-push', 'on');
+  // Push needs HTTPS: over plain HTTP the switches rest.
+  Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
   const calls: unknown[] = [];
   const call = store.client!.call.bind(store.client!);
   store.client!.call = (async (method: string, params: unknown) => {
@@ -75,6 +77,7 @@ test('the phone screen turns notifications and each kind on and off, and a devic
     expect(calls.at(-1)).toEqual({ kinds: [] });
   } finally {
     localStorage.clear();
+    Reflect.deleteProperty(window, 'isSecureContext');
   }
 });
 
