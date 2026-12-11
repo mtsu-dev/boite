@@ -324,6 +324,23 @@ test('closing a round leaves the member who did not answer without a score, and 
   expect(document.querySelector('[data-testid=council-stop]')).toBeNull();
 });
 
+test('a salon whose newest answer is longer than the view opens at that answer\'s first line, not at its end', async () => {
+  const { store } = await demo();
+  const tops = new WeakMap<Element, number>();
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2000);
+  vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(function (this: Element) { return tops.get(this) ?? 0; });
+  vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (this: Element, value: number) { tops.set(this, value); });
+  // Every post starts 1,500 px down: the newest one runs 500 px, past the 300 px view.
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return { top: (this as HTMLElement).dataset.testid === 'council-post' ? 1500 : 0 } as DOMRect;
+  });
+  salon(store, 'cnl_demo_done');
+  await vi.waitFor(() => expect(all('[data-testid=council-post]').length).toBeGreaterThan(0));
+  await settle();
+  expect(query('[data-testid=council-posts]').scrollTop).toBe(1488);
+});
+
 test('Stop ends a round under way and closes the composer', async () => {
   const { client, store } = await demo();
   salon(store, 'cnl_demo_live');

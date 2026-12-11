@@ -224,11 +224,24 @@
   function measure() {
     if (scroller) pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 64;
   }
+  let placed = false;
   $effect(() => {
     void posts.length;
     void council?.status;
     void council?.roundsDone;
-    if (pinned && scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (!scroller) return;
+    if (!placed && posts.length > 0) {
+      placed = true;
+      // Opened on a long newest answer, the reader starts at its first line, not mid-sentence at its end.
+      const newest = [...scroller.querySelectorAll<HTMLElement>('[data-testid=council-post]')].at(-1);
+      const from = newest ? newest.getBoundingClientRect().top - scroller.getBoundingClientRect().top : 0;
+      if (newest && scroller.scrollHeight - scroller.scrollTop - from > scroller.clientHeight) {
+        scroller.scrollTop += from - 12;
+        pinned = false;
+        return;
+      }
+    }
+    if (pinned) scroller.scrollTop = scroller.scrollHeight;
   });
 </script>
 
