@@ -47,6 +47,12 @@ physical key, so they work on keyboard layouts where the top row types other
 characters. In a plain browser tab, the browser keeps Ctrl+Shift+T for
 itself.
 
+Ctrl+K lists the commands too, each with its shortcut. Keyboard shortcuts
+opens Settings, Keyboard, and while the chat shows a message box, its model,
+effort, permissions and Attach files are there. On a phone showing the thread
+list, the commands of the thread left open behind it are not offered. The
+Keyboard page is the computer owner's: a paired device does not show it.
+
 ## Change a shortcut
 
 1. Open Settings, Keyboard. Filter commands finds a command by its name, its

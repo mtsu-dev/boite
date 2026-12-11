@@ -44,6 +44,7 @@ test('the list carries every app command, the thread ones only while one is open
     'sidebar',
     'settings',
     'appearance',
+    'keyboard',
     'task-manager',
     'archived',
     'reopen-thread',
@@ -75,9 +76,14 @@ test('the list carries every app command, the thread ones only while one is open
     'terminal',
     'send-and-draft',
     'stash',
+    'composer-model',
+    'composer-effort',
+    'composer-mode',
+    'composer-attach',
     'sidebar',
     'settings',
     'appearance',
+    'keyboard',
     'task-manager',
     'archived',
     'reopen-thread',
@@ -92,6 +98,28 @@ test('the list carries every app command, the thread ones only while one is open
   // Every one is a command, and none of them is an agent's.
   expect(appCommands(store, false).every((item) => item.kind === 'command')).toBe(true);
   expect(appCommands(store, false).some(isAgentCommand)).toBe(false);
+});
+
+test('a phone showing its list is offered no command for the thread it left open behind it, nor a sidebar to fold', async ({ store }) => {
+  await store.open('t-descriptors');
+  const phone = appCommands(store, true).map(item => item.id);
+  expect(phone).toContain('rename');
+  expect(phone).not.toContain('sidebar');
+  expect(phone).not.toContain('keyboard');
+  const list = appCommands(store, true, true).map(item => item.id);
+  for (const id of ['pin', 'rename', 'find', 'copy-answer', 'stash', 'send-and-draft', 'composer-model', 'archive']) expect(list).not.toContain(id);
+  expect(list).toContain('new-thread');
+  expect(list).toContain('settings');
+});
+
+test('the palette opens the Keyboard page, and lists the message box chips while the chat draws it', async ({ store }) => {
+  await store.open('t-descriptors');
+  runCommand(store, 'keyboard', false);
+  expect(store.page).toBe('settings');
+  expect(ids(store)).not.toContain('composer-model');
+  expect(ids(store)).toContain('stash');
+  store.showChat();
+  expect(appCommands(store, false).find(row => row.id === 'composer-attach')?.keywords).toBe(strings.palette.keywords.composerAttach);
 });
 
 test('the composer chords are palette rows that ask the open composer, once per pick', async ({ store }) => {

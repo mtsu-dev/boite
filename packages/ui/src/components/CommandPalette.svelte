@@ -33,7 +33,8 @@
   import { inbox } from '../lib/inbox.svelte';
   import { hostMark, hostName } from '../lib/machine-host';
 
-  let { store, onopen }: { store: Store; onopen?: () => void } = $props();
+  /** `listShown`: a phone shows its thread list, not the thread it left open. */
+  let { store, onopen, listShown = false }: { store: Store; onopen?: () => void; listShown?: boolean } = $props();
 
   const overlay = new Closing();
   let query = $state('');
@@ -278,7 +279,7 @@
   /** Plugin interfaces run on the window's own core, so their commands join its palette alone. */
   const PLUGIN_COMMAND = 'plugin-command:';
   let commandItems = $derived.by((): PaletteItem[] => [
-    ...appCommands(store, !desktopSettings(phoneWidth.current)),
+    ...appCommands(store, !desktopSettings(phoneWidth.current), listShown),
     ...(store === workspace.primary
       ? pluginUi.commands.map((command): PaletteItem => ({ id: `${PLUGIN_COMMAND}${command.key}`, kind: 'command', label: command.title, hint: pluginUi.name(command.plugin), keywords: strings.palette.keywords.plugin }))
       : []),
@@ -362,7 +363,7 @@
     }
     if (item.id.startsWith(PLUGIN_COMMAND)) {
       const key = item.id.slice(PLUGIN_COMMAND.length);
-      pluginUi.commands.find((command) => command.key === key)?.run({ threadId: store.openThread?.id ?? null });
+      pluginUi.commands.find((command) => command.key === key)?.run({ threadId: listShown ? null : store.openThread?.id ?? null });
       return;
     }
     runCommand(store, item.id, inShell);

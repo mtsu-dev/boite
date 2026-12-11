@@ -25,11 +25,13 @@ export function slashName(item: PaletteItem): string {
 
 /**
  * Every command Boite runs itself, in the order the palette shows them. The
- * ones that need an open thread are only there while one is. A phone, which
- * leaves Providers to the desktop (`desktopSettings`), is offered no way to it.
+ * ones that need an open thread are only there while one is on screen: a phone
+ * showing its list (`listShown`) keeps the thread it left open, out of sight. A
+ * phone, which leaves Providers and the Keyboard page to the desktop
+ * (`desktopSettings`) and has no sidebar to fold, is offered no way to them.
  */
-export function appCommands(store: Store, phone: boolean): PaletteItem[] {
-  const open = store.openThread;
+export function appCommands(store: Store, phone: boolean, listShown = false): PaletteItem[] {
+  const open = listShown ? null : store.openThread;
   const items: PaletteItem[] = [];
   const words = strings.palette.keywords;
   /** One row, its hint the chord the keyboard table holds for it, if any. */
@@ -65,14 +67,23 @@ export function appCommands(store: Store, phone: boolean): PaletteItem[] {
       if (drawerCommandAvailable(store)) items.push(row('terminal', strings.palette.terminal, words.terminal));
     }
   }
-  // The composer's own two chords, for the box of the open thread or draft (Composer.svelte answers `composerRequest`).
-  if (open ? !open.teamId : store.draft !== null) {
+  // The composer's own chords, for the box of the open thread or draft (Composer.svelte answers `composerRequest`).
+  if (open ? !open.teamId : store.draft !== null && !listShown) {
     items.push(row('send-and-draft', strings.keyboard.commands.sendAndDraft, words.sendAndDraft));
     items.push(row('stash', strings.keyboard.commands.stash, words.stash));
+    // Its chips open from the box on screen (lib/composer-control.ts): only the chat draws one.
+    if (store.page === 'chat') {
+      items.push(row('composer-model', strings.keyboard.commands.composerModel));
+      items.push(row('composer-effort', strings.keyboard.commands.composerEffort));
+      items.push(row('composer-mode', strings.keyboard.commands.composerMode));
+      items.push(row('composer-attach', strings.keyboard.commands.composerAttach, words.composerAttach));
+    }
   }
-  items.push(row('sidebar', strings.palette.sidebar));
+  if (!phone) items.push(row('sidebar', strings.palette.sidebar));
   items.push(row('settings', strings.palette.settings, words.settings));
   items.push(row('appearance', strings.palette.appearance, words.appearance));
+  // The way to every shortcut, and to the wheel's, which has nothing to run from a list. The owner's, as its page.
+  if (store.owner && !phone) items.push({ id: 'keyboard', kind: 'command', label: strings.palette.keyboard, keywords: words.keyboard });
   items.push({ id: 'task-manager', kind: 'command', label: strings.taskManager.title, keywords: words.taskManager });
   // The one way back to an archived thread: no chord, so written like the tour.
   items.push({ id: 'archived', kind: 'command', label: strings.settings.archived.heading, keywords: words.archived });

@@ -106,6 +106,7 @@ const commandTable: readonly CommandDefinition[] = [
   } },
   { id: 'subagents', run: (store) => { store.showChat(); store.panel.toggleKind('agents'); } },
   { id: 'task-manager', run: (store) => { store.showSettings('task-manager'); } },
+  { id: 'keyboard', ownerOnly: true, run: (store) => { store.showSettings('keyboard'); } },
   { id: 'archived', run: (store) => openArchived(store) },
   { id: 'tour', run: (store) => { store.showChat(); openTour(); } },
 ];

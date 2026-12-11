@@ -28,7 +28,8 @@ const PAGES: Record<SettingsTab, SettingsPage> = {
   home: { phone: 'home' },
   general: { machine: true, phone: 'sections', phoneCards: ['discord-presence', 'privacy'] },
   appearance: { device: true, phone: 'page' },
-  keyboard: { machine: true, phone: 'home' },
+  // keybindings.set is the owner's (packages/contracts/src/access.ts): a paired device lands on Home.
+  keyboard: { owner: true, machine: true, phone: 'home' },
   voice: { machine: true, phone: 'page' },
   // A phone lists the providers, as the desktop does.
   accounts: { owner: true, machine: true, phone: 'page' },
