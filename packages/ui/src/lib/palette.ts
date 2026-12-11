@@ -39,7 +39,7 @@ export interface SearchField {
 }
 
 /** The most rows the list ever holds: every command still fits under the recent threads. */
-export const PALETTE_LIMIT = 32;
+export const PALETTE_LIMIT = 40;
 
 function fold(text: string): string {
   return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -214,13 +214,6 @@ export function paletteSections(query: string, items: readonly PaletteItem[]): P
     out.unshift({ ...section!, items: [item, ...section!.items.filter((row) => row !== item)] });
   }
   return out;
-}
-
-/** Whether the list leads with a row whose whole name is the query (`paletteSections`): nothing found elsewhere goes above it. */
-export function leadsExact(query: string, sections: readonly PaletteSection[]): boolean {
-  const exact = fold(query.trim());
-  const first = sections[0]?.items[0];
-  return exact.length > 0 && first !== undefined && fold(first.label) === exact;
 }
 
 export interface PaletteSection {

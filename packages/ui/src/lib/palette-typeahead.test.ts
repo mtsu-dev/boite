@@ -58,3 +58,28 @@ test('Escape before the palette drew closes it and gives the message box its key
   // Nothing held any more: the next key is the box's again.
   expect(press(box, 'b')).toBe(true);
 });
+
+test('with the palette already loaded, keys and an Escape pressed before its field takes the keyboard are not lost', async ({ ready }) => {
+  const { store } = await ready();
+  view = mount(CommandPalette, { target: document.body, props: { store } });
+  flushSync();
+  const box = document.body.appendChild(document.createElement('textarea'));
+  box.focus();
+  const field = () => document.querySelector<HTMLInputElement>('[data-testid=palette-input]');
+  handleAppKey(chord(), { store, inShell: false, modal: false, quitHold: null });
+  // The palette drew its frame; its field takes the keyboard a tick later.
+  flushSync();
+  expect(press(document.body, 'h')).toBe(false);
+  expect(press(document.body, 'i')).toBe(false);
+  await vi.waitFor(() => expect(field()?.value).toBe('hi'));
+  await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+  field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(store.paletteOpen).toBe(false);
+  // Open and shut again at once: the Escape lands before the field does.
+  handleAppKey(chord(), { store, inShell: false, modal: false, quitHold: null });
+  flushSync();
+  expect(press(document.body, 'Escape')).toBe(false);
+  expect(store.paletteOpen).toBe(false);
+  await vi.waitFor(() => expect(document.activeElement).toBe(box));
+});

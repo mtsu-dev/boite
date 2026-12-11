@@ -123,8 +123,10 @@ test('a query finds a project by its name and folder, and Enter starts a thread 
   expect(project).toBe('project:["local","p-boite"]');
   expect(rows()).not.toContain('project:["local","p-notes"]');
   while (selectedId() !== project) key('ArrowDown');
-  // WebKit sends the Enter that confirms an IME candidate with keyCode 229.
+  // WebKit sends the Enter that confirms an IME candidate with keyCode 229, after the composition ended.
   const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+  input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+  input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
   flushSync();
   expect(store.paletteOpen).toBe(true);
@@ -135,6 +137,37 @@ test('a query finds a project by its name and folder, and Enter starts a thread 
   expect(store.openThread).toBeNull();
   expect(store.draft?.projectId).toBe('p-boite');
   expect(document.activeElement).toBe(composer);
+});
+
+test('an Enter WebKitGTK reports with keyCode 229 after fast typing, with no composition, runs the row', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('toggle the sidebar');
+  expect(rows()[0]).toBe('sidebar');
+  const folded = store.sidebarCollapsed;
+  const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  flushSync();
+  expect(store.paletteOpen).toBe(false);
+  expect(store.sidebarCollapsed).toBe(!folded);
+});
+
+test('message results arrive under the rows already drawn, so a click or Enter aimed at one still reaches it', async () => {
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'Pick the theme of the dashboard.' });
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('theme');
+  const before = rows();
+  expect(before[0]).toBe('theme-dark');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-section=mentions] [data-testid=palette-row]')).not.toBeNull();
+  });
+  expect(rows().slice(0, before.length)).toEqual(before);
+  document.querySelector<HTMLElement>('[data-palette-id="theme-dark"]')!.click();
+  expect(window.localStorage.getItem('boite.theme')).toBe('dark');
 });
 
 test('typing filters across threads and commands, the arrows move, Enter opens the thread', async () => {
