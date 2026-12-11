@@ -108,6 +108,8 @@ test('a thread archived on the phone comes back from its own settings list', asy
 
 test('the phone replays the tour from General, as the desktop does', async () => {
   phoneWidth();
+  // The composer behind the tour measures itself; jsdom has no observer.
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   window.history.replaceState(null, '', '/?fake=1&open=recent');
   const target = document.createElement('div');
   document.body.appendChild(target);
