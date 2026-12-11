@@ -21,10 +21,15 @@
    * bar is that goal's checklist; In review holds a goal under review and the
    * cards an agent or a passed review left for the user to confirm; Done is
    * what the user confirmed. A card moves by drag on a desktop and by its
-   * menu anywhere. A phone shows one column a screen, swiped like a home
-   * screen, with a dot per column under it.
+   * menu anywhere. A phone, or a board too narrow for four columns, shows one
+   * column a screen, swiped like a home screen, with a dot per column under it.
    */
   let { store, threadId, narrow }: { store: Store; threadId: ThreadId; narrow: boolean } = $props();
+
+  /** Four columns at their narrowest (`.column`), their gaps and the board's padding: below it, the board pages like a phone's. */
+  const FOUR_COLUMNS = 4 * 168 + 3 * 8 + 20;
+  let width = $state(0);
+  let pager = $derived(narrow || width > 0 && width < FOUR_COLUMNS);
 
   type Column = BoardColumn;
   const COLUMNS = BOARD_COLUMNS;
@@ -91,7 +96,7 @@
 
   async function move(todo: Todo, to: Column): Promise<void> {
     if (columnOf(todo) === to) return;
-    if (narrow) goTo(COLUMNS.indexOf(to));
+    if (pager) goTo(COLUMNS.indexOf(to));
     if (scope && todo.shared) {
       error = '';
       starting = [...starting, todo.id];
@@ -220,7 +225,7 @@
   </div>
 {/if}
 {#if error || shared?.error}<p class="board-error" role="alert" data-testid="board-error">{error || shared?.error}</p>{/if}
-<div class="board" class:pager={narrow} bind:this={board} onscroll={narrow ? onScroll : undefined} data-testid="project-board">
+<div class="board" class:pager bind:this={board} bind:clientWidth={width} onscroll={pager ? onScroll : undefined} data-testid="project-board">
   {#each columns as { column, cards } (column)}
     <section class="column" class:over={over === column} data-column={column} data-testid="board-column"
       aria-label={strings.board.columns[column]}
@@ -238,7 +243,7 @@
           {@const listed = todo.goal?.checklist?.items.filter((item) => item.status !== 'cancelled') ?? []}
           {@const ticked = listed.filter((item) => item.status === 'done').length}
           {@const open = unfolded.includes(todo.id) && todo.goal?.checklist}
-          <li class="card" class:done={column === 'done'} class:lifted={dragged === todo.id} draggable={!narrow}
+          <li class="card" class:done={column === 'done'} class:lifted={dragged === todo.id} draggable={!pager}
             data-testid="board-card" data-todo={todo.id}
             ondragstart={(event) => { dragged = todo.id; event.dataTransfer?.setData('text/plain', todo.id); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; }}
             ondragend={() => { dragged = null; over = null; }}>
@@ -302,7 +307,7 @@
     </section>
   {/each}
 </div>
-{#if narrow}
+{#if pager}
   <div class="pages" role="tablist" aria-label={strings.board.pages} data-testid="board-pages">
     {#each columns as { column, cards }, index (column)}
       <button type="button" role="tab" class="page" class:on={page === index} aria-selected={page === index}
@@ -338,7 +343,7 @@
 
   .board.pager::-webkit-scrollbar { display: none; }
 
-  /* Four columns fit beside the contacts column on a 1280 px window; narrower, the board scrolls. */
+  /* Four columns fit beside the contacts column on a 1280 px window; narrower, the board pages (FOUR_COLUMNS). */
   .column {
     flex: 1 1 0;
     min-width: 168px;

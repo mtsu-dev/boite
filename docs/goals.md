@@ -98,8 +98,8 @@ review and Done. Every conversation of the project shows the same board.
   conversation.
 - Remove the card shows Undo for a few seconds (Ctrl+Z works too): Undo puts
   the card back as it was, with its column and conversation.
-- On a phone, the board shows one column per screen: swipe between them, or
-  tap a dot under the board.
+- On a phone, or when the board is too narrow for four columns, it shows one
+  column per screen: swipe between them, or tap a dot under the board.
 - Moving a card back to To do unlinks its conversation, which goes on by
   itself.
 - A card that reads Goal not running has lost its goal. Start its goal, in its

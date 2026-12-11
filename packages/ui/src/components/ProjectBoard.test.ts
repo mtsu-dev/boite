@@ -326,6 +326,21 @@ test('a removed card leaves the board and the panel alike, comes back with Undo,
   }
 });
 
+test('a board too narrow for four columns pages them like a phone instead of cutting the last off', async () => {
+  const { store } = await ready();
+  const width = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!;
+  Object.defineProperty(Element.prototype, 'clientWidth', { configurable: true, get() { return (this as HTMLElement).dataset.testid === 'project-board' ? 600 : 0; } });
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  try {
+    await settle();
+    expect(document.querySelector('[data-testid=project-board]')!.classList.contains('pager')).toBe(true);
+    expect(document.querySelectorAll('[data-testid=board-page]')).toHaveLength(4);
+  } finally {
+    unmount(component);
+    Object.defineProperty(Element.prototype, 'clientWidth', width);
+  }
+});
+
 test('the drawer names the drafts project in the app language', async () => {
   const { store } = await ready();
   const project = store.projects.find(entry => entry.id === store.openThread!.projectId)!;
