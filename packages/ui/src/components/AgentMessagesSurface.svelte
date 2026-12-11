@@ -3,6 +3,7 @@
   import { ArrowUpRight, MessagesSquare } from '@lucide/svelte';
   import { agentMailFor, discussionsOf, hierarchyOf, whereOf } from '../lib/agent-mail';
   import { agentDirectory } from '../lib/agent-directory.svelte';
+  import { openCoordination } from '../lib/coordination-request.svelte';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import type { Store } from '../lib/store.svelte';
   import { count, relativeTime } from '../lib/format';
@@ -21,6 +22,8 @@
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
   let threadId = $derived(store.openThread?.id);
   let mail = $derived(threadId ? agentMailFor(store, threadId) : []);
+  /** The thread's Linked threads is Off: its empty list says why no agent writes, and opens the setting. */
+  let off = $derived(threadId !== undefined && store.coordination?.self.threadId === threadId && store.coordination.config.mode === 'off');
   let discussions = $derived(discussionsOf(mail, store, agentDirectory(store)));
   let current = $derived(surface.peer ? discussions.find(discussion => discussion.key === surface.peer) : undefined);
   $effect(() => {
@@ -59,7 +62,12 @@
 <div class="split" class:detail={current !== undefined}>
   <div class="discussions" data-testid="agent-discussions" bind:this={rows}>
     {#if discussions.length === 0}
-      <div class="no-mail"><MessagesSquare size={24} strokeWidth={1.5} aria-hidden="true" /><p>{strings.agentMessages.empty}</p></div>
+      <div class="no-mail"><MessagesSquare size={24} strokeWidth={1.5} aria-hidden="true" />
+        {#if off}
+          <p data-testid="agent-messages-off">{strings.agentMessages.emptyOff}</p>
+          <button type="button" class="small" onclick={() => { if (threadId) openCoordination(store, threadId); }} data-testid="agent-messages-coordination">{strings.coordination.heading}</button>
+        {:else}<p>{strings.agentMessages.empty}</p>{/if}
+      </div>
     {:else}
       {#each discussions as discussion (discussion.key)}
         {@const tag = hierarchyOf(discussion)}

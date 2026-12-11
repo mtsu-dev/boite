@@ -108,3 +108,26 @@ test('a discussion opened on a letter still on its way lands on it when it arriv
   flushSync();
   expect(document.querySelector('[data-letter-id="late"]')?.classList.contains('flash')).toBe(true);
 });
+
+test('an empty list says what comes here, and says so when Linked threads is Off, with the way to turn it on', async () => {
+  const { coordinationRequest, closeCoordination } = await import('../lib/coordination-request.svelte');
+  const self = { coreId: 'local-core', threadId: 't-quiet' };
+  const store = new Store();
+  store.coordination = { self, config: { mode: 'brief', resources: '', remote: false, paused: false }, messages: [], sent: 0, sendLimit: null, wakes: 0, wakeLimit: null };
+  const panel = new RightPanelStore().for('messages-empty-test');
+  panel.openMessages();
+  const context = {
+    get coordination() { return store.coordination; }, delegation: null, threads: [], projects: [],
+    openThread: { id: self.threadId }, loadCoordination: vi.fn()
+  } as unknown as Store;
+  component = mount(AgentMessagesSurface, { target: document.body, props: { store: context, panel, get surface() { return panel.active!; } } });
+  flushSync();
+  expect(document.querySelector('.no-mail')?.textContent).toContain('When agents of other conversations write to this one, it shows here.');
+  expect(document.querySelector('[data-testid=agent-messages-off]')).toBeNull();
+  store.coordination = { ...store.coordination, config: { ...store.coordination.config, mode: 'off' } };
+  flushSync();
+  expect(document.querySelector('[data-testid=agent-messages-off]')?.textContent).toBe('Linked threads is Off for this thread: other agents cannot find, read or write to it.');
+  document.querySelector<HTMLButtonElement>('[data-testid=agent-messages-coordination]')!.click();
+  expect(coordinationRequest.threadId).toBe('t-quiet');
+  closeCoordination();
+});

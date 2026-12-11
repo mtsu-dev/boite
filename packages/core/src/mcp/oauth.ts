@@ -99,8 +99,8 @@ export class McpOAuth {
   readonly #starting = new Map<string, AbortController>();
   readonly #renewing = new Map<string, Promise<string | null>>();
   readonly #errors = new Map<string, string>();
-  /** Servers whose authorization server took no registration: the redirect address to register a client for. */
-  readonly #needsClient = new Map<string, string>();
+  /** Servers whose authorization server took no registration: the redirect address to register a client for, and whether that client needs its secret. */
+  readonly #needsClient = new Map<string, { redirectUri: string; needsSecret: boolean }>();
   #store: SignInStore | null = null;
   #protocol: Promise<typeof Protocol> | null = null;
 
@@ -214,8 +214,8 @@ export class McpOAuth {
       };
     }
     if (record?.lost) return { ...base, state: 'reconnect' };
-    const redirectUri = this.#needsClient.get(server.id);
-    return { ...base, state: 'disconnected', ...(redirectUri !== undefined ? { needsClient: true, redirectUri } : {}) };
+    const asked = this.#needsClient.get(server.id);
+    return { ...base, state: 'disconnected', ...(asked !== undefined ? { needsClient: true, redirectUri: asked.redirectUri, ...(asked.needsSecret ? { needsSecret: true } : {}) } : {}) };
   }
 
   /**
@@ -229,6 +229,8 @@ export class McpOAuth {
     const user = userClient(given);
     this.#cancel(server.id);
     this.#errors.delete(server.id);
+    // The form the owner filled comes back with the failure, so a missing secret can still be given.
+    const asked = user !== undefined ? this.#needsClient.get(server.id) : undefined;
     this.#needsClient.delete(server.id);
     const controller = new AbortController();
     this.#starting.set(server.id, controller);
@@ -261,7 +263,7 @@ export class McpOAuth {
         listener.close();
         listener = undefined;
         this.#records().set(server.id, { ...record, port: Number(new URL(redirectUri).port) });
-        this.#needsClient.set(server.id, redirectUri);
+        this.#needsClient.set(server.id, { redirectUri, needsSecret: protocol.preferredAuthMethod(authServer, false) === null });
         this.#starting.delete(server.id);
         return this.status(server.id);
       }
@@ -296,6 +298,7 @@ export class McpOAuth {
     } catch (error) {
       listener?.close();
       if (controller.signal.aborted) return this.status(server.id);
+      if (asked !== undefined) this.#needsClient.set(server.id, asked);
       throw unavailable(`Could not start the sign-in to ${server.name}: ${reasonOf(error)}`, { id: server.id });
     } finally {
       if (this.#starting.get(server.id) === controller) this.#starting.delete(server.id);
