@@ -260,7 +260,7 @@ export const strings = {
       fetch: 'Open {subject}',
       web: 'Search the web for {subject}',
       agent: 'Start a helper agent',
-      other: 'Use its {tool} tool'
+      other: 'Use the {tool} tool'
     },
     /**
      * A decision's title by what it does (`lib/decision-title.ts`): the command's

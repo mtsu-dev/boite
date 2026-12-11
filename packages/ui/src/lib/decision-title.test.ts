@@ -41,7 +41,7 @@ describe('decisionTitle', () => {
 
   it('keeps the sentence for every other kind of tool', () => {
     expect(decisionTitle('WebFetch', { url: 'https://docs.example.com/a' })).toBe('Open docs.example.com');
-    expect(decisionTitle('mcp__x__y', { a: 1 })).toBe('Use its mcp__x__y tool');
+    expect(decisionTitle('mcp__x__y', { a: 1 })).toBe('Use the mcp__x__y tool');
   });
 });
 

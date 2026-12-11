@@ -1194,7 +1194,7 @@ test('the permission waits on its command row in the timeline, the field says a 
   press('Enter');
   await waitFor(() => store.openThread?.status === 'waiting' && document.querySelector('[data-testid=timeline] [data-testid=permission-card][data-decision=pending]') !== null);
   // Beside the row's Deny and Allow once, the field offers the third way: words for the agent.
-  await waitFor(() => /^Or tell .+ what to do instead$/.test(input().placeholder));
+  await waitFor(() => /^Or decline, tell .+ what to do$/.test(input().placeholder));
   // The decision lives in the transcript, once, on its own row: neither the composer card nor the question above it holds it.
   expect(document.querySelectorAll('[data-testid=permission-card]')).toHaveLength(1);
   expect(document.querySelector('[data-testid=composer] [data-testid=permission-card]')).toBeNull();
@@ -1275,7 +1275,7 @@ test('a message sent while a permission waits declines it and redirects, and Sen
   expect(send().classList.contains('primary')).toBe(false);
   expect(send().disabled).toBe(false);
   await waitFor(() => send().title !== 'Declines this request, then sends your message');
-  expect(send().title).toMatch(/^Declines “.+”, then sends your message$/);
+  expect(send().title).toMatch(/^Declines this request \(.+\), then sends your message$/);
   send().click();
   await waitFor(() => asks().length === 0);
   expect(rpc.mock.calls.filter(([method]) => method === 'permissions.answer').map(([, params]) => (params as { decision: string }).decision)).toEqual(['deny']);

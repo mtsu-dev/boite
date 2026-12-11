@@ -72,7 +72,7 @@
     <!-- The Boite team's news over it all: read, not answered, so outside Needs you (ActivityNews.svelte). -->
     <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} />{/snippet}</Deferred>
     {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
-      {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="count">{count(needsCount)}</span></h2>
+      {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.mobile.feed.needs}<span class="count">{count(needsCount)}</span></h2>
       {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
       <MarkAllRead {rows} />
     </div>{/if}

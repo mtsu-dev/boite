@@ -220,7 +220,7 @@ export const fr: Translation = {
       fetch: 'Ouvrir {subject}',
       web: 'Chercher {subject} sur le web',
       agent: 'Lancer un agent auxiliaire',
-      other: 'Utiliser son outil {tool}'
+      other: 'Utiliser l’outil {tool}'
     },
     decisionTitle: {
       push: 'Pousser {ref}',
