@@ -49,7 +49,8 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'files', label: () => strings.keyboard.commands.files, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('files'); } },
   { id: 'tasks', label: () => strings.keyboard.commands.tasks, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('tasks'); } },
   { id: 'close-surface', label: () => strings.keyboard.commands.closeSurface },
-  { id: 'settings', label: () => strings.palette.settings, run: (store) => { store.showSettings(); } },
+  // Pressed again while Settings shows, the page the user is on stays.
+  { id: 'settings', label: () => strings.palette.settings, run: (store) => { if (store.page !== 'settings') store.showSettings(); } },
   // A chord reaches the composer's own handler first; the palette asks the open composer (`composerRequest`).
   { id: 'stash', label: () => strings.keyboard.commands.stash, run: (store) => { requestComposer(store, 'stash'); } },
   { id: 'send-and-draft', label: () => strings.keyboard.commands.sendAndDraft, run: (store) => { requestComposer(store, 'send-and-draft'); } },
