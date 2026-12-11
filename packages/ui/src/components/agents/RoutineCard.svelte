@@ -47,7 +47,8 @@
   <AgentSchedule {view} {routine} ondone={() => { editing = false; }} oncancel={() => { editing = false; }} />
 {:else if compact}
   <article class="desk-routine" data-state={standing.kind} data-testid="routine-{routine.id}">
-    <div class="desk-routine-text" title={showPrompt ? prompt : undefined}>
+    <!-- The row is cut short: hovering it reads the whole instruction. -->
+    <div class="desk-routine-text" title={prompt}>
       <strong>{title}{#if routine.check}<span class="routine-checked" role="img" title={t.checked} aria-label={t.checked} data-testid="routine-checked"><Radar size={12} strokeWidth={1.75} /></span>{/if}</strong>
       <!-- What it did last time, whatever came of it: the desk reads as the bot's recent work, not only its plans. -->
       {#if outcome && routine.lastScheduledAt}<span class="desk-routine-last agent-state" data-status={outcome}>{fill(t.lastRun, { state: labels.outcome[outcome], when: dateTime(routine.lastScheduledAt) })}</span>{/if}
@@ -67,7 +68,7 @@
     <header>
       <span class="routine-icon"><CalendarClock size={16} strokeWidth={1.75} /></span>
       <div class="routine-text">
-        <strong>{title}</strong>
+        <strong title={showPrompt ? undefined : prompt}>{title}</strong>
         <span class="routine-when">{describeSchedule(routine.schedule)}</span>
         {#if routine.check}<span class="routine-when routine-check" title={routine.check} data-testid="routine-checked"><Radar size={12} strokeWidth={1.75} />{t.checked}</span>{/if}
       </div>
