@@ -15,7 +15,7 @@ export const fr: Translation = {
       task: 'Créer mon portfolio', secondTask: 'Réparer la connexion', thirdTask: 'Écrire les tests', working: 'En cours', request: 'Ajoute un formulaire de contact', answer: 'Le formulaire est prêt.', followup: "Vérifie maintenant l'accessibilité", continued: 'Même fil. Même historique.',
       voiceWords: 'Rends les boutons plus lisibles', voiceHint: 'Parlez, relisez le brouillon, puis envoyez.',
       changes: 'Modifications', reviewed: 'Relisez les changements à côté du chat.',
-      usageLabel: 'Claude', example: 'Exemple', window: 'Limite sur 5 h', used: '24 % utilisés', reset: 'Réinitialisation dans 2 h 10', trayHint: "Survolez l'icône Boite pour voir vos limites sans ouvrir l'application.",
+      usageLabel: 'Claude', example: 'Exemple', window: 'Limite sur 5 h', used: '24 % utilisés', reset: 'Réinitialisation dans 2 h 10 min', trayHint: "Survolez l'icône Boite pour voir vos limites sans ouvrir l'application.",
       desktop: 'Votre ordinateur', phone: 'Votre téléphone', synced: 'Le même fil', reachHint: "Après un appairage par QR code, suivez vos agents sur votre téléphone. Votre ordinateur continue de les faire tourner.",
       notification: 'Formulaire de contact terminé', quietBody: "Vos agents travaillent sans prendre votre écran ni vos haut-parleurs.",
       installVoice: 'Installer la dictée locale', downloadVoice: 'Environ 200 Mo. Le son reste sur cet ordinateur.', installingVoice: 'Téléchargement du moteur vocal', cancelVoice: 'Annuler le téléchargement', readyVoice: 'La dictée est prête. Utilisez le micro du champ de message.',
