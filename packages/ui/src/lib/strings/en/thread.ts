@@ -50,6 +50,8 @@ export const strings = {
     cacheChipCold: 'Prompt cache cold',
     cacheColdNote: 'The provider no longer keeps this conversation: the next message pays its full input again.',
     cacheCold: 'cold',
+    /** The composer's chip, which has no heading to say what is cold. */
+    cacheColdChip: 'cache cold',
     cacheLeft: (left: string) => `${left} left`,
     cacheMaybe: (left: string) => `maybe · ${left}`,
     cacheSwitched: 'Model or account changed.',

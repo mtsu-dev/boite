@@ -117,9 +117,10 @@ ends the wait.
 A clock beside the context meter counts down how long the provider keeps the
 conversation cached, while the thread is idle. A message sent while the
 cache is warm can cost less input, depending on the provider and model.
-Once the cache lapses the clock reads cold: the next message pays its full
-input again. Point at the meter to read this in its title and details, where
-Cache lifetime gives how long the provider keeps it.
+Once the cache lapses the clock reads cache cold: the next message pays its
+full input again. Point at the meter, or tap it on a phone, to read this in
+its title and details, where Cache lifetime gives how long the provider keeps
+it.
 
 | Agent | Timer |
 | --- | --- |

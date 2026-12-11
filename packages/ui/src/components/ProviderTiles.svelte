@@ -8,7 +8,7 @@
   import type { Choice, Store } from '../lib/store.svelte';
 
   /**
-   * The model picker's rail: the favorites tile, then one tile per provider,
+   * The model picker's rail: the favorites tile once a model is starred, then one tile per provider,
    * scrolling under a fade when the menu is
    * shorter than the rail; the add tile and the menu's `foot` stay pinned at
    * its end. A tile only moves the column beside it.
@@ -30,7 +30,8 @@
     /** The provider whose column is shown. */
     current: string | null;
     favoritesOpen: boolean;
-    onfavorites: () => void;
+    /** The favorites tile, left out while there are none to show. */
+    onfavorites?: () => void;
     onpick: (providerId: string) => void;
     /** The last tile, while some providers are left out: Settings, where they are connected. */
     onmore?: () => void;
@@ -104,7 +105,7 @@
 
 <div class="rail" data-testid="picker-rail">
   <div class="tiles" class:hidden-start={hiddenStart} class:hidden-end={hiddenEnd} data-testid="picker-rail-tiles" bind:this={list}>
-    <button type="button" class="tile" class:current={favoritesOpen} role="menuitem" data-row data-provider="favorites" title={strings.composer.favorites} aria-label={strings.composer.favorites} onclick={onfavorites}><Star size={24} /></button>
+    {#if onfavorites}<button type="button" class="tile" class:current={favoritesOpen} role="menuitem" data-row data-provider="favorites" title={strings.composer.favorites} aria-label={strings.composer.favorites} onclick={onfavorites}><Star size={24} /></button>{/if}
     {#each tiles as tile (tile.provider.id)}
       {@const name = tile.provider.deprecated ? `${tile.provider.name} · ${strings.providerSettings.obsolete}` : tile.provider.name}
       <button

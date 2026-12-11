@@ -88,7 +88,7 @@
     <span class="percent ui-label" aria-hidden="true">{strings.thread.contextLeft(String(left))}</span>
     {#if cacheNow}
       <span class="cache-chip num" data-testid="prompt-cache" data-state={cacheNow.kind} class:low={cacheNow.kind !== 'cold' && cacheNow.secondsLeft <= 300} aria-hidden="true">
-        <Clock size={13} strokeWidth={1.75} /><span class="ui-label">{cacheNow.kind === 'cold' ? strings.thread.cacheCold : remaining(cacheNow.secondsLeft)}</span>
+        <Clock size={13} strokeWidth={1.75} /><span class="ui-label">{cacheNow.kind === 'cold' ? strings.thread.cacheColdChip : remaining(cacheNow.secondsLeft)}</span>
       </span>
     {/if}
     {/if}

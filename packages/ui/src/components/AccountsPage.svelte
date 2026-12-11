@@ -2,7 +2,7 @@
   import SettingsSection from './SettingsSection.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
   import PrivateText from './PrivateText.svelte';
-  import { accountName } from '../lib/account-name';
+  import { accountLabel, accountName } from '../lib/account-name';
   import InfoTip from './InfoTip.svelte';
   import PolicyLock from './PolicyLock.svelte';
   import HarnessUpdatesCard from './HarnessUpdatesCard.svelte';
@@ -85,9 +85,9 @@
   const inTerminal = (provider: ProviderSummary): boolean => provider.login !== false && provider.login.kind === 'terminal';
 
   /** The row's sign-in, or an account's own button. */
-  async function startLogin(provider: ProviderSummary, account: Account) {
-    if (inTerminal(provider)) store.showLoginTerminal(account.id);
-    else await store.loginAccount(account.id);
+  async function startLogin(provider: ProviderSummary, account: Account): Promise<boolean> {
+    if (inTerminal(provider)) { store.showLoginTerminal(account.id); return true; }
+    return store.loginAccount(account.id);
   }
 
   function stepOf(provider: ProviderSummary): SetupStep {
@@ -186,9 +186,10 @@
       const accounts = store.accountsOf(provider.id);
       // In a terminal the user's own CLI signs in, the way they would have typed it.
       const own = inTerminal(provider) ? accounts.find((account) => account.isolationDir === null && account.status !== 'ok') : undefined;
-      const account = (another ? null : own ?? signInTarget(accounts))
-        ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
-      if (account) await startLogin(provider, account);
+      const existing = another ? null : own ?? signInTarget(accounts);
+      const account = existing ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
+      // An account made for this sign-in leaves with it when the sign-in cannot start.
+      if (account && !await startLogin(provider, account) && !existing) await store.removeAccount(account.id);
     } finally { busy = null; }
   }
 
@@ -517,7 +518,7 @@
       {:else}
         <div class="account-line">
           <div class="who">
-            <h3><PrivateText text={entry.label} /></h3>
+            <h3><PrivateText text={accountLabel(entry)} /></h3>
             <p class="state">
               <span class="kind ui-label">{entry.isolationDir === null ? strings.providerSettings.default : strings.providerSettings.isolated}</span>
               {#if entry.status !== 'ok'}
@@ -535,7 +536,7 @@
       {#if entry.identity}<p class="identity"><button type="button" class="private-email" class:revealed={revealed[entry.id]} aria-label={strings.providerSettings.revealEmail} aria-pressed={revealed[entry.id] === true} data-testid="account-email" onclick={() => revealed[entry.id] = !revealed[entry.id]}><span class="ui-label">{entry.identity}</span></button></p>{/if}
       {#if verified[entry.id] !== undefined}<p class="hint" role="status">{entry.status === 'ok' ? strings.providerSettings.connectionOk : strings.accounts.status[entry.status]}</p>{/if}
       <div class="act account-act">
-        <button class="quiet small" data-testid="account-rename" onclick={() => { editing = entry.id; label = entry.label; }}><span class="ui-label">{strings.common.rename}</span></button>
+        <button class="quiet small" data-testid="account-rename" onclick={() => { editing = entry.id; label = accountLabel(entry); }}><span class="ui-label">{strings.common.rename}</span></button>
         <button class="quiet small" disabled={!on || checking !== null || loggingIn(entry.id)} data-testid="account-verify" onclick={() => void verify(entry)}><span class="ui-label">{checking === entry.id ? strings.providerSettings.checking : strings.providerSettings.check}</span></button>
         <button class="quiet small remove" data-testid="account-remove" data-account-id={entry.id} onclick={() => void remove(entry)}><span class="ui-label">{strings.accounts.remove}</span></button>
       </div>
@@ -758,7 +759,7 @@
 
   /* One card, one row per provider: the page reads top to bottom as a checklist. */
   /* The cards' inset, so the switches here end where the cards' switches below do. */
-  .provider { padding: 12px var(--settings-padding); display: grid; gap: 10px; }
+  .provider { padding: 12px var(--settings-padding); display: grid; gap: 10px; container-type: inline-size; }
   .provider + .provider { border-top: 1px solid var(--color-border); }
 
   /* Providers still to add: lower, smaller, quieter, so the connected list leads. */
@@ -876,8 +877,10 @@
 
 
   /* Beside the settings nav a small window leaves the row about 480 px, and a
-     phone less: the action drops under the name, and its buttons wrap inside the row. */
-  @media (max-width: 900px) {
+     phone less: the action drops under the name, and its buttons wrap inside the row.
+     The row's own width decides, not the window's: just past a window breakpoint the
+     actions squeezed the description to a word a line. */
+  @container (max-width: 640px) {
     .line, .member-line { flex-wrap: wrap; }
     .line .summary { flex: 1 1 200px; }
     .line .act { flex: 0 1 auto; min-width: 0; margin-left: auto; }

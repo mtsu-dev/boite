@@ -16,7 +16,7 @@ middle of a conversation without losing it.
    agent chip sets the same level, and its lightning button cycles the
    Response speed.
 
-- The star on a model adds it to Favorites, the first entry of the column.
+- The star on a model adds it to Favorites, which then heads the column.
   Your favorites follow you on every machine you own. A paired phone or
   browser shows them but cannot change them.
 - The effort scale has one notch per level the model reports. Default lets

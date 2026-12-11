@@ -38,7 +38,7 @@ export function focusWithin(root: Element | null | undefined): boolean {
   return !!root && document.activeElement instanceof Element && root.contains(document.activeElement);
 }
 
-/** Wrap Tab at either end of an application dialog, including when focus is on its frame. */
+/** Walk Tab round an application dialog, including from its frame. */
 export function trapModalTab(event: KeyboardEvent, dialog: HTMLElement | undefined): void {
   if (event.key !== 'Tab' || event.defaultPrevented || !dialog) return;
   const active = document.activeElement;
@@ -47,16 +47,27 @@ export function trapModalTab(event: KeyboardEvent, dialog: HTMLElement | undefin
   wrapTab(event, dialog);
 }
 
-/** Wrap Tab at either end of `root`, an open popover or dialog, so the keyboard never reaches what it covers. */
+/**
+ * Tab and Shift+Tab walk `root`, an open popover or dialog, round its own
+ * stops in document order, so the keyboard never reaches what it covers. The
+ * walk is the app's, never the browser's: an engine that orders a top-layer
+ * popover's controls its own way let Tab leave from a stop before the last.
+ */
 export function wrapTab(event: KeyboardEvent, root: HTMLElement): void {
   if (event.key !== 'Tab' || event.defaultPrevented) return;
-  const active = document.activeElement;
-  const stops = [...root.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex]')].filter(element =>
-    element.tabIndex >= 0 && !element.matches(':disabled, input[type=hidden]') && !element.closest('[hidden], [inert]'));
-  const first = stops[0], last = stops.at(-1);
-  if (active && root.contains(active) && active !== root && (event.shiftKey ? active !== first : active !== last)) return;
   event.preventDefault();
-  ((event.shiftKey ? last : first) ?? root).focus({ preventScroll: true });
+  const stops = [...root.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]:not([contenteditable=false])')].filter(element =>
+    element.tabIndex >= 0 && !element.matches(':disabled, input[type=hidden]') && !element.closest('[hidden], [inert]') && element.checkVisibility?.() !== false);
+  const step = event.shiftKey ? -1 : 1;
+  const here = stops.indexOf(document.activeElement as HTMLElement);
+  // From the frame or from outside, the first stop (the last going back).
+  const start = here === -1 ? (event.shiftKey ? stops.length - 1 : 0) : here + step;
+  for (let index = 0; index < stops.length; index++) {
+    const stop = stops[(start + index * step + stops.length * 2) % stops.length]!;
+    stop.focus({ preventScroll: true });
+    if (document.activeElement === stop) return;
+  }
+  root.focus({ preventScroll: true });
 }
 
 /** What had the focus before an overlay took it, or null when that was nothing worth coming back to. */

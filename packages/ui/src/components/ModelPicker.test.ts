@@ -492,7 +492,12 @@ test('in the favorites, the refresh follows their reads, not the hidden column o
   await waitFor(() => refresh().disabled);
   expect(spins()).toBe(true);
   held.clear();
-  await waitFor(() => !refresh().disabled && !spins());
+  await waitFor(() => !refresh().disabled);
+  // Read, the icon ends the turn it is on before it stops.
+  expect(spins()).toBe(true);
+  refresh().querySelector('svg')!.dispatchEvent(new Event('animationiteration', { bubbles: true }));
+  flushSync();
+  expect(spins()).toBe(false);
 });
 
 test('a provider with one model beside a long rail: the menu keeps one size, the rail scrolls under a fade, the current fill spans its star', async () => {
@@ -651,6 +656,32 @@ test('a model probe that resolves after navigation cannot update the next thread
     expect(store.openThread?.model).toBe('claude-fable-5-1');
     expect(store.prefs).toEqual(prefsAtDestination);
   } finally { gate.resolve(); }
+});
+
+test('another login of the same agent keeps the level picked when its model has it', async () => {
+  const client = await mountAt('landing');
+  await client.call('accounts.login', { accountId: 'a-claude-side' });
+  await client.call('accounts.loginInput', { accountId: 'a-claude-side', text: 'test-code' });
+  await waitFor(() => store.accountOf('a-claude-side')?.status === 'ok');
+  await store.probeModels('claude', 'a-claude-main');
+  await store.probeModels('claude', 'a-claude-side');
+  // The login's own default model, the one a seat pick lands on.
+  const target = store.defaultModelOf(store.providerOf('claude')!, 'a-claude-side');
+  const model = store.modelsOf('claude', 'a-claude-main').find(entry => entry.id === target)!;
+  const level = model.effort!.levels.find(entry => entry.id !== model.effort!.default)!.id;
+  const thread = await client.call('threads.create', {
+    projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: model.id, effort: level, title: 'Seat keeps level'
+  });
+  await store.open(thread.id);
+  await waitFor(() => store.openThread?.id === thread.id && store.openThread.effort === level);
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => accountButton() !== null);
+  accountButton()!.click();
+  await waitFor(() => document.querySelector('[data-instance="claude::a-claude-side"]') !== null);
+  query<HTMLButtonElement>('[data-instance="claude::a-claude-side"]').click();
+  await waitFor(() => store.openThread?.accountId === 'a-claude-side');
+  expect(store.openThread?.model).toBe(model.id);
+  expect(store.openThread?.effort).toBe(level);
 });
 
 test('a signed-in Claude seat is probed before its model and account are applied to a thread', async () => {
@@ -839,13 +870,71 @@ test('Tab walks round the open picker and never reaches the chips under it', asy
   flushSync();
   expect(back.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(stops.at(-1));
-  // Inside, Tab is the browser's own.
-  if (stops.length > 1) {
-    const inside = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    stops[0]!.focus();
-    stops[0]!.dispatchEvent(inside);
-    expect(inside.defaultPrevented).toBe(false);
-  }
+  // Inside, the picker walks its own stops in order: an engine that ordered the top layer its own way let Tab
+  // leave from the rail's refresh button, before the last stop.
+  const refresh = query<HTMLElement>('[data-testid=picker-refresh]');
+  const after = stops[stops.indexOf(refresh) + 1] ?? stops[0];
+  refresh.focus();
+  const inside = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  refresh.dispatchEvent(inside);
+  flushSync();
+  expect(inside.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(after);
+});
+
+test('the rail offers the favorites only once a model is starred', async () => {
+  await mountAt('recent');
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu] [data-model]') !== null);
+  expect(document.querySelector('[data-provider=favorites]')).toBeNull();
+  query<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-testid=model-favorite]').click();
+  await waitFor(() => document.querySelector('[data-provider=favorites]') !== null);
+  // The star says what it does under the pointer, as the rail's tiles do.
+  expect(query<HTMLElement>('[data-testid=model-favorite]').title).toBe(strings.composer.unfavorite);
+  query<HTMLButtonElement>('[data-testid=model-favorite]').click();
+  await waitFor(() => store.favorites.length === 0);
+});
+
+test('opened from the message box on the favorites, which have no search field, the picker takes the keys', async () => {
+  await mountAt('recent');
+  const model = store.modelsOf(store.openThread!.providerId, store.openThread!.accountId)[0]!;
+  vi.spyOn(store, 'favorites', 'get').mockReturnValue([{ providerId: store.openThread!.providerId, accountId: store.openThread!.accountId, model, items: [] }]);
+  const box = query<HTMLElement>('[data-testid=composer-input]');
+  box.focus();
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => document.querySelector('[data-testid=favorite-model]') !== null);
+  flushSync();
+  const menu = query<HTMLElement>('[data-testid=composer-picker-menu]');
+  expect(document.querySelector('[data-testid=picker-search]')).toBeNull();
+  expect(menu.contains(document.activeElement)).toBe(true);
+  key(document.activeElement!, 'Escape');
+  expect(query('[data-testid=composer-picker]').getAttribute('aria-expanded')).toBe('false');
+});
+
+test('a level picked on a thread keeps the focus in the picker while it applies, so Escape still closes it', async () => {
+  await mountAt('recent');
+  const thread = store.openThread!;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const update = store.update.bind(store);
+  vi.spyOn(store, 'update').mockImplementation(async (...args) => { await held; return update(...args); });
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => document.querySelector('[data-testid=model-levels] [data-level]') !== null);
+  const levels = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=model-levels] [data-level]')];
+  const other = levels.find(button => button.getAttribute('aria-pressed') !== 'true')!;
+  other.focus();
+  other.click();
+  flushSync();
+  // The levels are disabled while the thread saves the pick: the frame holds the focus, not the page.
+  await waitFor(() => other.disabled);
+  const menu = query<HTMLElement>('[data-testid=composer-picker-menu]');
+  expect(document.activeElement).toBe(menu);
+  release();
+  await waitFor(() => store.openThread?.effort === other.dataset['level'] && !other.disabled);
+  expect(store.openThread?.id).toBe(thread.id);
+  expect(document.activeElement).toBe(other);
+  key(other, 'Escape');
+  expect(query('[data-testid=composer-picker]').getAttribute('aria-expanded')).toBe('false');
 });
 
 test('the current model shows its effort levels under its row: a pick sets the effort and keeps the picker open', async () => {

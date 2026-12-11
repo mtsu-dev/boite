@@ -37,7 +37,7 @@ export const fr: Translation = {
     refresh: 'Vérifier à nouveau',
     details: 'Détails',
     isolated: 'Compte Boite',
-    default: 'Votre login en ligne de commande',
+    default: 'Votre connexion en ligne de commande',
     reconnect: 'Se reconnecter',
     check: 'Vérifier la connexion',
     connectionOk: 'Connecté',
