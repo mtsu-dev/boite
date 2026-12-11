@@ -29,7 +29,8 @@ export const strings = {
       exclusionsHeading: 'Windows agents never see', exclusionsIntro: 'Executable names or paths no agent may capture, even with your permission.',
       always: 'Password managers and the sign-in screen are always excluded: {list}.',
       add: 'Add', addLabel: 'Executable name or path', placeholder: 'game.exe or C:\\Games\\game.exe',
-      none: 'No app added.', removeExclusion: 'Stop excluding {name}'
+      none: 'No app added.', removeExclusion: 'Stop excluding {name}',
+      exclusionListed: '{name} is already on the list.', exclusionLong: 'A name or path holds {count} characters at most.'
     }
   }
 } as const;

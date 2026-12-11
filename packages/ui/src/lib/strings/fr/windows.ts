@@ -30,7 +30,8 @@ export const fr: Translation = {
       exclusionsHeading: 'Fenêtres jamais montrées aux agents', exclusionsIntro: 'Aucun agent ne peut capturer les fenêtres de ces exécutables, même avec votre accord. Indiquez leur nom ou leur chemin.',
       always: "Les gestionnaires de mots de passe et l'écran de connexion sont toujours exclus : {list}.",
       add: 'Ajouter', addLabel: "Nom ou chemin de l'exécutable", placeholder: 'game.exe ou C:\\Games\\game.exe',
-      none: 'Aucune application ajoutée.', removeExclusion: 'Ne plus exclure {name}'
+      none: 'Aucune application ajoutée.', removeExclusion: 'Ne plus exclure {name}',
+      exclusionListed: '{name} est déjà dans la liste.', exclusionLong: 'Un nom ou un chemin compte {count} caractères au plus.'
     }
   }
 };
