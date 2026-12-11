@@ -240,12 +240,32 @@
     }
   }
 
-  function refresh(): void {
-    problem = null;
+  /** The directories on screen: the root, every one read and every one open. */
+  function shown(): Set<string> {
     const directories = new Set(['', ...loaded.keys()]);
     for (const [path, open] of Object.entries(expanded)) if (open) directories.add(path);
-    for (const path of directories) void read(path, true);
+    return directories;
   }
+
+  function refresh(): void {
+    problem = null;
+    for (const path of shown()) void read(path, true);
+  }
+
+  /**
+   * The turns of this thread that have ended: each may have written files, so
+   * the tree on screen is read again, at idle, once a turn finishes.
+   */
+  let finished = $derived(store.openThread?.turns.filter((turn) => turn.finishedAt !== null).length ?? 0);
+  let counted: { id: string | null; turns: number } = { id: null, turns: 0 };
+  $effect(() => {
+    const id = threadId;
+    const turns = finished;
+    untrack(() => {
+      if (visit !== null && counted.id === id && turns > counted.turns) for (const path of shown()) refreshAtIdle(path);
+      counted = { id, turns };
+    });
+  });
 
   // On mount, and again whenever the tab is asked for another directory: the
   // path it carries is what the tree opens on and scrolls to.

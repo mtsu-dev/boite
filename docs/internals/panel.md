@@ -266,7 +266,8 @@ a proxy that forwards only the core port does not forward artifact previews.
 The Files tree loads directories on expansion. When opened at a known path,
 it requests any missing ancestors together. Recent listings for the same
 thread and working directory are reused when the tab remounts, then refreshed
-when idle. The cache holds at most 32 directories and four full directory
+when idle. Each turn of the thread that finishes refreshes the directories on
+screen the same way, at idle. The cache holds at most 32 directories and four full directory
 listings' worth of entries per connection.
 
 A text file is edited in place and saved with the Save button or the platform's
