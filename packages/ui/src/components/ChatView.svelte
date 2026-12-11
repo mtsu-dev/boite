@@ -93,6 +93,12 @@
   let agentSession = $derived(!!thread?.agentSessionId);
   /** A team's chat runs no agent: no coordination letters, and its own composer (`teams/TeamChat.svelte`). A council's salon neither (`council/CouncilSalon.svelte`). */
   let teamChat = $derived(!!thread?.teamId || !!thread?.councilId);
+  /** A salon opened as a thread of its own moves beside its conversation; one whose council cannot be read stays here. */
+  let salonId = $derived(thread?.councilId);
+  $effect(() => {
+    const councilId = salonId;
+    if (councilId) untrack(() => void import('../lib/council.svelte').then(council => council.openSalonBeside(store, councilId)));
+  });
   $effect(() => {
     const id = threadId;
     if (id && !agentSession && !teamChat) untrack(() => void store.loadCoordination(id, false));

@@ -6,6 +6,7 @@ import { RpcErrorCode, type ExperimentId, type Message } from '@boite/contracts'
 const COUNCIL_EXPERIMENT = 'debates' as unknown as ExperimentId;
 import { FakeClient } from '../../lib/fake-client';
 import { RpcFailure } from '../../lib/rpc-error';
+import { openSalonBeside } from '../../lib/council.svelte';
 import { strings } from '../../lib/strings';
 import { clockTime, dayClock } from '../../lib/format';
 import { Store } from '../../lib/store.svelte';
@@ -107,6 +108,20 @@ test('the card says where each council stands and opens the salon in the panel',
   flushSync();
   expect(store.panel.surfaces.filter(surface => surface.kind === 'council')).toHaveLength(1);
   expect(store.panel.active).toMatchObject({ kind: 'council', councilId: 'cnl_demo_done' });
+});
+
+test('a salon opened as a thread of its own moves beside the conversation that started it, in its panel', async () => {
+  const { store } = await demo();
+  const { council } = await store.client!.call('council.get', { councilId: 'cnl_demo_live' });
+  await store.open(council.salonThreadId);
+  expect(store.openThread?.councilId).toBe('cnl_demo_live');
+  expect(await openSalonBeside(store, 'cnl_demo_live')).toBe(true);
+  expect(store.openThread?.id).toBe('t-council');
+  expect(store.panel.isOpen).toBe(true);
+  expect(store.panel.active).toMatchObject({ kind: 'council', councilId: 'cnl_demo_live', title: council.request });
+  // A council the core cannot read leaves the salon where it is.
+  expect(await openSalonBeside(store, 'cnl_missing')).toBe(false);
+  expect(store.openThread?.id).toBe('t-council');
 });
 
 test('a device whose old Council switch is off still draws the cards and the salon: the Council is on in every build', async () => {

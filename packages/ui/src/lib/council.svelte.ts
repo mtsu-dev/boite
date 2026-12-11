@@ -11,6 +11,7 @@
 import { RpcErrorCode, type Council, type CouncilPost, type CouncilRpcEvents, type ThreadId } from '@boite/contracts';
 import { untrack } from 'svelte';
 import type { Client } from './client';
+import { rightPanel } from './right-panel.svelte';
 import { RpcFailure } from './rpc-error';
 import { fill, strings } from './strings';
 import type { Store } from './store.svelte';
@@ -149,6 +150,21 @@ export function councilsOf(store: Store, threadId: ThreadId): ThreadCouncils {
 /** One reader per council of a machine. */
 export function councilRoom(store: Store, councilId: string): CouncilRoom {
   return kept(rooms, store, councilId, () => new CouncilRoom(store, councilId));
+}
+
+/**
+ * A salon sits beside the conversation that started it: opening the salon's own thread (the palette, a link, a page
+ * restored on it) opens that conversation with the salon in its panel, so the thread it reports to is in view. False
+ * when the council cannot be read, and the salon stays where it was opened.
+ */
+export async function openSalonBeside(store: Store, councilId: string): Promise<boolean> {
+  const client = store.client;
+  if (!client) return false;
+  const council = await client.call('council.get', { councilId }).then(read => read.council, () => null);
+  if (!council) return false;
+  rightPanel.for(store.threadKey(council.parentThreadId)).openCouncil(council.id, council.request);
+  await store.open(council.parentThreadId);
+  return store.openThread?.id === council.parentThreadId;
 }
 
 /** The letter on a member's face: the first letter or digit of its model's name. */
