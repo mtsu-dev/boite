@@ -1,6 +1,7 @@
 import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
 import { promptText, visibleAnswer } from './message-display';
 import { planOf } from './plan';
+import { fill, strings } from './strings';
 
 /**
  * One occurrence of the query: in which message, which one there counting from
@@ -25,8 +26,8 @@ function occurrences(text: string, needle: string): number[] {
 
 /**
  * What each part of a message shows as text, in the order the page draws it:
- * the prompt, or the answer without its hidden markers, and a plan card's
- * plan. Other tool cards are folded to one line and left out.
+ * the prompt, or the answer without its hidden markers, a plan card's
+ * plan and a council card's title. Other tool cards are folded to one line and left out.
  */
 function readable(message: Message): { part: number; text: string }[] {
   return message.parts.flatMap((part, index) => {
@@ -35,6 +36,7 @@ function readable(message: Message): { part: number; text: string }[] {
       const plan = planOf(part.name, part.input);
       return plan === null ? [] : [{ part: index, text: plan }];
     }
+    if (part.type === 'council' || part.type === 'debate') return [{ part: index, text: fill(strings.council.title, { topic: part.topic }) }];
     return [];
   });
 }

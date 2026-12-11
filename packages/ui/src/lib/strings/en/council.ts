@@ -16,6 +16,9 @@ export const strings = {
     stopped: 'Stopped',
     failed: 'Failed',
     open: 'Open the salon',
+    /** The divider of the turn that brings a round's answers, or the council's end, back to its thread. */
+    delivered: 'Council round {round}: {topic}',
+    deliveredEnd: 'Council ended: {topic}',
     you: 'You',
     members: 'Who takes part',
     /** The line over a round's answers: no member reads another's. */
@@ -33,7 +36,7 @@ export const strings = {
     writingMany: '{names} are writing…',
     allAnswered: 'Everyone answered.',
     /** Between two rounds. */
-    betweenRounds: 'Round {round} is done. The thread that started the council decides what comes next.',
+    betweenRounds: 'Round {round} is done. For another round, ask for it in the thread that started the council.',
     closed: 'Council closed. Its reviews went back to the thread.',
     closeRound: 'Close this round',
     closeRoundHint: 'Close this round now: a reply still being written is dropped, and a member with no finished reply has no score',
@@ -46,8 +49,10 @@ export const strings = {
     readsAll: 'Every AI reads it next round.',
     readsOne: 'Only {name} reads it, next round.',
     tooLong: 'Too long: {max} characters at most.',
+    /** Under the field while the machine is not connected: the message stays in the field. */
+    offline: 'Not connected to this machine: send it once it reconnects.',
     /** In the composer's place once nothing more is read. */
-    over: 'The council is over: the salon takes no more messages.',
+    over: 'The salon takes no more messages.',
     loading: 'Loading the council',
     missing: 'This council no longer exists.',
     /** The core does not answer for councils: an older core, where the Council was an experiment. */

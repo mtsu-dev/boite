@@ -12,7 +12,7 @@
   import { pluginUi } from '../lib/plugin-ui.svelte';
   import { focusComposer, focusedElement, restoreFocus } from '../lib/focus';
   import { takePaletteKeys } from '../lib/palette-typeahead';
-  import { projectName, relativeTime } from '../lib/format';
+  import { projectName, relativeTime, threadTitle } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
   import { BOTS_SECTION, THEME_SECTION, leadsExact, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
   import { colorMode, COLORS_EVENT, PALETTES, presetPalette, type PaletteId } from '../lib/theme-colors';
@@ -169,7 +169,7 @@
         places.set(id, { machine, project, thread, bot, parent });
         if (thread.archived && thread.parentThreadId && !projectThread(thread, parentThread)) continue;
         if (botThread && thread.archived) continue;
-        const label = bot && thread.agentSessionId ? bot.name : thread.title;
+        const label = bot && thread.agentSessionId ? bot.name : threadTitle(thread);
         const metadata: [FieldName, string | null | undefined][] = [
           ['title', label], ['project', project ? projectName(project) : undefined],
           ['model', machine.store.modelOf(thread)?.name], ['model', thread.model], ['model', thread.providerId],

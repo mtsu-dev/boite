@@ -758,7 +758,7 @@
             <AgentMessageGroup {store} {group} />
           {:else if isMarker(message)}<ThreadMarker {store} {threadId} {message} />
           {:else if message.role !== 'assistant' && firstInTurn.get(message.turnId) === message.id && wakeKind(turn) && (message.role === 'system' || turn?.execution?.operation === 'routine' || turn?.execution?.operation === 'event')}
-            <WakeMarker {message} kind={wakeKind(turn)!} />
+            <WakeMarker {store} {message} kind={wakeKind(turn)!} />
           {:else if message.role === 'user'}
             <UserMessage {store} {message} {turn} accepted={!!turn} responded={progress.responded(message.turnId)} edit={atRest && !isSending(message) ? () => void editMessage(message) : undefined} />
           {:else}

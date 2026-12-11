@@ -9,6 +9,7 @@ import { assertDriverRunnable } from '../drivers/index.ts';
 import { askFinal, childEnd, taskTurn, unwoken } from '../delegation/completion.ts';
 import { catalog, providersNamed, type ChildRoute } from '../delegation/routes.ts';
 import { withLoad } from '../threads/records.ts';
+import type { TurnInput } from '../threads/turn-origin.ts';
 import { modelsFor } from '../threads/selection.ts';
 import { clip, endedMessage, hasScoreLine, roundMessage, roundPrompt, scoreOf } from './prompt.ts';
 
@@ -21,6 +22,8 @@ interface Internal {
   again: Record<string, string>;
   /** The round whose members read what the parent says changed (`sendChanges`); the others review without it. */
   toldRound?: number;
+  /** The round was asked with the parent at rest (the owner, between turns): its report opens a request of its own. */
+  atRest?: true;
 }
 type Stored = Council & { internal: Internal };
 /** A debate written before the council: its row holds these names. */
@@ -133,6 +136,11 @@ export class CouncilStore {
 
   // -- ownership ----------------------------------------------------------------
 
+  /** The salons of the councils this thread started: deleting the thread hides them with it, and undoing brings them back. */
+  salonsOf(parentId: string): ThreadSummary[] {
+    const ids = this.#core.journal.db.query('SELECT salon_thread_id AS id FROM debates WHERE parent_thread_id = ?').all(parentId) as { id: string }[];
+    return this.#core.journal.listThreadsIn(ids.map(row => row.id));
+  }
   /** A member's thread. */
   owns(threadId: string): boolean { return this.#children.has(threadId); }
   /** That thread is a member of a council this parent started, whose answers are the parent's to read. */
@@ -360,7 +368,7 @@ export class CouncilStore {
     };
     const council: Stored = {
       id, request, parentThreadId: parent.id, salonThreadId: salon.id, round: 0, roundsDone: 0, status: 'running', members, timeoutMinutes, note: null, delivered: false, roundDeadline: null, warnings,
-      createdAt: now, updatedAt: now, finishedAt: null, version: 1, internal: { turns: {}, roundStartedAt: 0, again: {} },
+      createdAt: now, updatedAt: now, finishedAt: null, version: 1, internal: { turns: {}, roundStartedAt: 0, again: {}, ...(threadActive(parent.status) ? {} : { atRest: true as const }) },
     };
     this.#core.journal.append({ type: 'thread.created', threadId: salon.id, version: 1, payload: salon }, db => {
       this.#core.journal.putThread(salon);
@@ -427,6 +435,7 @@ export class CouncilStore {
       if (request !== null) current.request = request;
       if (send) current.internal.toldRound = round;
       if (requestId !== null) current.internal.again[requestId] = fingerprint;
+      if (threadActive(parent.status)) delete current.internal.atRest; else current.internal.atRest = true;
     });
     if (changes !== null) this.#post(council.id, { round, author: COUNCIL_AUTHOR, text: changes, to: null, inReplyTo: null });
     this.#core.logs.info(`Council ${council.id} round ${round}`, { source: 'council', event: 'council.again', threadId: parent.id, data: { councilId: council.id, round } });
@@ -771,14 +780,14 @@ export class CouncilStore {
   }
 
   /** What the parent reads: the round's answers and the table, or why there is none. */
-  #message(council: Stored): { prompt: string; display: string } {
+  #message(council: Stored): TurnInput {
     const topic = council.request.replace(/\s+/g, ' ').slice(0, 120);
     if (council.legacy) {
       const summary = this.#posts(council.id, 'AND author = ?', COUNCIL_LEGACY_SUMMARY).at(-1)?.text;
       return { prompt: `${endedMessage(council)}${summary ? `\n\n${clip(summary, 4000)}` : ''}`, display: `Debate ended: ${topic}` };
     }
     // A council that stopped or failed had no round left to report; one closed between rounds still has its last.
-    if ((council.status !== 'waiting' && council.status !== 'done') || council.roundsDone === 0) return { prompt: endedMessage(council), display: `Council ended: ${topic}` };
+    if ((council.status !== 'waiting' && council.status !== 'done') || council.roundsDone === 0) return { prompt: endedMessage(council), display: `Council ended: ${topic}`, council: { councilId: council.id, topic } };
     const round = council.roundsDone;
     const posts = this.#rows(council.id, 'AND round = ?', round);
     const answers = council.members.map(member => {
@@ -788,7 +797,7 @@ export class CouncilStore {
       return { member, text: post?.text ?? null, turnIds: turnIds.slice(0, turnIds.indexOf(post?.turn_id ?? '') + 1) };
     });
     const notes = posts.filter(row => row.author === COUNCIL_SYSTEM).map(row => row.text);
-    return { prompt: roundMessage(council, answers, notes), display: `Council round ${round}: ${topic}` };
+    return { prompt: roundMessage(council, answers, notes), display: `Council round ${round}: ${topic}`, council: { councilId: council.id, topic, round } };
   }
 
   /** The round's answers, or why there are none, as one turn of the parent once it is idle; its next finished turn retries. */
@@ -804,7 +813,8 @@ export class CouncilStore {
     if (!parent || parent.archived) return delivered();
     if (threadActive(parent.status)) { this.#core.threads.cacheKeepalive.yieldTo(parent.id); return; }
     try {
-      this.#core.threads.startTurn(parent.id, this.#message(council), { kind: 'delegation' });
+      // Asked between turns, the round's report is not the last request's work: the wait before it counts nothing.
+      this.#core.threads.startTurn(parent.id, this.#message(council), { kind: 'delegation', ...(council.internal.atRest ? { opensRequest: true as const } : {}) });
       delivered();
     } catch (error) {
       if (isAgentHeld(error)) this.#core.agentRuntime.whenAdmitted(parent.id, `council:${id}`, () => this.#deliver(id));
@@ -818,7 +828,9 @@ export class CouncilStore {
    * still opens from the thread. A conversation that never ran a turn has nowhere to put it.
    */
   #card(parent: ThreadSummary, councilId: string, topic: string): void {
-    const turn = this.#core.journal.runningTurn(parent.id) ?? this.#core.journal.lastTurn(parent.id, true);
+    // A keepalive ping is never drawn: a card on it would be lost from the thread.
+    const running = this.#core.journal.runningTurn(parent.id);
+    const turn = running && running.execution?.operation !== 'keepalive' ? running : this.#core.journal.lastTurn(parent.id, true);
     if (turn === null) return;
     const message: Message = { id: newId('msg_'), threadId: parent.id, turnId: turn.id, role: 'assistant', parts: [{ type: 'council', councilId, topic: topic.slice(0, 300) }], state: 'complete', createdAt: Date.now() };
     this.#core.journal.append({ type: 'message.started', threadId: parent.id, version: 1, payload: message }, () => this.#core.journal.putMessage(message));

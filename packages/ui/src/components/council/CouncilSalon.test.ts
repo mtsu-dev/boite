@@ -6,6 +6,7 @@ import { RpcErrorCode, type ExperimentId, type Message } from '@boite/contracts'
 const COUNCIL_EXPERIMENT = 'debates' as unknown as ExperimentId;
 import { FakeClient } from '../../lib/fake-client';
 import { RpcFailure } from '../../lib/rpc-error';
+import { openSalonBeside } from '../../lib/council.svelte';
 import { strings } from '../../lib/strings';
 import { clockTime, dayClock } from '../../lib/format';
 import { Store } from '../../lib/store.svelte';
@@ -109,6 +110,20 @@ test('the card says where each council stands and opens the salon in the panel',
   expect(store.panel.active).toMatchObject({ kind: 'council', councilId: 'cnl_demo_done' });
 });
 
+test('a salon opened as a thread of its own moves beside the conversation that started it, in its panel', async () => {
+  const { store } = await demo();
+  const { council } = await store.client!.call('council.get', { councilId: 'cnl_demo_live' });
+  await store.open(council.salonThreadId);
+  expect(store.openThread?.councilId).toBe('cnl_demo_live');
+  expect(await openSalonBeside(store, 'cnl_demo_live')).toBe(true);
+  expect(store.openThread?.id).toBe('t-council');
+  expect(store.panel.isOpen).toBe(true);
+  expect(store.panel.active).toMatchObject({ kind: 'council', councilId: 'cnl_demo_live', title: council.request });
+  // A council the core cannot read leaves the salon where it is.
+  expect(await openSalonBeside(store, 'cnl_missing')).toBe(false);
+  expect(store.openThread?.id).toBe('t-council');
+});
+
 test('a device whose old Council switch is off still draws the cards and the salon: the Council is on in every build', async () => {
   const { store } = await demo(false);
   card(store, 'm-council-3');
@@ -208,8 +223,9 @@ test('a closed salon shows every round in the table and takes no more messages',
     ['Gemini 4 Pro (xhigh)', 'no score', '8/10'],
   ]);
   expect(text('[data-testid=council-system]')).toContain('Gemini 4 Pro did not answer round 1');
-  expect(text('[data-testid=council-status-line]')).toBe('Council closed. Its reviews went back to the thread.');
-  expect(text('[data-testid=council-closed]')).toBe('The council is over: the salon takes no more messages.');
+  // One notice: why it ended and that the salon takes no more messages.
+  expect(document.querySelector('[data-testid=council-status-line]')).toBeNull();
+  expect(text('[data-testid=council-closed]')).toBe('Council closed. Its reviews went back to the thread. The salon takes no more messages.');
   for (const control of ['council-composer', 'council-close-round', 'council-stop']) expect(document.querySelector(`[data-testid=${control}]`)).toBeNull();
 });
 
@@ -268,6 +284,23 @@ test('@ lists the members, Enter picks one, and the message goes to that member 
   expect(all('[data-testid=council-divider]').at(-1)?.textContent?.trim()).toBe('For the next round');
 });
 
+test('a message the salon cannot send while the machine is away says why and stays in the field', async () => {
+  const { client, store } = await demo();
+  salon(store, 'cnl_demo_live');
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=council-composer]')).not.toBeNull());
+  const posts = vi.spyOn(client, 'call');
+  store.connection = 'closed';
+  type('alpha');
+  expect(text('[data-testid=council-error]')).toBe(strings.council.offline);
+  expect(query<HTMLButtonElement>('[data-testid=council-send]').disabled).toBe(true);
+  press('Enter');
+  expect(query<HTMLTextAreaElement>('[data-testid=council-input]').value).toBe('alpha');
+  expect(posts.mock.calls.some(([method]) => method === 'council.post')).toBe(false);
+  store.connection = 'ready';
+  flushSync();
+  expect(text('[data-testid=council-reads]')).toBe('Every AI reads it next round.');
+});
+
 test('closing a round leaves the member who did not answer without a score, and the salon open until the council stops', async () => {
   const { client, store } = await demo();
   salon(store, 'cnl_demo_live');
@@ -291,16 +324,35 @@ test('closing a round leaves the member who did not answer without a score, and 
   expect(document.querySelector('[data-testid=council-stop]')).toBeNull();
 });
 
+test('a salon whose newest answer is longer than the view opens at that answer\'s first line, not at its end', async () => {
+  const { store } = await demo();
+  const tops = new WeakMap<Element, number>();
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2000);
+  vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(function (this: Element) { return tops.get(this) ?? 0; });
+  vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (this: Element, value: number) { tops.set(this, value); });
+  // Every post starts 1,500 px down: the newest one runs 500 px, past the 300 px view.
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return { top: (this as HTMLElement).dataset.testid === 'council-post' ? 1500 : 0 } as DOMRect;
+  });
+  salon(store, 'cnl_demo_done');
+  await vi.waitFor(() => expect(all('[data-testid=council-post]').length).toBeGreaterThan(0));
+  await settle();
+  expect(query('[data-testid=council-posts]').scrollTop).toBe(1488);
+});
+
 test('Stop ends a round under way and closes the composer', async () => {
   const { client, store } = await demo();
   salon(store, 'cnl_demo_live');
   await vi.waitFor(() => expect(document.querySelector('[data-testid=council-stop]')).not.toBeNull());
   const calls = vi.spyOn(client, 'call');
+  // In the panel's strip only its icon shows: its name stays its tooltip and accessible name.
+  expect(query('[data-testid=council-stop]').getAttribute('aria-label')).toBe('Stop the council');
   query<HTMLButtonElement>('[data-testid=council-stop]').click();
   await vi.waitFor(() => expect(query('[data-testid=council-salon]').dataset.status).toBe('stopped'));
   expect(calls).toHaveBeenCalledWith('council.stop', { councilId: 'cnl_demo_live' });
-  expect(text('[data-testid=council-status-line]')).toBe('Stopped by the user.');
-  expect(text('[data-testid=council-closed]')).toBe('The council is over: the salon takes no more messages.');
+  expect(document.querySelector('[data-testid=council-status-line]')).toBeNull();
+  expect(all('.closed, .typing').map(node => node.textContent?.trim())).toEqual(['Stopped by the user. The salon takes no more messages.']);
   expect(document.querySelector('[data-testid=council-stop]')).toBeNull();
 });
 
