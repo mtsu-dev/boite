@@ -74,6 +74,9 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
   system's back gesture, returns to the list.
 - Slide a row left for Pin and Archive. In a conversation, tap the three dots
   to pin, rename, find, archive or delete. Tap Panels to open the side panel.
+  Archived, marked done or deleted, the conversation leaves you on the list,
+  with its Undo. The app also opens on the list when it has no conversation
+  to show you.
 - Enter writes a new line and the send button sends. With a physical
   keyboard, Ctrl+Enter or Cmd+Enter sends. Back closes the open sheet first.
 - Pictures shrink to 2000 px on the long edge before they leave the phone.

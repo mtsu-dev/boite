@@ -3,7 +3,7 @@ import { flushSync } from 'svelte';
 import { placeStartupList, startupFrame } from './mobile-chrome.svelte';
 import type { Workspace } from './workspace.svelte';
 
-type Boot = { phone: boolean; primary: boolean; booted: boolean; painted: boolean; navigated: boolean };
+type Boot = { phone: boolean; primary: boolean; booted: boolean; painted: boolean; navigated: boolean; blank?: boolean };
 
 /** The phone's list placement as App drives it: how many times it showed the list, after `steps` changed the boot. */
 function placements(steps: ((boot: Boot) => void)[], skip = false): number {
@@ -31,6 +31,14 @@ test('the cached list is placed once on the phone the window opened on, while it
   expect(placements([b => { b.primary = false; b.painted = true; }])).toBe(0);
   // Painted while the window was wide, then narrowed: the list was placed by no one, and is not now.
   expect(placements([b => { b.phone = false; b.painted = true; }, b => { b.phone = true; }])).toBe(0);
+});
+
+test('a phone whose boot lands on an empty new conversation shows its list of conversations instead', () => {
+  expect(placements([b => { b.booted = true; b.blank = true; }])).toBe(1);
+  // A conversation or words to send on screen stay; so does a screen the user chose, or a wide window's.
+  expect(placements([b => { b.booted = true; b.blank = false; }])).toBe(0);
+  expect(placements([b => { b.navigated = true; }, b => { b.booted = true; b.blank = true; }])).toBe(0);
+  expect(placements([b => { b.phone = false; b.booted = true; b.blank = true; }])).toBe(0);
 });
 
 test('a phone that drew its pairing screen keeps it when the navigation lands, so a camera opened there stays open', () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { appMark } from '../lib/app-update.svelte';
   import { needsYou, rowAsks } from '../lib/status-order';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import WindowList from './WindowList.svelte';
   import ListDay from './ListDay.svelte';
   import { dayDate } from '../lib/day-breaks';
@@ -251,6 +251,18 @@
     from = next === 'chat' && screen !== 'chat' ? screen : null;
     screen = next;
   }
+  /**
+   * The conversation on screen, while its machine lists it. Archived, marked done or deleted while it is read, it
+   * leaves the screen to the list it was in, where its Undo shows, not to an empty new conversation.
+   */
+  let reading: { owner: Store; id: string } | null = null;
+  $effect.pre(() => {
+    const open = store.openThread;
+    const was = reading?.owner === store ? reading.id : null;
+    reading = open && store.threads.some(row => row.id === open.id) ? { owner: store, id: open.id } : null;
+    if (was === null || open?.id === was || store.threads.some(row => row.id === was)) return;
+    if (narrow.current && screen === 'chat' && store.page === 'chat' && !recover) untrack(() => show(lastList));
+  });
   // Allow, Answer or Review pressed in Activity: once the thread no longer needs the user, Activity comes back where it stood.
   $effect(() => {
     if (!narrow.current) return;
