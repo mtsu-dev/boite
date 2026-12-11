@@ -64,7 +64,8 @@
       failed && fill(strings.delegation.failed, { count: String(failed) }),
       stopped && fill(stopped === 1 ? strings.delegation.stoppedOne : strings.delegation.stopped, { count: String(stopped) })
     ].filter(Boolean) as string[];
-    return parts.length ? parts : [strings.delegation.headNone];
+    // Nothing yet: the body's one sentence says so, the head adds no second "none".
+    return parts;
   });
   let headline = $derived(headParts.join(', '));
   /** A desktop panel's strip is above the bar: there the bar keeps one line (see the style). */
@@ -248,7 +249,7 @@
   {:else}
     <!-- Its head says what it holds (the door already names the panel), then its one set of actions: a bar of its own under the strip. -->
     <div class="panel-toolbar" class:desk={!!tools?.slot} data-testid="delegation-bar">
-      <h2 class="ui-label delegation-head" title={headline} data-testid="delegation-head"><span class="head-first">{headParts[0]}</span>{#if headParts.length > 1}<span class="head-rest">{`, ${headParts.slice(1).join(', ')}`}</span>{/if}</h2>
+      {#if headParts.length}<h2 class="ui-label delegation-head" title={headline} data-testid="delegation-head"><span class="head-first">{headParts[0]}</span>{#if headParts.length > 1}<span class="head-rest">{`, ${headParts.slice(1).join(', ')}`}</span>{/if}</h2>{/if}
       {#if view && (!config.enabled || config.paused)}<span class="state ui-label-box" data-testid="delegation-state"><span class="ui-label">{config.enabled ? strings.delegation.paused : strings.delegation.off}</span></span>{/if}
       <span class="spacer"></span>
       {#if busy}

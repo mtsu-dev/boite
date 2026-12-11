@@ -31,14 +31,17 @@
   let verdicts = $derived([...(activity?.goal?.review?.verdicts ?? [])].reverse());
   /** A card removed on the board leaves here too while its Undo is offered. */
   let todos = $derived(thread?.projectId ? (store.todos[thread.projectId] ?? []).filter((todo) => !store.removingTodos.includes(todo.id)) : []);
-  /** The head says what the board holds, by state, so its name on the door is not repeated. */
-  let headline = $derived.by(() => {
+  /**
+   * The head says what the board holds, by state, so its name on the door is not repeated. An empty board leaves it
+   * blank: the Project todos section already says there is none.
+   */
+  let headParts = $derived.by(() => {
     const count = (status: Todo['status']) => todos.filter((todo) => todo.status === status).length;
     const parts = ([['open', strings.tasks.headOpen, strings.tasks.headOpen], ['claimed', strings.tasks.headWaiting, strings.tasks.headWaiting], ['done', strings.tasks.headDoneOne, strings.tasks.headDone]] as const)
       .map(([status, one, many]) => [count(status), one, many] as const)
       .filter(([n]) => n > 0)
       .map(([n, one, many]) => fill(n === 1 ? one : many, { count: String(n) }));
-    return parts.length ? parts.join(', ') : strings.tasks.noTodos;
+    return parts;
   });
 
   // The project's list is the same for every thread of it, so it is read once
@@ -66,7 +69,8 @@
   }
 </script>
 
-<SurfaceHead><h2 class="ui-label head-line" data-testid="tasks-head">{headline}</h2></SurfaceHead>
+<!-- Each count shrinks on its own, its number first: a narrow strip reads "3 à f…, 1 fait", never "3 à faire, …". -->
+<SurfaceHead>{#if headParts.length}<h2 class="ui-label head-line" title={headParts.join(', ')} data-testid="tasks-head">{#each headParts as part, index (part)}{#if index}{' '}{/if}<span class="head-part">{part}{index < headParts.length - 1 ? ',' : ''}</span>{/each}</h2>{/if}</SurfaceHead>
 <div class="tasks-surface" data-testid="tasks-panel">
   <section>
     <button
@@ -371,7 +375,8 @@
 </div>
 
 <style>
-  .head-line { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-foreground); font-size: var(--text-sm); font-weight: 500; }
+  .head-line { display: flex; gap: .3em; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; color: var(--color-foreground); font-size: var(--text-sm); font-weight: 500; }
+  .head-part { min-width: 2.5ch; overflow: hidden; text-overflow: ellipsis; }
   .tasks-surface {
     display: flex;
     flex-direction: column;

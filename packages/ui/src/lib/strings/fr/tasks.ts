@@ -4,7 +4,7 @@ export const fr: Translation = {
 
   tasks: {
     goalSection: 'Objectif et boucle',
-    noActivity: "Aucun objectif ni boucle sur ce fil",
+    noActivity: "Aucun objectif ni boucle sur ce fil : /goal fixe un objectif, /loop répète une consigne",
     nextRun: 'Prochain passage {time}',
     iterations: '{count} itérations',
     agentSection: "Tâches de l'agent",
