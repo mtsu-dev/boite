@@ -10,6 +10,7 @@ import { Store, store as primary } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import { confirm } from '../lib/confirm.svelte';
 import { fill, strings } from '../lib/strings';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 
 let view: ReturnType<typeof mount> | undefined;
 const stores: Store[] = [];
@@ -368,4 +369,33 @@ test("app updates the policy turns off hold the channel: both buttons are disabl
   expect(one<HTMLButtonElement>('app-update-nightly')!.disabled).toBe(true);
   expect(one<HTMLButtonElement>('app-update-stable')!.disabled).toBe(true);
   expect(document.querySelector('.channel-box [data-testid=policy-lock]')).not.toBeNull();
+});
+
+test('a check the policy refuses says so in the language the page speaks now, not the one it failed in', async () => {
+  const blocked = new Error("updates.app: blocked by your organization's policy, key updates.app in /etc/boite/policy.json");
+  const { updater } = await app(nightly('current'), { check: vi.fn(async () => { throw blocked; }) });
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  updater.check();
+  const hint = (locale: typeof strings) => fill(locale.policy.lockedHint, { key: 'updates.app', file: '/etc/boite/policy.json' });
+  try {
+    await vi.waitFor(() => { flushSync(); expect(one('app-update-status')!.textContent).toContain(hint(strings)); });
+    expect(hint(strings)).toMatch(/^Managed by/);
+    await setLocaleSetting('fr');
+    flushSync();
+    expect(hint(strings)).toMatch(/^Géré par/);
+    expect(one('app-update-status')!.textContent).toContain(hint(strings));
+  } finally {
+    await setLocaleSetting('en');
+  }
+});
+
+test('a browser whose machine went offline says so instead of "Up to date", and cannot check', async () => {
+  const { store } = await machine('builder', false);
+  view = mount(UpdatesCard, { target: document.body, props: { native: false } });
+  flushSync();
+  expect(one('app-update-status')!.textContent!.trim()).toBe(strings.serverUpdate.current);
+  store.connection = 'closed';
+  flushSync();
+  expect(one('app-update-status')!.textContent!.trim()).toBe(fill(strings.machines.offlineLine, { machine: 'builder' }));
+  expect(one<HTMLButtonElement>('updates-check-all')!.disabled).toBe(true);
 });

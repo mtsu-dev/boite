@@ -11,6 +11,7 @@ import { Store, store as primary } from '../../lib/store.svelte';
 import { fill, strings } from '../../lib/strings';
 import { inbox } from '../../lib/inbox.svelte';
 import { workspace } from '../../lib/workspace.svelte';
+import { setLocaleSetting } from '../../lib/i18n.svelte';
 import HomePage from './HomePage.svelte';
 import SidebarContacts from './SidebarContacts.svelte';
 import SidebarFoot from '../SidebarFoot.svelte';
@@ -694,4 +695,49 @@ test('the policy line says a stored key that did not read the policy, not a miss
   expect(one('contact-policy')!.dataset.policy).toBe('unknown');
   expect(one('contact-policy-tip')!.textContent).toBe(strings.contacts.tailscale.stateTip.unread);
   expect(one('contact-policy')!.title).toBe(strings.contacts.tailscale.stateTip.unread);
+});
+
+test('an invitation refused for want of Tailscale says so in the page language, offers Get Tailscale, and its button turns while it waits', async () => {
+  const store = await draw();
+  const call = store.client!.call.bind(store.client!);
+  let refuse!: (error: unknown) => void;
+  vi.spyOn(store.client!, 'call').mockImplementation(((method: string, params: unknown) => method === 'contacts.invite'
+    ? new Promise((_resolve, reject) => { refuse = reject; })
+    : call(method as never, params as never)) as typeof call);
+  one<HTMLButtonElement>('contact-invite-tailnet')!.click();
+  flushSync();
+  expect(one('contact-invite-tailnet')!.getAttribute('aria-busy')).toBe('true');
+  expect(one('contact-invite-tailnet')!.querySelector('.spinner')).not.toBeNull();
+  expect(one('contact-invite-create')!.querySelector('.spinner')).toBeNull();
+  refuse(new RpcFailure({ code: RpcErrorCode.Unavailable, message: 'contacts.invite: this machine is not on a tailnet; connect it to Tailscale, then invite again' }));
+  await vi.waitFor(() => { flushSync(); expect(one('home-error')?.textContent).toContain(strings.contacts.invite.noTailnet); });
+  expect(one('home-error')!.textContent).not.toContain('contacts.invite');
+  expect(one('contact-invite-tailnet')!.querySelector('.spinner')).toBeNull();
+  expect(one<HTMLAnchorElement>('home-get-tailscale')!.href).toBe('https://tailscale.com/download');
+  await setLocaleSetting('fr');
+  try {
+    flushSync();
+    expect(one('home-error')!.textContent).toContain('Cette machine n\'est pas sur un réseau Tailscale.');
+    expect(one('home-get-tailscale')!.textContent).toBe('Obtenir Tailscale');
+  } finally { await setLocaleSetting('en'); }
+  // Any other refusal keeps its words and offers nothing to install.
+  one<HTMLButtonElement>('contact-invite-tailnet')!.click();
+  refuse(new RpcFailure({ code: RpcErrorCode.Unavailable, message: 'contacts.invite: Tailscale Funnel could not be turned on' }));
+  await vi.waitFor(() => { flushSync(); expect(one('home-error')?.textContent).toContain('Tailscale Funnel could not be turned on'); });
+  expect(one('home-get-tailscale')).toBeNull();
+});
+
+test('an unknown policy says why beside the badge without a hover', async () => {
+  const store = await draw();
+  const call = store.client!.call.bind(store.client!);
+  vi.spyOn(store.client!, 'call').mockImplementation(((method: string, params: unknown) => method === 'contacts.get'
+    ? call('contacts.get', {}).then(state => ({ ...state, tailscale: { ...state.tailscale, policy: 'unknown', apiKey: false, policyFix: undefined } }))
+    : call(method as never, params as never)) as typeof call);
+  await contactsOf(store).refresh();
+  await vi.waitFor(() => { flushSync(); expect(one('contact-policy-why')?.textContent).toBe(strings.contacts.tailscale.stateTip.noKey); });
+  // Configure unfolds the same sentence under Policy: said once.
+  one<HTMLButtonElement>('contact-configure')!.click();
+  flushSync();
+  expect(one('contact-policy-why')).toBeNull();
+  expect(one('contact-policy-tip')!.textContent).toBe(strings.contacts.tailscale.stateTip.noKey);
 });

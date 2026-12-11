@@ -7,13 +7,16 @@ other projects, your machines, your devices or your other contacts.
 ## Before you start
 
 - In Nightly and Dev builds, turn on Contacts in Settings, Experiments. The
-  Contacts button appears at the foot of the sidebar on the desktop and in the
-  phone navigation. Turning Contacts off pauses the links and keeps your
-  contacts and their projects.
+  Contacts button appears at the foot of the sidebar on the desktop, and in the
+  phone navigation of an owner's browser. A paired phone shows no Contacts:
+  contacts are an owner's to manage. Turning Contacts off pauses the links and
+  keeps your contacts and their projects.
   A Release pauses them and keeps your saved choice for the next Nightly or Dev
   build.
 - Tailscale carries the link, each owner on their own tailnet. Someone with
   no Tailscale can still join an invitation sent from a tailscale.com tailnet.
+  An invitation that needs Tailscale where it is not installed says so, with
+  Get Tailscale, which opens its download page.
 - Opening Contacts the first time creates the Operator, a built-in
   [mochi](mochis.md), once for your group. Every request between your agents and a contact's goes
   through it. You can rename it and pick its model, never archive it.

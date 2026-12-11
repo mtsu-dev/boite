@@ -135,6 +135,10 @@ export const strings = {
       internet: 'Elsewhere',
       internetTip: 'Headscale, another network or no Tailscale: the link reaches this machine over the internet through Tailscale Funnel, on Boite\'s contact routes only.',
       internetOld: 'This Boite is too old to invite someone on another network: update it first.',
+      /** An invitation refused because this machine is on no tailnet, or has no Tailscale at all. */
+      noTailnet: 'This machine is not on a Tailscale network. Connect it to Tailscale, then invite again.',
+      noTailscale: 'Tailscale is not installed on this machine. Install it and connect, then invite again.',
+      noName: 'Tailscale gave this machine no name. Turn MagicDNS on for your tailnet, then invite again.',
       /** Under the buttons when this machine's tailnet is not a tailscale.com one. */
       selfHosted: 'Your tailnet is not on tailscale.com, so it can neither share this machine nor open Funnel. For someone on another network, they invite you.',
       link: 'Invitation link',

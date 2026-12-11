@@ -81,6 +81,9 @@
   let customizing = $state<string | null>(null);
   /** The machine whose name was emptied: the row says it keeps its name instead of reverting in silence. */
   let nameRefused = $state<string | null>(null);
+  /** The machine whose name field holds as much as a name may: the row says so rather than drop what is typed past it. */
+  let nameFull = $state<string | null>(null);
+  const NAME_MAX = 80;
   let pairingForm = $state<{ startAdding: () => void }>();
   /**
    * A machine that tried and did not answer is out of reach, a laptop shut or
@@ -255,16 +258,19 @@
             ><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={18} /></button>
             <div class="identity">
               <span class="title">
-                <input class="machine-name" data-testid="machine-rename" aria-label={strings.machines.label} value={machineName(machine)} maxlength="80" size={Math.max(4, machineName(machine).length)}
+                <input class="machine-name" data-testid="machine-rename" aria-label={strings.machines.label} value={machineName(machine)} maxlength={NAME_MAX} size={Math.max(4, machineName(machine).length)}
                   dir="auto" title={machineName(machine)}
                   aria-invalid={nameRefused === machine.id} aria-describedby={nameRefused === machine.id ? `machine-name-refused-${machine.id}` : undefined}
-                  oninput={() => { if (nameRefused === machine.id) nameRefused = null; }}
-                  onchange={(event) => { nameRefused = event.currentTarget.value.trim() ? null : machine.id; workspace.customize(machine.id, event.currentTarget.value, machine.icon); event.currentTarget.value = machineName(machine); }} />
+                  oninput={(event) => { if (nameRefused === machine.id) nameRefused = null; nameFull = event.currentTarget.value.length >= NAME_MAX ? machine.id : null; }}
+                  onchange={(event) => { nameRefused = event.currentTarget.value.trim() ? null : machine.id; workspace.customize(machine.id, event.currentTarget.value, machine.icon); event.currentTarget.value = machineName(machine); }}
+                  onblur={() => { nameFull = null; if (nameRefused === machine.id) nameRefused = null; }}
+                  onkeydown={(event) => { if (event.key === 'Escape' && (nameRefused === machine.id || event.currentTarget.value !== machineName(machine))) { event.preventDefault(); event.currentTarget.value = machineName(machine); nameRefused = null; nameFull = null; } }} />
                 {#if listedName(machine) !== machineName(machine)}<span class="you" data-testid="machine-you">{strings.machines.youTag}</span>{/if}
                 {#if home}<span class="badge" data-testid="machine-home">{strings.machines.homeBadge}</span>{/if}
                 {#if bots}<span class="badge" data-testid="machine-bots">{strings.machines.botsBadge}</span>{/if}
               </span>
-              {#if nameRefused === machine.id}<span class="name-refused" id="machine-name-refused-{machine.id}" role="alert" data-testid="machine-rename-empty">{fill(strings.machines.nameEmpty, { machine: machineName(machine) })}</span>{/if}
+              {#if nameRefused === machine.id}<span class="name-refused" id="machine-name-refused-{machine.id}" role="alert" data-testid="machine-rename-empty">{fill(strings.machines.nameEmpty, { machine: machineName(machine) })}</span>
+              {:else if nameFull === machine.id}<span class="name-full" role="status" data-testid="machine-rename-full">{fill(strings.machines.nameMax, { count: String(NAME_MAX) })}</span>{/if}
               <span class="meta" title={machine.store.localCore ? undefined : carrier !== undefined ? fill(strings.group.through, { machine: machineName(carrier) }) : machine.id}>
                 <span class="dot" class:ready={machine.store.connection === 'ready'} aria-hidden="true"></span>
                 <span class="status ui-label" class:ready={machine.store.connection === 'ready'} data-testid="machine-card-status">{machine.store.pairingRequired ? strings.mobile.pairingRequired : findingRoute && machine.store.connection !== 'ready' ? strings.group.connecting : gone ? fill(strings.machines.offlineLine, { machine: machineName(machine) }) : carrier !== undefined && machine.store.connection === 'ready' ? fill(strings.group.relayed, { machine: machineName(carrier) }) : strings.connection[machine.store.connection]}</span>
@@ -434,6 +440,7 @@
   }
   .machine-name:focus { text-overflow: clip; }
   .name-refused { font-size: var(--text-xs); color: var(--color-danger); }
+  .name-full { font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .machine-name:hover {
     border-color: var(--color-border);
   }

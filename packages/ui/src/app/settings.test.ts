@@ -319,6 +319,20 @@ test('the search lists the window material only where the Appearance page shows 
   await waitFor(() => document.querySelector('[data-testid=settings]') === null);
 });
 
+test('the search lists Main machine only where the Machines page draws it: in a browser with more than one machine', async ({ app: _app }) => {
+  query<HTMLButtonElement>('[data-testid=nav-settings]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null);
+  const field = query<HTMLInputElement>('[data-testid=settings-search]');
+  const found = (label: string) => [...document.querySelectorAll('[data-testid=settings-search-result] .label')].some((result) => result.textContent === label);
+  // One machine: the page has no main machine to pick, and the search no result leading to nothing.
+  field.value = 'machine';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => found('Add a device'));
+  expect(found('Main machine')).toBe(false);
+  query<HTMLButtonElement>('[data-testid=settings-back]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings]') === null);
+});
+
 test('Voice is a peer of General in the App family on a desktop: its nav entry opens its own page and lights', async ({ app: _app }) => {
   query<HTMLButtonElement>('[data-testid=nav-settings]').click();
   await waitFor(() => document.querySelector('[data-testid=settings-tab-voice]') !== null);

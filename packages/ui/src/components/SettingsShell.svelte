@@ -38,6 +38,7 @@
   import VoiceSettings from './VoiceSettings.svelte';
   import { providerGroups } from '../lib/provider-family';
   import { isThisPC, listedName, machineName, workspace } from '../lib/workspace.svelte';
+  import { insideTauri } from '../lib/endpoint';
   import SettingsMachineBar from './SettingsMachineBar.svelte';
   import Menu from './Menu.svelte';
   import MachineIcon from './MachineIcon.svelte';
@@ -331,10 +332,10 @@
     ['resources', 'tasks', strings.settings.reapOrphans],
     ['resources', 'tasks', strings.settings.keepAwake],
     ['advanced', 'phone', strings.settings.listenOnLan],
-    ['machines', 'machines', strings.group.addDevice],
-    ['machines', 'machines', strings.machines.home],
+    // What the Machines page draws for this window: the group's controls for its owner, the main machine in a browser with a choice.
+    ...(store.owner ? [['machines', 'machines', strings.group.addDevice], ['machines', 'machines', strings.machines.home]] as [SettingsTab, string, string][] : []),
     ['advanced', 'phone', strings.phone.publicUrl],
-    ['machines', 'machines', strings.machines.main],
+    ...(!insideTauri() && workspace.machines.length > 1 ? [['machines', 'machines', strings.machines.main]] as [SettingsTab, string, string][] : []),
     ['advanced', 'execution', strings.settings.warmProcessMinutes],
     ['limits', 'limit-resume', strings.quotas.autoResume],
     ['diagnostics', 'diagnostics-status', strings.diagnostics.export],

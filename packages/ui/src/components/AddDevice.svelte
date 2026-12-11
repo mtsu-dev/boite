@@ -7,7 +7,7 @@
 <script lang="ts">
   import { Check, Copy, RefreshCw, ShieldCheck, X } from '@lucide/svelte';
   import { GRANT_TTL_MS, type TailscaleStatus } from '@boite/contracts';
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import FirewallNotice from './FirewallNotice.svelte';
   import LanReach, { isLoopback } from './LanReach.svelte';
   import { errorText } from '../lib/errors';
@@ -103,6 +103,17 @@
   });
   const offerTailscale = $derived(plain && tailscale?.state === 'off' && !!tailscale.url && lockedBy(store.policy, 'network.tailscaleServe') === null);
 
+  /** The card shrinks under a page scrolled down to the link: its header comes back into view rather than stay cut at the top. */
+  async function close(button: HTMLElement) {
+    const card = button.closest('section');
+    store.closeDeviceInvite();
+    await tick();
+    if (!card) return;
+    let pane = card.parentElement;
+    while (pane && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
+    if (card.getBoundingClientRect().top < (pane?.getBoundingClientRect().top ?? 0)) card.scrollIntoView?.({ block: 'start' });
+  }
+
   async function serveThroughTailscale() {
     const client = store.client;
     if (!client || serving) return;
@@ -148,7 +159,7 @@
             {#if copied}<Check size={14} />{strings.group.copied}{:else}<Copy size={14} />{strings.group.copyLink}{/if}
           </button>
         {/if}
-        <button type="button" class="ghost icon-only" data-testid="add-device-close" aria-label={strings.common.close} title={strings.common.close} onclick={() => store.closeDeviceInvite()}><X size={15} /></button>
+        <button type="button" class="ghost icon-only" data-testid="add-device-close" aria-label={strings.common.close} title={strings.common.close} onclick={(event) => void close(event.currentTarget)}><X size={15} /></button>
       </div>
       {#if offerTailscale || servingFailure}
         <div class="tailscale" data-testid="add-device-tailscale">

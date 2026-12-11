@@ -17,10 +17,14 @@
   /** The built-in list, each app once: `keepassxc` and `keepassxc.exe` are one app. */
   const always = [...new Set(WINDOW_CAPTURE_EXCLUDED.map((name) => name.replace(/\.exe$/i, '')))].join(', ');
   const saved = $derived(store.settings?.windowCaptureExclusions ?? []);
-  let draft = $state(''), busy = $state(false), invalid = $state(false);
+  /** What a name or path may hold, as the core checks it (`windowCaptureExclusions` in settings-validation.ts). */
+  const NAME_MAX = 300;
+  let draft = $state(''), busy = $state(false);
+  /** Why the entry was not added, said under the field until it changes, worded when shown. */
+  let refusal = $state<(() => string) | null>(null);
 
   async function save(next: string[]): Promise<boolean> {
-    if (!checkSettingsPatch({ windowCaptureExclusions: next }).ok) { invalid = true; return false; }
+    if (!checkSettingsPatch({ windowCaptureExclusions: next }).ok) { refusal = () => strings.settings.autosave.invalid; return false; }
     busy = true;
     const ok = await store.saveSettings({ windowCaptureExclusions: next });
     busy = false;
@@ -31,7 +35,9 @@
     event.preventDefault();
     const name = draft.trim();
     if (!name) return;
-    if (saved.some((entry) => entry.toLowerCase() === name.toLowerCase())) { draft = ''; return; }
+    const listed = saved.find((entry) => entry.toLowerCase() === name.toLowerCase());
+    if (listed !== undefined) { refusal = () => fill(strings.windows.settings.exclusionListed, { name: listed }); return; }
+    if (name.length > NAME_MAX) { refusal = () => fill(strings.windows.settings.exclusionLong, { count: String(NAME_MAX) }); return; }
     if (await save([...saved, name])) draft = '';
   }
 </script>
@@ -52,10 +58,10 @@
       </ul>
     {/if}
     <form class="add" onsubmit={add}>
-      <input id="{uid}-name" type="text" bind:value={draft} oninput={() => { invalid = false; }} aria-label={s.addLabel} aria-invalid={invalid} placeholder={s.placeholder} spellcheck="false" autocomplete="off" disabled={!store.settings} data-testid="window-exclusion-input" />
+      <input id="{uid}-name" type="text" bind:value={draft} oninput={() => { refusal = null; }} aria-label={s.addLabel} aria-invalid={refusal !== null} aria-describedby={refusal ? `${uid}-refusal` : undefined} placeholder={s.placeholder} spellcheck="false" autocomplete="off" disabled={!store.settings} data-testid="window-exclusion-input" />
       <button type="submit" disabled={busy || !store.settings || !draft.trim()} data-testid="window-exclusion-add"><span class="ui-label">{s.add}</span></button>
     </form>
-    {#if invalid}<p class="error" role="status">{strings.settings.autosave.invalid}</p>{/if}
+    {#if refusal}<p class="error" id="{uid}-refusal" role="status" data-testid="window-exclusion-refusal">{refusal()}</p>{/if}
   </section>
 {/if}
 

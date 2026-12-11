@@ -4,7 +4,7 @@
   import { androidApp, appUpdater, showAppUpdateUi, type AppUpdater, type UpdateChannel } from '../lib/app-update.svelte';
   import { appUpdateInstall } from '../lib/app-update-install.svelte';
   import { updateEverything, type PartState } from '../lib/update-everything.svelte';
-  import { listedName, workspace } from '../lib/workspace.svelte';
+  import { listedName, machineName, workspace } from '../lib/workspace.svelte';
   import { bytes, time } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import ChannelChoice from './ChannelChoice.svelte';
@@ -51,6 +51,9 @@
   const appStartable = $derived(supported && ['available', 'ready', 'error'].includes(app!.phase) && app!.version !== null);
   const canUpdate = $derived(!busy && (restarts ? !updateEverything.localBusy : appStartable || othersStartable));
   const connected = $derived(workspace.machines.some((machine) => machine.store.connection === 'ready'));
+  /** With no updater of its own, the card speaks for the machine the page shows: out of reach, it says so rather than "Up to date". */
+  const shown = $derived(workspace.machines.find((machine) => machine.store === workspace.active));
+  const unreached = $derived(!supported && shown !== undefined && workspace.active.connection !== 'ready');
   /** The core this window's shell started: `autoInstallUpdates` is its setting. */
   const local = $derived(workspace.machines.find((machine) => machine.store.localCore)?.store);
   const autoShown = $derived(supported && local?.owner === true && local.settings !== null && local.settings !== undefined);
@@ -68,6 +71,7 @@
    */
   function status(): string {
     if (othersStartable && (!app || !app.supported || app.phase === 'current' || app.phase === 'idle')) return strings.harnessUpdates.availableShort;
+    if (unreached) return fill(strings.machines.offlineLine, { machine: machineName(shown!) });
     if (!app) return strings.serverUpdate.current;
     if (!app.supported) return strings.appUpdate.unsupported;
     switch (app.phase) {
@@ -77,13 +81,13 @@
         return app.total === null
           ? fill(strings.appUpdate.downloaded, { received: bytes(app.received) })
           : fill(strings.appUpdate.downloading, { received: bytes(app.received), total: bytes(app.total) });
-      case 'ready': return app.error ?? strings.updateAll.ready;
+      case 'ready': return updater.errorShown ?? strings.updateAll.ready;
       // On Android nothing waits for agents: the system's own dialog confirms.
       case 'waiting': return androidApp() ? strings.appUpdate.androidInstalling : strings.appUpdate.waiting;
       case 'installing': return androidApp() ? strings.appUpdate.androidInstalling : strings.appUpdate.installing;
       case 'current': return strings.serverUpdate.current;
       case 'blocked': return fill(strings.appUpdate.blocked, { version: app.version ?? '' });
-      case 'error': return app.error ?? strings.appUpdate.failed;
+      case 'error': return updater.errorShown ?? strings.appUpdate.failed;
       default: return strings.appUpdate.idle;
     }
   }

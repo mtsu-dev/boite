@@ -101,3 +101,26 @@ test("a settings card's title tip says what its rows' tips say, so one \"i\" ser
   expect(document.querySelector('[data-testid=section-info-text]')?.textContent).toBe('Notifications A toast when a thread finishes.');
   unmount(rowTip);
 });
+
+test('one tip at a time: another one opening puts the first away', () => {
+  const first = document.createElement('div');
+  const second = document.createElement('div');
+  document.body.append(first, second);
+  const tips = [
+    mount(InfoTip, { target: first, props: { topic: 'Group', text: 'Your machines.', testid: 'group-tip' } }),
+    mount(InfoTip, { target: second, props: { topic: 'Policy', text: 'Managed.', testid: 'policy-tip' } })
+  ];
+  try {
+    flushSync();
+    const group = document.querySelector<HTMLButtonElement>('[data-testid=group-tip]')!;
+    const policy = document.querySelector<HTMLButtonElement>('[data-testid=policy-tip]')!;
+    group.click();
+    flushSync();
+    expect(group.getAttribute('aria-expanded')).toBe('true');
+    pointer(policy, 'pointerenter', 'mouse');
+    expect(policy.getAttribute('aria-expanded')).toBe('true');
+    expect(group.getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    for (const tip of tips) unmount(tip, { outro: false });
+  }
+});
