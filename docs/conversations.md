@@ -244,7 +244,8 @@ Command Palette. Pick Markdown (.md) or HTML (.html), then Download. On desktop,
 Download saves to your Downloads folder and shows the saved path. HTML opens
 offline in a browser. When Markdown is selected, Copy Markdown puts the text on
 the clipboard. Include tool calls, Include diffs and Include thinking are optional.
-The export covers the complete conversation and lists attachments by name. Council
+The export covers the complete conversation, every reasoning step whole, and
+lists attachments by name. Council
 conversations are not exported.
 
 ## Notifications
@@ -340,6 +341,9 @@ a mode and press Apply.
 | Storage | compacted after 30 days and kept with its images | compacted after 30 days without activity |
 | Custom | you set each delay | you set each delay |
 
+- A finished reasoning step arrives with its title and first words; the rest
+  loads when you open it, on desktop and phone. A step still being written
+  shows whole as it arrives.
 - Compacted means smaller, not summarized: every message, the agent's
   reasoning, every tool call and every error stay. Long tool outputs are
   shortened and each image is stored once.

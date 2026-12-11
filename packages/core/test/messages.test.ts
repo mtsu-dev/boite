@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES } from '@boite/contracts';
+import { MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES, THINKING_PREVIEW_CHARS } from '@boite/contracts';
 import type { Message, MessagePart } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { noisyPng } from './fixtures/noisy-png.ts';
 import { echoThread, startTestCore } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 let harness: TestCore;
 
@@ -405,3 +406,45 @@ describe('opening where the reader was', () => {
   });
 });
 
+
+describe('deferred reasoning', () => {
+  // A heading first and another at the end: a 200-character preview alone would title the step "Reading the driver".
+  const reasoning = `**Reading the driver**\n\n${'The session reads its options from the descriptor, then the profile. '.repeat(12)}\n\n**Checking the tests**\n\nThere are three of them.`;
+  const finished: MessagePart = { type: 'thinking', text: reasoning, startedAt: 1_000, finishedAt: 9_000 };
+  const short: MessagePart = { type: 'thinking', text: 'A short thought.', startedAt: 1_000, finishedAt: 2_000 };
+
+  test('a light page sends finished reasoning as a preview with its title, and messages.thinking reads it whole', async () => {
+    const client = await harness.connect();
+    expect(client.core.features?.deferredThinking).toBe(true);
+    const { threadId } = await echoThread(harness, client);
+    harness.core.journal.putMessage({ id: 'msg_thought', threadId, turnId: 'trn_seed', role: 'assistant', parts: [finished, short, { type: 'text', text: 'Done.' }], state: 'complete', createdAt: 5_000 });
+
+    for (const page of [
+      (await client.call('threads.get', { threadId, compactThinking: true })).messages,
+      (await client.call('messages.list', { threadId, from: 0, compactThinking: true })).messages,
+    ]) {
+      const parts = page.find((message) => message.id === 'msg_thought')!.parts;
+      const preview = parts[0] as Extract<MessagePart, { type: 'thinking' }>;
+      expect(preview).toMatchObject({ type: 'thinking', textDeferred: true, title: 'Checking the tests', startedAt: 1_000, finishedAt: 9_000 });
+      expect(preview.text.length).toBeLessThanOrEqual(THINKING_PREVIEW_CHARS);
+      expect(reasoning.startsWith(preview.text)).toBe(true);
+      // A thought no longer than a preview, and the answer, come as they are.
+      expect(parts.slice(1)).toEqual([short, { type: 'text', text: 'Done.' }]);
+    }
+    expect(await client.call('messages.thinking', { threadId, messageId: 'msg_thought', partIndex: 0 })).toEqual({ text: reasoning });
+    // Without the flag the page is what it always was.
+    expect((await client.call('threads.get', { threadId })).messages.find((message) => message.id === 'msg_thought')!.parts[0]).toEqual(finished);
+  });
+
+  test('the running turn keeps its reasoning whole, and a part that is not reasoning is refused by name', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    harness.core.journal.putMessage({ id: 'msg_live', threadId, turnId: 'trn_seed', role: 'assistant', parts: [finished, { type: 'text', text: 'Writing' }], state: 'streaming', createdAt: 5_000 });
+    const live = (await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_live')!;
+    expect(live.parts[0]).toEqual(finished);
+    expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_live', partIndex: 1 }))).toThrow(/part 1 of message msg_live is not reasoning/);
+    expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_missing', partIndex: 0 }))).toThrow(/msg_missing/);
+    expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_live', partIndex: -1 }))).toThrow(/partIndex/);
+    expect(await thrown(client.call('threads.get', { threadId, compactThinking: 'yes' as never }))).toThrow(/compactThinking/);
+  });
+});

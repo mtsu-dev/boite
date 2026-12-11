@@ -703,6 +703,15 @@ until the pull request body explains the growth under a `## Thread transfer`
 heading, read when the job runs. The job is advisory, like `Bundle size`.
 
 Reproduce a measurement with `bun scripts/ci/transfer.ts measure out.json`.
+
+`bench/transfer/reasoning.ts` is run by hand, never in CI: it reads the long
+Claude and Codex transcripts and the OpenCode database of the machine it runs
+on, read-only (`--claude`, `--codex`, `--opencode` name other places), writes
+them into a fresh test core as imported threads, and opens the first page of
+each as a phone, with and without `compactThinking`, and once more without it
+held to the messages the first read held. It prints sizes only, per agent:
+decoded and wire bytes, the reasoning's bytes and the median messages a page
+holds; `--json out.json` keeps them.
 `bench/transfer/record.ts` records the fixtures again from live turns: its
 header lists the logins it uses. OpenCode runs on the OpenCode Go subscription
 only and refuses any other model. `anonymize.ts` replaces paths, ids and names

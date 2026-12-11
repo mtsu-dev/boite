@@ -104,3 +104,43 @@ test('a reasoning with no text offers nothing to unfold', () => {
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   expect(document.querySelector('.disclosure-fold')!.classList.contains('open')).toBe(true);
 });
+
+test('a step its page sent as a preview keeps the title of its whole text, and opening it reads the rest', async () => {
+  const whole = `**Reading the driver**\n\n${'The session reads its options. '.repeat(20)}\n\n**Checking the tests**\n\nThere are three of them.`;
+  let finish!: () => void;
+  const load = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  const props = $state({ text: whole.slice(0, 200), deferred: true, title: 'Checking the tests' as string | null, load });
+  running = mount(ThinkingPart, { target: document.body, props });
+  flushSync();
+  // Folded, it reads as before: the title of the whole step, not of its first words.
+  expect(document.querySelector('[data-testid=thinking-label]')?.textContent).toBe('Checking the tests');
+  expect(load).not.toHaveBeenCalled();
+  document.querySelector<HTMLButtonElement>('[data-testid=thinking-toggle]')!.click();
+  flushSync();
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[data-testid=thinking-text]')?.textContent).toContain('Reading the driver');
+  expect(document.querySelector('[data-testid=thinking-loading]')).not.toBeNull();
+  props.text = whole; props.deferred = false; props.title = null;
+  finish();
+  await Promise.resolve();
+  flushSync();
+  expect(document.querySelector('[data-testid=thinking-loading]')).toBeNull();
+  expect(document.querySelector('[data-testid=thinking-text]')?.textContent).toContain('There are three of them.');
+  expect(document.querySelector('[data-testid=thinking-label]')?.textContent).toBe('Checking the tests');
+});
+
+test('a preview that fails to load says why and tries again on the next open', async () => {
+  const load = vi.fn(() => Promise.reject(new Error('core unreachable')));
+  const props = $state({ text: 'The first words', deferred: true, title: 'Weighing options' as string | null, load });
+  running = mount(ThinkingPart, { target: document.body, props });
+  flushSync();
+  const toggle = document.querySelector<HTMLButtonElement>('[data-testid=thinking-toggle]')!;
+  toggle.click();
+  flushSync();
+  await Promise.resolve(); await Promise.resolve();
+  flushSync();
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('core unreachable');
+  toggle.click(); flushSync();
+  toggle.click(); flushSync();
+  expect(load).toHaveBeenCalledTimes(2);
+});

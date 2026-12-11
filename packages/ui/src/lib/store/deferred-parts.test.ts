@@ -123,3 +123,29 @@ test.each(['leased-first', 'legacy-first'])('a legacy reader survives the last l
   expect(compact.output).toBe(full.output);
   expect(call).toHaveBeenCalledTimes(1);
 });
+
+test('a reasoning preview takes its whole text in every copy, shared by duplicate opens, from the part index', async () => {
+  const preview = () => ({ type: 'thinking', text: 'The first words', textDeferred: true, title: 'Checking the tests', startedAt: 1, finishedAt: 2 }) as const;
+  const copies = [{ id: 'message', parts: [{ type: 'text', text: 'Hi' }, { ...preview() }] }, { id: 'message', parts: [{ type: 'text', text: 'Hi' }, { ...preview() }] }] as Message[];
+  const call = vi.fn(async (_method: string, _params: unknown): Promise<unknown> => ({ text: 'The first words and the rest.' }));
+  const ctx = { client: { call }, clientGeneration: 0, currentClient: () => true, store: { core: { features: { deferredThinking: true } } } } as unknown as StoreContext;
+  const parts = new DeferredParts(ctx, { messages: () => copies, threadSnapshots: () => [{ messages: copies } as Thread] });
+  await Promise.all([parts.thinking('thread', 'message', 1), parts.thinking('thread', 'message', 1)]);
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(call).toHaveBeenCalledWith('messages.thinking', { threadId: 'thread', messageId: 'message', partIndex: 1 });
+  for (const copy of copies) expect(copy.parts[1]).toEqual({ type: 'thinking', text: 'The first words and the rest.', startedAt: 1, finishedAt: 2 });
+});
+
+test('a core without messages.thinking gives the whole reasoning through its history pages', async () => {
+  const compact = { type: 'thinking', text: 'The first words', textDeferred: true, title: null } as Extract<Message['parts'][number], { type: 'thinking' }>;
+  const message = { id: 'message', parts: [compact] } as Message;
+  const call = vi.fn(async (method: string): Promise<unknown> => {
+    if (method === 'messages.thinking') throw new RpcFailure({ code: RpcErrorCode.MethodNotFound, message: 'old core' });
+    return { messages: [{ id: 'message', parts: [{ type: 'thinking', text: 'The first words and the rest.' }] }], messagesBefore: null };
+  });
+  const ctx = { client: { call }, clientGeneration: 0, currentClient: () => true, store: { core: { features: {} } } } as unknown as StoreContext;
+  const parts = new DeferredParts(ctx, { messages: () => [message], threadSnapshots: () => [{ messages: [message] } as Thread] });
+  await parts.thinking('thread', 'message', 0);
+  expect(compact.text).toBe('The first words and the rest.');
+  expect(compact.textDeferred).toBeUndefined();
+});

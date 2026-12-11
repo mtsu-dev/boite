@@ -695,6 +695,10 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveR
    * tool inputs and heavy documents on the core as well, and caps each message
    * at `MESSAGE_SENT_MAX_BYTES`; it needs `features.deferredToolParts`. A
    * subscription opened with it receives live tool parts the same way.
+   * `compactThinking` sends each finished reasoning step of a page past
+   * `THINKING_INLINE_CHARS` as its first words with `textDeferred` and its
+   * `title`; it needs `features.deferredThinking`. A streaming message keeps
+   * its reasoning whole, and live events always carry it whole.
    *
    * `maxBytes` lowers the page's byte budget below `MESSAGE_PAGE_MAX_BYTES`,
    * counted as the client receives the messages: a first visit asks for what
@@ -704,7 +708,7 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveR
    */
   'threads.get': {
     params: {
-      threadId: ThreadId; after?: MessageId; around?: MessageId; limit?: number; maxBytes?: number; compactTools?: boolean; compactFiles?: boolean; compactImages?: boolean; compactToolParts?: boolean; omitThinking?: boolean; omitTools?: boolean | 'running';
+      threadId: ThreadId; after?: MessageId; around?: MessageId; limit?: number; maxBytes?: number; compactTools?: boolean; compactFiles?: boolean; compactImages?: boolean; compactToolParts?: boolean; compactThinking?: boolean; omitThinking?: boolean; omitTools?: boolean | 'running';
       /** Request a resume proof, or reuse a proof previously supplied by this core. */
       sync?: true | MessageSync;
       /** Subscribe after a successful snapshot, optionally replacing the previous subscription and acknowledging unread content. */
