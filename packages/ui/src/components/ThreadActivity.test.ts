@@ -267,3 +267,13 @@ test('the X pauses a goal and offers it back with Undo; Mark complete spins whil
   answer({ tasks: [], loop: null, goal: { ...goal, status: 'complete' } });
   await vi.waitFor(() => expect(bar()!.querySelector('.status')!.textContent).toBe('Complete'));
 });
+
+// French said "Active" for the masculine "Objectif": a goal's state now agrees with it, a loop's with "Boucle".
+test('French states agree with the goal and with the loop', async () => {
+  await setLocaleSetting('fr');
+  try {
+    render({ goal: { objective: 'Corriger', status: 'active', iterations: 1, error: null }, loop: { prompt: 'vérifier', intervalMs: 60_000, status: 'complete', iterations: 2, nextRunAt: null, error: null }, tasks: [] });
+    expect(document.querySelector('[data-testid=activity-goal] .status')!.textContent).toBe('Actif');
+    expect(document.querySelector('[data-testid=activity-loop] .status')!.textContent).toBe('Terminée');
+  } finally { await setLocaleSetting('en'); }
+});

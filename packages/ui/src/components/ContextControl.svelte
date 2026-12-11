@@ -81,7 +81,7 @@
 <svelte:window onpointerdown={event => { if (event.target instanceof Node && !root?.contains(event.target)) popup.hide(); }} onkeydowncapture={closeOnEscape} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="context" bind:this={root} data-testid="context-meter" data-percent={percent ?? ''} data-level={contextLevel(percent)} data-pending={pending || undefined} onmouseenter={show} onmouseleave={hideLater} onfocusin={show} onfocusout={hideLater}>
-  <button type="button" class="trigger ghost" data-testid="context-trigger" title={named} aria-label={[named, cacheLabel].filter(Boolean).join(', ')} aria-expanded={popup.open} aria-haspopup="dialog" onclick={show}>
+  <button type="button" class="trigger ghost" data-testid="context-trigger" title={[named, cacheLabel].filter(Boolean).join(', ')} aria-label={[named, cacheLabel].filter(Boolean).join(', ')} aria-expanded={popup.open} aria-haspopup="dialog" onclick={show}>
     <!-- A still ring filled by the share used, grey like the words, never the accent of a spinner. -->
     <svg class="ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle class="track" cx="7" cy="7" r="5.25" /><circle class="used" cx="7" cy="7" r="5.25" pathLength="100" stroke-dasharray="{percent ?? 0} 100" /></svg>
     {#if left !== null && left <= 30}

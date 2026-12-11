@@ -94,7 +94,7 @@
   use:floating={{ anchor: target, placement: 'top', align: 'end', cap: Infinity, dismiss: () => popup.hide() }}>
   <div class="heading"><span class="title">{strings.thread.contextDetails}
     {#if context && !context.pending}<button type="button" class="reading-info ghost icon" data-testid="context-info" aria-label={fill(strings.common.moreInfo, { topic: strings.thread.contextDetails })} aria-expanded={readingExpanded} aria-controls={readingId} onclick={() => { readingExpanded = !readingExpanded; }}><Info size={14} /></button>{/if}
-  </span>{#if percent !== null}<span class="num">{percent}%</span>{/if}</div>
+  </span>{#if percent !== null}<span class="num" data-testid="context-percent">{strings.thread.contextPercentUsed(String(percent))}</span>{/if}</div>
   {#if context?.pending}
     <p class="note" data-testid="context-pending">{strings.thread.contextPending}</p>
   {:else if context}
@@ -102,7 +102,13 @@
     <div class="bar" aria-hidden="true">
       {#each segments as segment (segment.kind)}<span class={segment.kind} style:width={`${Math.min(100, segment.count / Math.max(1, limit ?? context.tokens) * 100)}%`}></span>{/each}
     </div>
-    {#if limit !== null}<p class="remaining" data-testid="context-remaining">{compactLimit ? strings.thread.contextRemainingCompact(exact(Math.max(0, limit - context.tokens))) : strings.thread.contextRemaining(exact(Math.max(0, limit - context.tokens)))}</p>{/if}
+    {#if limit !== null}
+      {@const over = context.tokens > limit}
+      {@const left = exact(Math.abs(limit - context.tokens))}
+      <!-- Past the limit the meter stays full: the line says by how much rather than "0 available". -->
+      <p class="remaining" data-testid="context-remaining">{over ? compactLimit ? strings.thread.contextOverCompact(left) : strings.thread.contextOver(left)
+        : compactLimit ? strings.thread.contextRemainingCompact(left) : strings.thread.contextRemaining(left)}</p>
+    {/if}
     <div id={readingId} class="reading-detail" hidden={!readingExpanded}>
       {#if compactLimit}<p class="note" data-testid="context-auto-compact">{modelWindow !== null ? strings.thread.contextAutoCompactWindow(exact(modelWindow)) : strings.thread.contextAutoCompact}</p>{/if}
       {#if context.breakdown}

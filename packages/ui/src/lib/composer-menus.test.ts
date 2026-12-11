@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { skillSlashItems, slashCompletion } from './composer-menus';
+import { agentSlashItems, ownSlashCommand, skillSlashItems, slashCompletion } from './composer-menus';
 
 test('manual skill rows keep their descriptions and defer name collisions to driver commands', () => {
   const focus = { name: 'focus', description: 'Focus on one task.', hint: null };
@@ -17,4 +17,12 @@ test('manual skill rows omit Boite prompt commands and names that cannot form a 
 test('manual skill rows omit the chip commands the composer runs itself', () => {
   const skills = ['model', 'effort', 'mode', 'focus'].map(name => ({ name, description: null, hint: null }));
   expect(skillSlashItems(skills, [], ['model', 'effort', 'mode']).map(row => row.label)).toEqual(['/focus']);
+});
+
+test('/undo and /redo typed alone stay the composer\'s unless the agent has a command of that name', () => {
+  expect(ownSlashCommand(' /redo ', 0, [])).toBe('redo');
+  expect(ownSlashCommand('/undo', 0, [])).toBe('undo');
+  expect(ownSlashCommand('/undo that', 0, [])).toBeNull();
+  expect(ownSlashCommand('/redo', 1, [])).toBeNull();
+  expect(ownSlashCommand('/undo', 0, agentSlashItems([{ name: 'undo', description: null }] as never))).toBeNull();
 });

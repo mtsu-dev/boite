@@ -107,7 +107,7 @@ export const fr: Translation = {
     compactionAgent: 'Fils',
     compactionSubagent: 'Sous-agents',
     compactionBot: 'Mochis',
-    compactionCustomize: 'Personnaliser ce type',
+    compactionCustomize: 'Personnaliser : {type}',
     compactionInherited: 'Utilise les réglages communs.',
     compactionInheritanceHint: "Chaque type hérite des réglages communs tant qu'il n'est pas personnalisé. La personnalisation reprend la politique de compaction commune. Désactivez-la pour rétablir l'héritage.",
     autoCompactHint: "Définissez une limite de jetons indépendante et choisissez les moments d'inactivité pour compacter. Chaque compaction compte dans l'usage.",

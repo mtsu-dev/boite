@@ -2727,6 +2727,23 @@ test('/undo takes back the last exchange and returns its message to the box', as
   await waitFor(() => input().value === words);
 });
 
+// Typed when the menu did not offer it, /redo went to the agent as a message.
+test('/redo with nothing to put back says so and sends nothing', async ({ app: _app }) => {
+  await waitFor(() => store.openThread?.id === 't-descriptors' && !store.busy);
+  const shown = store.openThread!.messages.length;
+  const calls = vi.spyOn(store.client!, 'call');
+  const reported = vi.spyOn(store, 'reportError');
+  await type('/redo');
+  input().focus();
+  press('Escape');
+  await waitFor(() => slashMenu() === null);
+  press('Enter');
+  await waitFor(() => reported.mock.calls.some(([message]) => message === strings.composer.redoNothing));
+  expect(calls.mock.calls.some(([method]) => method === 'turns.start')).toBe(false);
+  expect(store.openThread!.messages).toHaveLength(shown);
+  expect(input().value).toBe('');
+});
+
 test('the toast after /undo and /redo put the same exchange back', async ({ app: _app }) => {
   await waitFor(() => store.openThread?.id === 't-descriptors' && !store.busy);
   const shown = store.openThread!.messages.map(message => message.id);

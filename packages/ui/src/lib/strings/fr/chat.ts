@@ -148,7 +148,7 @@ export const fr: Translation = {
     compactionNoPost: 'Anciens messages résumés pour faire de la place, depuis {pre} jetons',
     compactionUnknown: 'Anciens messages résumés pour faire de la place',
     compactedMark: 'résumé {pre} → {post}', compactedMarkBare: 'anciens messages résumés',
-    compactionManual: 'à la main',
+    compactionManual: 'à la demande',
     /** Beside a compaction a copy of the session made while the conversation went on. */
     compactionBackground: 'en arrière-plan',
     moveExplained: "Déplacement expliqué à l'agent",

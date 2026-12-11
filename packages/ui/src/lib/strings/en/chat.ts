@@ -166,7 +166,7 @@ export const strings = {
     compactionUnknown: 'Older messages summarized to make room',
     /** On the line of the run a compaction fell in. */
     compactedMark: 'summarized {pre} → {post}', compactedMarkBare: 'older messages summarized',
-    compactionManual: 'by hand',
+    compactionManual: 'on request',
     /** Beside a compaction a copy of the session made while the conversation went on. */
     compactionBackground: 'in the background',
     /** The accent line on the first message after a move: the agent was told where it works now. */

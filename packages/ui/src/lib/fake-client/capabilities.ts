@@ -67,7 +67,10 @@ export function threadStatsMethods(ctx: FakeContext): Pick<FakeMethods, 'threads
       const thread = ctx.thread(threadId);
       const compactions = thread.messages.filter(message => message.role !== 'user')
         .reduce((sum, message) => sum + message.parts.filter(part => part.type === 'compaction').length, 0);
-      return { threadId, compactions, prompts: thread.messages.filter(message => message.role === 'user').length };
+      // The repeats a loop or a goal sends on its own after its first iteration are not the user's.
+      const prompts = thread.messages.filter(message => message.role === 'user' && thread.turns.find(turn => turn.id === message.turnId)?.execution?.operation !== 'compact'
+        && !message.parts.some(part => part.type === 'text' && (part.activity?.iteration ?? 1) > 1)).length;
+      return { threadId, compactions, prompts };
     }
   };
 }

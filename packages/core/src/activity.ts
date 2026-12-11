@@ -3,7 +3,7 @@ import type { ActivityTurn, AgentTask, Attachment, ComposerChoice, GoalReview, M
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused } from './errors.ts';
 import { isAgentHeld } from './agents/runtime.ts';
-import { activityResult, parseVerdict, reviewPrompt } from './activity-prompt.ts';
+import { activityResult, loopCommand, parseVerdict, reviewPrompt } from './activity-prompt.ts';
 import { checkAttachmentArray, checkAttachments } from './threads/inputs.ts';
 import { assertDriverRunnable } from './drivers/index.ts';
 import type { ChildRoute } from './delegation/routes.ts';
@@ -466,7 +466,7 @@ export class ActivityStore {
     // Only the first turn after a review carries its findings; later ones have them in the history.
     const feedback = review && last && last.verdict !== 'pass' && review.delivered < review.verdicts.length ? { round: last.round, feedback: last.summary } : undefined;
     const list = kind === 'goal' ? state.goal!.checklist : undefined;
-    const prompt = `/${review ? 'goal2' : kind} ${kind === 'goal' ? state.goal!.objective : state.loop!.prompt}`;
+    const prompt = kind === 'goal' ? `/${review ? 'goal2' : kind} ${state.goal!.objective}` : loopCommand(state.loop!);
     const iteration = state[kind]!.iterations + 1;
     try {
       const pending = this.#pendingAttachments(threadId);

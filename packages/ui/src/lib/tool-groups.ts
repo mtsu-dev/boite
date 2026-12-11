@@ -31,7 +31,9 @@ export function compactionText(part: CompactionPart): string {
   const said = part.preTokens === null ? t.compactionUnknown : part.postTokens === null
     ? fill(t.compactionNoPost, { pre: formatTokens(part.preTokens) })
     : fill(t.compaction, { pre: formatTokens(part.preTokens), post: formatTokens(part.postTokens) });
-  return [said, ...(part.trigger === 'manual' ? [`(${t.compactionManual})`] : []), ...(part.background ? [`(${t.compactionBackground})`] : [])].join(' ');
+  // Non-breaking inside the brackets: a narrow window wrapped "(on request)" and left "request)" alone on a line.
+  const aside = (words: string) => `(${words.replaceAll(' ', '\u00a0')})`;
+  return [said, ...(part.trigger === 'manual' ? [aside(t.compactionManual)] : []), ...(part.background ? [aside(t.compactionBackground)] : [])].join(' ');
 }
 
 /** The few words a compaction adds to its run's line: "summarized 201K → 13K". */

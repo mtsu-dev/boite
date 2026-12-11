@@ -7,6 +7,9 @@ test('goal and loop commands preserve text and parse duration units', () => {
   expect(activityCommand('/goal Ship the fix\nand verify it')).toEqual({ goal: { objective: 'Ship the fix\nand verify it' } });
   expect(activityCommand('/loop 2h Check the build')).toEqual({ loop: { prompt: 'Check the build', intervalMs: 7_200_000 } });
   expect(activityCommand('/loop 2 Check the build')).toEqual({ loop: { prompt: 'Check the build', intervalMs: 0, maxIterations: 2 } });
+  // How a loop's turns record their cadence (core `activity-prompt.ts`), so /undo puts back a command that runs.
+  expect(activityCommand('/loop 2x Check the build')).toEqual({ loop: { prompt: 'Check the build', intervalMs: 0, maxIterations: 2 } });
+  expect(activityCommand('/loop 1.5s Check the build')).toEqual({ loop: { prompt: 'Check the build', intervalMs: 1500 } });
   expect(activityCommand('/loop teste une loop de 2 itération ou tu dis le mot pong')).toEqual({ loop: { prompt: 'teste une loop de 2 itération ou tu dis le mot pong', intervalMs: 0, maxIterations: 2 } });
   expect(activityCommand('/goalkeeper test')).toBeNull();
   expect(activityCommand('ordinary message')).toBeNull();

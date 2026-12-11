@@ -46,6 +46,8 @@ export const strings = {
     active: 'Active',
     paused: 'Paused',
     complete: 'Complete',
+    /** A goal's state, which French words in the masculine where a loop's are feminine. */
+    goalState: { active: 'Active', paused: 'Paused', complete: 'Complete' },
     /** A goal whose agent stopped on a blocker and waits for the user's answer. */
     blocked: 'Waiting for your answer',
     blockedHint: 'Your next message resumes the goal.',

@@ -43,6 +43,11 @@ test('compaction rejects missing sessions and stale selections, and preserves hi
   expect((await done).status).toBe('done');
   const after = await client.call('threads.get', { threadId });
   expect(after.messages[0]).toEqual(before.messages[0]);
+  // Asked by hand, it still opens on Boite's labelled note: no bubble the user never typed, nothing /undo takes back.
+  const opening = after.messages.find(m => m.turnId === after.turns.at(-1)!.id && m.role !== 'assistant')!;
+  expect(opening.role).toBe('system');
+  expect(opening.parts[0]).toMatchObject({ type: 'text', text: '[compact]', displayText: 'Compact context' });
+  expect(after.messages.filter(m => m.role === 'user')).toHaveLength(1);
   expect(after.sessionId).toBe(before.sessionId);
   expect(after.messages.flatMap(m => m.parts).some(p => p.type === 'compaction')).toBe(true);
   await client.call('threads.update', { threadId, effort: 'low' });

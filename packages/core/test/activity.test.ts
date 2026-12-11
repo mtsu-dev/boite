@@ -209,6 +209,8 @@ test('counted loops run consecutive iterations, retain each result and stop at t
     count++;
     received.push(ctx.attachments);
     expect(ctx.prompt).toContain(`Iteration ${count}.`);
+    // The cadence stays in the transcript, not in what the agent is asked to do.
+    expect(ctx.prompt.endsWith('\nsay pong')).toBe(true);
     const id = ctx.emit.startMessage('assistant');
     ctx.emit.part(id, 0, { type: 'text', text: `pong ${count}` });
     ctx.emit.complete(id, 'complete');
@@ -219,6 +221,8 @@ test('counted loops run consecutive iterations, retain each result and stop at t
   const loop = h.core.activity.get(threadId).loop!;
   expect(count).toBe(2);
   expect(received).toEqual([[image], []]);
+  // Recorded as the command that started it: the transcript keeps the count, and /undo puts back one that runs.
+  expect(h.core.threads.get(threadId).messages.filter(m => m.role === 'user').map(m => m.parts[0]?.type === 'text' && m.parts[0].text)).toEqual(['/loop 2x say pong', '/loop 2x say pong']);
   expect(loop.nextRunAt).toBeNull();
   expect(loop.history?.map(run => [run.iteration, run.status, run.summary])).toEqual([[1, 'done', 'pong 1'], [2, 'done', 'pong 2']]);
   expect(await thrown(client.call('threads.activity.control', { threadId, kind: 'loop', action: 'resume' }))).toThrow('finished');

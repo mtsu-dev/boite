@@ -316,7 +316,7 @@ test.each([
         expect(core.journal.listTurns(threadId)).toHaveLength(previousTurns + 2);
         const messages = [...core.journal.walkTurnMessages(threadId, admitted.id)];
         expect(messages.find(message => message.role === 'user')?.parts).toEqual([
-          expect.objectContaining({ type: 'text', text: expect.stringContaining(restartLoop ? '/loop Read the follow-up' : queued[0]!.text) }),
+          expect.objectContaining({ type: 'text', text: expect.stringContaining(restartLoop ? '/loop 1x Read the follow-up' : queued[0]!.text) }),
         ]);
         if (restartLoop) expect(core.activity.get(threadId).loop).toMatchObject({
           status: 'complete', iterations: 1, history: [{ turnId: admitted.id, status: 'done' }],

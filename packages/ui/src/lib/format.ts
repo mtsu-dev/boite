@@ -30,12 +30,22 @@ interface Formatters {
 
 const sets = new Map<string, Formatters>();
 
+/**
+ * French groups thousands with a narrow no-break space, a character none of the
+ * bundled faces draws: each run fell back to a system face its own way, and
+ * "1 700" lost its gap beside a "2 000" that kept it. The plain no-break space
+ * every face has groups them alike and never breaks the number.
+ */
+class Grouped extends Intl.NumberFormat {
+  override format(value: number | bigint): string { return super.format(value).replaceAll('\u202f', '\u00a0'); }
+}
+
 function formatters(): Formatters {
   const tag = formatLocale();
   const known = sets.get(tag);
   if (known) return known;
   const date = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(tag, options);
-  const number = (options: Intl.NumberFormatOptions = {}) => new Intl.NumberFormat(tag, options);
+  const number = (options: Intl.NumberFormatOptions = {}) => new Grouped(tag, options);
   const made: Formatters = {
     clock: date({ hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     dayClock: date({ hour: '2-digit', minute: '2-digit' }),

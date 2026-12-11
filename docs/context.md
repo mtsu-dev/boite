@@ -12,10 +12,12 @@ and below 70% used. From 70%,
 it also shows the percentage of context left. Hover it, focus it or tap it to
 see the exact counts:
 
-- Used, and the tokens available before the model's limit, or before
-  auto-compaction when you set a token limit.
+- The share used, and the tokens available before the model's limit, or before
+  auto-compaction when you set a token limit. Past that limit, the line says by
+  how many tokens.
 - Input, Cached input and Output, when the agent reports that breakdown.
-- Compactions and Messages sent in this conversation.
+- Compactions and Messages sent in this conversation. Messages sent counts what
+  you sent: not compactions, nor the repeats of a loop or a goal.
 
 The numbers come from the agent itself: Boite never estimates them. The ring
 stays empty until the agent sends a first measurement. After a compaction, on
@@ -37,7 +39,8 @@ smaller. A compaction can count as usage.
 The button is off while a turn runs and before the first message. An agent
 with no compaction of its own, such as Antigravity, is asked for a summary
 instead: its next turn starts from that summary and the messages after it. Stop cancels it. A compaction shows in
-the chat with the token counts before and after. When the conversation is still
+the chat as a Compact context note, then a line with the token counts before and after. It is not a message of
+yours: `/undo` passes over it. When the conversation is still
 too short to summarize, or was just summarized, a line says so and nothing changes.
 
 ### Automatic compaction
@@ -59,8 +62,8 @@ agent keeps its own behaviour.
   Before the prompt cache expires does not depend on the limit, only on its
   own smallest context.
 - Compaction defaults by agent type keeps separate settings for
-  Conversations, Subagents and Mochis. Each uses Common until you pick Customize
-  this type.
+  Conversations, Subagents and Mochis. Each uses Common until you turn on its
+  Customize switch, such as Customize Subagents.
 - Claude summary instructions replaces the summary prompt of Claude.
   `/compact` followed by your own instructions wins over it.
 - Automatic compactions wait while a goal or a loop is active.
@@ -140,7 +143,8 @@ and go out in order once it is back.
 - `/loop 2 <prompt>` runs the prompt twice, from 1 to 1000 times.
 - `/loop 5m <prompt>` repeats it 5 minutes after each finished turn. Use `s`,
   `m` or `h`, from one second to 24 hours. A loop needs a count or an
-  interval.
+  interval. Each of its turns shows as the command with that count or
+  interval, such as `/loop 2x <prompt>`.
 
 Both work with every agent and keep running when you switch conversations or
 close the app. The bar above the box can pause, resume or remove them. After a
@@ -186,7 +190,8 @@ To take back only the last exchange, type `/undo` in the empty box once the
 agent has finished and nothing is queued. Boite removes your last message and
 everything after it, restores the files those turns changed as an edit does,
 and puts the message back in the box: Send runs it again, and clearing the box
-leaves it out.
+leaves it out. With nothing to take back, `/undo` says so and sends nothing to
+the agent; so does `/redo`.
 
 Changed your mind? Until you send another message, Boite keeps what `/undo`
 removed. Click **Undo** on the notice that follows, or type `/redo`, to put

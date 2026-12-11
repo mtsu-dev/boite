@@ -4,7 +4,7 @@
   import { COMPACTION_FAILED, supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
   import { restorePreviewMentions } from '../lib/preview-mentions';
   import { runCommand } from '../lib/commands.svelte';
-  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, redoableUndo, undoablePrompt, chipCommands } from '../lib/composer-menus';
+  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, redoableUndo, undoablePrompt, chipCommands, ownSlashCommand } from '../lib/composer-menus';
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import { routeGone, saveDefaultRoute } from '../lib/agent-route';
   import { composerPlaceholder } from '../lib/composer-placeholder';
@@ -445,6 +445,7 @@
     const state = stateForInput();
     if (side.submit(inputStore, inputKey, prompt)) { requestAnimationFrame(grow); return; }
     if (runs.submit(inputStore, inputKey, prompt)) { if (!state.text) resetHistory(state); recall = null; requestAnimationFrame(grow); return; }
+    const own = ownSlashCommand(prompt, images.length, agentItems); if (own) { put(''); runCommand(inputStore, own, inShell); return; }
     const editedThread = state.editing ? inputStore.openThread : null;
     const edited = state.editing ? await rewindComposerEdit(inputStore, inputKey, state, prompt, images, references) : null; if (edited === false) return;
     // The queue keeps this prompt behind earlier entries; sending resumes a paused queue.
@@ -898,26 +899,25 @@
 
   /* The gap between the card's blocks (ComposerDeck), and the row form of a question in it (ThreadDecision): height, icon box, type. */
   .composer-wrap { --deck-gap: 6px; --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-meta); }
-  @media (max-width: 720px) {
-    /* A phone keeps the conversation: the whole card, rows, chips and
-       field, stays under 45% of the screen. The deck gives way first. */
-    .composer-wrap { --dock-row: 30px; }
-    .composer { --composer-cap: 45dvh; border-radius: var(--radius-xl); max-height: var(--composer-cap); }
+  @media (max-width: 720px), (max-height: 720px) {
+    /* A phone, or a short window, keeps the conversation: the whole card, rows,
+       chips and field, stays under 45% of the screen. The deck gives way first. */
+    .composer { --composer-cap: 45dvh; max-height: var(--composer-cap); }
     /* A question keeps its own cap, half the conversation (ThreadDecision), and the field and chips stay whole under it. */
     .composer:has(> :global(.deck > .thread-decision)) { max-height: none; }
     /* So does an image the user enlarged: under the cap it pushed the field and chips off the screen. */
     .composer:has(> :global(.image-preview)) { max-height: none; }
     .composer > :global(*) { flex: none; }
     .composer > :global(.deck) { flex: 0 1 auto; min-height: 0; }
+  }
+  @media (max-width: 720px) {
+    .composer-wrap { --dock-row: 30px; }
     /* The microphone and send stand at the field's end (ComposerBar): its text, mirror and dictation preview stop short of them. */
-    .composer { --composer-tools: var(--touch-target); }
+    .composer { --composer-tools: var(--touch-target); border-radius: var(--radius-xl); }
     .composer:has(:global(.bar .tools[data-count='2'])) { --composer-tools: calc(var(--touch-target) * 2); }
     .composer :global(.speech-preview) { padding-right: calc(var(--composer-tools) + 8px); }
-    .composer-wrap, .composer-wrap.centered {
-      padding: 8px 12px max(10px, env(safe-area-inset-bottom));
-    }
+    .composer-wrap, .composer-wrap.centered { padding: 8px 12px max(10px, env(safe-area-inset-bottom)); }
     .composer-wrap.stopped { padding-bottom: 0; }
-
     :global(html[data-keyboard='open']) .composer-wrap { padding-bottom: 8px; }
   }
   /* A 390 or 360 px phone gives the card's side margins to the chips' words. */

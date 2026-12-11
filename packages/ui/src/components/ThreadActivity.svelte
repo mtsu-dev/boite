@@ -136,7 +136,7 @@
           <span class="objective" title={'objective' in entry ? entry.objective : entry.prompt}>
             {#if 'objective' in entry}{entry.objective}{:else}{iteration(entry.iterations, entry.maxIterations)}{/if}
           </span>
-          {#if !waiting}<span class="meta status ui-label-box" class:live={entry.status === 'active'}><span class="ui-label">{kind === 'goal' && reviewing ? strings.activity.reviewing : strings.activity[entry.status]}</span></span>{/if}
+          {#if !waiting}<span class="meta status ui-label-box" class:live={entry.status === 'active'}><span class="ui-label">{kind === 'goal' && reviewing ? strings.activity.reviewing : kind === 'goal' ? strings.activity.goalState[entry.status] : strings.activity[entry.status]}</span></span>{/if}
           {#if entry.status !== 'complete'}
             {@const action = entry.status === 'active' ? 'pause' : 'resume'}
             <button type="button" class="ghost small icon" disabled={Boolean(saving) || store.connection !== 'ready'} aria-busy={saving === `${kind}:${action}` || undefined}
@@ -244,8 +244,11 @@
      it: the goal, the loop and the tasks as plain lines. Four pixels around
      every line, so a hover fill sits inset by the same four pixels on every
      side. */
-  .activity { display: flex; flex-direction: column; overflow-y: auto; padding: 4px; font-size: var(--text-sm); }
+  /* Past its share of the window only the open list scrolls: the rows and their buttons stay in view above it. */
+  .activity { display: flex; flex-direction: column; overflow: hidden; padding: 4px; font-size: var(--text-sm); }
   .activity > * { flex: none; }
+  .activity > .disclosure-fold { flex: 0 1 auto; min-height: 0; }
+  .disclosure-fold.open > div { overflow-y: auto; overscroll-behavior: contain; }
   .activity.hidden { display: none; }
   .activity-row { display: flex; align-items: center; gap: 8px; min-height: var(--control); min-width: 0; padding: 0 2px 0 8px; }
   .activity-row > :global(svg) { flex: none; color: var(--color-muted-foreground); }
@@ -310,6 +313,8 @@
   .error { margin: 2px 8px 6px; }
   @media (max-width: 720px) {
     .activity-row { gap: 6px; }
+    /* A finger's target, as the context meter's (`ContextControl`): the icons alone were 25 to 30 px to hit. */
+    .activity-row button { min-width: var(--touch-target); min-height: var(--touch-target); }
     /* A phone has no tooltip and little width beside the state and the buttons: the objective takes two lines. */
     .objective { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; padding-block: 4px; }
     .kind .wide { display: none; }

@@ -151,6 +151,17 @@
     floorSave.change('', delay);
   }
 
+  /**
+   * A number field takes no `maxlength`: 50 digits went in and the field showed a fragment of them. Digits past the
+   * largest limit's are dropped as they come. True when it cut some.
+   */
+  function capDigits(input: HTMLInputElement): boolean {
+    const digits = input.value.replace(/\D/g, '');
+    if (digits.length <= String(AUTO_COMPACT_TOKENS.max).length) return false;
+    input.value = digits.slice(0, String(AUTO_COMPACT_TOKENS.max).length);
+    return true;
+  }
+
   function typeTokens(delay: number, value = tokens) {
     tokens = value;
     dirty = true;
@@ -207,7 +218,7 @@
                   <input id="{uid}-tokens" type="number" inputmode="numeric" min={AUTO_COMPACT_TOKENS.min} max={AUTO_COMPACT_TOKENS.max} step="1000"
                     data-testid="auto-compact-tokens" aria-label={strings.settings.autoCompactThreshold} aria-invalid={!valid}
                     aria-describedby={valid ? undefined : `${uid}-tokens-error`} bind:value={tokens}
-                    oninput={() => typeTokens(TYPING_MS)} onchange={() => void sizeSave.flush()} />
+                    oninput={(event) => { if (capDigits(event.currentTarget)) tokens = Number(event.currentTarget.value); typeTokens(TYPING_MS); }} onchange={() => void sizeSave.flush()} />
                   <span class="unit ui-label">{strings.settings.autoCompactUnit}</span>
                 </span>
               </span>

@@ -1529,6 +1529,17 @@ test('the fake token limit compacts independently of idle moments without simula
   expect(thread.messages.at(-1)?.parts.at(-1)).toMatchObject({ type: 'compaction', trigger: 'auto' });
 });
 
+// The core opens a compaction asked by hand on its labelled note, not a user bubble /undo would take back.
+test('a fake compaction asked by hand opens on a system note', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const threadId = 't-trace';
+  const users = (await client.call('threads.get', { threadId })).messages.filter(message => message.role === 'user').length;
+  const turn = await client.call('threads.compact', { threadId });
+  const thread = await client.call('threads.get', { threadId });
+  expect(thread.messages.find(message => message.turnId === turn.id)).toMatchObject({ role: 'system', parts: [{ type: 'text', displayText: 'Compact context' }] });
+  expect(thread.messages.filter(message => message.role === 'user')).toHaveLength(users);
+});
+
 test('the fake core compacts by itself at the end of a turn once the threshold is reached', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const threadId = 't-trace';
