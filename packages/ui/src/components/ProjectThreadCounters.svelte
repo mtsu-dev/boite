@@ -24,9 +24,10 @@
    * The amber count stands alone in the header: with threads that need the user, the working fold's toggle moves
    * into the card, over the fold it opens (`place="fold"`, a row of its own with the same test id). A narrow sidebar
    * brings the archived count down the same way, over its own fold (`place="archived"`).
+   * `worded`: a phone's list, where no pointer shows a tooltip, writes Done and Archived beside their marks.
    */
-  let { entry, working, controls, collapsed = false, searching = false, away = false, waiting = 0, failed = 0, listed = 0, place = 'head' }: {
-    entry: ProjectEntry; working: number; controls: string; collapsed?: boolean; searching?: boolean; away?: boolean; waiting?: number; failed?: number; listed?: number; place?: 'head' | 'fold' | 'archived';
+  let { entry, working, controls, collapsed = false, searching = false, away = false, waiting = 0, failed = 0, listed = 0, place = 'head', worded = false }: {
+    entry: ProjectEntry; working: number; controls: string; collapsed?: boolean; searching?: boolean; away?: boolean; waiting?: number; failed?: number; listed?: number; place?: 'head' | 'fold' | 'archived'; worded?: boolean;
   } = $props();
   const grouped = $derived(recentPreferences.groupWorking);
   const open = $derived(!collapsed && !searching && projectGroupOpen(entry, 'working'));
@@ -76,14 +77,14 @@
     <button type="button" class="ghost counter done" class:active={doneOpen} data-testid="project-done-toggle" data-count={done}
       title={doneLabel} aria-label={doneLabel} aria-expanded={doneOpen} aria-controls="{controls}-done"
       onclick={() => toggleProjectGroup(entry, 'done', collapsed)}>
-      <CheckCheck size={14} aria-hidden="true" /><span class="ui-label">{formatCount(done)}</span>
+      <CheckCheck size={14} aria-hidden="true" />{#if worded}<span class="ui-label word">{strings.sidebar.doneThreads}</span>{/if}<span class="ui-label">{formatCount(done)}</span>
     </button>
   {/if}
   {#if archived > 0}
     <button type="button" class="ghost counter archived" class:active={archivedOpen} data-testid="project-archived-toggle" data-count={archived}
       title={archivedLabel} aria-label={archivedLabel} aria-expanded={archivedOpen} aria-controls="{controls}-archived"
       onclick={() => toggleProjectGroup(entry, 'archived', collapsed)}>
-      <Archive size={14} aria-hidden="true" /><span class="ui-label">{formatCount(archived)}</span>
+      <Archive size={14} aria-hidden="true" />{#if worded}<span class="ui-label word">{strings.sidebar.archivedGroup}</span>{/if}<span class="ui-label">{formatCount(archived)}</span>
     </button>
   {/if}
 </div>{/if}
