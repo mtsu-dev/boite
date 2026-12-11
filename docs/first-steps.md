@@ -70,9 +70,13 @@ button for Hide this button.
 4. Pick the theme: System, Dark or Light. The same page has the Text font,
    the Code font, the Interface size and the Chat width.
 
+Each row of choices is a single Tab stop. Use the arrow keys to move to
+the next choice and pick it.
+
 The language and the time format are saved on this device only, and changes everywhere at once,
 with no reload. Dates and numbers follow the language, in your machine's
-region. App update errors stay in English.
+region. App update errors that Boite knows are shown in your language.
+Any other reason the desktop app gives stays in English.
 
 Boite supplies missing archive and computer symbols automatically, including
 in messages you already sent.
