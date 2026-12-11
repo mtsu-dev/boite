@@ -14,7 +14,7 @@ started it. Delegation is on by default, with nothing to set up.
 3. Your chat shows one "Started N subagents" row per launch, with the
    completed, failed and stopped counts and the elapsed time. Click it to
    unfold one row per child with its model, reasoning level, status and time.
-   The right panel shows each child's task and result too.
+   The right panel shows each child's result too.
 4. When a child finishes, its final answer reaches the parent on its own.
    While the parent is idle and other children still work, the answers wait
    and reach it together when the last one finishes, 5 minutes at most after
@@ -72,7 +72,7 @@ The gear in the Subagents tab opens its settings:
 | Let this conversation start subagents | Turn it off to stop delegation in this conversation |
 | Let the agent choose the model | On by default. Off, children use this conversation's model or the suggested models |
 | Suggested models | Press Add a model to give a model and reasoning level a name, such as `reviewer`. The agent sees them by that name |
-| Pause subagents | Holds the team until you press Resume subagents |
+| Pause subagents | Stops the children at work and holds the team. Resume subagents lifts the pause and continues the children that stopped or failed |
 
 Stop all, in the tab's header, pauses the team and cancels the children that
 run or wait to start. Stopping or archiving the parent does the same. The agent

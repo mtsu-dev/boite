@@ -192,6 +192,93 @@ test('a subagent and a step run by one subagent open in the chat, not in the pan
   }
 });
 
+/** The demo team's list, whatever run an earlier test left open in the panel's saved state. */
+async function teamShown() {
+  const shown = await show({ delayMs: 0, delegationDemo: true });
+  shown.store.showTeam();
+  await render(shown);
+  return shown;
+}
+
+test('a subagent\'s tab lists none of its parent\'s team, and holds none of the team\'s controls', async () => {
+  const shown = await teamShown();
+  const { store } = shown;
+  try {
+    expect(document.querySelectorAll('[data-testid=delegation-member]').length).toBeGreaterThan(1);
+    await store.open('t-team-done');
+    await settle();
+    expect(store.delegation?.rootThreadId).toBe('t-trace');
+    expect(document.querySelectorAll('[data-testid=delegation-member]')).toHaveLength(0);
+    expect(document.querySelector('[data-testid=delegation-stop-all]')).toBeNull();
+    expect(document.querySelector('[data-testid=delegation-settings-toggle]')).toBeNull();
+    expect(document.querySelector('[data-testid=delegation-state]')).toBeNull();
+  } finally {
+    await close(shown);
+  }
+});
+
+test('ended children sit under Ended with their result named, and turning delegation off keeps them listed', async () => {
+  const shown = await teamShown();
+  try {
+    const head = document.querySelector('[data-testid=delegation-finished] .group-head')!.textContent!;
+    expect(head).toMatch(/^Ended\d+$/);
+    const result = document.querySelector('[data-agent-id=t-team-done] [data-testid=delegation-member-result]')!;
+    expect(result.querySelector('.result-label')!.textContent).toBe('Result');
+    const listed = () => [...document.querySelectorAll<HTMLElement>('[data-testid=delegation-member]')].map(row => row.dataset.agentId).sort();
+    const before = listed();
+    // The settings take the list's place while the gear is on, whatever the switch says; closed, the list is whole.
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-settings-toggle]')!.click();
+    flushSync();
+    document.querySelector<HTMLInputElement>('[data-testid=delegation-settings] input[role=switch]')!.click();
+    await settle();
+    expect(shown.store.delegation!.config.enabled).toBe(false);
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-settings-toggle]')!.click();
+    flushSync();
+    expect(document.querySelector('[data-testid=delegation-state]')!.textContent).toBe('Off');
+    // Off stops the ones at work: they move under Ended, none leaves the list.
+    expect(listed()).toEqual(before);
+    await setLocaleSetting('fr');
+    flushSync();
+    expect(document.querySelector('[data-testid=delegation-finished] .group-head')!.textContent).toMatch(/^Plus en cours\d+$/);
+  } finally {
+    await setLocaleSetting('en');
+    await close(shown);
+  }
+});
+
+test('Resume subagents continues the team through the core\'s resume, and a new model opens in view', async () => {
+  const shown = await show({ delayMs: 0 });
+  const { client, store } = shown;
+  const calls: string[] = [];
+  const call = client.call.bind(client);
+  client.call = ((method: string, params: never) => { calls.push(method); return call(method as never, params); }) as typeof client.call;
+  const scrolled: Element[] = [];
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+  try {
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-settings-toggle]')!.click();
+    flushSync();
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-add-profile]')!.click();
+    await settle();
+    const rows = document.querySelectorAll('[data-testid=delegation-profile]');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(scrolled).toEqual([rows[rows.length - 1]]);
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-pause]')!.click();
+    await settle();
+    expect(store.delegation!.config.paused).toBe(true);
+    calls.length = 0;
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-pause]')!.click();
+    await settle();
+    // The button lifts the pause through the same call as boite delegate resume, which also continues the stopped children.
+    expect(calls).toContain('delegation.resume');
+    expect(calls).not.toContain('delegation.configure');
+    expect(store.delegation!.config.paused).toBe(false);
+  } finally {
+    Element.prototype.scrollIntoView = scroll;
+    await close(shown);
+  }
+});
+
 test('a subagent on another machine names that machine, opens on its store, and stays shut while that machine is not connected here', async () => {
   const machine = async (coreId: string) => {
     const client = new FakeClient({ delayMs: 0, coreId, coreName: coreId, publicUrl: `https://${coreId}.test` });

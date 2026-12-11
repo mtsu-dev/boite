@@ -65,8 +65,9 @@ export const strings = {
     resumeAgentHint: 'Ask this subagent to check how its background work ended and finish its task',
     /** What Resume sends the interrupted subagent. */
     resumeAgentText: 'Your background work ({what}) ended without waking you: {reason}. Check how it ended, then finish your task.',
+    resultLabel: 'Result',
     activeSection: 'Active',
-    finishedSection: 'Finished',
+    finishedSection: 'Ended',
     /** A subagent started on another machine of the group: the chip's tooltip. */
     runsOn: 'Runs on {machine}',
     /** Why that subagent's row does not open: this window has no connection to its machine. */

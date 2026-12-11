@@ -772,6 +772,7 @@ export class Store {
   spawnDelegatedAgent(...args: Parameters<Delegation['spawnDelegatedAgent']>) { return this.#ctx.delegation.spawnDelegatedAgent(...args); }
   messageDelegatedAgent(...args: Parameters<Delegation['messageDelegatedAgent']>) { return this.#ctx.delegation.messageDelegatedAgent(...args); }
   stopDelegatedAgent(...args: Parameters<Delegation['stopDelegatedAgent']>) { return this.#ctx.delegation.stopDelegatedAgent(...args); }
+  resumeDelegation(...args: Parameters<Delegation['resumeDelegation']>) { return this.#ctx.delegation.resumeDelegation(...args); }
   coordinationIdentity(...args: Parameters<Delegation['coordinationIdentity']>) { return this.#ctx.delegation.coordinationIdentity(...args); }
   coordinationPeers(...args: Parameters<Delegation['coordinationPeers']>) { return this.#ctx.delegation.coordinationPeers(...args); }
   checkCoordinationPeer(...args: Parameters<Delegation['checkCoordinationPeer']>) { return this.#ctx.delegation.checkCoordinationPeer(...args); }
