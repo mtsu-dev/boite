@@ -14,7 +14,8 @@ page shows what each looks like and where its limits are.
 3. Send the message.
 
 A file you upload weighs at most 5 MB once Boite has shrunk any image, and one
-message holds at most 50 files and 10 MB in all. Some agents take no images: the
+message holds at most 50 files and 10 MB in all. A PDF you attached shows its
+preview in the message, as one the agent sends: click its name or Preview. Some agents take no images: the
 composer says so, and [supported agents](supported-agents.md) lists them.
 
 ## Files the agent sends
@@ -29,8 +30,8 @@ most 512 MB.
   Click the preview to load the original in a viewer with zoom, fit and
   download. Animated images play in the viewer. If a preview is unavailable,
   open the image from its card.
-- A PDF has an inline preview while Chat files and previews is on (below).
-  Other files are a download.
+- A PDF has an inline preview while Chat files and previews is on (below):
+  click its name or Preview. Other files are a download.
 - The file is a copy taken when the agent sent it. It stays downloadable after
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.

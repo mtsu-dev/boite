@@ -77,7 +77,8 @@ and message this conversation ([coordination](coordination.md)).
   unsaved edit stays with its tab when you switch tabs or conversations, and
   closing the tab asks first.
 - An image opens fitted to the panel. The wheel zooms, a drag pans, and the
-  bar has Fit and 1:1. Any other file shows its size and a download link.
+  bar has Fit and 1:1. A PDF up to 8 MB shows its pages, with a download link
+  under them. Any other file shows its size and a download link.
 - Syntax colors follow the file's extension. A text over 200,000 characters
   stays plain.
 

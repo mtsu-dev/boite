@@ -13,7 +13,7 @@
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
-  import { saveAttachmentUrl } from '../lib/attachment-save';
+  import { decodeBase64, saveAttachmentUrl } from '../lib/attachment-save';
   import { fileKind } from '../lib/file-links';
   import { desktopShell } from '../lib/shell-platform';
   import { errorText } from '../lib/errors';
@@ -128,6 +128,22 @@
       fitted = true;
     }
   }
+
+  /**
+   * A PDF the core sent with its bytes, drawn from them in the browser's own
+   * viewer as the chat draws one: its ticket only downloads. Only bytes that
+   * start as a PDF get there.
+   */
+  let pdf = $state('');
+  $effect(() => {
+    const file = content;
+    if (file?.kind !== 'binary' || file.mime !== 'application/pdf' || !file.data) return;
+    const body = decodeBase64(file.data);
+    if (new TextDecoder().decode(body.subarray(0, 5)) !== '%PDF-') return;
+    const url = URL.createObjectURL(new Blob([body], { type: 'application/pdf' }));
+    pdf = url;
+    return () => { URL.revokeObjectURL(url); pdf = ''; };
+  });
 
   /** Where the app saved the file shown: the binary's Download then says so. */
   let saved = $state<{ path: string; at: string } | null>(null);
@@ -529,6 +545,15 @@
     <div class="player">
       <audio class="media sound" controls preload="metadata" src={content.url} data-testid="file-audio"></audio>
     </div>
+  {:else if pdf}
+    {@const binary = content}
+    <iframe class="pdf" title={baseName(content.path)} src={pdf} referrerpolicy="no-referrer" data-testid="file-pdf"></iframe>
+    <div class="pdf-foot">
+      <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download" title={saved?.at === content.path ? saved.path : undefined} onclick={(event) => downloadBinary(event, binary)}>
+        <Download size={13} strokeWidth={1.75} />
+        <span class="ui-label">{saved?.at === content.path ? strings.artifacts.saved : strings.files.download}</span>
+      </a>
+    </div>
   {:else}
     {@const binary = content}
     <div class="blob" data-testid="file-binary">
@@ -820,6 +845,21 @@
 
   .sound {
     width: 100%;
+  }
+
+  .pdf {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border: 0;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-surface-2);
+  }
+
+  .pdf-foot {
+    flex: none;
+    padding: 6px 12px;
+    border-top: 1px solid var(--color-border);
   }
 
   .blob {

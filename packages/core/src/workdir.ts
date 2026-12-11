@@ -15,7 +15,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { open, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { ARTIFACT_MAX_BYTES, DEVICE_HOME_CREDENTIAL_STORES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, FILES_LIST_MAX, FILE_MAX_BYTES, FILE_ROUTE, FILE_TICKET_TTL_MS, deviceBound } from '@boite/contracts';
+import { ARTIFACT_MAX_BYTES, DEVICE_HOME_CREDENTIAL_STORES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, FILES_LIST_MAX, FILE_MAX_BYTES, FILE_PDF_PREVIEW_BYTES, FILE_ROUTE, FILE_TICKET_TTL_MS, deviceBound } from '@boite/contracts';
 import type { FileContent, FileEntry, ThreadId, Timestamp } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { locateFile } from './files.ts';
@@ -518,7 +518,9 @@ export function utf8Cut(data: Uint8Array): number {
 /**
  * Text comes inline; everything else comes as a url. A text file over
  * `FILE_MAX_BYTES` comes as its first `FILE_MAX_BYTES`, marked truncated, so
- * a gigabyte of log never becomes one JSON frame and still reads.
+ * a gigabyte of log never becomes one JSON frame and still reads. A PDF up to
+ * `FILE_PDF_PREVIEW_BYTES` that starts as one also comes with its bytes, for
+ * the panel's preview: its ticket only downloads.
  */
 async function readFileContent(core: Core, cwd: string, path: string, permit?: SharedFilePermit): Promise<FileContent> {
   const found = existingInside(cwd, path, 'file', 'files.read path');
@@ -527,10 +529,11 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
   const media = mediaOf(found.relative);
   const handle = await openChecked(found.real, constants.O_RDONLY, found.stats.dev, found.stats.ino, 'files.read path', path);
   let ticketIdentity: string | null = null;
+  let pdf: string | null = null;
   try {
     if (permit) permit.opened?.(found.real, await handle.stat({bigint: true}));
-    if (media.mime === 'application/octet-stream') {
-      const data = Buffer.alloc(Math.min(size, FILE_MAX_BYTES));
+    const readHead = async (limit: number): Promise<Buffer> => {
+      const data = Buffer.alloc(Math.min(size, limit));
       let offset = 0;
       while (offset < data.length) {
         const { bytesRead } = await handle.read(data, offset, data.length - offset, offset);
@@ -539,6 +542,14 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
       }
       const read = data.subarray(0, offset);
       permit?.inspect(read);
+      return read;
+    };
+    if (media.mime === 'application/pdf' && size <= FILE_PDF_PREVIEW_BYTES) {
+      const read = await readHead(FILE_PDF_PREVIEW_BYTES);
+      if (read.subarray(0, 5).toString('latin1') === '%PDF-') pdf = read.toString('base64');
+    }
+    if (media.mime === 'application/octet-stream') {
+      const read = await readHead(FILE_MAX_BYTES);
       if (!hasNul(read)) {
         const cut = size > FILE_MAX_BYTES;
         const text = new TextDecoder().decode(cut ? read.subarray(0, utf8Cut(read)) : read);
@@ -585,6 +596,7 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
     // A path, not an address: the client knows which host it reached this core
     // by, and a shell driving a core elsewhere would get nothing from 127.0.0.1.
     url: `${FILE_ROUTE}/${ticket}`,
+    ...(pdf === null ? {} : { data: pdf }),
   };
 }
 

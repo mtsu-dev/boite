@@ -290,8 +290,11 @@ the restored thread takes back.
 An image opens fitted to the panel; the wheel zooms
 around the pointer, a drag pans, the bar has fit, 100% and the zoom steps, and
 the checkerboard behind it tells transparency from white. A video or a sound
-uses the native player over the ticketed file route below. Anything else is a
-size and a download link. A text file downloads too, as the editor shows it,
+uses the native player over the ticketed file route below. A PDF up to
+`FILE_PDF_PREVIEW_BYTES` whose bytes start with `%PDF-` also comes with them,
+base64, in `files.read`'s `data`: the ticket only downloads, so the panel draws
+the pages from a blob URL in the webview's own viewer, as the chat does.
+Anything else is a size and a download link. A text file downloads too, as the editor shows it,
 unsaved edits included.
 
 Text files and diffs choose syntax highlighting from the file extension or
