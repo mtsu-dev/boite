@@ -211,7 +211,8 @@
   /* The page's card rules read these as rows: they are one row, with no line over each figure. */
   .page.task-manager > .overview.card > * { border-top: 0; }
   .overview > div { display: grid; gap: 4px; align-self: start; }
-  .machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  /* auto-fit, not auto-fill: a lone machine's card takes the width instead of one of four empty columns. */
+  .machines { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 24px; }
   .heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 12px; }
   .heading h2 { margin: 0; font-size: var(--text-base); font-weight: 600; }
   .heading small { display: flex; gap: 12px; }
