@@ -95,7 +95,8 @@
     <span class="sentence" data-testid="permission-sentence" title={described.subject || toolName}>{sentence}</span>
     <span class="state" data-testid="permission-status">
       <span class="dot" aria-hidden="true"></span><span class="ui-label">{strings.chat.permissionWaiting}</span>
-      {#if request}<InfoTip text={`${toolName}\n${json(request.input)}`} topic={sentence} testid="permission-input" />{/if}
+      <!-- The raw call, named as the guide names it, opened above the "i" so it never covers the card's choices. -->
+      {#if request}<InfoTip text={`${toolName}\n${json(request.input)}`} topic={sentence} heading={strings.chat.permissionDetails} placement="top" testid="permission-input" />{/if}
     </span>
   </div>
   {#if asker}

@@ -255,6 +255,7 @@ export const fr: Translation = {
     },
     permissionNeedsYou: 'Vous attend',
     permissionWaiting: "En attente d'approbation",
+    permissionDetails: 'Détails techniques',
     turnFiles: 'Fichiers modifiés',
     showTurnDiff: 'Voir le diff',
     hideTurnDiff: 'Masquer le diff',

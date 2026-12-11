@@ -303,6 +303,8 @@ export const strings = {
     permissionNeedsYou: 'Needs you',
     /** The state line of a command row whose permission waits, beside its Deny and Allow once. */
     permissionWaiting: 'Waiting for approval',
+    /** The card's "i": the raw tool name and input, under this heading, as the guide names it. */
+    permissionDetails: 'Technical details',
     turnFiles: 'Changed files',
     showTurnDiff: 'Show diff',
     hideTurnDiff: 'Hide diff',
