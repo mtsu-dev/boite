@@ -89,6 +89,8 @@ then appears in the model picker like the others.
 
 Each card in Settings, Providers has a switch. An agent that is turned off
 disappears from the model picker. Nothing is uninstalled and your sign-in stays.
+An agent turned on but not installed reads "Offered once installed" beside its
+switch: the picker lists it once it is installed.
 If you own the machine, press the turned-off provider label below the
 conversation to open Providers on a computer or phone.
 
