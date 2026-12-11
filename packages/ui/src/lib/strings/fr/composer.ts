@@ -4,6 +4,7 @@ export const fr: Translation = {
 
   composer: {
     editing: 'Modification d’un message envoyé : l’envoi le remplace, avec tout ce qui suit, et restaure les fichiers que ces tours ont modifiés',
+    editingShort: 'Modification : l’envoi le remplace, avec la suite',
     editingQueued: 'Envoyez ou retirez les messages en attente avant de remplacer un message envoyé.',
     sentAway: 'Message envoyé',
     sentAwayDetail: 'L’agent le traite pendant que vous écrivez le suivant.',

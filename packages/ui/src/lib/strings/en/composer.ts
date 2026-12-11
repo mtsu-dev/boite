@@ -3,6 +3,8 @@ export const strings = {
   composer: {
     /** Above the box while a sent message is being edited. */
     editing: 'Editing a sent message: sending replaces it and everything after it, and restores the files those turns changed',
+    /** The same on a phone, where the long line took three. */
+    editingShort: 'Editing: Send replaces it and what follows',
     editingQueued: 'Send or remove the queued messages before replacing a sent message.',
     /** A toast after Ctrl+Enter: the message went to its thread and the window moved on to a fresh draft. Its button opens that thread. */
     sentAway: 'Message sent',
