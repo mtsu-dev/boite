@@ -191,6 +191,8 @@
 </div>
 
 <style>
+  /* The page reflows on its own width, which the settings sidebar narrows, not on the window's; contained, it never widens the panel. */
+  .page { container: resources-page / inline-size; }
   .memory-reading { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px 32px; margin: 0; padding: var(--space-3) 0; font-size: var(--text-sm); }
   dt { color: var(--color-muted-foreground); }
   dd { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
@@ -206,7 +208,7 @@
   td { font-size: var(--text-sm); }
   td:not(:first-child), th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
   .process-table { overflow-x: auto; }
-  @media (max-width: 720px) { form { grid-template-columns: 1fr; } .head { flex-wrap: wrap; } .load { margin-left: 0; flex-basis: 100%; order: 3; } }
+  @container resources-page (max-width: 620px) { form { grid-template-columns: minmax(0, 1fr); } .head { flex-wrap: wrap; } .load { margin-left: 0; flex-basis: 100%; order: 3; } }
 
   /* A thread's processes: its table runs to the card's edges, its head filled. */
   .flush {
