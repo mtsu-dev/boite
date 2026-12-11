@@ -583,10 +583,17 @@ test('typed confirmation supports Enter and cancellation restores focus', async 
   press(field, 'Enter');
   expect(confirm.current).not.toBeNull();
   expect(query<HTMLButtonElement>('[data-testid=confirm-ok]').disabled).toBe(true);
+  expect(query('[data-testid=confirm-mismatch]').textContent).toBe(strings.common.typedMismatch);
+  // A click beside the dialog keeps what was typed.
+  query('[data-testid=confirm-dialog]').parentElement!.click();
+  flushSync();
+  expect(confirm.current).not.toBeNull();
+  expect(field.value).toBe('Mirax');
   field.value = 'Mira';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();
   expect(query<HTMLButtonElement>('[data-testid=confirm-ok]').disabled).toBe(false);
+  expect(query('[data-testid=confirm-mismatch]').textContent).toBe('');
   field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
   expect(confirm.current).not.toBeNull();
   press(field, 'Enter');
