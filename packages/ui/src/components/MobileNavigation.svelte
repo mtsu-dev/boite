@@ -552,7 +552,8 @@
     {/if}
     {#if listScreen === 'activity' && !query}
       <!-- The Boite team's news after it all, under the updates, as on the desktop page; a search lists threads only. -->
-      <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} />{/snippet}</Deferred>
+      <!-- With no line above it, its heading carries Mark all as read, as the feed's first line does. -->
+      <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll={rows.length === 0 && !(ContactInboxRows && contactsShownAnywhere(store) && inbox.contacts > 0)} />{/snippet}</Deferred>
     {/if}
     {/if}
   </section>

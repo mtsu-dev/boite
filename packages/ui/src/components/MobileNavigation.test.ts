@@ -439,6 +439,27 @@ test('Mark all as read under a search clears the threads it lists and leaves the
   }
 });
 
+test('with nothing but the news in Activity, its heading carries Mark all as read, and the press dismisses every card', async () => {
+  history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
+  try {
+    await onPhone();
+    store.threads = [];
+    workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+    const calls = vi.spyOn(client, 'call');
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+    await vi.waitFor(async () => { await settle(); expect(document.querySelectorAll('[data-testid=announcement]')).toHaveLength(2); });
+    expect(document.querySelector('[data-testid=activity-empty]')).not.toBeNull();
+    const button = document.querySelector<HTMLElement>('[data-testid=activity-news] [data-testid=activity-mark-all-read]')!;
+    expect(document.querySelectorAll('[data-testid=activity-mark-all-read]')).toHaveLength(1);
+    button.click();
+    await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=activity-news]')).toBeNull(); });
+    expect(calls).toHaveBeenCalledWith('announcements.markRead', { ids: ['seed-release', 'seed-warning'] });
+  } finally {
+    announcements.follow(null, false);
+    history.replaceState(null, '', '/');
+  }
+});
+
 test("a project header names another machine as a place once two are connected, and an unreachable one's state once, in a line with Reconnect", async () => {
   await onPhone();
   const remoteClient = new FakeClient({ delayMs: 0, coreId: 'fake-builder', coreName: 'Builder' });

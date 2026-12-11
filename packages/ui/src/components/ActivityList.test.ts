@@ -86,3 +86,19 @@ test('with only questions waiting, Mark all as read still shows for the Boite te
     appUpdater.snapshot = before;
   }
 });
+
+test('with nothing but the news in Activity, its heading carries Mark all as read, beside the empty state, and the press dismisses every card', async () => {
+  history.replaceState(null, '', '/?announcements=seed');
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  store.threads = [];
+  const call = vi.spyOn(client, 'call');
+  workspace.machines = [{ id: 'local', label: 'Local', store }];
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await vi.waitFor(async () => { await settle(); expect(document.querySelectorAll('[data-testid=announcement]')).toHaveLength(2); });
+  expect(document.querySelector('[data-testid=activity-empty]')).not.toBeNull();
+  expect(document.querySelectorAll('[data-testid=activity-mark-all-read]')).toHaveLength(1);
+  document.querySelector<HTMLButtonElement>('[data-testid=activity-news] [data-testid=activity-mark-all-read]')!.click();
+  await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=activity-news]')).toBeNull(); });
+  expect(call).toHaveBeenCalledWith('announcements.markRead', { ids: ['seed-release', 'seed-warning'] });
+});

@@ -116,7 +116,8 @@ core. Its Dismiss button, where a thread card keeps its menu, marks that item
 read with `announcements.markRead`, and Activity's Mark all as read
 (`MarkAllRead.svelte`) marks every listed item read with the threads; it shows
 while a thread or a news item is left to clear, so news alone beside a question
-still gets it. There is
+still gets it. With no thread line above the news (`markAll`), the section's
+heading carries the button. There is
 no button of its own: `components/ActivityNewsDot.svelte` puts
 an accent dot on each Activity entry (the sidebar foot's button in
 `SidebarFoot.svelte`, the phone's tab in `MobileTabs.svelte`, and the title

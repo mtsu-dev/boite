@@ -8,6 +8,7 @@
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
   import ActivityKind from './ActivityKind.svelte';
+  import MarkAllRead from './MarkAllRead.svelte';
 
   /**
    * Activity's last section: the Boite team's messages (docs/announcements.md),
@@ -21,9 +22,11 @@
    * their menu, or Mark all as read (MarkAllRead.svelte). Dismissing marks it
    * read on the core, so it leaves every device; the move to Release is marked
    * through the app's updater (lib/announcements.svelte.ts). Nothing here adds
-   * to the Needs you count. Nothing left to read, no section.
+   * to the Needs you count. Nothing left to read, no section. With no thread
+   * line above it (`markAll`), its heading is the page's first line and carries
+   * Mark all as read, as the first line does whichever it is.
    */
-  let { store }: { store: Store } = $props();
+  let { store, markAll = false }: { store: Store; markAll?: boolean } = $props();
   $effect(() => { announcements.follow(store.client, store.connection === 'ready', store.returns); });
 
   const uid = $props.id();
@@ -46,7 +49,7 @@
 
 {#if items.length > 0}
   <section class="activity-news" aria-labelledby="{uid}-heading" data-testid="activity-news" data-unread={announcements.unread}>
-    <h2 class="section-label" id="{uid}-heading">{strings.announcements.heading}</h2>
+    <div class="news-head"><h2 class="section-label" id="{uid}-heading">{strings.announcements.heading}</h2>{#if markAll}<MarkAllRead rows={[]} />{/if}</div>
     {#if current?.blocked}
       <p class="note" data-testid="announcements-blocked" title={current.blocked.message}>{strings.announcements.blocked}</p>
     {:else if current?.error}
@@ -82,7 +85,8 @@
      (ContactInboxRows.svelte): 12 px in, the kind line, then the title and the text on the kind word's edge (`--gutter`). */
   .activity-news { display: flex; flex-direction: column; min-width: 0; margin-top: var(--space-6); }
   .activity-news:first-child { margin-top: 0; }
-  .activity-news > h2 { margin: 0 0 var(--space-2) 10px; }
+  .news-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; margin: 0 0 var(--space-2) 10px; }
+  .news-head > h2 { margin: 0; min-width: 0; }
   .note { margin: -2px 0 var(--space-2) 10px; font-size: var(--text-xs); line-height: 1.45; color: var(--color-muted-foreground); }
   .news-row { --feed-pad: 12px; --pad-x: 12px; --gutter: 19px; --act: max(32px, var(--control-sm)); --menu-h: 20px;
     position: relative; display: flex; flex-direction: column; padding: var(--feed-pad) var(--pad-x); border-radius: var(--radius-lg); background: var(--color-surface); }
@@ -116,7 +120,7 @@
   @media (max-width: 720px) {
     /* The phone's Activity (MobileNavigation.svelte): its sections 12 px in, the text at reading size. */
     .activity-news { margin-top: 12px; }
-    .activity-news > h2 { margin: 8px 12px 4px; }
+    .news-head { margin: 8px 6px 4px 12px; }
     .note { margin: 0 12px 6px; }
     .news-row:hover { background: var(--color-surface); }
     .news-row:active { background: var(--color-surface-2); }

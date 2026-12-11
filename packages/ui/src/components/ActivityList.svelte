@@ -86,7 +86,7 @@
     {/if}
     <!-- The Boite team's news after it all, under the updates: read, not answered, so outside Needs you, and dismissed
          as the updates are (ActivityNews.svelte). -->
-    <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} />{/snippet}</Deferred>
+    <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll={needsCount === 0 && rows.length === 0} />{/snippet}</Deferred>
   </div>
 </section>
 
