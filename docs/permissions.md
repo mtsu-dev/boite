@@ -36,7 +36,8 @@ box, and the agent asks in the chat for anything the mode does not cover.
 ## Change the mode
 
 1. Open the Permissions chip under the message box.
-2. Pick a mode. The draft heading says it, for example "with edits allowed".
+2. Pick a mode. The chip shows it, with its own icon; on a phone, a new
+   draft's welcome also says it, for example "with edits allowed".
 
 The new mode reaches the agent before its next prompt. Codex cannot change
 it during a turn, so a running Codex turn is interrupted and resumed with the
