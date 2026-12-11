@@ -171,15 +171,12 @@ test('the wheel zoom has no chord, records one from a turn of the wheel, and the
     expect(turn({ ctrlKey: true }).defaultPrevented).toBe(true);
     await waitFor(() => localStorage.getItem('boite.zoom') === '1.1');
 
-    // Cleared, the wheel is the page's again; reset leaves it with no chord too.
+    // Cleared, the wheel is the page's again: no chord is its default, so it is no longer a change to reset.
     query<HTMLButtonElement>(`${row} [data-testid=keybinding-clear]`).click();
-    await waitFor(() => store.bindings['zoom-wheel'].custom && store.bindings['zoom-wheel'].text === null);
+    await waitFor(() => !store.bindings['zoom-wheel'].custom && store.bindings['zoom-wheel'].text === null);
     expect(keyOf()).toBe('Not set');
+    expect(document.querySelector(`${row} [data-testid=keybinding-reset]`)).toBeNull();
     press({ key: 'Control', ctrlKey: true });
-    expect(turn({ ctrlKey: true }).defaultPrevented).toBe(false);
-    query<HTMLButtonElement>(`${row} [data-testid=keybinding-reset]`).click();
-    await waitFor(() => !store.bindings['zoom-wheel'].custom);
-    expect(keyOf()).toBe('Not set');
     expect(turn({ ctrlKey: true }).defaultPrevented).toBe(false);
     expect(localStorage.getItem('boite.zoom')).toBe('1.1');
   } finally {
