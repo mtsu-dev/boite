@@ -108,6 +108,13 @@ export function commandsOf(list: AvailableCommand[]): AgentCommand[] {
 }
 
 /**
+ * Antigravity's answer to `session/cancel`: message chunks carrying this
+ * sentence, then the `cancelled` stop reason. It reports Boite's own stop, so
+ * it is not drawn as the agent's answer.
+ */
+const ANTIGRAVITY_CANCEL_NOTICE = 'The request was cancelled by the client.';
+
+/**
  * One `session/prompt` and what it wrote. The parts are drawn the way every
  * other driver draws them: one text part the chunks append to, one part per
  * tool call, one part per permission question.
@@ -128,6 +135,8 @@ export class AcpTurn extends TurnParts {
   #executionError: string | null = null;
   #usage: Usage | null = null;
   #queuedInputCancelled = false;
+  /** Antigravity's text after a cancel, held until it is known not to be its cancel notice. */
+  #heldText = '';
 
   sessionId: string | null;
   /**
@@ -167,6 +176,37 @@ export class AcpTurn extends TurnParts {
     this.antigravity = ctx.provider.quirks?.includes('antigravity') === true;
     this.sessionId = ctx.sessionId;
     if (ctx.thread.context?.pending === true) this.#compactedWindow = ctx.thread.context.window;
+  }
+
+  override takeIndex(): number {
+    this.#releaseHeld();
+    return super.takeIndex();
+  }
+
+  override writeText(text: string): void {
+    // Once a stop or a queued message sent `session/cancel`, Antigravity's
+    // text may be its cancel notice, which arrives in several chunks: what
+    // follows decides.
+    if (text.length > 0 && this.antigravity && (this.isStopped || this.stoppedForQueuedInput) && !this.settled) {
+      this.#heldText += text;
+      return;
+    }
+    super.writeText(text);
+  }
+
+  override writeThinking(text: string): void {
+    if (text.length > 0) this.#releaseHeld();
+    super.writeThinking(text);
+  }
+
+  /** Held text goes out before anything drawn after it, without a cancel notice at its end. */
+  #releaseHeld(): void {
+    let held = this.#heldText;
+    if (held.length === 0) return;
+    this.#heldText = '';
+    const trimmed = held.trimEnd();
+    if (trimmed.endsWith(ANTIGRAVITY_CANCEL_NOTICE)) held = trimmed.slice(0, -ANTIGRAVITY_CANCEL_NOTICE.length).trimEnd();
+    if (held.length > 0) super.writeText(held);
   }
 
   noteSession(sessionId: string): void {
@@ -299,6 +339,7 @@ export class AcpTurn extends TurnParts {
 
   settle(): void {
     if (this.settled) return;
+    this.#releaseHeld();
     this.settled = true;
     this.wake();
     if (this.contextUse !== null) this.ctx.context(this.contextUse);
