@@ -494,7 +494,7 @@ test('a failed read offers Try again, and the page reads again once its connecti
   click('[data-testid=usage-refresh]');
   await settle();
   expect(document.querySelector('[role=alert]')).not.toBeNull();
-  live.connection = 'reconnecting';
+  live.connection = 'connecting';
   await settle();
   live.connection = 'ready';
   await settle();
