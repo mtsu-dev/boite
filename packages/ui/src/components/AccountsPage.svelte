@@ -759,7 +759,7 @@
 
   /* One card, one row per provider: the page reads top to bottom as a checklist. */
   /* The cards' inset, so the switches here end where the cards' switches below do. */
-  .provider { padding: 12px var(--settings-padding); display: grid; gap: 10px; }
+  .provider { padding: 12px var(--settings-padding); display: grid; gap: 10px; container-type: inline-size; }
   .provider + .provider { border-top: 1px solid var(--color-border); }
 
   /* Providers still to add: lower, smaller, quieter, so the connected list leads. */
@@ -877,8 +877,10 @@
 
 
   /* Beside the settings nav a small window leaves the row about 480 px, and a
-     phone less: the action drops under the name, and its buttons wrap inside the row. */
-  @media (max-width: 900px) {
+     phone less: the action drops under the name, and its buttons wrap inside the row.
+     The row's own width decides, not the window's: just past a window breakpoint the
+     actions squeezed the description to a word a line. */
+  @container (max-width: 640px) {
     .line, .member-line { flex-wrap: wrap; }
     .line .summary { flex: 1 1 200px; }
     .line .act { flex: 0 1 auto; min-width: 0; margin-left: auto; }
