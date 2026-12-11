@@ -162,6 +162,9 @@ test('page errors and a frozen interface go to the first machine, with the page 
   const stopSecond = startDiagnosticsReport(second as never, fake);
   const error = new TypeError('Cannot read properties of undefined');
   error.stack = `TypeError: Cannot read properties of undefined\n    at render (${location.origin}/assets/index-abc.js?v=3:12:40)`;
+  // The browser's notice that a resize deferred observer callbacks to the next frame is no error.
+  window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' }));
+  window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop limit exceeded' }));
   window.dispatchEvent(new ErrorEvent('error', { message: error.message, error }));
   // The main thread held for 3.5 s: the one-second tick arrives 3.5 s late.
   vi.setSystemTime(Date.now() + 4_500);
