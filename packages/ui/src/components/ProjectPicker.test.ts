@@ -7,6 +7,8 @@ import type { FakeClient, FakeClientOptions } from '../lib/fake-client';
 import type { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import { strings } from '../lib/strings';
+import { RpcFailure } from '../lib/client';
+import { RpcErrorCode } from '@boite/contracts';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 let component: Record<string, unknown> | undefined;
@@ -134,4 +136,24 @@ test('Tab returns focus to the project dialog when its container or the page has
   outside.focus();
   outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
   expect(document.activeElement).toBe(last);
+});
+
+test('a refused folder reads once, in the dialog, and no toast outlives it', async ({ createStore }) => {
+  const { a, ca } = await draw(createStore);
+  const call = ca.call.bind(ca);
+  vi.spyOn(ca, 'call').mockImplementation(async (method, params) => {
+    if (method === 'projects.add' && (params as { path: string }).path === '/home/me') {
+      throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'a paired device does not add the home folder, a folder that contains it or a disk root as a project, since it holds every login on this machine; add a folder inside it, or add /home/me on the owner\'s machine', data: { field: 'path', path: '/home/me' } });
+    }
+    return call(method, params);
+  });
+  const input = document.querySelector<HTMLInputElement>('[data-testid=project-path]')!;
+  input.value = '/home/me'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=project-add]')!.click(); await settle();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=project-picker] [role=alert]')?.textContent).toBe(strings.errors.deviceHomeFolder));
+  expect(a.error).toBeNull();
+  input.value = '/home/me/Documents'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=project-add]')!.click(); await settle();
+  await vi.waitFor(() => expect(a.projects.some(project => project.path === '/home/me/Documents')).toBe(true));
+  expect(a.error).toBeNull();
 });

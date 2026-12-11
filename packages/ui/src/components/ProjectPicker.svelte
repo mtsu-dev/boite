@@ -90,7 +90,11 @@
       const project = native ? await owner.pickProject({ navigate: false, current }) : await owner.addProject(path.trim(), { navigate: false });
       if (!current()) return;
       if (project) { close(); await workspace.select(owner, undefined, project.id); }
-      else if (!native) error = owner.error ?? strings.connection.unavailable;
+      else if (!native) {
+        // The refusal reads once, here beside the path: the machine's toast would say it twice and outlive the dialog.
+        error = owner.error ?? strings.connection.unavailable;
+        owner.error = null;
+      }
     } catch (failure) {
       if (current()) error = errorText(failure);
     } finally { if (current()) busy = false; }
