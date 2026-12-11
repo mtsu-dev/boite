@@ -121,6 +121,10 @@ test('a council the owner starts between turns, from the app or a terminal, stil
   const card = h.core.journal.listMessages(threadId).find(message => message.parts.some(part => part.type === 'council'));
   expect(card?.parts).toEqual([{ type: 'council', councilId: council.id, topic: REQUEST }]);
   expect(card?.turnId).toBe(last.id);
+  // Its report opens a request of its own: the time the thread sat at rest before it is no one's work.
+  await waitFor(() => d.delivered().some(run => run.threadId === threadId));
+  const report = h.core.journal.listTurns(threadId).find(turn => turn.execution?.operation === 'delegation');
+  expect(report?.execution?.opensRequest).toBe(true);
 });
 
 test('a council started while a cache keepalive runs puts its card on the last turn the thread draws', async () => {
@@ -241,6 +245,8 @@ test('each member reviews alone, in parallel; the parent gets one message; again
   expect(message.threadId).toBe(threadId);
   for (const line of ['### Alpha · 7/10', 'ALPHA-FIRST', '### Beta · 8/10', 'BETA-FIRST', '### Gamma · no score', 'GAMMA-FIRST', '## Council review', 'it grants no approval', `boite delegate council again ${councilId}`]) expect(message.prompt).toContain(line);
   await waitFor(() => h.core.council.get({ councilId }).council.delivered);
+  // Asked during the parent's turn, the report carries that request on.
+  expect(h.core.journal.listTurns(threadId).find(turn => turn.execution?.operation === 'delegation')?.execution?.opensRequest).toBeUndefined();
 
   // The section, exactly as a pull request description takes it.
   const table = await boite(h, threadId, ['delegate', 'council', 'table', councilId]);

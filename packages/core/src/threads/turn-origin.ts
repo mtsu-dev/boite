@@ -42,7 +42,8 @@ export type TurnOrigin =
   /** `owner`: a team letter with the owner's post among its triggers, a wake no bot pause or budget holds (`docs/internals/teams.md`). */
   | Keyed & { kind: 'coordination'; owner?: true }
   /** `followUp`: whoever delegated this thread's work writes to it again, as opposed to its own agents reporting or Boite running a step. */
-  | Keyed & { kind: 'delegation'; followUp?: true; workflowSummary?: true }
+  /** `opensRequest`: a report on work asked while the thread was at rest, such as a council the owner started between turns. */
+  | Keyed & { kind: 'delegation'; followUp?: true; workflowSummary?: true; opensRequest?: true }
   | Keyed & { kind: 'goal-check' | 'background' | 'pull-request' | 'routine' | 'event' };
 
 export interface StartTurnOptions {
@@ -85,9 +86,9 @@ export function originAutomatic(origin: TurnOrigin): boolean {
   return (origin.kind === 'compact' && origin.automatic) || origin.kind === 'keepalive';
 }
 
-/** Another agent writes to this thread of its own accord: it opens a request when it finds the thread at rest (`threadAtRest`). */
+/** Another agent writes to this thread of its own accord, or reports on work asked at rest: it opens a request when it finds the thread at rest (`threadAtRest`). */
 export function originAgentWrites(origin: TurnOrigin): boolean {
-  return origin.kind === 'coordination' || (origin.kind === 'delegation' && origin.followUp === true);
+  return origin.kind === 'coordination' || (origin.kind === 'delegation' && (origin.followUp === true || origin.opensRequest === true));
 }
 
 /**

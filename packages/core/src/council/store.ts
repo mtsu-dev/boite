@@ -22,6 +22,8 @@ interface Internal {
   again: Record<string, string>;
   /** The round whose members read what the parent says changed (`sendChanges`); the others review without it. */
   toldRound?: number;
+  /** The round was asked with the parent at rest (the owner, between turns): its report opens a request of its own. */
+  atRest?: true;
 }
 type Stored = Council & { internal: Internal };
 /** A debate written before the council: its row holds these names. */
@@ -366,7 +368,7 @@ export class CouncilStore {
     };
     const council: Stored = {
       id, request, parentThreadId: parent.id, salonThreadId: salon.id, round: 0, roundsDone: 0, status: 'running', members, timeoutMinutes, note: null, delivered: false, roundDeadline: null, warnings,
-      createdAt: now, updatedAt: now, finishedAt: null, version: 1, internal: { turns: {}, roundStartedAt: 0, again: {} },
+      createdAt: now, updatedAt: now, finishedAt: null, version: 1, internal: { turns: {}, roundStartedAt: 0, again: {}, ...(threadActive(parent.status) ? {} : { atRest: true as const }) },
     };
     this.#core.journal.append({ type: 'thread.created', threadId: salon.id, version: 1, payload: salon }, db => {
       this.#core.journal.putThread(salon);
@@ -433,6 +435,7 @@ export class CouncilStore {
       if (request !== null) current.request = request;
       if (send) current.internal.toldRound = round;
       if (requestId !== null) current.internal.again[requestId] = fingerprint;
+      if (threadActive(parent.status)) delete current.internal.atRest; else current.internal.atRest = true;
     });
     if (changes !== null) this.#post(council.id, { round, author: COUNCIL_AUTHOR, text: changes, to: null, inReplyTo: null });
     this.#core.logs.info(`Council ${council.id} round ${round}`, { source: 'council', event: 'council.again', threadId: parent.id, data: { councilId: council.id, round } });
@@ -810,7 +813,8 @@ export class CouncilStore {
     if (!parent || parent.archived) return delivered();
     if (threadActive(parent.status)) { this.#core.threads.cacheKeepalive.yieldTo(parent.id); return; }
     try {
-      this.#core.threads.startTurn(parent.id, this.#message(council), { kind: 'delegation' });
+      // Asked between turns, the round's report is not the last request's work: the wait before it counts nothing.
+      this.#core.threads.startTurn(parent.id, this.#message(council), { kind: 'delegation', ...(council.internal.atRest ? { opensRequest: true as const } : {}) });
       delivered();
     } catch (error) {
       if (isAgentHeld(error)) this.#core.agentRuntime.whenAdmitted(parent.id, `council:${id}`, () => this.#deliver(id));
