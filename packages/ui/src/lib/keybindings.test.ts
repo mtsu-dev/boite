@@ -86,10 +86,16 @@ describe('the keyboard table', () => {
     expect(commandForKey(table, ctrlShiftP, false, 'terminal')).toBe('pin');
     expect(commandForKey(table, ctrlShiftP, false)).toBeNull();
     // It meets the terminal's own Ctrl+N there, which held it first; out of a terminal Ctrl+N stays the new thread.
-    expect(resolveBindings({ rename: [{ key: 'mod+n', when: 'terminal' }] }, false).rename).toMatchObject({ keys: [], refused: 'terminal-new' });
+    expect(resolveBindings({ pin: [{ key: 'mod+n', when: 'terminal' }] }, false).pin).toMatchObject({ keys: [], refused: 'terminal-new' });
     expect(commandForKey(table, key({ key: 'n', ctrlKey: true }), false)).toBe('new-thread');
     // Ctrl+J, the way out of a terminal, is never shadowed there.
     expect(resolveBindings({ pin: [{ key: 'mod+j', when: 'terminal' }] }, false).pin.refused).toBe('terminal');
+  });
+
+  test('F2 renames the open thread wherever the keyboard is, but a terminal keeps it', () => {
+    const table = resolveBindings({}, false);
+    expect(commandForKey(table, key({ key: 'F2' }), false)).toBe('rename');
+    expect(commandForKey(table, key({ key: 'F2' }), false, 'terminal')).toBeNull();
   });
 
   test('a key limited to outside a terminal leaves the press to the shell there', () => {

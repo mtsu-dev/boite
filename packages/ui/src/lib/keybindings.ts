@@ -11,7 +11,7 @@ import { KEYBINDING_COMMANDS, TERMINAL_COMMANDS, isTerminalCommand, isWheelComma
 import { strings } from './strings';
 
 /** What each command answers to until the file says otherwise. Null is a command with no key. */
-const DEFAULT_BINDINGS: Record<KeybindingCommand, string | null> = {
+const DEFAULT_BINDINGS: Record<KeybindingCommand, KeybindingEntry> = {
   'new-thread': 'mod+n',
   palette: 'mod+k',
   sidebar: 'mod+s',
@@ -27,7 +27,8 @@ const DEFAULT_BINDINGS: Record<KeybindingCommand, string | null> = {
   'send-and-draft': 'mod+enter',
   'add-project': null,
   pin: null,
-  rename: null,
+  // The desktop's key for renaming what is selected; a terminal's programs keep it.
+  rename: [{ key: 'f2', when: 'outside-terminal' }],
   retitle: null,
   trace: null,
   appearance: null,

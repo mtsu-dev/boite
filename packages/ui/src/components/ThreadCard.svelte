@@ -115,7 +115,9 @@
     if (event.key === ' ' && event.timeStamp - typedAt < TYPING_SPACE_MS) { typedAt = event.timeStamp; event.preventDefault(); return; }
     if (event.key.length === 1 && event.key !== ' ') { typedAt = event.timeStamp; return; }
     if (event.key !== 'F2' || event.shiftKey) return;
+    // The row renames in place: the window's F2 would open the header's field too.
     event.preventDefault();
+    event.stopPropagation();
     rename();
   }
   async function save() {
