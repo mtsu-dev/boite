@@ -177,7 +177,8 @@
     /* A textarea's own text-rendering: auto drops kerning on Android, and the caret drifted from the painted letters. */
     text-rendering: optimizeLegibility; font-kerning: normal; font-variant-ligatures: normal; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; width: 100%;
     min-height: calc(var(--composer-input-height, 44px) - var(--composer-input-gap, 6px));
-    max-height: 200px;
+    /* A short window keeps a long draft to under a third of it: at 560 px the field alone took 200. */
+    max-height: min(200px, 30dvh);
     padding: var(--composer-input-padding, 12px 14px 0);
     border: none;
     background: transparent;
@@ -189,7 +190,7 @@
   /* The hint is one line at any width: a box sized to its content would grow a second line for it. */
   textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .input-paint { max-height: none; }
-  @supports (field-sizing: content) { textarea { field-sizing: content; max-height: min(200px, calc(8lh + 16px)); } }
+  @supports (field-sizing: content) { textarea { field-sizing: content; max-height: min(200px, 30dvh, calc(8lh + 16px)); } }
 
   textarea:focus {
     outline: none;
