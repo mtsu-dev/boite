@@ -56,7 +56,7 @@
   import { rightPanel } from './lib/right-panel.svelte';
   import type { Page } from './lib/store.svelte';
   import { workspace } from './lib/workspace.svelte';
-  import { listAbsent } from './lib/list-absent';
+  import { listGone as listGoneOf } from './lib/list-absent';
   import { visibleSidebarWidth } from './lib/prefs';
   import { hostLocalAgentBrowser } from './lib/agent-browser-host.svelte';
   import { tourRequested, tourSeen } from './lib/onboarding.svelte';
@@ -88,7 +88,6 @@
   import { agentAutoLink } from './lib/agent-links.svelte';
   import ThreadPreparation from './components/ThreadPreparation.svelte';
   import ChatCard from './components/ChatCard.svelte';
-  import { mochisListed } from './lib/sidebar-mochis';
   import { followActivityReturn } from './lib/activity-return.svelte';
   import { followAgentDirectories } from './lib/agent-directory.svelte';
   import { contactsShownAnywhere } from './lib/contacts-anywhere';
@@ -531,11 +530,10 @@
     void contactsParts.ContactRequestNotice().then(module => { ContactRequestNotice = module.default; }).catch(() => {});
   });
   // Before the first project the desktop draws no list column (lib/list-absent.ts): it counts as folded, with no toggle.
-  // Mochis keep it, since it lists them at its head.
+  // Mochis keep it, since it lists them at its head, and so does Ctrl+S or the palette.
   let listGone = $derived.by(() => {
     if (store.page === 'settings') return false;
-    const stores = workspace.machinesOr(store).map((machine) => machine.store);
-    return listAbsent(stores, narrow.current) && !mochisListed(stores);
+    return listGoneOf(store, narrow.current);
   });
   let footShown = $derived(wideDesktop && !store.sidebarCollapsed && store.page !== 'settings' && !listGone);
   let listFolded = $derived((store.sidebarCollapsed || listGone) && store.page !== 'settings');

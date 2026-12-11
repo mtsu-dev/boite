@@ -38,7 +38,8 @@ Review opens the mochi for a command too long to read there.
 ## Create a mochi
 
 1. On the desktop, press the `+` beside Mochis at the head of the sidebar and
-   pick New mochi. On a phone, open Mochis and press New mochi.
+   pick New mochi (before your first project the sidebar is folded away:
+   press Ctrl+S to show it). On a phone, open Mochis and press New mochi.
 2. Give it a name and, under What it does, its standing instructions, for
    example "every morning, read the new issues and sum them up in five lines".
 3. Its robot, model and projects come filled in; change them if you like. It

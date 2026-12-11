@@ -381,6 +381,7 @@ export class Store {
   set sidebarOpen(value) { this.#ctx.layout.sidebarOpen = value; }
   get sidebarCollapsed() { return this.#ctx.layout.sidebarCollapsed; }
   set sidebarCollapsed(value) { this.#ctx.layout.sidebarCollapsed = value; }
+  get listAsked() { return this.#ctx.layout.listAsked; }
   get sidebarWidth() { return this.#ctx.layout.sidebarWidth; }
   set sidebarWidth(value) { this.#ctx.layout.sidebarWidth = value; }
   get agentsSidebarWidth() { return this.#ctx.layout.agentsSidebarWidth; }
