@@ -94,8 +94,8 @@ that must not know your house rules. Ask the agent for the mode you want.
 
 A child can also get rules of its own, up to 4,000 characters, that come
 before anything else it is told. A child with a mode shows a badge in its
-header and on its row. Tap or focus its icon in the header to see what was
-left out and what the agent could only leave out in part.
+header and on its row. Tap, click or focus the badge in the header to see what
+was left out and what the agent could only leave out in part.
 
 Claude leaves out everything a mode asks. OpenCode keeps your `AGENTS.md`
 files and the instructions its config names. pi keeps your
