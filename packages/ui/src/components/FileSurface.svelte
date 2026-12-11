@@ -857,20 +857,8 @@
     width: 100%;
   }
 
-  .pdf {
-    flex: 1;
-    min-height: 0;
-    width: 100%;
-    border: 0;
-    border-top: 1px solid var(--color-border);
-    background: var(--color-surface-2);
-  }
-
-  .pdf-foot {
-    flex: none;
-    padding: 6px 12px;
-    border-top: 1px solid var(--color-border);
-  }
+  .pdf { flex: 1; min-height: 0; width: 100%; border: 0; border-top: 1px solid var(--color-border); background: var(--color-surface-2); }
+  .pdf-foot { flex: none; padding: 6px 12px; border-top: 1px solid var(--color-border); }
 
   .blob {
     flex: 1;
