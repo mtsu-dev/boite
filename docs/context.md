@@ -187,7 +187,8 @@ To take back only the last exchange, type `/undo` in the empty box once the
 agent has finished and nothing is queued. Boite removes your last message and
 everything after it, restores the files those turns changed as an edit does,
 and puts the message back in the box: Send runs it again, and clearing the box
-leaves it out.
+leaves it out. With nothing to take back, `/undo` says so and sends nothing to
+the agent; so does `/redo`.
 
 Changed your mind? Until you send another message, Boite keeps what `/undo`
 removed. Click **Undo** on the notice that follows, or type `/redo`, to put

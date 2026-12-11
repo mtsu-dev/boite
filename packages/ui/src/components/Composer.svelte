@@ -441,6 +441,10 @@
     const state = stateForInput();
     if (side.submit(inputStore, inputKey, prompt)) { requestAnimationFrame(grow); return; }
     if (runs.submit(inputStore, inputKey, prompt)) { if (!state.text) resetHistory(state); recall = null; requestAnimationFrame(grow); return; }
+    // `/undo` and `/redo` stay Boite's when the menu does not offer them: they say there is nothing to take back or
+    // put back instead of reaching the agent as words. An agent with a command of that name keeps it.
+    const own = images.length ? undefined : /^\/(undo|redo)$/.exec(prompt.trim())?.[1];
+    if (own && !agentItems.some(item => item.label === `/${own}`)) { put(''); runCommand(inputStore, own, inShell); return; }
     const editedThread = state.editing ? inputStore.openThread : null;
     const edited = state.editing ? await rewindComposerEdit(inputStore, inputKey, state, prompt, images, references) : null; if (edited === false) return;
     // The queue keeps this prompt behind earlier entries; sending resumes a paused queue.
