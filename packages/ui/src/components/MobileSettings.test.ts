@@ -106,6 +106,25 @@ test('a thread archived on the phone comes back from its own settings list', asy
   expect(await client.sweepMergedPrArchives()).toBe(0);
 });
 
+test('the phone replays the tour from General, as the desktop does', async () => {
+  phoneWidth();
+  window.history.replaceState(null, '', '/?fake=1&open=recent');
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  store.booted = false;
+  store.page = 'chat';
+  closeTour();
+  running = mount(App, { target });
+  await waitFor(() => store.booted);
+  store.showSettings('general');
+  await waitFor(() => document.querySelector('[data-testid=mobile-settings-general] [data-testid=settings-tour]') !== null);
+  query<HTMLButtonElement>('[data-testid=settings-tour]').click();
+  await waitFor(() => document.querySelector('[data-testid=onboarding]') !== null);
+  expect(store.page).toBe('chat');
+  expect([...document.querySelectorAll('[data-testid=onboarding] .dot')].map(dot => dot.getAttribute('data-testid'))).toEqual(['onboarding-dot-welcome', 'onboarding-dot-reach']);
+  closeTour();
+});
+
 test('the phone settings list the desktop\'s families, each page a peer row, General holding the phone\'s pages, Usage and Limits on one screen', async () => {
   phoneWidth();
   // The usage chart and the composer measure themselves; jsdom has no observer.

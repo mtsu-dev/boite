@@ -8,6 +8,7 @@
   import { machineName, workspace } from '../lib/workspace.svelte';
   import { fill, strings } from '../lib/strings';
   import { mobileOverlay } from '../lib/mobile-history';
+  import { openTour } from '../lib/onboarding.svelte';
   import { ScreenSlide } from '../lib/screen-slide.svelte';
   import AppearancePage from './AppearancePage.svelte';
   import AccountsPage from './AccountsPage.svelte';
@@ -293,6 +294,13 @@
           <!-- The rich presence and Privacy are a switch or two each: cards at the index's foot, not pages of their own. -->
           {#if store.owner}<PresenceCard {store} />{/if}
           <TelemetrySettings {store} />
+          <!-- The tour again, as on the desktop's General: its two phone screens over the conversation. -->
+          <SettingsSection id="settings-tour" title={strings.onboarding.label}>
+            <div class="switch-row">
+              <span class="text"><span>{strings.onboarding.label}</span></span>
+              <button type="button" data-testid="settings-tour" onclick={() => { store.showChat(); openTour(); }}><span class="ui-label">{strings.settings.tourReplay}</span></button>
+            </div>
+          </SettingsSection>
         </div>
       {:else if shown === 'advanced'}
         <div class="page index" data-testid="mobile-settings-advanced">
