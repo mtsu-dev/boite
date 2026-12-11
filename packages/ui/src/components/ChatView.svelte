@@ -264,8 +264,9 @@
   .project-choice:hover, .project-choice:focus-within { border-color: var(--color-edge); background: var(--control-glaze) var(--color-control-hover); }
   .project-choice :global(.choice) { min-width: 0; max-width: 100%; }
   .project-choice :global(.trigger) { min-height: var(--row); height: auto; max-width: 100%; padding: 7px 12px; gap: 8px; }
-  /* A button keeps its words on one line (controls.css): a long name wraps inside the chip instead of running off the column. */
-  .project-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  /* One line cut with an ellipsis, as the sidebar card does: a wrapped name filled the heading and pushed the
+     composer below the window. The project menu names it whole. */
+  .project-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mobile-welcome { display: none; }
   /* The machine reads as part of the sentence: no outline, since nothing opens from it. */
   .machine { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
