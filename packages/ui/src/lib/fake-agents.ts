@@ -150,6 +150,13 @@ export class FakeAgents {
   accountAllowed(agentId: string, accountId: string): boolean { const grant = this.grants.find(g => g.accountId === accountId); return !grant || grant.agentIds === null || grant.agentIds.includes(agentId); }
   /** The agent whose own thread this is, as the core's `resident.ownerOf`. */
   ownerOf(threadId: string): string | null { return [...this.sessions.values()].find(s => s.threadId === threadId)?.agentId ?? null; }
+  /** As the core's `threads.archive` restore: a mochi's own thread comes back with its mochi, a built-in's spare copy excepted. */
+  restoreOwner(threadId: string): void {
+    const id = this.ownerOf(threadId), agent = id ? this.profiles.get(id) : undefined;
+    if (!agent || agent.status !== 'archived' || agent.builtin) return;
+    this.profiles.set(agent.id, this.stamp({ ...agent, status: 'active' as const }, agent, 'agent') as AgentProfile);
+    this.bump();
+  }
   /** As the core's `resident.assertPick`: a mochi's own thread takes only a route its settings allow. */
   assertPick(threadId: string, route: Pick<AgentSelection, 'providerId' | 'accountId' | 'model'>): void {
     const owner = this.ownerOf(threadId); if (!owner) return;

@@ -161,8 +161,14 @@ test('an agent thread is never deleted; archiving the agent archives it and the 
   const archived = await client.call('agents.profile.save', { id: agent.id, expectedRevision: agent.revision, value: { ...agent, status: 'archived' } });
   expect(h.core.threads.require(threadId).archived).toBe(true);
   expect((await client.call('agents.snapshot', {})).status[0]!.state).toBe('archived');
-  await client.call('agents.profile.save', { id: agent.id, expectedRevision: archived.revision, value: { ...archived, status: 'active' } });
+  const restored = await client.call('agents.profile.save', { id: agent.id, expectedRevision: archived.revision, value: { ...archived, status: 'active' } });
   expect(h.core.threads.require(threadId).archived).toBe(false);
+  // Restoring its thread from the archived threads brings the mochi back too.
+  await client.call('agents.profile.save', { id: agent.id, expectedRevision: restored.revision, value: { ...restored, status: 'archived' } });
+  expect(h.core.threads.require(threadId).archived).toBe(true);
+  await client.call('threads.archive', { threadId, archived: false });
+  expect(h.core.threads.require(threadId).archived).toBe(false);
+  expect((await client.call('agents.snapshot', {})).profiles.find(profile => profile.id === agent.id)!.status).toBe('active');
 });
 
 test('a mochi thread removed with its project tells the clients, so no snapshot keeps naming it', async () => {

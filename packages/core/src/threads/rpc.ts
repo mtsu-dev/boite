@@ -267,6 +267,9 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     if (principal === 'plugin' && pluginId !== undefined) {
       return archiveForPlugin(core, params.threadId, pluginId);
     }
+    // A mochi's thread comes back with its mochi: its profile rules the thread's archive state (`AgentStore.#edited`).
+    const agent = params.archived === false ? core.workforce.agentOfThread(params.threadId) : null;
+    if (agent?.status === 'archived' && agent.builtin === undefined) core.workforce.setStatus(agent, 'active');
     const thread = core.threads.archive(params.threadId, params.archived !== false, params.onlyIfIdle === true);
     if (!thread.archived) return thread;
     const { pending } = await core.delegation.remote.pendingQuotaStops(thread.id);
