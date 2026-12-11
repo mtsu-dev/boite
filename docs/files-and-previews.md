@@ -8,7 +8,8 @@ page shows what each looks like and where its limits are.
 
 1. Press + under the message box, then Attach files, or drop files on the
    conversation. On a computer, Attach a folder in the same menu adds every
-   file of the folder you pick.
+   file of the folder you pick; the Linux app does not offer it yet, so drop
+   or pick the files themselves there.
 2. Remove any file you added by mistake before you send.
 3. Send the message.
 
