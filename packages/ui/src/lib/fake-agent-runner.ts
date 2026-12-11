@@ -1,4 +1,4 @@
-import type { AgentBrain, AgentProfile, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentWatch, Thread, Turn } from '@boite/contracts';
+import type { AgentBrain, AgentDomainsFile, AgentProfile, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentWatch, Thread, Turn } from '@boite/contracts';
 import type { FakeAgents } from './fake-agents';
 
 /** What the fake core around the agents does for them: their threads and the turns started there. */
@@ -61,4 +61,6 @@ export interface BotParcel {
   /** The rest of its brain folder, as a machine with `features.botMoveBrain` takes it: its notebooks, its open list and the archive of closed items. */
   notebooks?: { name: string; text: string }[];
   open?: { file: string | undefined; archived: readonly string[] };
+  /** Its `domains.json`, when it is a merged mochi that has one. */
+  domains?: AgentDomainsFile;
 }

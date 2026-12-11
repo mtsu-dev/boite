@@ -82,6 +82,8 @@ export interface CoreInfo {
     botMoveBrain?: boolean;
     /** `agents.merge`, `agents.merge.preview|undo` and `AgentStatus.merged`: several bots of this machine become one, and the merge can be undone. */
     botMerge?: boolean;
+    /** `agents.domains.list` and `agents.domain.save`: a merged bot's settings show and edit one card per domain. */
+    botDomains?: boolean;
     threadMachineMove?: boolean;
     /** `threads.listChanges`: a reconnect reads only the threads that changed while it was away. */
     listChanges?: boolean;

@@ -74,7 +74,8 @@ test('a thread asks to entrust a project to an agent; Apply entrusts it and the 
 
   // The agent's settings now show the project.
   await page.evaluate(`window.__boiteTest.workspace.active.showAgents(${JSON.stringify(ids.agent)}, 'settings')`);
-  await page.waitFor(`document.querySelector('[data-testid="agent-project-p-boite"]')?.checked === true`);
+  // Folded, as for any mochi with a checked project: boite reads as a chip with its cross.
+  await page.waitFor(`document.querySelector('[data-testid="agent-project-chip-p-boite"] [data-testid="agent-project-remove-p-boite"]')`);
 }, 60000);
 
 test('a card entrusting many projects scrolls its list and keeps Apply on screen', async () => {

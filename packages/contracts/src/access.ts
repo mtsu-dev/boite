@@ -54,6 +54,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'agents.runtime.get', 'agents.brain.get', // Read the same identity settings and memory shown on its host.
   'agents.checkpoints', // The brain's checkpoints of routines run apart, read as agents.brain.get reads its memory.
   'agents.notebooks.list', 'agents.notebook.get', // The rest of that memory: its notebooks, read as MEMORY.md is.
+  'agents.domains.list', // A merged mochi's domains: the names, roles and rules its notebooks hold, read as the notebooks are.
   'agents.open.list', 'agents.tidy.notes', // Its open list and the notes of its nightly tidies, files and notes of the same memory, read only.
   // A bot's imported picture, drawn on its rows: bounded image bytes the owner stored, named by their hash; no path.
   'agents.picture.get',

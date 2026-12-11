@@ -1,7 +1,7 @@
 /**
- * The projects a mochi looks after, as its settings pick them (AgentProjectPicker.svelte): the machines of its
- * group, each with its projects, a filter over all of them, and per machine "Select all" and "None", which only
- * touch the boxes the filter shows and leave a box its machine locks alone.
+ * The projects a mochi looks after, as its settings pick them (AgentProjectPicker.svelte): the checked ones folded
+ * by machine, and on demand the machines of its group, each with its projects, a filter over all of them, and per
+ * machine "Select all" and "None", which only touch the boxes the filter shows and leave a box its machine locks alone.
  */
 
 export interface PickerProject {
@@ -67,4 +67,17 @@ export function checkShown(checked: readonly string[], machine: Pick<PickerMachi
 export function clearShown(checked: readonly string[], shown: readonly PickerProject[]): string[] {
   const ids = new Set(shown.map(project => project.id));
   return checked.filter(id => !ids.has(id));
+}
+
+/** The checked projects the folded list shows, machine by machine, each machine's in its own order; a machine without one is left out. */
+export function checkedOn(machines: readonly PickerMachine[], checked: readonly string[]): { machine: PickerMachine; projects: PickerProject[] }[] {
+  return machines
+    .map(machine => ({ machine, projects: machine.projects.filter(project => checked.includes(project.id)) }))
+    .filter(entry => entry.projects.length > 0);
+}
+
+/** The machines whose rows the list opens on: those holding a checked project, or every one while none does (a new mochi). */
+export function openOnStart(machines: readonly PickerMachine[], checked: readonly string[]): string[] {
+  const holding = checkedOn(machines, checked).map(entry => entry.machine.id);
+  return holding.length ? holding : machines.map(machine => machine.id);
 }

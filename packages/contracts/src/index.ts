@@ -20,6 +20,7 @@ export * from './agents';
 export * from './agent-mail';
 export { nextAgentOccurrence } from './agent-schedule';
 export * from './agent-memory';
+export * from './agent-domains';
 export * from './agent-open';
 export * from './workflows';
 export * from './workflow-plan';

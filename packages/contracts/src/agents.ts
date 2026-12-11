@@ -3,6 +3,7 @@ import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettin
 import type { AgentRights } from './agent-rights.ts';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
 import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
+import type { AgentDomainsRpcMethods } from './agent-domains';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
 import type { AgentMailbox, AgentMailFilter, AgentMailItem, AgentMailTriage } from './agent-mail';
 
@@ -632,7 +633,7 @@ export interface AgentsSnapshot {
 export interface AgentBrainRoot { path: string; custom: boolean }
 export type AgentDraft<T extends AgentRecord> = Omit<T, keyof AgentRecord>;
 export type AgentSave<T extends AgentRecord> = { id?: string; expectedRevision?: number; value: AgentDraft<T> };
-export interface AgentsRpcMethods {
+export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
   /**
    * `desk` narrows `watches` to one agent's desk, or to none with null: the
    * Agents page asks only the open agent's. Absent: every desk it may read.
