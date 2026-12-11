@@ -506,3 +506,19 @@ test('a device added on this computer says so in lower case, inside the sentence
   expect(added).toContain(` on ${strings.group.thisComputer}`);
   expect(added).not.toContain(strings.machines.local);
 });
+
+test('closing the link brings back a group header the page had scrolled past, and leaves one in view where it is', async () => {
+  await grouped();
+  const card = one('group-card')!;
+  const scrolled = vi.fn();
+  card.scrollIntoView = scrolled;
+  for (const top of [-120, 40]) {
+    one<HTMLButtonElement>('group-add-device')!.click();
+    await vi.waitFor(() => { flushSync(); expect(one('add-device')).not.toBeNull(); });
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ top, bottom: top + 300, left: 0, right: 600, width: 600, height: 300, x: 0, y: top, toJSON: () => ({}) });
+    one<HTMLButtonElement>('add-device-close')!.click();
+    await vi.waitFor(() => { flushSync(); expect(one('add-device')).toBeNull(); });
+    await settle();
+  }
+  expect(scrolled.mock.calls).toEqual([[{ block: 'start' }]]);
+});
