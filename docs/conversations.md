@@ -88,8 +88,10 @@ It is off by default and set on each device; the desktop app does not offer
 it. See [Phone](phone.md) for when the screen may turn off again.
 
 Add a project with the folder button at the top of the sidebar, beside New
-thread, or with Add a project at the end of the Filter menu. The sidebar
-lists threads by project or by recent activity: on a desktop, switch between
+thread, or with Add a project at the end of the Filter menu. Before it adds
+your whole home folder or a disk root, Boite asks you to confirm: an agent there
+could reach every file of the machine, so a folder inside it is usually enough.
+The sidebar lists threads by project or by recent activity: on a desktop, switch between
 Projects and Recent under View in the Filter menu; on a phone, in the list's
 title. Recent puts pinned threads on top, then groups the rest under Today,
 Yesterday and older dates, by when you last wrote in each; a list from a

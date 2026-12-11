@@ -8,6 +8,8 @@
   import { focusInitial, trapModalTab } from '../lib/focus';
   import { workspace } from '../lib/workspace.svelte';
   import { strings } from '../lib/strings';
+  import { fill } from '../lib/i18n.svelte';
+  import { confirm } from '../lib/confirm.svelte';
   import type { Store } from '../lib/store.svelte';
   import Menu from './Menu.svelte';
   let { store }: { store: Store } = $props();
@@ -19,6 +21,8 @@
   let directories = $state<{ name: string; path: string }[]>([]);
   let busy = $state(false);
   let error = $state('');
+  /** The machine's home folder, where a browse with no path starts. */
+  let home: string | null = null;
   let revision = 0;
   let target = $state<Store>();
   const selected = $derived(target ?? store);
@@ -51,6 +55,7 @@
     try {
       const result = await owner.browseProjects(target);
       if (!current()) return;
+      if (target === undefined) home = result.path;
       // A path typed while the folder loaded is the user's: the listing does not overwrite it.
       if (path !== asked) return;
       path = result.path; parent = result.parent; directories = result.directories;
@@ -67,13 +72,27 @@
     if (id === 'manage') { close(); store.showSettings('machines'); return; }
     const next = available.find(m => m.id === id)?.store;
     if (!next || next === selected) return;
-    ++revision; target = next; busy = true; error = ''; directories = []; path = ''; parent = null;
+    ++revision; target = next; busy = true; error = ''; directories = []; path = ''; parent = null; home = null;
     if (next.connection !== 'ready') { busy = false; error = strings.connection.unavailable; return; }
     await browse();
   }
   async function open() {
-    if (busy || !path.trim()) return;
+    const folder = path.trim();
+    if (busy || !folder) return;
+    // The home folder or a whole disk holds every login and file of the machine: an agent there reaches all of it.
+    const wide = whole(folder);
+    if (wide && !await confirm.ask({ title: wide === 'home' ? strings.firstRun.homeTitle : strings.firstRun.rootTitle, body: fill(strings.firstRun.wideBody, { path: folder }), confirmLabel: strings.firstRun.wideConfirm, cancelLabel: strings.common.cancel, danger: true })) return;
     await choose(false);
+  }
+  /** Whether `folder` is the machine's home folder or a disk root (`/`, `C:\`), whatever separators end it. */
+  function whole(folder: string): 'home' | 'root' | null {
+    const bare = (value: string) => value.replace(/[\\/]+$/, '');
+    const trimmed = bare(folder);
+    if (trimmed === '' || /^[A-Za-z]:$/.test(trimmed)) return 'root';
+    if (home === null) return null;
+    const own = bare(home);
+    // A Windows path names the same folder in any case.
+    return (/^[A-Za-z]:/.test(own) ? own.toLowerCase() === trimmed.toLowerCase() : own === trimmed) ? 'home' : null;
   }
   async function native() {
     if (busy) return;
@@ -104,12 +123,13 @@
     if (selected.addsProjects && selected.connection === 'ready') error = '';
   }
   function keydown(event: KeyboardEvent) {
-    if (!store.projectPickerOpen) return;
+    // The confirm over this dialog answers its own keys.
+    if (!store.projectPickerOpen || confirm.current) return;
     if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close(); }
   }
 </script>
 
-<svelte:window onkeydown={keydown} onkeydowncapture={event => { if (store.projectPickerOpen) trapModalTab(event, card); }} />
+<svelte:window onkeydown={keydown} onkeydowncapture={event => { if (store.projectPickerOpen && !confirm.current) trapModalTab(event, card); }} />
 {#if overlay.shown}
   <ModalScrim {overlay} onclose={close} --modal-inset="16px">
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="project-picker-title" tabindex="-1" bind:this={card} data-testid="project-picker">

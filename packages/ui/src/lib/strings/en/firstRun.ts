@@ -6,6 +6,11 @@ export const strings = {
     add: 'Add',
     deviceOlderCore: 'This machine runs a Boite too old to add a project from this device. Update it in Settings, Machines and updates, or add the project from the app on that machine.',
     pathPlaceholder: 'Absolute path of the folder',
+    /** Asked before the home folder or a whole disk becomes a project. {path} is the folder. */
+    homeTitle: 'Add your whole home folder?',
+    rootTitle: 'Add the whole disk?',
+    wideBody: 'An agent working in this project could reach every file in {path}, your logins and settings included. A folder inside it is usually enough.',
+    wideConfirm: 'Add anyway',
     /** The agents a first run offers, as one choice. */
     agents: 'Agents',
     /** The three steps a first run shows, the first one to take now. */
