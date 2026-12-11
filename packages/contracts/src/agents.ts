@@ -3,6 +3,7 @@ import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettin
 import type { AgentRights } from './agent-rights.ts';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
 import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
+import type { AgentDomainsRpcMethods } from './agent-domains';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
 import type { AgentMailbox, AgentMailFilter, AgentMailItem, AgentMailTriage } from './agent-mail';
 
@@ -338,6 +339,17 @@ export interface AgentQueuedMove {
  * core and the fake client refuse past it before anything moves.
  */
 export const MOVE_BRAIN_MAX = 96_000;
+/** The entries one look at work folders reads (`WorkFolderCount`): files, folders and links together, a merge's folders summed. */
+export const WORK_FOLDER_COUNT_MAX = 20_000;
+/**
+ * A mochi's work folder (`agent-workspaces/<id>/agent-<id>` under the data
+ * folder), where its thread runs, its tools write and its routines' commands
+ * run: it stays on its machine when the mochi moves or merges. Read without
+ * following a link: `files` counts every entry but folders, a link as one file,
+ * `bytes` the size of its plain files. `more`: the look stopped after
+ * `WORK_FOLDER_COUNT_MAX` entries with more to read, so both are floors.
+ */
+export interface WorkFolderCount { files: number; bytes: number; more: boolean }
 /**
  * What a move of a mochi would take and leave (`agents.move.preview`), for the
  * confirmation the owner reads before the click. Nothing is written.
@@ -367,8 +379,15 @@ export interface AgentMovePreview {
    * when too large to travel; `merged` the names of the mochis it was made of
    * while its merge may still be undone here, which the move ends;
    * `messages` the messages of its conversation older than the excerpts that go.
+   * `workFolder`: its work folder, which stays here, with its path on this
+   * machine; absent when it is missing or holds no file. `checks`: the names
+   * of its routines that run a command (`check`), which go with it and run
+   * there in a new, empty work folder. Both absent from an older core.
    */
-  left: { triggers: number; mailboxes: number; connectors: number; decisions: number; threads: number; grants: number; picture: boolean; merged: string[]; messages: number };
+  left: {
+    triggers: number; mailboxes: number; connectors: number; decisions: number; threads: number; grants: number; picture: boolean; merged: string[]; messages: number;
+    workFolder?: WorkFolderCount & { path: string }; checks?: string[];
+  };
   /** Why the brain cannot go as it is, naming the file, or null: a file or the whole past the caps, a link, a name the target cannot write. */
   problem: string | null;
 }
@@ -439,6 +458,15 @@ export interface AgentMergePlan {
    * older core, whose plan has a `rules` problem instead.
    */
   rules?: { characters: number; max: number; shared: number; split: boolean };
+  /**
+   * The old mochis' work folders, which stay where they are while the merged
+   * mochi starts in an empty one of its own: summed over those holding a file,
+   * `mochis` how many, read within one `WORK_FOLDER_COUNT_MAX`. Absent when
+   * none holds one, or from an older core.
+   */
+  workFolders?: WorkFolderCount & { mochis: number };
+  /** How many of the routines it keeps run a command (`check`), which runs in its new folder from then on. Absent when none, or from an older core. */
+  checks?: number;
   /** Empty when the merge may go. */
   problems: AgentMergeProblem[];
 }
@@ -605,7 +633,7 @@ export interface AgentsSnapshot {
 export interface AgentBrainRoot { path: string; custom: boolean }
 export type AgentDraft<T extends AgentRecord> = Omit<T, keyof AgentRecord>;
 export type AgentSave<T extends AgentRecord> = { id?: string; expectedRevision?: number; value: AgentDraft<T> };
-export interface AgentsRpcMethods {
+export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
   /**
    * `desk` narrows `watches` to one agent's desk, or to none with null: the
    * Agents page asks only the open agent's. Absent: every desk it may read.

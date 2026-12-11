@@ -366,7 +366,7 @@
           </div>
         {/if}
       </div>
-      <AgentSheet {view} {agent} {pane} onclose={() => { pane = null; }} />
+      <AgentSheet {view} {agent} {pane} onclose={() => { pane = null; }} onpane={next => { pane = next; }} />
     {:else if thread}
       <!-- A thread the snapshot does not name yet, a moment after the agent was created. -->
       <div class="agents-chat"><ChatView {store} /></div>

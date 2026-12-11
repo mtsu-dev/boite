@@ -146,6 +146,10 @@ fieldset.card { border: 0; padding: var(--settings-padding); }
 .agent-field textarea { resize: vertical; min-height: 64px; font-family: inherit; line-height: 1.6; }
 .agent-field .hint { font-weight: 400; }
 .agent-field .agent-projects-hint { margin: 8px 0 0; font-size: var(--text-xs); }
+/* What Boite wrote at a merge, folded under the common rules it starts. */
+.agent-merge-text { margin-top: -8px; min-width: 0; }
+.agent-merge-text summary { width: fit-content; cursor: pointer; font-size: var(--text-xs); }
+.agent-merge-text pre { margin: 8px 0 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-surface-2); color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-project-machine + .agent-project-machine { margin-top: 8px; }
 .agent-project-machine > .hint { margin: 0 0 8px; }
 .agent-project-machine .agent-chip-check { max-width: 100%; }

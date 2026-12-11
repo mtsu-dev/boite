@@ -51,9 +51,9 @@ test('codex: light adds the skills and optional-tool switches, neutral turns hoo
 });
 
 test('antigravity: a tool list goes as enabledTools beside the workflow switch', () => {
-  expect(antigravitySessionMeta('1.5.2', mode(antigravity, 'light'))).toEqual({ antigravity: { disabledTools: ['run_workflow'],
+  expect(antigravitySessionMeta('1.5.2', mode(antigravity, 'light'))).toEqual({ antigravity: { disabledTools: ['run_workflow', 'invoke_subagent'],
     enabledTools: ['run_command', 'view_file', 'create_file', 'edit_file', 'find_file', 'search_directory', 'list_directory'] } });
-  expect(antigravitySessionMeta('1.5.2', mode(antigravity, 'neutral'))).toEqual({ antigravity: { disabledTools: ['run_workflow'] } });
+  expect(antigravitySessionMeta('1.5.2', mode(antigravity, 'neutral'))).toEqual({ antigravity: { disabledTools: ['run_workflow', 'invoke_subagent'] } });
   expect(antigravitySessionMeta('1.5.2', mode(antigravity, { tools: ['view_file'] }))?.antigravity.enabledTools).toEqual(['view_file']);
   expect(antigravitySessionMeta('1.5.2', TOOL_FREE_CONTEXT)?.antigravity.enabledTools).toEqual([]);
   expect(antigravitySessionMeta('1.4.1', mode(antigravity, 'neutral'))).toBeUndefined();

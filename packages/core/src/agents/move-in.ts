@@ -7,12 +7,13 @@
 import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { AGENT_OPEN_FILE, isAgentPicture, type AgentProfile, type AgentRuntimeConfig, type AgentSelection, type AgentSession, type CoordinationPeer, type MoveNotice, type Os, type ThreadSummary } from '@boite/contracts';
+import { AGENT_OPEN_FILE, isAgentPicture, resolveModelSelection, type AgentProfile, type AgentRuntimeConfig, type AgentSelection, type AgentSession, type CoordinationPeer, type MoveNotice, type Os, type ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, refused } from '../errors.ts';
+import type { ProviderProbe } from '../providers/probe.ts';
 import { movedHistoryRows } from '../threads/move-history.ts';
 import { machineArg } from '../threads/group-spawn.ts';
-import { checkEffort, selectionFor } from '../threads/selection.ts';
+import { defaultModel, knownModels } from '../threads/selection.ts';
 import { MOVE_NOTE_PREFIX, withLoad } from '../threads/records.ts';
 import { rewriteBrainFile } from './brain-files.ts';
 import { defaultAccount, BUILTIN_TEXT } from './builtin.ts';
@@ -45,6 +46,8 @@ export class BotArrivals {
   os: Os = hostOs();
   /** The brains arriving here, staged until their move writes them. */
   readonly #staging: BrainStaging;
+  /** Reads an account's models when none is known here yet; wired by `modules.ts` through `BotMoves.useProbe`. */
+  #probe: ProviderProbe | null = null;
   constructor(core: Core, store: AgentStore, createThread: (agent: AgentProfile, lost: AgentSession | null) => AgentSession) {
     this.#core = core;
     this.#store = store;
@@ -57,6 +60,8 @@ export class BotArrivals {
       catch (error) { core.log('warn', `agent move ${row.key} left unfinished: ${messageOf(error)}`); }
     }
   }
+
+  useProbe(probe: ProviderProbe): void { this.#probe = probe; }
 
   /**
    * `bot.move` from a member: the bot is created here, or the answer it got
@@ -213,11 +218,12 @@ export class BotArrivals {
     this.#routines(profile.id, payload.routines, now);
     const thread = this.#seed(session.threadId, payload.history);
     const open = manifest?.files.find(file => file.path === AGENT_OPEN_FILE);
+    const fromOs = this.#core.group.view('owner')?.cores.find(entry => entry.coreId === peer.coreId)?.os;
     const notice: MoveNotice = {
       from: { projectId: payload.from.coreId, name: peer.name, cwd: `${peer.name}:${thread.cwd}` },
       to: { projectId: self, name: here, cwd: thread.cwd },
       note: moveNote({
-        from: peer.name, to: here, at: now, machine: machineArg(this.#core, peer), left: payload.left,
+        from: peer.name, to: here, at: now, machine: machineArg(this.#core, peer), left: payload.left, os: { from: fromOs, to: this.os },
         brain: manifest === null ? null : brainCounts(manifest.files, open === undefined ? null : this.#blob(peer, payload.requestId, open.sha).toString('utf8')),
       }),
       at: now,
@@ -441,21 +447,35 @@ export class BotArrivals {
    * The same provider on this machine's signed-in account for it, with the
    * model and level it ran when this machine lists them; else this machine's
    * default route. Refused before anything is written when nothing can run it.
+   * After a restart an agent that lists its own models has none in memory: the
+   * list its last read saved stands for it (`knownModels`). With none saved
+   * either, the list is read now and the move is refused until it is there.
    */
   #route(wanted: BotMovePayload['profile']['selection'], name: string, here: string): AgentSelection {
     const same = defaultAccount(this.#core, wanted.providerId);
     const account = same ?? defaultAccount(this.#core);
     if (account === undefined) throw refused(`agents.move: ${here} has no signed-in account to run ${name}; sign in there first`, { field: 'machine', expected: 'a signed-in account' });
     const descriptor = this.#core.providers.require(account.providerId);
-    const fallback = descriptor.models.find(model => model.default)?.id ?? descriptor.models[0]?.id ?? null;
-    let model = fallback, effort: string | null = null;
-    const selected = same === undefined ? undefined : selectionFor(descriptor, account.id, wanted.model, wanted.effort);
+    const known = knownModels(this.#core, descriptor, account.id);
+    const listed = known ?? descriptor.models;
+    let model = defaultModel(descriptor) ?? listed.find(entry => entry.default === true)?.id ?? listed[0]?.id ?? null;
+    let effort: string | null = null;
+    const selected = same === undefined ? undefined : resolveModelSelection(listed, wanted.model, wanted.effort);
     if (selected) {
       model = selected.model.id;
-      try { effort = checkEffort(descriptor, account.id, model, selected.effort); } catch { effort = null; }
+      effort = selected.model.effort?.levels.some(level => level.id === selected.effort) === true ? selected.effort : null;
     }
-    if (model === null) throw refused(`agents.move: ${here} has no model to run ${name} on ${descriptor.name}; sign in there first`, { field: 'machine' });
-    return { providerId: account.providerId, accountId: account.id, model, effort, permissionMode: wanted.permissionMode };
+    if (model !== null) return { providerId: account.providerId, accountId: account.id, model, effort, permissionMode: wanted.permissionMode };
+    if (known === null) {
+      const probe = this.#probe;
+      if (probe !== null) {
+        probe({ providerId: descriptor.id, accountId: account.id })
+          .catch(error => this.#core.log('warn', `agents.move: reading the models of ${descriptor.name} for ${name}: ${messageOf(error)}`));
+      }
+      const next = probe === null ? `open the model picker there so it reads them, then move ${name} again` : `it is reading them now, so move ${name} again in a moment`;
+      throw refused(`agents.move: ${here} has not read the models ${descriptor.name} offers there since it started; ${next}`, { field: 'machine', providerId: descriptor.id, reason: 'models-unread' });
+    }
+    throw refused(`agents.move: ${here} lists no model of ${descriptor.name} to run ${name}; check ${descriptor.name} in Settings > Providers there`, { field: 'machine', providerId: descriptor.id });
   }
 
   /** The carried excerpts as finished turns of the new thread, which its first turn sends to a fresh session (`continuationInput`). */

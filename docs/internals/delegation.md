@@ -67,7 +67,9 @@ lists the presets, the fields and what each provider honours.
 Boite subagents replace the providers' own. Claude starts with its `Agent`,
 `Task` and `Workflow` tools disallowed, Codex with `features.multi_agent` and
 `features.multi_agent_v2` off, the shipped OpenCode descriptor denies its
-`task` permission, and Grok starts with `GROK_SUBAGENTS=0` and
+`task` permission, Antigravity from 1.4.2 starts with `invoke_subagent` in its
+`_meta.antigravity.disabledTools` (which also leaves out its browser subagent
+and keeps `/swarm` from adding workers), and Grok starts with `GROK_SUBAGENTS=0` and
 `GROK_WORKFLOWS=0`, which its CLI honours in `grok agent stdio` as in its TUI.
 Muse Code turns its own off only through `run.subagent_delegation_mode` in the
 user's `settings.json`, which Boite does not rewrite, so a Muse conversation

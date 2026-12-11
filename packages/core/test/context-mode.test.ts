@@ -54,6 +54,8 @@ test('each provider starts a preset with what it can leave out and records what 
   expect(() => checkContext(antigravity, { drop: ['instructions'] })).toThrow('context.instructions: Antigravity always starts with its own instruction files; on it, drop only guides');
   expect(() => checkContext(antigravity, { drop: ['mcp'] })).toThrow('context.mcp: Antigravity keeps the servers of its mcp_config.json; on it, drop only guides');
   expect(() => checkContext(antigravity, { preset: 'neutral', drop: ['hooks'] })).toThrow('context.hooks');
+  // Its own subagent tool is off in every session, so no tool list can bring it back.
+  expect(() => checkContext(antigravity, { tools: ['view_file', 'invoke_subagent'] })).toThrow('context.tools: invoke_subagent is not a Antigravity tool');
   // An agent that leaves out nothing of its own still drops the guides and takes rules.
   expect(checkContext(grok, 'neutral')).toEqual({ label: 'neutral', ...base, instructions: true, mcp: true, hooks: true, tools: null });
   expect(checkContext(grok, { drop: ['guides'], rules: 'Be neutral.' })).toMatchObject({ guides: false, rules: 'Be neutral.' });

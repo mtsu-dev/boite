@@ -25,6 +25,7 @@ import { DECISION_SCENARIOS } from './decisions.ts';
 import { MOCHI_MEMORY_SCENARIOS } from './mochi-memory.ts';
 import { MOCHI_MAIL_SCENARIOS } from './mochi-mail.ts';
 import { MERGE_SCENARIOS } from './merge.ts';
+import { DOMAIN_SCENARIOS } from './domains.ts';
 import { MOVE_PREVIEW_SCENARIOS } from './move-preview.ts';
 import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
 import { REWIND_SCENARIOS } from './rewind.ts';
@@ -336,6 +337,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MOCHI_MEMORY_SCENARIOS,
   ...MOCHI_MAIL_SCENARIOS,
   ...MERGE_SCENARIOS,
+  ...DOMAIN_SCENARIOS,
   ...MOVE_PREVIEW_SCENARIOS,
   ...THREAD_SNOOZE_SCENARIOS,
   ...REWIND_SCENARIOS,

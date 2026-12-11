@@ -3,6 +3,7 @@ import type { Core } from './core.ts';
 import { requireAgent } from './threads/agentless.ts';
 import { registerPersistentAgents } from './agents/store.ts';
 import { registerNotebookMethods } from './agents/notebooks.ts';
+import { registerDomainMethods } from './agents/domains.ts';
 import { registerOpenMethods } from './agents/open-items.ts';
 import { registerTidyMethods } from './agents/tidy.ts';
 import { approveAgent, createAgent } from './agents/create.ts';
@@ -76,6 +77,7 @@ export function registerModules(core: Core): void {
   core.router.register('core.desktopUpdateStatus', () => core.desktopUpdates.snapshot());
   registerPersistentAgents(core);
   registerNotebookMethods(core);
+  registerDomainMethods(core);
   registerOpenMethods(core);
   registerTidyMethods(core);
   core.router.register('brain.status', () => core.brain.status());
@@ -132,6 +134,7 @@ export function registerModules(core: Core): void {
   core.threads.spawns.useProbe(probe);
   core.delegation.remote.useProbe(probe);
   core.workforce.builtins.useProbe(probe);
+  core.workforce.moves.useProbe(probe);
   // A child on another machine of the group is read and steered there.
   core.router.register('delegation.result', params => (core.delegation.remote.child(params.threadId, params.agentId) ? core.delegation.remote.read(params) : core.delegation.resultPage(params)));
   core.router.register('delegation.wait', (params, ctx) => core.delegation.wait(params, ctx.connection));

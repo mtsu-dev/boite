@@ -1,7 +1,8 @@
 import { expect, spyOn, test } from 'bun:test';
 import { browserEngineOf, checkSettingsPatch } from '@boite/contracts';
 import { assertAllowed } from '../src/access.ts';
-import { findChromium, profileIdentity } from '../src/browser/chromium.ts';
+import { browserBrand, findChromium, profileIdentity } from '../src/browser/chromium.ts';
+import { withBrowserAdvice } from '../src/browser/challenge.ts';
 import { BrowserEngines } from '../src/browser/engines.ts';
 import { BrowserHost } from '../src/browser/host.ts';
 import { Cdp } from '../src/browser/cdp.ts';
@@ -18,6 +19,23 @@ test('profile User-Agent preserves the default, appends a suffix or replaces the
   expect(profileIdentity(native, { mode: 'suffix', value: ' Bounty/1 ' })).toEqual({ ...native, userAgent: `${native.userAgent} Bounty/1` });
   expect(profileIdentity(native, { mode: 'replace', value: 'Research/1' })).toEqual({ ...native, userAgent: 'Research/1' });
   expect(native.userAgent).toBe('Mozilla/5.0 Chrome/154.0.0.0');
+});
+
+test('a browser that names no vendor, as Chrome for Testing does, is named with what its owner can install instead', () => {
+  const identity = (brands: { brand: string; version: string }[], fullVersionList?: { brand: string; version: string }[]) =>
+    ({ userAgent: 'Mozilla/5.0 Chrome/156.0.0.0', metadata: { brands, ...(fullVersionList ? { fullVersionList } : {}) } });
+  const testBuild = identity([{ brand: 'Not:A-Brand', version: '8' }, { brand: 'Chromium', version: '156' }], [{ brand: 'Not:A-Brand', version: '8.0.0.0' }, { brand: 'Chromium', version: '156.0.8078.4' }]);
+  const chrome = identity([{ brand: 'Chromium', version: '158' }, { brand: 'Not.A/Brand', version: '24' }, { brand: 'Google Chrome', version: '158' }],
+    [{ brand: 'Chromium', version: '158.0.8127.107' }, { brand: 'Not.A/Brand', version: '24.0.0.0' }, { brand: 'Google Chrome', version: '158.0.8127.107' }]);
+  expect(browserBrand(testBuild)).toEqual({ name: 'Chromium', version: '156.0.8078.4', vendor: false });
+  expect(browserBrand(chrome)).toEqual({ name: 'Google Chrome', version: '158.0.8127.107', vendor: true });
+  // Without the detailed hints, the major version its brands give.
+  expect(browserBrand(identity([{ brand: 'Microsoft Edge', version: '158' }, { brand: 'Chromium', version: '158' }]))).toEqual({ name: 'Microsoft Edge', version: '158', vendor: true });
+  expect(browserBrand(identity([{ brand: 'Not)A;Brand', version: '99' }]))).toBeNull();
+  const refused = 'Akamai refused this browser and offers no check to pass; ask the user to open the page in the panel';
+  expect(withBrowserAdvice(refused, testBuild)).toBe(`${refused}; this machine's browser is Chromium 156.0.8078.4, which names no vendor, as Chrome for Testing does, and some sites refuse it: once Google Chrome stable is installed there, Boite uses it unless BOITE_BROWSER names another`);
+  expect(withBrowserAdvice(refused, chrome)).toBe(refused);
+  expect(withBrowserAdvice(refused, null)).toBe(refused);
 });
 
 test('profile settings keep User-Agent modes, normalize empty to absent and refuse injected headers', () => {

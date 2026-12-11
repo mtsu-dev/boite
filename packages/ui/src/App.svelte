@@ -338,7 +338,7 @@
   // process to quit; a browser tab keeps its own Ctrl+Q.
   const quitHint = new Closing();
   let quitting = $state(false);
-  const requestQuit = desktopQuit(() => closingStores(workspace.machines), () => { quitting = true; });
+  const requestQuit = desktopQuit(() => closingStores(workspace.machines, workspace.primary), () => { quitting = true; });
   onMount(() => { if (inShell) return installQuitGuard(() => requestQuit({ reveal: true }), error => { store.error = String(error); }); });
   // The `zoom-wheel` chord, unbound by default, zooms the interface as `Ctrl+=` does (`lib/zoom.ts`), and
   // follows the Keyboard page and the file as the keys do; a browser tab keeps its own wheel.

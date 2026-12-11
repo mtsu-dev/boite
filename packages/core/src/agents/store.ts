@@ -2,15 +2,14 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_HANDOFF_MAX, AGENT_MORNING_TIME, agentMorningRoutine, builtinSettingRefusal, isAgentPicture, turnIsNews } from '@boite/contracts';
 import type {
-  AccountId, AgentBrain, AgentBuiltin, AgentCheckpoint, AgentProfile, AgentRoutine, AgentSave, AgentSession, AgentStatus, AgentWatch, AgentsSnapshot, ModelInfo, RpcParams, RpcResult, ThreadSummary, Turn,
+  AgentBrain, AgentBuiltin, AgentCheckpoint, AgentProfile, AgentRoutine, AgentSave, AgentSession, AgentStatus, AgentWatch, AgentsSnapshot, RpcParams, RpcResult, ThreadSummary, Turn,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import type { Connection } from '../router.ts';
-import { botDefaultModel, checkModel, checkEffort, agentProvider, listsModel, modelsFor, PROBED_PROTOCOLS, selectionFor } from '../threads/selection.ts';
-import { probedModelsOf } from '../drivers/index.ts';
-import { readSavedCatalog } from '../providers/saved-catalogs.ts';
+import { botDefaultModel, checkModel, checkEffort, agentProvider, knownModels, listsModel, selectionFor } from '../threads/selection.ts';
 import { withLoad } from '../threads/records.ts';
+import { workFolderOf } from './work-folder.ts';
 import { AgentsRepository } from './repository.ts';
 import { AgentEntrustments } from './entrust.ts';
 import { ResidentAgents } from './resident.ts';
@@ -271,7 +270,7 @@ export class AgentStore {
   /** One thread per agent, projectless, in its own folder of the data directory. */
   #createThread(agent: AgentProfile, lost: AgentSession | null): AgentSession {
     this.resident.brain(agent.id);
-    const directory = join(this.core.dataDir, 'agent-workspaces', agent.id, `agent-${agent.id}`);
+    const directory = workFolderOf(this.core.dataDir, agent.id);
     mkdirSync(directory, { recursive: true });
     const created = this.records.transaction(() => {
       if (lost) this.records.remove('session', lost.id);
@@ -658,23 +657,11 @@ export class AgentStore {
     }
     const account = this.core.journal.getAccount(agent.selection.accountId);
     if (account === null || account.providerId !== provider.id) return `Its account is gone; choose another account for ${agent.name}.`;
-    const listed = agent.selection.model === null || provider.models.length === 0 ? null : this.#listedModels(provider, account.id);
+    const listed = agent.selection.model === null || provider.models.length === 0 ? null : knownModels(this.core, provider, account.id);
     if (listed !== null && !listsModel(provider, listed, agent.selection.model!)) {
       return `${provider.name} no longer lists ${agent.selection.model}; choose another model for ${agent.name} in its settings.`;
     }
     return null;
-  }
-
-  /**
-   * The models an account is known to list. An agent that owns its list has
-   * none read after a restart until something probes it: the list saved by the
-   * last read stands for it, as in the picker, and with no saved list nothing
-   * is known, so no model counts as gone.
-   */
-  #listedModels(provider: ReturnType<typeof agentProvider>, accountId: AccountId): ModelInfo[] | null {
-    if (!PROBED_PROTOCOLS.includes(provider.protocol) || probedModelsOf(provider.protocol, provider.id, accountId) !== null) return modelsFor(provider, accountId);
-    const saved = readSavedCatalog(this.core, provider.id, accountId);
-    return saved === null ? null : [...saved.models, ...provider.models];
   }
 
   /**

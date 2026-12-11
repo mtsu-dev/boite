@@ -47,8 +47,12 @@ Edge, Chromium or Brave. Edge ships with Windows 10 and 11, so a Windows
 machine always has one. Boite installs nothing. A machine without any says so
 in the panel. Google Chrome comes first when it is installed: sites that check
 for bots trust a regular Chrome release more than Chromium or Chrome for
-Testing. The browser draws on the machine's graphics card when it can, as
-Chrome with a window does.
+Testing, the build Playwright installs, and some refuse those two outright.
+When a site refuses the page and the browser is one of them, the agent is told
+which browser it was and to install Google Chrome instead; to see which
+browser a machine uses, ask the agent. On a server, see
+[The agent's browser](server.md#the-agents-browser). The browser draws on the
+machine's graphics card when it can, as Chrome with a window does.
 
 To use a specific browser, set `BOITE_BROWSER` to its executable in the
 environment Boite starts with. On Windows it applies to the profiles whose

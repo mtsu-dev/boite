@@ -44,13 +44,14 @@ import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AGENT_OPEN_FILE, MOVE_BRAIN_MAX, type AgentMovePreview, type AgentMoveResult, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSession,
-  type CoordinationPeer, type Os, type RpcParams, type ThreadSummary,
+  type CoordinationPeer, type Os, type RpcParams, type ThreadSummary, type WorkFolderCount,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { moveHistory, type MoveHistory } from '../threads/move-history.ts';
 import { PeerGone, PeerRefusal } from '../coordination-wire.ts';
+import type { ProviderProbe } from '../providers/probe.ts';
 import { machineArg, memberNamed } from '../threads/group-spawn.ts';
 import { remoteGrant } from './group-bots.ts';
 import { brainCounts, isSha, packPieces, piecesPayload, plainBrain, readBrain } from './move-brain.ts';
@@ -62,6 +63,7 @@ import {
 import { rootThread } from './spend.ts';
 import type { AgentStore } from './store.ts';
 import { object, text } from './validation.ts';
+import { countWorkFolder, workFolderOf } from './work-folder.ts';
 
 /** How many times one round sends the blobs the target says it lacks, then asks again. */
 const MISSING_TRIES = 3;
@@ -116,6 +118,9 @@ export class BotMoves {
   /** This machine's system, whose names and path lengths a brain arriving here must suit; a test sets another. */
   get os(): Os { return this.#arrivals.os; }
   set os(os: Os) { this.#arrivals.os = os; }
+
+  /** Wired by `modules.ts` once the probe exists: a bot arriving on an account whose models are not read yet reads them. */
+  useProbe(probe: ProviderProbe): void { this.#arrivals.useProbe(probe); }
 
   /** Whether this bot is on its way to another machine, or waits to leave: its routines, events and facts wait (`AgentRuntime.attempt`). */
   moving(agentId: string): boolean { return this.#moving.has(agentId) || this.#queued.has(agentId); }
@@ -193,7 +198,9 @@ export class BotMoves {
     const history = thread === null ? { messages: [], omitted: 0 } : moveHistory(this.#core.journal, thread.id);
     const empty: AgentMovePreview['brain'] = { files: 0, bytes: 0, notebooks: 0, skills: 0, openItems: 0, runs: 0, others: 0 };
     let brain = empty, plain = true, problem: string | null = null;
-    let left = this.#left(agent, history, false);
+    // Its work folder, read once for the window and the payload it checks.
+    const work = this.#workFolder(agent.id);
+    let left = this.#left(agent, history, false, work);
     const root = this.#store.resident.brainRoot().path;
     const folder = this.#store.resident.brainPath(agent.id);
     try {
@@ -205,7 +212,7 @@ export class BotMoves {
         plain = plainBrain(read.manifest.files);
       }
       // What else refuses the move before it starts: too many facts, a payload past its bound.
-      left = this.#payload(agent, history, peer, 'preview', false).payload.left ?? left;
+      left = this.#payload(agent, history, peer, 'preview', false, work).payload.left ?? left;
     } catch (error) { problem = messageOf(error); }
     return { brain, plain, left, problem };
   }
@@ -216,8 +223,8 @@ export class BotMoves {
     return this.#core.group.view('owner')?.cores.find(entry => entry.coreId === peer.coreId)?.os ?? 'windows';
   }
 
-  /** What stays on this machine when the bot leaves, counted for the move window and its arrival note. */
-  #left(agent: AgentProfile, history: MoveHistory, picture: boolean): MoveLeft {
+  /** What stays on this machine when the bot leaves, counted for the move window and its arrival note. `work`: its work folder as `#workFolder` read it. */
+  #left(agent: AgentProfile, history: MoveHistory, picture: boolean, work: WorkFolderCount | null): MoveLeft {
     const id = agent.id;
     const desk = new Set([
       ...this.#store.projects.watchesOf(id).map(watch => watch.threadId),
@@ -234,7 +241,15 @@ export class BotMoves {
       picture,
       merged: this.#store.merges.madeOf(id),
       messages: history.omitted,
+      ...(work === null ? {} : { workFolder: { path: workFolderOf(this.#core.dataDir, id), ...work } }),
+      // Its routines go, but their commands ran in the work folder that stays: the window and its note name them.
+      checks: this.#store.records.list('routine').filter(routine => routine.agentId === id && routine.check?.trim()).map(routine => routine.name),
     };
+  }
+
+  /** Its work folder, counted within one look's bound; null when missing or holding no file. */
+  #workFolder(agentId: string): WorkFolderCount | null {
+    return countWorkFolder(workFolderOf(this.#core.dataDir, agentId));
   }
 
   // -- a move that waits for the bot's turn to end ------------------------------
@@ -336,6 +351,9 @@ export class BotMoves {
     const unfinished = `${MOVING_OUT}${requestId}`;
     this.#core.journal.setSetting(unfinished, { agentId: agent.id, machine: peer.coreId });
     let legacy = false;
+    // Its work folder as the first request counted it: what is left behind is told once.
+    const kept = first.payload.left?.workFolder;
+    const work: WorkFolderCount | null = kept === undefined ? null : { files: kept.files, bytes: kept.bytes, more: kept.more };
     for (let round = 0; ; round += 1) {
       if (!legacy && sent.payload.tree !== undefined) {
         try { await this.#upload(peer, requestId, sent.blobs, [...sent.blobs.keys()], true); }
@@ -343,12 +361,12 @@ export class BotMoves {
           if (!(error instanceof PeerRefusal) || !error.message.startsWith(OLD_CORE)) throw this.#failure(peer, error);
           // A target older than the whole brain: the three files it takes, when they are all there is.
           legacy = true;
-          sent = this.#payload(this.#store.records.get('profile', agent.id), sent.payload.history, peer, requestId, true);
+          sent = this.#payload(this.#store.records.get('profile', agent.id), sent.payload.history, peer, requestId, true, work);
         }
       }
       const receipt = await this.#round(agent, peer, sent);
       let now: Outgoing;
-      try { now = this.#payload(this.#store.records.get('profile', agent.id), sent.payload.history, peer, requestId, legacy); }
+      try { now = this.#payload(this.#store.records.get('profile', agent.id), sent.payload.history, peer, requestId, legacy, work); }
       catch (error) {
         throw refused(`agents.move: ${agent.name} changed while it moved: ${messageOf(error)}; the mochi stays here, and the same requestId finishes the move once that is fixed`, { field: 'agentId', requestId, reason: 'facts-arriving' });
       }
@@ -486,9 +504,9 @@ export class BotMoves {
    * The bot as a move carries it, read now. `legacy`: for a target older than
    * `features.botMoveBrain`, the three files it takes in the payload itself,
    * refused when the brain holds anything else. `peer` null: the preview's,
-   * with no machine named yet.
+   * with no machine named yet. `work`: its work folder, read once per move.
    */
-  #payload(agent: AgentProfile, history: MoveHistory, peer: CoordinationPeer | null, requestId: string, legacy: boolean): Outgoing {
+  #payload(agent: AgentProfile, history: MoveHistory, peer: CoordinationPeer | null, requestId: string, legacy: boolean, work = this.#workFolder(agent.id)): Outgoing {
     const self = this.#core.group.selfId();
     const name = this.#core.group.view('owner')?.cores.find(entry => entry.coreId === self)?.name ?? self;
     const projectIds = (agent.projectIds ?? []).map(id => {
@@ -542,13 +560,13 @@ export class BotMoves {
     // The text a bot carries must fit; its picture rides along only in the room left, since the sealed body has one bound
     // (MAX_BODY). One that does not fit stays behind and the bot wears its robot there, unless that machine already holds it.
     const { picture, ...profile } = payload.profile;
-    const bytes = Buffer.byteLength(JSON.stringify({ ...payload, profile, left: this.#left(agent, history, false) }));
+    const bytes = Buffer.byteLength(JSON.stringify({ ...payload, profile, left: this.#left(agent, history, false, work) }));
     if (bytes > MOVE_PAYLOAD_MAX) {
       throw refused(`agents.move: ${agent.name} comes to ${bytes} bytes, more than the ${MOVE_PAYLOAD_MAX} a move carries; shorten its instructions${legacy ? ' or its brain files' : ''} first`, { field: 'agentId', bytes, max: MOVE_PAYLOAD_MAX });
     }
     const dropped = picture !== undefined && bytes + Buffer.byteLength(JSON.stringify({ picture })) > MOVE_PAYLOAD_MAX;
     if (dropped) this.#core.log('info', `agent ${agent.id}: its picture is too large to travel with a move; the target machine draws its robot unless it holds the picture`);
-    const left = legacy ? {} : { left: this.#left(agent, history, dropped) };
+    const left = legacy ? {} : { left: this.#left(agent, history, dropped, work) };
     return { payload: { ...payload, ...(dropped ? { profile } : {}), ...left }, blobs };
   }
 

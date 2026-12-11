@@ -31,6 +31,12 @@ test('mochi settings save local and remote projects separately on desktop and ph
   })()`);
   const remote = id(`agent-project-${grant}`);
   const local = id(`agent-project-${grant.slice(grant.indexOf('/') + 1)}`);
+  // Folded, the settings show Mira's checked project alone; unfolding opens the machine holding it, and the other one's row opens on a click.
+  await page.waitFor(`document.querySelector('${id(`agent-project-chip-${grant.slice(grant.indexOf('/') + 1)}`)}') && document.querySelector('${id('agent-projects-toggle')}')?.getAttribute('aria-expanded') === 'false'`);
+  await page.click(id('agent-projects-toggle'));
+  const row = id(`agent-project-open-${grant.slice(0, grant.indexOf('/'))}`);
+  await page.waitFor(`document.querySelector('${local}')?.checked && document.querySelector('${row}')?.getAttribute('aria-expanded') === 'false' && !document.querySelector('${remote}')`);
+  await page.click(row);
   await page.waitFor(`document.querySelector('${remote}') && document.querySelector('${local}')?.checked`);
   await page.click(remote);
   const saved = `(async () => {

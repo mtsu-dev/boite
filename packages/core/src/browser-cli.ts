@@ -4,6 +4,7 @@ import { browserActionError, browserDownloadName, type BrowserNetworkCall, type 
 import type { CoreClient } from './client.ts';
 import type { CliIo } from './cli.ts';
 import { BROWSER_HEADERS } from './browser/network.ts';
+import { vendorlessAdvice } from './browser/chromium.ts';
 
 export const BROWSER_HELP = `boite browser <command> [args] [-q] [--tab <id>] [--json]
 The conversation's headless Chrome, with agent-browser's commands. The user sees your tabs live
@@ -435,7 +436,7 @@ interface ActionValue { ok?: boolean; url?: string; title?: string; navigated?: 
 const raw = (data: unknown) => typeof data === 'string' ? data : JSON.stringify(data, null, 2);
 
 function statusLines(_action: BrowserAction, result: BrowserReply): string[] {
-  const value = result.value as { tabs?: { tabId: string; url: string; title: string; profileName?: string; active: boolean; stuck?: BrowserStuckAction }[]; blocking?: BrowserBlockingCommand } | undefined;
+  const value = result.value as { tabs?: { tabId: string; url: string; title: string; profileName?: string; active: boolean; stuck?: BrowserStuckAction }[]; blocking?: BrowserBlockingCommand; browser?: { path: string; name?: string; version?: string; vendor?: boolean } } | undefined;
   const tabs = value?.tabs ?? [];
   const lines = tabs.length ? tabs.flatMap(tab => [
     `${tab.active ? '*' : ' '} ${tab.tabId}  ${tab.title || '(untitled)'}  ${tab.url}${tab.profileName ? `  [${tab.profileName}]` : ''}`,
@@ -443,6 +444,8 @@ function statusLines(_action: BrowserAction, result: BrowserReply): string[] {
   ]) : ['no browser tab; open one with boite browser open <url>'];
   const blocking = value?.blocking;
   if (blocking) lines.push(`running: ${blocking.action}${blocking.tabId ? ` on ${blocking.tabId}` : ''} since ${new Date(blocking.startedAt).toISOString()}, at its ${blocking.step} step since ${new Date(blocking.stepStartedAt).toISOString()}; later commands except reads wait for it`);
+  const browser = value?.browser;
+  if (browser) lines.push(`browser: ${browser.name ? `${browser.name} ${browser.version}, ` : ''}${browser.path}`, ...(browser.vendor === false ? [`  ${vendorlessAdvice({ name: browser.name!, version: browser.version! })}`] : []));
   return lines;
 }
 

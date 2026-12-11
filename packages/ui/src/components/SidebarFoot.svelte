@@ -149,7 +149,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 2px;
-    margin: 0 10px;
+    margin: 0 0 0 var(--frame-gap);
     padding: 6px 0 8px;
     border-top: 1px solid transparent;
     transition: border-color var(--motion-duration) var(--motion-curve);

@@ -268,7 +268,8 @@ detail of the largest subjects into their notebooks and leaves a line pointing
 to each. To find something it once knew, the mochi can also search its
 notebooks, its older notes, its earlier conversations and the final answers of
 the threads on its desk. A notebook you copy into that folder, another mochi's
-`MEMORY.md` for example, is read like the others.
+`MEMORY.md` for example, is read like the others. Its Brain lists its
+notebooks under its memory and ways of working: open one to read it.
 
 What the mochi follows or waits for, a promise it made, an answer it waits
 from you, a review it waits on, goes in its open list, `OPEN.md` in the brain
@@ -334,13 +335,16 @@ and opens on the note.
 
 ## Projects and threads
 
-- In its settings, Projects lists the projects it looks after. It follows
-  their threads, starts new ones, steers them, answers their questions and
-  tells you what matters. Type in Filter projects to find one by name or
-  folder; the count beside it says how many are checked. Each machine shows
-  how many of its projects are checked, with Select all and None, which only
-  change the projects the filter shows. A project without a name, such as one
-  at the root of a disk, shows its folder.
+- In its settings, Projects shows the projects it looks after, by machine,
+  with their count. It follows their threads, starts new ones, steers them,
+  answers their questions and tells you what matters. The cross on a project
+  takes it off, even on a machine that is offline or left the group. Add
+  projects opens the full list, and Close the list folds it again; a new mochi
+  starts with it open. Type in Filter projects to find one by name or folder.
+  Each machine is a row that says how many of its projects are checked; the
+  rows holding a checked project start open, and a click opens or closes one.
+  Select all and None only change the projects the filter shows. A project
+  without a name, such as one at the root of a disk, shows its folder.
 - To hand one thread over, open its menu and pick Give to a mochi. The mochi
   takes the work where it stands and carries it to a verified result. Take it
   back ends it.
@@ -426,7 +430,8 @@ compaction is off. The divider in its thread says `auto`.
 On the desktop, right click the mochi at the head of the sidebar and pick Move
 to a machine, or use the Machine row of its settings. The destination needs a
 signed-in account with a model; it keeps the mochi's provider when it is signed
-in there.
+in there. A destination that does not know that provider's models yet starts
+reading them and asks you to move the mochi again in a moment.
 Its whole brain folder goes along, file for file: memory and rules, notebooks,
 skills, open list and any other file. Its routines and the end of its
 conversation go too. Before you confirm, the window counts what goes and what
@@ -445,6 +450,11 @@ What does not follow:
   mochi cannot search them from its new machine.
 - For a merged mochi, the Undo the merge entry: the old mochis stay archived on
   the machine it left.
+- Its work folder, where it runs commands and keeps the files it makes: it
+  stays on the machine it left, and the mochi starts from an empty one. The
+  window counts its files and how many of its routines run a command, to check
+  on the destination; the mochi gets the folder's path and those routines' names
+  when it arrives.
 
 A brain holds at most 4 MB, 1 MB in one file, 2,000 files and 2,000 folders. Larger files,
 such as logs or data, belong in a project; the window names the largest. A file
@@ -482,6 +492,10 @@ merged mochi gets, and how many mochis you will have after.
   twice. A mochi keeps at most 3 mailboxes. Its rights and permission mode are the
   strictest of theirs; its daily budget is the sum of theirs, or none if one of
   them had no cap.
+- Their work folders stay where they are and nothing is copied: the merged
+  mochi starts in an empty one. When one holds files, the Work folders line
+  counts them, with how many routines run a command to check; the merged mochi's
+  map names each old folder and those routines.
 - The old mochis are archived, not deleted. Their conversations stay readable in
   Archived threads, in Settings, General.
 
@@ -495,6 +509,28 @@ Undo, right after the merge or later from the merged mochi's menu with Undo the
 merge, brings the old mochis back as they were and archives the merged one.
 The entry is greyed with the reason when it cannot, for instance once you
 restored one of the old mochis yourself.
+
+### A merged mochi's settings
+
+- Its Role is one sentence for the whole mochi. A new merge starts it with the
+  names of its domains; edit it as you like.
+- Domains shows a card per old mochi: its face, the domain's name, the mochi it
+  was, its role, the size of its memory and its routines. Edit opens one card
+  at a time, across the page: the domain's name, its role, the rules of this
+  domain and, when its rules went to its notebook, its brain rules. Its memory
+  line names its notebook; Open the notebook shows it in the mochi's Brain.
+  Click a routine to go to it in Routines. Save writes the role and rules into
+  the notebook; Cancel leaves it as it was. Renaming a domain changes the name
+  on its card only.
+- If the mochi wrote in that notebook while the card was open, Save writes
+  nothing and says so: press Reload to see the notebook as it is now. While
+  its memory is being rewritten, by a memory pass, a tidy or a move, Save asks
+  you to save again once that ends. When the text no longer fits its notebook,
+  it says how many characters it holds and how many fit.
+- Common rules holds what holds for every domain. What Boite wrote at the merge,
+  who the mochi is and the notebook of each domain, is folded below it under
+  What Boite wrote at the merge, read only: the mochi reads both, as before.
+- Moved to another machine, a merged mochi keeps its cards.
 
 ## Teams
 

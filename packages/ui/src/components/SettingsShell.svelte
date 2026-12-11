@@ -646,7 +646,7 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    padding: 0 8px 12px;
+    padding: 0 0 12px var(--frame-gap);
     overflow-y: auto;
   }
 

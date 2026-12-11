@@ -17,15 +17,17 @@
    * An agent's settings or its brain, as a sheet over its conversation: the
    * chat stays where it was underneath, and Escape or the cross puts it back.
    * Settings hold who it is, what it does on its own (routines) and how it
-   * runs; the brain is MEMORY.md and AGENTS.md.
+   * runs; the brain is MEMORY.md and AGENTS.md, then the notebooks.
    */
-  let { view, agent, pane, onclose }: { view: AgentsView; agent: AgentProfile; pane: AgentPane | null; onclose: () => void } = $props();
+  let { view, agent, pane, onclose, onpane }: { view: AgentsView; agent: AgentProfile; pane: AgentPane | null; onclose: () => void; onpane?: (pane: AgentPane) => void } = $props();
   /** Its thread: a reset gives a built-in bot a new one, and the forms start again from what Boite put back. */
   const session = $derived(view.snapshot?.sessions.find(s => s.agentId === agent.id)?.threadId ?? '');
   const labels = $derived(strings.agents);
   const sheet = new Closing();
   /** What the sheet shows while it plays its exit: the pane it had. */
   let shown = $state<AgentPane>('settings');
+  /** The notebooks a merged mochi's domain card asked to see: the brain opens on them. */
+  let notebooks = $state<string[]>([]);
   let activeAgentId = '';
   let wasOpen = false;
   $effect(() => {
@@ -34,6 +36,7 @@
     untrack(() => {
       if (activeAgentId && activeAgentId !== id) view.error = '';
       activeAgentId = id;
+      if (next !== 'brain') notebooks = [];
       if (next) { shown = next; sheet.show(); }
       else {
         if (wasOpen) view.error = '';
@@ -44,6 +47,10 @@
   });
   let body = $state<HTMLElement>();
   $effect(() => { if (sheet.open) body?.focus({ preventScroll: true }); });
+  function openNotebook(names: string[]) {
+    notebooks = names;
+    if (onpane) onpane('brain'); else shown = 'brain';
+  }
   function onkeydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     event.preventDefault();
@@ -63,9 +70,9 @@
     <div class="agent-sheet-body">
       {#key `${agent.id}:${shown}:${session}`}
         {#if shown === 'brain'}
-          <AgentBrainEditor {view} agentId={agent.id} />
+          <AgentBrainEditor {view} agentId={agent.id} notebooks focus={notebooks} />
         {:else}
-          <AgentEditor {view} record={agent} embedded ondone={() => {}} oncancel={() => {}} />
+          <AgentEditor {view} record={agent} embedded ondone={() => {}} oncancel={() => {}} onnotebook={openNotebook} />
           <AgentRoutines {view} agentId={agent.id} />
           <AgentTriggers {view} agentId={agent.id} />
           <AgentRuntimeSettings {view} {agent} />

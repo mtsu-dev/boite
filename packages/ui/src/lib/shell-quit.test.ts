@@ -41,11 +41,32 @@ test('only work on this PC holds the app open: another machine keeps its agents 
   const remote = Object.assign(machine(['running', 'waiting']), { localCore: false, endpointUrl: 'https://m2.example.com' }) as Store;
   const unreachable = Object.assign(machine(['idle'], true), { localCore: false, endpointUrl: 'https://laptop.example.com' }) as Store;
   const machines = [here, remote, unreachable].map((store, i) => ({ id: store.endpointUrl ?? `m${i}`, label: `m${i}`, store })) as Machine[];
-  expect(closingStores(machines)).toEqual([here]);
-  await shellQuit(() => closingStores(machines), quit)();
+  expect(closingStores(machines, here)).toEqual([here]);
+  await shellQuit(() => closingStores(machines, here), quit)();
   expect(ask).not.toHaveBeenCalled();
   expect(quit).toHaveBeenCalledTimes(1);
   expect(remote.client!.call).not.toHaveBeenCalled();
+});
+
+test('a close before the boot lists the machines counts the one the window opens on, or asks', async () => {
+  const quit = vi.fn(async () => {});
+  const ask = vi.spyOn(confirm, 'ask').mockResolvedValue(false);
+  // The frame is drawn from the saved copy and the core answers, but the machines are not listed yet.
+  const opening = Object.assign(machine(['running']), { localCore: true, endpointUrl: 'http://127.0.0.1:3773' }) as Store;
+  await shellQuit(() => closingStores([], opening), quit)();
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining(strings.titlebar.quitWorkingOne) }));
+  expect(opening.client!.call).toHaveBeenCalledWith('threads.list', { includeArchived: true });
+  // Not known as this PC yet: this PC's work could not be checked.
+  const unnamed = Object.assign(machine(['idle']), { localCore: false, endpointUrl: null }) as Store;
+  expect(closingStores([], unnamed)).toBeNull();
+  await shellQuit(() => closingStores([], unnamed), quit)();
+  expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ body: expect.stringContaining(strings.titlebar.quitUnknownBody) }));
+  expect(quit).not.toHaveBeenCalled();
+  // Once listed, the list decides: an idle machine closes without a question.
+  const idle = Object.assign(machine(['idle']), { localCore: true, endpointUrl: 'http://127.0.0.1:3773' }) as Store;
+  await shellQuit(() => closingStores([{ id: 'http://127.0.0.1:3773', label: 'here', store: idle }], unnamed), quit)();
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(quit).toHaveBeenCalledOnce();
 });
 
 test('cancelling a keyboard close permits a second hold, while disposal during confirmation remains final', async () => {

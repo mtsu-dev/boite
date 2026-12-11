@@ -39,12 +39,16 @@ async function quitState(store: Store) {
  * The machines whose work the close question counts: this PC's own core. An
  * agent on another machine keeps working after the window closes, so its
  * threads, or that machine being unreachable, never hold the app open.
+ * Until the boot lists the machines (`workspace-boot.ts`), a frame drawn from
+ * the saved copy can already take a close: the machine the window opens on
+ * stands for this PC then, and `null` says this PC is not known yet.
  */
-export function closingStores(machines: Machine[]): Store[] {
-  return machines.filter(isThisPC).map((machine) => machine.store);
+export function closingStores(machines: Machine[], opening: Store): Store[] | null {
+  if (machines.length > 0) return machines.filter(isThisPC).map((machine) => machine.store);
+  return isThisPC({ id: opening.endpointUrl ?? '', label: '', store: opening }) ? [opening] : null;
 }
 
-export function desktopQuit(stores: () => Store[], closed: () => void): (options?: { reveal?: boolean }) => Promise<void> {
+export function desktopQuit(stores: () => Store[] | null, closed: () => void): (options?: { reveal?: boolean }) => Promise<void> {
   return shellQuit(stores, async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('quit_shell');
@@ -73,9 +77,9 @@ export function installQuitGuard(request: () => Promise<void>, failed: (error: u
   return () => { disposed = true; stop?.(); };
 }
 
-/** All exit gestures share one pending check and confirmation. */
+/** All exit gestures share one pending check and confirmation. `null` stores ask as an unreachable core does. */
 export function shellQuit(
-  stores: () => Store[],
+  stores: () => Store[] | null,
   quit: () => Promise<void>,
   reveal?: () => Promise<void>,
 ): (options?: { reveal?: boolean }) => Promise<void> {
@@ -83,10 +87,11 @@ export function shellQuit(
   let asking = false;
   let shouldReveal = false;
   async function request() {
-    const owners = [...new Set(stores())];
+    const listed = stores();
+    const owners = [...new Set(listed ?? [])];
     const snapshots = await Promise.all(owners.map(quitState));
     const count = snapshots.reduce((n, s) => n + s.threads.filter(t => threadActive(t.status)).length, 0);
-    const unknown = snapshots.some(s => s.unknown);
+    const unknown = listed === null || snapshots.some(s => s.unknown);
     if (count || unknown) {
       asking = true;
       if (shouldReveal) void reveal?.().catch(() => {});

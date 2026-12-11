@@ -60,7 +60,7 @@
     {/if}
   </article>
 {:else}
-  <article class="card routine-card" data-state={standing.kind} data-testid="routine-{routine.id}">
+  <article class="card routine-card" data-state={standing.kind} data-routine={routine.id} tabindex="-1" data-testid="routine-{routine.id}">
     <header>
       <span class="routine-icon"><CalendarClock size={16} strokeWidth={1.75} /></span>
       <div class="routine-text">
