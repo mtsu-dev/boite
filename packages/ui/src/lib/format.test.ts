@@ -13,6 +13,16 @@ test('elapsed reads like a stopwatch', () => {
   expect(elapsed(-5)).toBe('0s');
 });
 
+test('elapsed takes the language\'s units: French reads minutes as min, beside the sidebar\'s "6 min"', async () => {
+  await setLocaleSetting('fr');
+  try {
+    expect(elapsed(12_900)).toBe('12\u00a0s');
+    expect(elapsed(210_000)).toBe('3\u00a0min\u00a030\u00a0s');
+    expect(elapsed(3_720_000)).toBe('1\u00a0h\u00a002');
+    expect(elapsed((70 * 24 + 16) * 3_600_000)).toBe('70\u00a0j\u00a016\u00a0h');
+  } finally { await setLocaleSetting('en'); }
+});
+
 test('one time rule everywhere: now, minutes and hours under a day, then the date, clock skew clamped to now', async () => {
   const now = Date.parse('2026-10-02T12:00:00Z');
   expect(relativeTime(now + 60_000, now)).toBe('now');
@@ -58,7 +68,7 @@ test('durations, sizes, effort levels and quota windows follow the language the 
   expect(quotaLimitName('5 hours')).toBe('5-hour');
   await setLocaleSetting('fr');
   try {
-    expect(millis(38_000)).toBe('38s');
+    expect(millis(38_000)).toBe('38\u00a0s');
     expect(bytes(3.5 * 1024 ** 3)).toBe('3,5 Go');
     expect(levelName({ id: 'high', label: 'High' })).toBe('Élevé');
     expect(levelName({ id: 'fast', label: 'Fast' })).toBe('Rapide');
