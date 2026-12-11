@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { agentLabel, ago, bytes, clockTime, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath } from './format';
+import { agentLabel, ago, bytes, clockTime, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, threadTitle } from './format';
 import { setLocaleSetting } from './i18n.svelte';
 
 test('elapsed reads like a stopwatch', () => {
@@ -138,4 +138,13 @@ test('an agent whose one model carries its own name is named once, a distinct mo
   expect(agentLabel(owner, { providerId: 'echo', accountId: 'a', model: 'echo-1' })).toBe('Echo');
   expect(agentLabel(owner, { providerId: 'claude', accountId: 'a', model: 'opus' })).toBe('Claude · Opus');
   expect(agentLabel(owner, { providerId: 'claude', accountId: 'a', model: null })).toBe('Claude');
+});
+
+test('a council\'s salon is named in the reader\'s language; any other title stays as written', async () => {
+  await setLocaleSetting('fr');
+  try {
+    expect(threadTitle({ title: 'Council · Review the plan', councilId: 'cnl_1' })).toBe('Conseil · Review the plan');
+    expect(threadTitle({ title: 'Council · Review the plan' })).toBe('Council · Review the plan');
+  } finally { await setLocaleSetting('en'); }
+  expect(threadTitle({ title: 'Council · Review the plan', councilId: 'cnl_1' })).toBe('Council · Review the plan');
 });

@@ -15,7 +15,7 @@
   import { work } from '../lib/work-prefs.svelte';
   import type { Store } from '../lib/store.svelte';
   import type { ThreadSummary } from '@boite/contracts';
-  import { projectName } from '../lib/format';
+  import { projectName, threadTitle } from '../lib/format';
   import { machineName, workspace } from '../lib/workspace.svelte';
   import Menu from './Menu.svelte';
   import { ThreadRename, commitOnUnmount } from '../lib/thread-rename.svelte';
@@ -231,7 +231,7 @@
           <span class="title team" data-testid="thread-title" title={thread.title}><UsersRound size={15} strokeWidth={1.75} /><span class="ui-label">{thread.title}</span></span>
         {:else if thread.councilId}
           <!-- A council's salon runs no agent either: its title is the council's, and it has no thread action. -->
-          <span class="title team" data-testid="thread-title" title={thread.title}><MessagesSquare size={15} strokeWidth={1.75} /><span class="ui-label">{thread.title}</span></span>
+          <span class="title team" data-testid="thread-title" title={threadTitle(thread)}><MessagesSquare size={15} strokeWidth={1.75} /><span class="ui-label">{threadTitle(thread)}</span></span>
         {:else}
           <button
             type="button"

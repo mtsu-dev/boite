@@ -292,6 +292,14 @@ export function projectName(project: { name: string; kind?: 'drafts' } | null | 
   return project.kind === 'drafts' ? strings.drafts.name : project.name;
 }
 
+/** How the core names a council's salon (`council/store.ts`), in English whatever the reader's language. */
+const SALON_TITLE = 'Council · ';
+
+/** A thread's title as the app shows it: a council's salon is named in the reader's language. */
+export function threadTitle(thread: { title: string; councilId?: string | null }): string {
+  return thread.councilId && thread.title.startsWith(SALON_TITLE) ? fill(strings.council.title, { topic: thread.title.slice(SALON_TITLE.length) }) : thread.title;
+}
+
 /** A provider's name as the owning machine lists it; its id once the machine no longer lists it. */
 export function providerName(owner: { providers: readonly { id: string; name: string }[] }, providerId: string): string {
   return owner.providers.find((entry) => entry.id === providerId)?.name ?? providerId;
