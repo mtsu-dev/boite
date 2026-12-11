@@ -2,7 +2,7 @@
   import SettingsSection from './SettingsSection.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
   import PrivateText from './PrivateText.svelte';
-  import { accountName } from '../lib/account-name';
+  import { accountLabel, accountName } from '../lib/account-name';
   import InfoTip from './InfoTip.svelte';
   import PolicyLock from './PolicyLock.svelte';
   import HarnessUpdatesCard from './HarnessUpdatesCard.svelte';
@@ -518,7 +518,7 @@
       {:else}
         <div class="account-line">
           <div class="who">
-            <h3><PrivateText text={entry.label} /></h3>
+            <h3><PrivateText text={accountLabel(entry)} /></h3>
             <p class="state">
               <span class="kind ui-label">{entry.isolationDir === null ? strings.providerSettings.default : strings.providerSettings.isolated}</span>
               {#if entry.status !== 'ok'}
@@ -536,7 +536,7 @@
       {#if entry.identity}<p class="identity"><button type="button" class="private-email" class:revealed={revealed[entry.id]} aria-label={strings.providerSettings.revealEmail} aria-pressed={revealed[entry.id] === true} data-testid="account-email" onclick={() => revealed[entry.id] = !revealed[entry.id]}><span class="ui-label">{entry.identity}</span></button></p>{/if}
       {#if verified[entry.id] !== undefined}<p class="hint" role="status">{entry.status === 'ok' ? strings.providerSettings.connectionOk : strings.accounts.status[entry.status]}</p>{/if}
       <div class="act account-act">
-        <button class="quiet small" data-testid="account-rename" onclick={() => { editing = entry.id; label = entry.label; }}><span class="ui-label">{strings.common.rename}</span></button>
+        <button class="quiet small" data-testid="account-rename" onclick={() => { editing = entry.id; label = accountLabel(entry); }}><span class="ui-label">{strings.common.rename}</span></button>
         <button class="quiet small" disabled={!on || checking !== null || loggingIn(entry.id)} data-testid="account-verify" onclick={() => void verify(entry)}><span class="ui-label">{checking === entry.id ? strings.providerSettings.checking : strings.providerSettings.check}</span></button>
         <button class="quiet small remove" data-testid="account-remove" data-account-id={entry.id} onclick={() => void remove(entry)}><span class="ui-label">{strings.accounts.remove}</span></button>
       </div>

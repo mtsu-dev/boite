@@ -5,6 +5,7 @@ export const fr: Translation = {
   accounts: {
     heading: 'Fournisseurs',
     pickerSection: 'Compte',
+    defaultLabel: 'Par défaut',
     login: 'Se connecter',
     loginStarting: 'Démarrage de la connexion',
     loginOpen: 'Ouvrir la page de connexion',
