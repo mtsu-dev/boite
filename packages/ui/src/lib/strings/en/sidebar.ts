@@ -149,6 +149,7 @@ export const strings = {
     projectMissingCheck: 'Check again',
     removeProjectTitle: 'Remove {project} from Boite?',
     removeProjectBody: 'Its conversations stop. Add the same folder again to recover their history and reopen the ones that were open. Files on disk stay in place.',
+    removeEmptyProjectBody: 'It has no conversation yet. Add the same folder again to get it back. Files on disk stay in place.',
     remove: 'Remove',
     threadMenu: 'Thread actions',
     /** A pencil on a thread's row: something typed in its box and not sent. */

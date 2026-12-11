@@ -124,6 +124,31 @@ test('an archived row offers only its restore under the pointer; the owner remov
   expect(removeProject).toHaveBeenCalledWith('p-1');
 });
 
+test('removing a project that never held a conversation does not warn that its conversations stop', async () => {
+  const { confirm } = await import('../lib/confirm.svelte');
+  const { strings } = await import('../lib/strings');
+  const store = { ...iconless, owner: true, connection: 'ready', projects: [], threadsOf: () => [], archiveProject: vi.fn(), removeProject: vi.fn() };
+  const held = project({ archived: true });
+  running = mount(ProjectShelf, {
+    target: document.body,
+    props: { kind: 'archived', projects: [{ machine: { id: 'local', label: 'Workstation', store } as never, project: held }], multi: false, now: 0 }
+  });
+  flushSync();
+  await unfold();
+  const ask = vi.spyOn(confirm, 'ask').mockResolvedValue(false);
+  const remove = async () => {
+    document.querySelector('[data-testid=archived-project]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    for (const id of ['manage', 'remove']) { contextMenu.current!.onpick(id); await settle(); }
+  };
+  await remove();
+  expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ body: strings.sidebar.removeEmptyProjectBody }));
+
+  // One archived conversation is enough for the usual warning.
+  held.archivedThreads = 1;
+  await remove();
+  expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ body: strings.sidebar.removeProjectBody }));
+});
+
 test('an idle project starts a thread on its own machine when chosen, and archives from its row with an undo', async () => {
   const select = vi.spyOn(workspace, 'select').mockResolvedValue();
   const offer = vi.spyOn(undo, 'offer').mockImplementation(() => {});
