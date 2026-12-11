@@ -25,7 +25,7 @@ export const fr: Translation = {
     addHint: "Ouvrez Boite sur le téléphone et touchez Scanner le code. Sur un ordinateur, copiez le lien et collez-le sous Rejoindre.",
     qr: "Le lien qui ajoute un appareil, en QR code",
     copyLink: 'Copier le lien', link: 'Lien pour un ordinateur',
-    expires: "Sert une fois, jusqu'à {time}",
+    expires: "Valable une seule fois, jusqu'à {time}",
     inviteExpired: "Ce lien a expiré à {time} et n'ajoute plus d'appareil. Créez-en un nouveau.",
     renewLink: 'Nouveau lien',
     device: 'Appareil', phone: 'Téléphone', browser: 'Navigateur', devicesList: 'Appareils du groupe',
