@@ -7,20 +7,26 @@ const MB = 1024 * 1024;
 const AUTO = { agentMemoryBudgetPercent: 60, threadMemoryCapMb: 0, memoryReserveMb: 0 };
 
 describe('memory limits', () => {
-  test('auto uses physical RAM and rounds the budget and thread cap down to 256 MB', () => {
+  test('auto uses physical RAM, whole megabytes, and half the budget per conversation', () => {
     expect(resolveMemoryLimits(AUTO, 32 * 1024 * MB)).toEqual({
-      budgetMb: 19456, threadMemoryCapMb: 9728, memoryReserveMb: 3276.8,
+      budgetMb: 19660, threadMemoryCapMb: 9830, memoryReserveMb: 3276.8,
     });
     expect(resolveMemoryLimits(AUTO, 8 * 1024 * MB)).toEqual({
-      budgetMb: 4864, threadMemoryCapMb: 2304, memoryReserveMb: 2048,
+      budgetMb: 4915, threadMemoryCapMb: 2457, memoryReserveMb: 2048,
     });
+  });
+
+  test('every percentage gives its own budget on a small machine, never 0', () => {
+    const budgets = [10, 20, 30, 60, 90].map((percent) => resolveMemoryLimits({ ...AUTO, agentMemoryBudgetPercent: percent }, 1536 * MB));
+    expect(budgets.map((limits) => limits.budgetMb)).toEqual([153, 307, 460, 921, 1382]);
+    expect(budgets.map((limits) => limits.threadMemoryCapMb)).toEqual([76, 153, 230, 460, 691]);
   });
 
   test('a percentage resolves against this machine and clamps an explicit quota', () => {
     expect(resolveMemoryLimits({ ...AUTO, agentMemoryBudgetPercent: 25 }, 16 * 1024 * MB)).toEqual({
       budgetMb: 4096, threadMemoryCapMb: 2048, memoryReserveMb: 3072,
     });
-    expect(resolveMemoryLimits({ ...AUTO, agentMemoryBudgetPercent: 10, threadMemoryCapMb: 2048 }, 8 * 1024 * MB).threadMemoryCapMb).toBe(768);
+    expect(resolveMemoryLimits({ ...AUTO, agentMemoryBudgetPercent: 10, threadMemoryCapMb: 2048 }, 8 * 1024 * MB).threadMemoryCapMb).toBe(819);
     expect(resolveMemoryLimits({ ...AUTO, threadMemoryCapMb: 300 }, 8 * 1024 * MB).threadMemoryCapMb).toBe(300);
   });
   test('the percentage accepts only integers from 10 to 90', () => {

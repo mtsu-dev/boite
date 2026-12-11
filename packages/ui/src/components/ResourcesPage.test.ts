@@ -28,11 +28,11 @@ async function setup() {
 
 test('shows resolved automatic limits, live totals and largest conversations first', async () => {
   await setup();
-  expect(document.querySelector('[data-testid=memory-budget-resolved]')?.textContent).toBe(strings.resources.resolved(19456));
-  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9728));
+  expect(document.querySelector('[data-testid=memory-budget-resolved]')?.textContent).toBe(strings.resources.resolved(19660));
+  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9830));
   expect(document.querySelector('[data-testid=memory-reserve-auto]')?.textContent).toBe(strings.resources.auto(3276.8));
   const reading = document.querySelector('[data-testid=memory-status]')!.textContent;
-  expect(reading).toContain(`${bytes(store.memory!.agentBytes)} / ${bytes(19456 * 1048576)}`);
+  expect(reading).toContain(`${bytes(store.memory!.agentBytes)} / ${bytes(19660 * 1048576)}`);
   expect(reading).toContain(`${bytes(16384 * 1048576)} / ${bytes(3276.8 * 1048576)}`);
   expect(reading).toContain(strings.resources.states.ok);
   const rows = [...document.querySelectorAll<HTMLElement>('[data-testid=resource-row]')].map(row => row.dataset.threadId);
@@ -67,8 +67,8 @@ test('saves a percentage by itself and can return the quota and reserve to auto'
   // Leaving the last field saves the card: there is no Save button.
   document.querySelector('[data-testid=memory-reserve]')!.dispatchEvent(new Event('change', { bubbles: true }));
   await settle();
-  expect(store.memory!.limits).toEqual({ budgetMb: 19456, threadMemoryCapMb: 9728, memoryReserveMb: 3276.8 });
-  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9728));
+  expect(store.memory!.limits).toEqual({ budgetMb: 19660, threadMemoryCapMb: 9830, memoryReserveMb: 3276.8 });
+  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9830));
 });
 
 test('a field left out of its range says so under itself, goes back to the saved value, and the others keep saving', async () => {
@@ -107,7 +107,7 @@ test('memory protection toggles immediately, keeps configured values and explain
   expect(toggle.checked).toBe(true);
   // The explanation sits behind the switch's "i", and a field left at 0 shows what it resolved to.
   expect(toggle.closest('label')!.querySelector('[data-testid=info-tip]')!.getAttribute('aria-label')).toContain(strings.settings.memoryProtection);
-  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9728));
+  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9830));
   await store.saveSettings({ threadMemoryCapMb: 4096, memoryReserveMb: 512 });
   const budget = document.querySelector<HTMLInputElement>('[data-testid=memory-budget]')!;
   budget.value = '5'; budget.dispatchEvent(new Event('input', { bubbles: true }));
@@ -155,12 +155,12 @@ test('the per-conversation cap shows the automatic value inside the field, says 
   const cap = document.querySelector<HTMLInputElement>('[data-testid=memory-cap]')!;
   // 0 means automatic: the field shows what that is, not a 0 that reads as no limit.
   expect(cap.value).toBe('');
-  expect(cap.placeholder).toBe(strings.resources.auto(9728));
+  expect(cap.placeholder).toBe(strings.resources.auto(9830));
   expect(document.querySelector('[data-testid=memory-last-stop]')?.textContent)
     .toBe(strings.resources.lastStop(`chromium, ${bytes(43 * 1048576)}`, strings.resources.killReason['thread-quota'](bytes(256 * 1048576))));
   cap.value = '30000'; cap.dispatchEvent(new Event('input', { bubbles: true })); await settle();
-  expect(document.querySelector('[data-testid=memory-cap-capped]')?.textContent).toBe(strings.resources.capped(19456));
+  expect(document.querySelector('[data-testid=memory-cap-capped]')?.textContent).toBe(strings.resources.capped(19660));
   cap.value = ''; cap.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   expect(document.querySelector('[data-testid=memory-cap-capped]')).toBeNull();
-  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9728));
+  expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9830));
 });
