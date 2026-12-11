@@ -47,7 +47,7 @@ through the same machine but cannot change its setup.
 
 With both API keys saved, Fall back to the other provider retries on the
 other one when the first fails. The switch turns on only once both keys are
-saved. Local never falls back to an API.
+saved, and removing either key turns it off. Local never falls back to an API.
 
 ### Local models
 

@@ -26,7 +26,7 @@
   }
 
   function uses(row: SecretHeld): string {
-    return row.uses === 1 ? s.heldUse : fill(s.heldUses, { count: String(row.uses) });
+    return row.uses === 0 ? s.heldNoUse : row.uses === 1 ? s.heldUse : fill(s.heldUses, { count: String(row.uses) });
   }
 
   async function revoke(row: SecretHeld): Promise<void> {

@@ -59,7 +59,9 @@ spend a Once key: the agent fixes the call and uses the same key again.
 ## See and revoke keys
 
 The receipt in the conversation says until when the key is kept, and its
-Revoke button erases it at once. Settings, Providers, Keys for agents lists
+Revoke button erases it at once; the receipt then reads "API_KEY erased". A
+card closed unanswered reads "API_KEY: request closed, nothing kept". Settings,
+Providers, Keys for agents (search "secret" in Settings) lists
 every key a conversation holds, with the conversation, its limit and how many
 times it was used, each with its own Revoke. The agent sees the same list for
 its own conversation with `boite secret list` and can revoke a key it no

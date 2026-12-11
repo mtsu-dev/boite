@@ -432,3 +432,32 @@ test('a saved or removed key says Saved by the key fields', async () => {
   expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ groqKey: '' }));
   expect(text('voice-keys-saved')).toBe(strings.speech.saved);
 });
+
+test('a failed link download on the API engine stays a download error, never unreadable settings', async () => {
+  show(async (method: string) => {
+    if (method === 'speech.status') return status({ engine: 'api', error: 'speech download: HTTP 404' });
+    if (method === 'speech.config') return { ...config, engine: 'api' };
+    throw new Error(method);
+  });
+  await settle();
+  expect(document.querySelector('[data-testid="voice-status"]')?.getAttribute('data-state')).toBe('api');
+  expect(document.querySelector('[data-testid="voice-repair"]')).toBeNull();
+  expect(text('voice-download-error')).toBe('speech download: HTTP 404');
+});
+
+test('removing a key turns the fallback off in the same write, and the line names the provider that transcribes', async () => {
+  const writes: unknown[] = [];
+  const call = vi.fn(async (method: string, params?: unknown) => {
+    if (method === 'speech.status') return status({ engine: 'api', ready: true, groqKeySet: false, openrouterKeySet: true, groqKeyState: 'unchecked', openrouterKeyState: 'working' });
+    if (method === 'speech.config') return { ...config, engine: 'api', fallback: true };
+    if (method === 'speech.configure') { writes.push(params); return status({ engine: 'api', openrouterKeySet: true }); }
+    throw new Error(method);
+  });
+  show(call);
+  await settle();
+  // Groq is chosen but has no key: OpenRouter transcribes through the fallback.
+  expect(text('voice-status')).toContain('Ready, OpenRouter transcribes');
+  click('voice-openrouter-remove');
+  await settle();
+  expect(writes).toEqual([expect.objectContaining({ openrouterKey: '', fallback: false })]);
+});

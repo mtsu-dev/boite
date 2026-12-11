@@ -184,12 +184,20 @@
     if (status.installing) return 'downloading';
     if (status.ready) return 'ready';
     // A failed download is retried; an unreadable speech.json is repaired by saving the choices shown.
-    if (status.error) return status.engine === 'local' && !status.localReady ? 'failed' : 'broken';
+    // That file reads back as the local engine, so on the API engine an error is a download's, shown under the line.
+    if (status.error && status.engine === 'local') return status.localReady ? 'broken' : 'failed';
     if (status.engine === 'api' && config && keyState(config.apiProvider) === 'rejected') return 'rejected';
     return status.engine === 'local' ? 'local' : 'api';
   });
   /** Ready on a key no dictation has used yet: it may still be refused, so the line does not say it works. */
-  const unchecked = $derived(stage === 'ready' && status?.engine === 'api' && !!config && keyState(config.apiProvider) === 'unchecked');
+  /** The provider that transcribes: the chosen one, or the other through the fallback when the chosen has no key. */
+  const speaking = $derived.by((): SpeechConfig['apiProvider'] => {
+    if (!config || !status) return 'groq';
+    const other = config.apiProvider === 'groq' ? 'openrouter' : 'groq';
+    const set = (id: SpeechConfig['apiProvider']) => (id === 'groq' ? status!.groqKeySet : status!.openrouterKeySet) && keyState(id) !== 'rejected';
+    return !set(config.apiProvider) && config.fallback && set(other) ? other : config.apiProvider;
+  });
+  const unchecked = $derived(stage === 'ready' && status?.engine === 'api' && !!config && keyState(speaking) === 'unchecked');
   const tone = $derived(stage === 'ready' ? unchecked ? '' : 'ok' : stage === 'failed' || stage === 'broken' || stage === 'rejected' ? 'bad' : stage === 'downloading' ? 'busy' : '');
 </script>
 
@@ -204,7 +212,7 @@
     {:else if model.installed}
       <button type="button" class="icon ghost" title={fill(strings.speech.remove, { model: model.name })} aria-label={fill(strings.speech.remove, { model: model.name })} data-testid="voice-model-remove-{model.id}" disabled={busy} onclick={() => void remove(model)}><Trash2 size={15} /></button>
     {:else}
-      <button type="button" class="quiet small" data-testid="voice-model-download-{model.id}" disabled={busy || off || status?.installing} onclick={() => void manage('speech.install', { model: model.id })}><Download size={14} /><span class="ui-label">{strings.speech.download}</span></button>
+      <button type="button" class="quiet small" data-testid="voice-model-download-{model.id}" aria-label={fill(strings.speech.downloadModel, { model: model.name })} disabled={busy || off || status?.installing} onclick={() => void manage('speech.install', { model: model.id })}><Download size={14} /><span class="ui-label">{strings.speech.download}</span></button>
     {/if}
   </div>
 {/snippet}
@@ -232,9 +240,9 @@
     <section class="card status" data-testid="voice-status" data-state={stage}>
       <div class="status-line">
         {#if tone === 'bad'}<AlertTriangle size={16} class="alert" />{:else}<span class="dot {tone}"></span>{/if}
-        <div class="text">
+        <div class="text" role="status">
           {#if stage === 'ready'}
-            {status.engine === 'local' ? fill(strings.speech.readyLocal, { model: modelName }) : fill(unchecked ? strings.speech.keyUnchecked : strings.speech.readyApi, { provider: provider(config.apiProvider) })}
+            {status.engine === 'local' ? fill(strings.speech.readyLocal, { model: modelName }) : fill(unchecked ? strings.speech.keyUnchecked : strings.speech.readyApi, { provider: provider(speaking) })}
             {#if status.engine === 'local' && status.runtimeOutdated}<span class="hint">{strings.speech.updateHint}</span>{/if}
           {:else if stage === 'downloading'}
             {fill(strings.speech.downloadingModel, { model: fetching?.name ?? '' })}
@@ -349,7 +357,7 @@
               {:else}
                 <input type="password" autocomplete="new-password" data-testid="voice-openrouter-key" disabled={dictation !== null} aria-labelledby="voice-openrouter-label" bind:value={openrouterKey} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
               {/if}
-              {#if set}<button type="button" class="quiet small" data-testid="voice-{id}-remove" disabled={busy || dictation !== null} onclick={() => void apply({}, id === 'groq' ? { groqKey: '' } : { openrouterKey: '' })}><span class="ui-label">{strings.speech.removeKey}</span></button>{/if}
+              {#if set}<button type="button" class="quiet small" data-testid="voice-{id}-remove" disabled={busy || dictation !== null} onclick={() => void apply({ fallback: false }, id === 'groq' ? { groqKey: '' } : { openrouterKey: '' })}><span class="ui-label">{strings.speech.removeKey}</span></button>{/if}
             </div>
           </div>
         {/each}

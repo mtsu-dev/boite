@@ -88,7 +88,7 @@
   <div class="switch-row microphone-row">
     <span class="text ui-label">{strings.speech.microphone}</span>
     <div class="picker">
-      <Menu items={inputs} onpick={pick} label={strings.speech.microphone} placement="bottom" align="end" testid="voice-microphone" disabled={blocked}>
+      <Menu items={inputs} onpick={pick} label={fill(strings.speech.microphoneNamed, { input: selected })} heading={strings.speech.microphone} placement="bottom" align="end" testid="voice-microphone" disabled={blocked}>
         <Mic size={15} /><span class="selected ui-label">{selected}</span><ChevronDown size={14} />
       </Menu>
     </div>

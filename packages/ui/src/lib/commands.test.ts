@@ -175,6 +175,9 @@ test('runCommand dispatches: the theme is stored and stamped, settings opens on 
   runCommand(store, 'providers', false);
   expect(store.page).toBe('settings');
   expect(store.settingsTab).toBe('accounts');
+  // The Settings shortcut pressed on an open page keeps that page.
+  runCommand(store, 'settings', false);
+  expect(store.settingsTab).toBe('accounts');
 
   // Every entry opens the same machine and folder picker.
   store.showChat();
