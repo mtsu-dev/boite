@@ -58,6 +58,41 @@ function grabber(node: HTMLElement, dismiss: () => void): () => void {
   };
 }
 
+/**
+ * The page under a phone sheet stays put: a wheel or a swipe on the scrim, or one the sheet cannot take (its rows
+ * all shown, or already at that end), stops there instead of scrolling what lies behind.
+ */
+function holdPage(node: HTMLElement, scrim: HTMLElement): () => void {
+  let lastY = 0;
+  const takes = (target: EventTarget | null, dy: number): boolean => {
+    for (let element = target instanceof Element ? target : null; element && node.contains(element); element = element.parentElement) {
+      if (!/(auto|scroll)/.test(getComputedStyle(element).overflowY) || element.scrollHeight <= element.clientHeight) continue;
+      if (dy < 0 ? element.scrollTop > 0 : element.scrollTop + element.clientHeight < element.scrollHeight - 1) return true;
+    }
+    return false;
+  };
+  const wheel = (event: WheelEvent) => { if (!takes(event.target, event.deltaY)) event.preventDefault(); };
+  const start = (event: TouchEvent) => { lastY = event.touches[0]?.clientY ?? lastY; };
+  const move = (event: TouchEvent) => {
+    const y = event.touches[0]?.clientY ?? lastY;
+    const dy = lastY - y;
+    lastY = y;
+    if (!takes(event.target, dy)) event.preventDefault();
+  };
+  for (const surface of [node, scrim]) {
+    surface.addEventListener('wheel', wheel, { passive: false });
+    surface.addEventListener('touchstart', start, { passive: true });
+    surface.addEventListener('touchmove', move, { passive: false });
+  }
+  return () => {
+    for (const surface of [node, scrim]) {
+      surface.removeEventListener('wheel', wheel);
+      surface.removeEventListener('touchstart', start);
+      surface.removeEventListener('touchmove', move);
+    }
+  };
+}
+
 /** Position desktop popovers at their anchor and phone menus above the keyboard. */
 export function floating(node: HTMLElement, options: { anchor: () => HTMLElement | null; side?: 'right'; sideAnchor?: () => HTMLElement | null; layoutAnchor?: () => HTMLElement | null; placement?: 'top' | 'bottom'; floor?: () => HTMLElement | null; align?: 'start' | 'end'; sheet?: boolean; matchWidth?: boolean; cap?: number; fit?: (anchor: DOMRect, height: number, topInset: number, cap: number) => MenuFit; dismiss?: () => void }) {
   let backdrop: HTMLButtonElement | null = null;
@@ -89,7 +124,9 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
       node.showPopover?.();
       focused?.focus({ preventScroll: true });
       const dismiss = options.dismiss;
-      releaseGrabber = grabber(node, dismiss);
+      const releasePull = grabber(node, dismiss);
+      const releasePage = holdPage(node, backdrop);
+      releaseGrabber = () => { releasePull(); releasePage(); };
       let held = true;
       backdropMotion = new MutationObserver(() => {
         const closing = node.classList.contains('closing');

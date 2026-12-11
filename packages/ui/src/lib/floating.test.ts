@@ -153,6 +153,45 @@ describe('floating', () => {
     expect(place(() => card)).toBe('up');
   });
 
+  // A wheel or a swipe over an open phone sheet scrolled the page behind it.
+  it('keeps the page under a phone sheet from scrolling, and lets the sheet scroll its own rows', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} }));
+    vi.mocked(mobileOverlay).mockReset().mockReturnValue(() => {});
+    const anchor = document.createElement('button');
+    const node = document.createElement('div');
+    node.style.overflowY = 'auto';
+    const row = document.createElement('button');
+    node.append(row);
+    document.body.append(anchor, node);
+    const handle = floating(node, { anchor: () => anchor, dismiss: vi.fn() });
+    const scrim = document.querySelector<HTMLElement>('.mobile-sheet-backdrop')!;
+    const wheel = (target: Element, deltaY: number) => !target.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
+    const swipe = (target: Element, from: number, to: number) => {
+      const touch = (clientY: number) => ({ clientY } as Touch);
+      target.dispatchEvent(Object.assign(new Event('touchstart', { bubbles: true }), { touches: [touch(from)] }));
+      return !target.dispatchEvent(Object.assign(new Event('touchmove', { bubbles: true, cancelable: true }), { touches: [touch(to)] }));
+    };
+
+    // The scrim and a sheet whose rows all show take nothing: the page behind does not move.
+    expect(wheel(scrim, 40)).toBe(true);
+    expect(wheel(row, 40)).toBe(true);
+    expect(swipe(scrim, 300, 200)).toBe(true);
+    expect(swipe(row, 300, 200)).toBe(true);
+    // A sheet taller than the screen scrolls its rows, and stops at its ends.
+    Object.defineProperty(node, 'scrollHeight', { configurable: true, value: 900 });
+    Object.defineProperty(node, 'clientHeight', { configurable: true, value: 400 });
+    expect(wheel(row, 40)).toBe(false);
+    expect(swipe(row, 300, 200)).toBe(false);
+    expect(wheel(row, -40)).toBe(true);
+    node.scrollTop = 500;
+    expect(wheel(row, 40)).toBe(true);
+    expect(wheel(row, -40)).toBe(false);
+    handle.destroy();
+    // Back on a desktop, or gone, the page scrolls again.
+    expect(wheel(row, 40)).toBe(false);
+  });
+
   // The phone sheet drew a grabber that did nothing: only a press on the scrim closed it.
   it('closes a phone sheet pulled down by its grabber, and lets a short pull or a pull lower in the sheet go back', () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
