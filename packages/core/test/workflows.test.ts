@@ -6,7 +6,8 @@ import type { DelegationConfig, RpcEvents, Turn, WorkflowPlan, WorkflowRun } fro
 import { connect } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { hasComposerResult } from '../src/delegation/composer-results.ts';
-import { setDriver } from '../src/drivers/index.ts';
+import { getDriver, setDriver } from '../src/drivers/index.ts';
+import { ModelProbes } from '../src/drivers/model-probes.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { runCli } from '../src/cli.ts';
 import { startServer } from '../src/server.ts';
@@ -1138,6 +1139,33 @@ test('a step names its model and reasoning level, and a level the model lacks is
   expect([quick!.providerId, quick!.model, quick!.effort]).toEqual(['echo', 'echo', 'low']);
   expect(h.core.threads.require(quick!.threadId!).effort).toBe('low');
   expect(plain!.effort).toBe(h.core.threads.require(threadId).effort);
+});
+
+test('a step whose model an account change just dropped from the list waits for the agent to list it again instead of failing', async () => {
+  const { held } = scripted(ctx => !ctx.thread.parentThreadId ? 'noted' : { hold: true });
+  const { h, owner, threadId } = await setup();
+  // A provider whose agent lists its models, as Claude's does: `listed` is in no descriptor.
+  const descriptor = h.core.providers.require('echo');
+  descriptor.protocol = 'acp';
+  let reads = 0;
+  const cache = new ModelProbes(async () => { reads++; return [{ id: 'listed', name: 'Listed' }]; });
+  restores.push(setDriver('acp', { ...getDriver('echo'), protocol: 'acp', probe: ctx => cache.probe(ctx), probedModels: (p, a) => cache.models(p, a), forgetProbes: f => cache.forget(f) }));
+  restores.push(() => { descriptor.protocol = 'echo'; });
+  const run = await owner.call('workflows.start', { threadId, requestId: 'dropped', plan: { name: 'Dropped', steps: [
+    { id: 'first', model: 'echo/listed', task: 'First.' },
+    { id: 'second', after: ['first'], model: 'echo/listed', task: 'Second.' },
+  ] } });
+  await waitFor(() => held.size === 1);
+  expect(reads).toBe(1);
+  // A sign-in elsewhere on the account drops its list while the first step runs.
+  const account = h.core.accounts.require(h.core.threads.require(threadId).accountId);
+  h.core.bus.emit('accounts.updated', account);
+  [...held.values()][0]!('First done.');
+  await waitFor(() => held.size === 1 || h.core.workflows.get(threadId, run.id).status !== 'running');
+  expect(h.core.workflows.get(threadId, run.id).nodes.map(node => [node.id, node.status, node.error ?? null])).toEqual([['first', 'done', null], ['second', 'running', null]]);
+  expect(reads).toBe(2);
+  [...held.values()][0]!('Second done.');
+  expect((await settled(h, threadId, run.id)).status).toBe('done');
 });
 
 test('retrying one of two failed steps runs it while the other stays failed', async () => {

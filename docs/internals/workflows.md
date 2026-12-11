@@ -45,7 +45,10 @@ Every step above runs on the conversation's model. A step that should run on
 another one names it, as `boite delegate spawn --model` does:
 `{ "id": "review", "model": "codex/gpt-5.5", "effort": "high", ... }`, or a
 profile: `{ "id": "review", "profile": "reviewer", ... }`. `boite delegate
-models` lists the choices.
+models` lists the choices. The model is matched again when the step starts. A
+model missing from its provider's list then, as when an account change dropped
+the list a moment before, waits while that list is read again, as a spawn does,
+and the step fails only if the model is still missing.
 
 | Field | Meaning |
 | --- | --- |
