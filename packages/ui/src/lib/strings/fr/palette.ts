@@ -42,7 +42,7 @@ export const fr: Translation = {
       reopen: 'annuler fermé restaurer désarchiver dernier',
       providers: 'comptes connexion installer',
       pair: 'téléphone lier appareils',
-      tour: 'découverte guide visite introduction',
+      tour: 'découverte guide visite présentation introduction',
       archive: 'fermer retirer',
       plugin: 'extension plugin',
       colorTheme: 'thème couleur couleurs palette'

@@ -94,7 +94,7 @@ export const fr: Translation = {
     groupOtherProjects: 'Regrouper les projets inactifs',
     groupOtherProjectsHint: 'Dans la vue Projets, les projets dont tous les fils sont au repos, sans rien qui t’attende, passent dans Inactifs, et ceux sans fil dans Aucun fil. Désactive pour garder tous les projets dans la liste. Cet appareil seulement.',
     app: 'Application',
-    tourReplay: 'Revoir la présentation',
+    tourReplay: 'Revoir la prise en main',
     execution: 'Exécution des agents',
     warmProcessMinutesHint: 'Durée pendant laquelle un agent reste chargé après un tour. 0 l\'arrête aussitôt.',
     autoCompact: 'Compaction automatique',
