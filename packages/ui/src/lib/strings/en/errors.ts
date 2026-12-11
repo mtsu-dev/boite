@@ -24,6 +24,10 @@ export const strings = {
     notConnectedHere: 'This machine is not connected. Boite reconnects by itself once it answers again.',
     providerOff: '{name} is turned off on this machine. Turn it on in Settings, Providers to use it.',
     signedOut: '{name} is not signed in on this machine. Sign in to it in Settings, Providers to use it.',
+    /** A local ACP command the machine cannot start: `{command}` is what was typed. */
+    commandNotFound: 'Boite cannot find {command} on this machine.',
+    /** The command typed is a launcher script on PATH, not the program it starts. */
+    launcherScript: '{command} on PATH is the launcher script {launcher}: enter the program it starts.',
     /** A call the machine did not answer in time: it may still have done it. */
     unanswered: '{machine} did not answer in time. Check the conversation before trying again: it may have been done.',
     unansweredHere: 'This machine did not answer in time. Check the conversation before trying again: it may have been done.',

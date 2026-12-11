@@ -148,7 +148,7 @@
         </div>
       </fieldset>
 
-      {#if error}<p class="error" role="alert" id="{uid}-error" data-testid="local-acp-error">{error}</p>{/if}
+      {#if error}<p class="error" role="alert" id="{uid}-error" title={error} data-testid="local-acp-error">{error}</p>{/if}
       <div class="actions">
         <button type="submit" class="primary small" disabled={busy} aria-describedby={error ? `${uid}-error` : undefined} data-testid="local-acp-save"><span class="ui-label">{strings.localAcp.save}</span></button>
         <button type="button" class="quiet small" disabled={busy} onclick={close} data-testid="local-acp-cancel"><span class="ui-label">{strings.common.cancel}</span></button>
@@ -176,6 +176,7 @@
   .actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .hint { margin: 0; padding-bottom: var(--space-3); color: var(--color-muted-foreground); font-size: var(--text-sm); }
   /* Not a `.hint`: the settings pages paint every hint muted, and a refusal reads as one. */
-  .error { margin: 0; line-height: 1.5; }
+  /* A refusal quoting a very long command stays a few lines high, its full text in the title. */
+  .error { display: -webkit-box; margin: 0; line-height: 1.5; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .error::first-letter { text-transform: uppercase; }
 </style>

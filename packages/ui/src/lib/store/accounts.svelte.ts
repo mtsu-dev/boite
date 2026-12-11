@@ -12,6 +12,7 @@ import type {
   SubscriptionProxyQuotas
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { errorText } from '../errors';
 import { preferCurrentProviders } from '../provider-setup';
 import { strings } from '../strings';
 import type { LoginState } from '../store.svelte';
@@ -394,7 +395,7 @@ export class Accounts {
     } catch (error) {
       const data = error instanceof RpcFailure ? error.data : null;
       const field = typeof data === 'object' && data !== null && typeof (data as { field?: unknown }).field === 'string' ? (data as { field: string }).field : null;
-      return { ok: false, field, message: error instanceof Error ? error.message : String(error) };
+      return { ok: false, field, message: errorText(error) };
     }
   }
 

@@ -70,6 +70,14 @@ function knownRefusal(error: unknown, message: string): string | null {
   if (off) return fill(strings.errors.providerOff, { name: off[1]! });
   // The core names the account for its logs; the screen names the agent the user knows.
   if (typeof data?.providerName === 'string' && message.endsWith(' is not logged in')) return fill(strings.errors.signedOut, { name: data.providerName });
+  // A local ACP command the machine cannot start (`providers.addLocal`, field `command`).
+  const field = error instanceof RpcFailure ? (error.data as { field?: unknown } | undefined)?.field : undefined;
+  if (field === 'command') {
+    const missing = /^Boite cannot find ([\s\S]+) on this machine$/.exec(message);
+    if (missing) return fill(strings.errors.commandNotFound, { command: missing[1]! });
+    const launcher = /^([\s\S]+) on PATH is the launcher script ([\s\S]+): enter the program it starts$/.exec(message);
+    if (launcher) return fill(strings.errors.launcherScript, { command: launcher[1]!, launcher: launcher[2]! });
+  }
   return null;
 }
 
