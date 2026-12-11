@@ -197,6 +197,8 @@ test.each([0, 12])('deletion shows the owning machine’s retention (%s days) an
   const removal = deleteThread(store, thread);
   try {
     expect(confirm.current?.body).toContain(days === 0 ? 'indefinitely' : '12 days');
+    // It names where they come back.
+    expect(confirm.current?.body).toContain('Deleted conversations, in Settings, General');
     expect(confirm.current?.altLabel).toBe(strings.sidebar.archive);
   } finally { confirm.answer('alt'); await removal; }
   expect(await store.client!.call('threads.deleted', {})).toEqual([]);
