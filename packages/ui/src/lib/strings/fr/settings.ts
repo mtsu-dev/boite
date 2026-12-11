@@ -137,6 +137,7 @@ export const fr: Translation = {
     /** Under the title of a page with a machine's settings; the name is the picker when there are several. */
     scopeMachine: 'Les réglages des agents s\'appliquent sur {machine}',
     scopeArchives: 'Fils archivés sur {machine}',
+    scopeShortcuts: 'Raccourcis enregistrés sur {machine}',
     scopeDevice: 'Réglages enregistrés sur cet appareil',
     cardDevice: 'Pour cet appareil uniquement',
     cardMachine: 'Pour les agents sur {machine}',

@@ -141,6 +141,7 @@ export const strings = {
     /** Under the title of a page with a machine's settings; the name is the picker when there are several. */
     scopeMachine: 'Agent settings apply on {machine}',
     scopeArchives: 'Threads archived on {machine}',
+    scopeShortcuts: 'Shortcuts saved on {machine}',
     /** Under the title of a page whose settings are all kept by this device. */
     scopeDevice: 'Saved on this device',
     /** A card's head: the pair that says where its rows apply. */

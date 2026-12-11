@@ -60,6 +60,8 @@ test('the keybindings file moves a chord, takes one away, and the Keyboard page 
   await waitFor(() => document.querySelector('[data-testid=settings-tab-keyboard]') !== null);
   query<HTMLButtonElement>('[data-testid=settings-tab-keyboard]').click();
   await waitFor(() => document.querySelector('[data-testid=keyboard-page]') !== null);
+  // The shortcuts are the machine's file, read by the app, never an agent's setting.
+  expect(query('[data-testid=settings-scope]').textContent?.trim()).toMatch(/^Shortcuts saved on /);
   const keyOf = (id: string) =>
     query(`[data-testid=keybinding-row][data-command=${id}] [data-testid=keybinding-key]`).textContent?.trim();
   expect(keyOf('theme-light')).toBe('Ctrl+Shift+L');
