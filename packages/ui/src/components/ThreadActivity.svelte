@@ -185,7 +185,7 @@
         <span class="toggle-line">
           {#if tracked}<ListChecks size={16} />{:else}<ListTodo size={16} />{/if}
           <span class="current ui-label" class:busy={tracked && checklist?.phase !== 'idle'}>{tracked ? checklistLine : tasks.length ? current : loop ? strings.activity.history : strings.activity.reviews}</span>
-          {#if tracked && listed.length}<span class="count ui-label" data-testid="activity-checklist-count">{fill(strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
+          {#if tracked && listed.length}<span class="count ui-label" data-testid="activity-checklist-count">{fill(ticked < 2 ? strings.activity.checklistCountOne : strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
           {:else if !tracked && tasks.length}<span class="count ui-label">{fill(strings.activity.taskCount, { done: String(done), total: String(tasks.length) })}</span>{/if}
           {#if inPanel}<PanelRight size={16} />{:else}<ChevronDown size={16} class={expanded ? 'turned' : ''} />{/if}
         </span>

@@ -63,6 +63,7 @@ export const fr: Translation = {
     checklistChecking: 'Vérification du dernier tour',
     checklistAllDone: 'Tout ce que vous avez demandé est fait',
     checklistCount: '{done}/{total} faits',
+    checklistCountOne: '{done}/{total} fait',
     checklistUnavailable: 'Pas de checklist',
     checklistOpen: 'À faire',
     checklistNext: 'Ensuite',

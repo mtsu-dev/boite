@@ -107,7 +107,7 @@
               {#if listed.length > 0}
                 <div class="progress-row" data-testid="tasks-checklist-progress">
                   <progress max={listed.length} value={ticked} aria-hidden="true"></progress>
-                  <span class="meta ui-label">{fill(strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
+                  <span class="meta ui-label">{fill(ticked < 2 ? strings.activity.checklistCountOne : strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
                 </div>
               {/if}
               <GoalChecklist {store} {checklist} dense />

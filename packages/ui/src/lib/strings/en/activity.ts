@@ -72,6 +72,8 @@ export const strings = {
     checklistChecking: 'Checking the last turn',
     checklistAllDone: 'Everything you asked for is done',
     checklistCount: '{done}/{total} done',
+    /** Zero or one done: French keeps the singular. */
+    checklistCountOne: '{done}/{total} done',
     checklistUnavailable: 'No checklist',
     checklistOpen: 'To do',
     checklistNext: 'Next',

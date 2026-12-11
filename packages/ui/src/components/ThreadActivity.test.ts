@@ -1,6 +1,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Thread, ThreadActivity } from '@boite/contracts';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import { Store } from '../lib/store.svelte';
 import { undo, UNDO_MS } from '../lib/undo.svelte';
 import ThreadActivityView from './ThreadActivity.svelte';
@@ -145,6 +146,19 @@ test('on the owner\'s app the checklist line opens the side panel\'s Tasks tab i
   flushSync();
   expect(tasksTab).toHaveBeenCalledOnce();
   expect(document.querySelector('[data-testid=goal-checklist]')).toBeNull();
+});
+
+test('French counts one checked item in the singular and two in the plural', async () => {
+  await setLocaleSetting('fr');
+  try {
+    render(checklistGoal());
+    expect(document.querySelector('[data-testid=activity-checklist-count]')!.textContent).toBe('1/2 fait');
+    unmount(view!, { outro: false });
+    const both = checklistGoal();
+    both.goal!.checklist!.items[1].status = 'done';
+    render(both);
+    expect(document.querySelector('[data-testid=activity-checklist-count]')!.textContent).toBe('2/2 faits');
+  } finally { await setLocaleSetting('en'); }
 });
 
 test('a reviewed goal\'s checklist takes the task line, counts what is done without dropped items and shows where an item came from', async () => {
