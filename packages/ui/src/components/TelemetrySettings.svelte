@@ -23,7 +23,15 @@
     consent = null;
     void store.telemetryState().then(value => { if (active) consent = value; })
       .catch(reason => { if (active) error = errorText(reason); });
-    return () => { active = false; };
+    // The choice is the machine's: another window or the phone may change it while this card stays open.
+    // Looking again when this window comes back keeps the card on that one choice, quietly.
+    const reread = () => {
+      if (busy || document.visibilityState === 'hidden') return;
+      void store.telemetryState(false).then(value => { if (active && !busy) consent = value; }, () => {});
+    };
+    window.addEventListener('focus', reread);
+    document.addEventListener('visibilitychange', reread);
+    return () => { active = false; window.removeEventListener('focus', reread); document.removeEventListener('visibilitychange', reread); };
   });
 
   async function change(mode: TelemetryState['mode']) {

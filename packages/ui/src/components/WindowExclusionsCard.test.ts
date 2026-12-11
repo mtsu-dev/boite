@@ -38,6 +38,9 @@ test('an entry it cannot add says why under the field and keeps it: already list
   await add('Test setup.ps1');
   await vi.waitFor(() => { flushSync(); expect(rows()).toEqual(['C:\\Games\\test.exe', 'Test setup.ps1']); });
   expect(one('window-exclusion-refusal')).toBeNull();
+  // The remove button's hover tip stays one word: a long path in it ran across the window. Its full name is the row's and the label's.
+  const remove = one<HTMLButtonElement>('window-exclusion-remove')!;
+  expect([remove.title, remove.getAttribute('aria-label')]).toEqual([strings.windows.settings.remove, fill(strings.windows.settings.removeExclusion, { name: 'C:\\Games\\test.exe' })]);
 
   await add('c:\\games\\TEST.exe');
   expect(one('window-exclusion-refusal')!.textContent).toBe(fill(strings.windows.settings.exclusionListed, { name: 'C:\\Games\\test.exe' }));

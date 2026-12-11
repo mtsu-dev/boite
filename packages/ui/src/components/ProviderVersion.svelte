@@ -24,7 +24,7 @@
    * A provider row's installed version and, when a release is out, the one
    * thing to do about it. `main` makes that button the row's primary action.
    */
-  let { store, provider, main = false, installing = false, controls = false, disabled = false, oninstall }: {
+  let { store, provider, main = false, installing = false, controls = false, disabled = false, checked = false, oninstall }: {
     store: Store;
     provider: ProviderSummary;
     main?: boolean;
@@ -32,6 +32,8 @@
     installing?: boolean;
     controls?: boolean;
     disabled?: boolean;
+    /** The owner just pressed Check for updates: the row says its answer in words, not only on hover. */
+    checked?: boolean;
     /** Downloads the newer copy of the agent Boite manages. */
     oninstall: () => void;
   } = $props();
@@ -40,7 +42,7 @@
   let install = $derived(store.installOf(provider.id));
   /** The agent's own updater ran from here: its answer, even "nothing newer", is shown once it lands. */
   let asked = $state(false);
-  let answered = $derived(asked && update?.state === 'idle' && update.latest !== null && update.latest === update.current);
+  let answered = $derived((asked || checked) && update?.state === 'idle' && update.latest !== null && update.latest === update.current);
 
   function runUpdater(providerId: string) {
     asked = true;
@@ -68,6 +70,8 @@
       <span class="note-inline ui-label">{strings.harnessUpdates.skipped(update.latest)}</span>
     {:else if answered}
       <span class="note-inline ui-label" role="status" data-testid="harness-update-current">{strings.harnessUpdates.upToDate}</span>
+    {:else if controls && checked && update.state === 'idle' && update.latest === null && update.current !== null}
+      <span class="note-inline ui-label" role="status" data-testid="harness-update-unknown">{strings.harnessUpdates.unknown}</span>
     {/if}
     {#if controls && skippedNow(update)}
       <button type="button" class="quiet small" {disabled} data-testid="harness-update-unskip" onclick={() => void store.skipHarnessUpdate(update.providerId, null)}><span class="ui-label">{strings.harnessUpdates.unskip}</span></button>

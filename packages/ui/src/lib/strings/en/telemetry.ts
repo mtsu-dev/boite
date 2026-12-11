@@ -9,7 +9,7 @@ export const strings = {
     enhancedHint: 'Share selected public models, reasoning level, speed and permission modes, durations and token volumes with a stable random installation ID. Private models are grouped as other. Turning this off requests deletion of its profile and events.',
     unconfigured: 'This build has no analytics relay configured. Nothing is sent.',
     undecided: 'Nothing is sent until you choose.',
-    pending: 'Deletion is pending. Boite retries in the background. PostHog removes events asynchronously after accepting the request.',
+    pending: 'Deletion is pending. Boite retries in the background. Deletion can take a while once the relay accepts it.',
     export: 'Export analytics data', retry: 'Retry deletion',
     relayDown: 'The analytics relay did not answer. Boite keeps trying in the background; try again later.',
     /** The one-time question asked at a quiet moment after a first answer, never on the way to the first message. */

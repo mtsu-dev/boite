@@ -24,6 +24,7 @@ export const strings = {
     current: 'Boite is up to date.',
     failed: 'The update failed.',
     lastChecked: 'Checked at {time}',
+    policyOff: 'App updates are turned off by your organization.',
     progress: 'App update download',
     notes: 'Release notes',
     check: 'Check for updates',

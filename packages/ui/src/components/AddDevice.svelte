@@ -80,6 +80,14 @@
   }
   let firewall: FirewallNotice | undefined = $state();
 
+  /** A new link brings its buttons into view: on a phone the panel opened with Copy link and close below the screen. */
+  let panel = $state<HTMLElement>();
+  $effect(() => {
+    if (!invite?.url || !panel) return;
+    const shown = panel;
+    void tick().then(() => shown.querySelector('.buttons')?.scrollIntoView?.({ block: 'nearest' }));
+  });
+
   /**
    * A link over plain HTTP opens nowhere from the phone app, an HTTPS page. A
    * machine whose Tailscale is ready to serve it (`off`: signed in, MagicDNS
@@ -134,7 +142,7 @@
 </script>
 
 {#if invite}
-  <div class="add-device" data-testid="add-device" data-link={invite.url}>
+  <div class="add-device" data-testid="add-device" data-link={invite.url} bind:this={panel}>
     {#if qr && !loopback && !expired}
       <div class="qr" data-testid="add-device-qr" role="img" aria-label={strings.group.qr}>{@html qr}</div>
     {/if}
@@ -158,6 +166,7 @@
           <button type="button" data-testid="add-device-copy" onclick={() => void copy()}>
             {#if copied}<Check size={14} />{strings.group.copied}{:else}<Copy size={14} />{strings.group.copyLink}{/if}
           </button>
+          <span class="visually-hidden" role="status" data-testid="add-device-copied">{copied ? strings.group.copied : ''}</span>
         {/if}
         <button type="button" class="ghost icon-only" data-testid="add-device-close" aria-label={strings.common.close} title={strings.common.close} onclick={(event) => void close(event.currentTarget)}><X size={15} /></button>
       </div>

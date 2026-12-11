@@ -231,7 +231,8 @@ export class Telemetry {
   }
 
   state(): TelemetryState {
-    const state: TelemetryState = { mode: this.#mode, configured: !!this.#endpoint, pendingDeletion: this.#consent.forget.length > 0 };
+    // Without a relay this build cannot send a deletion: the ledger waits for a build that can, unshown.
+    const state: TelemetryState = { mode: this.#mode, configured: !!this.#endpoint, pendingDeletion: !!this.#endpoint && this.#consent.forget.length > 0 };
     if (this.#undecided) state.undecided = true;
     return state;
   }

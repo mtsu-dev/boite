@@ -19,7 +19,9 @@ const EXPORTS_KEPT = 10;
 const EXPORT_MIME = 'text/plain; charset=utf-8';
 const TAIL_BYTES = 64 * 1024;
 const ISSUE_BODY_CHARS = 60_000;
-const PREFILL_BODY_CHARS = 6_000;
+const PREFILL_BODY_CHARS = 2_000;
+/** GitHub's sign-in redirect carries the form's address: a longer one ends on its error page, never on the form. */
+const PREFILL_URL_CHARS = 3_000;
 const REPORTS_PER_MINUTE = 300;
 const GH_TIMEOUT_MS = 30_000;
 
@@ -283,8 +285,10 @@ export class Diagnostics {
     let exported: DiagnosticsExport | null = null;
     if (params.includeLogs !== false) exported = await this.export({ ...(params.threadId ? { threadId: params.threadId } : {}), since: Date.now() - DAY_MS }, connection);
     const body = renderIssueBody(safeDescription, exported, ISSUE_BODY_CHARS);
-    const short = renderIssueBody(safeDescription, exported, PREFILL_BODY_CHARS);
-    const prefillUrl = `https://github.com/${ISSUE_REPOSITORY}/issues/new?${new URLSearchParams({ title: safeTitle, body: short }).toString()}`;
+    // Encoded, a character can take up to nine: the body shrinks until the address fits.
+    const prefill = (chars: number) => `https://github.com/${ISSUE_REPOSITORY}/issues/new?${new URLSearchParams({ title: safeTitle, body: renderIssueBody(safeDescription, exported, chars) }).toString()}`;
+    let prefillUrl = prefill(PREFILL_BODY_CHARS);
+    for (let chars = PREFILL_BODY_CHARS; prefillUrl.length > PREFILL_URL_CHARS && chars > 0;) prefillUrl = prefill(chars = Math.floor(chars * 0.8));
     const gh = await this.ghStatus();
     let url: string | null = null;
     let error: string | null = null;

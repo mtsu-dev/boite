@@ -45,3 +45,22 @@ test('a relay that does not answer is said once, in words, beside the buttons', 
   expect(one('telemetry-error')!.textContent).not.toContain('RpcFailure');
   expect(store!.error).toBeNull();
 });
+
+test('a choice made in another window shows here when this one comes back to the front', async () => {
+  const shown = { mode: 'enhanced' };
+  store = new Store();
+  const client = new FakeClient({ delayMs: 0 });
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    if (method === 'telemetry.state') return { mode: shown.mode, configured: true, pendingDeletion: shown.mode !== 'enhanced', undecided: false };
+    return call(method as never, params as never);
+  }) as never);
+  store.attach(client); await store.connect();
+  view = mount(TelemetrySettings, { target: document.body, props: { store } });
+  await vi.waitFor(() => { flushSync(); expect(one<HTMLInputElement>('telemetry-enhanced')?.checked).toBe(true); });
+  shown.mode = 'basic';
+  window.dispatchEvent(new Event('focus'));
+  await vi.waitFor(() => { flushSync(); expect(one<HTMLInputElement>('telemetry-enhanced')!.checked).toBe(false); });
+  expect(one<HTMLInputElement>('telemetry-basic')!.checked).toBe(true);
+  expect(document.body.textContent).toContain(strings.telemetry.pending);
+});

@@ -112,3 +112,22 @@ test('a link past its time says it expired, hides its dead code and offers a new
     expect(one('add-device-link')).not.toBeNull();
   } finally { vi.useRealTimers(); }
 });
+
+test('a new link brings its buttons into view, and a copy is announced', async () => {
+  const scrolled: Element[] = [];
+  const own = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+  const writeText = vi.fn(async () => undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  try {
+    await drawn();
+    await vi.waitFor(() => expect(scrolled.some((element) => element.classList.contains('buttons'))).toBe(true));
+    expect(one('add-device-copied')!.getAttribute('role')).toBe('status');
+    expect(one('add-device-copied')!.textContent).toBe('');
+    one<HTMLButtonElement>('add-device-copy')!.click();
+    await vi.waitFor(() => { flushSync(); expect(one('add-device-copied')!.textContent).toBe(strings.group.copied); });
+  } finally {
+    vi.unstubAllGlobals();
+    Element.prototype.scrollIntoView = own;
+  }
+});

@@ -143,6 +143,8 @@ test('slow RPC thresholds: debug from 1 s, warn from 10 s except for methods tha
   expect(slowRpcLevel('questions.ask', 60_000)).toBe('debug');
   expect(slowRpcLevel('browser.command', 30_000)).toBe('debug');
   expect(closeLevel(1006, '', true, 'owner')).toBe('warn');
+  // The app quitting while the core shuts down drops its socket: that is no problem to report.
+  expect(closeLevel(1006, '', true, 'owner', false, true)).toBe('info');
   expect(closeLevel(1000, '', true, 'owner')).toBe('info');
   expect(closeLevel(1000, '', true, 'agent')).toBe('debug');
   expect(closeLevel(4001, 'hello timed out', false, 'unauthenticated', true)).toBe('warn');

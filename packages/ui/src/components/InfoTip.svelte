@@ -159,6 +159,11 @@
   }
 
   .info-tip[hidden] { display: none; }
+  /* A finger needs the touch target: the mark and its line keep their size, the press area reaches over the air around them. */
+  @media (max-width: 720px) {
+    .info-tip.icon { position: relative; }
+    .info-tip.icon::before { content: ''; position: absolute; top: 50%; left: 50%; width: var(--touch-target); height: var(--touch-target); translate: -50% -50%; border-radius: 50%; }
+  }
   /* With words: the chip around it keeps its size, the whole of it a press target. */
   .info-tip.worded { width: auto; height: auto; min-height: 0; margin: 0; padding: 0; gap: inherit; border-radius: inherit; color: inherit; font: inherit; }
 

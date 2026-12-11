@@ -11,7 +11,7 @@ export const fr: Translation = {
     "enhancedHint": "Partager les modèles publics choisis, le niveau de raisonnement, les modes de vitesse et de permission, les durées et les volumes de jetons avec un identifiant aléatoire stable. Les modèles privés sont regroupés sous « autre ». Désactiver demande la suppression du profil et de ses événements.",
     "unconfigured": "Cette version n'a pas de relais statistique configuré. Rien n'est envoyé.",
     "undecided": "Rien n'est envoyé tant que vous n'avez pas choisi.",
-    "pending": "Suppression en attente. Boite réessaie en arrière-plan. PostHog supprime les événements après acceptation de la demande.",
+    "pending": "Suppression en attente. Boite réessaie en arrière-plan. Une fois la demande acceptée par le relais, la suppression peut prendre un moment.",
     "export": "Exporter mes statistiques",
     "retry": "Réessayer la suppression",
     "relayDown": "Le relais statistique n'a pas répondu. Boite continue d'essayer en arrière-plan ; réessayez plus tard.",

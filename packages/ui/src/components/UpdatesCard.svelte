@@ -26,7 +26,6 @@
   const uid = $props.id();
   let checking = $state(false);
   const app = $derived(native ? updater.snapshot : null);
-  const appError = $derived(app?.phase === 'error' || (app?.phase === 'ready' && app.error !== null));
   const supported = $derived(app?.supported === true);
   /** In a browser, Boite is the machine the page shows. */
   const current = $derived(supported ? app!.currentVersion : workspace.active.core?.version ?? '');
@@ -59,6 +58,9 @@
   const autoShown = $derived(supported && local?.owner === true && local.settings !== null && local.settings !== undefined);
   /** The admin policy of this computer decides the app's updates: `off` checks nothing, any value holds the automatic install. */
   const appPolicy = $derived(lockedBy(local?.policy, 'updates.app') ? local?.policy?.values.updates?.app ?? null : null);
+  /** The policy turns the app's updates off: a state the card states, not a failed check. */
+  const policyOff = $derived(supported && appPolicy === 'off');
+  const appError = $derived(!policyOff && (app?.phase === 'error' || (app?.phase === 'ready' && app?.error !== null)));
 
   async function toggleAuto(input: HTMLInputElement) {
     if (!local || !await local.saveSettings({ autoInstallUpdates: input.checked })) input.checked = local?.settings?.autoInstallUpdates === true;
@@ -70,6 +72,7 @@
    * one available here, where its button is.
    */
   function status(): string {
+    if (policyOff) return strings.appUpdate.policyOff;
     if (othersStartable && (!app || !app.supported || app.phase === 'current' || app.phase === 'idle')) return strings.harnessUpdates.availableShort;
     if (unreached) return fill(strings.machines.offlineLine, { machine: machineName(shown!) });
     if (!app) return strings.serverUpdate.current;
@@ -148,8 +151,7 @@
     <p class="status" class:offer={!appError && (app?.phase === 'available' || app?.phase === 'ready' || othersStartable)}
       class:error={appError} role="status" aria-live="polite" data-testid="app-update-status">
       <span>{status()}</span>
-      {#if appPolicy === 'off'}<PolicyLock store={local!} keys={['updates.app']} />{/if}
-      {#if supported && updater.lastCheckedAt !== null && app!.phase !== 'checking'}<span class="subtle">{fill(strings.appUpdate.lastChecked, { time: time(updater.lastCheckedAt) })}</span>{/if}
+      {#if supported && !policyOff && updater.lastCheckedAt !== null && app!.phase !== 'checking'}<span class="subtle">{fill(strings.appUpdate.lastChecked, { time: time(updater.lastCheckedAt) })}</span>{/if}
       {#if appError && supported}<a class="changelog" href={manualDownload} target="_blank" rel="noopener noreferrer" data-testid="app-update-manual"><span class="ui-label">{strings.appUpdate.manualDownload}</span><ExternalLink size={12} /></a>
       {:else if found}<a class="changelog" href={`${RELEASES}/tag/v${encodeURIComponent(found)}`} target="_blank" rel="noopener noreferrer" data-testid="app-update-changelog"><span class="ui-label">{strings.appUpdate.changelog}</span><ExternalLink size={12} /></a>{/if}
     </p>

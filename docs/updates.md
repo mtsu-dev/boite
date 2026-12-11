@@ -36,7 +36,9 @@ six-hour check then installs only while the window is hidden in the tray and
 no conversation, queued message or process runs. Boite comes back in the
 tray. Otherwise it tries again at the next check. This setting only updates
 Boite. An organization's policy can require manual installs or pause app
-updates entirely, including an app update already downloaded.
+updates entirely, including an app update already downloaded. The card then
+reads App updates are turned off by your organization, and Check for
+updates looks only for agent and other machines' updates.
 
 ### Switch between Release and Nightly
 
@@ -111,8 +113,11 @@ for that machine and find the Agent updates card:
 - Each agent shows its installed and available version, with Update and Skip.
 - Skip stops offering that version. A later one is offered again, and Offer
   it again brings back the skipped one.
-- Automatic updates makes that machine update its agents by itself. It is off
-  by default.
+- Check for updates reads the versions again; each agent then says Up to
+  date, shows the newer version with Update, or says Checks by itself when
+  only its own updater knows.
+- Update agents automatically makes that machine update its agents by
+  itself. It is off by default.
 - An agent installed with npm that no longer starts after its update is
   reinstalled at the version it had before, and the broken version is
   skipped. If that reinstall fails too, the agent shows the error. An agent

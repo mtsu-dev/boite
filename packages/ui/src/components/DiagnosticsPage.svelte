@@ -11,7 +11,7 @@
   import InfoTip from './InfoTip.svelte';
   import Menu from './Menu.svelte';
   import DiagnosticsReport from './DiagnosticsReport.svelte';
-  import { browserDownload, saveAttachment, saveAttachmentUrl } from '../lib/attachment-save';
+  import { browserDownload, saveAttachment, saveAttachmentUrl, type SavedAttachment } from '../lib/attachment-save';
   import { coreHref } from '../lib/endpoint';
   import { desktopShell } from '../lib/shell-platform';
   import { bytes, count, exactTime, millis, relativeTime, time } from '../lib/format';
@@ -39,6 +39,9 @@
   const s = $derived(strings.diagnostics);
 
   let summary = $state<DiagnosticSummary | null>(null);
+  /** When `summary` arrived: the uptime it carries counts on from there. */
+  let summaryAt = $state(0);
+  let now = $state(Date.now());
   let failure = $state('');
   let records = $state<CoreLogRecord[]>([]);
   let loading = $state(false);
@@ -70,6 +73,13 @@
   /** A search result or link to the log opens it; an outdated core has nothing else to show. */
   $effect(() => { if (store.settingsSection?.id === 'settings-diagnostics-log' || store.settingsSection?.id === 'diagnostics-log') untrack(() => { logOpen = true; }); });
   let logShown = $derived(logOpen || outdated);
+  // The uptime counts while the machine's facts are shown.
+  $effect(() => {
+    if (!about) return;
+    now = Date.now();
+    const timer = setInterval(() => { now = Date.now(); }, 1000);
+    return () => clearInterval(timer);
+  });
 
   // The search waits for a pause in the typing rather than asking on every key.
   $effect(() => {
@@ -93,7 +103,7 @@
     failure = '';
     outdated = false;
     client.call('diagnostics.summary', {})
-      .then(value => { if (active) summary = value; })
+      .then(value => { if (active) { summary = value; summaryAt = Date.now(); now = summaryAt; } })
       .catch(error => {
         if (!active) return;
         if (olderCore(error)) { outdated = true; return; }
@@ -233,8 +243,8 @@
         catch (error) { if (!olderCore(error)) throw error; }
         if (store.client !== client) return;
         if (exported?.url !== undefined) {
-          await saveAttachmentUrl(exported.name, coreHref(endpoint, exported.url), false);
-          if (store.client === client) exportNote = fill(s.exportDone, { name: exported.name, size: bytes(exported.bytes) });
+          const saved = await saveAttachmentUrl(exported.name, coreHref(endpoint, exported.url), false);
+          if (store.client === client) exportNote = savedNote(saved, exported.name, bytes(exported.bytes));
           return;
         }
       }
@@ -249,8 +259,8 @@
           exportNote = machine ? fill(strings.errors.olderCore, { machine }) : strings.errors.olderCoreHere;
           return;
         }
-        await saveAttachment(result.name, body, false);
-        if (store.client === client) exportNote = fill(s.exportDone, { name: result.name, size });
+        const saved = await saveAttachment(result.name, body, false);
+        if (store.client === client) exportNote = savedNote(saved, result.name, size);
         return;
       }
       const file = new File([body], result.name, { type: 'text/plain' });
@@ -270,6 +280,13 @@
     } finally { exporting = false; }
   }
 
+  /** The file the desktop wrote and the folder it is in, as the shell saved it. */
+  function savedNote(saved: SavedAttachment | null, name: string, size: string): string {
+    const cut = Math.max(saved?.path.lastIndexOf('/') ?? -1, saved?.path.lastIndexOf('\\') ?? -1);
+    if (!saved || cut <= 0) return fill(s.exportDone, { name, size });
+    return fill(s.exportSaved, { name: saved.path.slice(cut + 1), size, folder: saved.path.slice(0, cut) });
+  }
+
   async function toggleAgents(input: HTMLInputElement) {
     const ok = await store.saveSettings({ agentLogAccess: input.checked });
     if (!ok) input.checked = store.settings?.agentLogAccess ?? !input.checked;
@@ -278,12 +295,12 @@
   let environment = $derived(summary?.environment ?? null);
   /** Errors and warnings of the last day: the status line's tone. */
   let tone = $derived(!summary?.counts ? null : summary.counts.error > 0 ? 'error' : summary.counts.warn > 0 ? 'warn' : 'ok');
-  /** A problem in this app's language when its kind is known; the machine's English line otherwise, and always in its detail. */
+  /** A problem in this app's language, by its kind when known, else by where it was logged; the machine's English line is in its detail. */
   const problemTitle = (problem: DiagnosticProblem): string => {
     // A sign-in problem says whose account it is, by the provider's name where this machine knows it.
     const named = problem.providerId === undefined ? undefined : (s.providerEvents as Record<string, string | undefined>)[problem.event];
     if (named !== undefined) return fill(named, { provider: store.providerOf(problem.providerId!)?.name ?? problem.providerId! });
-    return (s.events as Record<string, string | undefined>)[problem.event] ?? problem.message;
+    return (s.events as Record<string, string | undefined>)[problem.event] ?? s.unknownEvents[problem.origin] ?? s.unknownEvents.core;
   };
   let errorsFirst = $derived(summary ? summary.problems.slice().sort((a, b) => (b.level === 'error' ? 1 : 0) - (a.level === 'error' ? 1 : 0) || b.lastAt - a.lastAt) : []);
   /** A level's word by its count: "1 error", "2 errors", in the app's language. */
@@ -297,7 +314,7 @@
 
   {#if failure}<p class="hint alert" role="alert">{failure}</p>{/if}
 
-  <SettingsSection id="settings-diagnostics-status" testid="diagnostics-status" title={s.status} info="" infoTestid="section-info">
+  <SettingsSection id="settings-diagnostics-status" testid="diagnostics-status" title={s.status} info={s.statusHint} infoTestid="section-info">
     {#if summary?.counts}
       <div class="health" data-tone={tone}>
         <span class="period">{s.lastDay}</span>
@@ -316,12 +333,12 @@
     <div class="actions buttons">
       <!-- An admin policy that forbids issue reports hides the button; the core refuses the call anyway. -->
       {#if !reportsLocked}
-        <button type="button" class="primary" data-testid="diagnostics-report" disabled={outdated || store.connection !== 'ready'} onclick={() => { reporting = true; }}><Bug size={15} /><span class="ui-label">{s.report}</span></button>
+        <button type="button" class="primary" data-testid="diagnostics-report" disabled={outdated || store.connection !== 'ready'} onclick={() => { reporting = true; exportNote = ''; }}><Bug size={15} /><span class="ui-label">{s.report}</span></button>
       {/if}
       <button type="button" data-testid="diagnostics-export" disabled={exporting || outdated || store.connection !== 'ready'} onclick={() => void exportLogs()}><FileDown size={15} /><span class="ui-label">{s.export}</span></button>
       <InfoTip topic={s.export} text={reportsLocked ? s.exportHint : `${s.reportHint} ${s.exportHint}`} />
     </div>
-    {#if exportNote}<p class="hint note" data-testid="diagnostics-export-note">{exportNote}</p>{/if}
+    {#if exportNote}<p class="hint note" role="status" data-testid="diagnostics-export-note">{exportNote}</p>{/if}
     {#if environment && summary}
       <button type="button" class="ghost disclose" aria-expanded={about} data-testid="diagnostics-about" onclick={() => { about = !about; }}>
         <ChevronRight size={14} class={about ? 'turned' : ''} /><span class="ui-label">{s.about}</span>
@@ -331,7 +348,7 @@
         <dl class="facts">
           <div><dt>{s.version}</dt><dd>{environment.version} · {buildTrack(environment.version, environment.channel)}</dd></div>
           <div><dt>{s.system}</dt><dd>{environment.platform} {environment.osRelease} · {environment.arch}</dd></div>
-          <div><dt>{s.uptime}</dt><dd>{millis(environment.uptimeMs)}</dd></div>
+          <div><dt>{s.uptime}</dt><dd data-testid="diagnostics-uptime">{millis(environment.uptimeMs + Math.max(0, now - summaryAt))}</dd></div>
           <div>
             <dt>{s.files}</dt>
             <dd>
@@ -356,14 +373,14 @@
             <button type="button" class="ghost problem" aria-expanded={expanded} data-testid="diagnostics-problem" onclick={() => { if (expanded) openProblems.delete(key); else openProblems.add(key); }}>
               <ChevronRight size={14} class={expanded ? 'turned' : ''} />
               <span class="level" data-level={problem.level}>{levelWord(problem.level, 1)}</span>
-              <span class="name">{problemTitle(problem)}</span>
+              <span class="name" title={problemTitle(problem)}>{problemTitle(problem)}</span>
               <span class="meta"><span class="times">{fill(s.times, { count: count(problem.count) })}</span><span class="when" title={exactTime(problem.lastAt)}>{fill(s.lastSeen, { time: relativeTime(problem.lastAt) })}</span></span>
             </button>
             {#if expanded}
               <div class="problem-detail">
                 <p class="label">{s.logLine}</p>
                 <p class="latest">{problem.message}</p>
-                <p class="latest"><code>{problem.origin}/{problem.source}/{problem.event}</code></p>
+                <p class="latest muted" data-testid="diagnostics-problem-source">{fill(s.loggedBy, { origin: s.origins[problem.origin], event: problem.event })}</p>
                 {#if problem.threadIds.length > 0}
                   <p class="label">{s.threads}</p>
                   <ul class="thread-links">
@@ -541,6 +558,9 @@
   .detail { display: grid; gap: 6px; margin: 0; padding: 2px var(--settings-padding) 12px; }
   .detail > div { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: baseline; }
   .ids { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--text-sm); }
+  /* An id is one long word: it breaks anywhere rather than run past a phone's edge. */
+  .ids > span { min-width: 0; }
+  .ids code { word-break: break-all; }
   .data { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); overflow-wrap: anywhere; }
   .data code { color: var(--color-muted-foreground); }
   /* A provider's stderr tail keeps its own lines. */

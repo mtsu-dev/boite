@@ -26,6 +26,7 @@ export const fr: Translation = {
     current: 'Boite est à jour.',
     failed: 'La mise à jour a échoué.',
     lastChecked: 'Vérifié à {time}',
+    policyOff: 'Les mises à jour de l\'app sont désactivées par votre organisation.',
     progress: "Téléchargement de la mise à jour de l'application",
     notes: 'Notes de version',
     check: 'Rechercher des mises à jour',
