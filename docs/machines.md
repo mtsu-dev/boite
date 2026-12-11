@@ -167,7 +167,7 @@ Agents of machines in a group can find and message each other
 | Action | Where | Effect |
 | --- | --- | --- |
 | Remove from the group | A machine's or a device's row | Every machine refuses it, as each one hears of it. Phones added on a removed machine stay in the group. |
-| Leave the group | This machine | This machine forgets the group; phones added on it leave too. |
+| Leave the group | This machine, once another machine is in the group | This machine forgets the group; phones added on it leave too. A machine alone in its group has nothing to leave: it can still join another group. |
 | Remove machine | A machine in the list | Forgets it on this device only, with the copies of its recent conversations. Agents and files stay. |
 
 A machine that is off learns a removal when it comes back, and until then it
