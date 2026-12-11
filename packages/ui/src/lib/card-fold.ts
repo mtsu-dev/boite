@@ -9,7 +9,7 @@
 export function foldQuiet<T>(rows: readonly T[], live: (row: T) => boolean, keep = 3): { shown: T[]; folded: T[] } {
   let end = keep;
   for (let index = rows.length - 1; index >= keep; index--) {
-    if (live(rows[index])) { end = index + 1; break; }
+    if (live(rows[index]!)) { end = index + 1; break; }
   }
   return rows.length - end > 1 ? { shown: rows.slice(0, end), folded: rows.slice(end) } : { shown: [...rows], folded: [] };
 }
