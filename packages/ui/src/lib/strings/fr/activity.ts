@@ -40,6 +40,7 @@ export const fr: Translation = {
     active: 'Active',
     paused: 'En pause',
     complete: 'Terminée',
+    goalState: { active: 'Actif', paused: 'En pause', complete: 'Terminé' },
     blocked: 'Attend votre réponse',
     blockedHint: "Votre prochain message relance l'objectif.",
     reply: 'Répondre',
