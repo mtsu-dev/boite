@@ -202,6 +202,15 @@
     return preset.command === 'npx' ? t.needsNode : preset.command === 'uvx' ? t.needsUv : null;
   }
 
+  /** The system's folder dialog, opened on the folder typed so far. */
+  async function pickFolder(current: string): Promise<string | null> {
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const picked = await open({ directory: true, multiple: false, defaultPath: current || undefined });
+      return typeof picked === 'string' && picked.length > 0 ? picked : null;
+    } catch (cause) { error = errorText(cause); return null; }
+  }
+
   /** Whether a folder is there on the machine the server runs on: a refusal to list it as missing, or not a folder, says no. */
   async function folderThere(path: string): Promise<boolean> {
     const client = store.client;
@@ -283,7 +292,7 @@
       {#if edit}
         <div class="editor" bind:this={editor}>
           {#key edit}
-            <McpForm server={edit.server} preset={edit.preset} defaultName={edit.preset ? defaultPresetName(edit.preset) : undefined} {projects} os={store.core?.os ?? 'windows'} {encrypted} needs={edit.preset ? needs(edit.preset) : null} checkFolder={folderThere} onsave={save} oncancel={() => edit = null} />
+            <McpForm server={edit.server} preset={edit.preset} defaultName={edit.preset ? defaultPresetName(edit.preset) : undefined} {projects} os={store.core?.os ?? 'windows'} {encrypted} needs={edit.preset ? needs(edit.preset) : null} checkFolder={folderThere} pickFolder={store.pickerAvailable ? pickFolder : undefined} onsave={save} oncancel={() => edit = null} />
           {/key}
         </div>
       {/if}
