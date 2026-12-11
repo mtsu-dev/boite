@@ -68,20 +68,31 @@
     return key ? `${label} (${key})` : label;
   }
 
-  /** A tab is named by the numbers of its shells, `Terminal 2`, so two tabs in one folder still read apart. */
-  function tabLabel(tab: TerminalTab): string {
-    return tab.panes.map((pane) => fill(strings.terminal.tab, { n: String(paneNumber(threadId, pane)) })).join(' | ');
+  function shellName(pane: string): string {
+    return fill(strings.terminal.tab, { n: String(paneNumber(threadId, pane)) });
   }
 
-  /** The folder the tab's shell with the keyboard is in, else its first's: after the name, cut first when room is short. */
+  /**
+   * A tab is named by the number of its first shell, `Terminal 2`, so two tabs
+   * in one folder still read apart; a split's glyph says more shells share it,
+   * and its tooltip names each.
+   */
+  function tabLabel(tab: TerminalTab): string {
+    return shellName(tab.panes[0]!);
+  }
+
+  /** The folder the tab's shell with the keyboard is in, else its first's. */
   function tabFolder(tab: TerminalTab): string {
     const pane = layout !== null && tab.panes.includes(layout.active) ? layout.active : tab.panes[0]!;
     const where = store.terminalScreen(pane)?.cwd ?? cwd;
     return where ? baseName(where) : '';
   }
 
+  /** Each tab says its folder only when the tabs are not all in one: the same name on every tab tells nothing. */
+  let folders = $derived(new Set(tabs.map(tabFolder)).size > 1);
+
   function tabTitle(tab: TerminalTab): string {
-    return tab.panes.map((pane) => store.terminalScreen(pane)?.cwd ?? cwd).join('\n');
+    return tab.panes.map((pane) => `${shellName(pane)}  ${store.terminalScreen(pane)?.cwd ?? cwd}`).join('\n');
   }
 
   /** `running`, `failed` or nothing: the dot after a tab's or the drawer's name. */
@@ -244,7 +255,7 @@
     role="tablist" aria-label={strings.terminal.tabs} bind:this={strip} {onwheel} onscroll={readEdges} data-testid="terminal-tabs">
     {#each tabs as tab (tab.id)}
       {@const selected = tab === shown}
-      {@const folder = tabFolder(tab)}
+      {@const folder = folders ? tabFolder(tab) : ''}
       <div class="tab" class:selected data-tab-id={tab.id} data-testid="terminal-tab">
         <button type="button" class="ghost label ui-label" role="tab" aria-selected={selected} title={tabTitle(tab)}
           onclick={() => showTab(tab)}>
@@ -300,9 +311,10 @@
       {#if tabs.length > 1}
         {#if !narrow.current}{@render tabStrip()}{/if}
       {:else}
+        <!-- One tab is named as the strip names each: its number, then the folder its shell is in, the whole path on hover. -->
         {@const status = layout === null ? null : statusOf([layout.active])}
-        <span class="title ui-label">{screen?.shell?.name ?? strings.terminal.title}</span>
-        <span class="cwd ui-label" title={liveCwd} data-testid="terminal-cwd">{liveCwd}</span>
+        <span class="title ui-label">{tabs[0] ? tabLabel(tabs[0]) : strings.terminal.title}</span>
+        <span class="cwd ui-label" title={liveCwd} data-testid="terminal-cwd">{liveCwd ? baseName(liveCwd) : ''}</span>
         {#if status}<span class="status {status}" title={statusTitle([layout!.active])} data-testid="terminal-status"></span>{/if}
       {/if}
       <span class="spacer"></span>
@@ -553,7 +565,7 @@
 
   /* The folder after the number, muted and cut short: the number tells the tabs apart, the tooltip gives the path. */
   .tab .folder {
-    max-width: 14ch;
+    max-width: 18ch;
     overflow: hidden;
     text-overflow: ellipsis;
     font-family: var(--font-mono);

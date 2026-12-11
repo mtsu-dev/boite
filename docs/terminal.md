@@ -34,9 +34,12 @@ shells. Stopping a turn ends what the agent started, never your shell.
 - A tab holds up to four shells, and a conversation runs at most 16. At a
   limit, New terminal or the split buttons are greyed out with the limit in
   their tooltip, and their keys say it instead of reaching the shell.
-- Tabs are named Terminal 1, Terminal 2 and so on, and show the folder their
-  shells are in. When they do not fit, arrows at both ends of the tabs scroll
-  them, and the tab you open or pick always scrolls into view.
+- Tabs are named Terminal 1, Terminal 2 and so on; a split tab takes the name
+  of its first shell, and its tooltip names each. A lone shell shows its
+  folder after its name. With several tabs, each shows its folder only when
+  they are not all in the same one, and a narrow drawer leaves the folders to
+  the tooltips. When the tabs do not fit, arrows at both ends scroll them, and
+  the tab you open or pick always scrolls into view.
 - On a phone-width screen each shell is its own tab, in a row under the
   drawer's buttons. The split comes back on a wider screen.
 
