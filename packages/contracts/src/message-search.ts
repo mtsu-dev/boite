@@ -92,7 +92,11 @@ export function messageMatchRanges(text: string, terms: readonly MessageSearchTe
 export function gradeMessage(text: string, terms: readonly MessageSearchTerm[]): Pick<ThreadMessageMatch, 'score' | 'snippet'> | null {
   if (!terms.length) return null;
   const body = text.replace(/\s+/gu, ' ').trim();
-  const matches = rangesOf(body, terms).sort((a, b) => a.start - b.start);
+  const found = rangesOf(body, terms);
+  // The window stands on each term's best kind of match: a whole word typed is shown, not a word that only holds it.
+  const finest = new Map<number, number>();
+  for (const { term, quality } of found) finest.set(term, Math.max(finest.get(term) ?? 0, quality));
+  const matches = found.filter(match => match.quality === finest.get(match.term)).sort((a, b) => a.start - b.start);
   const counts = new Map<number, number>();
   let left = 0;
   let best: (SearchRange & { width: number }) | undefined;

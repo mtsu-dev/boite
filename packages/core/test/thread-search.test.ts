@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { messageSearchTerms, RpcErrorCode, type Message } from '@boite/contracts';
+import { gradeMessage, messageSearchTerms, RpcErrorCode, type Message } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { backfillMessageSearchOnce, createMessageSearch, refreshStreamMessageSearch, SEARCH_BACKFILL, searchThreadMessages } from '../src/journal/message-search.ts';
 import { SCHEMA_VERSION } from '../src/journal/schema.ts';
@@ -324,4 +324,12 @@ test('a phrase in typographic quotes or guillemets is a phrase, as in straight q
   expect(messageSearchTerms('« cuisine recette »')).toEqual(phrase);
   expect(messageSearchTerms('“cuisine recette”')).toEqual(phrase);
   expect(messageSearchTerms('«cuisine recette» pain')).toEqual([...phrase, { words: ['pain'], exact: false }]);
+});
+
+test('the snippet shows the whole words typed, not the closer words that only hold them', () => {
+  const filler = Array.from({ length: 40 }, (_, index) => `filler${index}`).join(' ');
+  const text = `Keep the latest return, it can belong here. ${filler} The long day went by, and after one more turn came the test.`;
+  const snippet = gradeMessage(text, messageSearchTerms('long turn test'))?.snippet ?? '';
+  expect(snippet).toContain('The long day went by, and after one more turn came the test.');
+  expect(snippet).not.toContain('belong');
 });
