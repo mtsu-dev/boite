@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, percent, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, threadTitle } from './format';
+import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, percent, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, threadTitle, titleFrom } from './format';
 import { setLocaleSetting } from './i18n.svelte';
 
 test('elapsed reads like a stopwatch', () => {
@@ -176,4 +176,10 @@ test('a share reads as the language writes it, French with its space before the 
     expect(percent(19.4)).toBe('19\u00a0%');
     expect(percent(0.04, true)).toBe('0\u00a0%');
   } finally { await setLocaleSetting('en'); }
+});
+
+test('a title cut from a long prompt ends with a mark, a short one stays whole', () => {
+  const long = 'orchard planning meeting notes for the big autumn harvest with all the growers';
+  expect(titleFrom(long)).toBe('orchard planning meeting notes for the big autumn harvest...');
+  expect(titleFrom('Fix the scheduler\nmore lines')).toBe('Fix the scheduler');
 });

@@ -202,6 +202,9 @@
             {:else}
               {#if reason?.type === 'plugin'}
                 <span class="part archive-reason" data-testid="archive-plugin-reason" title={reason.pluginId}><Puzzle size={12} /><span class="ui-label">{fill(strings.sidebar.archivedByPlugin, { name: reason.pluginName })}</span></span>
+              {:else}
+                <!-- Marked done goes on a date (beside it); archived by hand is kept: the row says which. -->
+                <span class="part archive-reason" data-testid="archive-own-reason"><span class="ui-label">{thread.doneAt != null ? strings.settings.archived.doneReason : strings.settings.archived.manualReason}</span></span>
               {/if}
               <!-- The pull request its branch last had, open, merged or closed. -->
               {#if thread.pullRequest}

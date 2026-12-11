@@ -9,6 +9,7 @@
   import { tick } from 'svelte';
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
+  import { focusComposer } from '../lib/focus';
   import { fill, strings } from '../lib/strings';
   import SheetHead from './SheetHead.svelte';
   import ChipNote from './ChipNote.svelte';
@@ -83,6 +84,13 @@
     }
     if (!popover.open) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); void open(); }
+      return;
+    }
+    // A letter typed at the open list is the message going on: the list steps aside before the key lands, and the box
+    // takes it. Held here, the first words went nowhere and the next space picked a row.
+    if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      popover.hide();
+      if (!focusComposer({ typing: true })) trigger?.focus({ preventScroll: true });
       return;
     }
     const all = rows();

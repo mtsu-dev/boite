@@ -113,7 +113,10 @@ Below them, Inactive gathers the projects where no thread runs and nothing
 waits on you; fold it to hide them. No threads, closed at launch, lists the
 projects without a single thread: choose one to start a thread there. Archived
 projects come last, closed too. Turn off Inactive projects in the Filter menu
-to keep every project in the main list.
+to keep every project in the main list. Each switch of the menu says under its
+name what it does. Under Sort by, on desktop and phone, choose Last activity or
+Custom order; with Custom order, drag a project on a desktop, or use the arrows
+beside its name on a phone.
 
 A thread with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the thread is listed, and Boite
@@ -142,7 +145,8 @@ failures too.
 ## Find conversations and messages
 
 Press Ctrl+K (Cmd+K on Mac). On a phone, tap the magnifying glass in the
-thread list and choose Search all. Search by thread title, project, model,
+thread list or Activity and choose Search all: what you typed there is the
+first search. Search by thread title, project, model,
 branch or pull request number. For example,
 type `opus orchard` to find Orchard conversations that used Opus.
 You can type right after the shortcut: the keys go to the search, not to
@@ -150,7 +154,7 @@ the message box, even while it opens.
 
 Mentions in messages, at the end of the list, shows the best matching message
 in each conversation, including archives. It arrives last, so the rows above
-never move under the pointer or Enter. Put a phrase in double quotes to find its words together.
+never move under the pointer or Enter. Put a phrase in double quotes, or in « » guillemets, to find its words together.
 Choose a mention to open the conversation at that message. Type a command's
 whole name, such as `Show the subagents`, and it comes first, so Enter runs it.
 
@@ -333,14 +337,16 @@ The time must be in the future and within a year.
 
 - Mark done moves a thread to the Done group; its toast says the day the
   conversation will be deleted (Settings, General, Delete done threads after).
-  Archive puts it aside to pick up later; the toast offers Undo, or press Ctrl+Z.
+  Archive keeps it in the Archived list to pick up later; the toast offers Undo,
+  or press Ctrl+Z. An archived conversation says so over the message box.
 - A project's archived threads open under its card from the archive count in
   its heading, beside the Done count, on desktop and phone, ten rows at a time.
   Select a row to read the conversation.
 - Archived threads is also a section of Settings, General, for every project.
   Filter and the command palette open it there. Each row shows the
-  project, why the thread was archived and when it will be deleted, with
-  Restore and Delete. Select a title to read the conversation. Restore it from
+  project, why the thread was archived (marked done, archived by you, a merged
+  pull request or a plugin) and when it will be deleted, with Restore and
+  Delete. A thread you archived yourself says it is kept until you delete it. Select a title to read the conversation. Restore it from
   the row or from the open conversation before sending a message. Restoring brings back your message
   draft. Its agent starts again with your first message.
 - A project's Done list opens from the Done count in its heading, on desktop

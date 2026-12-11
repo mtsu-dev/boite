@@ -188,6 +188,8 @@
   let endRoom = $state(20);
   const readEndRoom = (box: HTMLElement) => { endRoom = timelineEndRoom(box) ?? endRoom; };
   let navigationTarget = $state<string | null>(null), navigationAnchor: string | null = null; // the element of the target row to align, a heading a link of another slice names
+  /** A message search's words in the target row: below the fold once the row's top is aligned, they come up to a third of the view. */
+  let navigationWords = $state.raw<Range | null>(null);
   let failureTarget = $state<{ id: string } | null>(null);
   let promptTarget = $state<string | null>(savedReading?.followPrompt ?? null);
   let reservePrompt = $state<string | null>(savedReading?.reservePrompt ?? null);
@@ -197,7 +199,7 @@
   let handledFocus = untrack(() => store.promptFocus);
   function stopLift() { cancelAnimationFrame(liftFrame); liftFrame = 0; lifting = false; }
   function releaseNavigation(event?: KeyboardEvent) {
-    clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null;
+    clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null; navigationWords = null;
     if (promptTarget) pinned = false;
     promptTarget = null;
     stopLift();
@@ -219,16 +221,17 @@
     if (!box || index < 0) return false;
     untrack(releaseNavigation);
     failureTarget = { id };
-    navigationTarget = rows[index]!.id; navigationAnchor = anchor ?? null;
+    navigationTarget = rows[index]!.id; navigationAnchor = anchor ?? null; navigationWords = null;
     pinned = false; behind = true;
     box.scrollTop = totals(rows)[index] ?? 0;
     scrollTop = box.scrollTop; return true;
   }
-  useMessageSearchJump(() => ({ store, threadId, messages, ready: !!viewport }), jumpToMessage, () => navigationTarget, row => anchors.nodes.get(row));
+  useMessageSearchJump(() => ({ store, threadId, messages, ready: !!viewport }), jumpToMessage, () => navigationTarget, row => anchors.nodes.get(row), words => { navigationWords = words; });
 
   // Keep the target aligned as estimated heights become real measurements; wheel, touch, scrollbar and keyboard input return control to the reader.
   $effect(() => {
     const id = navigationTarget;
+    const words = navigationWords;
     void measured;
     void view;
     if (!id) return;
@@ -238,7 +241,12 @@
       const node = anchors.nodes.get(id);
       if (!node?.isConnected) return;
       node.style.animation = 'none';
-      const delta = ((navigationAnchor && node.querySelector(`[id="${CSS.escape(navigationAnchor)}"]`)) || node).getBoundingClientRect().top - box.getBoundingClientRect().top - 20;
+      const top = box.getBoundingClientRect().top;
+      let delta = ((navigationAnchor && node.querySelector(`[id="${CSS.escape(navigationAnchor)}"]`)) || node).getBoundingClientRect().top - top - 20;
+      if (words?.startContainer.isConnected && typeof words.getBoundingClientRect === 'function') {
+        const below = words.getBoundingClientRect().top - top - delta;
+        if (below > box.clientHeight * 0.75) delta += below - box.clientHeight / 3;
+      }
       if (Math.abs(delta) > 1) box.scrollTop += delta;
       scrollTop = box.scrollTop;
     });

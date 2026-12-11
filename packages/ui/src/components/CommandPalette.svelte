@@ -90,7 +90,7 @@
       if (!store.paletteOpen || !input) return;
       const held = takePaletteKeys();
       previous = held.returnTo ?? focusedElement();
-      if (held.text) query = held.text;
+      if (held.text) query = held.text.slice(0, MESSAGE_SEARCH_QUERY_LIMIT);
       input.focus({ preventScroll: true });
       input.setSelectionRange(query.length, query.length);
     });
@@ -111,6 +111,7 @@
   let mentions = $state.raw<{ machine: Machine; hit: ThreadMessageMatch }[]>([]);
   let mentionsQuery = $state('');
   let searchFailed = $state(false);
+  /** The field holds no more than the core reads (`maxlength`): every section ranks the same bounded words. */
   const mentionQuery = $derived(query.slice(0, MESSAGE_SEARCH_QUERY_LIMIT));
   const searchTerms = $derived(messageSearchTerms(mentionQuery));
   const mentionTerms = $derived(messageSearchTerms(mentionsQuery));
@@ -487,6 +488,7 @@
         <input
           bind:this={input}
           bind:value={query}
+          maxlength={MESSAGE_SEARCH_QUERY_LIMIT}
           placeholder={strings.palette.placeholder}
           aria-label={strings.palette.placeholder}
           autocomplete="off"
@@ -624,6 +626,11 @@
     animation-name: pop-out;
   }
 
+  /* A phone gives the sheet its height above the keyboard, not the desktop's cap. */
+  @media (max-width: 720px) {
+    .palette { max-height: calc(var(--app-height, 100dvh) - min(14vh, 120px) - var(--space-4)); }
+  }
+
   /* The list scrolls, the field keeps its height. */
   .field {
     flex: none;
@@ -659,7 +666,7 @@
     outline: none;
   }
 
-  /* A row the list's end cuts fades out at the card's edge, so it reads as more
+  /* A row the list's end cuts fades toward the card's edge, still in sight, so it reads as more
      below, and the end padding is as tall as the fade: scrolled down, the last
      row sits whole above it. A section's heading stays whole at the top while its rows scroll under it, so the
      field never cuts one in half; a row the keys reach stops below it. */
@@ -675,9 +682,10 @@
     scroll-snap-type: y proximity;
   }
   /* More below the fold (`lib/scroll-cue.ts`): the fade runs deeper than a row, so a row's words always fade
-     into it. Rows come to rest on whole rows, and a shallow fade then fell on the next row's empty top. */
+     into it, and stops at a third of the ink so the cut row stays in sight. Rows come to rest on whole rows,
+     and a shallow fade then fell on the next row's empty top. */
   .list:global([data-more-below]) {
-    mask-image: linear-gradient(to bottom, black calc(100% - var(--space-8) - var(--space-2)), transparent);
+    mask-image: linear-gradient(to bottom, black calc(100% - var(--space-8) - var(--space-2)), rgb(0 0 0 / 0.3));
   }
 
   .section + .section {

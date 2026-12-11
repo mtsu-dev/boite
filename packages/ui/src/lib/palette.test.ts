@@ -88,7 +88,10 @@ describe('threadGroup', () => {
     expect(threadGroup({ archived: true, doneAt: null }, 'working')).toBe('archived');
     expect(threadGroup({ doneAt: 5 }, 'working')).toBe('done');
     for (const state of ['working', 'queued', 'waiting', 'delegating', 'monitoring', 'background', 'watching']) expect(threadGroup({}, state)).toBe('running');
-    for (const state of [null, 'done', 'error', 'interrupted']) expect(threadGroup({ doneAt: null }, state)).toBe('finished');
+    for (const state of [null, 'error', 'interrupted']) expect(threadGroup({ doneAt: null }, state)).toBe('finished');
+    // A turn its agent ended, unread: the green Done of the lists, the palette's Done.
+    expect(threadGroup({ doneAt: null }, 'done')).toBe('done');
+    expect(threadGroup({ archived: true, doneAt: null }, 'done')).toBe('archived');
   });
 });
 

@@ -151,7 +151,7 @@ export function rankItems(query: string, items: PaletteItem[], limit = PALETTE_L
   return scored.slice(0, limit).map((entry) => entry.item);
 }
 
-/** Where a thread stands, in the order the palette lists them: at work, finished its turn, marked done, archived. */
+/** Where a thread stands, in the order the palette lists them: at work, the rest by recency (`finished`, headed Recent), done, archived. */
 export type ThreadGroup = 'running' | 'finished' | 'done' | 'archived';
 /** Bots and team chats have no project and keep a heading of their own, after the projects. */
 export const BOTS_SECTION = 'bots';
@@ -164,12 +164,14 @@ export const SECTION_ORDER: readonly string[] = ['running', 'finished', 'done', 
  * A thread's group. Done wins over archived, since the core keeps a thread marked done among its archived ones with
  * the date it was done; archived wins over what it is doing. `state` is the row's state as every list
  * reads it (lib/thread-state.ts): at work covers a turn under way, a queued one, one that waits for the user and work
- * left in the background; a failure and a turn that ended are finished.
+ * left in the background; a turn its agent ended unread wears Done in the lists, so it stands under Done here too; a
+ * failure and a thread at rest go under Recent.
  */
 export function threadGroup(thread: { archived?: boolean; doneAt?: number | null }, state: string | null): ThreadGroup {
   if (thread.doneAt != null) return 'done';
   if (thread.archived) return 'archived';
-  return state === null || state === 'done' || state === 'error' || state === 'interrupted' ? 'finished' : 'running';
+  if (state === 'done') return 'done';
+  return state === null || state === 'error' || state === 'interrupted' ? 'finished' : 'running';
 }
 
 /** The most rows a heading holds with nothing typed: the list opens short. Archived threads, projects, files, machines and colour themes wait for a query. */
