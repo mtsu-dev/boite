@@ -70,6 +70,16 @@ export function agentSlashItems(commands: AgentCommand[]): PaletteItem[] {
 }
 
 /**
+ * `/undo` or `/redo` typed alone, when the agent offers no command of that
+ * name: the composer runs it, and it says there is nothing to take back or put
+ * back instead of reaching the agent as words.
+ */
+export function ownSlashCommand(prompt: string, pictures: number, agentItems: PaletteItem[]): 'undo' | 'redo' | null {
+  const own = pictures ? null : /^\/(undo|redo)$/.exec(prompt.trim())?.[1] as 'undo' | 'redo' | undefined;
+  return own && !agentItems.some(item => item.label === `/${own}`) ? own : null;
+}
+
+/**
  * Only actions for the current prompt. Application navigation stays in the
  * command palette rather than competing with the agent's slash commands.
  */
