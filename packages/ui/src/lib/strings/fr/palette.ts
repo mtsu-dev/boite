@@ -80,7 +80,7 @@ export const fr: Translation = {
     pin: 'Épingler ce fil',
     unpin: 'Désépingler ce fil',
     rename: 'Renommer ce fil',
-    retitle: 'Regénérer le titre de ce fil',
+    retitle: 'Régénérer le titre de ce fil',
     archive: 'Archiver ce fil',
     themeDark: 'Thème : sombre',
     themeLight: 'Thème : clair',

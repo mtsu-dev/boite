@@ -44,8 +44,10 @@
 
   let threadId = $derived(store.openThread?.id ?? null);
 
-  /** The name of the working directory itself, whichever separator the core wrote. */
+  /** The name of the working directory itself, whichever separator the core wrote; a draft's own folder is Drafts'. */
   let rootName = $derived.by(() => {
+    const projectId = store.openThread?.projectId;
+    if (projectId && store.projects.find((project) => project.id === projectId)?.kind === 'drafts') return strings.drafts.name;
     const cwd = store.openThread?.cwd ?? '';
     const parts = cwd.split(/[\\/]/).filter((part) => part !== '');
     return parts[parts.length - 1] ?? strings.files.noRoot;

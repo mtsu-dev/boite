@@ -34,8 +34,11 @@ export const fr: Translation = {
     unansweredReadHere: "Cette machine n'a pas répondu à temps : la lecture n'a pas abouti. Réessayez dans un instant.",
     dropped: "La connexion à {machine} a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.",
     droppedHere: "La connexion à cette machine a été perdue avant sa réponse. Vérifiez si c'est fait avant de réessayer.",
-    pairingLinkSpent: 'Ce lien a déjà servi ou a expiré. Sur l’une de vos machines, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil, et utilisez le nouveau code.',
     threadArchived: 'Ce fil est archivé. Restaurez-le pour vous en servir à nouveau.',
+    deviceHomeFolder: "Un appareil associé ne peut pas ajouter comme projet le dossier personnel, un dossier qui le contient ou la racine d'un disque : ils contiennent toutes les connexions de la machine. Choisissez un dossier à l'intérieur, ou ajoutez celui-ci depuis la machine elle-même.",
+    deviceSecretFolder: "Un appareil associé ne peut pas ajouter comme projet un dossier qui contient des clés ou des jetons. Choisissez un autre dossier, ou ajoutez celui-ci depuis la machine elle-même.",
+    deviceDataFolder: "Un appareil associé ne peut pas ajouter comme projet le dossier de données de Boite, ni un dossier qu'il contient. Choisissez un autre dossier.",
+    pairingLinkSpent: "Ce lien pour ajouter un appareil a déjà servi ou a expiré. Créez-en un nouveau avec Ajouter un appareil sur l'autre machine.",
     pairingLink: "Ce n'est pas un lien pour ajouter un appareil. Copiez le lien affiché par Ajouter un appareil sur l'autre machine ; il commence par http et contient ?grant=."
   }
 };

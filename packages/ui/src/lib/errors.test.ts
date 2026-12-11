@@ -110,8 +110,20 @@ test('an archived thread and a spent pairing link read in the screen language, w
   const spent = new RpcFailure({ code: RpcErrorCode.Unauthorized, message: 'the pairing link was already used, expired, or never issued' });
   await setLocaleSetting('fr');
   expect(errorText(archived)).toBe('Ce fil est archivé. Restaurez-le pour vous en servir à nouveau.');
-  expect(errorText(spent)).toMatch(/^Ce lien a déjà servi/);
+  expect(errorText(spent)).toMatch(/^Ce lien pour ajouter un appareil a déjà servi/);
   await setLocaleSetting('en');
   expect(errorText(archived)).toBe('This thread is archived. Restore it to use it again.');
-  expect(errorText(spent)).toMatch(/^This link was already used/);
+  expect(errorText(spent)).toMatch(/^This link to add a device was already used/);
+});
+
+test('a paired device\'s refused project and a spent pairing link read as sentences in the screen language', () => {
+  setLocaleSetting('en');
+  const home = new RpcFailure({ code: RpcErrorCode.Refused, message: 'a paired device does not add the home folder, a folder that contains it or a disk root as a project, since it holds every login on this machine; add a folder inside it, or add /home/me on the owner\'s machine', data: { field: 'path', path: '/home/me' } });
+  const keys = new RpcFailure({ code: RpcErrorCode.Refused, message: 'a paired device does not add a folder that holds keys or tokens as a project: the home folder\'s .ssh holds logins; add /home/me/.ssh on the owner\'s machine', data: { field: 'path', path: '/home/me/.ssh' } });
+  const spent = new RpcFailure({ code: RpcErrorCode.Unauthorized, message: 'the pairing link was already used, expired, or never issued' });
+  expect(errorText(home)).toBe('A paired device cannot add the home folder, a folder that holds it or a disk root as a project: they hold every login on the machine. Pick a folder inside it, or add this one on the machine itself.');
+  expect(errorText(keys)).toBe('A paired device cannot add a folder that holds keys or tokens as a project. Pick another folder, or add this one on the machine itself.');
+  expect(errorText(spent)).toBe('This link to add a device was already used or has expired. Make a new one with Add a device on the other machine.');
+  setLocaleSetting('fr');
+  expect(errorText(spent)).toBe("Ce lien pour ajouter un appareil a déjà servi ou a expiré. Créez-en un nouveau avec Ajouter un appareil sur l'autre machine.");
 });

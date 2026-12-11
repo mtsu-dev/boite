@@ -6,7 +6,7 @@ export const strings = {
     editingQueued: 'Send or remove the queued messages before replacing a sent message.',
     /** A toast after Ctrl+Enter: the message went to its thread and the window moved on to a fresh draft. Its button opens that thread. */
     sentAway: 'Message sent',
-    sentAwayDetail: 'Its thread works on it while you write the next one.',
+    sentAwayDetail: 'The agent works on it while you write the next one.',
     openSent: 'Open thread',
     stashed: 'Text stashed',
     stashedDetail: '{keys} in an empty box brings it back.',

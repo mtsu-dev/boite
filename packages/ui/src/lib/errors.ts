@@ -69,6 +69,11 @@ export function errorText(error: unknown, machine?: string): string {
  * says where to turn it back on.
  */
 function knownRefusal(error: unknown, message: string): string | null {
+  // A paired device's project the core keeps out, and a pairing link spent or expired (`assertDeviceProjectFolder`, `Sessions`).
+  if (message.startsWith('a paired device does not add the home folder')) return strings.errors.deviceHomeFolder;
+  if (message.startsWith('a paired device does not add a folder that holds keys or tokens')) return strings.errors.deviceSecretFolder;
+  if (message.startsWith('a paired device does not add boite\'s data folder')) return strings.errors.deviceDataFolder;
+  if (message === 'the pairing link was already used, expired, or never issued') return strings.errors.pairingLinkSpent;
   const policy = /blocked by your organization's policy, key ([\w.]+) in (.+)$/.exec(message);
   if (policy) return fill(strings.policy.lockedHint, { key: policy[1]!, file: policy[2]! });
   const data = error instanceof RpcFailure ? error.data as { disabled?: unknown; policy?: unknown; providerName?: unknown } | undefined : undefined;
@@ -76,8 +81,7 @@ function knownRefusal(error: unknown, message: string): string | null {
   if (off) return fill(strings.errors.providerOff, { name: off[1]! });
   // The core names the account for its logs; the screen names the agent the user knows.
   if (typeof data?.providerName === 'string' && message.endsWith(' is not logged in')) return fill(strings.errors.signedOut, { name: data.providerName });
-  // The core names the link and the thread for its logs; the screen says what to do in its own language.
-  if (error instanceof RpcFailure && error.code === RpcErrorCode.Unauthorized && message === 'the pairing link was already used, expired, or never issued') return strings.errors.pairingLinkSpent;
+  // The core names the thread for its logs; the screen says what to do in its own language.
   const refusal = error instanceof RpcFailure ? error.data as { field?: unknown; expected?: unknown } | null | undefined : undefined;
   const field = refusal?.field;
   if (field === 'archived' && refusal?.expected === false) return strings.errors.threadArchived;

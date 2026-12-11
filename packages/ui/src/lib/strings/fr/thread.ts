@@ -85,14 +85,6 @@ export const fr: Translation = {
     inProject: 'dans',
     onMachine: 'sur',
     startIn: 'dans',
-    draftMode: {
-      default: 'avec demandes d\'autorisation',
-      acceptEdits: 'avec les modifications autorisées',
-      bypassPermissions: 'avec toutes les permissions',
-      yolo: 'sans demandes de permission pour les outils',
-      plan: 'en mode plan',
-      dontAsk: 'avec refus automatique des demandes d\'autorisation'
-    },
     changeProject: 'Changer de projet',
     searchProjects: 'Rechercher un projet',
     noProjectMatch: 'Aucun projet ne correspond à « {query} »',
