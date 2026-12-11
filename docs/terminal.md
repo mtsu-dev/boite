@@ -30,7 +30,8 @@ shells. Stopping a turn ends what the agent started, never your shell.
 
 - New terminal opens a shell in a new tab. Split right and Split down put a
   shell beside or under the active one. Drag the line between two panes to
-  resize them.
+  resize them. Shells stacked by Split down keep a few rows each: while
+  their tab shows, the drawer does not get shorter than they need.
 - A tab holds up to four shells, and a conversation runs at most 16. At a
   limit, New terminal or the split buttons are greyed out with the limit in
   their tooltip, and their keys say it instead of reaching the shell.

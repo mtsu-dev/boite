@@ -28,12 +28,15 @@
   const HEIGHT_KEY = 'boite:terminal-height';
   const MIN_HEIGHT = 120;
   const DEFAULT_HEIGHT = 280;
+  /** The least a stacked pane keeps, about three rows of a shell, and the drawer's header and edges above them. */
+  const STACKED_PANE = 64;
+  const CHROME = 40;
   const narrow = new MediaQuery('(max-width: 720px)');
 
   let drawer = $state<HTMLElement | undefined>(undefined);
   let height = $state(readHeight());
   let room = $state(window.innerHeight);
-  let visibleHeight = $derived(Math.min(height, Math.max(MIN_HEIGHT, Math.round(room * 0.7))));
+  let visibleHeight = $derived(Math.min(Math.max(height, minHeight), maxHeight()));
   /** Some handle of the drawer is being dragged. Each handle keeps its own state; this only stills the drawer's height transition. */
   let dragging = $state(false);
   let layout = $derived(store.terminalLayout(threadId));
@@ -41,6 +44,10 @@
     ? panesOf(layout).map((pane) => ({ id: pane, panes: [pane], direction: 'row', sizes: [1] }))
     : layout.tabs);
   let shown = $derived(layout === null ? null : tabs.find((tab) => tab.panes.includes(layout!.active)) ?? tabs[0] ?? null);
+  /** A tab split down raises the drawer's least height while it shows, so each of its shells keeps a few rows. */
+  let minHeight = $derived(shown !== null && shown.direction === 'column' && shown.panes.length > 1
+    ? Math.max(MIN_HEIGHT, CHROME + shown.panes.length * STACKED_PANE)
+    : MIN_HEIGHT);
   /** New terminal and the splits stay at a limit, disabled, their tooltip naming it. */
   let multiple = $derived(layout !== null && store.terminalsMultiple());
   let fullThread = $derived(layout === null ? null : store.terminalLimit(threadId, false));
@@ -60,7 +67,7 @@
   }
 
   function maxHeight(): number {
-    return Math.max(MIN_HEIGHT, Math.round(room * 0.7));
+    return Math.max(minHeight, Math.round(room * 0.7));
   }
 
   function titled(label: string, command: Parameters<Store['keyLabel']>[0]): string {
@@ -242,7 +249,7 @@
   let dragFrom = 0;
 
   function setHeight(next: number): void {
-    height = Math.min(maxHeight(), Math.max(MIN_HEIGHT, Math.round(next)));
+    height = Math.min(maxHeight(), Math.max(minHeight, Math.round(next)));
   }
 
   function saveHeight(): void {
@@ -312,7 +319,7 @@
 
 <section class="drawer" class:closing class:dragging inert={closing} use:attach
   ontransitionend={(event) => { if (event.propertyName === 'height') onexit(event); }}
-  style="--terminal-height: {visibleHeight}px" bind:this={drawer} data-testid="terminal-drawer">
+  style="--terminal-height: {visibleHeight}px; --stacked-pane: {STACKED_PANE}px" bind:this={drawer} data-testid="terminal-drawer">
   <!-- Outside the frame, which clips: the handle lies in the gap above it. -->
   <div class="edge">
     <ResizeHandle
@@ -321,7 +328,7 @@
       label={strings.terminal.resize}
       testid="terminal-resize"
       value={visibleHeight}
-      min={MIN_HEIGHT}
+      min={minHeight}
       max={maxHeight()}
       onstart={() => { dragFrom = visibleHeight; dragging = true; }}
       onmove={(delta) => setHeight(dragFrom - delta)}
@@ -497,10 +504,12 @@
     top: var(--terminal-gap);
     left: 0;
     right: 0;
-    --resize-gap: var(--terminal-gap);
+    /* The band spans the whole gap and 4 px of the frame under it, so a drag on the drawer's visible edge takes too. */
+    --resize-hit: calc(var(--terminal-gap) + 4px);
+    --resize-gap: calc(var(--terminal-gap) - 4px);
   }
   @media (max-width: 720px) {
-    .edge { --resize-gap: -10px; }
+    .edge { --resize-gap: -10px; --resize-hit: 10px; }
   }
 
   header {
@@ -674,6 +683,7 @@
   }
 
   .panes.column { flex-direction: column; }
+  .panes.column > .pane { min-height: var(--stacked-pane); }
 
   .pane {
     position: relative;

@@ -32,3 +32,21 @@ test('a double-click on a cross ends one shell, not the next one under it too', 
   expect(closing).toHaveBeenCalledTimes(2);
   closing.mockRestore();
 });
+
+test('a tab split down keeps each shell a few rows: the drawer grows past its least height while it shows', async ({ app: _app }) => {
+  localStorage.setItem('boite:terminal-height', '120');
+  const threadId = await openDrawer();
+  const height = () => query('[data-testid=terminal-drawer]').style.getPropertyValue('--terminal-height');
+  expect(height()).toBe('120px');
+  store.splitTerminal(threadId, 'column');
+  await waitFor(() => document.querySelectorAll('[data-testid=terminal-pane]').length === 2);
+  expect(height()).toBe('168px');
+  store.splitTerminal(threadId, 'column');
+  await waitFor(() => document.querySelectorAll('[data-testid=terminal-pane]').length === 3);
+  expect(height()).toBe('232px');
+  // Another tab, alone in it, takes back the height set.
+  store.newTerminal(threadId);
+  await waitFor(() => document.querySelectorAll('[data-testid=terminal-pane]').length === 1);
+  expect(height()).toBe('120px');
+  localStorage.removeItem('boite:terminal-height');
+});
