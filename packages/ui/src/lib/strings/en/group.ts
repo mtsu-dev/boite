@@ -8,6 +8,8 @@ export const strings = {
     join: 'Join', joining: 'Joining', joinLabel: 'Link from another machine',
     joinInvalid: 'This is not a link this machine can join with. On a machine of the other group, open Settings, Machines, Add a device, copy the whole Link for a computer and paste it here.',
     nameEmpty: 'A group needs a name. Type one, or press Escape to keep the current name.',
+    /** Join refused: the link pasted was made by this machine, for its own group. */
+    joinOwn: 'This link comes from this machine and its own group. Paste it on the machine that should join.',
     joinHint: 'On a machine of the group, open Settings, Machines, Add a device, copy the link and paste it here. This machine joins that group, and its phones come along.',
     members: 'Machines and devices of the group', self: 'This machine', connected: 'Connected', connecting: 'Connecting',
     relayed: 'Connected through {machine}', through: 'Through {machine}',
@@ -29,6 +31,8 @@ export const strings = {
     deviceAdded: 'Added on {machine}',
     deviceAddedDate: 'Added {date}',
     deviceAddedOnDate: 'Added {date} on {machine}',
+    /** The machine a device was added on, when it is the one this window runs on, inside the sentences above. */
+    thisComputer: 'this computer',
     deviceOnline: 'Online now',
     deviceLastOnline: 'Last online {date}',
     deviceNotSeen: 'No connection recorded',

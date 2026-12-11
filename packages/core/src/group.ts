@@ -697,9 +697,10 @@ export class GroupStore {
     const invite = parseInvite(typeof text === 'string' ? inviteOf(text) : text);
     await this.#probe();
     if (!alone()) throw refusal();
+    // This machine's own link says so before the group it names, this machine's own, is refused as another.
+    if (invite.c === this.selfId()) throw refused('this invitation was made on this machine; paste it on the machine that joins', { field: 'invite' });
     const previous = this.roster;
     if (previous?.id === invite.g) throw refusal();
-    if (invite.c === this.selfId()) throw refused('this invitation was made on this machine; paste it on the machine that joins', { field: 'invite' });
     this.#listen(true);
     try {
       const nonce = randomUUID();
