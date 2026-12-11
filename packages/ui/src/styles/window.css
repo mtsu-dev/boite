@@ -255,7 +255,7 @@ input[type=checkbox][role=switch]:disabled { opacity: .45; cursor: not-allowed; 
 @media (max-width: 720px) {
   .mobile-sheet-backdrop { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--sheet-scrim); animation: fade var(--motion-duration) var(--motion-curve); }
   .mobile-sheet-backdrop.closing { animation: fade-out var(--motion-duration) var(--motion-curve); pointer-events: none; }
-  /* The one phone sheet (lib/floating.ts): docked to the bottom edge, rounded on top only, a grabber
+  /* The one phone sheet (lib/floating.ts): docked to the bottom edge, rounded on top only, a grabber (pulled down, it closes the sheet)
      over real top air, and the home indicator's room under its last row. The grabber sits out of the
      flow, so a grid or flex sheet keeps its own layout. */
   [data-mobile-sheet='true'] { position: fixed !important; max-width: none !important; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; border-width: 1px 0 0 !important; border-radius: var(--radius-xl) var(--radius-xl) 0 0 !important; padding-top: var(--space-6) !important; padding-bottom: max(var(--space-3), env(safe-area-inset-bottom)) !important; }

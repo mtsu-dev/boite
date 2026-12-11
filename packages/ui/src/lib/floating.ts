@@ -15,11 +15,55 @@ function usedHeight(node: HTMLElement): number {
   return height + px('padding-top') + px('padding-bottom') + px('border-top-width') + px('border-bottom-width');
 }
 
+/** The sheet's top band a finger takes the grabber by (styles/window.css draws it there), and how far a pull closes it. */
+const GRAB_BAND = 32;
+const CLOSE_PULL = 64;
+
+/**
+ * The grabber of a phone sheet does what it shows: pulled down, the sheet follows the finger, and let go past
+ * CLOSE_PULL it closes as a press on the scrim does; short of it, it goes back. Only the top band takes the pull,
+ * so the sheet's own rows still scroll, and a pull in progress keeps the page from scrolling under it.
+ */
+function grabber(node: HTMLElement, dismiss: () => void): () => void {
+  let pull: { id: number; from: number; by: number } | null = null;
+  const reset = () => { pull = null; node.style.translate = ''; };
+  const down = (event: PointerEvent) => {
+    if (event.button !== 0 || event.clientY - node.getBoundingClientRect().top > GRAB_BAND) return;
+    pull = { id: event.pointerId, from: event.clientY, by: 0 };
+    node.setPointerCapture?.(event.pointerId);
+  };
+  const move = (event: PointerEvent) => {
+    if (pull?.id !== event.pointerId) return;
+    pull.by = Math.max(0, event.clientY - pull.from);
+    node.style.translate = `0 ${pull.by}px`;
+  };
+  const up = (event: PointerEvent) => {
+    if (pull?.id !== event.pointerId) return;
+    // Closing, it leaves from where the finger let go; reopened inside its exit, it comes back (`floating`).
+    if (pull.by > CLOSE_PULL) { pull = null; dismiss(); } else reset();
+  };
+  const hold = (event: TouchEvent) => { if (pull) event.preventDefault(); };
+  node.addEventListener('pointerdown', down);
+  node.addEventListener('pointermove', move);
+  node.addEventListener('pointerup', up);
+  node.addEventListener('pointercancel', reset);
+  node.addEventListener('touchmove', hold, { passive: false });
+  return () => {
+    node.removeEventListener('pointerdown', down);
+    node.removeEventListener('pointermove', move);
+    node.removeEventListener('pointerup', up);
+    node.removeEventListener('pointercancel', reset);
+    node.removeEventListener('touchmove', hold);
+    reset();
+  };
+}
+
 /** Position desktop popovers at their anchor and phone menus above the keyboard. */
 export function floating(node: HTMLElement, options: { anchor: () => HTMLElement | null; side?: 'right'; sideAnchor?: () => HTMLElement | null; layoutAnchor?: () => HTMLElement | null; placement?: 'top' | 'bottom'; floor?: () => HTMLElement | null; align?: 'start' | 'end'; sheet?: boolean; matchWidth?: boolean; cap?: number; fit?: (anchor: DOMRect, height: number, topInset: number, cap: number) => MenuFit; dismiss?: () => void }) {
   let backdrop: HTMLButtonElement | null = null;
   let backdropMotion: MutationObserver | null = null;
   let closeHistory = () => {};
+  let releaseGrabber = () => {};
   let sheet = false;
   let placed = false;
   let desktopWidth = '';
@@ -45,6 +89,7 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
       node.showPopover?.();
       focused?.focus({ preventScroll: true });
       const dismiss = options.dismiss;
+      releaseGrabber = grabber(node, dismiss);
       let held = true;
       backdropMotion = new MutationObserver(() => {
         const closing = node.classList.contains('closing');
@@ -52,7 +97,7 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
         // A sheet playing its exit gives Back to what lies under it at once: a Back during that exit closes the
         // panel or screen below, not the sheet already leaving. Reopened inside the exit, it takes an entry again.
         if (closing && held) { held = false; closeHistory(); closeHistory = () => {}; }
-        else if (!closing && !held) { held = true; closeHistory = mobileOverlay(dismiss); }
+        else if (!closing && !held) { held = true; node.style.translate = ''; closeHistory = mobileOverlay(dismiss); }
       });
       backdropMotion.observe(node, { attributes: true, attributeFilter: ['class'] });
       if (placed) {
@@ -65,6 +110,8 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
     } else {
       closeHistory();
       closeHistory = () => {};
+      releaseGrabber();
+      releaseGrabber = () => {};
       backdropMotion?.disconnect();
       backdropMotion = null;
       backdrop?.remove();

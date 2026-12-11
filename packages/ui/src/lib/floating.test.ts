@@ -129,4 +129,34 @@ describe('floating', () => {
     expect(place()).toBe('down');
     expect(place(() => card)).toBe('up');
   });
+
+  // The phone sheet drew a grabber that did nothing: only a press on the scrim closed it.
+  it('closes a phone sheet pulled down by its grabber, and lets a short pull or a pull lower in the sheet go back', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} }));
+    vi.mocked(mobileOverlay).mockReset().mockReturnValue(() => {});
+    const anchor = document.createElement('button');
+    const node = document.createElement('div');
+    document.body.append(anchor, node);
+    const dismiss = vi.fn();
+    const handle = floating(node, { anchor: () => anchor, dismiss });
+    const press = (type: string, clientY: number) => node.dispatchEvent(new PointerEvent(type, { pointerId: 1, button: 0, clientY, bubbles: true }));
+
+    // A short pull follows the finger, then goes back.
+    press('pointerdown', 10); press('pointermove', 40);
+    expect(node.style.translate).toBe('0px 30px');
+    press('pointerup', 40);
+    expect([node.style.translate, dismiss.mock.calls.length]).toEqual(['', 0]);
+    // Below the grabber's band the sheet's rows keep the finger: no pull.
+    press('pointerdown', 200); press('pointermove', 400); press('pointerup', 400);
+    expect([node.style.translate, dismiss.mock.calls.length]).toEqual(['', 0]);
+    // Pulled past the mark, it closes.
+    press('pointerdown', 10); press('pointermove', 120); press('pointerup', 120);
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    handle.destroy();
+    expect(node.style.translate).toBe('');
+    // Back on a desktop, or gone, the grabber takes nothing.
+    press('pointerdown', 10); press('pointermove', 120); press('pointerup', 120);
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  });
 });
