@@ -26,8 +26,10 @@ afterEach(() => {
   Object.assign(chatPrefs, readChatPrefs());
 });
 
+/** Whether a choice is the one in use: a segment is a radio, a scene tile a pressed button. */
 function pressed(testid: string): string | null {
-  return document.querySelector(`[data-testid=${testid}]`)?.getAttribute('aria-pressed') ?? null;
+  const choice = document.querySelector(`[data-testid=${testid}]`);
+  return choice?.getAttribute('aria-checked') ?? choice?.getAttribute('aria-pressed') ?? null;
 }
 
 test('Appearance keeps visual choices only: the behaviour switches live under General', () => {
@@ -196,7 +198,7 @@ test('a phone shows each short choice in place as a desktop does: every option o
       expect(box.classList.contains('segmented'), group).toBe(true);
       expect(box.closest('.value'), group).toBeNull();
       for (const option of options) expect(box.querySelector(`[data-testid=${option}]`), option).not.toBeNull();
-      expect(box.querySelectorAll('[aria-pressed=true]'), group).toHaveLength(1);
+      expect(box.querySelectorAll('[aria-checked=true]'), group).toHaveLength(1);
     }
     document.querySelector<HTMLButtonElement>('[data-testid=theme-light]')!.click();
     flushSync();
@@ -254,7 +256,7 @@ test('round 20: each face shows a sample line in itself, and the chat width a pa
   wide.dispatchEvent(new PointerEvent('pointerenter'));
   flushSync();
   expect(width(), 'pointed at, not picked').toBe('wide');
-  expect(wide.getAttribute('aria-pressed')).toBe('false');
+  expect(wide.getAttribute('aria-checked')).toBe('false');
   wide.dispatchEvent(new PointerEvent('pointerleave'));
   flushSync();
   expect(width()).toBe('comfortable');
@@ -327,5 +329,28 @@ test('the time format picks 12 or 24 hours for every time shown, and System give
     flushSync();
     expect(clockSetting()).toBe('system');
     expect(localStorage.getItem(CLOCK_STORAGE_KEY)).toBeNull();
+  } finally { setClockSetting('system'); }
+});
+
+test('a segmented choice is one Tab stop, the arrows pick the next value and keep the focus on it', () => {
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const box = document.querySelector<HTMLElement>('[data-testid=clock-current]')!;
+  expect(box.getAttribute('role')).toBe('radiogroup');
+  const radios = [...box.querySelectorAll<HTMLButtonElement>('button')];
+  expect(radios.map((radio) => [radio.getAttribute('role'), radio.tabIndex])).toEqual([['radio', 0], ['radio', -1], ['radio', -1]]);
+  try {
+    radios[0]!.focus();
+    radios[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    flushSync();
+    expect(clockSetting()).toBe('12');
+    expect(document.activeElement).toBe(radios[1]);
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1]);
+    // From the first one Left goes round to the last.
+    radios[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    radios[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    flushSync();
+    expect(clockSetting()).toBe('24');
+    expect(document.activeElement).toBe(radios[2]);
   } finally { setClockSetting('system'); }
 });

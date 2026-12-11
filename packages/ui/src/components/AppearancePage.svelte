@@ -157,6 +157,21 @@
     return () => { stopZoom(); window.removeEventListener('storage', followFaces); window.removeEventListener(COLORS_EVENT, followTheme); };
   });
 
+  /**
+   * A segmented choice is one radio group, as the thread list's view switch (`ViewSwitch.svelte`):
+   * one Tab stop on the value in use, the arrows pick the next one and keep the focus on it.
+   */
+  function stepChoice(event: KeyboardEvent) {
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+    if (step === 0) return;
+    const radios = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role=radio]')];
+    const next = radios[(radios.indexOf(event.target as HTMLButtonElement) + step + radios.length) % radios.length];
+    if (!next) return;
+    event.preventDefault();
+    next.click();
+    next.focus();
+  }
+
   function pickMaterial(next: Glass) {
     glass = next;
     setGlass(next);
@@ -169,12 +184,12 @@
     <!-- Two to four options show every one of them, in place, on a phone as on a desktop: the value in use is the one lit. -->
     <SettingField title={strings.settings.language} field={false}>
       {#snippet control()}
-        <div class="segmented" role="group" aria-label={strings.settings.language} data-testid="locale-current">
-          <button type="button" class:on={locale === 'system'} aria-pressed={locale === 'system'} data-testid="locale-system" onclick={() => pickLocale('system')}>
+        <div class="segmented" role="radiogroup" onkeydown={stepChoice} aria-label={strings.settings.language} data-testid="locale-current">
+          <button type="button" class:on={locale === 'system'} role="radio" aria-checked={locale === 'system'} tabindex={locale === 'system' ? 0 : -1} data-testid="locale-system" onclick={() => pickLocale('system')}>
             <span class="ui-label">{strings.settings.languageSystem}</span>
           </button>
           {#each LOCALES as id (id)}
-            <button type="button" class:on={locale === id} aria-pressed={locale === id} data-testid="locale-{id}" onclick={() => pickLocale(id)}>
+            <button type="button" class:on={locale === id} role="radio" aria-checked={locale === id} tabindex={locale === id ? 0 : -1} data-testid="locale-{id}" onclick={() => pickLocale(id)}>
               <span class="ui-label">{strings.settings.languageNames[id]}</span>
             </button>
           {/each}
@@ -183,9 +198,9 @@
     </SettingField>
     <SettingField title={strings.settings.clock} field={false}>
       {#snippet control()}
-        <div class="segmented" role="group" aria-label={strings.settings.clock} data-testid="clock-current">
+        <div class="segmented" role="radiogroup" onkeydown={stepChoice} aria-label={strings.settings.clock} data-testid="clock-current">
           {#each CLOCKS as id (id)}
-            <button type="button" class:on={clockSetting() === id} aria-pressed={clockSetting() === id} data-testid="clock-{id}" onclick={() => setClockSetting(id)}>
+            <button type="button" class:on={clockSetting() === id} role="radio" aria-checked={clockSetting() === id} tabindex={clockSetting() === id ? 0 : -1} data-testid="clock-{id}" onclick={() => setClockSetting(id)}>
               <span class="ui-label">{strings.settings.clockNames[id]}</span>
             </button>
           {/each}
@@ -195,12 +210,12 @@
     <!-- Each theme carries a swatch of its own ground, and the row says what the chosen one does. -->
     <SettingField title={strings.settings.theme} hint={strings.settings.themeResult[theme]} field={false}>
       {#snippet control()}
-        <div class="segmented" role="group" aria-label={strings.settings.theme} data-testid="theme-current">
+        <div class="segmented" role="radiogroup" onkeydown={stepChoice} aria-label={strings.settings.theme} data-testid="theme-current">
           {#each themes as option (option.id)}
             <button
               type="button"
               class:on={theme === option.id}
-              aria-pressed={theme === option.id}
+              role="radio" aria-checked={theme === option.id} tabindex={theme === option.id ? 0 : -1}
               data-testid="theme-{option.id}"
               onclick={() => pickTheme(option.id)}
             >
@@ -215,9 +230,9 @@
     {#if !phone}
     <SettingField title={strings.settings.chatWidth} hint={strings.settings.chatWidthResult[chatWidth]} field={false}>
       {#snippet control()}
-        <div class="segmented" role="group" aria-label={strings.settings.chatWidth}>
+        <div class="segmented" role="radiogroup" onkeydown={stepChoice} aria-label={strings.settings.chatWidth}>
           {#each widths as option (option.id)}
-            <button type="button" class:on={chatWidth === option.id} aria-pressed={chatWidth === option.id} data-testid="chat-width-{option.id}" onclick={() => pickChatWidth(option.id)} onpointerenter={() => { pointedWidth = option.id; }} onpointerleave={() => { pointedWidth = null; }} onfocus={() => { pointedWidth = option.id; }} onblur={() => { pointedWidth = null; }}><span class="glyph width {option.id}" aria-hidden="true"><i></i></span><span class="ui-label">{option.label}</span></button>
+            <button type="button" class:on={chatWidth === option.id} role="radio" aria-checked={chatWidth === option.id} tabindex={chatWidth === option.id ? 0 : -1} data-testid="chat-width-{option.id}" onclick={() => pickChatWidth(option.id)} onpointerenter={() => { pointedWidth = option.id; }} onpointerleave={() => { pointedWidth = null; }} onfocus={() => { pointedWidth = option.id; }} onblur={() => { pointedWidth = null; }}><span class="glyph width {option.id}" aria-hidden="true"><i></i></span><span class="ui-label">{option.label}</span></button>
           {/each}
         </div>
       {/snippet}
@@ -230,12 +245,12 @@
     {#if hasMaterial}
       <SettingField title={strings.settings.material} hint={strings.settings.materialResult[glass]} field={false}>
         {#snippet control()}
-          <div class="segmented" role="group" aria-label={strings.settings.material}>
+          <div class="segmented" role="radiogroup" onkeydown={stepChoice} aria-label={strings.settings.material}>
             {#each materials as option (option.id)}
               <button
                 type="button"
                 class:on={glass === option.id}
-                aria-pressed={glass === option.id}
+                role="radio" aria-checked={glass === option.id} tabindex={glass === option.id ? 0 : -1}
                 data-testid="glass-{option.id}"
                 onclick={() => pickMaterial(option.id)}
               >

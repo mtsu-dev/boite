@@ -11,17 +11,17 @@ test('the theme setting stamps the light palette and remembers the choice', asyn
   await waitFor(() => document.querySelector('[data-testid=settings-tab-appearance]') !== null);
   query<HTMLButtonElement>('[data-testid=settings-tab-appearance]').click();
   await waitFor(() => document.querySelector('[data-testid=theme-light]') !== null);
-  expect(query('[data-testid=theme-system]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=theme-system]').getAttribute('aria-checked')).toBe('true');
 
   query<HTMLButtonElement>('[data-testid=theme-light]').click();
   await waitFor(() => document.documentElement.dataset.theme === 'light');
   expect(window.localStorage.getItem('boite.theme')).toBe('light');
-  expect(query('[data-testid=theme-light]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=theme-light]').getAttribute('aria-checked')).toBe('true');
 
   query<HTMLButtonElement>('[data-testid=theme-dark]').click();
   await waitFor(() => document.documentElement.dataset.theme === undefined);
   expect(window.localStorage.getItem('boite.theme')).toBe('dark');
-  expect(query('[data-testid=theme-dark]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=theme-dark]').getAttribute('aria-checked')).toBe('true');
 
   // The store is one module-level singleton: leave the next test on the chat,
   // through the settings column's title, which leads back to the threads as the bots column's does.
