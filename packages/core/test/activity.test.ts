@@ -284,6 +284,20 @@ test('errors pause both modes and preserve the reported error', async () => {
   expect(h.core.activity.get(threadId).goal?.error).toBe('agent failed');
 });
 
+test('a turn the shutdown cuts pauses the goal as a restart, not with the shutdown refusal', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  Object.defineProperty(h.core, 'stopping', { configurable: true, get: () => true });
+  restore = setDriver('echo', { protocol: 'echo', startTurn() { return { stop() {}, done: Promise.resolve({ status: 'error', error: 'the core is stopping; reconnect before sending another prompt', sessionId: null, usage: null }) }; } });
+  try {
+    await client.call('threads.activity.set', { threadId, goal: { objective: 'finish' } });
+    await waitFor(() => h.core.activity.get(threadId).goal?.status === 'paused');
+    expect(h.core.activity.get(threadId).goal?.error).toBe('Core restarted. Resume to continue.');
+  } finally {
+    delete (h.core as unknown as Record<string, unknown>).stopping;
+  }
+});
+
 test('restart preserves tasks and pauses persisted active work', async () => {
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);

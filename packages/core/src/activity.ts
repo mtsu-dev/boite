@@ -78,7 +78,7 @@ export class ActivityStore {
       // An automatic goal's first turn still in line runs as the goal's after the restart: with its rules, its claim or blocker counting.
       const first = firstInLine(core, thread.id, saved);
       if (first) this.#ownTurns.set(first, { kind: 'goal', generation: 0, iteration: 1 });
-      let changed = !first && pauseActivity(saved, 'Core restarted. Resume to continue.');
+      let changed = !first && pauseActivity(saved, RESTARTED);
       const review = saved.goal?.review;
       for (const verdict of review?.verdicts ?? []) this.#reviewers.add(verdict.threadId);
       // The interrupted review is not adopted: resuming starts a fresh one.
@@ -150,6 +150,8 @@ export class ActivityStore {
   /** Pause after a failed or stopped turn, and tell observers when that stopped an active goal. */
   #stop(threadId: string, error: string): void {
     const active = this.#states.get(threadId)?.goal?.status === 'active';
+    // A stop the shutdown caused is read once the core is back: it says so, not that the core is stopping.
+    if (this.#closed || this.#core.stopping) error = RESTARTED;
     this.pauseAll(threadId, error);
     if (active) this.#goalEnded({ threadId, outcome: 'stopped', text: error });
   }
@@ -690,6 +692,9 @@ function firstInLine(core: Core, threadId: string, state: ThreadActivity): strin
   if (!started?.first || !started.turnId || !goal?.auto || goal.status !== 'active' || goal.iterations !== 1 || state.loop?.status === 'active') return null;
   return core.journal.getTurn(started.turnId)?.status === 'queued' ? started.turnId : null;
 }
+
+/** Why a goal or loop the last core ran is paused. */
+const RESTARTED = 'Core restarted. Resume to continue.';
 
 function pauseActivity(state: ThreadActivity, error: string | null): boolean {
   let changed = false;
