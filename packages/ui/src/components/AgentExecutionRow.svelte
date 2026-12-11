@@ -4,7 +4,7 @@
   import type { ThreadContextMode } from '@boite/contracts';
   import type { executionRoute } from '../lib/execution-route';
   import type { StatusMarkProps } from '../lib/status-tone';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import ContextModeBadge from './ContextModeBadge.svelte';
   import Elapsed from './Elapsed.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
@@ -36,7 +36,7 @@
       <span class="route" data-testid={routeTestId} title={route?.label}>
         {#if route}
           <span class="model ui-label">{route.name}</span>
-          {#if route.effort}<span class="effort ui-label" data-testid={effortTestId}>{route.effort}</span>{/if}
+          {#if route.effort}<span class="effort ui-label" data-testid={effortTestId} title={fill(strings.delegation.effortTitle, { level: route.effort })}>{route.effort}</span>{/if}
         {:else if subtitle}
           <span class="ui-label">{subtitle}</span>
         {/if}

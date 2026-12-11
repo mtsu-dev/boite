@@ -112,6 +112,8 @@ test('a subagent row names its model and reasoning level, as the dock and the pa
   const rows = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=delegation-agent]')];
   expect(rows[0]!.querySelector('[data-testid=delegation-agent-model]')?.textContent).toBe('Echo');
   expect(rows[0]!.querySelector('[data-testid=delegation-agent-effort]')?.textContent).toBe('High');
+  // The chip says what it is, so the model and the level beside it read apart.
+  expect(rows[0]!.querySelector<HTMLElement>('[data-testid=delegation-agent-effort]')?.title).toBe('Reasoning level: High');
   // Without a level of its own, the model's default reads, as in the dock.
   expect(rows[1]!.querySelector('[data-testid=delegation-agent-effort]')?.textContent).toBe('Medium');
 });

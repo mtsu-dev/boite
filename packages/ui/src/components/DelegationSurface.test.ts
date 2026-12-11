@@ -224,6 +224,9 @@ test('ended children sit under Ended with their result named, and turning delega
     expect(head).toMatch(/^Ended\d+$/);
     const result = document.querySelector('[data-agent-id=t-team-done] [data-testid=delegation-member-result]')!;
     expect(result.querySelector('.result-label')!.textContent).toBe('Result');
+    // The level beside the model says what it is.
+    const effort = document.querySelector<HTMLElement>('[data-testid=delegation-member] .route .effort')!;
+    expect(effort.title).toBe(`Reasoning level: ${effort.textContent}`);
     const listed = () => [...document.querySelectorAll<HTMLElement>('[data-testid=delegation-member]')].map(row => row.dataset.agentId).sort();
     const before = listed();
     // The settings take the list's place while the gear is on, whatever the switch says; closed, the list is whole.

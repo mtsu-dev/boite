@@ -118,6 +118,7 @@ test('the work a thread waits on reads "Waiting on N" with its names, and Stop s
   await tick();
   expect([...document.querySelectorAll('[data-testid=agent-dock-model]')].map(node => node.textContent)).toEqual(['Opus 5.5']);
   expect([...document.querySelectorAll('[data-testid=agent-dock-effort]')].map(node => node.textContent)).toEqual(['High']);
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid=agent-dock-effort]')].map(node => node.title)).toEqual(['Reasoning level: High']);
 
   // At the root, one call stops every subagent of the team.
   const stopAll = vi.spyOn(store, 'stopDelegatedAgent').mockResolvedValue();

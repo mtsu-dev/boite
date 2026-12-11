@@ -45,6 +45,7 @@ export const fr: Translation = {
     stopped: '{count} arrêtés',
     stoppedOne: '{count} arrêté',
     elapsed: 'Temps écoulé',
+    effortTitle: 'Niveau de raisonnement : {level}',
     rowState: { working: 'Au travail', asking: 'Vous attend', done: 'Terminé', failed: 'Échec', stopped: 'Arrêté' },
     waitingOne: "En attente d'un sous-agent",
     waiting: 'En attente de {count} sous-agents',

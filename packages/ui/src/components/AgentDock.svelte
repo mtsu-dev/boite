@@ -130,7 +130,7 @@
   <span class="details">
     <span class="words" data-text={item.name} use:wordFit={item.name}></span>
     {#if item.model}<span class="model ui-label" data-testid="agent-dock-model">{item.model}</span>{/if}
-    {#if item.effort}<span class="effort ui-label" data-testid="agent-dock-effort">{item.effort}</span>{/if}
+    {#if item.effort}<span class="effort ui-label" data-testid="agent-dock-effort" title={fill(strings.delegation.effortTitle, { level: item.effort })}>{item.effort}</span>{/if}
   </span>
   {#if item.asking}<span class="asking" data-testid="agent-dock-asking" role="img" aria-label={strings.delegation.rowState.asking} title={strings.delegation.rowState.asking}></span>{/if}
   <span class="since"><Elapsed startedAt={item.since} finishedAt={null} active={!away} /></span>

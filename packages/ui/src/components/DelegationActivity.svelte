@@ -69,7 +69,7 @@
       <li>
         <button type="button" class="ghost agent" data-testid="delegation-agent" data-state={row.state} title={row.agent.thread.title} onclick={() => openAgent(store, row.agent)}>
           <span class="glyph" aria-hidden="true"><ProviderLogo providerId={row.agent.thread.providerId} size={13} /></span>
-          <span class="who"><span class="name" dir="auto">{row.agent.thread.title}</span>{#if row.model}<span class="model ui-label" data-testid="delegation-agent-model">{row.model}</span>{/if}{#if row.effort}<span class="effort ui-label" data-testid="delegation-agent-effort">{row.effort}</span>{/if}</span>
+          <span class="who"><span class="name" dir="auto">{row.agent.thread.title}</span>{#if row.model}<span class="model ui-label" data-testid="delegation-agent-model">{row.model}</span>{/if}{#if row.effort}<span class="effort ui-label" data-testid="delegation-agent-effort" title={fill(strings.delegation.effortTitle, { level: row.effort })}>{row.effort}</span>{/if}</span>
           <span class="state" data-state={row.state} role="img" aria-label={strings.delegation.rowState[row.state]} title={strings.delegation.rowState[row.state]}>
             {#if row.state === 'working'}<Spinner size={11} />
             {:else if row.state === 'asking'}<span class="dot"></span>
