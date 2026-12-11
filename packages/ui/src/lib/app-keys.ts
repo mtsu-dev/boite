@@ -105,6 +105,11 @@ function handleEscape(event: KeyboardEvent, store: Store): void {
   else if (!typing(event) && store.panelOpen && rightPanel.over) {
     event.preventDefault();
     store.panel.hide();
+  // Settings is a screen over the threads: Escape leaves it as its back chevron does (SettingsShell.svelte).
+  } else if (!typing(event) && store.page === 'settings') {
+    event.preventDefault();
+    store.showChat();
+    store.sidebarCollapsed = false;
   } else if (!typing(event) && store.page === 'chat' && activeWork(store)) {
     event.preventDefault();
     void store.stop();

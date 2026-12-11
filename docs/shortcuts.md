@@ -19,6 +19,7 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Alt+1 to Alt+9 | Go to the thread in that row of the sidebar |
 | Ctrl+S | Fold or unfold the sidebar; in a file editor, save the file |
 | Ctrl+, | Settings (pressed in Settings, the page stays) |
+| Escape | Leave Settings for the threads; words in its search are cleared first |
 | Ctrl+Alt+B | Show or hide the side panel |
 | Ctrl+Shift+J | Open the browser surface |
 | Ctrl+Shift+C | Open the changes surface |

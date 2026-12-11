@@ -425,6 +425,12 @@
       event.preventDefault();
       event.stopPropagation();
       query = '';
+    } else if (event.key === 'Escape' && !event.isComposing) {
+      // Settings opens with the keyboard in this field: an empty one leaves, as Escape does elsewhere on the page (lib/app-keys.ts).
+      event.preventDefault();
+      event.stopPropagation();
+      store.showChat();
+      store.sidebarCollapsed = false;
     }
   }
 
