@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { desktopShell } from '../lib/shell-platform';
+  import { desktopShell, linuxShell } from '../lib/shell-platform';
   import { lockedBy } from '../lib/policy';
   import { onMount, tick, untrack } from 'svelte';
   import { AppWindow, Bell, Check, Languages, MessageCircle, Minimize2, Palette, SquareTerminal, VolumeX, X } from '@lucide/svelte';
@@ -20,6 +20,8 @@
 
   let { store }: { store: Store } = $props();
   const inShell = desktopShell();
+  /** The Linux app's webview grants no microphone: the dictation part says so instead of offering a download. */
+  const noDictation = linuxShell();
   /** Focus guard and Mute agents act only on a Windows machine: elsewhere they say so and stay put. */
   const offWindows = $derived(!!store.core && store.core.os !== 'windows');
   /** Read once, as the tour opens: a window resized halfway keeps the screens it started with. */
@@ -54,7 +56,8 @@
     whip.held = false;
     // The tour sits beside the workspace, never in front of it: a first launch leaves the keyboard where it was, so
     // the message box takes typing at once. Asked for from the palette or Settings, it takes the keyboard.
-    if (tourRequested()) panel?.focus({ preventScroll: true });
+    // Next has it, so Return moves on at once.
+    if (tourRequested()) panel?.querySelector<HTMLElement>('[data-testid=onboarding-next]')?.focus({ preventScroll: true });
   });
   function finish() {
     const inside = !!panel?.contains(document.activeElement);
@@ -63,6 +66,11 @@
     if (inside) restoreFocus(previous);
   }
   $effect(() => { if (overlay.open) return mobileOverlay(finish); });
+  /** The second click of a double click is the same intent: one screen, never a skipped one. */
+  function turn(event: MouseEvent, next: number) {
+    if (event.detail > 1) return;
+    if (next === screens.length) finish(); else go(next);
+  }
   function go(next: number) {
     index = Math.min(screens.length - 1, Math.max(0, next));
     void tick().then(() => {
@@ -94,7 +102,7 @@
   const holdExample = $derived(example === 'voice' && (!!speech?.installing || speechBusy || voiceFocus));
   $effect(() => {
     const client = store.client;
-    if (step !== 'agents' || example !== 'voice' || !client || !store.owner) return;
+    if (step !== 'agents' || example !== 'voice' || !client || !store.owner || noDictation) return;
     let active = true;
     speech = null;
     speechPollError = '';
@@ -166,7 +174,8 @@
           <p class="lead chapter-lead">{#each examples as item (item.id)}<span class:current={item.id === example} aria-hidden={item.id !== example} data-testid={item.id === example ? 'onboarding-example-lead' : undefined}>{exampleLead(item.id)}</span>{/each}</p>
           {#snippet voiceSetup()}
             <div class="voice-setup" onfocusin={() => { voiceFocus = true; }} onfocusout={event => { voiceFocus = event.currentTarget.contains(event.relatedTarget as Node | null); }}>
-              {#if speech?.ready}<p data-testid="onboarding-voice-ready">{strings.onboarding.demo.readyVoice}</p>
+              {#if noDictation}<p data-testid="onboarding-voice-linux">{strings.speech.linux}</p>
+              {:else if speech?.ready}<p data-testid="onboarding-voice-ready">{strings.onboarding.demo.readyVoice}</p>
               {:else if speech?.installing}
                 <label>{strings.onboarding.demo.installingVoice}<progress max={speech.totalBytes || 1} value={speech.downloadedBytes}></progress></label>
                 <button disabled={speechBusy} onclick={() => void setupVoice(true)}><span class="ui-label">{strings.onboarding.demo.cancelVoice}</span></button>
@@ -203,8 +212,8 @@
       <div class="dots" role="group" aria-label={strings.onboarding.label}>
         {#each screens as id, position (id)}<button class="dot" class:on={position === index} aria-current={position === index ? 'step' : undefined} aria-label={fill(strings.onboarding.progress, { index: String(position + 1), title: phone && id === 'reach' ? strings.onboarding.reach.onPhoneTitle : strings.onboarding[id].title })} data-testid="onboarding-dot-{id}" onclick={() => go(position)}></button>{/each}
       </div>
-      <button class="ghost" disabled={index === 0} data-testid="onboarding-back" onclick={() => go(index - 1)}><span class="ui-label">{strings.onboarding.back}</span></button>
-      <button class="primary" data-testid="onboarding-next" onclick={() => last ? finish() : go(index + 1)}><span class="ui-label">{last ? strings.onboarding.done : strings.onboarding.next}</span></button>
+      <button class="ghost" disabled={index === 0} data-testid="onboarding-back" onclick={event => turn(event, index - 1)}><span class="ui-label">{strings.onboarding.back}</span></button>
+      <button class="primary" data-testid="onboarding-next" onclick={event => turn(event, index + 1)}><span class="ui-label">{last ? strings.onboarding.done : strings.onboarding.next}</span></button>
     </footer>
   </section>
 {/if}

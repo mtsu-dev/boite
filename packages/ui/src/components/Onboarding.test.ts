@@ -10,6 +10,9 @@ import { THEME_STORAGE_KEY } from '../lib/theme';
 import { PREFS_STORAGE_KEY } from '../lib/prefs';
 import { work, WORK_STORAGE_KEY } from '../lib/work-prefs.svelte';
 
+const shell = vi.hoisted(() => ({ linux: false }));
+vi.mock('../lib/shell-platform', async (original) => ({ ...await original<typeof import('../lib/shell-platform')>(), linuxShell: () => shell.linux }));
+
 // French is its own chunk: loaded once, the tour's language buttons switch at once.
 beforeAll(() => loadLocale('fr'));
 
@@ -31,6 +34,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  shell.linux = false;
   if (running) unmount(running, { outro: false });
   running = null;
   document.body.innerHTML = '';
@@ -382,9 +386,43 @@ test('the tour is a card beside the workspace: no modal, no trap, the message bo
   expect(document.activeElement).toBe(composer);
 });
 
-test('asked for again from the palette or Settings, the tour takes the keyboard', async () => {
+test('asked for again from the palette or Settings, the tour takes the keyboard on Next', async () => {
   openTour();
   await open();
-  expect(document.activeElement).toBe(query('[data-testid=onboarding]'));
+  // Return moves on at once, with nothing to guess first.
+  expect(document.activeElement).toBe(query('[data-testid=onboarding-next]'));
   closeTour();
+});
+
+test('a double click on Next or Back moves one screen, never past the profile question', async () => {
+  await open();
+  const next = query<HTMLButtonElement>('[data-testid=onboarding-next]');
+  next.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  next.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+  flushSync();
+  await tick();
+  expect(step()).toBe('profile');
+  // Return on the focused button clicks with no count: each one is a screen.
+  await click('onboarding-next');
+  expect(step()).toBe('agents');
+  const back = query<HTMLButtonElement>('[data-testid=onboarding-back]');
+  back.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  back.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+  flushSync();
+  await tick();
+  expect(step()).toBe('profile');
+});
+
+test('in the Linux app, whose webview grants no microphone, the dictation part offers no download', async () => {
+  shell.linux = true;
+  const calls = vi.spyOn(store.client!, 'call');
+  await open();
+  await click('onboarding-dot-agents');
+  await click('onboarding-example-voice');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flushSync();
+  await tick();
+  expect(query('[data-testid=onboarding-voice-linux]').textContent).toContain('Linux app');
+  expect(document.querySelector('[data-testid=onboarding-voice-install]')).toBeNull();
+  expect(calls.mock.calls.some(([method]) => method === 'speech.status')).toBe(false);
 });
