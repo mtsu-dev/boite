@@ -13,11 +13,13 @@ function folderGone(error: unknown): boolean {
   return error instanceof RpcFailure && typeof error.data === 'object' && error.data !== null && (error.data as { reason?: unknown }).reason === 'cwd-gone';
 }
 
-/** Why the Add a project form cannot list a typed path (`ProjectBrowseRefusedData`), or null for any other failure. */
+const FOLDER_REFUSALS: ReadonlySet<unknown> = new Set<ProjectBrowseRefusedData['reason']>(['missing', 'not-a-folder', 'unreadable', 'relative', 'device-kept']);
+
+/** Why the Add a project form cannot list or add a typed path (`ProjectBrowseRefusedData`), or null for any other failure. */
 function browseRefusal(error: unknown): ProjectBrowseRefusedData['reason'] | null {
   if (!(error instanceof RpcFailure) || typeof error.data !== 'object' || error.data === null) return null;
   const { field, reason } = error.data as { field?: unknown; reason?: unknown };
-  return field === 'path' && (reason === 'missing' || reason === 'not-a-folder' || reason === 'unreadable') ? reason : null;
+  return field === 'path' && FOLDER_REFUSALS.has(reason) ? reason as ProjectBrowseRefusedData['reason'] : null;
 }
 
 /**

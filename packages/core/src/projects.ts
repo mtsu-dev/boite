@@ -369,13 +369,18 @@ export class ProjectStore {
 
   add(path: string, name?: string): Project {
     const full = resolve(path);
-    let isDirectory = false;
+    // Why, as `projects.browse` says it: the Add a project form reads it in the user's language.
+    let reason: ProjectBrowseRefusedData['reason'] | null = null;
     try {
-      isDirectory = statSync(full).isDirectory();
-    } catch {
-      isDirectory = false;
+      if (!statSync(full).isDirectory()) reason = 'not-a-folder';
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      reason = code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unreadable';
     }
-    if (!isDirectory) throw refused('a project path must be an existing directory', { path: full });
+    if (reason !== null) {
+      const data: ProjectBrowseRefusedData = { field: 'path', path: full, reason, expected: 'a readable folder' };
+      throw refused('a project path must be an existing directory', data);
+    }
 
     // Windows paths ignore case, so `d:\dev\app` is the project `D:\Dev\App`
     // already registered. The git flag is keyed by the stored spelling, the
@@ -643,7 +648,8 @@ export function folderToAdd(value: unknown, method = 'projects.add'): { path: st
   const path = typeof raw.path === 'string' ? raw.path.trim() : '';
   const where = 'an absolute path to an existing directory on this machine';
   if (!path || path.length > 4096 || !isAbsolute(path)) {
-    throw refused(`${method}.path must be ${where}${path ? `, got ${path.slice(0, 200)}` : ''}`, { field: 'path', expected: where });
+    const relative = path && path.length <= 4096 ? { path, reason: 'relative' } satisfies Partial<ProjectBrowseRefusedData> : {};
+    throw refused(`${method}.path must be ${where}${path ? `, got ${path.slice(0, 200)}` : ''}`, { field: 'path', expected: where, ...relative });
   }
   if (raw.name === undefined) return { path };
   const name = typeof raw.name === 'string' ? raw.name.trim() : null;
@@ -656,8 +662,10 @@ export function folderToAdd(value: unknown, method = 'projects.add'): { path: st
 
 export function registerProjectMethods(core: Core): void {
   core.router.register('projects.browse', async ({ path }) => {
-    if (path !== undefined && (typeof path !== 'string' || !isAbsolute(path)))
-      throw refused('projects.browse.path must be an absolute directory path');
+    if (path !== undefined && (typeof path !== 'string' || !isAbsolute(path))) {
+      const data: Partial<ProjectBrowseRefusedData> = typeof path === 'string' ? { field: 'path', path, reason: 'relative', expected: 'an absolute path' } : { field: 'path', expected: 'an absolute path' };
+      throw refused('projects.browse.path must be an absolute directory path', data);
+    }
     const full = resolve(path ?? homedir());
     try {
       const entries = await readdir(full, { withFileTypes: true });

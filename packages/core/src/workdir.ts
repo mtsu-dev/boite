@@ -208,18 +208,18 @@ export function assertDeviceHistoryFile(core: Core, threadId: ThreadId, cwd: str
 export function assertDeviceProjectFolder(core: Core, folder: string): void {
   const real = realOf(folder);
   if (contains(realOf(core.dataDir), real)) {
-    throw refused(`a paired device does not add boite's data folder, or a folder inside it, as a project: ${folder}`, { field: 'path', path: folder, expected: 'a folder outside boite\'s data folder' });
+    throw refused(`a paired device does not add boite's data folder, or a folder inside it, as a project: ${folder}`, { field: 'path', path: folder, reason: 'device-kept', expected: 'a folder outside boite\'s data folder' });
   }
   const home = realOf(homePath());
   if (contains(real, home) || dirname(real) === real) {
-    throw refused(`a paired device does not add the home folder, a folder that contains it or a disk root as a project, since it holds every login on this machine; add a folder inside it, or add ${folder} on the owner's machine`, { field: 'path', path: folder, expected: `a folder inside ${home}, not ${home} itself or a parent of it` });
+    throw refused(`a paired device does not add the home folder, a folder that contains it or a disk root as a project, since it holds every login on this machine; add a folder inside it, or add ${folder} on the owner's machine`, { field: 'path', path: folder, reason: 'device-kept', expected: `a folder inside ${home}, not ${home} itself or a parent of it` });
   }
   const login = homeLoginFolder(core, home, real) ?? heldLoginFolder(home, real);
   if (login !== null) {
-    throw refused(`a paired device does not add a folder that holds keys or tokens as a project: the home folder's ${login} holds logins; add ${folder} on the owner's machine`, { field: 'path', path: folder, expected: `a folder outside the home folder's ${login}` });
+    throw refused(`a paired device does not add a folder that holds keys or tokens as a project: the home folder's ${login} holds logins; add ${folder} on the owner's machine`, { field: 'path', path: folder, reason: 'device-kept', expected: `a folder outside the home folder's ${login}` });
   }
   if (isCredentialPath(core, home, resolve(folder), real, true) || real.split(sep).some((part) => DEVICE_SECRET_DIRS.has(part.toLowerCase()))) {
-    throw refused(`a paired device does not add a folder that holds keys or tokens as a project; add ${folder} on the owner's machine`, { field: 'path', path: folder, expected: `a folder outside ${[...DEVICE_SECRET_DIRS].join(', ')}` });
+    throw refused(`a paired device does not add a folder that holds keys or tokens as a project; add ${folder} on the owner's machine`, { field: 'path', path: folder, reason: 'device-kept', expected: `a folder outside ${[...DEVICE_SECRET_DIRS].join(', ')}` });
   }
 }
 

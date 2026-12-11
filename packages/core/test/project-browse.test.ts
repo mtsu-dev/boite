@@ -29,6 +29,17 @@ test('folder browsing names only directories, navigates parents and refuses inva
   const why = async (path: string) => { try { await client.call('projects.browse', { path }); } catch (error) { return (error as { rpc?: { data?: unknown } }).rpc?.data; } };
   expect(await why(join(root, 'missing'))).toEqual({ field: 'path', path: join(root, 'missing'), reason: 'missing', expected: 'a readable folder' });
   expect(await why(join(root, 'file.txt'))).toMatchObject({ field: 'path', reason: 'not-a-folder' });
+  expect(await why('relative/folder')).toMatchObject({ field: 'path', path: 'relative/folder', reason: 'relative' });
   // A paired device browses too, for its Add a project form; access.test.ts holds its rules.
   expect(DEVICE_METHODS.has('projects.browse')).toBe(true);
+});
+test('adding a path that is no folder says why, as browsing it does', async () => {
+  const client = await harness.connect();
+  const root = join(harness.dataDir, 'folders');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, 'file.txt'), 'file');
+  const why = async (path: string) => { try { await client.call('projects.add', { path }); } catch (error) { return (error as { rpc?: { data?: unknown } }).rpc?.data; } };
+  expect(await why(join(root, 'missing'))).toEqual({ field: 'path', path: join(root, 'missing'), reason: 'missing', expected: 'a readable folder' });
+  expect(await why(join(root, 'file.txt'))).toMatchObject({ field: 'path', reason: 'not-a-folder' });
+  expect(await why('relative/folder')).toMatchObject({ field: 'path', path: 'relative/folder', reason: 'relative' });
 });

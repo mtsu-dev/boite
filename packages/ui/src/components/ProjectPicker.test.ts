@@ -135,3 +135,26 @@ test('Tab returns focus to the project dialog when its container or the page has
   outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
   expect(document.activeElement).toBe(last);
 });
+
+test('a refused folder reads once, in the form, and goes when another path is typed', async ({ createStore }) => {
+  const { store, client } = createStore();
+  store.attach(client); await store.connect();
+  workspace.machines = [{ id: 'machine-a', label: 'Machine A', store }]; workspace.active = store;
+  store.projectPickerOpen = true;
+  component = mount(ProjectPicker, { target: document.body, props: { store } }); await settle();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=project-path]')!;
+  const alert = () => document.querySelector('[data-testid=project-picker] [role=alert]')?.textContent ?? null;
+  const type = async (value: string) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); await settle(); };
+  await type('/missing/project');
+  document.querySelector<HTMLButtonElement>('[data-testid=project-add]')!.click();
+  await vi.waitFor(() => expect(alert()).toBe(strings.connection.folderRefused.missing));
+  // The form says it; a toast would say it a second time, in the core's words.
+  expect(store.error).toBeNull();
+  expect(store.projectPickerOpen).toBe(true);
+  await type('/workspace');
+  expect(alert()).toBeNull();
+  // A path that does not start at the root reads as the form's own sentence too.
+  await type('relative/folder');
+  document.querySelector<HTMLFormElement>('[data-testid=add-project-form]')!.requestSubmit();
+  await vi.waitFor(() => expect(alert()).toBe(strings.connection.folderRefused.relative));
+});
