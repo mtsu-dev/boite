@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RpcErrorCode, type Message } from '@boite/contracts';
+import { messageSearchTerms, RpcErrorCode, type Message } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { backfillMessageSearchOnce, createMessageSearch, refreshStreamMessageSearch, SEARCH_BACKFILL, searchThreadMessages } from '../src/journal/message-search.ts';
 import { SCHEMA_VERSION } from '../src/journal/schema.ts';
@@ -316,4 +316,12 @@ test('createMessageSearch falls back cleanly when SQLite lacks contentless_delet
   };
   runFallback(false);
   runFallback(true);
+});
+
+test('a phrase in typographic quotes or guillemets is a phrase, as in straight quotes', () => {
+  const phrase = [{ words: ['cuisine', 'recette'], exact: true }];
+  expect(messageSearchTerms('"cuisine recette"')).toEqual(phrase);
+  expect(messageSearchTerms('« cuisine recette »')).toEqual(phrase);
+  expect(messageSearchTerms('“cuisine recette”')).toEqual(phrase);
+  expect(messageSearchTerms('«cuisine recette» pain')).toEqual([...phrase, { words: ['pain'], exact: false }]);
 });

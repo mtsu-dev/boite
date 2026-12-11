@@ -38,8 +38,9 @@ export function originalSearchRange(text: string, folded: string, start: number,
   return { start: originalStart, end: offset };
 }
 
+/** A phrase sits in straight quotes, typographic ones or French guillemets, whatever the keyboard types. */
 export function messageSearchTerms(query: string): MessageSearchTerm[] {
-  return Array.from(query.matchAll(/"([^"]*)"|([^\s"]+)/gu)).flatMap<MessageSearchTerm>(match => {
+  return Array.from(query.matchAll(/["“”«»]([^"“”«»]*)["“”«»]|([^\s"“”«»]+)/gu)).flatMap<MessageSearchTerm>(match => {
     const words = Array.from((match[1] ?? match[2] ?? '').matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu), word => foldSearch(word[0]));
     return words.length && match[1] !== undefined ? [{ words, exact: true }] : words.map(word => ({ words: [word], exact: false }));
   });

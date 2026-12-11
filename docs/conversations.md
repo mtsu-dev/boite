@@ -154,7 +154,7 @@ the message box, even while it opens.
 
 Mentions in messages, at the end of the list, shows the best matching message
 in each conversation, including archives. It arrives last, so the rows above
-never move under the pointer or Enter. Put a phrase in double quotes to find its words together.
+never move under the pointer or Enter. Put a phrase in double quotes, or in « » guillemets, to find its words together.
 Choose a mention to open the conversation at that message. Type a command's
 whole name, such as `Show the subagents`, and it comes first, so Enter runs it.
 
