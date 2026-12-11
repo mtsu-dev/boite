@@ -107,6 +107,9 @@ test('a path into a thread folder whose name holds a space links whole and opens
   expect(query('[data-testid=text-part]').textContent).toBe(`Voici ${cwd}/rapport.md et ${cwd}/notes/plan.md.`);
   report!.click();
   await vi.waitFor(() => expect(panel.openFile).toHaveBeenCalledWith('rapport.md', undefined));
+  // A file of the conversation's folder: its menu copies the path relative to it.
+  report!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  expect(contextMenu.current?.items.map(item => item.id)).toContain('copy-relative');
 });
 
 test('a file found nowhere drops its underline and says where it was looked for, with the path to copy', async () => {
