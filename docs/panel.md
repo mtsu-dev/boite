@@ -73,7 +73,9 @@ and message this conversation ([coordination](coordination.md)).
 - The panel never locks the repository: the agent's own git commands keep
   working while you read.
 - A text file opens in an editor. Save with the Save button or your system's
-  save shortcut. A file cut short at its size limit opens read only. An
+  save shortcut. When the head is narrow, the file's name keeps its room: the
+  file type hides and Save shows its icon only. A file cut short at its size
+  limit opens read only. An
   unsaved edit stays with its tab when you switch tabs or conversations, and
   closing the tab asks first.
 - An image opens fitted to the panel. The wheel zooms, a drag pans, and the

@@ -3,6 +3,9 @@ import { mount, unmount } from 'svelte';
 import FileSurface from './FileSurface.svelte';
 import { strings } from '../lib/strings';
 
+const head = vi.hoisted(() => ({ room: 0 }));
+vi.mock('../lib/panel-tools.svelte', () => ({ panelTools: () => ({ back: null, slot: null, room: head.room }) }));
+
 // The tree lists sockets and pipes: opening one says what it is, never that it is not there.
 test.each([
   ['files.read path is not a file: run/agent.sock', strings.files.notRegular, 'run/agent.sock is not a regular file'],
@@ -44,5 +47,29 @@ test.each([
   } finally {
     await unmount(app);
     document.body.innerHTML = '';
+  }
+});
+
+// A strip crowded by tabs left the head 260 to 400 px: "markdown" and "Enregistrer" kept their room and cut the name to "md".
+test.each([[300, true], [0, false], [480, false]])('a head of %i px gives the file name the room of its type and Save\'s word: %s', async (room, brief) => {
+  head.room = room;
+  const content = { kind: 'text', path: 'docs/README.md', bytes: 7, modifiedAt: 0, text: '# Notes', language: 'markdown' };
+  const props = {
+    store: { openThread: { id: 't', cwd: '/work' }, owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    surface: { id: 'file-1', kind: 'file', path: 'docs/README.md' },
+    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
+  } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
+  const app = mount(FileSurface, { target: document.body, props });
+  try {
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=file-save]')).not.toBeNull());
+    const save = document.querySelector('[data-testid=file-save]')!;
+    expect(save.querySelector('.ui-label')!.classList.contains('gone')).toBe(brief);
+    expect(document.querySelector('[data-testid=file-language]')!.classList.contains('gone')).toBe(brief);
+    expect(save.getAttribute('aria-label')).toBe(strings.common.save);
+    expect(document.querySelector('[data-testid=file-path]')!.textContent).toContain('README.md');
+  } finally {
+    await unmount(app);
+    document.body.innerHTML = '';
+    head.room = 0;
   }
 });

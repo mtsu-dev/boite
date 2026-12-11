@@ -13,6 +13,7 @@
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
+  import { panelTools } from '../lib/panel-tools.svelte';
   import { decodeBase64, saveAttachmentUrl } from '../lib/attachment-save';
   import { fileKind } from '../lib/file-links';
   import { desktopShell } from '../lib/shell-platform';
@@ -71,6 +72,14 @@
 
   let threadId = $derived(store.openThread?.id ?? null);
   let path = $derived(surface.path ?? null);
+  const tools = panelTools();
+  /**
+   * A head under 420 px gives the file's name the room of its type and of
+   * Save's word (its icon stays, named by its tooltip): "markdown" and
+   * "Enregistrer" took the whole head at the strip's `tight` width and cut
+   * the name to its last letters.
+   */
+  const brief = $derived(!!tools && tools.room > 0 && tools.room < 420);
   /** The open file, named in the message box from the head's button: the phone's and the keyboard's way to what a drag of its tab does. */
   let mention = $derived<MentionSource | null>(path ? { kind: 'file', store, path } : null);
   let mentionable = $derived(mention !== null && mentionText(mention, store) !== null);
@@ -397,7 +406,7 @@
     {/if}
 
     {#if content?.kind === 'text' && (content.language || language)}
-      <span class="meta ui-label" data-testid="file-language">{content.language ?? language}</span>
+      <span class="meta ui-label" class:gone={brief} data-testid="file-language">{content.language ?? language}</span>
     {/if}
     {#if content}<span class="meta size ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
 
@@ -438,7 +447,7 @@
         onclick={() => void save()}
       >
         <Save size={13} strokeWidth={1.75} />
-        <span class="ui-label">{saving ? strings.files.saving : strings.common.save}</span>
+        <span class="ui-label" class:gone={brief}>{saving ? strings.files.saving : strings.common.save}</span>
       </button>
     {/if}
   </SurfaceHead>
@@ -620,11 +629,10 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* In a narrow strip the file's name and Save come first: the type goes,
-     then the size and Save's word, its icon left. */
-  :global(.surface-head.tight) .meta:not(.size),
-  :global(.surface-head.tighter) .meta,
-  :global(.surface-head.tighter) button.small .ui-label { display: none; }
+  /* In a narrow strip the file's name and Save come first: the type and
+     Save's word go (`brief`), then the size. */
+  .gone,
+  :global(.surface-head.tighter) .meta { display: none; }
 
   .percent {
     min-width: 40px;
