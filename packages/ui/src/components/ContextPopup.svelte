@@ -131,7 +131,8 @@
           : `${lifetime(cache.ttlSeconds)} · ${cache.source === 'reported' ? strings.thread.cacheSourceReported : strings.thread.cacheSourceDocumented}`}</dd></div>
         {#if cache.readTokens > 0}<div><dt>{strings.thread.cacheReadLast}</dt><dd class="num">{exact(cache.readTokens)}</dd></div>{/if}
       </dl>
-      {#if cacheNow.kind === 'cold' && cacheNow.switched}<p class="note">{strings.thread.cacheSwitched}</p>{/if}
+      <!-- "cold" alone reads like a fault: it says what it means for the next message. -->
+      {#if cacheNow.kind === 'cold'}<p class="note" data-testid="prompt-cache-cold">{cacheNow.switched ? strings.thread.cacheSwitched : strings.thread.cacheColdNote}</p>{/if}
     </div>
   {/if}
 </div>

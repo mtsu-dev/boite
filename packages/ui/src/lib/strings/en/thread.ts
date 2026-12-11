@@ -44,6 +44,7 @@ export const strings = {
     cacheChipWarm: (left: string) => `Prompt cache warm, about ${left} left`,
     cacheChipMaybe: (most: string) => `Prompt cache maybe still warm, ${most} at most`,
     cacheChipCold: 'Prompt cache cold',
+    cacheColdNote: 'The provider no longer keeps this conversation: the next message pays its full input again.',
     cacheCold: 'cold',
     cacheLeft: (left: string) => `${left} left`,
     cacheMaybe: (left: string) => `maybe · ${left}`,
