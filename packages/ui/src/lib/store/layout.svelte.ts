@@ -77,6 +77,8 @@ export class Layout {
   sidebarOpen = $state(false);
   /** The desktop sidebar's remembered folded state. */
   sidebarCollapsed = $state(false);
+  /** Ctrl+S or the palette asked for the column while it had nothing to list yet (lib/list-absent.ts): it stays for the session. */
+  listAsked = $state(false);
   sidebarWidth = $state(SIDEBAR_DEFAULT);
   /** Optional width chosen specifically on the Mochis page, kept separate so it never alters the thread list. */
   agentsSidebarWidth = $state<number | null>(null);
@@ -114,8 +116,10 @@ export class Layout {
     this.#saveLayout();
   }
 
-  toggleSidebar(): void {
-    this.sidebarCollapsed = !this.sidebarCollapsed;
+  /** `absent`: the desktop draws no column yet, so the first ask shows it unfolded instead of flipping a state nobody sees. */
+  toggleSidebar(absent = false): void {
+    if (absent) this.listAsked = true;
+    this.sidebarCollapsed = absent ? false : !this.sidebarCollapsed;
     this.#saveLayout();
   }
 

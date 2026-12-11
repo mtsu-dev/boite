@@ -3,12 +3,12 @@
   import { secureId } from '../../lib/secure-id';
   import { onMount, untrack } from 'svelte';
   import { Dices, ImagePlus, Lock, Palette, RotateCcw } from '@lucide/svelte';
-  import { AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, joinMergedInstructions, mergedInstructionsParts, type AgentProfile, type AgentRights as Rights, type AgentSelection as ExecutionSelection, type RpcParams } from '@boite/contracts';
+  import { AGENT_NAME_MAX, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, joinMergedInstructions, mergedInstructionsParts, type AgentProfile, type AgentRights as Rights, type AgentSelection as ExecutionSelection, type RpcParams } from '@boite/contracts';
   import { agentPictures, pictureDataUrl } from '../../lib/agent-pictures.svelte';
   import { Autosave, TYPING_MS } from '../../lib/autosave.svelte';
   import { fill, strings } from '../../lib/strings';
-  import { modeLabel, modeWord } from '../../lib/permission-modes';
-  import { confirmArchive } from '../../lib/agent-menu';
+  import { modeHint, modeLabel, modeWord } from '../../lib/permission-modes';
+  import { confirmArchive, takeNameAsk } from '../../lib/agent-menu';
   import { openAgent, resetBuiltin, type AgentsView } from '../../lib/agents.svelte';
   import type { Store } from '../../lib/store.svelte';
   import type { MenuItem } from '../../lib/menu';
@@ -89,6 +89,7 @@
   /** Bumped by every avatar choice: an import that lands after a robot was picked meanwhile leaves that robot on. */
   let avatarChoice = 0;
   let pictureInput = $state<HTMLInputElement | null>(null);
+  let nameField = $state<HTMLInputElement | null>(null);
   let dressing = $state(false);
   let status = $state(profile?.status ?? 'active');
   let saving = $state(false);
@@ -106,6 +107,8 @@
 
   const labels = $derived(strings.agents);
   const creating = !initial.record;
+  /** A paired device reads a mochi's identity and saves none of it (`agents.profile.save` is the owner's), as AgentRuntimeSettings locks its part. */
+  const locked = $derived(!creating && !view.store.owner);
   const provider = $derived(host.providerOf(selection.providerId));
   const effort = $derived(host.modelOf(selection)?.effort);
   const hostMachine = $derived(workspace.machines.find(m => m.store === host));
@@ -205,7 +208,10 @@
   }
   const autosave = new Autosave(write, problem);
   // Leaving the tab sends a change still waiting for a typing pause.
-  onMount(() => () => { if (!creating) void autosave.flush(); });
+  onMount(() => {
+    if (!creating && !locked && takeNameAsk(initial.record!.id)) { nameField?.focus(); nameField?.select(); }
+    return () => { if (!creating) void autosave.flush(); };
+  });
 
   /** An edit to an existing record: a typed field waits for a pause, anything else saves now. */
   function edited(delay = 0) { if (!creating) autosave.change('', delay); }
@@ -317,7 +323,10 @@
   </div>
 {/snippet}
 
-<form class="agents-form" onsubmit={event => { event.preventDefault(); if (creating) void create(); else void autosave.flush(); }} oninput={typing} onchange={committed} data-testid="agent-editor">
+<!-- Escape leaves the New mochi form as Cancel does; an open menu inside keeps its own Escape. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<form class="agents-form" onsubmit={event => { event.preventDefault(); if (creating) void create(); else void autosave.flush(); }} oninput={typing} onchange={committed}
+  onkeydown={event => { if (creating && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) { event.preventDefault(); event.stopPropagation(); oncancel(); } }} data-testid="agent-editor">
   <section class="card">
     {#if embedded}<h2>{labels.identity}{#if !creating}<SaveStatus save={autosave} />{/if}</h2>{/if}
     <!-- The robot and the name read as one identity: the picture beside the field that names it. -->
@@ -325,17 +334,17 @@
       <div class="agent-portrait">
         <AgentAvatar kind="profile" id={profile?.id ?? ''} {name} avatar={avatar()} size={72} lit={avatarLit({ open: true })} />
         <div class="agent-portrait-tools">
-          <button type="button" class="ghost icon small" title={labels.robot.shuffle} aria-label={labels.robot.shuffle} onclick={() => wearRobot(shuffledRobot(secureId(), robot.family))} data-testid="robot-shuffle"><Dices size={15} strokeWidth={1.75} /></button>
-          <button type="button" class="ghost icon small" class:active={dressing} aria-pressed={dressing} title={labels.robot.customize} aria-label={labels.robot.customize} onclick={() => { dressing = !dressing; }} data-testid="robot-customize"><Palette size={15} strokeWidth={1.75} /></button>
+          <button type="button" class="ghost icon small" disabled={locked} title={labels.robot.shuffle} aria-label={labels.robot.shuffle} onclick={() => wearRobot(shuffledRobot(secureId(), robot.family))} data-testid="robot-shuffle"><Dices size={15} strokeWidth={1.75} /></button>
+          <button type="button" class="ghost icon small" class:active={dressing} aria-pressed={dressing} disabled={locked} title={labels.robot.customize} aria-label={labels.robot.customize} onclick={() => { dressing = !dressing; }} data-testid="robot-customize"><Palette size={15} strokeWidth={1.75} /></button>
           <!-- Any image of the owner's in place of the robot: a file on the desktop, the gallery or the camera on a phone. -->
-          <button type="button" class="ghost icon small" class:active={!!picture} disabled={importing} title={labels.robot.picture} aria-label={labels.robot.picture} onclick={() => pictureInput?.click()} data-testid="agent-picture"><ImagePlus size={15} strokeWidth={1.75} /></button>
+          <button type="button" class="ghost icon small" class:active={!!picture} disabled={importing || locked} title={labels.robot.picture} aria-label={labels.robot.picture} onclick={() => pictureInput?.click()} data-testid="agent-picture"><ImagePlus size={15} strokeWidth={1.75} /></button>
           <input bind:this={pictureInput} class="agent-picture-input" type="file" accept={AGENT_PICTURE_TYPES.join(',')} tabindex="-1" aria-hidden="true"
             oninput={event => event.stopPropagation()}
             onchange={event => { event.stopPropagation(); const input = event.currentTarget; const file = input.files?.[0]; input.value = ''; void importPicture(file); }}
             data-testid="agent-picture-input" />
         </div>
       </div>
-      <label class="agent-field agent-identity-name">{labels.name}<input required maxlength="200" bind:value={name} placeholder={labels.namePlaceholder} data-testid="agent-name" /></label>
+      <label class="agent-field agent-identity-name">{labels.name}<input bind:this={nameField} required maxlength={AGENT_NAME_MAX} bind:value={name} placeholder={labels.namePlaceholder} readonly={locked} class:agent-locked-field={locked} data-testid="agent-name" /></label>
     </div>
     {#if dressing}
       <div class="agent-dressing">
@@ -344,7 +353,7 @@
       </div>
     {/if}
 
-    {#if embedded}<label class="agent-field">{#if merged}<span>{labels.domain}<small class="hint">{labels.roleHint}</small></span>{:else}{labels.domain}{/if}<input bind:value={domain} maxlength="500" placeholder={labels.rolePlaceholder} readonly={!!builtin} class:agent-locked-field={!!builtin} data-testid="agent-domain" /></label>{/if}
+    {#if embedded}<label class="agent-field">{#if merged}<span>{labels.domain}<small class="hint">{labels.roleHint}</small></span>{:else}{labels.domain}{/if}<input bind:value={domain} maxlength="500" placeholder={labels.rolePlaceholder} readonly={!!builtin || locked} class:agent-locked-field={!!builtin || locked} data-testid="agent-domain" /></label>{/if}
     {#if embedded && profile}<AgentDomains {view} agentId={profile.id} onlist={list => { domainCount = list.domains.length; }} {onnotebook} />{/if}
     {#if mergeText}
       <label class="agent-field"><span>{labels.commonRules}<small class="hint">{labels.commonRulesHint}</small></span><textarea bind:value={() => ownRules, value => { ownRules = value; instructions = joinMergedInstructions(mergeText, value); }} rows="4" maxlength={32000 - mergeText.boite.length - 2} data-testid="agent-instructions"></textarea></label>
@@ -353,7 +362,7 @@
         <pre>{mergeText.boite}</pre>
       </details>
     {:else}
-      <label class="agent-field"><span>{creating ? labels.whatItDoes : merged ? labels.commonRules : labels.instructions}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{:else if merged}<small class="hint">{labels.commonRulesHint}</small>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin} class:agent-locked-field={!!builtin} data-testid="agent-instructions"></textarea></label>
+      <label class="agent-field"><span>{merged && !creating ? labels.commonRules : labels.whatItDoes}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{:else if merged}<small class="hint">{labels.commonRulesHint}</small>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin || locked} class:agent-locked-field={!!builtin || locked} data-testid="agent-instructions"></textarea></label>
     {/if}
     {#if builtin}<p class="hint agent-locked" data-testid="agent-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.builtin.locked}</p>{/if}
     <!-- The projects it looks after: it follows their threads, starts new ones and answers for them. -->
@@ -407,7 +416,8 @@
             <span class="agent-row-label">{labels.permissions}</span>
             <div class="agent-row-value">
               <Menu placement="bottom" label={labels.permissions} items={PERMISSIONS.map(id => ({ id, label: modeWord(id, provider), hint: modeLabel(id, provider), checked: selection.permissionMode === id, radio: true }))} onpick={id => { selection.permissionMode = id as ExecutionSelection['permissionMode']; }}><span class="ui-label">{modeWord(selection.permissionMode, provider)}</span></Menu>
-              {#if provider?.capabilities.approvals === false}<span class="hint">{labels.noApprovals}</span>{/if}
+              {#if provider?.capabilities.approvals === false}<span class="hint">{labels.noApprovals}</span>
+              {:else}<span class="hint" data-testid="agent-permission-hint">{modeHint(selection.permissionMode, provider)}</span>{/if}
             </div>
           </div>
         {:else}<p class="hint">{labels.noAccount}</p>{/if}

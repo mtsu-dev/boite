@@ -3,6 +3,7 @@ import type { KeybindingCommand } from '@boite/contracts';
 import { archiveThread, reopenLastArchived } from './archive';
 import { openArchived } from './archived-view.svelte';
 import { lastAnswer } from './message-display';
+import { listGone } from './list-absent';
 import { sidebarRows } from './sidebar-rows.svelte';
 import { workspace } from './workspace.svelte';
 import { projectView } from './project-view.svelte';
@@ -42,7 +43,7 @@ const commandTable: readonly CommandDefinition[] = [
     else { store.showChat(); store.startDraft(undefined, { fresh: true }); }
   } },
   { id: 'palette', label: () => strings.keyboard.commands.palette, run: (store) => { store.paletteOpen = !store.paletteOpen; } },
-  { id: 'sidebar', label: () => strings.palette.sidebar, run: (store) => { store.toggleSidebar(); } },
+  { id: 'sidebar', label: () => strings.palette.sidebar, run: (store) => { store.toggleSidebar(listGone(store, false)); } },
   { id: 'panel', label: () => strings.palette.panel, run: (store) => { store.showChat(); store.togglePanel(); } },
   { id: 'browser', label: () => strings.keyboard.commands.browser },
   { id: 'changes', label: () => strings.keyboard.commands.changes, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('changes'); } },

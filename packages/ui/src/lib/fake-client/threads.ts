@@ -442,7 +442,7 @@ export function threadMethods(ctx: FakeContext) {
       const thread = ctx.thread(params.threadId);
       if (params.archived !== false && params.onlyIfIdle === true) assertIdleFamily(ctx, thread.id, true);
       if (params.archived === false && removing.has(thread.id)) throw refusal('threadId: this conversation is being deleted', { threadId: thread.id, field: 'threadId', expected: 'a conversation not being deleted' });
-      if (params.archived === false) dismissMergedPr(ctx, thread.id);
+      if (params.archived === false) { dismissMergedPr(ctx, thread.id); ctx.agents.restoreOwner(thread.id); }
       else if (['waiting', 'proposed', 'failed'].includes(thread.machineMove?.status ?? '')) thread.machineMove = null;
       const was = thread.archived;
       thread.archived = params.archived ?? true;

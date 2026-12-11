@@ -206,6 +206,8 @@ export const strings = {
     merge: {
       /** The row menu's entry, beside "Move to a machine". */
       menu: 'Merge into one…',
+      /** Under that entry, greyed, while there is nothing to merge it with. */
+      needsTwo: 'A merge takes two mochis or more',
       title: 'Merge mochis',
       intro: 'Check the ones that go together: they become one mochi. Its memory stays light: a short map, and a notebook per domain it opens only when the subject comes up.',
       yours: 'Your mochis',
@@ -354,11 +356,11 @@ export const strings = {
     needsAccount: 'Needs an account',
     list: 'All mochis', edit: 'Edit', remove: 'Remove',
     search: 'Search',
-    name: 'Name', domain: 'Role', instructions: 'Instructions', identityHint: 'The identity and memory stay when you change its model.',
+    name: 'Name', domain: 'Role', identityHint: 'The identity and memory stay when you change its model.',
     model: 'Model and account', noAccount: 'Add a provider account in Settings before creating a mochi.', permissions: 'Permissions',
     noApprovals: 'This provider has no interactive tool approval channel. Its launch permissions apply.',
     paused: 'Paused', pause: 'Pause', resume: 'Resume', archive: 'Archive', active: 'Active', archived: 'Archived',
-    archiveTitle: 'Archive "{name}"?', archiveBody: 'Archiving stops this mochi and removes it from the list. Its conversation stays readable through search. Type its current name exactly to confirm.', archiveName: 'Mochi name',
+    archiveTitle: 'Archive "{name}"?', archiveBody: 'Archiving stops this mochi and removes it from the list. Its conversation stays readable in Archived threads, in Settings, General, where Restore brings it back. Type its current name exactly to confirm.', archiveName: 'Mochi name',
     archivedNotice: 'This mochi is archived. Its conversation stays here to read.',
     newConversation: {
       menu: 'New conversation',
@@ -384,7 +386,7 @@ export const strings = {
     stale: 'Connection lost. This is the last received state. Work may still be running on the host.',
     status: 'Status', settings: 'Settings', createAction: 'Create', rolePlaceholder: 'Research, implementation or review',
     newAgent: 'New mochi',
-    engineSettings: 'Engine settings',
+    engineSettings: 'Engine settings', engineSettingsHint: 'For every mochi on this machine',
     advanced: 'More options', identity: 'Identity', noMembers: 'Create a mochi first.',
     brainFiles: 'Brain files', procedures: 'Ways of working', proceduresHint: 'AGENTS.md in the brain folder.', notes: 'Memory', notesHint: 'MEMORY.md in the brain folder: what it keeps between conversations. It rewrites it after a turn you saw, and notes facts as it learns them.',
     dangerZone: 'Stop the engine', dangerHint: 'Stops every mochi on this core and disconnects its clients.',
@@ -400,7 +402,7 @@ export const strings = {
     machineUnreachable: '{name} is not connected. Reconnect it, then create the mochi again.', whatItDoesHint: 'Its standing instructions. It reads them, sets up its routines and tells you its plan right after.',
     namePlaceholder: 'Mira, Scout, Pixel', whatItDoes: 'What it does', instructionsPlaceholder: 'For example: every morning, read the new issues and sum them up in five lines.',
     openAgent: 'Open {name}',
-    projects: 'Projects', projectsHint: 'It follows their threads, starts new ones, answers their questions and tells you what matters.', noProjects: 'Open a project first.',
+    projects: 'Projects', projectsHint: 'It follows their threads, starts new ones, answers their questions and tells you what matters.', noProjects: 'No project yet: it can still work without one, and you can give it projects later.',
     /** The project picker's tools (AgentProjectPicker.svelte): a filter over every machine's projects, the total checked, then per machine its count and two buttons that act on the projects the filter shows. */
     projectsFilter: 'Filter projects', projectsCheckedOne: '1 project checked', projectsCheckedMany: '{count} projects checked',
     projectsCount: '{checked} / {total}', projectsCountLabel: '{checked} of {total} checked',
@@ -443,7 +445,7 @@ export const strings = {
       screenEmpty: 'No screen open',
       screenEmptyHint: 'When it opens a browser, you can watch it here.',
     },
-    waitingOn: 'Waiting for you: {what}', nextWake: 'Next: {name}, {when}',
+    waitingOn: 'Waiting for you: {what}', nextWake: 'Next: {when}, {name}',
     today: {
       topic: 'its day', none: 'It has not woken on its own today.',
       wakes: { one: 'Woke on its own once today', many: 'Woke on its own {count} times today' },

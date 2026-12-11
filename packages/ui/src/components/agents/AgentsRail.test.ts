@@ -2,15 +2,17 @@ import { expect, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { test } from '../../test/fake-client';
 import { phoneWidth } from '../../test/phone-width';
-import { AgentsView, agentRows } from '../../lib/agents.svelte';
+import { AgentsView, agentRows, previewOf } from '../../lib/agents.svelte';
 import { workspace } from '../../lib/workspace.svelte';
+import { minuteClock } from '../../lib/clock.svelte';
+import { nextWakeLine } from '../../lib/schedule';
 import AgentsRail from './AgentsRail.svelte';
 
 test("a mochi row's picture is grey at rest and lit while the mochi needs the owner", async ({ ready }) => {
   const restore = phoneWidth();
   let rail: ReturnType<typeof mount> | null = null;
   try {
-    const { store } = await ready({ delayMs: 0, agentsDemo: true });
+    const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
     const view = AgentsView.of(store);
     await view.refresh();
     const machine = workspace.machinesOr(store).find(m => m.store === store)!;
@@ -26,6 +28,18 @@ test("a mochi row's picture is grey at rest and lit while the mochi needs the ow
     expect(picture('Iris')!.hasAttribute('data-lit')).toBe(true);
     expect(picture('Bolt')!.hasAttribute('data-lit')).toBe(true);
     expect(picture('Mira')!.hasAttribute('data-lit')).toBe(true);
+    // A resting row reads as the desktop card: its next wake or what it last said, never its description.
+    const detail = (name: string) => {
+      const line = document.querySelector(`[data-testid="agent-entry-${idOf(name)}"]`)?.closest('.agent-row')?.querySelector('[data-testid=agent-row-detail]');
+      return line?.getAttribute('aria-label') ?? line?.textContent;
+    };
+    const mira = () => agentRows(view.snapshot).find(row => row.profile.name === 'Mira')!;
+    expect(detail('Mira')).toBe(previewOf(mira().status!.last!.text));
+    await client.call('threads.markRead', { threadId: mira().status!.threadId! });
+    await view.refresh();
+    flushSync();
+    await vi.waitFor(() => expect(detail('Mira')).toBe(nextWakeLine(mira().status!.nextWake!, minuteClock.now)));
+    expect(detail('Mira')).not.toBe(mira().profile.domain);
   } finally {
     if (rail) unmount(rail);
     restore();

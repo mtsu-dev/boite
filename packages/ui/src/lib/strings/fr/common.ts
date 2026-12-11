@@ -18,5 +18,6 @@ export const fr: Translation = {
     delete: 'Supprimer',
     copy: 'Copier',
     open: 'Ouvrir',
+    typedMismatch: 'Pas encore identique : saisissez-le exactement comme affiché.',
   }
 };

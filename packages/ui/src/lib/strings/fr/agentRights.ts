@@ -3,7 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
   agentRights: {
     title: 'Ce qu\'il a le droit de faire',
-    hint: 'Une règle par ligne, 8 au plus. Vous seul les changez ; le mochi les lit comme des consignes.',
+    hint: 'Une règle par ligne : 8 par liste, 120 caractères par règle au plus. Vous seul les changez ; le mochi les lit comme des consignes.',
     alone: 'Seul',
     ask: 'Vous montre et attend',
     never: 'Jamais, même avec votre feu vert',

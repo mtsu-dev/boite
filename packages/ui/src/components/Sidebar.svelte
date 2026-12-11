@@ -49,12 +49,11 @@
   import { minuteClock } from '../lib/clock.svelte';
   import { doneFilter } from '../lib/inbox.svelte';
   import { needsAnAI } from '../lib/first-run';
-  import { listAbsent } from '../lib/list-absent';
+  import { listGone } from '../lib/list-absent';
   import { contactsRail, contactsShown } from '../lib/contacts-rail.svelte';
   import { contactsParts } from '../lib/contacts-entry';
   import SideHead from './agents/SideHead.svelte';
   import SidebarMochis from './SidebarMochis.svelte';
-  import { mochisListed } from '../lib/sidebar-mochis';
   let { store, browserBackground, onbrowser }: { store: Store; browserBackground?: boolean; onbrowser?: () => void } = $props();
   const mobile = new MediaQuery('(max-width: 720px)');
   let scrollRoot = $state<HTMLDivElement>();
@@ -244,7 +243,7 @@
   }
 </script>
 
-<RailFrame {store} kind="sidebar" label={strings.sidebar.threads} testid="sidebar" drawer absent={listAbsent(workspace.machinesOr(store).map(machine => machine.store), mobile.current) && !mochisListed(workspace.machinesOr(store).map(machine => machine.store))} bind:scroller={scrollRoot} onscroll={() => { if (showRows && scrollRoot) savedScroll = scrollRoot.scrollTop; }}>
+<RailFrame {store} kind="sidebar" label={strings.sidebar.threads} testid="sidebar" drawer absent={listGone(store, mobile.current)} bind:scroller={scrollRoot} onscroll={() => { if (showRows && scrollRoot) savedScroll = scrollRoot.scrollTop; }}>
   {#snippet head()}
     {#if contactsSide}
       <SideHead {store} current="home">

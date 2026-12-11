@@ -2,7 +2,7 @@ export const strings = {
   /** A mochi's rights in three lists, in its settings (`AgentProfile.rights`). */
   agentRights: {
     title: 'What it may do',
-    hint: 'One rule per line, 8 at most. Only you change them; the mochi reads them as instructions.',
+    hint: 'One rule per line: 8 per list, 120 characters per rule at most. Only you change them; the mochi reads them as instructions.',
     alone: 'Alone',
     ask: 'Shows you and waits',
     never: 'Never, even with your go',

@@ -11,7 +11,8 @@ folds like Inactive or No threads, and stays the way you left it. Its header
 counts the mochis and, folded or not, shows "Your turn 2" in amber while some
 wait on you. Inside, each mochi has a card like a project's: its picture, its
 name and a line with what it does right now and how long it has run, what it
-asks you in amber, why it failed, or its next wake. A chip says Your turn,
+asks you in amber, why it failed, or its next wake (on a phone's Mochis
+screen, an answer you have not read comes before the wake). A chip says Your turn,
 Failed, Working or Queued. The ones that need you come first, then the ones at
 work, then the rest. A mochi's threads, the ones it started, was handed or
 follows and has not finished, stay folded under its card until you click it:
@@ -38,12 +39,18 @@ Review opens the mochi for a command too long to read there.
 ## Create a mochi
 
 1. On the desktop, press the `+` beside Mochis at the head of the sidebar and
-   pick New mochi. On a phone, open Mochis and press New mochi.
+   pick New mochi (before your first project the sidebar is folded away:
+   press Ctrl+S to show it). On a phone, open Mochis and press New mochi.
 2. Give it a name and, under What it does, its standing instructions, for
    example "every morning, read the new issues and sum them up in five lines".
-3. Its robot, model and projects come filled in; change them if you like. It
-   starts on Full access; pick another permission mode before Create if you
-   want it to ask.
+   Its settings keep that field under the same name. Escape leaves the form,
+   as Cancel does.
+3. Its robot and model come filled in; change them if you like. Tick the
+   projects it should look after: none is ticked at first, and a mochi with
+   no project still works and can get projects later. It starts on Auto,
+   which runs everything without asking (the line under Permissions says
+   what the chosen mode allows); pick another permission mode before Create
+   if you want it to ask.
 4. Press Create. Its conversation opens: it introduces itself, reads its
    instructions, sets up the routines they call for and tells you its plan.
    It also looks at the last four weeks of its projects (threads, pull
@@ -69,8 +76,11 @@ the window, and the sidebar stays as it was. The conversation's head shows its
 picture, its name and what it does right now, what it waits on, an error, or
 its next wake. The menu beside its name holds Settings, Brain, Pause or Resume
 and Archive. A right click on the mochi in the sidebar opens its list menu:
-Open, Rename, Pin, Edit, Move to a machine, Pause or Resume and Archive. Archive
-asks you to type the mochi's exact name; its conversation stays readable.
+Open, Rename, Pin, Edit, Move to a machine, Pause or Resume and Archive. Rename
+opens its settings with the name selected, ready to type over. Archive asks
+you to type the mochi's exact name; its conversation stays readable in
+Archived threads, in Settings, General, and Restore there brings the mochi
+back to the sidebar.
 
 ## Routines and wakes
 
@@ -473,7 +483,8 @@ On the machine it left, its brain folder is renamed, not deleted.
 Right click a mochi in the sidebar and pick Merge into one…, or press and hold
 it on a phone's Mochis screen. Check the mochis that go together, give the
 merged mochi a name and press Merge. The screen shows before the click what the
-merged mochi gets, and how many mochis you will have after.
+merged mochi gets, and how many mochis you will have after. With a single
+mochi on the machine the entry stays greyed: a merge takes two or more.
 
 - The merged mochi is new, with a fresh conversation. It takes the face, model,
   account and When it writes to you of the mochi whose menu you opened.

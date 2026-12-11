@@ -55,6 +55,8 @@ test('a machine that joins the open Mochis category reads its desks without the 
   expect(agentDirectory(home.store).allDesks).toBe(true);
   expect(agentDirectory(away.store).allDesks).toBe(false);
   const homeReads = home.snapshots.length;
+  // No mochi yet: the category says so, as the phone's list does.
+  expect(document.querySelector('[data-testid=sidebar-mochis-none]')?.textContent).toBe('No mochis yet');
 
   // The group's other machine arrives after the category opened: its mochis list the threads they handle.
   workspace.machines = [home.machine, away.machine];
@@ -66,6 +68,7 @@ test('a machine that joins the open Mochis category reads its desks without the 
     ?.querySelectorAll('[data-testid=sidebar-mochi-desk] [data-testid=thread-row]').length ?? 0;
   await vi.waitFor(() => expect(desk()).toBeGreaterThan(0));
   expect(home.snapshots.length).toBe(homeReads);
+  expect(document.querySelector('[data-testid=sidebar-mochis-none]')).toBeNull();
 
   // It leaves: its reader goes with it, the other keeps its own.
   workspace.machines = [home.machine];

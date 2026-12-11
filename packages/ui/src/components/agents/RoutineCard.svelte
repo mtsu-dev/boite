@@ -4,7 +4,7 @@
   import { CalendarClock, Pause, Pencil, Play, Radar, Trash2 } from '@lucide/svelte';
   import type { AgentRoutine } from '@boite/contracts';
   import type { AgentsView } from '../../lib/agents.svelte';
-  import { dateTime, describeSchedule, routineName, routineState, spent } from '../../lib/schedule';
+  import { dateTime, describeSchedule, routineName, routineState, routineTitle, spent } from '../../lib/schedule';
   import { fill, strings } from '../../lib/strings';
   import AgentSchedule from './AgentSchedule.svelte';
 
@@ -22,8 +22,11 @@
   const t = $derived(strings.agents.when);
   const agent = $derived(view.snapshot?.profiles.find(a => a.id === routine.agentId) ?? null);
   const standing = $derived(routineState(routine));
+  const title = $derived(routineTitle(routine.name));
+  /** What it does in words: the morning brief Boite wrote says it for the user, its prompt is for the mochi. */
+  const prompt = $derived(routine.builtin === 'morning' ? labels.writes.morningHint : routine.prompt);
   /** The prompt under the name, unless the name is only its first words. */
-  const showPrompt = $derived(routine.name !== routineName(routine.prompt) && routine.name.trim() !== routine.prompt.trim());
+  const showPrompt = $derived(routine.builtin === 'morning' || (routine.name !== routineName(routine.prompt) && routine.name.trim() !== routine.prompt.trim()));
   const outcome = $derived(routine.lastOutcome ?? null);
   /** The core refuses Run now while the bot's thread has a turn in flight. */
   const busy = $derived(['working', 'queued', 'waiting'].includes(view.snapshot?.status.find(s => s.agentId === routine.agentId)?.state ?? ''));
@@ -44,8 +47,9 @@
   <AgentSchedule {view} {routine} ondone={() => { editing = false; }} oncancel={() => { editing = false; }} />
 {:else if compact}
   <article class="desk-routine" data-state={standing.kind} data-testid="routine-{routine.id}">
-    <div class="desk-routine-text" title={showPrompt ? routine.prompt : undefined}>
-      <strong>{routine.name}{#if routine.check}<span class="routine-checked" role="img" title={t.checked} aria-label={t.checked} data-testid="routine-checked"><Radar size={12} strokeWidth={1.75} /></span>{/if}</strong>
+    <!-- The row is cut short: hovering it reads the whole instruction. -->
+    <div class="desk-routine-text" title={prompt}>
+      <strong>{title}{#if routine.check}<span class="routine-checked" role="img" title={t.checked} aria-label={t.checked} data-testid="routine-checked"><Radar size={12} strokeWidth={1.75} /></span>{/if}</strong>
       <!-- What it did last time, whatever came of it: the desk reads as the bot's recent work, not only its plans. -->
       {#if outcome && routine.lastScheduledAt}<span class="desk-routine-last agent-state" data-status={outcome}>{fill(t.lastRun, { state: labels.outcome[outcome], when: dateTime(routine.lastScheduledAt) })}</span>{/if}
     </div>
@@ -64,13 +68,13 @@
     <header>
       <span class="routine-icon"><CalendarClock size={16} strokeWidth={1.75} /></span>
       <div class="routine-text">
-        <strong>{routine.name}</strong>
+        <strong title={showPrompt ? undefined : prompt}>{title}</strong>
         <span class="routine-when">{describeSchedule(routine.schedule)}</span>
         {#if routine.check}<span class="routine-when routine-check" title={routine.check} data-testid="routine-checked"><Radar size={12} strokeWidth={1.75} />{t.checked}</span>{/if}
       </div>
       <span class="routine-state" data-state={standing.kind}>{standing.text}</span>
     </header>
-    {#if showPrompt}<p class="routine-prompt">{routine.prompt}</p>{/if}
+    {#if showPrompt}<p class="routine-prompt">{prompt}</p>{/if}
     {#if outcome && routine.lastScheduledAt}
       <p class="routine-last">
         <span class="agent-state" data-status={outcome}>{fill(t.lastRun, { state: labels.outcome[outcome], when: dateTime(routine.lastScheduledAt) })}</span>

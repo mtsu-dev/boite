@@ -141,8 +141,13 @@
     await view.call('agents.mail.disconnect', { mailboxId: mailbox.id });
   }
 
+  /** A whole number in the core's range (trigger-validation.ts): a field holding "60e" reads as empty, never as 60. */
+  const whole = (value: number | null | undefined, min: number, max: number) => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+  /** Save waits, as Plan it does, until the fields the core requires hold what it accepts. */
+  const filled = $derived(!!name.trim() && !!prompt.trim() && whole(cooldownSeconds, 1, 86_400) && (kind !== 'file' || whole(debounceMs, 50, 60_000)));
+
   async function save() {
-    if (cooldownSeconds === undefined || !name.trim() || !prompt.trim()) return;
+    if (!filled || cooldownSeconds === undefined) return;
     let source: AgentTriggerSource = { kind: 'webhook' };
     if (kind === 'file' && selectedProjectId && debounceMs !== undefined) {
       source = { kind, projectId: selectedProjectId, patterns: triggerPatterns(patterns), debounceMs };
@@ -273,10 +278,10 @@
     <textarea rows="2" bind:value={prompt} required maxlength={4000} data-testid="trigger-prompt"></textarea>
   </label>
   <label class="agent-field">{t.cooldown}
-    <input type="number" bind:value={cooldownSeconds} min={1} max={86400} required />
+    <input type="number" bind:value={cooldownSeconds} min={1} max={86400} required data-testid="trigger-cooldown" />
   </label>
   <div class="agent-actions">
-    <button type="submit" class="primary small" disabled={view.pending || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
+    <button type="submit" class="primary small" disabled={view.pending || !filled || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
     <button type="button" class="ghost small" onclick={oncancel}>{strings.common.cancel}</button>
   </div>
 </form>

@@ -1,6 +1,7 @@
 import { expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { store } from '../lib/store.svelte';
+import { runCommand } from '../lib/command-table';
 import { mountOnFake, query, test, waitFor } from '../test/app';
 import { openUrl } from '../test/opener';
 
@@ -159,6 +160,16 @@ test('a first launch draws no list column on a desktop: no fold toggle, the card
   expect(document.querySelector('[data-testid=sidebar-toggle]')).toBeNull();
   expect(query('.app').style.getPropertyValue('--bar-left')).toBe('var(--frame-gap)');
   expect(store.sidebarCollapsed).toBe(false);
+
+  // Ctrl+S or the palette's Toggle the sidebar shows the column and its Mochis head, then folds it as usual.
+  runCommand(store, 'sidebar', false);
+  await waitFor(() => !body.classList.contains('sidebar-folded'));
+  expect(document.querySelector('[data-testid=sidebar-toggle]')).not.toBeNull();
+  expect(store.sidebarCollapsed).toBe(false);
+  runCommand(store, 'sidebar', false);
+  await waitFor(() => body.classList.contains('sidebar-folded'));
+  runCommand(store, 'sidebar', false);
+  await waitFor(() => !body.classList.contains('sidebar-folded'));
 
   await store.addProject('C:/Dev/First', { navigate: false });
   await waitFor(() => !body.classList.contains('sidebar-folded'));

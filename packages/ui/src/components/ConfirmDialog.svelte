@@ -7,7 +7,7 @@
   import { confirm, type ConfirmRequest } from '../lib/confirm.svelte';
   import { focusInitial, trapModalTab } from '../lib/focus';
   import { count } from '../lib/format';
-  import { fill } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
 
   const overlay = new Closing();
   /** The request is nulled the moment it is answered, so the exit plays on a copy. */
@@ -62,7 +62,8 @@
 
 {#if overlay.shown && held}
   {@const request = held}
-  <ModalScrim {overlay} onclose={() => confirm.answer(false)}>
+  <!-- A click beside it closes it, unless a name is being typed to confirm: that keeps what was typed. -->
+  <ModalScrim {overlay} onclose={() => { if (request.requiredText === undefined || !confirm.typed) confirm.answer(false); }}>
     <div
       class="dialog"
       class:closing={overlay.closing}
@@ -82,7 +83,10 @@
         <label class="name-field" for="confirm-name">{request.inputLabel}
           <input id="confirm-name" data-testid="confirm-name" bind:value={confirm.typed} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
         </label>
-        {#if request.requiredText !== undefined}<p class="required-name">{request.requiredText}</p>{/if}
+        {#if request.requiredText !== undefined}
+          <p class="required-name">{request.requiredText}</p>
+          <p class="mismatch" aria-live="polite" data-testid="confirm-mismatch">{confirm.typed && confirm.typed !== request.requiredText ? strings.common.typedMismatch : ''}</p>
+        {/if}
       {/if}
       {#if request.note}
         {@const note = request.note}
@@ -153,6 +157,7 @@
   .name-field { display: grid; gap: 6px; margin-top: 12px; }
   .name-field input { width: 100%; min-width: 0; }
   .required-name { margin-top: var(--space-2); font-weight: 600; }
+  .mismatch { margin: 0; min-height: 1lh; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .note-field { display: grid; gap: 6px; margin-top: var(--space-3); }
   .note-field textarea { width: 100%; min-width: 0; resize: vertical; }
   .note-foot {
