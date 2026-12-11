@@ -14,6 +14,7 @@ import { KILL_EXIT_CODE, type TraceCapability } from '@boite/contracts';
 import type { JobsWorkerMessage, JobsWorkerStart } from './jobs-worker.ts';
 import { describeWorkerError, workerEntry } from './worker-entry.ts';
 import { resolveMemoryLimits } from '../../memory-limits.ts';
+import { holdsConversationQuota } from '../../memory-guard-logic.ts';
 import { StartupPriority } from './startup-priority.ts';
 import { processEventDiagnostic } from '../../process-event-diagnostics.ts';
 import { UNNAMED_PROCESS } from '../../process-identity.ts';
@@ -510,7 +511,8 @@ function ensureThreadJob(api: Native, threadId: string): ThreadJob | null {
   nextKey += 1;
   associatePort(api, handle, key);
 
-  const startup = new StartupPriority((active) => applyMemoryLimit(api, handle, limits.threadMemoryCapMb * 1.1, active ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS));
+  const cap = holdsConversationQuota(threadId) ? limits.threadMemoryCapMb * 1.1 : 0;
+  const startup = new StartupPriority((active) => applyMemoryLimit(api, handle, cap, active ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS));
   const job: ThreadJob = { handle, startup, key, pids: new Set(), lastCpu100ns: 0n, lastSampleAt: 0, forgotten: false };
   startup.apply();
   threadJobs.set(threadId, job);

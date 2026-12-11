@@ -180,3 +180,34 @@ test('a plain folder says why Synchronize is off, and the button points to that 
   expect(sync.title).toBe(reason);
   expect(document.getElementById(sync.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe(reason);
 });
+
+test('a brain without AGENTS.md says so once with what to do, and offers no Try again', async () => {
+  const config = { path: '/work/brain', enabled: true, globalInstructions: true };
+  const error = '/work/brain/AGENTS.md: expected a readable AGENTS.md for global instructions';
+  const call = vi.fn(async () => ({ config, entries: [], problems: [], git: null, lastSync: null,
+    links: ['Codex', 'Grok'].map(name => ({ name, path: `/home/user/.${name}/AGENTS.md`, state: 'blocked', error, remedy: 'brain-agents-md' })) }));
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: client(call), owner: true, connection: 'ready' } as unknown as Store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-no-agents"]')?.textContent).toContain('Add one at the top of the folder'); });
+  expect(document.querySelector('[data-testid="brain-link-retry"]')).toBeNull();
+  expect(document.body.textContent).not.toContain(error);
+  expect(document.querySelector('[data-testid="brain-empty-category"]')?.textContent).toContain('No AGENTS.md');
+});
+
+test('Change folder opens the field in the card with the path selected, entry errors read as advice, and greyed switches say why', async () => {
+  const config = { path: '/work/my-brain', enabled: false };
+  const call = vi.fn(async () => ({ config, git: null, lastSync: null,
+    problems: ['Brain instructions and skill catalog exceed 131072 bytes; reduce the entry files or catalog', '/work/my-brain/skills/out: link points outside the brain folder'],
+    entries: [{ kind: 'instructions', name: 'AGENTS.md', path: 'AGENTS.md', description: '', error: 'AGENTS.md: expected a file of at most 65536 bytes' }] }));
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: client(call), owner: true, connection: 'ready' } as unknown as Store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-change"]')).not.toBeNull(); });
+  expect(document.querySelector('[data-testid="brain-sync-card"] code.path')?.querySelectorAll('wbr').length).toBe(3);
+  expect(document.querySelector('[data-testid="brain-entry-error"]')?.textContent).toContain('larger than 64 KB');
+  expect(document.body.textContent).toContain('larger than 128 KB together');
+  expect(document.body.textContent).toContain('/work/my-brain/skills/out links outside the brain folder');
+  expect(document.body.textContent).toContain('Turn on Share instructions automatically to change this.');
+  document.querySelector<HTMLButtonElement>('[data-testid="brain-change"]')!.click();
+  await vi.waitFor(() => { flushSync(); expect(document.activeElement).toBe(document.querySelector('[data-testid="brain-path"]')); });
+  const input = document.querySelector<HTMLInputElement>('[data-testid="brain-path"]')!;
+  expect(input.closest('[data-testid="brain-sync-card"]')).not.toBeNull();
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, config.path.length]);
+});

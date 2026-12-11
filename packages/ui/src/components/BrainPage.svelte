@@ -12,7 +12,8 @@
   import BoiteInstructionsCard from './BoiteInstructionsCard.svelte';
   import SyncMark from './SyncMark.svelte';
   import type { Store } from '../lib/store.svelte';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
+  import { tick } from 'svelte';
 
   let { store }: { store: Store } = $props();
   const uid = $props.id();
@@ -35,7 +36,12 @@
   let entries = $derived(status?.entries.filter(entry => entry.kind === selected) ?? []);
   let folderName = $derived(status?.config.path?.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '');
   let autoPull = $derived(status?.config.autoPull ?? { onStartup: false, intervalMinutes: 0 });
-  let blockedLinks = $derived(status?.links?.some(link => link.state === 'blocked') ?? false);
+  /** The brain has no AGENTS.md to share: said once, with what to do, since trying again cannot help. */
+  let noAgentsMd = $derived(status?.links?.some(link => link.remedy === 'brain-agents-md') ?? false);
+  let blockedLinks = $derived(!noAgentsMd && (status?.links?.some(link => link.state === 'blocked') ?? false));
+  let pathInput = $state<HTMLInputElement>();
+  /** The user guide's page on the brain. */
+  const GUIDE = 'https://github.com/mtsu-dev/boite/blob/main/docs/brain.md';
   let windowsPermission = $derived(status?.links?.some(link => link.remedy === 'windows-developer-mode') ?? false);
   const failure = (cause: unknown) => cause instanceof RpcFailure && cause.code === RpcErrorCode.MethodNotFound ? t.missing : errorText(cause);
 
@@ -131,6 +137,33 @@
     } catch (cause) { if (!stale()) error = failure(cause); }
   }
 
+  /** Change folder opens the field in the card, focused with the path selected, so typing replaces it. */
+  function toggleEditing() {
+    editing = !editing; path = status!.config.path!; folders = null;
+    if (editing) void tick().then(() => { pathInput?.focus(); pathInput?.select(); });
+  }
+
+  /** A folder path that breaks only after its separators, not inside a folder's name. */
+  const pathParts = (value: string) => value.split(/(?<=[\\/])/);
+
+  /** The core's known entry errors (core/src/brain.ts) in words that say what to change. */
+  function entryError(error: string): string {
+    if (error.endsWith('expected YAML frontmatter with name and description')) return t.entryNoHeader;
+    if (/: (?:name|description) must be a nonempty string$/.test(error)) return t.entryNoHeader;
+    if (/: expected a file of at most \d+ bytes$/.test(error)) return t.entryTooBig;
+    if (error.endsWith(': link points outside the brain folder')) return t.entryOutside;
+    return error;
+  }
+
+  /** The folder's known problems in the page's words; any other as the machine says it. */
+  function problemText(problem: string): string {
+    if (/^Brain instructions and skill catalog exceed \d+ bytes/.test(problem)) return t.tooLarge;
+    const outside = /^(.+): link points outside the brain folder$/.exec(problem);
+    if (outside) return fill(t.linkOutside, { path: outside[1]! });
+    if (/^Brain inventory reached \d+ entries/.test(problem)) return t.tooMany;
+    return problem;
+  }
+
   function changeInterval(event: Event & { currentTarget: HTMLInputElement }) {
     const input = event.currentTarget;
     const minutes = input.valueAsNumber;
@@ -154,6 +187,29 @@
     finally { if (current === revision) busy = false; }
   }
 </script>
+
+{#snippet folderForm(status: BrainStatus)}
+  <form class="folder-form" class:inline={!!status.config.path} id={status.config.path ? undefined : 'settings-brain-folder'} onsubmit={event => { event.preventDefault(); void run('save'); }}>
+    {#if !status.config.path}<Brain size={32} strokeWidth={1.5} /><h2>{t.empty}</h2><p>{t.emptyHint} <a href={GUIDE} target="_blank" rel="noreferrer" data-testid="brain-guide-link">{t.guide}</a></p>{/if}
+    <SettingField title={t.folder} stacked error={pathError || undefined} errorTestid="brain-path-error">
+      {#snippet control(attributes)}
+        <div class="path-row">
+          <input {...attributes} data-testid="brain-path" bind:this={pathInput} bind:value={path} placeholder={t.pathHint} disabled={busy} oninput={() => { pathError = ''; }} />
+          <button type="button" disabled={busy} data-testid="brain-browse" onclick={() => void choose()}><Folder size={15} /><span class="ui-label">{t.browse}</span></button>
+        </div>
+      {/snippet}
+    </SettingField>
+    {#if folders}
+      <div class="folders" data-testid="brain-folders">
+        <code>{folders.path}</code>
+        {#if folders.parent}<button type="button" class="ghost" disabled={busy} onclick={() => void browse(folders!.parent!)}><ArrowUp size={15} /><span class="ui-label">{strings.connection.parent}</span></button>{/if}
+        {#each folders.directories as directory (directory.path)}<button type="button" class="ghost folder" disabled={busy} onclick={() => void browse(directory.path)}><Folder size={15} /><span class="ui-label">{directory.name}</span></button>{/each}
+        <button type="button" disabled={busy} onclick={() => { path = folders!.path; folders = null; }}><span class="ui-label">{t.useFolder}</span></button>
+      </div>
+    {/if}
+    <div class="form-actions"><button class="primary" type="submit" disabled={busy || !path.trim()} data-testid="brain-save"><span class="ui-label">{status.config.path ? strings.common.save : t.save}</span></button>{#if status.config.path}<button type="button" class="ghost" disabled={busy} onclick={() => void run('disconnect')} data-testid="brain-disconnect"><span class="ui-label">{t.disconnect}</span></button>{/if}</div>
+  </form>
+{/snippet}
 
 {#snippet linkHelp()}
   {#if blockedLinks}
@@ -188,11 +244,12 @@
     <SettingsSection title={folderName || status.config.path} id="settings-brain-folder" testid="brain-sync-card">
       <div class="connection-top">
         <div class="folder-mark"><Brain size={24} strokeWidth={1.5} /></div>
-        <div class="folder-info"><code>{status.config.path}</code></div>
-        <button class="ghost small" disabled={busy} onclick={() => { editing = !editing; path = status!.config.path!; folders = null; }} data-testid="brain-change"><span class="ui-label">{editing ? strings.common.cancel : t.change}</span></button>
+        <div class="folder-info"><code class="path">{#each pathParts(status.config.path) as part, index (index)}{part}<wbr />{/each}</code></div>
+        <button class="ghost small" disabled={busy} aria-expanded={editing} onclick={toggleEditing} data-testid="brain-change"><span class="ui-label">{editing ? strings.common.cancel : t.change}</span></button>
         <!-- Off without a checkout, an upstream or a clean tree: the line under it says which, and the button points to it. -->
         <button class="primary sync-button" disabled={busy || !status.git?.upstream || status.git.dirty} aria-describedby={syncState} title={!busy && (!status.git?.upstream || status.git.dirty) ? (status.git?.dirty ? t.dirty : !status.git ? t.noGit : t.noUpstream) : undefined} onclick={() => void run('sync')} data-testid="brain-sync"><RefreshCw size={15} /><span class="ui-label">{busy ? t.working : t.sync}</span></button>
       </div>
+      {#if editing}{@render folderForm(status)}{/if}
       <div class="sync-state" id={syncState} role="status" data-testid="brain-last-sync">
         {#if status.git?.dirty}<span class="warning ui-label">{t.dirty}</span>
         {:else if !status.git}<span class="ui-label">{t.noGit}</span>
@@ -207,7 +264,7 @@
             onchange={event => { event.currentTarget.checked = status!.config.enabled; void run('toggle'); }} />
         {/snippet}
       </SettingField>
-      <SettingField title={t.globalInstructions}>
+      <SettingField title={t.globalInstructions} help={t.globalHint} hint={config.enabled ? undefined : t.needsEnabled}>
         {#snippet actions()}<SyncMark {store} key="brain:globalInstructions" />{/snippet}
         {#snippet control(attributes)}
           <SettingSwitch {...attributes} checked={config.globalInstructions ?? false} disabled={busy || !config.enabled} data-testid="brain-global"
@@ -215,13 +272,13 @@
         {/snippet}
       </SettingField>
       {@render linkHelp()}
+      {#if noAgentsMd}<div class="link-help"><Notice icon={TriangleAlert} tone="caution" role="alert" testid="brain-no-agents" detail={t.noAgentsMd} /></div>{/if}
       {#if status.links?.length}
-          <details class="global-links" data-testid="brain-links" open={status.links.some(link => link.state === 'blocked')}>
+          <details class="global-links" data-testid="brain-links" open={blockedLinks}>
             <summary>{t.globalDetails}<span>{status.links.filter(link => link.state !== 'blocked').length}/{status.links.length}</span></summary>
-            <p>{t.globalHint}</p>
             {#each status.links as link (link.path)}
               <div class="link-row"><span>{link.name}</span><span class:error={link.state === 'blocked'}>{t[link.state]}</span><code>{link.path}</code>
-                {#if link.error}
+                {#if link.error && link.remedy !== 'brain-agents-md'}
                   {#if link.remedy === 'windows-developer-mode'}
                     <details class="link-error"><summary>{t.linkErrorDetails}</summary><p class="error">{link.error}</p></details>
                   {:else}<p class="error">{link.error}</p>{/if}
@@ -230,7 +287,7 @@
             {/each}
           </details>
       {/if}
-      <SettingField title={t.boiteGuide} help={t.boiteGuideHint}>
+      <SettingField title={t.boiteGuide} help={t.boiteGuideHint} hint={config.enabled ? undefined : t.needsEnabled}>
         {#snippet actions()}<SyncMark {store} key="brain:boiteGuide" />{/snippet}
         {#snippet control(attributes)}
           <SettingSwitch {...attributes} checked={config.boiteGuide !== false} disabled={busy || !config.enabled} data-testid="brain-guide"
@@ -266,28 +323,7 @@
       </SettingsSection>
     {/if}
   {/if}
-  {#if status && (!status.config.path || editing)}
-    <form class="folder-form" id={status.config.path ? undefined : 'settings-brain-folder'} onsubmit={event => { event.preventDefault(); void run('save'); }}>
-      {#if !status.config.path}<Brain size={32} strokeWidth={1.5} /><h2>{t.empty}</h2><p>{t.emptyHint}</p>{/if}
-      <SettingField title={t.folder} stacked error={pathError || undefined} errorTestid="brain-path-error">
-        {#snippet control(attributes)}
-          <div class="path-row">
-            <input {...attributes} data-testid="brain-path" bind:value={path} placeholder={t.pathHint} disabled={busy} oninput={() => { pathError = ''; }} />
-            <button type="button" disabled={busy} data-testid="brain-browse" onclick={() => void choose()}><Folder size={15} /><span class="ui-label">{t.browse}</span></button>
-          </div>
-        {/snippet}
-      </SettingField>
-      {#if folders}
-        <div class="folders" data-testid="brain-folders">
-          <code>{folders.path}</code>
-          {#if folders.parent}<button type="button" class="ghost" disabled={busy} onclick={() => void browse(folders!.parent!)}><ArrowUp size={15} /><span class="ui-label">{strings.connection.parent}</span></button>{/if}
-          {#each folders.directories as directory (directory.path)}<button type="button" class="ghost folder" disabled={busy} onclick={() => void browse(directory.path)}><Folder size={15} /><span class="ui-label">{directory.name}</span></button>{/each}
-          <button type="button" disabled={busy} onclick={() => { path = folders!.path; folders = null; }}><span class="ui-label">{t.useFolder}</span></button>
-        </div>
-      {/if}
-      <div class="form-actions"><button class="primary" type="submit" disabled={busy || !path.trim()} data-testid="brain-save"><span class="ui-label">{status.config.path ? strings.common.save : t.save}</span></button>{#if status.config.path}<button type="button" class="ghost" disabled={busy} onclick={() => void run('disconnect')} data-testid="brain-disconnect"><span class="ui-label">{t.disconnect}</span></button>{/if}</div>
-    </form>
-  {/if}
+  {#if status && !status.config.path}{@render folderForm(status)}{/if}
   {#if status?.config.path}
     <SettingsSection title={t.detected} testid="brain-inventory">
       <div class="catalog-nav">
@@ -296,17 +332,17 @@
             <button class="ghost category" class:active={selected === kind} aria-pressed={selected === kind} onclick={() => selected = kind} data-testid="brain-category-{kind}"><span class="ui-label">{t[kind]}</span><span class="ui-label">{status.entries.filter(entry => entry.kind === kind).length}</span></button>
           {/each}
         </div>
-        <button class="ghost icon" disabled={busy} onclick={() => void run('refresh')} aria-label={strings.common.refresh} data-testid="brain-refresh"><RefreshCw size={15} /></button>
+        <button class="ghost icon" disabled={busy} onclick={() => void run('refresh')} aria-label={strings.common.refresh} title={strings.common.refresh} data-testid="brain-refresh"><RefreshCw size={15} /></button>
       </div>
-      {#each status.problems as problem, index (`${index}:${problem}`)}<p class="error">{problem}</p>{/each}
+      {#each status.problems as problem, index (`${index}:${problem}`)}<p class="error">{problemText(problem)}</p>{/each}
       {#each entries as entry (entry.path)}
         {@const Icon = icons[entry.kind]}
         <details class="entry" data-testid="brain-entry">
-          <summary><Icon size={17} strokeWidth={1.5} /><span class="ui-label">{entry.name}</span>{#if entry.error}<span class="error-indicator" aria-label={entry.error}>!</span>{/if}<ChevronRight size={14} class="fold-caret" /></summary>
-          <div class="entry-details">{#if entry.description}<p>{entry.description}</p>{/if}<code>{entry.path}</code>{#if entry.error}<p class="error">{entry.error}</p>{/if}</div>
+          <summary><Icon size={17} strokeWidth={1.5} /><span class="ui-label" title={entry.name}>{entry.name}</span>{#if entry.error}<span class="error-indicator" role="img" aria-label={entryError(entry.error)} title={entryError(entry.error)}>!</span>{/if}<ChevronRight size={14} class="fold-caret" /></summary>
+          <div class="entry-details">{#if entry.description}<p>{entry.description}</p>{/if}<code>{entry.path}</code>{#if entry.error}<p class="error" data-testid="brain-entry-error">{entryError(entry.error)}</p>{#if entryError(entry.error) === t.entryNoHeader}<pre class="example">{t.entryHeaderExample}</pre>{/if}{/if}</div>
         </details>
       {/each}
-      {#if !entries.length}<p class="empty-category">{t.noEntries}</p>{/if}
+      {#if !entries.length}<p class="empty-category" data-testid="brain-empty-category">{selected === 'instructions' ? t.noInstructions : selected === 'skill' ? t.noSkills : t.noEntries}</p>{/if}
       {#if selected === 'plugin'}<p class="catalog-hint">{t.pluginHint}</p>{/if}
     </SettingsSection>
     {#if status.git}<details class="git-details"><summary><GitBranch size={14} /><span class="ui-label">{t.details}</span></summary><div><code>{status.git.branch}{#if status.git.upstream} → {status.git.upstream}{/if}</code><p>{t.counts.replace('{ahead}', String(status.git.ahead)).replace('{behind}', String(status.git.behind))}</p></div></details>{/if}
@@ -330,6 +366,8 @@
   .folder-info { flex: 1; min-width: 0; }
   .sync-button { flex: none; }
   code { display: block; font-size: var(--text-sm); color: var(--color-muted-foreground); overflow-wrap: anywhere; }
+  /* Breaks after a separator first; inside a name only when one name is wider than the card. */
+  code.path { overflow-wrap: break-word; }
   .sync-state { display: flex; gap: 6px; align-items: center; padding: var(--space-3) 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .sync-state :global(svg) { flex: none; }
   .global-links { margin-top: 12px; font-size: var(--text-sm); }
@@ -347,6 +385,7 @@
   .folder-form { padding: 24px; margin-top: 16px; background: var(--color-surface); border-radius: var(--radius-lg); }
   .folder-form h2 { margin-top: 16px; }
   .folder-form p { margin: 6px 0 24px; }
+  .folder-form.inline { padding: var(--space-4) 0 0; margin-top: 0; background: none; }
   .path-row { display: flex; gap: 8px; flex: 1; }
   .path-row input { flex: 1; min-width: 0; }
   .form-actions { display: flex; gap: 8px; }
@@ -361,7 +400,10 @@
   .entry summary { display: flex; gap: 12px; align-items: center; min-height: 52px; padding: 12px; cursor: pointer; list-style: none; font-size: var(--text-sm); border-radius: var(--radius-md); }
   summary::-webkit-details-marker { display: none; }
   .entry summary:hover { background: var(--color-hover); }
-  .entry summary > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  /* One line, cut with an ellipsis; an opened entry shows its whole name. */
+  .entry summary > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entry[open] summary > span:first-of-type { white-space: normal; overflow-wrap: anywhere; }
+  .example { margin: 0 0 8px; padding: var(--space-2); font-size: var(--text-xs); background: var(--color-surface-2); border-radius: var(--radius-sm); white-space: pre-wrap; }
   .entry summary :global(svg) { color: var(--color-muted-foreground); flex: none; }
   .entry-details { padding: 0 40px 16px; }
   .entry-details p { margin: 0 0 8px; }

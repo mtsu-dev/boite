@@ -2,7 +2,7 @@
   import SettingsSection from './SettingsSection.svelte';
   import PrivateText from './PrivateText.svelte';
   import Notice from './Notice.svelte';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { lockedBy } from '../lib/policy';
   import { errorText } from '../lib/errors';
   import InfoTip from './InfoTip.svelte';
@@ -292,14 +292,32 @@
     }
   }
 
+  /** Opening asks for the address next, so the field takes the focus; closing, by the button or Escape, puts it back on the button. */
   function toggleAdd() {
     if (addShown) {
       addOpen = false;
       preview = null;
       inspectError = '';
+      void tick().then(() => document.querySelector<HTMLElement>('[data-testid="plugins-from-url"]')?.focus());
     } else {
       addOpen = true;
+      void tick().then(() => document.querySelector<HTMLInputElement>('[data-testid="plugin-url"]')?.focus());
     }
+  }
+
+  /** A preview is of the address and ref it read: editing either leaves nothing stale on screen. */
+  function edited() {
+    if (inspecting) return;
+    preview = null;
+    inspectError = '';
+  }
+
+  /** A refusal a person can act on, in one sentence of the page's language; null keeps the file, field and expected rows. */
+  function plainRefusal(rejected: PluginRejected, manifest: PluginManifest | null): string | null {
+    const recommended = rejected.field === 'id' && manifest ? plugins.find((plugin) => plugin.origin === 'recommended' && plugin.id === manifest.id) : undefined;
+    if (recommended) return fill(t.refusedRecommended, { name: recommended.name });
+    if (rejected.field === '(file)' && !manifest) return t.refusedNoManifest;
+    return null;
   }
 
   /** Start, stop or restart a desktop app; the core answers with the plugin's new state. */
@@ -452,13 +470,13 @@
   });
 </script>
 
-{#snippet refusal(rejected: PluginRejected)}
-  <Notice icon={ShieldAlert} tone="danger" role="alert" testid="plugin-rejected" kind={rejected.field} title={t.refusedTitle}>
-    <dl class="facts refusal">
+{#snippet refusal(rejected: PluginRejected, plain: string | null = null)}
+  <Notice icon={ShieldAlert} tone="danger" role="alert" testid="plugin-rejected" kind={rejected.field} title={t.refusedTitle} detail={plain ?? undefined}>
+    {#if plain === null}<dl class="facts refusal">
       <dt>{t.refusedFile}</dt><dd class="mono">{rejected.file}</dd>
       <dt>{t.refusedField}</dt><dd class="mono">{rejected.field}</dd>
       <dt>{t.refusedExpected}</dt><dd>{rejected.expected}</dd>
-    </dl>
+    </dl>{/if}
   </Notice>
 {/snippet}
 
@@ -653,12 +671,13 @@
     <SettingsSection id="settings-{PLUGIN_ADD_SECTION}" class="add" testid="plugins-add" title={t.addHeading} info={t.addHint}>
       {#snippet actions()}<PolicyLock {store} keys={['plugins.install']} />{/snippet}
       <!-- Text, not url: owner/repo and a page copied without https are read by the core. -->
-      <form onsubmit={submit}>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions: Escape from any of its fields closes the form. -->
+      <form onsubmit={submit} onkeydown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); toggleAdd(); } }}>
         <!-- svelte-ignore a11y_autofocus: the button that opens the form asks for the address next. -->
         <input class="url" data-testid="plugin-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus={addOpen && !preview}
-          aria-label={t.urlLabel} placeholder={t.urlPlaceholder} bind:value={url} disabled={installLocked} />
+          aria-label={t.urlLabel} placeholder={t.urlPlaceholder} bind:value={url} oninput={edited} disabled={installLocked} />
         <input class="ref" data-testid="plugin-ref" autocomplete="off" autocapitalize="off" spellcheck="false"
-          aria-label={t.refLabel} title={t.refLabel} placeholder={t.refPlaceholder} bind:value={ref} disabled={installLocked} />
+          aria-label={t.refLabel} title={t.refLabel} placeholder={t.refPlaceholder} bind:value={ref} oninput={edited} disabled={installLocked} />
         <button type="submit" data-testid="plugin-inspect" disabled={url.trim() === '' || inspecting || installLocked}><span class="ui-label">{inspecting ? t.inspecting : t.inspect}</span></button>
       </form>
       {#if inspectError}<p class="bad" role="alert" data-testid="plugin-inspect-error">{inspectError}</p>{/if}
@@ -674,7 +693,7 @@
             </div>
           {/if}
           {#if preview.rejected}
-            {@render refusal(preview.rejected)}
+            {@render refusal(preview.rejected, plainRefusal(preview.rejected, preview.manifest))}
           {/if}
           <dl class="facts">
             <dt>{t.previewSource}</dt>
@@ -725,7 +744,7 @@
       {/each}
     </div>
   {:else if loaded}
-    <p class="empty" data-testid="plugins-empty">{t.noMatch}</p>
+    <p class="empty" data-testid="plugins-empty">{query.trim() === '' && filter === 'enabled' ? t.noneEnabled : query.trim() === '' && filter === 'disabled' ? t.noneDisabled : t.noMatch}</p>
   {/if}
 </div>
 

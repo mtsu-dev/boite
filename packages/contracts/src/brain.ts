@@ -18,8 +18,13 @@ export interface BrainLink {
   path: string;
   state: 'linked' | 'existing' | 'blocked';
   error: string | null;
-  /** A Windows file-symlink privilege refusal, with localized recovery steps in the client. */
-  remedy?: 'windows-developer-mode';
+  /**
+   * `windows-developer-mode`: a Windows file-symlink privilege refusal, with
+   * localized recovery steps in the client. `brain-agents-md`: the brain
+   * folder has no AGENTS.md that can be shared (a readable, nonempty file of
+   * at most 64 KiB inside it); retrying cannot help until one is added.
+   */
+  remedy?: 'windows-developer-mode' | 'brain-agents-md';
 }
 
 export interface BrainEntry {

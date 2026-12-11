@@ -345,6 +345,10 @@ export class FakePlugins {
       throw new RpcFailure({ code: RpcErrorCode.Refused, message: `git could not fetch ${source.ref} from ${text}: fatal: unable to access '${text}/': The requested URL returned error: 400`, data: { url: text, ref: source.ref, reason: 'unreachable' } });
     }
     const base: PluginPreview = { previewId: null, source, manifest: null, rejected: null, artifact: null, platform: 'win32-x64', commands: [], replaces: null, expiresAt: this.host.now() + 600_000 };
+    // A repository without a manifest at its root, as the core reports it.
+    if (text.includes('no-manifest')) {
+      return { ...base, rejected: { file: 'boite-plugin.json', field: '(file)', expected: 'a boite-plugin.json at the root of the repository', message: 'boite-plugin.json: (file) must be a boite-plugin.json at the root of the repository, found undefined' } };
+    }
     if (text.includes('broken')) {
       return {
         ...base, rejected: {

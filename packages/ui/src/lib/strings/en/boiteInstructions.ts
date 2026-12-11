@@ -10,6 +10,8 @@ export const strings = {
     readOnlyHint: 'Boite writes this text itself. Each highlighted part is a value it fills in for the conversation.',
     leftOut: 'Left out: agents do not get this block.',
     length: '{count} of {max} characters',
+    resetTitle: 'Reset {block}?',
+    resetBody: 'Your edit is lost and the block goes back to Boite\'s default text.',
     resetAllTitle: 'Reset every Boite instruction?',
     resetAllBodyOne: 'The edited block goes back to Boite\'s default text.',
     resetAllBody: 'All {count} edited blocks go back to Boite\'s default text.',

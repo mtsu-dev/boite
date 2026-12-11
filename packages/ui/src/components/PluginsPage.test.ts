@@ -700,3 +700,31 @@ test('a recommended schema 1 plugin asks too, saying it gets the owner\'s own ac
   await vi.waitFor(() => expect(calls.mock.calls.some(([method]) => method === 'plugins.install')).toBe(true));
   expect(calls.mock.calls.find(([method]) => method === 'plugins.install')?.[1]).toEqual({ id: 'bots' });
 });
+
+test('the URL form takes the focus and closes on Escape; an edited address drops the old preview; refusals a person can act on read as one sentence', async () => {
+  await open();
+  openAdd();
+  await vi.waitFor(() => expect(document.activeElement).toBe(q('[data-testid="plugin-url"]')));
+  type('[data-testid="plugin-url"]', 'https://github.com/example/bots');
+  q('[data-testid="plugin-inspect"]')!.click();
+  await vi.waitFor(() => expect(q('[data-testid="plugin-preview"] [data-testid="plugin-rejected"]')).not.toBeNull());
+  expect(q('[data-testid="plugin-rejected"]')!.textContent).toContain('is in the recommended plugins: install it with Install on its card below.');
+  expect(q('[data-testid="plugin-rejected"]')!.textContent).not.toContain('an id no recommended plugin uses');
+
+  type('[data-testid="plugin-url"]', 'https://github.com/example/no-manifest');
+  expect(q('[data-testid="plugin-preview"]')).toBeNull();
+  q('[data-testid="plugin-inspect"]')!.click();
+  await vi.waitFor(() => expect(q('[data-testid="plugin-rejected"]')?.textContent).toContain('This repository has no boite-plugin.json at its root'));
+
+  q('[data-testid="plugin-url"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(q('[data-testid="plugins-add"]')).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(q('[data-testid="plugins-from-url"]')));
+});
+
+test('a filter with nothing in it says what it shows, not that a search failed', async () => {
+  await open(rows => { for (const row of rows) row.enabled = false; });
+  q('[data-testid="plugins-filter-enabled"]')!.click();
+  flushSync();
+  await vi.waitFor(() => expect(q('[data-testid="plugins-empty"]')?.textContent).toBe('No plugin is on.'));
+});

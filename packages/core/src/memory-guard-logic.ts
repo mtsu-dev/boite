@@ -29,6 +29,16 @@ export function initialMemoryPolicy(): MemoryPolicy {
   return { state: 'ok', recoverySamples: 0, nextKillAt: new Map(), reportedEmpty: new Set() };
 }
 
+/**
+ * Whether the per-conversation quota applies to a thread. A plugin's desktop
+ * app runs under `plugin:<id>:app` (`plugins/apps.ts`): an app of its own with
+ * a web view, not a conversation, so only the shared budget and the machine
+ * reserve can stop it.
+ */
+export function holdsConversationQuota(threadId: string): boolean {
+  return !/^plugin:[^:]+:app$/.test(threadId);
+}
+
 /** The most a machine-reserve floor asks of a thread, whatever the reserve. */
 const MACHINE_KILL_FLOOR_BYTES = 256 * 1024 * 1024;
 
@@ -62,7 +72,7 @@ export function decideMemory(previous: MemoryPolicy, sample: MemorySample): {
   }
   const targets = new Map<string, { reason: MemoryKillReason; limitBytes: number }>();
   for (const [threadId, bytes] of totals) {
-    if (bytes > sample.quotaBytes) targets.set(threadId, { reason: 'thread-quota', limitBytes: sample.quotaBytes });
+    if (bytes > sample.quotaBytes && holdsConversationQuota(threadId)) targets.set(threadId, { reason: 'thread-quota', limitBytes: sample.quotaBytes });
   }
   const overBudget = sample.agentBytes > sample.budgetBytes;
   const underReserve = sample.availableBytes !== null && sample.availableBytes < sample.reserveBytes;

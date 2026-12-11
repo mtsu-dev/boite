@@ -91,7 +91,8 @@ These are in Settings, Memory and processes, Resource limits.
 - Memory budget for all agents, %: from 10 to 90%. The default is 60%.
 - Memory cap per conversation, MB: empty or 0 takes half the agents' budget,
   shown in the field. A cap above the budget applies as the budget, and the
-  page says so.
+  page says so. A plugin's desktop app is not a conversation: only the budget
+  and the reserve apply to it.
 - Memory reserved for other apps, MB: 0 uses 10% of RAM, at least 3072 MB.
   Below 12288 MB of RAM it uses 25%.
 
