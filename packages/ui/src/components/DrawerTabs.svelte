@@ -20,6 +20,14 @@
     else store.toggleTerminal();
   }
 
+  /** A click on the terminal tab already showing gives the keyboard back to its shell, which the click took. */
+  function pick(tab: Tab): void {
+    const open = store.openThread;
+    const active = tab === current && tab === 'terminal' && open ? store.terminalLayout(open.id)?.active : undefined;
+    if (active !== undefined) store.focusShell(active);
+    else select(tab);
+  }
+
   /*
    * Left and Right step through the tabs, Home and End reach the ends, as a
    * tab strip does. The other tab is the other drawer, mounted once it loads:
@@ -48,7 +56,7 @@
   </button>
   {#if store.owner}
     <button type="button" class="ghost tab ui-label" role="tab" aria-selected={current === 'terminal'} class:selected={current === 'terminal'} tabindex={current === 'terminal' ? 0 : -1}
-      title={strings.terminal.title} data-testid="drawer-tab-terminal" data-preload-view="terminal" onclick={() => select('terminal')}>
+      title={strings.terminal.title} data-testid="drawer-tab-terminal" data-preload-view="terminal" onclick={() => pick('terminal')}>
       <SquareTerminal size={14} aria-hidden="true" /><span class="name">{strings.terminal.title}</span>
     </button>
   {/if}

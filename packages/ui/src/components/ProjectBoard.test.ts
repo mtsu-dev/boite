@@ -232,6 +232,19 @@ test('Ctrl+J opens the drawer on the tab picked last, the terminal until then; a
   } finally {
     unmount(back);
   }
+  // A click on the terminal tab already showing gives the keyboard back to its shell.
+  store.toggleTerminal();
+  await vi.waitFor(() => expect(store.terminalLayout('t-trace')).not.toBeNull());
+  const shown = mount(DrawerTabs, { target: document.body, props: { store, current: 'terminal' } });
+  const focus = vi.spyOn(store, 'focusShell');
+  try {
+    document.querySelector<HTMLButtonElement>('[data-testid=drawer-tab-terminal]')!.click();
+    expect(focus).toHaveBeenCalledWith(store.terminalLayout('t-trace')!.active);
+    expect([store.boardShown, store.terminalShown('t-trace')]).toEqual([false, true]);
+  } finally {
+    focus.mockRestore();
+    unmount(shown);
+  }
 
   // A terminal left open in another thread stays put away once the board took the drawer.
   store.hideBoard();

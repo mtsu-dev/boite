@@ -99,8 +99,11 @@
     return status === 'failed' ? fill(strings.terminal.failed, { code: String(failed?.lastExit ?? '') }) : '';
   }
 
+  /** The tab showing already: the click took the keyboard from its shell, which gets it back. */
   function showTab(tab: TerminalTab): void {
-    if (layout !== null && !tab.panes.includes(layout.active)) store.focusTerminal(threadId, tab.panes[0]!);
+    if (layout === null) return;
+    if (tab.panes.includes(layout.active)) store.focusShell(layout.active);
+    else store.focusTerminal(threadId, tab.panes[0]!);
   }
 
   function closeTab(tab: TerminalTab): void {
