@@ -140,7 +140,8 @@ and go out in order once it is back.
 - `/loop 2 <prompt>` runs the prompt twice, from 1 to 1000 times.
 - `/loop 5m <prompt>` repeats it 5 minutes after each finished turn. Use `s`,
   `m` or `h`, from one second to 24 hours. A loop needs a count or an
-  interval.
+  interval. Each of its turns shows as the command with that count or
+  interval, such as `/loop 2x <prompt>`.
 
 Both work with every agent and keep running when you switch conversations or
 close the app. The bar above the box can pause, resume or remove them. After a

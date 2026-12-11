@@ -5,10 +5,21 @@ const BLOCKED = 'If blocked or waiting for user input, explain what is missing a
 const WAIT = 'If you wait on subagents or a workflow you started, end your turn: Boite holds the goal until their results come back.';
 const TASKS = 'Task tracking is optional. Use it only when steps help you and the user. If useful, use your native planning tool (Codex: update_plan; Claude: TodoWrite or TaskCreate/TaskUpdate) and update its statuses as you verify results. Boite displays those task updates in this thread. The Boite goal already exists; do not create a second goal or use legacy Boite todo tools.';
 
+/**
+ * A loop's turn as the user types the command, its cadence `5m` or `3x` kept, so it reads and comes back from
+ * `/undo` as a command that runs. Only one, as the command takes one: an interval, else a count.
+ */
+export function loopCommand(loop: { prompt: string; intervalMs: number; maxIterations?: number | null }): string {
+  const ms = loop.intervalMs;
+  const cadence = ms > 0 ? ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${ms / 1000}s`
+    : loop.maxIterations ? `${loop.maxIterations}x` : null;
+  return cadence ? `/loop ${cadence} ${loop.prompt}` : `/loop ${loop.prompt}`;
+}
+
 /** Instructions for automated turns stay out of the journal's user message. */
 export function activityPrompt(kind: ActivityTurn['kind'], text: string, iteration: number, review?: ActivityTurn['review'], checklist?: ActivityTurn['checklist']): string {
   const reviewed = /^\/goal2(?:\s|$)/.test(text);
-  const objective = text.replace(/^\/(?:goal2?|loop)\s*/, '');
+  const objective = text.replace(kind === 'loop' ? /^\/loop\s+(?:(?:\d+(?:\.\d+)?[smh]|\d+x)\s+)?/ : /^\/(?:goal2?|loop)\s*/, '');
   if (kind === 'loop') return `Iteration ${iteration}. Execute the following task once for this iteration. Boite owns the repetition and stopping count; do not start another loop or repeat the task yourself. Report the result of this iteration.\n${objective}`;
   if (!reviewed) return `Work toward this goal: ${objective}\nContinue until the objective is achieved. When you have verified completion, ${COMPLETE}. ${BLOCKED} ${WAIT}\n${TASKS}`;
   const claim = `When you believe it is done and you ran the checks that prove it, ${COMPLETE}. That marker is a claim, not the end: Boite then asks a reviewer who has none of this conversation to check the checkout itself. Leave your changes in the working tree, and say in that answer what you changed and which commands verified it.`;

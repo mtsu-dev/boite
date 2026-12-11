@@ -201,9 +201,14 @@ function userPart(thread: Thread, prompt: string, previewReferences: PreviewRefe
   return part;
 }
 
+/** The core's `activity.ts`: a loop's turn keeps its cadence, as `activity-prompt.ts` `loopCommand` writes it. */
 function activityPrompt(thread: Thread, kind: 'goal' | 'loop', prompt: string): string {
+  const loop = kind === 'loop' ? thread.activity?.loop : null;
+  const ms = loop?.intervalMs ?? 0;
+  const cadence = !loop ? null : ms > 0 ? ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${ms / 1000}s`
+    : loop.maxIterations ? `${loop.maxIterations}x` : null;
   const command = kind === 'goal' && thread.activity?.goal?.review ? 'goal2' : kind;
-  return `/${command} ${prompt}`;
+  return cadence ? `/${command} ${cadence} ${prompt}` : `/${command} ${prompt}`;
 }
 
 function attachmentPart(attachment: Attachment): MessagePart {
