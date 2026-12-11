@@ -676,7 +676,7 @@
   }
   /* More below the fold (`lib/scroll-cue.ts`): the fade runs deeper than a row, so a row's words always fade
      into it. Rows come to rest on whole rows, and a shallow fade then fell on the next row's empty top. */
-  .list[data-more-below] {
+  .list:global([data-more-below]) {
     mask-image: linear-gradient(to bottom, black calc(100% - var(--space-8) - var(--space-2)), transparent);
   }
 
