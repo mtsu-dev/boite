@@ -31,7 +31,8 @@ const DRIVERS = new Map<Protocol, Driver>([
   ],
   [
     'codex-appserver',
-    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true, prepare: true, forkSession: true }),
+    // `localAudio` since 0.177; Codex has no video input yet.
+    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true, prepare: true, forkSession: true, capabilities: { media: ['audio'] } }),
   ],
   ['muse', lazyDriver('muse', () => import('./muse.ts').then((module) => module.createMuseDriver()), { prepare: true })],
   ['pi', lazyDriver('pi', () => import('./pi.ts').then((module) => module.createPiDriver()), { titles: true, prepare: true, sideQuestion: true, forkSession: true })],

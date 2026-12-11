@@ -209,6 +209,8 @@ export interface CodexModel {
   /** Older catalogs advertised only the extra tier ids. */
   additionalSpeedTiers?: string[];
   defaultReasoningEffort?: string;
+  /** `InputModality` values: `text`, `image`, `audio` as of 0.177. Absent on older servers. */
+  inputModalities?: string[];
 }
 
 /** `ModelListResponse`. */

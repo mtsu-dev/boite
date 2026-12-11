@@ -51,6 +51,8 @@ export function createCodexDriver(): Driver {
 
   return {
     protocol: 'codex-appserver',
+    // Declared again in `drivers/index.ts`, which the core reads before this module loads.
+    capabilities: { media: ['audio'] },
     forkSession,
 
     probe: (context) => probes.probe(context),
@@ -69,7 +71,7 @@ export function createCodexDriver(): Driver {
       running.attach(turn, warmMs);
       return {
         done: turn.done,
-        steer: (text, attachments, onAccepted, signal) => running.steer(turn, text, attachments, onAccepted, signal),
+        steer: (text, attachments, onAccepted, signal, media) => running.steer(turn, text, attachments, onAccepted, signal, media),
         applySettings: change => running.applySettings(turn, change),
         stop: (): void => {
           running.stopTurn(turn);

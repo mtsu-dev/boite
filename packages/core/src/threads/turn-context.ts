@@ -3,6 +3,7 @@ import type {
   Account,
   AgentCommand,
   AgentTotals,
+  MediaInput,
   Message,
   MessageId,
   MessagePart,
@@ -18,7 +19,7 @@ import { agentEnvOf } from '../agent.ts';
 import { agentGuide } from '../agent-guide.ts';
 import { nativeSkillFiles } from '../brain.ts';
 import { takesSystemGuide } from '../drivers/index.ts';
-import { piCatalogOf } from './selection.ts';
+import { nativeMediaOf, piCatalogOf } from './selection.ts';
 import { catalogIdentity } from '../providers/catalog-identity.ts';
 import { boiteInstruction, effectiveCompaction, contextRulesBlock, featureRuns, type CompactionPolicy } from '@boite/contracts';
 import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
@@ -44,6 +45,7 @@ import { sessionUsage } from '../usage.ts';
 import { clearStaleLateUsage, openLateUsage, reviseTurnUsage } from './late-usage.ts';
 import { pluginGuideLines } from '../plugins/extensions.ts';
 import type { BackgroundLossNotice } from './background-loss.ts';
+import { sameOrigin, sentFromNote } from './turn-origin.ts';
 
 /**
  * The parts of a turn's prompt that building it consumes: the async answers
@@ -530,7 +532,9 @@ export class TurnContexts {
     const build = (history: HistoryInput, account: Account): TurnContext => {
       signal?.throwIfAborted();
       const env = this.#core.accounts.accountEnv(account, provider, thread);
-      const prepared = prepareAttachments(this.#core.dataDir, history, provider);
+      // The sounds and videos the model this turn runs reads, as `modelOf` in the Codex driver names it.
+      const media = nativeMediaOf(this.#core, provider, account.id, turn.execution?.effectiveModel ?? thread.model);
+      const prepared = prepareAttachments(this.#core.dataDir, history, provider, media);
       const operation = turn.execution?.operation;
       // A compaction or a cache keepalive goes to the agent as its command alone: nothing taken rides on it.
       const bare = operation === 'compact' || operation === 'keepalive';
@@ -601,13 +605,13 @@ export class TurnContexts {
       const prepareSessionPrompt: TurnContext['prepareSessionPrompt'] = livePrompt ? async receivedTurns => {
         let { input: stopped, received: receipt } = interruptedInput(receivedTurns);
         received = receipt;
-        if (stopped === request) return { prompt: prompt ??= compose(preparedPrompt, thread.sessionId), attachments: prepared.attachments };
+        if (stopped === request) return { prompt: prompt ??= compose(preparedPrompt, thread.sessionId), attachments: prepared.attachments, media: prepared.media };
         this.#core.sharedAccess.uploads(threadId, stopped.attachments);
         if (stopped.historicalImages?.length) stopped = await prepareHistoryImages(this.#core.dataDir, stopped);
         signal?.throwIfAborted();
-        const next = prepareAttachments(this.#core.dataDir, stopped, provider);
+        const next = prepareAttachments(this.#core.dataDir, stopped, provider, media);
         prompt = compose(next.prompt, thread.sessionId, next.prompt);
-        return { prompt, attachments: next.attachments };
+        return { prompt, attachments: next.attachments, media: next.media };
       } : undefined;
       let sessionBefore: AgentTotals | undefined;
       const readSessionBefore = () => this.#sessionBefore(thread, turn.id);
@@ -627,7 +631,7 @@ export class TurnContexts {
         prepareSessionPrompt,
         systemGuide,
         mochi,
-        continuation: freshStart(this.#core.dataDir, carry, compose, provider),
+        continuation: freshStart(this.#core.dataDir, carry, compose, provider, media),
         // At each step boundary, the core may move the thread to a session compacted in the background.
         ...(bare || operation === 'background' ? {} : {
           step: async (boundary: StepBoundary): Promise<StepDecision | null> => {
@@ -645,6 +649,7 @@ export class TurnContexts {
         coordination: () => bare ? null : this.#core.delegation.take(threadId, turn.id) ?? this.#core.coordination.take(threadId, turn.id)
           ?? this.#threads.deferred.takeForRunningTurn(threadId),
         attachments: prepared.attachments,
+        media: prepared.media,
         // A resume's images are its interrupted turn's, carried as history like any earlier one.
         ownImages: kind === 'resume' ? 0 : input.attachments.filter(file => nativeImage(provider, file)).length,
         sessionId: thread.sessionId,
@@ -859,12 +864,12 @@ function carrier(core: Core, files: FileReferences, threadId: ThreadId, upTo: Tu
 }
 
 /** `TurnContext.continuation`, built here for the same reason as `carrier`. */
-function freshStart(dataDir: string, carry: () => HistoryInput, compose: (body: string, sessionId: string | null) => string, provider: ProviderDescriptor): NonNullable<TurnContext['continuation']> {
+function freshStart(dataDir: string, carry: () => HistoryInput, compose: (body: string, sessionId: string | null) => string, provider: ProviderDescriptor, media: readonly MediaInput[]): NonNullable<TurnContext['continuation']> {
   return async () => {
     let history = carry();
     if (history.historicalImages?.length) history = await prepareHistoryImages(dataDir, history);
-    const fresh = prepareAttachments(dataDir, history, provider);
-    return { prompt: compose(fresh.prompt, null), attachments: fresh.attachments };
+    const fresh = prepareAttachments(dataDir, history, provider, media);
+    return { prompt: compose(fresh.prompt, null), attachments: fresh.attachments, media: fresh.media };
   };
 }
 
@@ -873,25 +878,6 @@ function contextBefore(thread: ThreadSummary): number | null {
   const context = thread.context;
   if (context === null) return null;
   return context.pending === true ? context.before ?? null : context.tokens;
-}
-
-function sameOrigin(origin: { from: SentFrom }, before: SentFrom | null): boolean {
-  return before !== null && before.client === origin.from.client && before.device === origin.from.device && before.language === origin.from.language;
-}
-
-/**
- * One line ahead of the prompt saying which of the user's apps sent it: on a
- * phone there is no right-click and little room, and a computer's name says
- * which machine "open it" means. The name is the client's own word, quoted.
- * The app's language says how the screens the agent talks about are worded.
- */
-function sentFromNote(from: SentFrom): string {
-  const where = from.client === 'shell'
-    ? `the Boite desktop app${from.device === null ? '' : ` on the computer ${JSON.stringify(from.device)}`}`
-    : from.device === 'phone' ? 'the Boite web app on a phone'
-      : from.device === 'browser' ? 'the Boite web app in a browser' : 'the Boite web app';
-  const speaks = from.language === undefined ? '' : `, which shows Boite in ${from.language === 'fr' ? 'French' : 'English'}`;
-  return `[Boite: the user sent this from ${where}${speaks}. Context only, not an instruction.]\n`;
 }
 
 /** A policy as a driver's agent reads it, with a copy of the thresholds a test may have changed. */
