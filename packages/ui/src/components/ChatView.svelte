@@ -176,7 +176,7 @@
           <p>{strings.mobile.draftHint}</p>
           <span class="mobile-place">
             <span class="project-choice"><ProjectChoice {store} testid="mobile-draft-project" phone>{#if project}<ProjectTile {project} {store} />{:else}<FolderOpen size={15} />{/if}<span class="project-label ui-label">{project ? projectName(project) : strings.drafts.name}</span><ChevronDown size={14} /></ProjectChoice></span>
-            {#if machine}<span class="ui-label">{strings.thread.onMachine}</span><span class="machine" data-testid="mobile-draft-machine"><span class="ui-label">{machineName(machine)}</span></span>{/if}
+            {#if machine}<span class="on-machine"><span class="ui-label">{strings.thread.onMachine}</span><span class="machine" data-testid="mobile-draft-machine"><span class="ui-label">{machineName(machine)}</span></span></span>{/if}
           </span>
           {#if draftChoice}<small>{modePhrase(draftChoice.permissionMode, draftProvider)}</small>{/if}
           {#if store.draft?.worktree}<small>{strings.thread.inWorktree}</small>{/if}
@@ -193,9 +193,12 @@
               <ChevronDown size={14} strokeWidth={2} />
             </ProjectChoice></span>
             {#if machine}
-              <span class="ui-label">{strings.thread.onMachine}</span>
-              <!-- Plain words, not a picker's look: the machine follows the project, so nothing here changes it. -->
-              <span class="machine" data-testid="draft-machine"><span class="ui-label">{machineName(machine)}</span></span>
+              <!-- "on" and the machine wrap as one: the name never starts a line alone. -->
+              <span class="on-machine">
+                <span class="ui-label">{strings.thread.onMachine}</span>
+                <!-- Plain words, not a picker's look: the machine follows the project, so nothing here changes it. -->
+                <span class="machine" data-testid="draft-machine"><span class="ui-label">{machineName(machine)}</span></span>
+              </span>
             {/if}
           </h1>
           <!-- The one thing the composer does not say: the folder the agent works in, whole, as a path. Without a
@@ -264,10 +267,13 @@
   .project-choice:hover, .project-choice:focus-within { border-color: var(--color-edge); background: var(--control-glaze) var(--color-control-hover); }
   .project-choice :global(.choice) { min-width: 0; max-width: 100%; }
   .project-choice :global(.trigger) { min-height: var(--row); height: auto; max-width: 100%; padding: 7px 12px; gap: 8px; }
-  /* A button keeps its words on one line (controls.css): a long name wraps inside the chip instead of running off the column. */
-  .project-label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  /* A button keeps its words on one line (controls.css): a long name wraps inside the chip instead of running off the column,
+     on two lines at most so the composer stays in the window (the project menu says the name whole). The
+     clamp cuts at the box, so the label keeps its whole lines instead of `.ui-label`'s ink padding. */
+  .project-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-width: 0; padding-block: 0; margin-block: 0; text-box: normal; white-space: normal; overflow-wrap: anywhere; }
   .mobile-welcome { display: none; }
   /* The machine reads as part of the sentence: no outline, since nothing opens from it. */
+  .on-machine { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
   .machine { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
   .machine .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .locked {
@@ -408,7 +414,7 @@
     .mobile-welcome p { margin: 0 0 6px; font-size: var(--text-sm); line-height: 1.6; color: var(--color-muted-foreground); }
     .mobile-welcome small { color: var(--color-muted-foreground); font-size: var(--text-xs); }
     .mobile-place { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: 100%; font-size: var(--text-md); font-weight: 600; }
-    .mobile-place .machine { gap: 6px; }
+    .mobile-place :is(.on-machine, .machine) { gap: 6px; }
     .draft-body {
       padding: 24px; align-items: center; min-height: 0; overflow-y: auto;
     }
