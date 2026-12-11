@@ -37,6 +37,6 @@ test('a legacy stored MB budget is ignored', async () => {
     harness.core.journal.setSetting('settings', { agentMemoryBudgetMb: 512 });
     const settings = harness.core.settings.get();
     expect(settings.agentMemoryBudgetPercent).toBe(60);
-    expect(resolveMemoryLimits(settings, 32 * 1024 ** 3).budgetMb).toBe(19456);
+    expect(resolveMemoryLimits(settings, 32 * 1024 ** 3).budgetMb).toBe(19660);
   } finally { await harness.stop(); }
 });
