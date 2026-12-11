@@ -13,7 +13,9 @@
  *   phone   390x844, touch, paired as a phone
  *
  * each at a density of 1 and 2 (`--dpr`). The page is sized to the panel as
- * "Fit this screen" does, unless `--fit off`. Pages are made up and served by
+ * the viewer does on its own, unless `--fit off`, which pins it at the browser
+ * window's size (1264x705 for Chromium's 1280x800 window on Windows), or
+ * `--fit <width>x<height>`. Pages are made up and served by
  * the bench: `text` (a long article), `form` (fields, typing and a drag pad),
  * `anim` (continuous animation), `video` (a clip ffmpeg makes from its own
  * test pattern, a canvas animation without ffmpeg), `scripts` (a page whose
@@ -38,7 +40,7 @@
  * Clocks: one machine, `Date.now()` everywhere.
  *
  *   bun bench/server-browser.ts [--gpu] [--cores 4] [--sizes narrow,wide,full,phone] [--dpr 1,2]
- *     [--pages text,form,anim,video,scripts,wide] [--fit on|off] [--seconds 5] [--idle] [--relay]
+ *     [--pages text,form,anim,video,scripts,wide] [--fit on|off|<width>x<height>] [--seconds 5] [--idle] [--relay]
  *     [--shapes <dir>] [--json <file>] [--label <name>]
  *
  * `--shapes` first checks a geometry page for distortion from a desktop and a
@@ -263,6 +265,8 @@ try {
   header.chromeAffinity = pinTree(core.pid, CORES);
   header.renderer = await evaluate<string>(`(() => { const gl = document.createElement('canvas').getContext('webgl'); return gl ? gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) : 'no WebGL' })()`);
   header.userAgent = await evaluate<string>('navigator.userAgent');
+  // The page's size before any viewer gives it its panel's: the browser window's (`--window-size` in `chromium.ts`).
+  const windowSize = await evaluate<{ width: number; height: number }>('({ width: innerWidth, height: innerHeight })');
   console.log(`server-browser ${new Date().toISOString()} ${values.label} ${process.platform} Bun ${Bun.version}, core's browser ${values.gpu ? 'on the GPU' : 'drawing in software'} (${header.renderer}), core ${header.affinity}, its browser ${header.chromeAffinity}, video ${clip ? 'webm from ffmpeg' : 'canvas'}`);
 
   /** The production UI in a hidden Chrome of `size` at density `dpr`, watching the conversation's tab. */
@@ -365,7 +369,7 @@ try {
     await judge(desk, 'desk', 'still-after-scroll', stopped + 150);
     t = now(); await command({ kind: 'navigate', url: `${pageUrl('geometry')}?again` }); await judge(desk, 'desk', 'document-change', t);
     t = now(); await desk.evaluate('(() => { __vb.sockets.at(-1)?.close(); return true; })()'); await sleep(1500); await judge(desk, 'desk', 'reconnect', t);
-    // A phone watches the same tab: at the desk's size, then fitted to itself.
+    // A phone watches the same tab and fits it to itself as it joins, then the desk takes it back.
     const phone = await openViewer('phone', 3, true);
     await judge(phone, 'phone', 'joins', 0);
     t = now(); await press(phone, 0, 0); await judge(phone, 'phone', 'fit', t); await judge(desk, 'desk', 'phone-fitted', t);
@@ -385,8 +389,11 @@ try {
     const page = await openViewer(size, dpr);
     try {
       const area = await page.evaluate<{ width: number; height: number }>(`(() => { const a = document.querySelector('${id('remote-browser-frame')}').closest('.screen-area'); return { width: a.clientWidth, height: a.clientHeight }; })()`);
+      // The viewer fits the page to its panel as it opens; the agent pins that size, the browser window's or the one given.
+      const given = /^(\d+)x(\d+)$/.exec(values.fit);
       if (values.fit === 'on') await command({ kind: 'resize', width: Math.max(240, Math.round(area.width)), height: Math.max(240, Math.round(area.height)) });
-      else await command({ kind: 'reset-viewport' });
+      else if (given) await command({ kind: 'resize', width: Number(given[1]), height: Number(given[2]) });
+      else await command({ kind: 'resize', ...windowSize });
       const viewport = await evaluate<{ width: number; height: number }>('({ width: innerWidth, height: innerHeight })');
       const viewerPids = page.pid ? [page.pid] : [];
       const notes = async (): Promise<Notes> => JSON.parse(await page.evaluate<string>(`JSON.stringify({ input: __vb.input, arrivals: __vb.arrivals, paints: __vb.paints, rpc: __vb.rpc })`)) as Notes;
