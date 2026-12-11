@@ -54,8 +54,10 @@
     return !isTerminalCommand(id) && !isWheelCommand(id);
   }
 
+  /** "reglages" finds "Réglages", as the Settings search does: case and accents never decide a match. */
+  const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   let groups = $derived.by(() => {
-    const needle = filter.trim().toLowerCase();
+    const needle = fold(filter.trim());
     return COMMAND_GROUPS.map((group) => ({
       id: group.id,
       rows: group.commands
@@ -69,7 +71,7 @@
           wheel: isWheelCommand(id),
           placed: placed(id)
         }))
-        .filter((row) => needle === '' || row.label.toLowerCase().includes(needle) || row.id.includes(needle) || row.keys.some((key) => key.parts.join('+').toLowerCase().includes(needle)))
+        .filter((row) => needle === '' || fold(row.label).includes(needle) || row.id.includes(needle) || row.keys.some((key) => fold(key.parts.join('+')).includes(needle)))
     })).filter((group) => group.rows.length > 0);
   });
   let customCount = $derived(Object.keys(store.keybindings?.bindings ?? {}).length);
@@ -118,6 +120,12 @@
   /** A command's keys after a change to one of them: written, unless the changed key is another command's where it applies. */
   function propose(id: KeybindingCommand, keys: KeyBinding[], changed: KeyBinding) {
     problem = null;
+    // A key the command already has where it applies: said here, the core would refuse it in its own words.
+    if (keys.filter((key) => key.key === changed.key && key.when === changed.when).length > 1) {
+      const parsed = parseChord(changed.key);
+      problem = { id, message: fill(strings.keyboard.alreadyHas, { keys: parsed.ok ? chordParts(parsed.chord, mac).join('+') : changed.key }) };
+      return;
+    }
     const other = takenBy(id, changed);
     if (other !== null) {
       conflict = { id, keys, chord: changed.key, when: changed.when, other };
@@ -174,7 +182,16 @@
 
   /** Ahead of the app's own shortcuts, so the chord being recorded runs nothing. */
   function onkeydown(event: KeyboardEvent) {
-    if (recording === null) return;
+    if (recording === null) {
+      // Escape answers a waiting question with Cancel: the old key stays, nothing is reset.
+      if (event.key === 'Escape' && (conflict !== null || confirmingReset)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        conflict = null;
+        confirmingReset = false;
+      }
+      return;
+    }
     const { id, index } = recording;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -404,7 +421,7 @@
 
   <SettingsSection id="settings-keybinding-file" title={strings.keyboard.file} info={strings.keyboard.fileHint}>
     <div class="file">
-      <span class="mono path" data-testid="keybindings-path">{store.keybindings?.path ?? ''}</span>
+      <span class="mono path" data-testid="keybindings-path" title={store.keybindings?.path ?? ''}>{store.keybindings?.path ?? ''}</span>
       {#if store.pickerAvailable}
         <button type="button" data-testid="keybindings-open" disabled={!store.keybindings} onclick={() => void openFile()}><span class="ui-label">{strings.keyboard.openFile}</span></button>
       {:else}
@@ -602,9 +619,13 @@
     gap: 16px;
     min-height: var(--control);
   }
+  /* One line: a narrow window ends it with an ellipsis, the whole path in its title. */
   .path {
     flex: 1;
-    word-break: break-all;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--color-muted-foreground);
     font-size: var(--text-sm);
   }

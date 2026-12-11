@@ -4,6 +4,7 @@ import type { Keybindings } from '@boite/contracts';
 import { resolveBindings } from '../lib/keybindings';
 import type { Store } from '../lib/store.svelte';
 import KeyboardPage from './KeyboardPage.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
@@ -132,4 +133,48 @@ test('a key moved into a terminal that meets a terminal key there asks first, an
   row('pin').querySelector<HTMLButtonElement>('[data-testid=keybinding-replace]')!.click();
   await settle();
   expect(store.setKeybinding.mock.calls).toEqual([['terminal-split', null], ['pin', [{ key: 'mod+d', when: 'terminal' }]]]);
+});
+
+test('Escape cancels a waiting Move it here question and the Reset all confirmation', async () => {
+  const store = page({ pin: 'mod+shift+p' });
+  await settle();
+  row('rename').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!.click();
+  await settle();
+  press({ key: 'k', ctrlKey: true });
+  await settle();
+  expect(row('rename').querySelector('[data-testid=keybinding-conflict]')).not.toBeNull();
+  press({ key: 'Escape' });
+  await settle();
+  expect(row('rename').querySelector('[data-testid=keybinding-conflict]')).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-testid=keybindings-reset-all]')!.click();
+  await settle();
+  expect(document.querySelector('[data-testid=keybindings-reset-confirm]')).not.toBeNull();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.querySelector('[data-testid=keybindings-reset-confirm]')).toBeNull();
+  expect(store.setKeybinding).not.toHaveBeenCalled();
+  expect(store.resetKeybindings).not.toHaveBeenCalled();
+});
+
+test('a key the command already has is said in the app\'s words and never sent', async () => {
+  const store = page({ palette: ['mod+k', 'mod+alt+p'] });
+  await settle();
+  row('palette').querySelector<HTMLButtonElement>('[data-testid=keybinding-add]')!.click();
+  await settle();
+  press({ key: 'k', ctrlKey: true });
+  await settle();
+  expect(row('palette').textContent).toContain('This command already has Ctrl+K.');
+  expect(store.setKeybinding).not.toHaveBeenCalled();
+});
+
+test('the command filter ignores accents, as the Settings search does', async () => {
+  await setLocaleSetting('fr');
+  try {
+    page({});
+    await settle();
+    const filter = document.querySelector<HTMLInputElement>('[data-testid=keybindings-filter]')!;
+    filter.value = 'reglages'; filter.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    expect(document.body.textContent).toContain('Ouvrir les réglages');
+  } finally { await setLocaleSetting('system'); }
 });

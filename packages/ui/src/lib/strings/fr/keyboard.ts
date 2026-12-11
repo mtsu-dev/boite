@@ -31,6 +31,7 @@ export const fr: Translation = {
     replace: 'Le déplacer ici',
     needsModifier: "Tenez Ctrl, Alt ou Win avec la touche. Une touche seule, ou avec Maj seulement, c'est de la frappe.",
     wheelNeedsModifier: 'Tenez Ctrl, Alt ou Win en tournant la molette. La molette seule, ou avec Maj seulement, fait défiler.',
+    alreadyHas: 'Cette commande a déjà {keys}.',
     wheelOnly: 'Celle-ci se lance à la molette : tenez les touches, puis tournez-la.',
     wheelHint: "Dans l'appli de bureau. Molette vers le haut pour agrandir, vers le bas pour réduire.",
     noMatch: 'Aucune commande ne correspond.',
