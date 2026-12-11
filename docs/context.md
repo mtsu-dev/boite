@@ -62,8 +62,8 @@ agent keeps its own behaviour.
   Before the prompt cache expires does not depend on the limit, only on its
   own smallest context.
 - Compaction defaults by agent type keeps separate settings for
-  Conversations, Subagents and Mochis. Each uses Common until you pick Customize
-  this type.
+  Conversations, Subagents and Mochis. Each uses Common until you turn on its
+  Customize switch, such as Customize Subagents.
 - Claude summary instructions replaces the summary prompt of Claude.
   `/compact` followed by your own instructions wins over it.
 - Automatic compactions wait while a goal or a loop is active.
