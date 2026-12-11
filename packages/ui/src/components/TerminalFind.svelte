@@ -2,7 +2,7 @@
   import { ChevronDown, ChevronUp, X } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { fill, strings } from '../lib/strings';
-  import type { TerminalSession } from '../lib/terminal-session.svelte';
+  import { FIND_LIMIT, type TerminalSession } from '../lib/terminal-session.svelte';
 
   /**
    * The find bar over one shell's screen, Windows Terminal's Ctrl+Shift+F.
@@ -44,6 +44,10 @@
   }
 
   let results = $derived(session.searchResults);
+  /** At the highlight limit the total is a floor, and says so. */
+  let total = $derived(results === null ? '' : results.count >= FIND_LIMIT
+    ? fill(strings.terminal.findMore, { total: String(results.count) })
+    : String(results.count));
 </script>
 
 <div class="find" role="search" bind:this={bar} data-testid="terminal-find">
@@ -61,8 +65,8 @@
   <span class="count" aria-live="polite" data-testid="terminal-find-count">
     {#if query.length > 0 && results !== null}
       {results.count === 0 ? strings.chat.findNone : results.index < 0
-        ? String(results.count)
-        : fill(strings.chat.findCount, { at: String(results.index + 1), total: String(results.count) })}
+        ? total
+        : fill(strings.chat.findCount, { at: String(results.index + 1), total })}
     {/if}
   </span>
   <button type="button" class="ghost small icon" title={strings.chat.findPrevious} aria-label={strings.chat.findPrevious}

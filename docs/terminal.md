@@ -60,8 +60,9 @@ each prompt; nothing is written into your own files.
 - With bash or PowerShell, each command gets a dot left of its prompt: green
   when it succeeded, red when it failed (the tooltip gives the exit code), and
   pulsing while it runs.
-- Find in the terminal (`Ctrl+Shift+F`) highlights matches. Enter goes up the
-  scrollback, Shift+Enter down.
+- Find in the terminal (`Ctrl+Shift+F`) highlights matches, the current one
+  in the accent colour. Enter goes up the scrollback, Shift+Enter down. Past
+  2000 matches the counter reads 2000+.
 - Recent commands (`Ctrl+Shift+H`) lists the shell's history with a search.
   Enter runs it, Shift+Enter puts it at the prompt.
 - `Ctrl+Up` and `Ctrl+Down` jump to the previous and next prompt. When the

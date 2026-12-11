@@ -20,6 +20,8 @@ export const strings = {
     scrollRight: 'Scroll the tabs right',
     resizePanes: 'Resize the split',
     find: 'Find in the terminal',
+    /** The find counter's total once it reaches the highlight limit. */
+    findMore: '{total}+',
     history: 'Recent commands',
     historySearch: 'Search the commands',
     historyEmpty: 'No command in this shell\'s history yet',

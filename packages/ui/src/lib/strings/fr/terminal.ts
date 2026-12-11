@@ -19,6 +19,8 @@ export const fr: Translation = {
     scrollRight: 'Faire défiler les onglets vers la droite',
     resizePanes: 'Redimensionner la division',
     find: 'Chercher dans le terminal',
+    /** The find counter's total once it reaches the highlight limit. */
+    findMore: '{total}+',
     history: 'Commandes récentes',
     historySearch: 'Chercher une commande',
     historyEmpty: "Aucune commande dans l'historique de ce shell pour l'instant",

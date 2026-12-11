@@ -57,6 +57,8 @@ const FONT_WAIT_MS = 400;
 const FONT_SIZE = 13;
 /** Lines kept above the screen. Ten thousand lines of 120 columns are a few megabytes. */
 const SCROLLBACK = 10_000;
+/** Matches Find highlights; past it the counter says the total is more. */
+export const FIND_LIMIT = 2000;
 /** Commands whose dots are kept: older ones scrolled out of the buffer long ago. */
 const MAX_MARKS = 1000;
 /** How long a screen out of the page keeps its xterm before the core's snapshot is all it needs. */
@@ -185,6 +187,8 @@ export class TerminalSession {
   #term: Terminal | null = null;
   #fit: FitAddon | null = null;
   #search: SearchAddon | null = null;
+  /** The match found last, drawn over the selection the addon puts on it. */
+  #activeMatch: IDecoration[] = [];
   #webgl: { dispose(): void } | null = null;
   #webglLost: { dispose(): void } | null = null;
   #WebglAddon: (new () => { dispose(): void; onContextLoss: (listener: () => void) => { dispose(): void } }) | null = null;
@@ -353,6 +357,7 @@ export class TerminalSession {
     for (const mark of this.#marks) mark.decoration?.dispose();
     this.#marks = [];
     this.#dropGpu();
+    this.#clearActiveMatch();
     this.#term?.dispose();
     this.#term = null;
     this.#fit = null;
@@ -372,6 +377,7 @@ export class TerminalSession {
     this.searchOpen = false;
     this.searchResults = null;
     this.#query = '';
+    this.#clearActiveMatch();
     this.#search?.clearDecorations();
     this.#term?.clearSelection();
     this.focus();
@@ -384,6 +390,7 @@ export class TerminalSession {
     if (query.length === 0) {
       this.#query = '';
       this.searchResults = null;
+      this.#clearActiveMatch();
       search.clearDecorations();
       this.#term?.clearSelection();
       return;
@@ -392,8 +399,42 @@ export class TerminalSession {
     if (query !== this.#query) this.#term?.clearSelection();
     this.#query = query;
     const options = { decorations: this.#searchColours() };
-    if (backwards) search.findPrevious(query, options);
-    else search.findNext(query, options);
+    const found = backwards ? search.findPrevious(query, options) : search.findNext(query, options);
+    this.#showActiveMatch(found);
+  }
+
+  #clearActiveMatch(): void {
+    for (const decoration of this.#activeMatch) decoration.dispose();
+    this.#activeMatch = [];
+  }
+
+  /**
+   * The addon selects the match it found, and both renderers paint a selected
+   * cell in the selection's colour over the match's: the current match would
+   * read as a faint selection. A decoration on the top layer, row by row of
+   * the selection, gives it the accent back.
+   */
+  #showActiveMatch(found: boolean): void {
+    this.#clearActiveMatch();
+    const term = this.#term;
+    const range = found ? term?.getSelectionPosition() : undefined;
+    if (!term || !range) return;
+    const buffer = term.buffer.active;
+    const background = hexColour(token('--color-accent'), '#8b7cf6');
+    const foreground = hexColour(token('--color-accent-ink'), '#15111f');
+    for (let row = range.start.y; row <= range.end.y; row++) {
+      const x = row === range.start.y ? range.start.x : 0;
+      const width = (row === range.end.y ? range.end.x : term.cols) - x;
+      if (width <= 0) continue;
+      const marker = term.registerMarker(row - buffer.baseY - buffer.cursorY);
+      const decoration = marker ? term.registerDecoration({ marker, x, width, layer: 'top', backgroundColor: background, foregroundColor: foreground }) : undefined;
+      if (!decoration) {
+        marker?.dispose();
+        continue;
+      }
+      decoration.onDispose(() => marker!.dispose());
+      this.#activeMatch.push(decoration);
+    }
   }
 
   openHistory(): void {
@@ -512,13 +553,15 @@ export class TerminalSession {
     this.#term = term;
     this.#fit = fit;
     if (searchModule !== null) {
-      const search = new searchModule.SearchAddon({ highlightLimit: 2000 });
+      const search = new searchModule.SearchAddon({ highlightLimit: FIND_LIMIT });
       term.loadAddon(search);
       this.#search = search;
       const results = search.onDidChangeResults(({ resultIndex, resultCount }) => {
         this.searchResults = this.#query.length === 0 ? null : { index: resultIndex, count: resultCount };
       });
-      this.#screenCleanups.push(() => results.dispose());
+      // A click or a drag elsewhere moves the selection off the match: its colour goes with it.
+      const selection = term.onSelectionChange(() => { if (!term.hasSelection()) this.#clearActiveMatch(); });
+      this.#screenCleanups.push(() => { results.dispose(); selection.dispose(); });
     }
     this.#listenToShell(term);
     term.attachCustomKeyEventHandler((event) => this.#key(event));
@@ -668,7 +711,8 @@ export class TerminalSession {
     const match = hexColour(token('--ansi-yellow'), '#e5e510');
     const ground = hexColour(token('--color-terminal-background'), '#000000');
     return {
-      matchBackground: mixHex(ground, match, 0.35),
+      // Strong enough to find on a white screen too, where the light theme's darker yellow is mixed in.
+      matchBackground: mixHex(ground, match, 0.55),
       matchOverviewRuler: match,
       activeMatchBackground: accent,
       activeMatchColorOverviewRuler: accent
