@@ -563,7 +563,8 @@
                   {#if item.hint}<span class="where" data-testid="palette-where"><span class="ui-label">{item.hint}</span></span>{/if}
                 {:else if item.current}
                   <span class="meta" data-testid="palette-current"><Check size={14} strokeWidth={2} aria-hidden="true" /><span class="ui-label">{strings.palette.currentTheme}</span></span>
-                {:else if item.hint}
+                <!-- A command's chord: a phone has no keys, as the hidden legend says; a plugin's hint is its name. -->
+                {:else if item.hint && (!phoneWidth.current || item.id.startsWith(PLUGIN_COMMAND))}
                   <span class="kbd ui-label-box"><span class="ui-label">{item.hint}</span></span>
                 {/if}
               </button>

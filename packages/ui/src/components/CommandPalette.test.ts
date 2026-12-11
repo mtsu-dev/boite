@@ -611,3 +611,23 @@ test('each colour theme is a row under its own heading, the one in use checked, 
   expect(used).toHaveBeenCalledWith('nord');
   expect(store.paletteOpen).toBe(false);
 });
+
+test('a phone lists the commands without their chords', async () => {
+  const wide = window.matchMedia;
+  const phone = (query: string) => ({ matches: query.includes('max-width: 720px'), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false });
+  if (running) await unmount(running, { outro: false });
+  vi.stubGlobal('matchMedia', phone);
+  try {
+    running = mount(CommandPalette, { target: document.body, props: { store } });
+    store.paletteOpen = true;
+    flushSync();
+    await tick();
+    expect(rows()).toContain('settings');
+    expect(rows()).not.toContain('sidebar');
+    expect(document.querySelector('[data-testid=palette-row] .kbd')).toBeNull();
+    expect(document.querySelector('[data-testid=palette-legend]')).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+    window.matchMedia = wide;
+  }
+});
