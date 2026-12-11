@@ -32,8 +32,11 @@
 
   let content = $state<FileContent | null>(null);
   let problem = $state<string | null>(null);
-  /** The file is not there: a page of its own, with the path looked for, rather than the core's error. */
-  let missing = $state(false);
+  /**
+   * The file is not there, or is no regular file (a socket, a pipe, a device the tree lists):
+   * a page of its own, with the path, rather than the core's error.
+   */
+  let missing = $state<'gone' | 'special' | null>(null);
   let loading = $state(false);
 
   // The editor
@@ -107,11 +110,13 @@
     if (threadId !== id || path !== wanted) return;
     if (!answer.ok) {
       content = null;
-      missing = /does not exist|is not a file|no longer a directory/.test(answer.error);
-      problem = missing ? fill(strings.files.notFoundDetail, { path: wanted, folder: store.openThread?.cwd ?? '' }) : fill(strings.files.readFailed, { reason: answer.error });
+      missing = /is not a file/.test(answer.error) ? 'special' : /does not exist|no longer a directory/.test(answer.error) ? 'gone' : null;
+      problem = missing === 'special' ? fill(strings.files.notRegularDetail, { path: wanted })
+        : missing === 'gone' ? fill(strings.files.notFoundDetail, { path: wanted, folder: store.openThread?.cwd ?? '' })
+        : fill(strings.files.readFailed, { reason: answer.error });
       return;
     }
-    missing = false;
+    missing = null;
     problem = null;
     content = answer.value;
     if (answer.value.kind === 'text') {
@@ -163,7 +168,7 @@
     // in an editor mounted after this one was closed, stays a draft.
     const { text, answer } = await panel.save(wanted, draft, (sent) => store.writeFile(id, wanted, sent));
     if (!answer.ok) {
-      missing = false;
+      missing = null;
       problem = fill(strings.files.writeFailed, { reason: answer.error });
       return;
     }
@@ -423,7 +428,7 @@
   </SurfaceHead>
 
   {#if problem !== null && missing}
-    <div class="problem"><Notice icon={FileX} tone="caution" testid="file-missing" title={strings.files.notFound} detail={problem} /></div>
+    <div class="problem"><Notice icon={FileX} tone="caution" testid="file-missing" title={missing === 'special' ? strings.files.notRegular : strings.files.notFound} detail={problem} /></div>
   {:else if problem !== null}
     <div class="problem"><Notice icon={CircleAlert} tone="danger" testid="file-error" detail={problem} /></div>
   {:else if path === null}
