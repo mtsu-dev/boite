@@ -67,6 +67,14 @@
     for (const group of nav.querySelectorAll(':scope > .group')) observer.observe(group);
     return () => observer.disconnect();
   });
+  // A figure already given up has no width to change, so a count that moves measures again on its own.
+  $effect(() => {
+    const nav = foot;
+    void [working, helpers, waiting];
+    if (!nav || typeof requestAnimationFrame === 'undefined') return;
+    const frame = requestAnimationFrame(() => fit(nav));
+    return () => cancelAnimationFrame(frame);
+  });
 
   const onActivity = $derived(store.page === 'chat' && inbox.open);
   const onContacts = $derived(store.page === 'home');
