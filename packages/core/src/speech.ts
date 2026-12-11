@@ -114,12 +114,20 @@ export class SpeechStore {
     if (!p || !['local', 'api'].includes(p.engine) || !['groq', 'openrouter'].includes(p.apiProvider) || typeof p.fallback !== 'boolean') throw invalidParams('speech: expected engine local/api, provider groq/openrouter and boolean fallback');
     if (typeof p.language !== 'string' || !/^([a-z]{2})?$/.test(p.language)) throw invalidParams('speech.language must be empty for detection or a two-letter language code');
     for (const field of ['executable', 'modelPath'] as const) if (typeof p[field] !== 'string' || p[field].length > 4096 || (p[field] && !isAbsolute(p[field]))) throw invalidParams(`speech.${field} must be empty or an absolute path on this core`);
-    for (const field of ['groqKey', 'openrouterKey'] as const) if (p[field] !== undefined && (typeof p[field] !== 'string' || p[field]!.length > 512 || /\s/.test(p[field]!))) throw invalidParams(`speech.${field} must be a key without whitespace, or empty to remove it`);
+    for (const field of ['groqKey', 'openrouterKey'] as const) {
+      const key = p[field];
+      if (key === undefined) continue;
+      if (typeof key !== 'string') throw invalidParams(`speech.${field} must be a string, or empty to remove the key`);
+      if (key.length > 512) throw invalidParams(`speech.${field}: a key is at most 512 characters`);
+      if (/\s/.test(key)) throw invalidParams(`speech.${field}: a key has no spaces or line breaks`);
+    }
     if (p.model !== undefined && !isSpeechModelId(p.model)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
   }
   #catalogueIds(): string { return this.local.models.list().filter(model => model.kind === 'catalogue').map(model => model.id).join(', '); }
   configure(p: Omit<SpeechConfig, 'model'> & { model?: string } & Partial<Credentials>): SpeechStatus {
     this.#validate(p);
+    // A code no language has is refused when set; one saved before this check still loads.
+    if (p.language && p.language !== this.#config.language && new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(p.language) === undefined) throw invalidParams(`speech.language: ${p.language} is no language code; use one such as en or fr, or empty for detection`);
     const dictation = this.#core.policy.dictation();
     this.#core.policy.assert(dictation === 'off', 'dictation');
     this.#core.policy.assert(dictation === 'local' && p.engine === 'api', 'dictation', 'cloud engines; only local is allowed');

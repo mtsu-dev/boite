@@ -44,6 +44,11 @@ test('configuration never returns keys or journals them, preserves and removes k
   expect((await client.call('speech.configure', { ...config, groqKey: '' })).ready).toBe(false);
   expect(readFileSync(join(harness.dataDir, 'speech.json'), 'utf8')).not.toContain('fixture-secret');
   expect(await thrown(client.call('speech.configure', { ...config, executable: 'relative.exe' }))).toThrow('absolute path');
+  // Each refusal says its own reason: a long key is not called a key with spaces.
+  expect(await thrown(client.call('speech.configure', { ...config, groqKey: 'a'.repeat(5000) }))).toThrow('at most 512 characters');
+  expect(await thrown(client.call('speech.configure', { ...config, groqKey: 'gsk with space' }))).toThrow('no spaces');
+  expect(await thrown(client.call('speech.configure', { ...config, language: 'zz' }))).toThrow('zz is no language code');
+  expect((await client.call('speech.configure', { ...config, language: 'fr' })).revision).toBeString();
 });
 
 test('paired phone transcribes on the core but cannot read config, change keys or install a runtime', async () => {

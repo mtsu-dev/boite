@@ -9,6 +9,8 @@
   import Menu from './Menu.svelte';
   import InfoTip from './InfoTip.svelte';
 
+  /** Opens the page where a phone joins, for the Linux app that cannot record itself. */
+  let { onpair }: { onpair?: () => void } = $props();
   const uid = $props.id();
   let devices = $state<MediaDeviceInfo[]>([]);
   let phase = $state<'idle' | 'opening' | 'listening'>('idle');
@@ -99,7 +101,7 @@
     </button>
     <meter min="0" max="1" value={level} aria-label={strings.speech.inputLevel} data-testid="voice-microphone-level"></meter>
   </div>
-  {#if blocked}<p class="hint" data-testid="voice-linux-app">{strings.speech.linuxApp}</p>{/if}
+  {#if blocked}<p class="hint" data-testid="voice-linux-app">{strings.speech.linuxApp}{#if onpair}{' '}<button type="button" class="text" data-testid="voice-pair-phone" onclick={onpair}>{strings.speech.pairPhone}</button>{/if}</p>{/if}
   {/if}
   {#if phase !== 'idle'}<p class="hint" role="status">{phase === 'opening' ? strings.speech.opening : strings.speech.microphoneTestHint}</p>{/if}
   {#if error}<p class="error" role="alert" data-testid="voice-microphone-error">{error}</p>{/if}

@@ -15,6 +15,8 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { confirm } from '../lib/confirm.svelte';
+  import { stepChoice } from '../lib/focus';
+  import { linuxShell } from '../lib/shell-platform';
   let { store, readOnly = false }: { store: Store; readOnly?: boolean } = $props();
   /** A phone reads the engine as a label and its value, the row opening a sheet, as Appearance does. */
   const phone = new MediaQuery('(max-width: 720px)');
@@ -28,6 +30,12 @@
   /** Why the link was refused, said under its field rather than above the page. */
   let linkError = $state('');
   let busy = $state(false), saved = $state(false), error = $state('');
+  /** Why a typed key or language was refused, said under its field. */
+  let keyError = $state(''), languageError = $state('');
+  /** Retry after the page could not be read: the reads run again. */
+  let attempt = $state(0);
+  /** The Linux app cannot record: a model set up here serves the browser and the phones. */
+  const remoteOnly = linuxShell();
   /** The last save carried a key: its Saved line shows by the key fields rather than at the top. */
   let savedKeys = $state(false);
   // The poll's own failure, kept apart so a status that comes back never wipes the error of an action.
@@ -43,6 +51,7 @@
   $effect(() => {
     const client = store.client;
     if (!client || store.connection !== 'ready') return;
+    void attempt;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // A hidden window asks nothing; the check that came due meanwhile runs when it shows again.
@@ -101,7 +110,8 @@
     if (!config || !store.client) return;
     const seen = { ...edits };
     const next = { ...config, ...patch };
-    busy = true; saved = false; savedKeys = false; error = '';
+    const sendsKeys = keys.groqKey !== undefined || keys.openrouterKey !== undefined;
+    busy = true; saved = false; savedKeys = false; error = ''; keyError = '';
     try {
       status = await store.client.call('speech.configure', { ...next, ...keys });
       const landed = Object.fromEntries(Object.entries(patch).filter(([key]) => edits[key as keyof SpeechConfig] === seen[key as keyof SpeechConfig]));
@@ -110,7 +120,7 @@
       if (keys.openrouterKey !== undefined) openrouterKey = '';
       savedKeys = keys.groqKey !== undefined || keys.openrouterKey !== undefined;
       flash();
-    } catch (cause) { error = message(cause); }
+    } catch (cause) { if (sendsKeys) keyError = message(cause); else error = message(cause); }
     finally { busy = false; }
   }
 
@@ -128,6 +138,7 @@
 
   /** A model already here is used at once; one that is not downloads, then takes over. */
   function pick(model: SpeechModel) {
+    if (status?.downloading === model.id) return;
     if (model.installed) { if (active !== model.id) void apply({ model: model.id, modelPath: '' }); }
     else void manage('speech.install', { model: model.id });
   }
@@ -155,6 +166,10 @@
   function saveKeys(event: SubmitEvent) {
     event.preventDefault();
     if (dictation !== null) return;
+    // The core's own limits, said here in the page's language rather than as its field names.
+    const typed = [groqKey.trim(), openrouterKey.trim()];
+    if (typed.some((key) => key.length > 512)) { keyError = strings.speech.keyTooLong; return; }
+    if (typed.some((key) => /\s/.test(key))) { keyError = strings.speech.keySpaces; return; }
     void apply({}, { ...(groqKey.trim() ? { groqKey: groqKey.trim() } : {}), ...(openrouterKey.trim() ? { openrouterKey: openrouterKey.trim() } : {}) });
   }
 
@@ -168,6 +183,10 @@
   const mainModels = $derived(status?.models.filter((model) => !model.legacy) ?? []);
   const legacyModels = $derived(status?.models.filter((model) => model.legacy && (model.installed || model.id === config?.model || model.id === status?.downloading)) ?? []);
   const fetching = $derived(status?.models.find((model) => model.id === status?.downloading));
+  /** A model on its way is the one that will be in use: its radio shows the pick while it downloads. */
+  const chosen = $derived(fetching ? fetching.id : active);
+  /** A two-letter code the language list knows, or empty for detection; the core holds the same rule. */
+  const languageKnown = (code: string): boolean => code === '' || (/^[a-z]{2}$/.test(code) && new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(code) !== undefined);
   const modelName = $derived(config?.modelPath ? config.modelPath.split(/[\\/]/).at(-1) ?? '' : current?.name ?? config?.model ?? '');
   const meta = (model: SpeechModel): string => [
     model.bytes ? `${megabytes(model.bytes)} ${strings.units.megabytes}` : '',
@@ -201,14 +220,15 @@
   const tone = $derived(stage === 'ready' ? unchecked ? '' : 'ok' : stage === 'failed' || stage === 'broken' || stage === 'rejected' ? 'bad' : stage === 'downloading' ? 'busy' : '');
 </script>
 
-{#snippet modelRow(model: SpeechModel)}
+{#snippet modelRow(model: SpeechModel, group: SpeechModel[])}
   <div class="switch-row model" data-testid="voice-model-{model.id}">
-    <button type="button" role="radio" class="pick" aria-checked={active === model.id} disabled={busy || off || status?.downloading === model.id} onclick={() => pick(model)}>
+    <button type="button" role="radio" class="pick" aria-checked={chosen === model.id} tabindex={chosen === model.id || (!group.some((row) => row.id === chosen) && model === group[0]) ? 0 : -1} disabled={busy || off}
+      onkeydown={(event) => stepChoice(event, false)} onclick={() => pick(model)}>
       <span class="radio" aria-hidden="true"></span>
       <span class="text">{model.name}<span class="hint">{meta(model)}</span></span>
     </button>
     {#if status?.downloading === model.id}
-      <LoaderCircle size={16} class="spinner" aria-label={strings.speech.downloading} />
+      <span class="fetching"><LoaderCircle size={16} class="spinner" aria-hidden="true" /><span class="ui-label">{strings.speech.downloading}</span></span>
     {:else if model.installed}
       <button type="button" class="icon ghost" title={fill(strings.speech.remove, { model: model.name })} aria-label={fill(strings.speech.remove, { model: model.name })} data-testid="voice-model-remove-{model.id}" disabled={busy} onclick={() => void remove(model)}><Trash2 size={15} /></button>
     {:else}
@@ -220,7 +240,7 @@
 <div class="page" data-testid="voice-settings">
   {#if saved && !savedKeys}<p class="saved" role="status"><Check size={14} /><span class="ui-label">{strings.speech.saved}</span></p>{/if}
 
-  <VoiceInputSettings />
+  <VoiceInputSettings onpair={store.owner && !readOnly ? () => store.showSettings('machines') : undefined} />
 
   {#if unsupported}
     <section class="card status" data-testid="voice-status" data-state="unsupported">
@@ -233,7 +253,10 @@
     <section class="card status" data-testid="voice-status" data-state={status?.ready ? 'ready' : 'setup'}>
       <div class="status-line">
         <span class="dot" class:ok={status?.ready}></span>
-        <div class="text ui-label-box"><span class="ui-label">{status?.ready ? strings.speech.ready : strings.speech.notReady}</span><InfoTip topic={strings.speech.heading} text={strings.speech.ownerOnly} /></div>
+        <div class="text">{status?.ready ? strings.speech.ready : strings.speech.notReady}
+          <!-- The owner on a phone sets it up on the computer; another device asks the owner. -->
+          {#if !store.owner}<span class="hint" data-testid="voice-owner-hint">{strings.speech.ownerOnly}</span>
+          {:else if !status?.ready}<span class="hint" data-testid="voice-owner-hint">{strings.speech.setUpOnComputer}</span>{/if}</div>
       </div>
     </section>
   {:else if config && status}
@@ -242,11 +265,11 @@
         {#if tone === 'bad'}<AlertTriangle size={16} class="alert" />{:else}<span class="dot {tone}"></span>{/if}
         <div class="text" role="status">
           {#if stage === 'ready'}
-            {status.engine === 'local' ? fill(strings.speech.readyLocal, { model: modelName }) : fill(unchecked ? strings.speech.keyUnchecked : strings.speech.readyApi, { provider: provider(speaking) })}
+            {status.engine === 'local' ? fill(remoteOnly ? strings.speech.readyRemote : strings.speech.readyLocal, { model: modelName }) : fill(unchecked ? strings.speech.keyUnchecked : strings.speech.readyApi, { provider: provider(speaking) })}
             {#if status.engine === 'local' && status.runtimeOutdated}<span class="hint">{strings.speech.updateHint}</span>{/if}
           {:else if stage === 'downloading'}
             {fill(strings.speech.downloadingModel, { model: fetching?.name ?? '' })}
-            <span class="hint bytes">{megabytes(status.downloadedBytes)}{status.totalBytes ? ` / ${megabytes(status.totalBytes)}` : ''} {strings.units.megabytes}</span>
+            <span class="hint bytes">{megabytes(status.downloadedBytes)}{status.totalBytes ? ` / ${megabytes(status.totalBytes)}` : ''} {strings.units.megabytes}{fetching?.bytes && status.totalBytes > fetching.bytes ? `, ${strings.speech.engineIncluded}` : ''}</span>
           {:else if stage === 'failed' || stage === 'broken'}
             {stage === 'failed' ? strings.speech.statusFailed : strings.speech.statusBroken}
             <span class="hint reason">{status.error}</span>
@@ -289,16 +312,21 @@
             onpick={(engine) => { if (config!.engine !== engine) void apply({ engine }); }} />
         {:else}
         <div class="segmented" role="radiogroup" aria-label={strings.speech.engine}>
-          <button type="button" role="radio" class:on={config!.engine === 'local'} aria-checked={config!.engine === 'local'} data-testid="voice-local" disabled={busy || off} onclick={() => { if (config!.engine !== 'local') void apply({ engine: 'local' }); }}><span class="ui-label">{strings.speech.local}</span></button>
-          <button type="button" role="radio" class:on={config!.engine === 'api'} aria-checked={config!.engine === 'api'} data-testid="voice-api" disabled={busy || dictation !== null} onclick={() => { if (config!.engine !== 'api') void apply({ engine: 'api' }); }}><span class="ui-label">{strings.speech.api}</span></button>
+          <button type="button" role="radio" class:on={config!.engine === 'local'} aria-checked={config!.engine === 'local'} tabindex={config!.engine === 'local' ? 0 : -1} onkeydown={stepChoice} data-testid="voice-local" disabled={busy || off} onclick={() => { if (config!.engine !== 'local') void apply({ engine: 'local' }); }}><span class="ui-label">{strings.speech.local}</span></button>
+          <button type="button" role="radio" class:on={config!.engine === 'api'} aria-checked={config!.engine === 'api'} tabindex={config!.engine === 'api' ? 0 : -1} onkeydown={stepChoice} data-testid="voice-api" disabled={busy || dictation !== null} onclick={() => { if (config!.engine !== 'api') void apply({ engine: 'api' }); }}><span class="ui-label">{strings.speech.api}</span></button>
         </div>
         {/if}
         {/snippet}
       </SettingField>
-      <SettingField title={strings.speech.language} help={strings.speech.languageHint}>
+      <SettingField title={strings.speech.language} help={strings.speech.languageHint} error={languageError || undefined} errorTestid="voice-language-error">
         {#snippet control(attributes)}
-          <input {...attributes} class="language" data-testid="voice-language" maxlength="2" pattern={'[a-z]{2}|'} value={config!.language} placeholder={strings.speech.languageAuto} spellcheck="false" disabled={off}
-            onchange={(event) => { const value = event.currentTarget.value.trim().toLowerCase(); if (value !== config!.language && /^([a-z]{2})?$/.test(value)) void apply({ language: value }); }} />
+          <input {...attributes} class="language" data-testid="voice-language" maxlength="2" value={config!.language} placeholder={strings.speech.languageAuto} spellcheck="false" autocomplete="off" disabled={off}
+            oninput={() => { languageError = ''; }}
+            onchange={(event) => {
+              const value = event.currentTarget.value.trim().toLowerCase();
+              if (!languageKnown(value)) { languageError = strings.speech.languageInvalid; return; }
+              if (value !== config!.language) void apply({ language: value });
+            }} />
         {/snippet}
       </SettingField>
     </section>
@@ -308,7 +336,7 @@
         {#if status.models}
         <div class="models" role="radiogroup" aria-label={strings.speech.model}>
           {#each mainModels as model (model.id)}
-            {@render modelRow(model)}
+            {@render modelRow(model, mainModels)}
           {/each}
         </div>
         <form class="switch-row link" novalidate onsubmit={addLink}>
@@ -325,7 +353,7 @@
           {#if legacyModels.length}
             <div class="models" role="radiogroup" aria-label={strings.speech.advanced}>
               {#each legacyModels as model (model.id)}
-                {@render modelRow(model)}
+                {@render modelRow(model, legacyModels)}
               {/each}
             </div>
           {/if}
@@ -342,7 +370,7 @@
           {#snippet control()}
           <div class="segmented" role="radiogroup" aria-label={strings.speech.provider}>
             {#each PROVIDERS as id (id)}
-              <button type="button" role="radio" class:on={config!.apiProvider === id} aria-checked={config!.apiProvider === id} data-testid="voice-provider-{id}" disabled={busy || dictation !== null} onclick={() => { if (config!.apiProvider !== id) void apply({ apiProvider: id }); }}><span class="ui-label">{provider(id)}</span></button>
+              <button type="button" role="radio" class:on={config!.apiProvider === id} aria-checked={config!.apiProvider === id} tabindex={config!.apiProvider === id ? 0 : -1} onkeydown={stepChoice} data-testid="voice-provider-{id}" disabled={busy || dictation !== null} onclick={() => { if (config!.apiProvider !== id) void apply({ apiProvider: id }); }}><span class="ui-label">{provider(id)}</span></button>
             {/each}
           </div>
           {/snippet}
@@ -353,14 +381,15 @@
             <span class="text" id="voice-{id}-label">{id === 'groq' ? strings.speech.groqKey : strings.speech.openrouterKey}{#if set && keyState(id) === 'rejected'}<span class="hint bad" data-testid="voice-{id}-refused">{strings.speech.keyRefused}</span>{:else if set}<span class="hint ok">{strings.speech.keySaved}</span>{/if}</span>
             <div class="field">
               {#if id === 'groq'}
-                <input type="password" autocomplete="new-password" data-testid="voice-groq-key" disabled={dictation !== null} aria-labelledby="voice-groq-label" bind:value={groqKey} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
+                <input type="password" autocomplete="new-password" data-testid="voice-groq-key" disabled={dictation !== null} aria-labelledby="voice-groq-label" bind:value={groqKey} oninput={() => { keyError = ''; }} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
               {:else}
-                <input type="password" autocomplete="new-password" data-testid="voice-openrouter-key" disabled={dictation !== null} aria-labelledby="voice-openrouter-label" bind:value={openrouterKey} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
+                <input type="password" autocomplete="new-password" data-testid="voice-openrouter-key" disabled={dictation !== null} aria-labelledby="voice-openrouter-label" bind:value={openrouterKey} oninput={() => { keyError = ''; }} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
               {/if}
               {#if set}<button type="button" class="quiet small" data-testid="voice-{id}-remove" disabled={busy || dictation !== null} onclick={() => void apply({ fallback: false }, id === 'groq' ? { groqKey: '' } : { openrouterKey: '' })}><span class="ui-label">{strings.speech.removeKey}</span></button>{/if}
             </div>
           </div>
         {/each}
+        {#if keyError}<p class="field-error key-error" role="alert" data-testid="voice-key-error">{keyError}</p>{/if}
         {#if groqKey.trim() || openrouterKey.trim()}
           <div class="actions save"><button type="submit" class="primary small" data-testid="voice-save" disabled={busy || dictation !== null}><span class="ui-label">{strings.speech.saveKeys}</span></button></div>
         {:else if saved && savedKeys}
@@ -375,6 +404,15 @@
         </SettingField>
       </form>
     {/if}
+  {:else if error || pollError}
+    <!-- Nothing could be read: say so where the sections would be, with a way to read again. -->
+    <section class="card status" data-testid="voice-status" data-state="unread">
+      <div class="status-line">
+        <AlertTriangle size={16} class="alert" />
+        <div class="text" role="alert">{strings.speech.statusUnread}<span class="hint reason">{error || pollError}</span></div>
+        <button type="button" class="small" data-testid="voice-reload" onclick={() => { error = ''; pollError = ''; attempt++; }}><span class="ui-label">{strings.common.retry}</span></button>
+      </div>
+    </section>
   {/if}
 </div>
 
@@ -397,7 +435,9 @@
   progress { display: block; width: 100%; height: 4px; margin-top: 12px; accent-color: var(--color-accent); }
   .error { max-width: var(--settings-width); margin: 0 0 16px; }
 
-  .language { width: 10em; text-align: center; }
+  .language { width: 10em; }
+  .key-error { margin: 0 0 12px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .fetching { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .link { flex-wrap: wrap; }
   .link .field-error { flex-basis: 100%; margin: 0; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .link input[aria-invalid='true'] { border-color: var(--color-danger); }
@@ -410,7 +450,7 @@
   .radio { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--color-edge); transition: border-color var(--dur-2) var(--ease-out-quint), border-width var(--dur-2) var(--ease-out-quint); }
   .pick:hover:not(:disabled) .radio { border-color: var(--color-muted-foreground); }
   .pick[aria-checked='true'] .radio { border: 5px solid var(--color-foreground); }
-  .model :global(.spinner) { flex: none; margin: 0 8px; color: var(--color-muted-foreground); animation: spin 1s linear infinite var(--loops); }
+  .model :global(.spinner) { flex: none; color: var(--color-muted-foreground); animation: spin 1s linear infinite var(--loops); }
 
   .field { display: flex; align-items: center; gap: 8px; flex: 0 1 380px; min-width: 0; }
   .field input { flex: 1; min-width: 0; }
