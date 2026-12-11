@@ -61,6 +61,8 @@ export const strings = {
     doneWhyOffline: 'Not connected',
     doneWhyMoving: 'Moving',
     doneToast: 'Marked "{title}" done',
+    /** The same, when done conversations are deleted after a while (Settings, Archived threads). */
+    doneToastDeletes: 'Marked "{title}" done. Deleted on {date}',
     doneLoadFailed: 'Some completed threads could not be loaded.',
     archivedLoadFailed: 'Some archived threads could not be loaded.',
     /** The pull request under a done or archived conversation, which opens it on the forge. */

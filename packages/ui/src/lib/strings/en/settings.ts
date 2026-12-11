@@ -351,7 +351,7 @@ export const strings = {
       nothingToReopen: 'No archived thread to reopen.',
       doneRetentionLabel: 'Delete done threads after',
       doneRetentionHint: 'Counted from Mark done, an automatic archive after a PR merge or a plugin\'s archive. 3 days by default; 0 disables deletion. Manual archives are kept. Deleted conversations remain recoverable for the configured deletion retention.',
-      deletesAt: 'Deletion: {date}',
+      deletesAt: 'Deleted on {date}',
       heading: 'Archived threads',
       mergedReason: 'Archived after PR #{number} merged',
       intro: 'The agent of an archived thread stops. It starts again with the first message after a restore.',

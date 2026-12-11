@@ -49,6 +49,7 @@ export const fr: Translation = {
     doneWhyOffline: 'Non connecté',
     doneWhyMoving: 'En déplacement',
     doneToast: '« {title} » marqué comme terminé',
+    doneToastDeletes: '« {title} » marqué comme terminé. Supprimé le {date}',
     doneLoadFailed: "Certains fils terminés n'ont pas pu être chargés.",
     archivedLoadFailed: "Certains fils archivés n'ont pas pu être chargés.",
     prMerged: '#{number} fusionnée',
