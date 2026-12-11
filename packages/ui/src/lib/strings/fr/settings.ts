@@ -249,7 +249,7 @@ export const fr: Translation = {
     backdropTunnel: 'Tunnel',
     backdropRelief: 'Relief',
     /** The width preview's small conversation: a question, then a reply set at the width picked. */
-    chatWidthAsk: 'Pourquoi le build échoue sur Windows ?',
+    chatWidthAsk: 'Pourquoi la compilation échoue sous Windows ?',
     chatWidthSample: 'L\'éditeur de liens ne trouve pas le SDK Windows, alors la dernière étape s\'arrête. Ouvrez une invite développeur, ou ajoutez le dossier lib du SDK à LIB, puis relancez : le code lui-même compile.',
     chatWidthResult: { comfortable: 'Les lignes s\'arrêtent à une largeur de lecture confortable.', wide: 'Les lignes vont plus loin, pour le code et les tableaux.', full: 'Les lignes occupent toute la fenêtre.' },
     terminalCursor: 'Curseur du terminal',

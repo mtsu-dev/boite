@@ -5,7 +5,7 @@ export const strings = {
     atWork: '{count} at work', atWorkFilter: 'Show only the conversations at work',
     draftTitle: 'What would you like to do?', draftHint: 'Start a task, ask a question, or pick up your work.',
     pairTitle: 'Your Boite, on your phone',
-    pairBody: 'On any of your machines, open Settings, Machines, Add a device, then scan its QR code here.',
+    pairBody: 'On any of your machines, open Settings, Machines and updates, Add a device, then scan its QR code here.',
     pairInstalled: 'Just installed Boite? Add it here too: the iPhone app keeps its connection separately from the browser.',
     pairPrivacy: 'The QR code works once and expires within minutes. This phone then reaches every machine of the group.',
     scanInApp: 'Use the Scan button here rather than the Camera app: the camera opens the link in Safari, which keeps a connection of its own.',

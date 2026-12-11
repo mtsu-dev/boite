@@ -10,9 +10,9 @@ export const fr: Translation = {
     updatePhaseFailed: { check: 'Vérification de version échouée', install: 'Installation échouée' },
     updateSource: { app: 'Application Boite', server: 'Serveur Boite' },
     label: 'Nom de la machine', icon: 'Icône de la machine', icons: { desktop: 'Ordinateur fixe', laptop: 'Portable', phone: 'Téléphone', tablet: 'Tablette', apple: 'Mac', server: 'Serveur', rack: 'Baie', nas: 'NAS', database: 'Base de données', cloud: 'Cloud', cpu: 'Processeur', router: 'Routeur', terminal: 'Terminal', bot: 'Bot', gamepad: 'Console', tv: 'Télé', house: 'Maison' }, link: "Lien d'une autre machine", add: 'Ajouter une machine', adding: 'Connexion', connect: 'Connecter',
-    addHint: "Sur une machine de votre groupe, ouvrez Réglages, Machines, Ajouter un appareil, copiez le lien et collez-le ici.",
+    addHint: "Sur une machine de votre groupe, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil, copiez le lien et collez-le ici.",
     scan: 'Scanner le code', pasteLink: 'Coller le lien', scanTitle: 'Scannez le code',
-    scanHint: "Sur l'une de vos machines, ouvrez Réglages, Machines, Ajouter un appareil et visez son QR code avec la caméra.",
+    scanHint: "Sur l'une de vos machines, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil et visez son QR code avec la caméra.",
     scanStarting: 'Démarrage de la caméra', scanClose: 'Fermer la caméra',
     scanErrors: {
       insecure: "La caméra demande une adresse HTTPS. Ouvrez Boite par son adresse HTTPS, ou collez le lien.",

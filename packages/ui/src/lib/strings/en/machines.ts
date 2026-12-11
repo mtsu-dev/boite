@@ -8,9 +8,9 @@ export const strings = {
     updatePhaseFailed: { check: 'Version check failed', install: 'Installation failed' },
     updateSource: { app: 'Boite desktop app', server: 'Boite server' },
     label: 'Machine name', icon: 'Machine icon', icons: { desktop: 'Desktop', laptop: 'Laptop', phone: 'Phone', tablet: 'Tablet', apple: 'Mac', server: 'Server', rack: 'Server rack', nas: 'NAS', database: 'Database', cloud: 'Cloud', cpu: 'Processor', router: 'Router', terminal: 'Terminal', bot: 'Bot', gamepad: 'Game console', tv: 'TV', house: 'Home' }, link: 'Link from another machine', add: 'Add machine', adding: 'Connecting', connect: 'Connect',
-    addHint: 'On a machine of your group, open Settings, Machines, Add a device, copy the link and paste it here.',
+    addHint: 'On a machine of your group, open Settings, Machines and updates, Add a device, copy the link and paste it here.',
     scan: 'Scan the code', pasteLink: 'Paste the link', scanTitle: 'Scan the code',
-    scanHint: 'On any of your machines, open Settings, Machines, Add a device and point the camera at its QR code.',
+    scanHint: 'On any of your machines, open Settings, Machines and updates, Add a device and point the camera at its QR code.',
     scanStarting: 'Starting the camera', scanClose: 'Close the camera',
     scanErrors: {
       insecure: 'The camera needs an HTTPS address. Open Boite through its HTTPS address, or paste the link.',
