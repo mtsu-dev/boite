@@ -8,6 +8,7 @@ import { Store, store as primaryStore } from '../lib/store.svelte';
 import * as palette from '../lib/palette';
 import * as themePresets from '../lib/theme-presets';
 import { followDesktopOf, setExperiment } from '../lib/experiments';
+import { seedPaletteQuery } from '../lib/palette-typeahead';
 
 let running: Record<string, unknown> | null = null;
 let store: Store;
@@ -610,4 +611,15 @@ test('each colour theme is a row under its own heading, the one in use checked, 
   key('Enter');
   expect(used).toHaveBeenCalledWith('nord');
   expect(store.paletteOpen).toBe(false);
+});
+
+test('a long query is held to the words the search reads, typed, pasted or carried in', async () => {
+  const long = 'zebra '.repeat(500);
+  seedPaletteQuery(long);
+  store.paletteOpen = true;
+  flushSync();
+  await tick(); await tick();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+  expect(input.maxLength).toBe(MESSAGE_SEARCH_QUERY_LIMIT);
+  expect(input.value).toBe(long.slice(0, MESSAGE_SEARCH_QUERY_LIMIT));
 });

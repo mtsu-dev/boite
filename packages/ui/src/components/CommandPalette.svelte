@@ -89,7 +89,7 @@
       if (!store.paletteOpen || !input) return;
       const held = takePaletteKeys();
       previous = held.returnTo ?? focusedElement();
-      if (held.text) query = held.text;
+      if (held.text) query = held.text.slice(0, MESSAGE_SEARCH_QUERY_LIMIT);
       input.focus({ preventScroll: true });
       input.setSelectionRange(query.length, query.length);
     });
@@ -110,6 +110,7 @@
   let mentions = $state.raw<{ machine: Machine; hit: ThreadMessageMatch }[]>([]);
   let mentionsQuery = $state('');
   let searchFailed = $state(false);
+  /** The field holds no more than the core reads (`maxlength`): every section ranks the same bounded words. */
   const mentionQuery = $derived(query.slice(0, MESSAGE_SEARCH_QUERY_LIMIT));
   const searchTerms = $derived(messageSearchTerms(mentionQuery));
   const mentionTerms = $derived(messageSearchTerms(mentionsQuery));
@@ -486,6 +487,7 @@
         <input
           bind:this={input}
           bind:value={query}
+          maxlength={MESSAGE_SEARCH_QUERY_LIMIT}
           placeholder={strings.palette.placeholder}
           aria-label={strings.palette.placeholder}
           autocomplete="off"
