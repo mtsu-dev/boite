@@ -76,11 +76,15 @@
   let pairs = $derived(pairPermissions(parts));
   /** The permission each paired call was asked under, by the call's index. */
   let asked = $derived(new Map([...pairs].map(([at, call]) => [call, parts[at] as PermissionStep])));
-  /** Waiting permissions: each one's command row stands for its call, under the run, with Deny and Allow once. */
-  let waiting = $derived(parts.filter((part): part is PermissionStep => part.type === 'permission' && part.decision === null));
+  /**
+   * Asks drawn under the run, never folded in it: a waiting one, whose card
+   * stands for its call, and an answered one with no call to carry its shield,
+   * so a run of them reads Allowed, Denied or Not answered, not Thinking.
+   */
+  let asks = $derived(parts.filter((part, index): part is PermissionStep => part.type === 'permission' && (part.decision === null || !pairs.has(index))));
   type Step = { part: ActivityPart; index: number };
   let steps = $derived(parts.flatMap((part, index): Step[] => {
-    if (part.type === 'permission') return part.decision !== null && !pairs.has(index) ? [{ part, index }] : [];
+    if (part.type === 'permission') return [];
     if (part.type === 'tool') return asked.get(index)?.decision === null ? [] : [{ part, index }];
     return thinkingShown(part, isLive(index)) ? [{ part, index }] : [];
   }));
@@ -237,7 +241,7 @@
     </div>
   </div>
 {/if}
-{#each waiting as part (part.requestId)}
+{#each asks as part (part.requestId)}
   <div class="waiting" class:after={steps.length > 0}>{@render ask(part)}</div>
 {/each}
 
