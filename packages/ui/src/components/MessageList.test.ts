@@ -2179,3 +2179,36 @@ test('mounting a thread with a pending messageSearchJump lands on the target mes
     (globalThis as { Highlight?: unknown }).Highlight = prevHighlight;
   }
 });
+
+test('a message search mark follows the row when its text draws again after the jump', async ({ ready }) => {
+  window.localStorage.clear();
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  await live.open('t-long');
+  const messages = live.openThread!.messages;
+  const target = messages[10]!;
+  const textPart = target.parts.find(part => part.type === 'text')!;
+  const word = (textPart.type === 'text' ? textPart.text : '').match(/[A-Za-z]{4,}/)?.[0] ?? 'scheduler';
+  const painted = new Map<string, { ranges: Range[] }>();
+  const prevCss = (globalThis as { CSS?: unknown }).CSS;
+  const prevHighlight = (globalThis as { Highlight?: unknown }).Highlight;
+  (globalThis as { CSS?: unknown }).CSS = { ...(prevCss as object | undefined), highlights: painted };
+  (globalThis as { Highlight?: unknown }).Highlight = class FakeHighlight {
+    ranges: Range[];
+    constructor(...ranges: Range[]) { this.ranges = ranges; }
+  };
+  try {
+    live.messageSearchJump = { threadId: 't-long', messageId: target.id, query: word };
+    stubLayout(400 * ESTIMATE);
+    running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+    await settle();
+    expect(painted.get('boite-message-search')?.ranges.length).toBeGreaterThan(0);
+    // A long message's markdown lands after the jump: its text nodes are new, the mark is drawn on them again.
+    const part = document.querySelector<HTMLElement>(`[data-mid="${target.id}"] [data-testid=text-part]`)!;
+    part.replaceChildren(document.createTextNode(`drawn again: ${word}`));
+    await vi.waitFor(() => expect(painted.get('boite-message-search')?.ranges[0]?.startContainer.isConnected).toBe(true));
+    expect(painted.get('boite-message-search')?.ranges[0]?.toString()).toBe(word);
+  } finally {
+    (globalThis as { CSS?: unknown }).CSS = prevCss;
+    (globalThis as { Highlight?: unknown }).Highlight = prevHighlight;
+  }
+});

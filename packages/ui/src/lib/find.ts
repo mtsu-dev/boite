@@ -86,10 +86,15 @@ export function messageSearchPosition(message: Message, terms: MessageSearchTerm
   }
 }
 
-export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[], selector = '[data-testid="text-part"], .part[data-kind="text"]'): void {
-  if (typeof CSS === 'undefined' || !('highlights' in CSS) || typeof Highlight === 'undefined') return;
+/**
+ * Marks a search's words in a row's text and returns the first, for the caller to bring into view: a long message
+ * opens at its top, its words screens below. A part inside another matched part is read once, with it.
+ */
+export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[], selector = '[data-testid="text-part"], .part[data-kind="text"]'): Range | null {
   const ranges: Range[] = [];
   for (const part of root.querySelectorAll(selector)) {
+    const outer = part.parentElement?.closest(selector);
+    if (outer && root.contains(outer)) continue;
     const nodes: { node: Node; start: number; end: number }[] = [];
     let text = '';
     const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
@@ -111,8 +116,11 @@ export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[]
       ranges.push(range);
     }
   }
-  if (ranges.length) CSS.highlights.set(MESSAGE_SEARCH, new Highlight(...ranges));
-  else CSS.highlights.delete(MESSAGE_SEARCH);
+  if (typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined') {
+    if (ranges.length) CSS.highlights.set(MESSAGE_SEARCH, new Highlight(...ranges));
+    else CSS.highlights.delete(MESSAGE_SEARCH);
+  }
+  return ranges[0] ?? null;
 }
 
 export function clearMessageSearch(): void {
