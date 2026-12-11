@@ -45,6 +45,7 @@ export const fr: Translation = {
       commandRequired: 'Écrivez une commande après !.',
       textOnly: 'Les commandes acceptent seulement du texte. Retirez les pièces jointes et les références de prévisualisation.',
       editing: 'Terminez ou annulez la modification du message avant de lancer une commande.',
+      busy: "Ce fil fait déjà tourner {max} commandes. Attendez qu'une se termine.",
       offline: 'Reconnectez cette machine avant de lancer une commande.'
     }
   }

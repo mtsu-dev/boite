@@ -1,10 +1,21 @@
-import type { Message, ThreadId } from '@boite/contracts';
+import { MAX_THREAD_RUNS, type Message, type ThreadId } from '@boite/contracts';
+import { RpcFailure } from './client';
 import { canRun, shellCommandOf } from './user-run';
 
 export { canRun, shellCommandOf };
 import { errorText } from './errors';
-import { strings } from './strings';
+import { fill, strings } from './strings';
 import type { Store } from './store.svelte';
+
+function busyText(): string {
+  return fill(strings.terminal.run.busy, { max: String(MAX_THREAD_RUNS) });
+}
+
+/** The core's refusal of a run past `MAX_THREAD_RUNS` at once, started from another window say, in the user's words. */
+function refusalText(reason: unknown): string {
+  const field = reason instanceof RpcFailure ? (reason.data as { field?: unknown } | undefined)?.field : undefined;
+  return field === 'running' ? busyText() : errorText(reason);
+}
 
 export interface PendingRun { threadId: ThreadId; runId: string; messageId: string; command: string; stopping: boolean }
 
@@ -38,11 +49,13 @@ export class ComposerRun {
     const client = store.client!, threadId = thread!.id;
     // The arrived ones go: what stays waits for its message.
     this.pending = this.waiting(threadId, thread!.messages).concat(this.pending.filter(run => run.threadId !== threadId));
+    // The core would refuse one more: it stays in the box, as any refusal here.
+    if (this.waiting(threadId, thread!.messages).length >= MAX_THREAD_RUNS) { store.error = busyText(); return true; }
     store.editComposerText(key, '');
     void client.call('terminals.run', { threadId, command }).then(({ runId, messageId }) => {
       if (store.client === client) this.pending = [...this.pending, { threadId, runId, messageId, command, stopping: false }];
     }, reason => {
-      store.error = errorText(reason);
+      store.error = refusalText(reason);
       // Refused: the command comes back to the box, unless something was written there since.
       if (!store.composerStates[key]?.text) store.editComposerText(key, prompt);
     });

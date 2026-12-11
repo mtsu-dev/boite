@@ -3161,6 +3161,35 @@ test('a ! command can be stopped from above the box, and a paired device keeps i
   expect(call.mock.calls.some(([method]) => method === 'terminals.run' || method === 'turns.start' || method === 'turns.steer')).toBe(false);
 });
 
+test('a fifth ! command at once stays in the box with a sentence, here or refused by the core', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const busy = 'This conversation already runs 4 commands. Wait for one to end.';
+  for (const name of ['A', 'B', 'C', 'D']) {
+    await type(`!sleep 30; echo ${name}`);
+    press('Enter');
+    await waitFor(() => input().value === '');
+  }
+  await waitFor(() => document.querySelectorAll('[data-testid=composer-run]').length === 4);
+  const original = store.client!.call.bind(store.client!);
+  const call = vi.spyOn(store.client!, 'call');
+  await type('!sleep 30; echo E');
+  press('Enter');
+  await waitFor(() => store.error === busy);
+  expect(input().value).toBe('!sleep 30; echo E');
+  expect(call.mock.calls.some(([method]) => method === 'terminals.run')).toBe(false);
+  for (const stop of document.querySelectorAll<HTMLButtonElement>('[data-testid=composer-run-stop]')) stop.click();
+  await waitFor(() => document.querySelectorAll('[data-testid=composer-run]').length === 0);
+  // Four started from another window: the core's refusal reads the same, never its method's name.
+  store.error = null;
+  call.mockImplementation(((method: string, params: never) => method === 'terminals.run'
+    ? Promise.reject(new RpcFailure({ code: RpcErrorCode.Refused, message: 'terminals.run runs at most 4 commands per thread at once', data: { field: 'running', expected: 'fewer than 4' } }))
+    : original(method as never, params)) as typeof original);
+  await type('!sleep 30; echo F');
+  press('Enter');
+  await waitFor(() => store.error === busy);
+  await waitFor(() => input().value === '!sleep 30; echo F');
+});
+
 test('on a phone the ! command and its output fit the width', async () => {
   const restore = phoneWidth();
   try {

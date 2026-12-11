@@ -49,6 +49,7 @@ export const strings = {
       commandRequired: 'Type a command after !.',
       textOnly: 'Commands take text only. Remove attachments and preview references first.',
       editing: 'Finish or cancel the message edit before running a command.',
+      busy: 'This conversation already runs {max} commands. Wait for one to end.',
       offline: 'Reconnect this machine before running a command.'
     }
   }
