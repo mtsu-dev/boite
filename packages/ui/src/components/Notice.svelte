@@ -70,7 +70,8 @@
   {#if actions}<span class="actions">{@render actions()}</span>{/if}
   </div>
   {#if ondismiss}
-    <button type="button" class="icon-button small dismiss" data-testid={dismissId} aria-label={strings.common.dismiss} title={strings.common.dismiss} onclick={ondismiss}><X size={14} /></button>
+    <!-- An X closes: "dismiss" reads as "ignore" in French, which this is not. -->
+    <button type="button" class="icon-button small dismiss" data-testid={dismissId} aria-label={strings.common.close} title={strings.common.close} onclick={ondismiss}><X size={14} /></button>
   {/if}
 </div>
 

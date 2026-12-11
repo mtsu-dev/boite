@@ -201,3 +201,11 @@ test('a floating memory card goes on Escape from one of its buttons', () => {
   configure.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   expect(ondismiss).toHaveBeenCalledTimes(1);
 });
+
+test('the card\'s X is a close button in French too', async () => {
+  await setLocaleSetting('fr');
+  mounted = mount(MemoryRow, { target: document.body, props: { event: { threadId: 't', kind: 'killed', reason: 'machine', limitBytes: 1048576, state: 'critical', at: 1 }, ondismiss: () => {} } });
+  flushSync();
+  const close = document.querySelector<HTMLButtonElement>('[data-testid=memory-row-dismiss]')!;
+  expect([close.title, close.getAttribute('aria-label')]).toEqual(['Fermer', 'Fermer']);
+});
