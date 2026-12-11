@@ -169,6 +169,7 @@ export const strings = {
     compactBusy: 'Wait for the current turn to finish',
     compactUnavailable: 'This agent has not advertised context compaction',
     compactNoSession: 'Send a message before compacting',
+    compactHint: 'The agent swaps the conversation so far for a summary, which frees context. Every message stays here to read.',
     newBadge: 'new',
     lockedHint: 'A thread keeps its provider and account',
     /** The model menu's provider name when it has several accounts: the button that lists them. */

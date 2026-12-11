@@ -135,6 +135,7 @@ export const fr: Translation = {
     compactBusy: 'Attendez la fin du tour en cours',
     compactUnavailable: "Cet agent n'a pas annoncé de compactage du contexte",
     compactNoSession: 'Envoyez un message avant de compacter',
+    compactHint: "L'agent remplace la conversation jusqu'ici par un résumé, ce qui libère du contexte. Chaque message reste lisible ici.",
     newBadge: 'nouveau',
     lockedHint: 'Un fil garde son fournisseur et son compte',
     switchAccount: 'Changer de compte',
