@@ -158,3 +158,19 @@ test('on a phone a mouse over the "i" opens no sheet, and a click pins it open p
     window.matchMedia = before;
   }
 });
+
+test('Tab onto the "i" opens nothing; Enter, as a click, opens its text', () => {
+  const button = mountTip();
+  // A keyboard focus reaches the button as focus-visible does in a browser.
+  const matches = button.matches.bind(button);
+  button.matches = ((selector: string) => selector === ':focus-visible' || matches(selector)) as typeof button.matches;
+  button.focus();
+  button.dispatchEvent(new FocusEvent('focus'));
+  flushSync();
+  expect(bubble()).toBeNull();
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  // A browser turns Enter on a button into its click.
+  button.click();
+  flushSync();
+  expect(bubble()?.textContent).toContain('A toast when a thread finishes.');
+});

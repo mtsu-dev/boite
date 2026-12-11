@@ -25,6 +25,7 @@ export const fr: Translation = {
     profiles: 'Modèles suggérés',
     profilesHint: "L'agent les voit par leur nom. Ajoutez-en un pour suggérer un modèle et un niveau de réflexion pour un type de tâche.",
     empty: "Aucun sous-agent pour l'instant. Demandez à l'agent de répartir le travail : chaque sous-agent apparaît ici, et l'ouvrir montre son propre fil.",
+    councilElsewhere: 'Les membres du conseil de cette conversation répondent dans son salon.',
     addProfile: 'Ajouter un modèle',
     profileName: 'Modèle {count}',
     profileLabel: 'Modèle du sous-agent',

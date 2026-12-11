@@ -40,6 +40,27 @@ async function close(shown: Awaited<ReturnType<typeof show>>): Promise<void> {
   shown.store.detach(); shown.client.close(); document.body.innerHTML = ''; window.localStorage.clear();
 }
 
+test('a conversation whose only helpers are a council says its members answer in the salon, and opens it', async () => {
+  const client = new FakeClient({ delayMs: 0, councilDemo: true });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  await store.open('t-council');
+  store.panel.open('agents');
+  const shown = { client, store, component: {} };
+  await render(shown);
+  try {
+    await settle();
+    expect(document.querySelector('[data-testid=delegation-empty]')).not.toBeNull();
+    expect(document.querySelector('[data-testid=delegation-council]')!.textContent).toContain('answer in its salon');
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-council-open]')!.click();
+    flushSync();
+    expect(store.panel.active?.kind).toBe('council');
+  } finally {
+    await close(shown);
+  }
+});
+
 test('a conversation that handed nothing out shows a title and one sentence on how subagents start', async () => {
   const shown = await show({ delayMs: 0 });
   try {

@@ -5,7 +5,8 @@
 
 <script lang="ts">
   // The explanation behind a setting, one "i" away. A mouse shows it on hover,
-  // a finger or a click pins it open, Escape or a press elsewhere puts it away.
+  // a finger, a click or Enter pins it open, Escape or a press elsewhere puts it away.
+  // Tabbing past the "i" opens nothing: its name shows (lib/focus-names.ts), its text waits for Enter.
   // Screen readers get it as the button's description while it is shown, and
   // the button names what it explains, so nothing hides from them.
   import { Info } from '@lucide/svelte';
@@ -130,7 +131,6 @@
   {onclick}
   {onpointerenter}
   {onpointerleave}
-  onfocus={(event) => { if (event.currentTarget.matches(':focus-visible')) open(); }}
   onblur={() => { if (!pinned) tip.hide(); }}
 >
   <Icon size={14} strokeWidth={1.75} />{@render children?.()}

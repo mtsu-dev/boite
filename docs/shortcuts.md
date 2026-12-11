@@ -3,9 +3,6 @@
 Most actions in Boite have a keyboard shortcut, and you can change any of
 them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 
-When Tab or an arrow key lands on a button drawn as an icon, such as Send or
-the context meter, its name shows just above it, as when the mouse rests on it.
-
 ## Default shortcuts
 
 | Shortcut | What it does |
@@ -57,6 +54,11 @@ opens Settings, Keyboard, and while the chat shows a message box, its model,
 effort, permissions and Attach files are there. On a phone showing the thread
 list, the commands of the thread left open behind it are not offered. The
 Keyboard page is the computer owner's: a paired device does not show it.
+
+Tab moves through the buttons. When Tab or an arrow key lands on a button
+drawn as an icon alone, such as Send or the context meter, its name shows
+beside it, as its tooltip does under the mouse. An
+"i" beside a setting opens its explanation on Enter, not as Tab passes it.
 
 ## Change a shortcut
 

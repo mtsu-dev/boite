@@ -57,6 +57,9 @@ date beside its time.
   dropped: a member keeps only the replies it finished in this round, and one
   with none is absent from it.
 - Stop the council ends it. A round under way then sends nothing back.
+- What you type in the salon stays there, like a conversation's draft, when
+  you close the panel or restart the app. A message not sent before the
+  council ended stays readable under the notice until you dismiss it.
 
 ## The scores
 

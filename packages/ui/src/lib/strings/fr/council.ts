@@ -39,6 +39,7 @@ export const fr: Translation = {
     tooLong: 'Trop long : {max} caractères au maximum.',
     offline: 'Pas de connexion à cette machine : envoyez-le une fois reconnectée.',
     over: 'Le salon n’accepte plus de messages.',
+    unsent: 'Non envoyé : le conseil s’est terminé avant.',
     loading: 'Chargement du conseil',
     missing: 'Ce conseil n’existe plus.',
     unavailable: 'Cette machine ne répond pas encore pour les conseils : mettez Boite à jour dessus.',
