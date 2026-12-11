@@ -111,9 +111,15 @@ card's Open button opens the page in the conversation's browser.
 Settings, Browser, Browser profiles lists the profiles:
 
 - Add profile creates one, named in at most 40 characters; a longer name
-  says so under the field. Open new tabs here picks the profile new tabs use.
+  says so under the field. Default and Private, in any language the app
+  shows them in, stay the built-in profiles' names. Open new tabs here picks
+  the profile new tabs use.
+- Rename edits a profile's name in its row; Cancel or Escape keeps the old
+  one.
 - Engine, on every profile, Default included, picks the browser the agents
-  use in it: App window or Chrome. See [On Windows](#on-windows).
+  use in it: App window or Chrome. See [On Windows](#on-windows). On a
+  machine whose agent browser is always Chrome, the row reads Engine: Chrome
+  with no choice.
 - User-Agent, on a profile you created that runs in Chrome, appends a marker
   to the browser's identity or replaces it. It applies the next time that
   profile's browser starts. Default and Private keep the browser's own

@@ -64,12 +64,16 @@
   let draftTooLong = $derived(tooLong(draft));
   let renameTooLong = $derived(renaming === null ? '' : tooLong(renamed));
   let ready = $derived(browserProfiles.source?.settings != null);
+  /** Only the Windows desktop app hosts `app` tabs: elsewhere every profile runs in Chrome, so no choice is offered. */
+  let chromeOnly = $derived(!!browserProfiles.source?.core && browserProfiles.source.core.os !== 'windows');
+  /** The built-in profiles show under their names in the app's language, which a profile cannot take either. */
+  const reserved = (name: string): boolean => [s.default, s.private].some(shown => shown.toLocaleLowerCase() === name.trim().toLocaleLowerCase());
 
   /** The list as the core would store it, or why not. */
-  function checked(profiles: BrowserProfile[]): BrowserProfile[] | null {
+  function checked(profiles: BrowserProfile[], name: string): BrowserProfile[] | null {
     const result = checkSettingsPatch({ browserProfiles: profiles });
-    if (!result.ok) {
-      problem = profiles.length > BROWSER_PROFILES_MAX ? fill(s.tooMany, { count: String(BROWSER_PROFILES_MAX) }) : s.invalidName;
+    if (!result.ok || reserved(name)) {
+      problem = profiles.length > BROWSER_PROFILES_MAX ? fill(s.tooMany, { count: String(BROWSER_PROFILES_MAX) }) : fill(s.invalidName, { default: s.default, private: s.private });
       return null;
     }
     problem = '';
@@ -84,7 +88,7 @@
   async function add(event: Event): Promise<void> {
     event.preventDefault();
     const profile = { id: newProfileId(), name: draft };
-    if (await save(profiles => checked([...profiles, profile]))) draft = '';
+    if (await save(profiles => checked([...profiles, profile], profile.name))) draft = '';
   }
 
   const engineName = (engine: BrowserEngine): string => (engine === 'app' ? s.engineApp : s.engineChrome);
@@ -111,14 +115,19 @@
     event.preventDefault();
     const id = renaming;
     const name = renamed;
-    if (await save(profiles => checked(profiles.map(profile => profile.id === id ? { ...profile, name } : profile)))) renaming = null;
+    if (await save(profiles => checked(profiles.map(profile => profile.id === id ? { ...profile, name } : profile), name))) renaming = null;
+  }
+
+  function cancelRename(): void {
+    renaming = null;
+    problem = '';
   }
 
   function renameKey(event: KeyboardEvent): void {
     if (event.key !== 'Escape') return;
+    event.preventDefault();
     event.stopPropagation();
-    renaming = null;
-    problem = '';
+    cancelRename();
   }
 
   /**
@@ -139,6 +148,8 @@
       danger: true
     });
     if (!sure) return;
+    // A rename left open would stay on the row that takes the deleted one's place.
+    renaming = null;
     busy = true;
     problem = '';
     rightPanel.closeProfile(profile.id);
@@ -164,7 +175,9 @@
           <form class="rename" onsubmit={rename}>
             <input bind:this={field} bind:value={renamed} aria-label={fill(s.renameLabel, { name: profile.name })} aria-invalid={renameTooLong !== ''} data-testid="browser-profile-rename-input" onkeydown={renameKey} />
             <button type="submit" class="small" disabled={busy || renameTooLong !== ''}>{strings.common.save}</button>
+            <button type="button" class="small ghost" data-testid="browser-profile-rename-cancel" onclick={cancelRename}>{strings.common.cancel}</button>
           </form>
+          {#if renameTooLong || problem}<p class="problem row-problem" role="alert" data-testid="browser-profile-rename-error">{renameTooLong || problem}</p>{/if}
         {:else}
           <span class="what">
             <span class="name" title={profile.name}>{profile.name}</span>
@@ -180,8 +193,13 @@
             <button type="button" class="small ghost" data-testid="browser-profile-rename" disabled={busy || !ready} onclick={() => void startRename(profile)}>{strings.common.rename}</button>
             <button type="button" class="small ghost danger" data-testid="browser-profile-delete" disabled={busy || !ready} onclick={() => void remove(profile)}>{strings.common.delete}</button>
           {/if}
-          <Menu items={BROWSER_ENGINES.map((id) => ({ id, label: engineName(id), checked: id === engine, radio: true }))} onpick={(id) => void pickEngine(profile.id, id as BrowserEngine)} label={fill(s.engineLabel, { name: profile.name })} variant="ghost" placement="bottom" disabled={busy || !ready || editingAgent === profile.id} testid="browser-profile-engine"><span class="ui-label">{fill(s.engine, { name: engineName(engine) })}</span><ChevronDown size={13} aria-hidden="true" /></Menu>
-          {#if !builtIn && engine === 'chrome'}
+          {#if chromeOnly}
+            <span class="engine ui-label" data-testid="browser-profile-engine-fixed">{fill(s.engine, { name: s.engineChrome })}</span>
+          {:else}
+            <!-- No tooltip: it would sit on the list's first option. -->
+            <Menu items={BROWSER_ENGINES.map((id) => ({ id, label: engineName(id), checked: id === engine, radio: true }))} onpick={(id) => void pickEngine(profile.id, id as BrowserEngine)} label={fill(s.engineLabel, { name: profile.name })} titled={false} variant="ghost" placement="bottom" align="end" disabled={busy || !ready || editingAgent === profile.id} testid="browser-profile-engine"><span class="ui-label">{fill(s.engine, { name: engineName(engine) })}</span><ChevronDown size={13} aria-hidden="true" /></Menu>
+          {/if}
+          {#if !builtIn && (engine === 'chrome' || chromeOnly)}
             <BrowserUserAgent {profile} disabled={busy || !ready} bind:open={() => editingAgent === profile.id, (open) => { editingAgent = open ? profile.id : editingAgent === profile.id ? null : editingAgent; }} />
           {/if}
         {/if}
@@ -192,8 +210,8 @@
     <input id="{uid}-name" bind:value={draft} aria-label={s.addLabel} placeholder={s.addPlaceholder} aria-invalid={draftTooLong !== ''} data-testid="browser-profile-name" />
     <button type="submit" disabled={busy || !ready || draft.trim() === '' || draftTooLong !== ''} data-testid="browser-profile-add">{s.add}</button>
   </form>
-  {#if draftTooLong || renameTooLong}<p class="problem" role="status" data-testid="browser-profile-too-long">{renameTooLong || draftTooLong}</p>{/if}
-  {#if problem}<p class="problem" role="alert" data-testid="browser-profile-error">{problem}</p>{/if}
+  {#if draftTooLong}<p class="problem" role="status" data-testid="browser-profile-too-long">{draftTooLong}</p>{/if}
+  {#if problem && renaming === null}<p class="problem" role="alert" data-testid="browser-profile-error">{problem}</p>{/if}
   {#if notice}<p class="notice" role="status" data-testid="browser-profile-notice">{notice}</p>{/if}
 </SettingsSection>
 
@@ -221,6 +239,8 @@
   li :global(.menu .trigger.ghost) { width: auto; max-width: 100%; padding: 0 8px; font-size: var(--text-sm); }
   li :global(.menu .trigger .ui-label) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .danger { color: var(--color-danger); }
+  .engine { padding: 0 8px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  .row-problem { flex-basis: 100%; margin: 0 0 4px; }
   form { display: flex; gap: 8px; align-items: center; margin: 0; }
   .rename { flex: 1; min-width: 0; }
   form input { flex: 1; min-width: 0; }
