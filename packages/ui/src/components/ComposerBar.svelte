@@ -323,7 +323,7 @@
 
 <svelte:window onstorage={(event) => { if (event.key === VOICE_STORAGE_KEY || event.key === null) voice.load(); }} />
 
-<div class="bar" bind:this={bar}>
+<div class="bar" data-composer-bar bind:this={bar}>
   <!-- One "+" at the start: files, a file mention, a command and the draft's worktree. -->
   {#key `${key}:${store.draft?.projectId ?? ''}`}
   <ComposerOptions bind:this={options} worktree={!answering && store.draft && draftRepository ? store.draft.worktree : null} {canAttach} attachKey={store.keyLabel('composer-attach')} onattach={() => picker?.click()} onattachfolder={folders ? () => folderPicker?.click() : undefined} onworktree={() => store.setDraftWorktree(!store.draft?.worktree)} {onmention} {oncommand} />

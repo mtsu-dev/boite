@@ -441,6 +441,25 @@ test('on a touch keyboard Enter writes a new line and only the button sends', as
   expect(send.mock.calls[0]![0]).toBe('first line');
 });
 
+test('a click on the card beside the field or between the chips puts the caret in the field', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const card = query<HTMLElement>('[data-testid=composer]');
+  for (const target of [card, query<HTMLElement>('[data-composer-bar]')]) {
+    card.focus();
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    target.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input());
+  }
+  // A chip keeps its own press.
+  card.focus();
+  const chip = query<HTMLElement>('[data-composer-bar] button');
+  const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+  chip.dispatchEvent(press);
+  expect(press.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(card);
+});
+
 test('the card the script focuses on a touch screen lights its ring only after a key, never after a tap', async ({ app: _app }) => {
   await openIdle('t-trace');
   const card = query<HTMLElement>('[data-testid=composer]');

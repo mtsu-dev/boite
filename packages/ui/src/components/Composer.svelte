@@ -704,6 +704,19 @@
     track();
   }
 
+  /**
+   * A press on the card's bare surface, beside the field or between the chips, lands in the field. The card holds a
+   * focus of its own for a touch screen's script (`focusInitial`): a click there took it, lit the ring, and every key
+   * after it went nowhere.
+   */
+  function reach(event: MouseEvent) {
+    const target = event.target as Element;
+    if (event.button !== 0 || !box || stopped || accountGone || target.closest('button, a, input, textarea, select, label, [role], [tabindex], [contenteditable]') !== shell) return;
+    if (target !== shell && !target.closest('[data-composer-bar]')) return; // Text in the deck above stays selectable.
+    event.preventDefault();
+    box.focus();
+  }
+
   function onkeydown(event: KeyboardEvent) {
     keys.pressed(event.timeStamp);
     if (event.isComposing) return;
@@ -778,7 +791,7 @@
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
+  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={reach} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
     if (event.target !== event.currentTarget || event.key !== 'Escape') return;
     // The touch focus target shares the box's Escape handling, including pending questions.
     onkeydown(event);
