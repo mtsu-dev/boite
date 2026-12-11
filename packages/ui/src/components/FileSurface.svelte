@@ -378,7 +378,7 @@
     {#if content?.kind === 'text' && (content.language || language)}
       <span class="meta ui-label" data-testid="file-language">{content.language ?? language}</span>
     {/if}
-    {#if content}<span class="meta ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
+    {#if content}<span class="meta size ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
 
     {#if mentionable}
       <button
@@ -411,6 +411,8 @@
         type="button"
         class="small"
         data-testid="file-save"
+        aria-label={saving ? strings.files.saving : strings.common.save}
+        title={saving ? strings.files.saving : strings.common.save}
         disabled={!dirty || saving}
         onclick={() => void save()}
       >
@@ -473,6 +475,7 @@
         {/if}
         <textarea
         class="text mono"
+        data-own-scroll
         wrap="off"
         spellcheck="false"
         aria-label={strings.files.editorLabel}
@@ -587,6 +590,12 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* In a narrow strip the file's name and Save come first: the type goes,
+     then the size and Save's word, its icon left. */
+  :global(.surface-head.tight) .meta:not(.size),
+  :global(.surface-head.tighter) .meta,
+  :global(.surface-head.tighter) button.small .ui-label { display: none; }
+
   .percent {
     min-width: 40px;
     text-align: center;
@@ -697,6 +706,12 @@
   .text:focus-visible {
     outline: none;
   }
+
+  /* Long lines run past the side: the editor keeps the app's native bars, drawn
+     whether or not the pointer nears them, so a cut line reads as one that
+     continues (the edge thumbs only show near an edge). */
+  :global(:root.edge-scrollbars) .text { scrollbar-width: auto; }
+  :global(:root.edge-scrollbars) .text::-webkit-scrollbar { display: block; width: 10px; height: 10px; }
 
   /* ------------------------------------------------- the read-only line view */
 
