@@ -36,7 +36,6 @@
   let drawer = $state<HTMLElement | undefined>(undefined);
   let height = $state(readHeight());
   let room = $state(window.innerHeight);
-  let visibleHeight = $derived(Math.min(Math.max(height, minHeight), maxHeight()));
   /** Some handle of the drawer is being dragged. Each handle keeps its own state; this only stills the drawer's height transition. */
   let dragging = $state(false);
   let layout = $derived(store.terminalLayout(threadId));
@@ -48,6 +47,7 @@
   let minHeight = $derived(shown !== null && shown.direction === 'column' && shown.panes.length > 1
     ? Math.max(MIN_HEIGHT, CHROME + shown.panes.length * STACKED_PANE)
     : MIN_HEIGHT);
+  let visibleHeight = $derived(Math.min(Math.max(height, minHeight), maxHeight()));
   /** New terminal and the splits stay at a limit, disabled, their tooltip naming it. */
   let multiple = $derived(layout !== null && store.terminalsMultiple());
   let fullThread = $derived(layout === null ? null : store.terminalLimit(threadId, false));
