@@ -104,6 +104,12 @@
 
   let columns = $derived(COLUMNS.map((column) => ({ column, cards: todos.filter((todo) => columnOf(todo) === column) })));
 
+  /** On a phone the board would leave the conversation it opens a sliver: it steps aside, Panel or Ctrl+J brings it back. */
+  function openConversation(id: ThreadId): void {
+    if (narrow || window.matchMedia?.('(pointer: coarse)').matches) store.hideBoard();
+    void store.open(id);
+  }
+
   async function move(todo: Todo, to: Column): Promise<void> {
     // A card whose conversation is being made waits for it: a second move would race the link the start writes.
     if (columnOf(todo) === to || starting.includes(todo.id)) return;
@@ -160,7 +166,7 @@
 
   function pick(todo: Todo, id: string): void {
     if (id.startsWith('move:')) void move(todo, id.slice(5) as Column);
-    else if (id === 'open' && todo.goalThreadId) { if (localWorker(todo)) void store.open(todo.goalThreadId); else selected = foreignWorker(todo) ?? null; }
+    else if (id === 'open' && todo.goalThreadId) { if (localWorker(todo)) openConversation(todo.goalThreadId); else selected = foreignWorker(todo) ?? null; }
     else if (id === 'resume') void resume(todo).catch(e => { error = errorText(e); });
     else if (id === 'remove') remove(todo);
   }

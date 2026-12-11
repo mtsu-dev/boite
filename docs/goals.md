@@ -103,6 +103,8 @@ review and Done. Every conversation of the project shows the same board.
   the card back as it was, with its column and conversation.
 - On a phone, or when the board is too narrow for four columns, it shows one
   column per screen: swipe between them, or tap a dot under the board.
+  Open its conversation closes the board there, so the conversation gets the
+  screen.
 - Moving a card back to To do unlinks its conversation, which goes on by
   itself.
 - A card that reads Goal not running has lost its goal. Start its goal, in its

@@ -170,6 +170,11 @@ test('a phone swipes the board one column a screen, a dot per column, and reache
     await pick('Ship the changes surface', 'move:done');
     expect(texts('done')).toContain('Ship the changes surface');
     expect(dots.map(dot => dot.getAttribute('aria-selected'))).toEqual(['false', 'false', 'false', 'true']);
+    // Its conversation gets the screen: the board steps aside rather than covering it.
+    store.showBoard();
+    await pick('Dark theme for the settings page', 'open');
+    await vi.waitFor(() => expect(store.openThread?.id).toBe('t-board-dark'));
+    expect(store.boardShown).toBe(false);
   } finally {
     unmount(component);
   }
