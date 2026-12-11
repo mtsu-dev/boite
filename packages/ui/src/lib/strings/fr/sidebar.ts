@@ -15,6 +15,8 @@ export const fr: Translation = {
     threadListRetrying: 'Rechargement des conversations de {machine}.',
     projectDoneThreads: '{project} : {count} terminés',
     projectArchivedThreads: '{project} : {count} archivés',
+    projectDoneThreadsOne: '{project} : 1 terminé',
+    projectArchivedThreadsOne: '{project} : 1 archivé',
     idleProjects: 'Aucun fil',
     workingProjects: 'En cours',
     workingProjectsHint: 'Tous les fils de ces projets sont au travail. Un projet redescend dès que l’un d’eux a besoin de vous.',

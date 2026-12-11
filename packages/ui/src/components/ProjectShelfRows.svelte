@@ -141,7 +141,7 @@
           </button>
           {#each kept as list (list)}
             {@const count = archiveCount(project, list)}
-            {@const listLabel = fill(list === 'done' ? strings.sidebar.projectDoneThreads : strings.sidebar.projectArchivedThreads, { count: String(count), project: projectName(project) })}
+            {@const listLabel = fill(list === 'done' ? (count === 1 ? strings.sidebar.projectDoneThreadsOne : strings.sidebar.projectDoneThreads) : count === 1 ? strings.sidebar.projectArchivedThreadsOne : strings.sidebar.projectArchivedThreads, { count: String(count), project: projectName(project) })}
             <button type="button" class="ghost counter {list}" class:active={projectGroupOpen(entry, list)} data-testid="project-{list}-toggle" data-count={count}
               title={listLabel} aria-label={listLabel} aria-expanded={projectGroupOpen(entry, list)} aria-controls="{controls}-{list}"
               onclick={() => toggleProjectGroup(entry, list)}>
