@@ -589,7 +589,7 @@ test('typed confirmation supports Enter and cancellation restores focus', async 
   expect(await deletion).toBe(true);
 });
 
-test('the sidebar folded, the title bar Activity carries the news dot, opens Activity and reads one card at a time', async () => {
+test('the sidebar folded, the title bar Activity carries the news dot, opens Activity and dismisses one card at a time', async () => {
   await mountOnFake('/?fake=1&announcements=seed&contactNotice=0');
   try {
     store.sidebarCollapsed = true;
@@ -605,8 +605,8 @@ test('the sidebar folded, the title bar Activity carries the news dot, opens Act
     expect(inbox.open).toBe(true);
     expect(button.getAttribute('aria-current')).toBe('page');
     await waitFor(() => document.querySelector('[data-testid=activity-news] [data-testid=announcement]') !== null);
-    // Opening one card reads that card only.
-    query<HTMLButtonElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-open]').click();
+    // Dismissing one card clears that card only.
+    query<HTMLButtonElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-dismiss]').click();
     await waitFor(() => announcements.unread === 1);
     await waitFor(() => document.getElementById(button.getAttribute('aria-describedby')!)!.textContent === 'News from Boite, 1 unread');
 

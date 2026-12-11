@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
+import { announcements } from '../lib/announcements.svelte';
 import ActivityList from './ActivityList.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -14,10 +15,13 @@ afterEach(async () => {
   mounted = undefined;
   store?.detach(); client?.close();
   workspace.machines = [];
+  announcements.follow(null, false);
+  history.replaceState(null, '', '/');
   document.body.innerHTML = ''; localStorage.clear();
 });
 
-test('Mark all as read empties Activity of failures and news on the core, and leaves what asks the user', async () => {
+test('Mark all as read empties Activity of failures, finished threads and the Boite team\'s news on the core, and leaves what asks the user', async () => {
+  history.replaceState(null, '', '/?announcements=seed');
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
   // The seed's two idle threads become a failure and a thread its agent put toward Done; t-scheduler waits on a question and t-bench on a permission.
@@ -33,9 +37,15 @@ test('Mark all as read empties Activity of failures and news on the core, and le
   await settle();
   const listed = () => [...document.querySelectorAll<HTMLElement>('[data-thread-id]')].map(row => row.dataset.threadId);
   expect(listed()).toEqual(expect.arrayContaining([failed.id, done.id, asks.id, allow.id]));
+  // The news comes after it all, under the updates.
+  await vi.waitFor(async () => { await settle(); expect(document.querySelectorAll('[data-testid=announcement]')).toHaveLength(2); });
+  const news = document.querySelector('[data-testid=activity-news]')!;
+  expect(news.compareDocumentPosition(document.querySelector('[data-testid=activity-updates]')!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  expect(news.nextElementSibling).toBeNull();
 
   document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-all-read]')!.click();
-  await settle();
+  await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=activity-news]')).toBeNull(); });
+  expect(call).toHaveBeenCalledWith('announcements.markRead', { ids: ['seed-release', 'seed-warning'] });
   // Only the question and the permission are left, and nothing else is left to clear.
   expect(new Set(listed())).toEqual(new Set([asks.id, allow.id]));
   expect(document.querySelector('[data-testid=activity-mark-all-read]')).toBeNull();

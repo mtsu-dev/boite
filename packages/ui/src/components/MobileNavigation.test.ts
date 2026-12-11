@@ -376,7 +376,7 @@ test("with two machines the gear names the machine on the threads list only: Act
   expect(document.querySelector('[data-testid=mobile-settings] .dot')).toBeNull();
 });
 
-test("the team's news opens Activity, over Needs you, and marks its tab with a dot, never a number; the header keeps no megaphone", async () => {
+test("the team's news closes Activity, under Needs you, and marks its tab with a dot, never a number; the header keeps no megaphone", async () => {
   // No contact's ask (`contactNotice=0`): once the conversations are cleared, nothing waits.
   history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
   try {
@@ -385,10 +385,10 @@ test("the team's news opens Activity, over Needs you, and marks its tab with a d
     mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
     await vi.waitFor(async () => { await settle(); expect(document.querySelectorAll('[data-testid=mobile-list] [data-testid=announcement]')).toHaveLength(2); });
     expect(document.querySelector('[data-testid=mobile-header] [data-testid=nav-announcements]')).toBeNull();
-    // The news section comes first, before what waits on the user.
+    // The news section comes last, after what waits on the user.
     const news = document.querySelector('[data-testid=activity-news]')!;
     const needs = document.querySelector<HTMLElement>('[data-testid=activity-needs]')!;
-    expect(news.compareDocumentPosition(needs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(news.compareDocumentPosition(needs) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     // The tab's number is what waits, the news left out of it, and its dot keeps back while that number shows.
     const tab = () => document.querySelector<HTMLElement>('[data-testid=mobile-activity]')!;
     const dot = () => tab().querySelector('[data-testid=activity-news-dot]');
@@ -400,11 +400,14 @@ test("the team's news opens Activity, over Needs you, and marks its tab with a d
     expect(badge()).toBeNull();
     expect(dot()).not.toBeNull();
     expect(document.getElementById(tab().getAttribute('aria-describedby')!)!.textContent).toBe('News from Boite, 2 unread');
-    // Opening a card marks only that one read: the dot stays for the other.
+    // Opening a card shows its whole text; dismissing it clears only that one: the dot stays for the other.
     document.querySelector<HTMLElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-open]')!.click();
+    await settle();
+    expect(document.querySelector('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-body]')!.textContent).toContain('\n');
+    document.querySelector<HTMLElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-dismiss]')!.click();
     await vi.waitFor(async () => { await settle(); expect(announcements.unread).toBe(1); });
     expect(dot()).not.toBeNull();
-    expect(document.querySelector('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-body]')!.textContent).toContain('\n');
+    expect(document.querySelectorAll('[data-testid=mobile-list] [data-testid=announcement]')).toHaveLength(1);
   } finally {
     announcements.follow(null, false);
     history.replaceState(null, '', '/');

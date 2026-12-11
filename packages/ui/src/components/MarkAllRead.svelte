@@ -7,15 +7,18 @@
 
   /**
    * Activity's "Mark all as read", on its first line: every failure, stop and
-   * finish leaves the feed, each machine's on its own core; the questions and
-   * permissions stay, since only an answer settles them. Nothing to clear, no
-   * button.
+   * finish leaves the feed, each machine's on its own core, and so does the
+   * Boite team's news (ActivityNews.svelte), loaded only when pressed; the
+   * questions and permissions stay, since only an answer settles them.
+   * Nothing to clear among the threads, no button: a news card has its own
+   * Dismiss.
    */
   let { rows }: { rows: readonly Pick<FeedRow<M>, 'machine' | 'thread' | 'kind'>[] } = $props();
   const readable = $derived(readableThreads(rows));
 
   function markAll() {
     for (const [machine, requests] of readable) void machine.store.markRead(requests);
+    void import('../lib/announcements.svelte').then(module => module.announcements.dismissAll()).catch(() => {});
   }
 </script>
 

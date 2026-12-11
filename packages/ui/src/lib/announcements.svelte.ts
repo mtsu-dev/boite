@@ -1,8 +1,9 @@
 /**
- * The Boite team's messages as Activity's first rows show them
+ * The Boite team's messages as Activity's last section shows them
  * (docs/internals/announcements.md): the list one core fetched for this
  * build, with its read marks, and on the desktop app the move to Release
- * (`appUpdater.movedNotice`) as a local first item. Activity's rows
+ * (`appUpdater.movedNotice`) as a local first item. An item stays in
+ * Activity until it is dismissed, which marks it read. Activity's rows
  * (ActivityNews.svelte) and the dot on every Activity entry
  * (ActivityNewsDot.svelte) read this one feed, so the sidebar foot and the
  * phone's tab show the same dot.
@@ -84,16 +85,24 @@ export class AnnouncementsFeed {
     return [local, ...listed];
   }
 
+  /** What Activity lists: the items not dismissed yet. */
+  get shown(): ShownAnnouncement[] {
+    return this.items.filter(item => !item.read);
+  }
+
   get unread(): number {
-    return this.items.filter(item => !item.read).length;
+    return this.shown.length;
   }
 
-  /** Whether Activity has news to list: a core that answered, or the local item. */
-  get available(): boolean {
-    return this.state !== null || (appUpdater.snapshot.movedToRelease ?? null) !== null;
+  /** Dismisses every item Activity lists, as its Mark all as read clears the updates. */
+  dismissAll(): Promise<void> {
+    return this.markRead(this.shown);
   }
 
-  /** Marks the items opened read: the file's items on the core, the move to Release through the app's updater. */
+  /**
+   * Dismisses these items: read, they leave Activity on every device. The file's items are marked on the core, the move
+   * to Release through the app's updater.
+   */
   async markRead(shown: readonly ShownAnnouncement[]): Promise<void> {
     const unread = shown.filter(item => !item.read);
     if (unread.some(item => item.id === MOVED_ID)) void appUpdater.markMovedSeen();
@@ -104,7 +113,7 @@ export class AnnouncementsFeed {
     try {
       const next = await client.call('announcements.markRead', { ids });
       if (generation === this.#generation) this.state = next;
-    } catch { /* The dot stays; opening it again tries again. */ }
+    } catch { /* The card stays; dismissing it again tries again. */ }
   }
 }
 

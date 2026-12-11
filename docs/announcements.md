@@ -2,13 +2,13 @@
 
 The Boite team sometimes has something to tell everyone who uses the app: a
 new release, a known problem, a change worth knowing about. These messages
-show up at the top of Activity, so nothing interrupts your work.
+show up at the bottom of Activity, so nothing interrupts your work.
 
 ## Reading the messages
 
 Open Activity: the sidebar's Activity button on the desktop, the Activity tab
-at the bottom of a phone. News from Boite is its first section, above what
-needs you. Before your first project and mochi, with the sidebar folded, or
+at the bottom of a phone. News from Boite is its last section, under what
+needs you and the updates. Before your first project and mochi, with the sidebar folded, or
 in a desktop window narrower than a phone, the Activity button sits in the
 title bar, beside Settings.
 
@@ -16,22 +16,22 @@ title bar, beside Settings.
   It is a dot, never a number: news does not add to the count of what waits
   on you, and while that count shows, the dot keeps out of its way.
 - Each message is a card with its date, its title and the first line of its
-  text. A dot on the card means you have not read it yet.
+  text.
 - Press a card to read the whole message, and Read more when it has a link.
   The link opens in your browser. Press it again to fold it.
-- Opening a message marks that one as read, on every device paired with the
-  same Boite: its dot goes away on your phone too. The others stay unread
-  until you open them.
-- The newest message and every unread one show. Earlier news lists the older
-  ones you have read.
-- With no message, Activity has no News from Boite section.
+- A message stays until you dismiss it, as an update stays until you read it:
+  the cross at the end of its first line (it shows when you point at the card,
+  always on a phone), or Mark all as read for every message and update at
+  once. A dismissed message leaves Activity on every device paired with the
+  same Boite, and the dot goes away once none is left.
+- With no message left, Activity has no News from Boite section.
 
 If Boite could not check for new messages (no network, for example), the
 section keeps the last messages it received and says it could not check.
 
 When the app moved you from Nightly to Release by itself
 ([Moved to Release automatically](updates.md#moved-to-release-automatically)),
-the first message says so. Opening it there counts as Got it.
+the first message says so. Dismissing it there counts as Got it.
 
 ## Which messages you see
 

@@ -508,8 +508,6 @@
       <!-- The section's number is the tab's badge: its top rows (a sub-agent counts on its parent) and what contacts ask. -->
       <!-- The amber dot beside "Needs you", as on the desktop page; only updates left, one line says nothing waits. -->
       <!-- The first line carries Mark all as read on its right, whichever line it is, as on the desktop page. -->
-      <!-- The Boite team's news over it all, as on the desktop page; a search lists threads only. -->
-      {#if !query}<Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} />{/snippet}</Deferred>{/if}
       {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
         {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="feed-count">{count(needsCount)}</span></h2>
         {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
@@ -551,6 +549,10 @@
         <p>{entries.length ? strings.mobile.search : strings.mobile.emptyBody}</p>
         {#if listScreen === 'threads' && !entries.length}<button class="primary" data-testid="mobile-first-thread" disabled={draftOwner.connection !== 'ready'} onclick={newThread}><Plus size={16} /><span class="ui-label">{strings.sidebar.newThread}</span></button>{/if}
       </div>
+    {/if}
+    {#if listScreen === 'activity' && !query}
+      <!-- The Boite team's news after it all, under the updates, as on the desktop page; a search lists threads only. -->
+      <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} />{/snippet}</Deferred>
     {/if}
     {/if}
   </section>

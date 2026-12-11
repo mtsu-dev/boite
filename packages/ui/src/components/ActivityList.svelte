@@ -19,7 +19,7 @@
    * Desktop Activity, the main card's page while the rail has it on
    * (App.svelte), as triage in two sections: Needs you (what contacts ask,
    * then the threads that ask or failed), then Updates (finished or stopped
-   * short), each with what it asks, whole, and since when, as the phone's Activity lists them
+   * short), the Boite team's news under them, each with what it asks, whole, and since when, as the phone's Activity lists them
    * (lib/activity-feed.ts), one row per event (ActivityRow.svelte), in the chat's column. Every machine, as the
    * rail's count. It loads on its own, out of the entry chunk.
    */
@@ -69,8 +69,6 @@
   <div class="column">
     <!-- The section names the mark its rows wear: the amber dot beside "Needs you", learned together. -->
     <!-- The first line carries Mark all as read on its right, whichever line it is. -->
-    <!-- The Boite team's news over it all: read, not answered, so outside Needs you (ActivityNews.svelte). -->
-    <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} />{/snippet}</Deferred>
     {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
       {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="count">{count(needsCount)}</span></h2>
       {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
@@ -86,6 +84,9 @@
         {#snippet action()}<button type="button" class="primary" data-testid="activity-new-thread" onclick={newThread}>{strings.sidebar.newThread}</button>{/snippet}
       </EmptyState>
     {/if}
+    <!-- The Boite team's news after it all, under the updates: read, not answered, so outside Needs you, and dismissed
+         as the updates are (ActivityNews.svelte). -->
+    <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} />{/snippet}</Deferred>
   </div>
 </section>
 
@@ -96,9 +97,9 @@
   .activity-page { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; padding: 0 var(--outline-room); outline: none; container: activity / inline-size; }
   /* The thread's own reading measure, centred in the card, so a thread and Activity read at one width and the
      decision pairs stand on one edge; anchored at the card's top as a thread starts at its top. Only the empty
-     state sits in the middle. */
+     state sits in the middle, with the news under it. */
   .column { display: flex; flex-direction: column; gap: 2px; width: 100%; max-width: var(--content); min-height: 100%; margin: 0 auto; padding: var(--space-6) 0 max(var(--space-6), 10vh); }
-  .column:has(:global([data-testid=activity-empty])):not(:has(:global([data-testid=activity-news]))) { justify-content: center; }
+  .column:has(:global([data-testid=activity-empty])) { justify-content: center; }
   /* Every entry, in Needs you and in Updates, is one card: the card's ground, one step over the page (app.css ladder),
      4 px apart. */
   .column > :global(:is(.thread.feed, .contact-row)) { background: var(--color-surface); border-radius: var(--radius-lg); }
@@ -109,7 +110,7 @@
      one aligned column on the cards' right edge. */
   @container activity (min-width: 640px) {
     .column { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-content: start; row-gap: 2px; }
-    .column:has(:global([data-testid=activity-empty])):not(:has(:global([data-testid=activity-news]))) { align-content: center; }
+    .column:has(:global([data-testid=activity-empty])) { align-content: center; }
     .column > :global(*) { grid-column: 1 / -1; }
   }
   /* A section's name over its rows, from the rows' text edge; the next section stands off the last row. */

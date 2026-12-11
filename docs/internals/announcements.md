@@ -101,18 +101,21 @@ fetches for the clients still connected. Row 51 of
 
 Both methods and the event are open to paired devices (`DEVICE_METHODS`,
 `DEVICE_EVENTS`): the text is public, and a phone must clear its own dot. The
-read state is the owner's one list, so reading on the phone clears the dot on
-the desktop too. Agents cannot call them.
+read state is the owner's one list, so dismissing on the phone clears the card
+and the dot on the desktop too. Agents cannot call them.
 
 ## The app
 
-The news lives at the top of Activity: `components/ActivityNews.svelte` is its
-first section on the desktop page (`ActivityList.svelte`) and the phone's
-(`MobileNavigation.svelte`), its cards in the form of Activity's
-(`ContactInboxRows.svelte`) with the kind `news` (`ActivityKind.svelte`). The
-newest item and every unread one show; the older read ones wait behind a fold.
-Opening a card shows its whole text and its link, and marks that one item
-read. There is no button of its own: `components/ActivityNewsDot.svelte` puts
+The news lives at the bottom of Activity: `components/ActivityNews.svelte` is
+its last section on the desktop page (`ActivityList.svelte`) and the phone's
+(`MobileNavigation.svelte`), under the updates and the empty state, its cards
+in the form of Activity's (`ContactInboxRows.svelte`) with the kind `news`
+(`ActivityKind.svelte`). Only the unread items show: read means dismissed.
+Opening a card shows its whole text and its link and changes nothing on the
+core. Its Dismiss button, where a thread card keeps its menu, marks that item
+read with `announcements.markRead`, and Activity's Mark all as read
+(`MarkAllRead.svelte`) marks every listed item read with the threads. There is
+no button of its own: `components/ActivityNewsDot.svelte` puts
 an accent dot on each Activity entry (the sidebar foot's button in
 `SidebarFoot.svelte`, the phone's tab in `MobileTabs.svelte`, and the title
 bar's in `TitleBar.svelte` when no list column shows, before the first project
@@ -128,8 +131,8 @@ and Android apps, the move to Release (`movedToRelease` in the update
 snapshot) as a local first item with the copy of the update card's notice.
 `follow` asks the core once per client and connection round
 (`Store.returns`), however many components follow it, so a reconnect while
-none is mounted still asks again on the next. The cards a reader opened and
-the fold are kept for the client shown: another machine may list the same ids. The local item is marked through
+none is mounted still asks again on the next. The cards a reader opened are
+kept for the client shown: another machine may list the same ids. The local item is marked through
 `app_update_moved_seen`. A core without the method shows no section and no
 dot unless the local item is there.
 

@@ -116,9 +116,9 @@ The Threads tab on a phone shows how many threads are at work across your
 machines. When subagents are at work too, a second, lighter number beside it
 counts them.
 
-Activity lists four things: News from Boite, the questions and permissions
-that wait on you, failures you have not opened, and the threads their agent put
-in Done before you read its last answer (Done by their agent). Such a thread
+Activity lists four things: the questions and permissions that wait on you,
+failures you have not opened, the threads their agent put in Done before you
+read its last answer (Done by their agent), then News from Boite. Such a thread
 stays in your list until you read it, then goes to Done. A turn that only
 finished is not listed: its row in the thread list shows it. A helper's failure
 belongs to the thread that started it, and leaves Activity once that thread is
@@ -128,7 +128,7 @@ A middle click on the Activity button sends the threads under Done by their
 agent to Done on every machine, without opening it. Failures, questions and
 permissions stay, and so does the button's number. On a phone, or without a
 middle button, Mark all as read at the top of Activity does the same and clears
-failures too.
+failures and News from Boite too.
 
 ## Find conversations and messages
 

@@ -24,6 +24,7 @@ const one = <T extends HTMLElement>(testid: string, root: ParentNode = document)
 const all = (testid: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${testid}"]`)];
 const card = (id: string) => document.querySelector<HTMLElement>(`[data-testid=announcement][data-id="${id}"]`)!;
 const openCard = (id: string) => { one<HTMLButtonElement>('announcement-open', card(id))!.click(); flushSync(); };
+const dismiss = (id: string) => { one<HTMLButtonElement>('announcement-dismiss', card(id))!.click(); flushSync(); };
 
 test('a list in flight cannot follow the app to a different machine', async ({ ready, createStore }) => {
   history.replaceState(null, '', '/?announcements=seed');
@@ -81,62 +82,47 @@ test('a reconnect while no reader is mounted, Settings open say, still asks the 
   } finally { unmount(page, { outro: false }); }
 });
 
-test('the cards opened belong to the core shown: another machine listing the same ids shows them closed and unread', async ({ ready }) => {
+test('the cards opened and dismissed belong to the core shown: another machine listing the same ids shows them closed and listed', async ({ ready }) => {
   history.replaceState(null, '', '/?announcements=seed');
   const first = await ready();
   const second = await ready();
   const props = reactive({ store: first.store });
   view = mount(ActivityNews, { target: document.body, props });
   await vi.waitFor(() => expect(all('announcement')).toHaveLength(2));
-  openCard('seed-release');
-  one<HTMLButtonElement>('announcements-fold')!.click();
-  flushSync();
-  await vi.waitFor(() => expect(announcements.unread).toBe(1));
-  expect(all('announcement')).toHaveLength(3);
+  openCard('seed-warning');
+  dismiss('seed-release');
+  await vi.waitFor(() => expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-warning']));
 
-  // The other machine's core lists the same seeds, none of them opened there.
+  // The other machine's core lists the same seeds, none of them dismissed or opened there.
   props.store = second.store;
   flushSync();
-  await vi.waitFor(() => expect(announcements.unread).toBe(2));
-  const title = one<HTMLButtonElement>('announcement-open', card('seed-release'))!;
-  expect(title.getAttribute('aria-expanded')).toBe('false');
-  expect(one('announcement-link')).toBeNull();
-  expect(one('announcement-unread', card('seed-release'))).not.toBeNull();
-  expect(one('announcements-fold')!.getAttribute('aria-expanded')).toBe('false');
-  expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-release', 'seed-warning']);
+  await vi.waitFor(() => expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-release', 'seed-warning']));
+  expect(one<HTMLButtonElement>('announcement-open', card('seed-warning'))!.getAttribute('aria-expanded')).toBe('false');
+  expect(announcements.unread).toBe(2);
 
-  // Back on the first one, the read mark is its core's.
+  // Back on the first one, the dismissal is its core's.
   props.store = first.store;
   flushSync();
-  await vi.waitFor(() => expect(announcements.unread).toBe(1));
-  expect(one('announcement-unread', card('seed-release'))).toBeNull();
+  await vi.waitFor(() => expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-warning']));
+  expect(announcements.unread).toBe(1);
 });
 
-test('unread cards carry the dot; opening one shows its whole text and marks that one read', async ({ ready }) => {
+test('the cards not dismissed show; opening one shows its whole text and asks the core nothing, Dismiss takes it out of Activity', async ({ ready }) => {
   history.replaceState(null, '', '/?announcements=seed');
   const { store, client } = await ready();
   const calls = vi.spyOn(client, 'call');
   view = mount(ActivityNews, { target: document.body, props: { store } });
-  // The seeds: a release and a Nightly warning unread, older news already read behind the fold.
-  await vi.waitFor(() => expect(all('announcement-unread')).toHaveLength(2));
-  expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-release', 'seed-warning']);
+  // The seeds: a release and a Nightly warning to read; the older news, already read, stays out.
+  await vi.waitFor(() => expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-release', 'seed-warning']));
   expect(one('activity-news')!.querySelector('h2')!.textContent).toBe(strings.announcements.heading);
   const title = one<HTMLButtonElement>('announcement-open', card('seed-release'))!;
-  expect(title.textContent).toBe(`Boite 2.1 is out, ${strings.announcements.unread}`);
+  expect(title.textContent).toBe('Boite 2.1 is out');
   expect(title.getAttribute('aria-expanded')).toBe('false');
-  // Closed, a card shows its text's first line and no link; nothing is read yet.
+  // Closed, a card shows its text's first line and no link.
   expect(one('announcement-link')).toBeNull();
-  expect(calls.mock.calls.some(([method]) => method === 'announcements.markRead')).toBe(false);
 
   openCard('seed-release');
   expect(title.getAttribute('aria-expanded')).toBe('true');
-  expect(calls).toHaveBeenCalledWith('announcements.markRead', { ids: ['seed-release'] });
-  await vi.waitFor(() => expect(one('announcement-unread', card('seed-release'))).toBeNull());
-  // The other stays unread until it is opened in turn.
-  expect(one('announcement-unread', card('seed-warning'))).not.toBeNull();
-  expect(announcements.unread).toBe(1);
-  // Read, it stays where it was and open.
-  expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-release', 'seed-warning']);
   // The body is text, its line break kept, and its link leaves for the system browser, never this window.
   expect(one('announcement-body', card('seed-release'))!.textContent).toBe('Mochis can now share a desk.\nThe panel opens twice as fast on large projects.');
   const link = one<HTMLAnchorElement>('announcement-link', card('seed-release'))!;
@@ -144,31 +130,24 @@ test('unread cards carry the dot; opening one shows its whole text and marks tha
   const opened = vi.spyOn(window, 'open').mockReturnValue(null);
   link.click();
   await vi.waitFor(() => expect(opened).toHaveBeenCalledWith('https://example.com/boite/release-notes', '_blank', 'noopener,noreferrer'));
-
-  // Opening the card again folds it; a read card asks the core nothing more.
+  // Opening the card again folds it; reading it dismisses nothing.
   openCard('seed-release');
   expect(title.getAttribute('aria-expanded')).toBe('false');
-  openCard('seed-warning');
-  expect(one('announcement-link', card('seed-warning'))).toBeNull();
-  await vi.waitFor(() => expect(announcements.unread).toBe(0));
-  expect(calls.mock.calls.filter(([method]) => method === 'announcements.markRead').map(([, params]) => params)).toEqual([{ ids: ['seed-release'] }, { ids: ['seed-warning'] }]);
-});
+  expect(calls.mock.calls.some(([method]) => method === 'announcements.markRead')).toBe(false);
+  expect(announcements.unread).toBe(2);
 
-test('the newest card and every unread one show; the older read ones wait behind a fold', async ({ ready }) => {
-  history.replaceState(null, '', '/?announcements=seed');
-  const { store } = await ready();
-  view = mount(ActivityNews, { target: document.body, props: { store } });
-  await vi.waitFor(() => expect(all('announcement')).toHaveLength(2));
-  const fold = one<HTMLButtonElement>('announcements-fold')!;
-  expect(fold.textContent).toBe('Earlier news (1)');
-  expect(fold.getAttribute('aria-expanded')).toBe('false');
-  fold.click();
-  flushSync();
-  expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-release', 'seed-warning', 'seed-news']);
-  expect(fold.textContent).toBe(strings.announcements.fewer);
-  fold.click();
-  flushSync();
-  expect(all('announcement')).toHaveLength(2);
+  // Dismiss names its card for a screen reader and clears that one only.
+  const button = one<HTMLButtonElement>('announcement-dismiss', card('seed-release'))!;
+  expect(button.getAttribute('aria-label')).toBe(`${strings.announcements.dismiss}: Boite 2.1 is out`);
+  dismiss('seed-release');
+  expect(calls).toHaveBeenCalledWith('announcements.markRead', { ids: ['seed-release'] });
+  await vi.waitFor(() => expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-warning']));
+  expect(announcements.unread).toBe(1);
+
+  // The last one dismissed, the section goes.
+  dismiss('seed-warning');
+  await vi.waitFor(() => expect(one('activity-news')).toBeNull());
+  expect(announcements.unread).toBe(0);
 });
 
 test('no news, no section: an empty list adds nothing to Activity', async ({ ready }) => {
@@ -183,7 +162,7 @@ test('no news, no section: an empty list adds nothing to Activity', async ({ rea
 
 test('markup from an announcement is shown literally, and a non-HTTPS wire link stays out', async ({ ready }) => {
   const { store, client } = await ready();
-  const raw = { id: 'plain-text', at: '2026-12-04', read: true, url: 'http://example.com',
+  const raw = { id: 'plain-text', at: '2026-12-04', read: false, url: 'http://example.com',
     text: { en: { title: '<mark>Title</mark>', body: '<mark>Body</mark>' } } };
   vi.spyOn(client, 'call').mockResolvedValue({ items: [raw], fetchedAt: 1, error: null, blocked: null });
   view = mount(ActivityNews, { target: document.body, props: { store } });
@@ -195,7 +174,7 @@ test('markup from an announcement is shown literally, and a non-HTTPS wire link 
   expect(rendered.querySelector('mark, a')).toBeNull();
 });
 
-test('the move to Release is the first card, and opening it marks the notice seen', async ({ ready }) => {
+test('the move to Release is the first card, and dismissing it marks the notice seen', async ({ ready }) => {
   history.replaceState(null, '', '/?announcements=seed');
   const moved = { at: '2026-12-04T09:00:00Z', from: '2.0.0-nightly.20261203.1', seen: false };
   appUpdater.snapshot = { phase: 'current', currentVersion: '2.0.0', currentChannel: 'stable', channel: 'stable', version: null, notes: null,
@@ -205,16 +184,17 @@ test('the move to Release is the first card, and opening it marks the notice see
   });
   const { store } = await ready();
   view = mount(ActivityNews, { target: document.body, props: { store } });
-  await vi.waitFor(() => expect(all('announcement-unread')).toHaveLength(3));
+  await vi.waitFor(() => expect(all('announcement')).toHaveLength(3));
   const first = all('announcement')[0]!;
   expect(first.dataset.id).toBe(MOVED_ID);
-  expect(one('announcement-open', first)!.textContent).toBe(`${strings.appUpdate.movedTitle}, ${strings.announcements.unread}`);
-  expect(seen).not.toHaveBeenCalled();
+  expect(one('announcement-open', first)!.textContent).toBe(strings.appUpdate.movedTitle);
   openCard(MOVED_ID);
-  await vi.waitFor(() => expect(seen).toHaveBeenCalledOnce());
   expect(one('announcement-body', first)!.textContent).toBe(strings.appUpdate.movedBody);
-  await vi.waitFor(() => expect(one('announcement-unread', first)).toBeNull());
-  // Seen, it stays in the list as read; the core's own unread ones keep their dots.
+  expect(seen).not.toHaveBeenCalled();
+  dismiss(MOVED_ID);
+  await vi.waitFor(() => expect(seen).toHaveBeenCalledOnce());
+  // Seen, it leaves Activity; the core's own cards stay.
+  await vi.waitFor(() => expect(all('announcement').map(item => item.dataset.id)).toEqual(['seed-release', 'seed-warning']));
   expect(announcements.items[0]).toMatchObject({ id: MOVED_ID, read: true });
   expect(announcements.unread).toBe(2);
 });
@@ -225,7 +205,6 @@ test('a failed fetch keeps the last list and says so', async ({ ready }) => {
   view = mount(ActivityNews, { target: document.body, props: { store } });
   await vi.waitFor(() => expect(one('announcements-failed')!.textContent).toBe(strings.announcements.failed));
   expect(all('announcement')).toHaveLength(2);
-  expect(one('announcements-fold')).not.toBeNull();
 });
 
 test('the admin policy that stops update checks says why over the cached news, and shows no section without any', async ({ ready }) => {

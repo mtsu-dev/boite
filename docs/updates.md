@@ -76,7 +76,7 @@ stays on the version it runs: the move finishes with the next Release that can
 read it.
 
 The same message is the first one in [News from Boite](announcements.md), at
-the top of Activity. Opening it there puts it away too.
+the bottom of Activity. Dismissing it there puts it away too.
 
 Going back from Nightly to Release is allowed even when the version number is
 lower. Both channels keep the same conversations, accounts and settings. When
