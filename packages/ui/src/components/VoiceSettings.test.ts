@@ -461,3 +461,31 @@ test('removing a key turns the fallback off in the same write, and the line name
   await settle();
   expect(writes).toEqual([expect.objectContaining({ openrouterKey: '', fallback: false })]);
 });
+
+test('Local clicked while the switch to API is still saving wins: its choice shows at once and the API form goes', async () => {
+  const answers: (() => void)[] = [];
+  const call = vi.fn(async (method: string, params?: unknown) => {
+    if (method === 'speech.status') return status();
+    if (method === 'speech.config') return config;
+    if (method === 'speech.configure') {
+      await new Promise<void>((resolve) => answers.push(resolve));
+      return status({ engine: (params as SpeechConfig).engine });
+    }
+    throw new Error(method);
+  });
+  show(call);
+  await settle();
+
+  click('voice-api');
+  await settle();
+  expect(document.querySelector('[data-testid="voice-api"]')?.getAttribute('aria-checked')).toBe('true');
+  // The slow host still answers the first click when the second comes.
+  click('voice-local');
+  await settle();
+  expect(document.querySelector('[data-testid="voice-local"]')?.getAttribute('aria-checked')).toBe('true');
+  expect(document.querySelector('[data-testid="voice-provider-groq"]')).toBeNull();
+  while (answers.length) { answers.shift()!(); await settle(); }
+  expect(call.mock.calls.filter(([method]) => method === 'speech.configure').map(([, params]) => (params as SpeechConfig).engine)).toEqual(['api', 'local']);
+  expect(document.querySelector('[data-testid="voice-local"]')?.getAttribute('aria-checked')).toBe('true');
+  expect(document.querySelector('[data-testid="voice-provider-groq"]')).toBeNull();
+});
