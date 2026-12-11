@@ -58,7 +58,7 @@
       </ul>
     {/if}
     <form class="add" onsubmit={add}>
-      <input id="{uid}-name" type="text" bind:value={draft} oninput={() => { refusal = null; }} aria-label={s.addLabel} aria-invalid={refusal !== null} aria-describedby={refusal ? `${uid}-refusal` : undefined} placeholder={s.placeholder} spellcheck="false" autocomplete="off" disabled={!store.settings} data-testid="window-exclusion-input" />
+      <input id="{uid}-name" type="text" bind:value={draft} oninput={() => { refusal = null; }} aria-label={s.addLabel} aria-invalid={refusal !== null} aria-describedby={refusal ? `${uid}-refusal` : undefined} placeholder={s.placeholder[store.core?.os ?? 'windows']} spellcheck="false" autocomplete="off" disabled={!store.settings} data-testid="window-exclusion-input" />
       <button type="submit" disabled={busy || !store.settings || !draft.trim()} data-testid="window-exclusion-add"><span class="ui-label">{s.add}</span></button>
     </form>
     {#if refusal}<p class="error" id="{uid}-refusal" role="status" data-testid="window-exclusion-refusal">{refusal()}</p>{/if}

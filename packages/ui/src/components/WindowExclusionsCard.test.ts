@@ -52,3 +52,15 @@ test('an entry it cannot add says why under the field and keeps it: already list
   flushSync();
   expect(one('window-exclusion-refusal')).toBeNull();
 });
+
+test('the field\'s example is a program of the machine\'s own system', async () => {
+  const store = new Store();
+  store.attach(new FakeClient({ delayMs: 0, principal: 'owner' }));
+  await store.connect();
+  opened.push(store);
+  component = mount(WindowExclusionsCard, { target: document.body, props: { store } });
+  flushSync();
+  const placeholder = one<HTMLInputElement>('window-exclusion-input')!.placeholder;
+  expect(placeholder).toBe(strings.windows.settings.placeholder[store.core?.os ?? 'windows']);
+  expect(typeof placeholder).toBe('string');
+});

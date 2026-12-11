@@ -74,9 +74,9 @@ get a notification for the request.
 
 Settings, Machines and updates has two lists:
 
-- Windows agents may see: the apps each project may capture without asking. Remove
+- Windows that agents may see: the apps each project may capture without asking. Remove
   one and the next capture asks again.
-- Windows agents never see: names or paths no agent may capture, even with your
+- Windows that agents never see: names or paths no agent may capture, even with your
   permission. Password managers and the Windows sign-in and lock screens are
   always on it.
 
