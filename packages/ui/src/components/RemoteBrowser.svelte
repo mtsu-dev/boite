@@ -484,7 +484,7 @@
     if (event.key !== 'Escape' || event.isComposing) return;
     event.preventDefault(); event.stopPropagation();
     address = frame?.url ?? '';
-    event.currentTarget instanceof HTMLInputElement && event.currentTarget.blur();
+    if (event.currentTarget instanceof HTMLInputElement) event.currentTarget.blur();
   }
   function go(event: SubmitEvent) {
     event.preventDefault();
