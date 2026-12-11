@@ -775,6 +775,12 @@
     animation: slide-over-left var(--motion-duration) var(--motion-curve);
   }
 
+  /* Maximized over the chat, it covers the chat whole: at the over width it left a strip of scrim where the chat was. */
+  .panel.maximized:where(.over) {
+    left: var(--frame-gap);
+    width: auto;
+  }
+
   .panel.closing:where(.over),
   .panel.maximized.closing:where(.over) {
     animation: slide-over-right-out var(--motion-duration) var(--motion-curve);

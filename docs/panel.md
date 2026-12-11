@@ -25,7 +25,8 @@ that runs it.
 
 The conversation list stays open beside the panel. In a narrow window, where
 the list and the panel would leave the conversation too little room, the panel
-lies over the conversation instead; click outside it to hide it.
+lies over the conversation instead; click outside it to hide it. Maximized
+there, it covers the whole conversation.
 
 Tabs are kept per conversation. The width is shared by every conversation on
 this device. Settings, Keyboard lists the shortcuts that open the panel and
