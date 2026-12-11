@@ -19,7 +19,7 @@
    * `word` names the button ("Filter") where the head has the room; the glyph
    * alone keeps the name in its tooltip.
    */
-  /** `compact`: the phone's choices only, the project Recent lists and the groups; the order and a project's own switches stay on the desktop. */
+  /** `compact`: the phone's choices, its title naming the views; a project's own switches stay on the desktop. */
   let { entries, target, owner, prefix = '', compact = false, filters = 0, word = false, atWork, onaddproject }: {
     entries: ProjectEntry[]; target: Project | undefined; owner: Store; prefix?: string; compact?: boolean; filters?: number; word?: boolean;
     /** A phone's Recent: the rows at work alone, a filter of the menu's (DisplayOptionsPanel.svelte). */

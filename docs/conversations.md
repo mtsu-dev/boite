@@ -113,7 +113,10 @@ Below them, Inactive gathers the projects where no thread runs and nothing
 waits on you; fold it to hide them. No threads, closed at launch, lists the
 projects without a single thread: choose one to start a thread there. Archived
 projects come last, closed too. Turn off Inactive projects in the Filter menu
-to keep every project in the main list.
+to keep every project in the main list. Each switch of the menu says under its
+name what it does. Under Sort by, on desktop and phone, choose Last activity or
+Custom order; with Custom order, drag a project on a desktop, or use the arrows
+beside its name on a phone.
 
 A thread with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the thread is listed, and Boite

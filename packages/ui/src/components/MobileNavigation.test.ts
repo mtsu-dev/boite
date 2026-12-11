@@ -693,3 +693,27 @@ test('Search all opens the whole search on the words typed in the list filter, f
     await unmount(mounted); mounted = undefined;
   }
 });
+
+test('the phone Filter sheet sorts projects, says under each switch what it does, and closes once the focus leaves it', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('projects');
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=mobile-grouping-options]')!;
+  button.click();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=mobile-grouping-options-menu]')).not.toBeNull());
+  await settle();
+  const menu = document.querySelector<HTMLElement>('[data-testid=mobile-grouping-options-menu]')!;
+  const sort = menu.querySelector<HTMLElement>('[data-testid=mobile-project-sort]');
+  expect([...sort?.querySelectorAll('[role=radio]') ?? []].map(radio => radio.textContent?.trim())).toEqual(['Last activity', 'Custom order']);
+  expect([...menu.querySelectorAll('[data-testid=display-switch-line]')].map(line => line.textContent)).toEqual([
+    'Folds threads at work', 'Lists threads marked done', 'Folds projects at rest',
+  ]);
+  // Tab past the last row: the focus lands outside, and the sheet goes with it.
+  const outside = document.body.appendChild(document.createElement('button'));
+  const last = [...menu.querySelectorAll<HTMLButtonElement>('button')].at(-1)!;
+  last.focus();
+  outside.focus(); await settle();
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+});
