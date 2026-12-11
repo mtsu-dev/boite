@@ -839,13 +839,58 @@ test('Tab walks round the open picker and never reaches the chips under it', asy
   flushSync();
   expect(back.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(stops.at(-1));
-  // Inside, Tab is the browser's own.
-  if (stops.length > 1) {
-    const inside = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    stops[0]!.focus();
-    stops[0]!.dispatchEvent(inside);
-    expect(inside.defaultPrevented).toBe(false);
-  }
+  // Inside, the picker walks its own stops in order: an engine that ordered the top layer its own way let Tab
+  // leave from the rail's refresh button, before the last stop.
+  const refresh = query<HTMLElement>('[data-testid=picker-refresh]');
+  const after = stops[stops.indexOf(refresh) + 1] ?? stops[0];
+  refresh.focus();
+  const inside = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  refresh.dispatchEvent(inside);
+  flushSync();
+  expect(inside.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(after);
+});
+
+test('opened from the message box on the favorites, which have no search field, the picker takes the keys', async () => {
+  await mountAt('recent');
+  const model = store.modelsOf(store.openThread!.providerId, store.openThread!.accountId)[0]!;
+  vi.spyOn(store, 'favorites', 'get').mockReturnValue([{ providerId: store.openThread!.providerId, accountId: store.openThread!.accountId, model, items: [] }]);
+  const box = query<HTMLElement>('[data-testid=composer-input]');
+  box.focus();
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => document.querySelector('[data-testid=favorite-model]') !== null);
+  flushSync();
+  const menu = query<HTMLElement>('[data-testid=composer-picker-menu]');
+  expect(document.querySelector('[data-testid=picker-search]')).toBeNull();
+  expect(menu.contains(document.activeElement)).toBe(true);
+  key(document.activeElement!, 'Escape');
+  expect(query('[data-testid=composer-picker]').getAttribute('aria-expanded')).toBe('false');
+});
+
+test('a level picked on a thread keeps the focus in the picker while it applies, so Escape still closes it', async () => {
+  await mountAt('recent');
+  const thread = store.openThread!;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const update = store.update.bind(store);
+  vi.spyOn(store, 'update').mockImplementation(async (...args) => { await held; return update(...args); });
+  query<HTMLButtonElement>('[data-testid=composer-picker]').click();
+  await waitFor(() => document.querySelector('[data-testid=model-levels] [data-level]') !== null);
+  const levels = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=model-levels] [data-level]')];
+  const other = levels.find(button => button.getAttribute('aria-pressed') !== 'true')!;
+  other.focus();
+  other.click();
+  flushSync();
+  // The levels are disabled while the thread saves the pick: the frame holds the focus, not the page.
+  await waitFor(() => other.disabled);
+  const menu = query<HTMLElement>('[data-testid=composer-picker-menu]');
+  expect(document.activeElement).toBe(menu);
+  release();
+  await waitFor(() => store.openThread?.effort === other.dataset['level'] && !other.disabled);
+  expect(store.openThread?.id).toBe(thread.id);
+  expect(document.activeElement).toBe(other);
+  key(other, 'Escape');
+  expect(query('[data-testid=composer-picker]').getAttribute('aria-expanded')).toBe('false');
 });
 
 test('the current model shows its effort levels under its row: a pick sets the effort and keeps the picker open', async () => {

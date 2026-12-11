@@ -268,10 +268,36 @@
     return shown !== null && choice?.providerId === shown.id && choice.accountId === shownAccountId && store.modelOf(choice)?.id === model.id;
   }
 
-  // Desktop can type immediately. Phones keep their keyboard closed until tapped.
+  // Desktop can type immediately. Phones keep their keyboard closed until tapped. A view without
+  // the field (the favorites, a list still being read) gives the frame the keys: opened from the
+  // message box, they went on into the draft behind the picker.
   $effect(() => {
-    if (!popover.open || !searchable) return;
-    focusInitial(searchBox, menu);
+    if (!popover.open) return;
+    focusInitial(searchable && searchBox ? searchBox : menu, menu);
+  });
+
+  /**
+   * A pick disables the rows and levels until it applies, and a disabled
+   * button drops the focus to the page, where Escape no longer reaches the
+   * picker. The frame holds the focus meanwhile and hands it back after.
+   */
+  let parked: HTMLElement | null = null;
+  $effect.pre(() => {
+    if (!disabled && !pickPending) return;
+    untrack(() => {
+      const active = document.activeElement;
+      if (!popover.open || !menu || !(active instanceof HTMLButtonElement) || !menu.contains(active)) return;
+      parked = active;
+      menu.focus({ preventScroll: true });
+    });
+  });
+  $effect(() => {
+    if (disabled || pickPending) return;
+    untrack(() => {
+      const back = parked;
+      parked = null;
+      if (back?.isConnected && document.activeElement === menu) back.focus({ preventScroll: true });
+    });
   });
 
   /** Each opening starts on the favorites when there are some, else on the choice's provider. */
@@ -623,6 +649,8 @@
     animation-name: pop-out;
     pointer-events: none;
   }
+  /* The frame holds the keys for a view without a field, or while a pick applies: its rows show the ring. */
+  .popover:focus { outline: none; }
 
   .column {
     display: flex;
