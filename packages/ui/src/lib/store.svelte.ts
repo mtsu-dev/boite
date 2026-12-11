@@ -871,9 +871,9 @@ export class Store {
   set trace(value) { this.#ctx.workbench.trace = value; }
   get todos() { return this.#ctx.workbench.todos; }
   set todos(value) { this.#ctx.workbench.todos = value; }
+  get removingTodos() { return this.#ctx.workbench.removingTodos; }
   get traceWatched() { return this.#ctx.workbench.traceWatched; }
   set traceWatched(value) { this.#ctx.workbench.traceWatched = value; }
-
   refreshTrace(...args: Parameters<Workbench['refreshTrace']>) { return this.#ctx.workbench.refreshTrace(...args); }
   gitStatus(...args: Parameters<Workbench['gitStatus']>) { return this.#ctx.workbench.gitStatus(...args); }
   gitDiff(...args: Parameters<Workbench['gitDiff']>) { return this.#ctx.workbench.gitDiff(...args); }
@@ -889,12 +889,12 @@ export class Store {
   unwatchPullRequest(...args: Parameters<Workbench['unwatchPullRequest']>) { return this.#ctx.workbench.unwatchPullRequest(...args); }
   updateTodo(...args: Parameters<Workbench['updateTodo']>) { return this.#ctx.workbench.updateTodo(...args); }
   removeTodo(...args: Parameters<Workbench['removeTodo']>) { return this.#ctx.workbench.removeTodo(...args); }
+  removeTodoLater(...args: Parameters<Workbench['removeTodoLater']>) { return this.#ctx.workbench.removeTodoLater(...args); }
   startCardGoal(...args: Parameters<Workbench['startCardGoal']>) { return this.#ctx.workbench.startCardGoal(...args); }
   resumeCardGoal(...args: Parameters<Workbench['resumeCardGoal']>) { return this.#ctx.workbench.resumeCardGoal(...args); }
   refreshResources(...args: Parameters<Workbench['refreshResources']>) { return this.#ctx.workbench.refreshResources(...args); }
   killTree(...args: Parameters<Workbench['killTree']>) { return this.#ctx.workbench.killTree(...args); }
 }
-
 export const store = new Store();
 // The primary machine's desktop app is the one this device's experiments follow.
 followDesktopOf(store);

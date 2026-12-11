@@ -3,10 +3,11 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { setLocaleSetting } from '../lib/i18n.svelte';
-import { undo } from '../lib/undo.svelte';
+import { undo, UNDO_MS } from '../lib/undo.svelte';
 import BoardDrawer from './BoardDrawer.svelte';
 import DrawerTabs from './DrawerTabs.svelte';
 import ProjectBoard from './ProjectBoard.svelte';
+import TasksSurface from './TasksSurface.svelte';
 
 afterEach(() => {
   localStorage.removeItem('boite:drawer-tab');
@@ -133,6 +134,15 @@ test('a start that loses to another device leaves no stray conversation, and a c
     await pick('Dark theme for the settings page', 'resume');
     expect((await client.call('threads.get', { threadId: 't-board-dark' })).activity?.goal).toMatchObject({ objective: 'Dark theme for the settings page', review: { maxRounds: 5 } });
     expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-state]')?.textContent).not.toBe('Goal not running');
+
+    // Paused or marked complete by hand in its conversation, the card in progress says so instead of looking at work.
+    await client.call('threads.activity.control', { threadId: 't-board-dark', kind: 'goal', action: 'pause' });
+    await settle();
+    expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-state]')!.textContent).toBe('Goal paused');
+    await client.call('threads.activity.control', { threadId: 't-board-dark', kind: 'goal', action: 'complete' });
+    await settle();
+    expect(card('Dark theme for the settings page').closest('[data-column]')!.getAttribute('data-column')).toBe('doing');
+    expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-state]')!.textContent).toBe('Goal complete');
   } finally {
     unmount(component);
   }
@@ -160,6 +170,11 @@ test('a phone swipes the board one column a screen, a dot per column, and reache
     await pick('Ship the changes surface', 'move:done');
     expect(texts('done')).toContain('Ship the changes surface');
     expect(dots.map(dot => dot.getAttribute('aria-selected'))).toEqual(['false', 'false', 'false', 'true']);
+    // Its conversation gets the screen: the board steps aside rather than covering it.
+    store.showBoard();
+    await pick('Dark theme for the settings page', 'open');
+    await vi.waitFor(() => expect(store.openThread?.id).toBe('t-board-dark'));
+    expect(store.boardShown).toBe(false);
   } finally {
     unmount(component);
   }
@@ -193,6 +208,29 @@ test('Ctrl+J opens the drawer on the tab picked last, the terminal until then; a
     expect([store.boardShown, store.terminalShown('t-trace'), store.drawerTab]).toEqual([true, false, 'board']);
   } finally {
     unmount(tabs);
+  }
+
+  // From the keyboard: Right and Left step between the tabs and the focus follows.
+  const keyed = mount(DrawerTabs, { target: document.body, props: { store, current: 'board' } });
+  try {
+    const board = document.querySelector<HTMLButtonElement>('[data-testid=drawer-tab-board]')!;
+    expect([board.tabIndex, document.querySelector<HTMLButtonElement>('[data-testid=drawer-tab-terminal]')!.tabIndex]).toEqual([0, -1]);
+    board.focus();
+    board.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    await settle();
+    expect([store.boardShown, store.terminalShown('t-trace')]).toEqual([false, true]);
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('drawer-tab-terminal');
+  } finally {
+    unmount(keyed);
+  }
+  const back = mount(DrawerTabs, { target: document.body, props: { store, current: 'terminal' } });
+  try {
+    document.querySelector<HTMLButtonElement>('[data-testid=drawer-tab-terminal]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    await settle();
+    expect([store.boardShown, store.terminalShown('t-trace')]).toEqual([true, false]);
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('drawer-tab-board');
+  } finally {
+    unmount(back);
   }
 
   // A terminal left open in another thread stays put away once the board took the drawer.
@@ -271,33 +309,159 @@ test('a card moved or added shows at once while the machine is slow to answer', 
   }
 });
 
-test('a removed card comes back with Undo as it was, and goes for good once the board closes', async () => {
+test('a card waits in progress while its conversation is made: a drag or menu move back to To do does nothing meanwhile', async () => {
   const { store, client } = await ready();
-  let component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
-  const list = async () => (await client.call('todos.list', { threadId: 't-trace' })).map(todo => todo.text);
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
   try {
     await settle();
+    const release = holdCalls(client, 'todos.update');
+    await pick('Export invoices as CSV', 'move:doing');
+    const starting = card('Export invoices as CSV');
+    expect(texts('doing')).toContain('Export invoices as CSV');
+    expect(starting.getAttribute('draggable')).toBe('false');
+    starting.querySelector<HTMLButtonElement>('[data-testid=board-card-menu]')!.click();
+    await settle();
+    expect(document.querySelector<HTMLButtonElement>('[data-value="move:todo"]')!.disabled).toBe(true);
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await settle();
+    // A drop on To do while it starts is not taken: one column, one card.
+    starting.dispatchEvent(new Event('dragstart', { bubbles: true }));
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    document.querySelector('[data-column=todo]')!.dispatchEvent(drop);
+    await settle();
+    expect(texts('todo')).not.toContain('Export invoices as CSV');
+    release();
+    await settle();
+    vi.restoreAllMocks();
+    await settle();
+    expect(texts('todo')).not.toContain('Export invoices as CSV');
+    expect([...texts('doing'), ...texts('review')].filter(text => text === 'Export invoices as CSV')).toHaveLength(1);
+    expect(store.todos[store.openThread!.projectId!]!.find(todo => todo.text === 'Export invoices as CSV')!.goalThreadId).toBeTruthy();
+  } finally {
+    vi.restoreAllMocks();
+    unmount(component);
+  }
+});
+
+test('a very long card names itself in one short line in the removal toast', async () => {
+  const { store } = await ready();
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  try {
+    await settle();
+    const long = `Giant card ${'body sentence '.repeat(140)}`.trim();
+    await store.addTodo('t-trace', long);
+    await settle();
+    expect(card(long).querySelector('[data-testid=board-card-text]')!.getAttribute('title')).toBe(long);
+    await pick(long, 'remove');
+    expect(undo.current?.message).toBe(`Removed "${long.slice(0, 60).trimEnd()}"`);
+    await undo.take();
+    await settle();
+  } finally {
+    unmount(component);
+  }
+});
+
+test('Add a card keeps an over-long text with the limit under it, keeps a draft across a tab switch, and shows the card it adds', async () => {
+  const { store } = await ready();
+  let component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  const field = () => document.querySelector<HTMLInputElement>('[data-testid=board-add-input]');
+  const type = (text: string) => { field()!.value = text; field()!.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
+  const enter = async () => { field()!.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle(); };
+  try {
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=board-add]')!.click();
+    await settle();
+    type('x'.repeat(2400));
+    expect(document.querySelector('[data-testid=board-too-long]')!.textContent).toBe('A card holds at most 2,000 characters; this one has 2,400.');
+    await enter();
+    // Refused before sending: the text stays to be shortened, nothing was added.
+    expect(field()!.value).toHaveLength(2400);
+    expect(texts('todo')).toHaveLength(3);
+
+    type('Half written draft');
+    // The drawer shows the terminal and comes back: the field and its text are there again.
+    unmount(component);
+    component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+    await settle();
+    expect(field()!.value).toBe('Half written draft');
+
+    const list = document.querySelector<HTMLElement>('[data-column=todo] .cards')!;
+    list.scrollTop = 400;
+    await enter();
+    expect(texts('todo')).toContain('Half written draft');
+    expect(list.scrollTop).toBe(0);
+    expect(field()!.value).toBe('');
+  } finally {
+    unmount(component);
+  }
+});
+
+test('a removed card leaves the board and the panel alike, comes back with Undo, and goes once the Undo expires, board closed or not', async () => {
+  const { store, client } = await ready();
+  let component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  const panel = mount(TasksSurface, { target: document.body, props: { store } });
+  const list = async () => (await client.call('todos.list', { threadId: 't-trace' })).map(todo => todo.text);
+  const listed = () => [...document.querySelectorAll('[data-testid=todo-row] .text')].map(node => node.textContent!.trim());
+  try {
+    await settle();
+    expect(listed()).toContain('Dark theme for the settings page');
     await pick('Dark theme for the settings page', 'remove');
     expect(texts('doing')).not.toContain('Dark theme for the settings page');
+    // The panel's Project todos agrees with the board while the Undo is offered.
+    expect(listed()).not.toContain('Dark theme for the settings page');
     expect(undo.current?.message).toBe('Removed "Dark theme for the settings page"');
     await undo.take();
     await settle();
-    // Back in its column with its conversation, never re-created.
+    // Back in its column with its conversation, never re-created, and back in the panel.
     expect(texts('doing')).toEqual(['Dark theme for the settings page']);
     expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-agent]')).not.toBeNull();
+    expect(listed()).toContain('Dark theme for the settings page');
     expect(await list()).toContain('Dark theme for the settings page');
 
+    // The board closed meanwhile: the Undo stays offered and still brings the card back.
     await pick('Phone chat scroll', 'remove');
-    expect(await list()).toContain('Phone chat scroll');
     unmount(component);
+    await settle();
+    expect(await list()).toContain('Phone chat scroll');
+    expect(listed()).not.toContain('Phone chat scroll');
+    await undo.take();
+    await settle();
+    expect(listed()).toContain('Phone chat scroll');
+
+    // Once the Undo expires, the machine forgets the card.
+    component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+    await settle();
+    card('Phone chat scroll').querySelector<HTMLButtonElement>('[data-testid=board-card-menu]')!.click();
+    await settle();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    document.querySelector<HTMLButtonElement>('[data-value="remove"]')!.click();
+    flushSync();
+    vi.advanceTimersByTime(UNDO_MS);
+    vi.useRealTimers();
     await settle();
     expect(await list()).not.toContain('Phone chat scroll');
     expect(undo.current).toBeNull();
-    component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
-    await settle();
     expect(texts('review')).not.toContain('Phone chat scroll');
+    expect(listed()).not.toContain('Phone chat scroll');
+  } finally {
+    vi.useRealTimers();
+    unmount(component);
+    unmount(panel);
+  }
+});
+
+test('a board too narrow for four columns pages them like a phone instead of cutting the last off', async () => {
+  const { store } = await ready();
+  const width = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!;
+  Object.defineProperty(Element.prototype, 'clientWidth', { configurable: true, get() { return (this as HTMLElement).dataset.testid === 'project-board' ? 600 : 0; } });
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  try {
+    await settle();
+    expect(document.querySelector('[data-testid=project-board]')!.classList.contains('pager')).toBe(true);
+    expect(document.querySelectorAll('[data-testid=board-page]')).toHaveLength(4);
   } finally {
     unmount(component);
+    Object.defineProperty(Element.prototype, 'clientWidth', width);
   }
 });
 
@@ -309,7 +473,11 @@ test('the drawer names the drafts project in the app language', async () => {
   const drawer = mount(BoardDrawer, { target: document.body, props: { store, threadId: 't-trace', closing: false, attach: () => ({ destroy() {} }), onexit: () => {} } });
   try {
     await settle();
-    expect(document.querySelector('[data-testid=board-drawer] .project')!.textContent).toBe('Brouillons');
+    const name = document.querySelector('[data-testid=board-drawer] [data-testid=board-project]')!;
+    expect(name.textContent).toBe('Brouillons');
+    // A name behind its folder, outside the tab strip: nothing there reads as a third tab.
+    expect(name.closest('[role=tablist]')).toBeNull();
+    expect(name.querySelector('svg')).not.toBeNull();
   } finally {
     unmount(drawer);
     await setLocaleSetting('en');

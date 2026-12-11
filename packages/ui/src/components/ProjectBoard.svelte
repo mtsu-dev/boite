@@ -1,15 +1,20 @@
+<script module lang="ts">
+  /** Each project's half-written card, kept while the drawer shows the terminal or another project's board. */
+  const drafts = new Map<string, string>();
+</script>
+
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { MessagesSquare, Play, Plus, Puzzle } from '@lucide/svelte';
-  import type { SharedBoardCommand, SharedProjectThread, ThreadId, Todo } from '@boite/contracts';
+  import { TODO_TEXT_MAX, type SharedBoardCommand, type SharedProjectThread, type ThreadId, type Todo } from '@boite/contracts';
   import { BOARD_COLUMNS, cardColumn, type BoardColumn } from '../lib/board';
   import { separator, type MenuItem } from '../lib/menu';
   import { fill, strings } from '../lib/strings';
+  import { count as countText } from '../lib/format';
   import { errorText } from '../lib/errors';
   import { secureId } from '../lib/secure-id';
   import { sameSharedProject, sharedTodo } from '../lib/shared-ui';
   import { contactsParts } from '../lib/contacts-entry';
-  import { undo, UNDO_MS } from '../lib/undo.svelte';
   import type { Store } from '../lib/store.svelte';
   import GoalChecklist from './GoalChecklist.svelte';
   import InfoTip from './InfoTip.svelte';
@@ -22,10 +27,15 @@
    * bar is that goal's checklist; In review holds a goal under review and the
    * cards an agent or a passed review left for the user to confirm; Done is
    * what the user confirmed. A card moves by drag on a desktop and by its
-   * menu anywhere. A phone shows one column a screen, swiped like a home
-   * screen, with a dot per column under it.
+   * menu anywhere. A phone, or a board too narrow for four columns, shows one
+   * column a screen, swiped like a home screen, with a dot per column under it.
    */
   let { store, threadId, narrow }: { store: Store; threadId: ThreadId; narrow: boolean } = $props();
+
+  /** Four columns at their narrowest (`.column`), their gaps and the board's padding: below it, the board pages like a phone's. */
+  const FOUR_COLUMNS = 4 * 168 + 3 * 8 + 20;
+  let width = $state(0);
+  let pager = $derived(narrow || width > 0 && width < FOUR_COLUMNS);
 
   type Column = BoardColumn;
   const COLUMNS = BOARD_COLUMNS;
@@ -36,9 +46,7 @@
   let shared = $derived(scope ? store.shared.view(scope) : undefined);
   let projects = $derived(contactsParts ? (store.shared.projects[threadId] ?? []).filter(p => p.shared.state === 'active') : []);
   let held = $derived(scope ? (shared?.board ?? []).map(card => sharedTodo(card, projectId ?? '', scope!.sharedProjectId)) : (projectId ? store.todos[projectId] ?? [] : []).filter(todo => !todo.shared));
-  /** Cards removed while their Undo is still offered: off the board, still on the machine until it expires. */
-  let removing = $state<string[]>([]);
-  let todos = $derived(held.filter(todo => !removing.includes(todo.id)));
+  let todos = $derived(held.filter(todo => !store.removingTodos.includes(todo.id)));
   let error = $state('');
   /** Cards whose conversation is being made: they sit In progress from the drop. */
   let starting = $state<string[]>([]);
@@ -47,8 +55,12 @@
   let unfolded = $state<string[]>([]);
   let dragged = $state<string | null>(null);
   let over = $state<Column | null>(null);
-  let adding = $state(false);
-  let draft = $state('');
+  let draftKey = $derived(projectId ?? '');
+  let draft = $derived(drafts.get(draftKey) ?? '');
+  let adding = $derived(Boolean(drafts.get(draftKey)));
+  $effect(() => { if (draftKey) drafts.set(draftKey, draft); });
+  /** Over the machine's limit the text stays in the field and the line under it says so; Enter adds nothing. */
+  let tooLong = $derived(draft.trim().length > TODO_TEXT_MAX);
   let board = $state<HTMLElement | undefined>(undefined);
   let page = $state(0);
   let selected = $state<SharedProjectThread | null>(null);
@@ -61,9 +73,9 @@
     if (contactsParts && store.connection === 'ready') untrack(() => { void store.shared.load(threadId).catch(e => { error = errorText(e); }); });
   });
   $effect(() => { const captured = scope; if (captured) return untrack(() => store.shared.watch(captured, ['board', 'threads'])); });
-  async function apply(todo: Todo, command: BoardEdit) {
-    if (!scope) return;
-    const receipt = await store.shared.call('sharedBoard.apply', {...scope, command: {...command, cardId: todo.id, requestId: secureId()} as SharedBoardCommand});
+  async function apply(todo: Todo, command: BoardEdit, at = scope) {
+    if (!at) return;
+    const receipt = await store.shared.call('sharedBoard.apply', {...at, command: {...command, cardId: todo.id, requestId: secureId()} as SharedBoardCommand});
     if (!['applied', 'queued'].includes(receipt.outcome)) throw new Error(strings.shared.conflict);
   }
 
@@ -92,9 +104,16 @@
 
   let columns = $derived(COLUMNS.map((column) => ({ column, cards: todos.filter((todo) => columnOf(todo) === column) })));
 
+  /** On a phone the board would leave the conversation it opens a sliver: it steps aside, Panel or Ctrl+J brings it back. */
+  function openConversation(id: ThreadId): void {
+    if (narrow || window.matchMedia?.('(pointer: coarse)').matches) store.hideBoard();
+    void store.open(id);
+  }
+
   async function move(todo: Todo, to: Column): Promise<void> {
-    if (columnOf(todo) === to) return;
-    if (narrow) goTo(COLUMNS.indexOf(to));
+    // A card whose conversation is being made waits for it: a second move would race the link the start writes.
+    if (columnOf(todo) === to || starting.includes(todo.id)) return;
+    if (pager) goTo(COLUMNS.indexOf(to));
     if (scope && todo.shared) {
       error = '';
       starting = [...starting, todo.id];
@@ -124,44 +143,20 @@
     }
   }
 
-  /** Removals waiting out their Undo, each with the way to do it now. */
-  const pending = new Map<string, () => void>();
-
   /**
-   * Off the board at once, with Undo for as long as the toast offers it; the
-   * machine forgets the card only then, so Undo brings back its text, column
-   * and conversation as they were. A board closed before that removes it then.
+   * Off the board and the panel at once, with Undo while the toast offers it
+   * (`removeTodoLater`); the machine forgets the card only then, even with
+   * the board closed meanwhile.
    */
   function remove(todo: Todo): void {
-    removing = [...removing, todo.id];
-    const commit = () => {
-      clearTimeout(timer);
-      if (!pending.delete(todo.id)) return;
-      removing = removing.filter(id => id !== todo.id);
-      if (scope) void apply(todo, {kind: 'remove'}).catch(e => { error = errorText(e); });
-      else void store.removeTodo(threadId, todo.id);
-    };
-    const timer = setTimeout(commit, UNDO_MS);
-    pending.set(todo.id, commit);
-    undo.offer(fill(strings.board.removed, { text: todo.text }), async () => {
-      clearTimeout(timer);
-      if (pending.delete(todo.id)) removing = removing.filter(id => id !== todo.id);
-    });
-    offered.add(undo.current?.id ?? 0);
+    const captured = scope;
+    store.removeTodoLater(todo, () => captured ? apply(todo, {kind: 'remove'}, captured).catch(e => { error = errorText(e); }) : store.removeTodo(threadId, todo.id));
   }
-
-  /** The Undo offers this board made, which go with it. */
-  const offered = new Set<number>();
-
-  onDestroy(() => {
-    for (const commit of [...pending.values()]) commit();
-    if (undo.current && offered.has(undo.current.id)) undo.dismiss();
-  });
 
   function actions(todo: Todo): MenuItem[] {
     const here = columnOf(todo);
     return [
-      ...COLUMNS.filter((column) => column !== here).map((column) => ({ id: `move:${column}`, label: fill(strings.board.moveTo, { column: strings.board.columns[column] }), disabled: Boolean(scope && !shared?.authorityAvailable && (column === 'doing' || column === 'todo' && todo.shared?.card.assignment)) })),
+      ...COLUMNS.filter((column) => column !== here).map((column) => ({ id: `move:${column}`, label: fill(strings.board.moveTo, { column: strings.board.columns[column] }), disabled: starting.includes(todo.id) || Boolean(scope && !shared?.authorityAvailable && (column === 'doing' || column === 'todo' && todo.shared?.card.assignment)) })),
       ...(todo.goalThreadId ? [separator('sep-thread'), ...(stalled(todo) && localWorker(todo) ? [{ id: 'resume', label: strings.board.resume, glyph: Play }] : []),
         { id: 'open', label: strings.board.openThread, glyph: MessagesSquare, disabled: !localWorker(todo) && !foreignWorker(todo) }] : []),
       separator('sep-remove'),
@@ -171,7 +166,7 @@
 
   function pick(todo: Todo, id: string): void {
     if (id.startsWith('move:')) void move(todo, id.slice(5) as Column);
-    else if (id === 'open' && todo.goalThreadId) { if (localWorker(todo)) void store.open(todo.goalThreadId); else selected = foreignWorker(todo) ?? null; }
+    else if (id === 'open' && todo.goalThreadId) { if (localWorker(todo)) openConversation(todo.goalThreadId); else selected = foreignWorker(todo) ?? null; }
     else if (id === 'resume') void resume(todo).catch(e => { error = errorText(e); });
     else if (id === 'remove') remove(todo);
   }
@@ -194,6 +189,7 @@
   async function add(): Promise<void> {
     const text = draft.trim();
     if (!text) { adding = false; return; }
+    if (tooLong) return;
     error = '';
     // Emptied at once, ready for the next card: a slow answer never leaves Enter looking ignored, nor sends the card twice.
     draft = '';
@@ -205,7 +201,12 @@
     } catch (e) {
       error = errorText(e);
       if (!draft) draft = text;
+      return;
     }
+    // The newest card leads To do: the column scrolls back to it, wherever it was read.
+    await tick();
+    const list = board?.querySelector<HTMLElement>('[data-column=todo] .cards');
+    if (list) list.scrollTop = 0;
   }
 
   function toggle(todo: Todo): void {
@@ -247,7 +248,7 @@
   </div>
 {/if}
 {#if error || shared?.error}<p class="board-error" role="alert" data-testid="board-error">{error || shared?.error}</p>{/if}
-<div class="board" class:pager={narrow} bind:this={board} onscroll={narrow ? onScroll : undefined} data-testid="project-board">
+<div class="board" class:pager bind:this={board} bind:clientWidth={width} onscroll={pager ? onScroll : undefined} data-testid="project-board">
   {#each columns as { column, cards } (column)}
     <section class="column" class:over={over === column} data-column={column} data-testid="board-column"
       aria-label={strings.board.columns[column]}
@@ -265,15 +266,15 @@
           {@const listed = todo.goal?.checklist?.items.filter((item) => item.status !== 'cancelled') ?? []}
           {@const ticked = listed.filter((item) => item.status === 'done').length}
           {@const open = unfolded.includes(todo.id) && todo.goal?.checklist}
-          <li class="card" class:done={column === 'done'} class:lifted={dragged === todo.id} draggable={!narrow}
+          <li class="card" class:done={column === 'done'} class:lifted={dragged === todo.id} draggable={!pager && !starting.includes(todo.id)}
             data-testid="board-card" data-todo={todo.id}
             ondragstart={(event) => { dragged = todo.id; event.dataTransfer?.setData('text/plain', todo.id); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; }}
             ondragend={() => { dragged = null; over = null; }}>
             <div class="card-head">
               {#if todo.goal?.checklist}
-                <button type="button" class="ghost text" aria-expanded={Boolean(open)} data-testid="board-card-text" onclick={() => toggle(todo)}>{todo.text}</button>
+                <button type="button" class="ghost text" aria-expanded={Boolean(open)} title={todo.text} data-testid="board-card-text" onclick={() => toggle(todo)}>{todo.text}</button>
               {:else}
-                <span class="text" data-testid="board-card-text">{todo.text}</span>
+                <span class="text" title={todo.text} data-testid="board-card-text">{todo.text}</span>
               {/if}
               <Menu items={actions(todo)} onpick={(id) => pick(todo, id)} variant="ghost" placement="bottom" align="end" label={strings.board.actions} testid="board-card-menu">
                 <span class="dots" aria-hidden="true">···</span>
@@ -294,7 +295,7 @@
             {#if listed.length > 0}
               <div class="progress-row" data-testid="board-card-progress">
                 <progress max={listed.length} value={ticked} aria-hidden="true"></progress>
-                <span class="meta ui-label">{fill(strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
+                <span class="meta ui-label">{fill(ticked < 2 ? strings.activity.checklistCountOne : strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
               </div>
             {/if}
             {#if starting.includes(todo.id)}
@@ -305,6 +306,10 @@
               <span class="state awaiting ui-label" data-testid="board-card-state">{strings.board.awaiting}</span>
             {:else if stalled(todo)}
               <span class="state muted ui-label" data-testid="board-card-state">{strings.board.stalled}</span>
+            {:else if todo.status === 'open' && todo.goal?.status === 'complete'}
+              <span class="state review ui-label" data-testid="board-card-state">{strings.board.goalComplete}</span>
+            {:else if todo.status === 'open' && todo.goal?.status === 'paused'}
+              <span class="state muted ui-label" data-testid="board-card-state">{strings.board.goalPaused}</span>
             {/if}
             {#if open && todo.goal?.checklist}
               <div class="checklist"><GoalChecklist {store} checklist={todo.goal.checklist} dense /></div>
@@ -316,9 +321,10 @@
         {#if adding}
           <form class="add-form" onsubmit={(event) => { event.preventDefault(); void add(); }}>
             <input class="add-input" bind:value={draft} placeholder={strings.board.addPlaceholder} aria-label={strings.board.add} data-testid="board-add-input"
-              use:focusOnMount
+              aria-invalid={tooLong} use:focusOnMount
               onkeydown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); draft = ''; adding = false; } }}
               onblur={() => { if (!draft.trim()) adding = false; }} />
+            {#if tooLong}<p class="too-long" role="alert" data-testid="board-too-long">{fill(strings.board.tooLong, { max: countText(TODO_TEXT_MAX), count: countText(draft.trim().length) })}</p>{/if}
           </form>
         {:else}
           <button type="button" class="ghost small add" data-testid="board-add" onclick={() => (adding = true)}>
@@ -329,7 +335,7 @@
     </section>
   {/each}
 </div>
-{#if narrow}
+{#if pager}
   <div class="pages" role="tablist" aria-label={strings.board.pages} data-testid="board-pages">
     {#each columns as { column, cards }, index (column)}
       <button type="button" role="tab" class="page" class:on={page === index} aria-selected={page === index}
@@ -365,7 +371,7 @@
 
   .board.pager::-webkit-scrollbar { display: none; }
 
-  /* Four columns fit beside the contacts column on a 1280 px window; narrower, the board scrolls. */
+  /* Four columns fit beside the contacts column on a 1280 px window; narrower, the board pages (FOUR_COLUMNS). */
   .column {
     flex: 1 1 0;
     min-width: 168px;
@@ -444,18 +450,23 @@
     gap: 4px;
   }
 
+  /* A long card keeps to four lines, so one card never fills its column; its title holds the rest. */
   .text {
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
     text-align: left;
     color: var(--color-foreground);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
   }
 
   /* The text that unfolds the checklist reads as the card's text, not as a button. */
   /* A button keeps its text on one line; a card's wraps like the others. */
   button.text {
-    display: block;
     white-space: normal;
     justify-content: flex-start;
     padding: 0;
@@ -570,6 +581,8 @@
     height: var(--input);
     font-size: var(--text-sm);
   }
+
+  .too-long { margin: 4px 0 0; font-size: var(--text-xs); color: var(--color-danger); }
 
   .pages {
     display: flex;

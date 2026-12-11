@@ -1,7 +1,9 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Thread, ThreadActivity } from '@boite/contracts';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import { Store } from '../lib/store.svelte';
+import { undo, UNDO_MS } from '../lib/undo.svelte';
 import ThreadActivityView from './ThreadActivity.svelte';
 
 let view: ReturnType<typeof mount> | undefined;
@@ -146,6 +148,19 @@ test('on the owner\'s app the checklist line opens the side panel\'s Tasks tab i
   expect(document.querySelector('[data-testid=goal-checklist]')).toBeNull();
 });
 
+test('French counts one checked item in the singular and two in the plural', async () => {
+  await setLocaleSetting('fr');
+  try {
+    render(checklistGoal());
+    expect(document.querySelector('[data-testid=activity-checklist-count]')!.textContent).toBe('1/2 fait');
+    unmount(view!, { outro: false });
+    const both = checklistGoal();
+    both.goal!.checklist!.items[1]!.status = 'done';
+    render(both);
+    expect(document.querySelector('[data-testid=activity-checklist-count]')!.textContent).toBe('2/2 faits');
+  } finally { await setLocaleSetting('en'); }
+});
+
 test('a reviewed goal\'s checklist takes the task line, counts what is done without dropped items and shows where an item came from', async () => {
   // A paired device has no Tasks tab: the list unfolds in the bar.
   const owner = vi.spyOn(Store.prototype, 'owner', 'get').mockReturnValue(false);
@@ -214,7 +229,41 @@ test('an automatic goal says so in the goal bar and one click removes it', async
   expect(goal.querySelector('.kind .narrow')!.textContent).toBe('Auto');
   const call = vi.fn().mockResolvedValue({ tasks: [], loop: null, goal: null });
   vi.spyOn(store, 'client', 'get').mockReturnValue({ call } as unknown as Store['client']);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); undo.dismiss(); });
   goal.querySelector<HTMLButtonElement>('[aria-label=Remove]')!.click();
+  await vi.waitFor(() => expect(undo.current?.message).toBe('Removed goal "Fix the login page."'));
+  vi.advanceTimersByTime(UNDO_MS);
   await Promise.resolve();
   expect(call).toHaveBeenCalledWith('threads.activity.control', { threadId: 'thread', kind: 'goal', action: 'remove' });
+});
+
+test('the X pauses a goal and offers it back with Undo; Mark complete spins while it is sent', async () => {
+  const goal = { objective: 'Write the release note', status: 'active' as const, iterations: 1, error: null };
+  const store = render({ tasks: [], loop: null, goal });
+  let answer: (value: ThreadActivity) => void = () => undefined;
+  const call = vi.fn((_method: string, params: { action: string }) => params.action === 'complete'
+    ? new Promise<ThreadActivity>((resolve) => { answer = resolve; })
+    : Promise.resolve({ tasks: [], loop: null, goal: { ...goal, status: params.action === 'pause' ? 'paused' : 'active' } }));
+  vi.spyOn(store, 'client', 'get').mockReturnValue({ call } as unknown as Store['client']);
+  onTestFinished(() => undo.dismiss());
+  const bar = () => document.querySelector('[data-testid=activity-goal]');
+
+  bar()!.querySelector<HTMLButtonElement>('[aria-label=Remove]')!.click();
+  await vi.waitFor(() => expect(bar()).toBeNull());
+  expect(call).toHaveBeenCalledWith('threads.activity.control', { threadId: 'thread', kind: 'goal', action: 'pause' });
+  expect(call).not.toHaveBeenCalledWith('threads.activity.control', expect.objectContaining({ action: 'remove' }));
+  expect(undo.current?.message).toBe('Removed goal "Write the release note"');
+  await undo.take();
+  flushSync();
+  expect(call).toHaveBeenLastCalledWith('threads.activity.control', { threadId: 'thread', kind: 'goal', action: 'resume' });
+  expect(bar()!.querySelector('.status')!.textContent).toBe('Active');
+
+  const finish = bar()!.querySelector<HTMLButtonElement>('[data-testid=activity-goal-finish]')!;
+  finish.click();
+  flushSync();
+  expect(finish.getAttribute('aria-busy')).toBe('true');
+  expect(finish.querySelector('.spinner')).not.toBeNull();
+  answer({ tasks: [], loop: null, goal: { ...goal, status: 'complete' } });
+  await vi.waitFor(() => expect(bar()!.querySelector('.status')!.textContent).toBe('Complete'));
 });

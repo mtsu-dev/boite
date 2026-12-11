@@ -53,6 +53,9 @@ export const strings = {
     pause: 'Pause',
     resume: 'Resume',
     remove: 'Remove',
+    /** The Undo toast after the goal bar's X. */
+    removedGoal: 'Removed goal "{text}"',
+    removedLoop: 'Removed the loop',
     finish: 'Mark complete',
     every: 'Every {interval}',
     iterations: '{count} runs',
@@ -69,6 +72,8 @@ export const strings = {
     checklistChecking: 'Checking the last turn',
     checklistAllDone: 'Everything you asked for is done',
     checklistCount: '{done}/{total} done',
+    /** Zero or one done: French keeps the singular. */
+    checklistCountOne: '{done}/{total} done',
     checklistUnavailable: 'No checklist',
     checklistOpen: 'To do',
     checklistNext: 'Next',

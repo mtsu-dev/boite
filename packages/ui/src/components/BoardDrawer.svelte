@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown } from '@lucide/svelte';
+  import { ChevronDown, Folder } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import type { ThreadId } from '@boite/contracts';
@@ -90,7 +90,8 @@
     <header>
       <DrawerTabs {store} current="board" />
       <span class="divider" aria-hidden="true"></span>
-      <span class="project ui-label" title={project}>{project}</span>
+      <!-- The project the board belongs to, behind its folder: a name, not a third tab. -->
+      <span class="project" title={project} data-testid="board-project"><Folder size={12} strokeWidth={1.75} aria-hidden="true" /><span class="project-name ui-label">{project}</span></span>
       <span class="spacer"></span>
       <button
         type="button"
@@ -174,12 +175,23 @@
   }
 
   .project {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding-left: 4px;
+    font-size: var(--text-xs);
+    color: var(--color-muted-foreground);
+    cursor: default;
+  }
+
+  .project :global(svg) { flex: none; }
+
+  .project-name {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--text-xs);
-    color: var(--color-muted-foreground);
   }
 
   .spacer { flex: 1; }

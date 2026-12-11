@@ -1,5 +1,6 @@
 <script lang="ts">
   import { SquareKanban, SquareTerminal } from '@lucide/svelte';
+  import { tick } from 'svelte';
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -10,16 +11,44 @@
    * (`lib/panel-choices.ts`), so a drawer reads as the row that opened it.
    */
   let { store, current }: { store: Store; current: 'board' | 'terminal' } = $props();
+
+  type Tab = 'board' | 'terminal';
+
+  function select(tab: Tab): void {
+    if (tab === current) return;
+    if (tab === 'board') store.showBoard();
+    else store.toggleTerminal();
+  }
+
+  /*
+   * Left and Right step through the tabs, Home and End reach the ends, as a
+   * tab strip does. The other tab is the other drawer, mounted once it loads:
+   * the focus follows it there.
+   */
+  async function keydown(event: KeyboardEvent): Promise<void> {
+    const order: Tab[] = store.owner ? ['board', 'terminal'] : ['board'];
+    const at = order.indexOf(current);
+    const next = { ArrowRight: order[(at + 1) % order.length], ArrowLeft: order[(at - 1 + order.length) % order.length], Home: order[0], End: order.at(-1) }[event.key];
+    if (!next) return;
+    event.preventDefault();
+    select(next);
+    await tick();
+    for (let frame = 0; frame < 30; frame++) {
+      const tab = document.querySelector<HTMLElement>(`[data-testid=drawer-tab-${next}]`);
+      if (tab) { tab.focus(); return; }
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  }
 </script>
 
-<div class="tabs" role="tablist" aria-label={strings.board.tabs} data-testid="drawer-tabs">
-  <button type="button" class="ghost tab ui-label" role="tab" aria-selected={current === 'board'} class:selected={current === 'board'}
-    title={strings.board.open} data-testid="drawer-tab-board" data-preload-view="board" onclick={() => { if (current !== 'board') store.showBoard(); }}>
+<div class="tabs" role="tablist" tabindex="-1" aria-label={strings.board.tabs} data-testid="drawer-tabs" onkeydown={(event) => void keydown(event)}>
+  <button type="button" class="ghost tab ui-label" role="tab" aria-selected={current === 'board'} class:selected={current === 'board'} tabindex={current === 'board' ? 0 : -1}
+    title={strings.board.open} data-testid="drawer-tab-board" data-preload-view="board" onclick={() => select('board')}>
     <SquareKanban size={14} aria-hidden="true" /><span class="name">{strings.board.open}</span>
   </button>
   {#if store.owner}
-    <button type="button" class="ghost tab ui-label" role="tab" aria-selected={current === 'terminal'} class:selected={current === 'terminal'}
-      title={strings.terminal.title} data-testid="drawer-tab-terminal" data-preload-view="terminal" onclick={() => { if (current !== 'terminal') store.toggleTerminal(); }}>
+    <button type="button" class="ghost tab ui-label" role="tab" aria-selected={current === 'terminal'} class:selected={current === 'terminal'} tabindex={current === 'terminal' ? 0 : -1}
+      title={strings.terminal.title} data-testid="drawer-tab-terminal" data-preload-view="terminal" onclick={() => select('terminal')}>
       <SquareTerminal size={14} aria-hidden="true" /><span class="name">{strings.terminal.title}</span>
     </button>
   {/if}
