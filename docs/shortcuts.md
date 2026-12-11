@@ -37,15 +37,16 @@ While a terminal has the keyboard, its own shortcuts come first:
 | Ctrl+W | Close the terminal |
 | Ctrl+Shift+F | Find in the terminal |
 | Ctrl+Shift+H | Recent commands of the shell |
-| Ctrl+Up, Ctrl+Down | Go to the previous or next command |
+| Ctrl+Up, Ctrl+Down | Scroll to the previous or next prompt, where a command was typed |
 
 Pin, archive, Regenerate title, the theme, a few Settings tabs and the
 effort, permissions and Attach files of the message box have no default
 shortcut; you can give them one. The + menu and the / menu of the message box
 print a shortcut at the end of each row that has one. Alt+1 to Alt+9 follow the
 physical key, so they work on keyboard layouts where the top row types other
-characters. In a plain browser tab, the browser keeps Ctrl+Shift+T for
-itself.
+characters. In a plain browser tab, the browser keeps Ctrl+W, Ctrl+Shift+T,
+Ctrl+Shift+J and Ctrl+Shift+C for itself: give those commands other keys there,
+or use the desktop app.
 
 Ctrl+K lists the commands too, each with its shortcut. Keyboard shortcuts
 opens Settings, Keyboard, and while the chat shows a message box, its model,
