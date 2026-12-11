@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  type Sort = 'memory' | 'cpu' | 'gpu' | 'disk' | 'network';
+  /** The order picked last, kept for the session: the page opens on it again. */
+  let lastSort: Sort = 'memory';
+</script>
+
 <script lang="ts">
   import Notice from './Notice.svelte';
   import { isThisPC, machineName, workspace, type Machine } from '../lib/workspace.svelte';
@@ -38,7 +44,7 @@
   let unsupported = $state(false);
   let query = $state('');
   let searchField = $state<HTMLInputElement>();
-  let sort = $state<'memory' | 'cpu' | 'gpu' | 'disk' | 'network'>('memory');
+  let sort = $state<Sort>(lastSort);
   let confirming = $state<string | null>(null);
   let stopping = $state<string | null>(null);
   let retry = $state(0);
@@ -53,11 +59,13 @@
   const speed = (value: number | null) => value === null ? strings.resources.unknown : `${bytes(Math.round(value))}/${strings.units.seconds}`;
   const hint = (usage: ResourceByteUsage) => usage.coverage === 'unavailable' ? strings.taskManager.unavailableHint : usage.source === 'linux-tcp-info' ? strings.taskManager.tcpHint : strings.taskManager.diskHint;
 
+  /** The client the list on screen came from: a reconnect of the same one keeps it until the next read. */
+  let snapshotFrom: unknown = null;
   $effect(() => {
     void retry;
     const client = owner.client;
     const ready = owner.connection === 'ready';
-    snapshot = null;
+    if (client !== snapshotFrom || !client || owner.connection === 'closed') { snapshotFrom = client; snapshot = null; }
     error = null;
     unsupported = false;
     confirming = null;
@@ -131,7 +139,7 @@
   </div>
   <div class="machines">
     {#each machines as machine (machine.id)}
-      <MachineCard {machine} selected={machine === selected} onselect={() => (picked = machine.id)} onreading={reading => (readings[machine.id] = reading)} />
+      <MachineCard {machine} selected={machine === selected} pickable={machines.length > 1} onselect={() => (picked = machine.id)} onreading={reading => (readings[machine.id] = reading)} />
     {/each}
   </div>
   <div class="heading">
@@ -145,7 +153,7 @@
   </div>
   <div class="toolbar">
     <label class="search"><Search size={16} /><input type="search" bind:this={searchField} bind:value={query} placeholder={strings.taskManager.search} aria-label={strings.taskManager.search} data-testid="task-manager-search" />{#if query}<button type="button" class="ghost icon small clear" aria-label={strings.taskManager.clearSearch} title={strings.taskManager.clearSearch} onclick={() => { query = ''; searchField?.focus(); }} data-testid="task-manager-search-clear"><X size={14} /></button>{/if}</label>
-    <Menu items={(agentGpu ? ['memory', 'cpu', 'gpu', 'disk', 'network'] as const : ['memory', 'cpu', 'disk', 'network'] as const).map(id => ({ id, label: strings.taskManager.sort[id], active: sort === id }))} onpick={id => (sort = id as typeof sort)} label={strings.taskManager.sortBy} placement="bottom" testid="task-manager-sort"><span class="ui-label">{strings.taskManager.sort[sort === 'gpu' && !agentGpu ? 'memory' : sort]}</span><ChevronDown size={13} /></Menu>
+    <Menu items={(agentGpu ? ['memory', 'cpu', 'gpu', 'disk', 'network'] as const : ['memory', 'cpu', 'disk', 'network'] as const).map(id => ({ id, label: strings.taskManager.sort[id], active: sort === id }))} onpick={id => { sort = lastSort = id as Sort; }} label={strings.taskManager.sortBy} placement="bottom" testid="task-manager-sort"><span class="ui-label">{strings.taskManager.sort[sort === 'gpu' && !agentGpu ? 'memory' : sort]}</span><ChevronDown size={13} /></Menu>
   </div>
   {#if error}
     <div class="error-notice"><Notice icon={CircleAlert} tone="danger" testid="task-manager-error" detail={error}>
@@ -157,7 +165,7 @@
     <p class="hint" role="status">{strings.taskManager.loading}</p>
   {/if}
   {#if snapshot && rows.length === 0}
-    <p class="empty" data-testid="task-manager-empty">{query.trim() ? strings.taskManager.noMatches : strings.resources.empty}</p>
+    <p class="empty" data-testid="task-manager-empty">{query.trim() && snapshot.agents.length > 0 ? strings.taskManager.noMatches : strings.resources.empty}</p>
   {/if}
   {#each rows as entry (entry.threadId)}
     <section class="card agent" data-testid="task-manager-agent" data-thread-id={entry.threadId}>

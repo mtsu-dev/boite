@@ -3,12 +3,15 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
   resources: {
     memory: 'Mémoire',
-    resolved: (mb: number) => `${Math.round(mb)} Mo`,
-    auto: (mb: number) => `Auto : ${Math.round(mb)} Mo`,
-    capped: (mb: number) => `S’applique comme ${Math.round(mb)} Mo : une conversation ne prend jamais plus que le budget de tous les agents.`,
+    resolved: (mb: string) => `${mb} Mo`,
+    auto: (mb: string) => `Auto : ${mb} Mo`,
+    capped: (mb: string) => `S’applique comme ${mb} Mo : une conversation ne prend jamais plus que le budget de tous les agents.`,
     lastStop: (what: string, reason: string) => `Dernier arrêt dans cette conversation : ${what}. ${reason}`,
     agents: 'Agents / budget',
+    agentsOnly: 'Agents',
     available: 'Disponible / réserve',
+    availableOnly: 'Disponible',
+    reserveAbove: (available: string) => `Plus que la mémoire libre en ce moment (${available}) : la limite compte comme dépassée tant qu’il n’y en a pas autant de libre.`,
     unknown: 'Indisponible',
     state: 'État de la protection',
     states: { ok: 'Mémoire suffisante', critical: 'Limite de mémoire dépassée' },

@@ -6,7 +6,7 @@ import type { SurfaceKind } from './right-panel.svelte';
 import { available as availableTo, kindName, offeredCards, unavailable } from './surface-labels';
 import { surfaceGlyph } from './surface-glyphs';
 import { work } from './work-prefs.svelte';
-import { strings } from './strings';
+import { fill, strings } from './strings';
 import { desktopShell } from './shell-platform';
 
 /** The selector's last row, which no surface kind can be called. */
@@ -61,7 +61,7 @@ export function usedPanels(store: Store, thread: string | null, showing?: string
   return noted.length > 0 ? [...noted] : showing ? [rowOf(showing)] : [];
 }
 
-/** A renamed row says its old name on hover, for the hands that knew it. */
+/** A renamed row says its name and its old one on hover, for the hands that knew it. */
 const FORMERLY: Record<string, () => string> = {
   trace: () => strings.rightPanel.formerly.trace,
   tasks: () => strings.rightPanel.formerly.tasks,
@@ -69,6 +69,7 @@ const FORMERLY: Record<string, () => string> = {
   coordination: () => strings.rightPanel.formerly.coordination,
   [CUSTOMIZE]: () => strings.rightPanel.formerly.customize
 };
+const formerly = (id: string, name: string) => fill(FORMERLY[id]!(), { name });
 
 /**
  * The plain line under every row: what the panel holds. The board and the
@@ -128,7 +129,7 @@ export function panelChoices(store: Store, thread: ThreadSummary | null, options
   if (store.boardAvailable()) rows.set('board-toggle', { id: 'board-toggle', preload: 'board', label: strings.board.open, glyph: SquareKanban, active: store.boardShown });
   if (plain) rows.set('coordination', { id: 'coordination', label: strings.coordination.heading, glyph: Network });
   for (const [id, row] of rows) {
-    if (FORMERLY[id] && !row.title) row.title = FORMERLY[id]();
+    if (FORMERLY[id] && !row.title) row.title = formerly(id, row.label);
     if (ROLES[id] && !row.hint) row.hint = ROLES[id]();
   }
 
@@ -150,7 +151,7 @@ export function panelChoices(store: Store, thread: ThreadSummary | null, options
     // The buttons it leads to are a desktop's: a phone's Appearance has none.
     ...(options.phone ? [] : [
       separator('sep-customize'),
-      { id: CUSTOMIZE, label: strings.controls.customize, title: FORMERLY[CUSTOMIZE]!(), hint: ROLES[CUSTOMIZE]!() }
+      { id: CUSTOMIZE, label: strings.controls.customize, title: formerly(CUSTOMIZE, strings.controls.customize), hint: ROLES[CUSTOMIZE]!() }
     ])
   ];
 }

@@ -38,6 +38,20 @@ describe('memory policy', () => {
     expect(kills).toBe(2);
     bus.dispose();
   });
+  test('a reserve above the free memory reads as crossed even with no agent running', () => {
+    const bus = new Bus();
+    let availableBytes = 1024 * MB;
+    const guard = new MemoryGuard(bus, { ...createPosixPlatform('linux'), machineMemory: () => ({ totalBytes: 1536 * MB, availableBytes }) });
+    guard.applySettings({ ...DEFAULT_SETTINGS, memoryReserveMb: 100000 });
+    guard.rest();
+    expect(guard.status().state).toBe('critical');
+    availableBytes = 200000 * MB;
+    expect(guard.status().state).toBe('ok');
+    availableBytes = 0;
+    guard.applySettings({ ...DEFAULT_SETTINGS, memoryProtection: false, memoryReserveMb: 100000 });
+    expect(guard.status().state).toBe('ok');
+    bus.dispose();
+  });
   test('kills the largest non-root of each thread over quota', () => {
     const processes = [child(1, 2500, true), child(2, 400), child(3, 300), child(4, 900, false, 'other')];
     const result = decideMemory(initialMemoryPolicy(), sample({ processes }));

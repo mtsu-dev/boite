@@ -106,7 +106,7 @@ function startFailure(threadId: ThreadId, cwd: string, args: string[], needs: st
 /** A git that only reads, with `READ_ENV` and `READ_CONFIG`, and `env` over them. */
 function spawnRead(core: Core, threadId: ThreadId, cwd: string, args: string[], needs: string, env?: Readonly<Record<string, string>>) {
   try {
-    return core.procs.spawn(threadId, 'git', [...READ_CONFIG, ...args], { cwd, env: { ...READ_ENV, ...env } });
+    return core.procs.spawn(threadId, 'git', [...READ_CONFIG, ...args], { cwd, env: { ...READ_ENV, ...env }, untraced: true });
   } catch (error) {
     return startFailure(threadId, cwd, args, needs, error);
   }

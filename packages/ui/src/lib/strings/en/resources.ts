@@ -1,12 +1,15 @@
 export const strings = {
   resources: {
     memory: 'Memory',
-    resolved: (mb: number) => `${Math.round(mb)} MB`,
-    auto: (mb: number) => `Auto: ${Math.round(mb)} MB`,
-    capped: (mb: number) => `Applies as ${Math.round(mb)} MB: one conversation never takes more than the budget for all agents.`,
+    resolved: (mb: string) => `${mb} MB`,
+    auto: (mb: string) => `Auto: ${mb} MB`,
+    capped: (mb: string) => `Applies as ${mb} MB: one conversation never takes more than the budget for all agents.`,
     lastStop: (what: string, reason: string) => `Last stop in this conversation: ${what}. ${reason}`,
     agents: 'Agents / budget',
+    agentsOnly: 'Agents',
     available: 'Available / reserve',
+    availableOnly: 'Available',
+    reserveAbove: (available: string) => `More than the memory free now (${available}): the limit counts as crossed until that much is free.`,
     unknown: 'Not available',
     state: 'Protection status',
     states: { ok: 'Enough memory', critical: 'Memory limit crossed' },

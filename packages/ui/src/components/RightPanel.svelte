@@ -306,6 +306,9 @@
     ...(phone && active ? [separator('sep-close'), { id: CLOSE_TAB, label: fill(strings.rightPanel.closeTab, { title: label(active) }), glyph: X }] : [])
   ]);
 
+  /** Customize lands on the buttons' side panel row, lit, not on the card's top. */
+  const customizePanels = () => store.showSettings('appearance', `${CONTROLS_SECTION}-panel`, { flash: true });
+
   // The switcher (the strip's "+", the phone's door) lists the panels and names the showing one: the panel tells it what to say while it is here.
   $effect(() => {
     panelSwitch.store = store;
@@ -328,7 +331,7 @@
     const thread = store.openThread;
     if (id === 'terminal-toggle' || id === 'board-toggle' || id === 'coordination') note(id);
     if (id === CLOSE_TAB) { if (active) void closeTabs(panel, 'close', active.id); }
-    else if (id === CUSTOMIZE) store.showSettings('appearance', CONTROLS_SECTION);
+    else if (id === CUSTOMIZE) customizePanels();
     else if (id.startsWith(PLUGIN_TAB)) { const tab = pluginUi.tab(id.slice(PLUGIN_TAB.length)); if (tab) panel.openPluginTab(tab.key, tab.title); }
     else if (id === 'terminal-toggle' || id === 'board-toggle' || id === 'coordination') {
       // A phone's sheet covers the chat the drawers and the dialog belong to.
@@ -548,7 +551,7 @@
         {available}
         onlaunch={launch}
         onmenu={(event, kind) => controlMenu(event, store, `panel.${kind}` as ControlId)}
-        oncustomize={() => store.showSettings('appearance', CONTROLS_SECTION)}
+        oncustomize={customizePanels}
       />
     {/if}
     </div>

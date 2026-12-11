@@ -354,3 +354,11 @@ test('a segmented choice is one Tab stop, the arrows pick the next value and kee
     expect(document.activeElement).toBe(radios[2]);
   } finally { setClockSetting('system'); }
 });
+
+test('each place of the buttons is a target a link can land on', () => {
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const row = document.getElementById('settings-buttons-panel')!;
+  expect(row.dataset['testid']).toBe('control-group-panel');
+  expect(row.querySelector('[data-testid="control-panel.trace"]')).not.toBeNull();
+});

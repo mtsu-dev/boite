@@ -41,6 +41,8 @@ export interface MachineAgents {
  */
 export class MachineResources {
   private lastCpu: CpuTimes | null = null;
+  /** The last measured CPU percentage, for a read the system's counters have not moved since. */
+  private lastPercent: number | null = null;
   private shared: { at: number; reading: Promise<MachineResourceSnapshot>; settled: boolean } | null = null;
 
   constructor(
@@ -71,7 +73,11 @@ export class MachineResources {
     }
     const before = this.lastCpu;
     const after = cpuTimes();
-    this.lastCpu = after;
+    // Counters that have not moved measure no interval: the last percentage stands, and the next read spans both.
+    // Counters that went back (a processor taken offline) start over from this read.
+    const measured = cpuPercent(before, after);
+    if (measured !== null || after.total < before.total) this.lastCpu = after;
+    if (measured !== null) this.lastPercent = measured;
     const gpu = await gpuReading.catch(() => null);
     let agentGpu: MachineResourceSnapshot['agentGpu'] = null;
     if (gpu?.pids) {
@@ -89,7 +95,7 @@ export class MachineResources {
       hostname: machineName(),
       os: this.os,
       osLabel: this.platform.osLabel?.() ?? null,
-      cpu: { model: list[0]?.model.trim() || null, cores: list.length, percent: cpuPercent(before, after) },
+      cpu: { model: list[0]?.model.trim() || null, cores: list.length, percent: measured ?? this.lastPercent },
       memory: { totalBytes: memory?.totalBytes ?? totalmem(), availableBytes: memory?.availableBytes ?? null, agentBytes: agents.memoryBytes },
       gpus: gpu?.gpus ?? null,
       agentGpu,

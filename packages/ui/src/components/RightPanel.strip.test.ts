@@ -209,3 +209,17 @@ test('the panel head says what the surface holds and carries its actions, then m
   expect(query('[data-testid=changes-refresh]')).toBeNull();
   await vi.waitFor(() => expect(head.querySelector('[data-testid=files-refresh]')).not.toBeNull());
 });
+
+test('Customize in the panel menu lands on the side panel row of the buttons, lit', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  store.panel.closeAll();
+  store.panel.openFiles();
+  mountPanel();
+  await settle();
+  query<HTMLButtonElement>('[data-testid=panel-add]')!.click(); await settle();
+  query<HTMLElement>('[data-testid=panel-add-menu] [data-value=customize]')!.click(); await settle();
+  expect(store.settingsTab).toBe('appearance');
+  expect(store.settingsSection).toMatchObject({ id: 'buttons-panel', flash: true });
+});

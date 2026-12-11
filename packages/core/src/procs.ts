@@ -215,6 +215,7 @@ export class ProcRegistry {
       kill,
       running: running(proc),
       usage: bunUsageOf(proc),
+      ...(opts.untraced ? { untraced: true } : {}),
     });
 
     const exited = proc.exited.then((code) => {
@@ -267,6 +268,7 @@ export class ProcRegistry {
       kill,
       running: running(proc),
       usage: bunUsageOf(proc),
+      ...(opts.untraced ? { untraced: true } : {}),
     });
 
     const exited = proc.exited.then((code) => { this.onExit(threadId, record.pid, code, undefined, record); return code; });
@@ -510,6 +512,7 @@ export class ProcRegistry {
     if (identity.incarnation !== null) incarnations.add(identity.incarnation);
     seen.set(record.pid, { identity, incarnations, recordedAt: record.startedAt, entry });
 
+    if (entry.untraced) return;
     // The trace row only: a copy in the event log would be read by nothing.
     traceWrite(this.#bus, threadId, () => this.#journal.putProcess(record));
     this.#bus.emit('process.started', { ...record });
@@ -791,6 +794,7 @@ export class ProcRegistry {
       if (fromJob.peakMemoryBytes !== null) record.peakMemoryBytes = fromJob.peakMemoryBytes;
       if (fromJob.ioBytes !== null) record.ioBytes = fromJob.ioBytes;
     }
+    if (entry.untraced) return;
     traceWrite(this.#bus, threadId, () => this.#journal.finishProcess(record));
 
     this.#bus.emit('process.exited', { ...record });
