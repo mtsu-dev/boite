@@ -7,8 +7,8 @@ export const strings = {
     searchFailed: 'Some messages could not be searched.',
     speakers: { user: 'You:', assistant: 'Agent:' },
     matchFields: { project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent thread:' },
-    /** A heading over threads in one state: at work, a turn that ended, marked done, archived. */
-    groups: { running: 'Running', finished: 'Finished', done: 'Done', archived: 'Archived' },
+    /** A heading over threads in one state: at work, the rest by recency, done, archived. */
+    groups: { running: 'Running', finished: 'Recent', done: 'Done', archived: 'Archived' },
     /** Beside a heading cut at its cap: how many rows it left out, and how to reach them. */
     moreOne: '1 more',
     more: '{count} more',

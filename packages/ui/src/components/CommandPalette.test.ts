@@ -98,7 +98,7 @@ test('closed until asked, then the recents come first and the commands after the
   // Threads stand under their state, the ones at work first (a thread that waits for the user is at work), the commands last.
   const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-testid=palette-section]'));
   const of = (section: HTMLElement) => Array.from(section.querySelectorAll('[data-testid=palette-row]')).map((row) => row.getAttribute('data-palette-id'));
-  expect(sections.map((section) => section.querySelector('[data-testid=palette-heading]')?.textContent)).toEqual(['Running', 'Finished', 'Commands']);
+  expect(sections.map((section) => section.querySelector('[data-testid=palette-heading]')?.textContent)).toEqual(['Running', 'Recent', 'Commands']);
   expect(of(sections[0]!).sort()).toEqual(['thread:t-bench', 'thread:t-scheduler']);
   expect(of(sections[1]!).sort()).toEqual(['thread:t-descriptors', 'thread:t-trace']);
   // A row names its project at its end, since the heading no longer does.
