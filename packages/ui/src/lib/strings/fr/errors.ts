@@ -25,6 +25,7 @@ export const fr: Translation = {
     notConnected: "{machine} n'est pas connectée. Boite se reconnecte tout seul dès qu'elle répond.",
     notConnectedHere: "Cette machine n'est pas connectée. Boite se reconnecte tout seul dès qu'elle répond.",
     providerOff: "{name} est désactivé sur cette machine. Activez-le dans Réglages, Fournisseurs pour l'utiliser.",
+    signedOut: "{name} n'est pas connecté sur cette machine. Connectez-le dans Réglages, Fournisseurs pour l'utiliser.",
     unanswered: "{machine} n'a pas répondu à temps. Vérifiez le fil avant de réessayer : c'est peut-être déjà fait.",
     unansweredHere: "Cette machine n'a pas répondu à temps. Vérifiez le fil avant de réessayer : c'est peut-être déjà fait.",
     pairingLink: "Ce n'est pas un lien pour ajouter un appareil. Copiez le lien affiché par Ajouter un appareil sur l'autre machine ; il commence par http et contient ?grant=."

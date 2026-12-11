@@ -406,6 +406,13 @@ export class Composer {
       if (!prepared || !this.currentDraftSelection(draft, selection, current)) return null;
       choice = prepared;
     }
+    // A first message no account of its agent can run makes no empty conversation: the draft keeps it, as the core
+    // would refuse the turn (`usableAccountOf`), and the chip beside it offers the sign-in.
+    if (!s.openThread && s.accountsOf(choice.providerId).length > 0 && !s.usableAccountOf(choice.providerId, choice.accountId)) {
+      const name = s.providerOf(choice.providerId)?.name ?? choice.providerId;
+      this.ctx.fail(new LocalizedError(() => fill(strings.errors.signedOut, { name })));
+      return null;
+    }
     s.remember(choice);
     if (s.openThread) {
       const threadId = s.openThread.id;

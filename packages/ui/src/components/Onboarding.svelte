@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { desktopShell } from '../lib/shell-platform';
+  import { desktopShell, linuxShell } from '../lib/shell-platform';
   import { lockedBy } from '../lib/policy';
   import { onMount, tick, untrack } from 'svelte';
   import { AppWindow, Bell, Check, Languages, MessageCircle, Minimize2, Palette, SquareTerminal, VolumeX, X } from '@lucide/svelte';
@@ -10,7 +10,7 @@
   import { focusedElement, restoreFocus } from '../lib/focus';
   import { mobileOverlay } from '../lib/mobile-history';
   import { fill, LOCALES, localeSetting, setLocaleSetting, strings, type LocaleSetting } from '../lib/i18n.svelte';
-  import { onPhone, steps, type OnboardingStep } from '../lib/onboarding';
+  import { phoneTour, steps, type OnboardingStep } from '../lib/onboarding';
   import { closeTour, tourRequested } from '../lib/onboarding.svelte';
   import { readTheme, setTheme, type Theme } from '../lib/theme';
   import { work, type Profile } from '../lib/work-prefs.svelte';
@@ -20,10 +20,12 @@
 
   let { store }: { store: Store } = $props();
   const inShell = desktopShell();
+  /** The Linux app's webview grants no microphone: the dictation part says so instead of offering a download. */
+  const noDictation = linuxShell();
   /** Focus guard and Mute agents act only on a Windows machine: elsewhere they say so and stay put. */
   const offWindows = $derived(!!store.core && store.core.os !== 'windows');
   /** Read once, as the tour opens: a window resized halfway keeps the screens it started with. */
-  const phone = onPhone();
+  const phone = phoneTour();
   const screens = steps(phone);
   let index = $state(0);
   const step = $derived<OnboardingStep>(screens[index] ?? 'welcome');
@@ -54,7 +56,8 @@
     whip.held = false;
     // The tour sits beside the workspace, never in front of it: a first launch leaves the keyboard where it was, so
     // the message box takes typing at once. Asked for from the palette or Settings, it takes the keyboard.
-    if (tourRequested()) panel?.focus({ preventScroll: true });
+    // Next has it, so Return moves on at once.
+    if (tourRequested()) panel?.querySelector<HTMLElement>('[data-testid=onboarding-next]')?.focus({ preventScroll: true });
   });
   function finish() {
     const inside = !!panel?.contains(document.activeElement);
@@ -63,6 +66,27 @@
     if (inside) restoreFocus(previous);
   }
   $effect(() => { if (overlay.open) return mobileOverlay(finish); });
+  /**
+   * Content below the fold of a short window: the footer's edge fades over it.
+   * WebKitGTK's overlay scrollbar shows only while scrolling, so without it a
+   * cut row read as the end of the screen. Measured on scroll and on any
+   * change of size of the screen or of what it holds.
+   */
+  let more = $state(false);
+  function scrollCue(screen: HTMLElement) {
+    const measure = () => { more = screen.scrollHeight - screen.clientHeight - screen.scrollTop > 1; };
+    measure();
+    screen.addEventListener('scroll', measure, { passive: true });
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    resize?.observe(screen);
+    for (const child of screen.children) resize?.observe(child);
+    return () => { screen.removeEventListener('scroll', measure); resize?.disconnect(); more = false; };
+  }
+  /** The second click of a double click is the same intent: one screen, never a skipped one. */
+  function turn(event: MouseEvent, next: number) {
+    if (event.detail > 1) return;
+    if (next === screens.length) finish(); else go(next);
+  }
   function go(next: number) {
     index = Math.min(screens.length - 1, Math.max(0, next));
     void tick().then(() => {
@@ -94,7 +118,7 @@
   const holdExample = $derived(example === 'voice' && (!!speech?.installing || speechBusy || voiceFocus));
   $effect(() => {
     const client = store.client;
-    if (step !== 'agents' || example !== 'voice' || !client || !store.owner) return;
+    if (step !== 'agents' || example !== 'voice' || !client || !store.owner || noDictation) return;
     let active = true;
     speech = null;
     speechPollError = '';
@@ -136,7 +160,7 @@
   <section class="panel" class:shell={inShell} class:closing={overlay.closing} data-testid="onboarding" data-tour-docked aria-labelledby="onboarding-title" tabindex="-1" bind:this={panel} use:overlay.attach onanimationend={overlay.end}>
     <header><BoiteMark size={18} /><span class="ui-label">{strings.onboarding.label}</span><button class="ghost icon" data-testid="onboarding-skip" aria-label={strings.onboarding.skip} title={strings.onboarding.skip} onclick={finish}><X size={16} /></button></header>
     {#key step}
-      <div class="screen" data-testid="onboarding-step" data-step={step}>
+      <div class="screen" data-testid="onboarding-step" data-step={step} {@attach scrollCue}>
         <h1 id="onboarding-title" tabindex="-1">{phone && step === 'reach' ? strings.onboarding.reach.onPhoneTitle : strings.onboarding[step].title}</h1>
         {#if step === 'welcome'}
           <p class="lead">{strings.onboarding.welcome.body}</p>
@@ -166,7 +190,8 @@
           <p class="lead chapter-lead">{#each examples as item (item.id)}<span class:current={item.id === example} aria-hidden={item.id !== example} data-testid={item.id === example ? 'onboarding-example-lead' : undefined}>{exampleLead(item.id)}</span>{/each}</p>
           {#snippet voiceSetup()}
             <div class="voice-setup" onfocusin={() => { voiceFocus = true; }} onfocusout={event => { voiceFocus = event.currentTarget.contains(event.relatedTarget as Node | null); }}>
-              {#if speech?.ready}<p data-testid="onboarding-voice-ready">{strings.onboarding.demo.readyVoice}</p>
+              {#if noDictation}<p data-testid="onboarding-voice-linux">{strings.speech.linux}</p>
+              {:else if speech?.ready}<p data-testid="onboarding-voice-ready">{strings.onboarding.demo.readyVoice}</p>
               {:else if speech?.installing}
                 <label>{strings.onboarding.demo.installingVoice}<progress max={speech.totalBytes || 1} value={speech.downloadedBytes}></progress></label>
                 <button disabled={speechBusy} onclick={() => void setupVoice(true)}><span class="ui-label">{strings.onboarding.demo.cancelVoice}</span></button>
@@ -199,12 +224,12 @@
         {/if}
       </div>
     {/key}
-    <footer>
+    <footer class:more data-testid="onboarding-footer">
       <div class="dots" role="group" aria-label={strings.onboarding.label}>
         {#each screens as id, position (id)}<button class="dot" class:on={position === index} aria-current={position === index ? 'step' : undefined} aria-label={fill(strings.onboarding.progress, { index: String(position + 1), title: phone && id === 'reach' ? strings.onboarding.reach.onPhoneTitle : strings.onboarding[id].title })} data-testid="onboarding-dot-{id}" onclick={() => go(position)}></button>{/each}
       </div>
-      <button class="ghost" disabled={index === 0} data-testid="onboarding-back" onclick={() => go(index - 1)}><span class="ui-label">{strings.onboarding.back}</span></button>
-      <button class="primary" data-testid="onboarding-next" onclick={() => last ? finish() : go(index + 1)}><span class="ui-label">{last ? strings.onboarding.done : strings.onboarding.next}</span></button>
+      <button class="ghost" disabled={index === 0} data-testid="onboarding-back" onclick={event => turn(event, index - 1)}><span class="ui-label">{strings.onboarding.back}</span></button>
+      <button class="primary" data-testid="onboarding-next" onclick={event => turn(event, index + 1)}><span class="ui-label">{last ? strings.onboarding.done : strings.onboarding.next}</span></button>
     </footer>
   </section>
 {/if}
@@ -262,7 +287,9 @@
   input::after { content: ''; position: absolute; width: 14px; height: 14px; top: 3px; left: 3px; border-radius: 50%; background: var(--color-muted-foreground); transition: transform var(--dur-2) var(--ease-out-quint); }
   input:checked { background: var(--color-foreground); } input:checked::after { background: var(--color-background); transform: translateX(14px); }
   [role=alert] { color: var(--color-danger); overflow-wrap: anywhere; }
-  footer { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--color-border); }
+  footer { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--color-border); }
+  /* More below: the screen's last line fades under the footer's edge. Static, so it costs no frame while a scene plays. */
+  footer.more::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: var(--space-6); background: linear-gradient(transparent, var(--overlay-surface)); pointer-events: none; }
   .dots { display: flex; margin-right: auto; }
   .dot { position: relative; width: 22px; height: 32px; padding: 0; border: 0; background: transparent; }
   .dot::after { content: ''; position: absolute; width: 6px; height: 6px; left: 8px; top: 13px; border-radius: 999px; background: var(--color-edge); }

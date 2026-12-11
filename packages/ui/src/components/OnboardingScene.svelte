@@ -135,7 +135,7 @@
         <div class="scene-outcome"><Check size={16} /><span class="ui-label">{t.changesReady}</span></div>
       {:else if part === 'usage'}
         <div class="desktop-space">
-          <div class="quota-popup"><div class="quota-title"><ProviderLogo providerId="claude" size={22} /><strong class="ui-label">{t.usageLabel}</strong></div><div class="quota-value"><span>{t.window}</span><strong>{t.used}</strong></div><div class="quota-track"><span></span></div><p>{t.reset}</p></div>
+          <div class="quota-popup"><div class="quota-title"><ProviderLogo providerId="claude" size={22} /><strong class="ui-label">{t.usageLabel}</strong><small class="example ui-label" data-testid="onboarding-usage-example">{t.example}</small></div><div class="quota-value"><span>{t.window}</span><strong>{t.used}</strong></div><div class="quota-track"><span></span></div><p>{t.reset}</p></div>
           <div class="tray-instruction"><span class="ui-label">{t.hoverTray}</span><ArrowDown size={18} /></div>
           <div class="taskbar"><span class="desktop-app"><Folder size={18} /></span><span class="desktop-app"><Monitor size={18} /></span><div class="system-tray"><ChevronDown size={14} /><span class="tray-target"><BoiteMark size={20} />{@render pointer('tray-pointer')}</span><VolumeX size={16} /><span class="clock ui-label">14:32</span></div></div>
         </div>
@@ -192,9 +192,8 @@
   figure { position: relative; margin: 8px -10px 0; padding: 8px 10px 4px; border-radius: calc(var(--radius-lg) + 6px); container-type: inline-size; }
   /* An inner accent glow while the scene plays, so it reads as an animation and not a picture. */
   figure::after { content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px var(--color-edge); opacity: 0; transition: opacity var(--dur-3) var(--ease-out-quint); }
-  /* A tour picture plays while seen, never stopped for performance (DESIGN 2026-10-16): `.playing` already needs
-     the scene on screen in a shown window, so the glow ignores the idle rest of `--loops` (render-cost.test.ts). */
-  figure.playing::after { opacity: 1; animation: glow calc(var(--dur-3) * 8) ease-in-out infinite alternate; }
+  /* It holds still: pulsing over the whole picture, it repainted it on every frame and kept WebKit near a core. */
+  figure.playing::after { opacity: 1; }
   /* Reserve a small row for playback so controls never cover the illustration: hidden, they rise no further than their margin. */
   .controls { position: relative; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 28px; margin-top: 2px; opacity: 0; transform: translateY(-2px); transition: opacity var(--dur-2) var(--ease-out-quint), transform var(--dur-2) var(--ease-out-quint); }
   .controls > button { width: 28px; height: 28px; color: var(--color-muted-foreground); }
@@ -300,6 +299,8 @@
   .desktop-space { position: relative; padding: 14px 0 52px; border: 1px solid var(--color-edge); border-radius: var(--radius-lg); background: var(--color-surface-2); overflow: hidden; }
   .quota-popup { width: min(290px, calc(100% - 32px)); margin: 0 18px 0 auto; padding: 14px 16px; border: 1px solid var(--color-edge); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-e2); animation: pop var(--demo-duration) both; }
   .quota-title { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
+  /* Someone with no agent signed in must not read the numbers as their own plan. */
+  .quota-title .example { margin-left: auto; padding: 1px 6px; border: 1px solid var(--color-edge); border-radius: var(--radius-full); color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .quota-value { display: flex; justify-content: space-between; gap: 8px; }
   .quota-track { height: 8px; background: var(--color-surface-3); border-radius: 8px; margin: 10px 0; overflow: hidden; }
   .quota-track span { display: block; width: 24%; height: 100%; background: var(--color-success); border-radius: inherit; animation: meter var(--demo-duration) both; }
@@ -322,7 +323,7 @@
   .spinner { display: block; width: 12px; height: 12px; border: 2px solid var(--color-edge); border-top-color: var(--color-accent); border-radius: 50%; animation: spin calc(var(--demo-step) * 4) linear 4; }
   .devices { display: flex; align-items: flex-end; justify-content: center; gap: 12px; padding-top: 4px; }
   .computer, .phone-side { display: grid; justify-items: center; gap: 0; }
-  .device-label { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
+  .device-label { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); white-space: nowrap; }
   .monitor, .phone { display: flex; flex-direction: column; gap: 9px; padding: 14px; border: 2px solid var(--color-edge); background: var(--color-surface-2); }
   .monitor { width: 200px; height: 120px; border-radius: var(--radius-md); }
   .phone { width: 84px; height: 146px; padding: 18px 10px 10px; border-radius: 18px; }
@@ -348,7 +349,6 @@
   .notification strong { font-size: var(--text-xs); }
   .notification > :global(svg:last-child) { color: var(--color-success); }
   :is(.paused, .held) .stage, :is(.paused, .held) .stage :global(*) { animation-play-state: paused !important; }
-  @keyframes glow { from { opacity: 1; } to { opacity: 0.55; } }
   @keyframes first { 0%, 45% { opacity: 1; } 53%, 100% { opacity: 0; } }
   @keyframes second { 0%, 48% { opacity: 0; } 58%, 100% { opacity: 1; } }
   @keyframes later { 0%, 65% { opacity: 0; transform: translateY(4px); } 76%, 100% { opacity: 1; transform: none; } }
@@ -372,17 +372,17 @@
   @container (max-width: 400px) {
     .voice-sequence { gap: 8px; font-size: var(--text-xs); } .voice-sequence > span { flex-direction: column; align-items: flex-start; gap: 5px; }
     .task { padding: 10px 12px; gap: 9px; } .task-state { font-size: var(--text-xs); }
+    /* A narrow scene wraps a long task name (French) rather than cut it beside its state. */
+    .task strong { white-space: normal; }
     .split-view { grid-template-columns: 1fr; } .chat-side { flex-direction: row; align-items: start; gap: 12px; } .chat-side .user { flex: 1; } .chat-side .assistant { flex: 1; } .file-chip { display: none; }
     .diff-side { border-left: 0; border-top: 1px solid var(--color-edge); } .preview { grid-template-columns: 1fr 1fr; align-items: center; } .preview > span { grid-column: 1; } .preview > div { grid-column: 2; } .old-button { justify-self: stretch; text-align: center; }
-    .devices { gap: 8px; } .monitor { width: 168px; height: 112px; padding: 12px; } .sync-link { width: 24px; }
+    .devices { gap: 8px; } .monitor { width: 160px; height: 112px; padding: 12px; } .sync-link { width: 24px; }
     .notification { left: 12px; right: 0; gap: 7px; font-size: var(--text-xs); }
     .quota-popup { margin-right: 14px; } .tray-instruction { margin-right: 16px; } .desktop-app { display: none; }
   }
   /*
    * The scenes are the tour's pictures, played like a GIF even when the system
    * asks for less motion: they move only on screen and the pause stays one
-   * click away. The glow around them is decoration and stops.
+   * click away.
    */
-  @media (prefers-reduced-motion: reduce) { figure.playing::after { animation: none; } }
-  :global(html[data-motion="reduced"]) figure.playing::after { animation: none; }
 </style>

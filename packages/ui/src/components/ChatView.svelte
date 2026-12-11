@@ -9,6 +9,7 @@
   import { parts } from '../lib/deferred-parts';
   import { ChevronDown, FolderOpen, VenetianMask } from '@lucide/svelte';
   import { strings } from '../lib/strings';
+  import Spinner from './Spinner.svelte';
   import { modePhrase } from '../lib/permission-modes';
   import { projectName } from '../lib/format';
   import type { Store } from '../lib/store.svelte';
@@ -123,7 +124,10 @@
   });
 </script>
 
-{#if !thread && !store.draft}
+{#if !thread && !store.draft && store.connection !== 'ready' && store.projects.length === 0}
+  <!-- Nothing read yet: the pane waits with the sidebar's list (Sidebar.svelte `loading`) rather than ask to pick from it. -->
+  <div class="none loading" data-testid="no-thread-loading" role="status"><Spinner size={14} /><span class="ui-label">{strings.sidebar.loadingProjects}</span></div>
+{:else if !thread && !store.draft}
   <div class="none" data-testid="no-thread">
     <h1>{strings.thread.none}</h1>
     <p class="muted">{strings.thread.noneBody}</p>
@@ -279,6 +283,8 @@
     color: var(--color-muted-foreground);
     animation: rise var(--dur-3) var(--ease-out-quint);
   }
+
+  .none.loading { display: flex; align-items: center; gap: var(--space-2); }
 
   .none h1 {
     color: var(--color-foreground);

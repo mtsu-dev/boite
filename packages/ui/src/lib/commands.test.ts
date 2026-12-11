@@ -5,7 +5,7 @@ import { followDesktopOf, heardBuild, setExperiment, writeExperiments } from './
 import type { Store } from './store.svelte';
 import { THEME_STORAGE_KEY } from './theme';
 import { work } from './work-prefs.svelte';
-import { setLocaleSetting } from './i18n.svelte';
+import { setLocaleSetting, strings } from './i18n.svelte';
 import { paletteSections } from './palette';
 
 /**
@@ -115,6 +115,10 @@ test('a French query finds commands by their French words, accents or not', asyn
     expect(found('paramètres')).toContain('settings');
     expect(found('epingler')).toContain('pin');
     expect(found('presse-papiers')).toContain('copy-answer');
+    // The tour has one French name, the one its panel and Settings show.
+    expect(found('prise en main')).toContain('tour');
+    expect(appCommands(store, false).find(item => item.id === 'tour')?.label).toBe(strings.settings.tourReplay);
+    expect(strings.settings.tourReplay.toLowerCase()).toContain(strings.onboarding.label.toLowerCase());
   } finally {
     await setLocaleSetting('en');
   }

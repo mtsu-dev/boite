@@ -110,6 +110,12 @@ test('a new device gets the tour on its own, beside a usable workspace, and neve
 
 /** On a computer every screen fits the card: a tour that scrolls hides its own demonstration. */
 const FITS = `(() => { const screen = document.querySelector('[data-testid=onboarding-step]'); return screen.scrollHeight <= screen.clientHeight; })()`;
+/** The welcome scene's task names cut with an ellipsis. */
+const UNREAD_TASKS = `[...document.querySelectorAll('[data-testid=onboarding-scene] .task strong')].filter(name => name.scrollWidth > name.clientWidth).map(name => name.textContent)`;
+/** The reach scene's device captions that wrap onto a second line. */
+const WRAPPED_DEVICES = `[...document.querySelectorAll('[data-testid=onboarding-scene] .device-label')].filter(label => { const range = document.createRange(); range.selectNodeContents(label.querySelector(".ui-label") ?? label); return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size > 1; }).map(label => label.textContent)`;
+/** The tour's buttons a finger presses smaller than the platform's 44 px target. */
+const SMALL_TARGETS = `[...document.querySelectorAll('[data-testid=onboarding-skip], [data-testid=onboarding-back], [data-testid=onboarding-next]')].filter(button => { const box = button.getBoundingClientRect(); return box.width < 44 || box.height < 44; }).map(button => button.dataset.testid + ' ' + Math.round(button.getBoundingClientRect().width) + 'x' + Math.round(button.getBoundingClientRect().height))`;
 test('six screens fit both languages and widths, the message box free beside them', async () => {
   await page.evaluate(`localStorage.removeItem('boite.onboarding')`);
   await page.reload();
@@ -144,6 +150,10 @@ test('six screens fit both languages and widths, the message box free beside the
         expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
         expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-next]').getBoundingClientRect().bottom <= innerHeight`)).toBe(true);
         expect(await page.evaluate(`document.querySelector('[data-testid=onboarding] header .count') === null`)).toBe(true);
+        // The welcome's task names read whole, never cut short by their state.
+        if (step === 'welcome') expect(await page.evaluate<string[]>(UNREAD_TASKS)).toEqual([]);
+        // Each device keeps its name on one line, so the two captions share a baseline.
+        if (step === 'reach') expect(await page.evaluate<string[]>(WRAPPED_DEVICES)).toEqual([]);
         // The question is its own picture: two answers, no scene.
         expect(await page.evaluate(`!document.querySelector('[data-testid=onboarding-scene]')?.textContent.includes('Illustration')`)).toBe(true);
         if (step === 'agents') {
@@ -319,23 +329,28 @@ test('an unavailable onboarding chunk keeps agent updates accessible in Machines
 
 test('a phone gets two screens: the welcome and what the computer does, no host setting', async () => {
   const origin = await page.evaluate<string>('location.origin');
+  // 360 px, a small phone: the narrowest the scenes are drawn for.
   for (const locale of ['en', 'fr']) {
     // A first-run phone owns a fresh profile and history, independent of the desktop Settings scenarios.
-    const phone = await BrowserPage.launch({ url: 'about:blank', showTour: true, windowSize: { width: 390, height: 844 } });
+    const phone = await BrowserPage.launch({ url: 'about:blank', showTour: true, windowSize: { width: 360, height: 800 } });
     try {
       await phone.send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('boite.locale', '${locale}')` });
       await phone.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
-      await phone.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await phone.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
       await phone.navigate(`${origin}/?fake=1`);
       await phone.waitFor(`document.querySelector('[data-testid=onboarding-step]')?.dataset.step === 'welcome' && (history.state?.boiteDepth ?? 0) > 0`);
       const historyDepth = await phone.evaluate<number>('history.state.boiteDepth');
       expect(await phone.evaluate<string[]>(`[...document.querySelectorAll('[data-testid=onboarding] .dot')].map(dot => dot.dataset.testid)`)).toEqual(['onboarding-dot-welcome', 'onboarding-dot-reach']);
       await capture(`tour-phone-${locale}-welcome.png`, phone);
+      expect(await phone.evaluate<string[]>(SMALL_TARGETS)).toEqual([]);
+      expect(await phone.evaluate<string[]>(UNREAD_TASKS)).toEqual([]);
       await phone.click('[data-testid=onboarding-next]');
       await phone.waitFor(`document.querySelector('[data-testid=onboarding-step]')?.dataset.step === 'reach'`);
       expect(await phone.evaluate(`document.querySelector('#onboarding-title').textContent`)).toBe(locale === 'en' ? 'Your computer does the work' : 'Votre ordinateur fait le travail');
       expect(await phone.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
       expect(await phone.evaluate(`document.querySelector('[data-testid=onboarding-next]').getBoundingClientRect().bottom <= innerHeight`)).toBe(true);
+      expect(await phone.evaluate<string[]>(WRAPPED_DEVICES)).toEqual([]);
+      expect(await phone.evaluate(`(() => { const devices = document.querySelector('[data-testid=onboarding-scene] .devices'); return devices.scrollWidth <= devices.clientWidth; })()`)).toBe(true);
       await capture(`tour-phone-${locale}-reach.png`, phone);
       // The second screen is the last: its button closes the tour, and the device remembers.
       await phone.click('[data-testid=onboarding-next]');

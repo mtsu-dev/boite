@@ -54,6 +54,14 @@ export function onPhone(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
 }
 
+/** A phone held sideways: wider than the phone layout, still a touch screen with little height. */
+const LANDSCAPE_PHONE_QUERY = '(pointer: coarse) and (max-height: 500px)';
+
+/** Whether the tour is the phone's two screens: the phone layout, or a phone turned sideways. */
+export function phoneTour(): boolean {
+  return onPhone() || (!desktopShell() && typeof window.matchMedia === 'function' && window.matchMedia(LANDSCAPE_PHONE_QUERY).matches);
+}
+
 /** The screens this build shows, in order. A fresh array: the caller owns it. */
 export function steps(phone = false): OnboardingStep[] {
   return [...(phone ? PHONE_ORDER : ORDER)];

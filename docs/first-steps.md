@@ -15,7 +15,7 @@ stays editable in Settings afterwards.
 | --- | --- | --- |
 | Welcome | One conversation per task, agents working in the background | Language and theme |
 | First, which one are you? | Two plain answers | A preset of settings (below) |
-| Conversation | One short demo in three parts: switching agent, dictating, reviewing changes | Optional local dictation download |
+| Conversation | One short demo in three parts: switching agent, dictating, reviewing changes | Optional local dictation download (not in the Linux app, which has no microphone access) |
 | Usage | A subscription limit and when it resets | Nothing |
 | Reach | Following a conversation from your phone | Nothing |
 | Quiet | Agents that do not take over the screen or speakers | Notifications, close to tray, focus guard, mute |
@@ -24,10 +24,13 @@ stays editable in Settings afterwards.
   the keyboard. Leaving early counts as seen, and nothing you already chose is
   lost.
 - A paired device sees the same six screens. A phone sees two, Welcome and
-  Reach, in a card at the top of the screen with the message box free below.
+  Reach, turned sideways too; upright, they sit in a card at the top of the
+  screen with the message box free below.
 - The tour opens once per device. To see it again, use Settings, General,
   Getting started, Replay the tour, or Show the tour again in the command
-  palette.
+  palette. Asked for this way, the tour takes the keyboard on Next, so Return
+  moves on.
+- A double click on Next or Back moves one screen, never two.
 
 ### Usage analytics
 

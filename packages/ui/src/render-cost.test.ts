@@ -110,16 +110,10 @@ test('an endless animation moves only what the compositor moves, or is a stated 
  * rate, whoever looks: sixteen working threads, a spinner on each row, cost a
  * GPU process near a core while Boite sat beside a game. Each one plays
  * `var(--loops)`, which `lib/at-rest.ts` pauses while the page is hidden or
- * another application is in front of its window.
+ * another application is in front of its window. A tour picture replays from
+ * script (`OnboardingScene.svelte`), so no endless animation is exempt: its
+ * frame once pulsed forever over the whole picture and held WebKit near a core.
  */
-/**
- * Loops that play while seen whatever the user does, holding by their own
- * rule when not: a tour picture plays like a GIF, never stopped for
- * performance (.agents/DESIGN.md, 2026-10-16), and runs only while its scene
- * is on screen in a shown window.
- */
-const SEEN_LOOPS = new Map([['components/OnboardingScene.svelte', new Set(['glow'])]]);
-
 test('every endless animation pauses with the window at rest', () => {
   const css = appCss().replace(/\/\*[\s\S]*?\*\//g, '');
   expect(css).toMatch(/:root\s*\{\s*--loops\s*:\s*running\s*;\s*\}/);
@@ -129,7 +123,6 @@ test('every endless animation pauses with the window at rest', () => {
     for (const body of blocks(styleOf(path))) {
       for (const declaration of body.matchAll(/(?:^|[;\s])animation\s*:\s*([^;]+)/g)) {
         const value = declaration[1]!;
-        if (SEEN_LOOPS.get(relative(path))?.has(value.trim().split(/\s+/)[0]!)) continue;
         if (/\binfinite\b/.test(value) && !/var\(--loops\)/.test(value)) running.push(`${relative(path)}: ${value.trim()}`);
       }
       // A play state forced to run would undo it; pausing one more stays allowed.

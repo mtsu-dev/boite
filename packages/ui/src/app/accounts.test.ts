@@ -132,6 +132,8 @@ test('a thread on a signed-out account offers the sign-in only once no other acc
   expect(document.querySelector('[data-testid=composer-reconnect]')).toBeNull();
   for (const entry of store.accounts) if (entry.providerId === 'claude') entry.status = 'unauthenticated';
   await waitFor(() => document.querySelector('[data-testid=composer-reconnect]') !== null);
+  // It sits on the model chip's line, which a narrow box never splits from it.
+  expect(document.querySelector('[data-testid=composer-reconnect]')!.closest('.line')).toBe(document.querySelector('[data-testid=composer-picker]')!.closest('.line'));
 });
 
 test('a plain thread whose account was removed says so once over the composer, and its remedy opens the model list', async ({ app: _app }) => {

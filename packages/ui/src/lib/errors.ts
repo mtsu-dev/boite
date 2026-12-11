@@ -63,9 +63,11 @@ export function errorText(error: unknown, machine?: string): string {
 function knownRefusal(error: unknown, message: string): string | null {
   const policy = /blocked by your organization's policy, key ([\w.]+) in (.+)$/.exec(message);
   if (policy) return fill(strings.policy.lockedHint, { key: policy[1]!, file: policy[2]! });
-  const data = error instanceof RpcFailure ? error.data as { disabled?: unknown; policy?: unknown } | undefined : undefined;
+  const data = error instanceof RpcFailure ? error.data as { disabled?: unknown; policy?: unknown; providerName?: unknown } | undefined : undefined;
   const off = data?.disabled === true && data.policy === undefined ? /^(.+?) is turned off on this machine\b/.exec(message) : null;
   if (off) return fill(strings.errors.providerOff, { name: off[1]! });
+  // The core names the account for its logs; the screen names the agent the user knows.
+  if (typeof data?.providerName === 'string' && message.endsWith(' is not logged in')) return fill(strings.errors.signedOut, { name: data.providerName });
   return null;
 }
 
