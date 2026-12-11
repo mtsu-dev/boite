@@ -512,6 +512,9 @@
   }
 
   .page :global(.recording) { background: var(--color-hover); }
+  /* A command's name keeps a column of its own: past that, its keys wrap under it rather than squeeze it to a word a line. */
+  .page :global(.setting-field > .text) { flex-basis: 12rem; }
+  .keys { margin-inline-start: auto; }
   .tag {
     flex: none;
     margin-inline-start: var(--space-2);
