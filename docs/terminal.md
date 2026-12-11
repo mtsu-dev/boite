@@ -13,6 +13,7 @@ The shortcuts on this page use Ctrl. On macOS, press Cmd instead.
    Appearance, Buttons shows it; on a phone it is always there. The shell
    takes the keyboard at once: what you type while it starts is sent to it.
    Press `Ctrl+J` again to hide the drawer and go back to the message box.
+   With no conversation open, `Ctrl+J` says to open one first.
 2. Drag the drawer's top edge to set its height. Each device keeps its own.
 3. Hiding the drawer stops nothing. The cross ends the shell that has the
    keyboard, and a tab's cross ends every shell of that tab.

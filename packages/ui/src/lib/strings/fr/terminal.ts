@@ -19,6 +19,7 @@ export const fr: Translation = {
     scrollRight: 'Faire défiler les onglets vers la droite',
     resizePanes: 'Redimensionner la division',
     find: 'Chercher dans le terminal',
+    needsThread: 'Ouvrez un fil pour utiliser le terminal.',
     /** The find counter's total once it reaches the highlight limit. */
     findMore: '{total}+',
     history: 'Commandes récentes',

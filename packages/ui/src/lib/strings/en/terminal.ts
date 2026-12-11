@@ -20,6 +20,7 @@ export const strings = {
     scrollRight: 'Scroll the tabs right',
     resizePanes: 'Resize the split',
     find: 'Find in the terminal',
+    needsThread: 'Open a conversation to use the terminal.',
     /** The find counter's total once it reaches the highlight limit. */
     findMore: '{total}+',
     history: 'Recent commands',
