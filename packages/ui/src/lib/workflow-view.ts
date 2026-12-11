@@ -91,6 +91,32 @@ export function runProgress(run: WorkflowRun): { done: number; total: number } {
   return { done: run.nodes.filter(node => ended(node.status)).length, total: run.nodes.length };
 }
 
+/** `2 of 4 done`, one rule wherever a run's progress shows: the singular for 0 or 1 done, as French agrees with the count done. */
+export function stepsLabel(progress: { done: number; total: number }): string {
+  return fill(progress.done <= 1 ? strings.workflow.stepsOne : strings.workflow.steps, { done: String(progress.done), total: String(progress.total) });
+}
+
+/**
+ * A run's elapsed time as `Elapsed` reads it: the union of its executions' intervals, so a pause, a restart or the
+ * wait before a retry does not count. The start it gives is shifted by the time no step worked; null before any
+ * execution started. While one runs the union grows with the clock, so the shifted start stays put between renders.
+ */
+export function runTiming(run: WorkflowRun, now = Date.now()): { startedAt: number | null; finishedAt: number | null; active: boolean } {
+  const executions = run.nodes.flatMap(node => [...node.instances, ...(node.previous ?? [])]);
+  const spans = executions.filter(inst => inst.startedAt !== null)
+    .map(inst => [inst.startedAt!, inst.finishedAt ?? (inst.status === 'running' ? Math.max(now, inst.startedAt!) : inst.startedAt!)] as const)
+    .sort((a, b) => a[0] - b[0]);
+  if (!spans.length) return { startedAt: null, finishedAt: null, active: false };
+  let worked = 0;
+  let [start, end] = spans[0]!;
+  for (const [from, to] of spans.slice(1)) {
+    if (from > end) { worked += end - start; start = from; end = to; } else end = Math.max(end, to);
+  }
+  worked += end - start;
+  const active = executions.some(inst => inst.status === 'running' && inst.startedAt !== null && inst.finishedAt === null);
+  return active ? { startedAt: now - worked, finishedAt: null, active } : { startedAt: spans[0]![0], finishedAt: spans[0]![0] + worked, active };
+}
+
 /** Executions of one step, for its count and its segmented bar. */
 export function nodeProgress(node: WorkflowNode): { done: number; total: number; running: number; failed: number } {
   const count = (status: WorkflowStepStatus) => node.instances.filter(inst => inst.status === status).length;
@@ -128,11 +154,11 @@ export function stepTitle(node: WorkflowNode): string {
   return words ? words[0]!.toUpperCase() + words.slice(1) : node.id;
 }
 
-/** When the step started and ended, across its executions. */
+/** When the step started and ended, across its executions: none started yet, it has no time of its own. */
 export function nodeTiming(node: WorkflowNode): { startedAt: number | null; finishedAt: number | null; active: boolean } {
   const starts = node.instances.map(inst => inst.startedAt).filter((at): at is number => at !== null);
   const active = node.instances.some(inst => inst.status === 'running');
-  const startedAt = starts.length ? Math.min(...starts) : node.startedAt;
+  const startedAt = starts.length ? Math.min(...starts) : node.instances.length ? null : node.startedAt;
   const ends = node.instances.map(inst => inst.finishedAt).filter((at): at is number => at !== null);
   const finishedAt = active ? null : ends.length ? Math.max(...ends) : node.finishedAt;
   return { startedAt, finishedAt, active };
@@ -153,6 +179,16 @@ export function shown(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
+/**
+ * The divider a workflow's wake carries, in the app's language: the core writes it in English
+ * (workflows.ts, `display` of a run's summary and of a step's output correction). Null for any other.
+ */
+export function workflowDisplay(text: string): string | null {
+  if (text === 'Workflow output did not match') return strings.workflow.outputMismatch;
+  const ended = /^Workflow "([\s\S]*)" (finished|failed)$/.exec(text);
+  return ended ? fill(ended[2] === 'finished' ? strings.workflow.delivered.done : strings.workflow.delivered.failed, { name: ended[1]! }) : null;
+}
+
 /** The reasons the core writes into a run's or a step's error (workflows.ts, workflows/notices.ts), with the words people read for each. */
 const REASONS: Record<string, keyof typeof strings.workflow.errors> = {
   'Stopped': 'stopped',
@@ -162,26 +198,53 @@ const REASONS: Record<string, keyof typeof strings.workflow.errors> = {
   'Not started: another step of the run failed': 'notStarted',
 };
 const NO_JSON = 'the answer has no ```json block';
+const SPENT = / still did not hold after (\d+) rounds of the loop from /;
+const LIMIT = /^(\d+) executions? would pass this run's limit of (\d+) \((\d+) used\); raise limits\.maxSteps up to (\d+)( or narrow the list)?$/;
 
-function reason(error: string): string {
+type ErrorRun = Pick<WorkflowRun, 'nodes'> & Partial<Pick<WorkflowRun, 'plan'>>;
+
+/** A condition in the app's language, such as `review.verdict = "APPROVE"`: the path stays as the plan wrote it. */
+export function conditionLabel(condition: WorkflowCondition): string {
+  const words = strings.workflow.conditions;
+  const path = condition.path;
+  if (condition.notEmpty) return fill(words.notEmpty, { path });
+  if (condition.empty) return fill(words.empty, { path });
+  if ('in' in condition) return fill(words.in, { path, values: (condition.in ?? []).map(value => JSON.stringify(value)).join(', ') });
+  return 'notEquals' in condition ? fill(words.notEquals, { path, value: JSON.stringify(condition.notEquals) }) : fill(words.equals, { path, value: JSON.stringify(condition.equals) });
+}
+
+function reason(error: string, run?: ErrorRun, node?: WorkflowNode): string {
+  const errors = strings.workflow.errors;
   const known = REASONS[error];
-  if (known) return strings.workflow.errors[known];
+  if (known) return errors[known];
   // A step that ended without an error of its own names the run's failure by its status.
   if (Object.hasOwn(strings.workflow.stepStatus, error)) return strings.workflow.stepStatus[error as WorkflowStepStatus];
-  if (error.startsWith('output retry: ')) return fill(strings.workflow.errors.outputRetry, { detail: error.slice('output retry: '.length) });
+  const step = node && run?.plan?.steps.find(entry => entry.id === node.id);
+  if (error.startsWith('output retry: ')) return fill(errors.outputRetry, { detail: error.slice('output retry: '.length) });
   if (error.startsWith('output: ')) {
     const detail = error.slice('output: '.length);
-    return detail === NO_JSON ? strings.workflow.errors.noJson : fill(strings.workflow.errors.output, { detail });
+    if (detail !== NO_JSON) return fill(errors.output, { detail });
+    const fields = step?.output && typeof step.output === 'object' && !Array.isArray(step.output) ? Object.keys(step.output) : [];
+    return fields.length ? fill(errors.noJsonFields, { fields: fields.join(', ') }) : errors.noJson;
   }
+  const spent = SPENT.exec(error);
+  if (spent && node?.exhausted && step?.repeat) {
+    const from = run!.nodes.find(entry => entry.id === step.repeat!.from);
+    return fill(errors.loopSpent, { condition: conditionLabel(step.repeat.until), rounds: spent[1]!, from: from ? stepTitle(from) : step.repeat.from });
+  }
+  const limit = LIMIT.exec(error);
+  if (limit) return fill(limit[1] === '1' ? errors.limitOne : errors.limit, { count: limit[1]!, max: limit[2]!, used: limit[3]!, cap: limit[4]!, list: limit[5] ? errors.limitList : '' });
   return error;
 }
 
 /**
  * A run's or a step's error as the panel shows it: the core's own reasons in the app's language, a run's leading step
  * named by its title. The core keeps its English text, which agents read; an error from a provider stays as it came.
+ * The run's plan and the step let a reason name what the step expected: its output fields, its loop's condition.
  */
-export function workflowError(error: string, run?: Pick<WorkflowRun, 'nodes'>): string {
-  const step = run?.nodes.find(node => error.startsWith(`${node.title}: `));
-  if (!step) return reason(error);
-  return fill(strings.workflow.stepFailed, { step: step.title, error: reason(error.slice(step.title.length + 2)) });
+export function workflowError(error: string, run?: ErrorRun, node?: WorkflowNode): string {
+  if (node) return reason(error, run, node);
+  const step = run?.nodes.find(entry => error.startsWith(`${entry.title}: `));
+  if (!step) return reason(error, run);
+  return fill(strings.workflow.stepFailed, { step: step.title, error: reason(error.slice(step.title.length + 2), run, step) });
 }

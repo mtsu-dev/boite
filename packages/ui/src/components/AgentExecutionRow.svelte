@@ -74,5 +74,8 @@
   .compact .route { flex-wrap: wrap; gap: 4px; }
   .compact .route > .model { text-box: normal; padding: 0; margin: 0; }
   .compact .effort { text-box: normal; line-height: 1; }
-  .compact .meta { grid-column: 2; display: flex; flex-wrap: wrap; gap: 2px 6px; padding-top: var(--space-2); white-space: normal; }
+  /* One line in a narrow card too: the token count gives way first, with an ellipsis. */
+  .compact .meta { grid-column: 2; min-width: 0; display: flex; gap: 6px; padding-top: var(--space-2); overflow: hidden; }
+  .compact .meta > * { flex: none; }
+  .compact .meta > .tokens { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 </style>

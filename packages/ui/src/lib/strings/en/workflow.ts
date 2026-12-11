@@ -8,7 +8,9 @@ export const strings = {
     /** A run's row in the Subagents tab: its progress and when it started, since runs of one plan share a name. */
     runLine: '{steps} · started {time}',
     /** The row's hover title: name, full start date and run id. */
-    runTitle: '{name} · started {time} · {id}',
+    runTitle: '{name} · started {time} · ID {id}',
+    /** The run header and the chat card: when the run started. */
+    started: 'started {time}',
     /** Under a failed run's row in the chat: the step that failed and the first line of its error. */
     stepFailed: '{step}: {error}',
     phase: 'Phase {n}',
@@ -17,6 +19,10 @@ export const strings = {
     stop: 'Stop',
     retry: 'Retry',
     stopTitle: 'Stop "{name}"?',
+    stopTitleMany: 'Stop {count} workflows?',
+    /** The chat divider of a run's summary, and of a step asked to correct its answer. */
+    delivered: { done: 'Workflow "{name}" finished', failed: 'Workflow "{name}" failed' },
+    outputMismatch: 'Workflow output did not match',
     stopBody: 'Running steps are stopped and the rest never starts. Finished steps keep their results.',
     /** What the core records as a run's or step's error, said for people: each workflowError maps one core reason. */
     errors: {
@@ -26,12 +32,20 @@ export const strings = {
       deleted: 'Stopped: the conversation was deleted.',
       notStarted: 'Not started: another step of the run failed.',
       noJson: 'Its answer did not include a result in the expected format.',
+      /** The same, naming the fields of the step's output shape. */
+      noJsonFields: 'Its answer did not include a result in the expected format, with {fields}.',
       output: 'Its answer does not match the expected format ({detail}).',
-      outputRetry: 'Correcting its answer failed: {detail}'
+      outputRetry: 'Correcting its answer failed: {detail}',
+      loopSpent: '{condition} still did not hold after {rounds} rounds of the loop from {from}; a retry runs one more round.',
+      limit: "{count} executions would pass this run's limit of {max} ({used} used); raise limits.maxSteps up to {cap}{list}.",
+      limitOne: "1 execution would pass this run's limit of {max} ({used} used); raise limits.maxSteps up to {cap}{list}.",
+      limitList: ' or narrow the list'
     },
     forEach: 'One per item of {path}',
     after: 'After {steps}',
     condition: 'Only if {condition}',
+    /** A `when` or `until` condition: the path as the plan wrote it. */
+    conditions: { notEmpty: '{path} is not empty', empty: '{path} is empty', in: '{path} is one of {values}', notEquals: '{path} ≠ {value}', equals: '{path} = {value}' },
     loop: 'Repeats from {step} until {condition}, {max} rounds at most',
     inLoop: 'Runs again in the loop of {step}',
     round: 'Round {round} of {max}',

@@ -98,11 +98,14 @@ test("a stopped or failed run reads its core reason in the app's language, and i
     flushSync();
     expect(target.querySelector('[data-testid="workflow-error"]')?.textContent).toContain('Arrêté à votre demande.');
     expect(target.querySelector('[data-testid="workflow-error"]')?.textContent).not.toContain('Stopped');
+    // The banner scrolls with the graph's cards rather than standing pinned over them.
+    expect(target.querySelector('[data-testid="workflow-graph"] [data-testid="workflow-error"]')).not.toBeNull();
     await unmount(component);
     component = mount(WorkflowRunPane, { target, props: { store, run: failed, onback() {} } });
     flushSync();
     const banner = target.querySelector('[data-testid="workflow-error"]')?.textContent ?? '';
-    expect(banner).toContain(`${step.title} : Sa réponse ne contenait pas de résultat au format attendu.`);
+    // The sentence names the fields the step's output shape expects, so the user knows what was missing.
+    expect(banner).toContain(`${step.title} : Sa réponse ne contenait pas de résultat au format attendu, avec files.`);
     expect(banner).not.toContain('```');
     expect(target.querySelector('[data-testid="workflow-error-retry"]')?.textContent?.trim()).toBe('Relancer');
   } finally {
@@ -121,7 +124,7 @@ test("a loop's step opens its detail, with the condition and the last round's ex
   const review = run!.nodes.find(node => node.id === 'review')!;
   review.round = 2;
   review.instances = [{ ...review.previous![0]!, status: 'failed', output: null, error: 'output: the answer has no ```json block' }];
-  review.previous = [{ ...review.previous![0]!, status: 'done', output: { verdict: 'CHANGES' } }];
+  review.previous = [{ ...review.previous![0]!, status: 'done', output: null, result: 'Two changes are needed.' }];
   const target = document.createElement('div'); document.body.append(target);
   const component = mount(WorkflowRunPane, { target, props: { store, run: run!, onback() {} } });
   try {
@@ -129,14 +132,50 @@ test("a loop's step opens its detail, with the condition and the last round's ex
     target.querySelector<HTMLButtonElement>('[data-node-id="review"]')!.click();
     flushSync();
     const detail = target.querySelector('[data-testid="workflow-detail"]');
-    expect(detail?.textContent).toContain('until');
+    expect(detail?.textContent).toContain('until review.verdict = "APPROVE"');
     const rows = [...target.querySelectorAll<HTMLButtonElement>('[data-testid="workflow-instance"]')];
     expect(rows.map(row => row.dataset.round)).toEqual(['2', '1']);
     expect(rows[1]!.textContent).toContain('Round 1 of 3');
-    expect(detail?.textContent).toContain('Its answer did not include a result in the expected format.');
+    // Named as the header names the step, not by its raw id.
+    expect(rows[0]!.textContent).toContain(review.title);
+    expect(detail?.textContent).toContain('Its answer did not include a result in the expected format, with verdict, notes.');
     rows[1]!.click();
     flushSync();
-    expect(target.querySelector('[data-testid="workflow-output"]')?.textContent).toContain('CHANGES');
+    // An answer with no structured output still shows, as its text.
+    expect(target.querySelector('[data-testid="workflow-result"]')?.textContent).toContain('Two changes are needed.');
+  } finally {
+    await unmount(component); target.remove(); store.detach(); client.close();
+  }
+});
+
+test('a step stopped before it ran reads as not started, its card saying so without a tap', async () => {
+  const client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  await store.open('t-trace');
+  const [listed] = await client.call('workflows.list', { threadId: 't-trace' });
+  const run = { ...structuredClone(listed!), status: 'stopped' as const, error: 'Stopped' };
+  const last = run.nodes.at(-1)!;
+  const waiting = run.nodes.at(-2)!;
+  const t = Date.now() - 30_000;
+  Object.assign(last, { status: 'stopped', error: 'Stopped', startedAt: t, finishedAt: t + 21_000,
+    instances: [{ ...(run.nodes.flatMap(node => node.instances)[0]!), key: last.id, label: '', threadId: null, status: 'stopped', error: 'Stopped', startedAt: null, finishedAt: t + 21_000 }] });
+  Object.assign(waiting, { status: 'waiting', error: null, instances: [], startedAt: null, finishedAt: null });
+  const target = document.createElement('div'); document.body.append(target);
+  const component = mount(WorkflowRunPane, { target, props: { store, run, onback() {} } });
+  try {
+    flushSync();
+    expect(target.querySelector(`[data-node-id="${waiting.id}"]`)?.textContent).toContain('Waiting');
+    const card = target.querySelector<HTMLButtonElement>(`[data-node-id="${last.id}"]`)!;
+    expect(card.textContent).toContain('Stopped on request.');
+    expect(card.querySelector('[data-testid="agent-elapsed"]')).toBeNull();
+    card.click();
+    flushSync();
+    const detail = target.querySelector('[data-testid="workflow-detail"]')!;
+    expect(detail.querySelector('.error')).toBeNull();
+    expect(detail.querySelector('[data-testid="agent-elapsed"]')).toBeNull();
+    expect(detail.textContent).toContain('Not started yet.');
   } finally {
     await unmount(component); target.remove(); store.detach(); client.close();
   }

@@ -10,9 +10,9 @@
   import { fill, strings } from '../lib/strings';
   import type { Choice, PickPatch, Store } from '../lib/store.svelte';
   import { totalTokens } from '../lib/usage';
-  import { clockTime, exactTime } from '../lib/format';
+  import { clockTime, fullTime } from '../lib/format';
   import { executionRoute } from '../lib/execution-route';
-  import { executionTokenLabel, isLive, runProgress } from '../lib/workflow-view';
+  import { executionTokenLabel, isLive, runProgress, runTiming, stepsLabel } from '../lib/workflow-view';
   import EffortSlider from './EffortSlider.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import { threadTone, workflowTone } from '../lib/status-tone';
@@ -54,19 +54,23 @@
   let headParts = $derived.by(() => {
     const ended = [...doneAgents.map(agent => ending(agentProgress(agent).status)), ...doneRuns.map(entry => ending(entry.status))];
     const of = (state: 'done' | 'failed' | 'stopped') => ended.filter(end => end === state).length;
-    const live = liveAgents.length + liveRuns.length, done = of('done'), failed = of('failed'), stopped = of('stopped');
+    // A paused run waits for a resume: it is not at work, and the head says so apart.
+    const paused = liveRuns.filter(entry => entry.status === 'paused').length;
+    const live = liveAgents.length + liveRuns.length - paused, done = of('done'), failed = of('failed'), stopped = of('stopped');
     const parts = [
       live && fill(strings.delegation.headLive, { count: String(live) }),
+      paused && fill(strings.delegation.headPaused, { count: String(paused) }),
       done && fill(done === 1 ? strings.delegation.headDoneOne : strings.delegation.headDone, { count: String(done) }),
       failed && fill(strings.delegation.failed, { count: String(failed) }),
-      stopped && fill(strings.delegation.stopped, { count: String(stopped) })
+      stopped && fill(stopped === 1 ? strings.delegation.stoppedOne : strings.delegation.stopped, { count: String(stopped) })
     ].filter(Boolean) as string[];
     return parts.length ? parts : [strings.delegation.headNone];
   });
   let headline = $derived(headParts.join(', '));
   /** A desktop panel's strip is above the bar: there the bar keeps one line (see the style). */
   const tools = panelTools();
-  let busy = $derived(agents.some(agent => threadBusy(agent.thread)) || runs.some(isLive));
+  /** Stop all pauses the team, which holds a paused run as it is: offered only while something works. */
+  let busy = $derived(agents.some(agent => threadBusy(agent.thread)) || runs.some(entry => entry.status === 'running'));
   /** The interrupted subagents a Resume was just sent to: the button stays off until the core answers. */
   let resuming = $state(new Set<string>());
 
@@ -194,11 +198,11 @@
 {#snippet runRow(entry: (typeof runs)[number])}
   {@const progress = runProgress(entry)}
   <!-- Runs of one plan share a name: the start time tells them apart, the full date and the run id in the title. -->
-  <button type="button" class="member" data-testid="delegation-run" data-run-id={entry.id} title={fill(strings.workflow.runTitle, { name: entry.name, time: exactTime(entry.createdAt), id: entry.id })} onclick={() => showRun(entry.id)}>
+  <button type="button" class="member" data-testid="delegation-run" data-run-id={entry.id} title={fill(strings.workflow.runTitle, { name: entry.name, time: fullTime(entry.createdAt), id: entry.id })} onclick={() => showRun(entry.id)}>
     <AgentExecutionRow title={entry.name} mark={workflowTone(entry.status, true)}
-      subtitle={fill(strings.workflow.runLine, { steps: fill(progress.done === 1 ? strings.workflow.stepsOne : strings.workflow.steps, { done: String(progress.done), total: String(progress.total) }), time: clockTime(entry.createdAt) })}
+      subtitle={fill(strings.workflow.runLine, { steps: stepsLabel(progress), time: clockTime(entry.createdAt) })}
       outcome={isLive(entry) ? null : strings.workflow.status[entry.status]} status={entry.status}
-      startedAt={entry.createdAt} finishedAt={entry.finishedAt} active={entry.status === 'running'} />
+      {...runTiming(entry)} />
   </button>
 {/snippet}
 

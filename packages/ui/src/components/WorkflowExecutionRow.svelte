@@ -31,7 +31,7 @@
     ? workflowTokenLabel(measured, prior, { measured: !!prior, partial }) : null);
 </script>
 
-<AgentExecutionRow title={instance ? instance.label || instance.key : stepTitle(node)} subtitle={step?.model}
+<AgentExecutionRow title={instance?.label || (instance && instance.key !== node.id ? instance.key : stepTitle(node))} subtitle={step?.model}
   route={route ? executionRoute(executionStore, route) : null} {context} {requested}
   mark={workflowTone(status)} outcome={showOutcome || status === 'skipped' ? strings.workflow.stepStatus[status] : null}
   {status} {...timing} {tokens} {compact} {titleAside}

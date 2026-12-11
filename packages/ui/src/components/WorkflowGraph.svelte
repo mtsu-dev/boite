@@ -1,10 +1,10 @@
 <script lang="ts">
   import { ArrowDown, Repeat } from '@lucide/svelte';
-  import { tick } from 'svelte';
-  import { conditionText, type DelegationProfile, type WorkflowNode, type WorkflowRun } from '@boite/contracts';
+  import { tick, type Snippet } from 'svelte';
+  import type { DelegationProfile, WorkflowNode, WorkflowRun } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { edgesOf, fitsPhase, loopsOf, nodeProgress, phasesOf, roundLabel, stepTitle, workflowError, type WorkflowLoop } from '../lib/workflow-view';
+  import { conditionLabel, edgesOf, fitsPhase, loopsOf, nodeProgress, phasesOf, roundLabel, stepTitle, workflowError, type WorkflowLoop } from '../lib/workflow-view';
   import WorkflowExecutionRow from './WorkflowExecutionRow.svelte';
 
   /**
@@ -21,16 +21,18 @@
     run,
     profiles,
     selectedId,
-    onselect
-  }: { store: Store; run: WorkflowRun; profiles: DelegationProfile[]; selectedId: string | null; onselect: (nodeId: string) => void } = $props();
+    onselect,
+    top
+  }: { store: Store; run: WorkflowRun; profiles: DelegationProfile[]; selectedId: string | null; onselect: (nodeId: string) => void; top?: Snippet } = $props();
 
   const uid = $props.id();
   /**
-   * Arcs run in the graph's right padding widened by LOOP_ROOM, small enough
-   * that two steps side by side still fit the panel's default width; a loop
+   * Arcs run in the graph's right padding widened by LOOP_ROOM, clear of a
+   * scrollbar yet small enough that two steps side by side still fit the
+   * panel's default width; a loop
    * that shares rows with another runs one LOOP_STEP further out.
    */
-  const LOOP_ROOM = 8;
+  const LOOP_ROOM = 20;
   const LOOP_GAP = 13;
   const LOOP_STEP = 7;
   let rows = $state<HTMLDivElement | undefined>(undefined);
@@ -112,7 +114,7 @@
   }
 
   function loopTitle(loop: WorkflowLoop): string {
-    return fill(strings.workflow.loopTitle, { round: String(loop.round), max: String(loop.max), from: byId.get(loop.from)?.title ?? loop.from, condition: conditionText(loop.until) });
+    return fill(strings.workflow.loopTitle, { round: String(loop.round), max: String(loop.max), from: byId.get(loop.from)?.title ?? loop.from, condition: conditionLabel(loop.until) });
   }
 
   $effect(() => {
@@ -130,7 +132,9 @@
     return () => observer.disconnect();
   });
 
+  /** Under a card: why a step stopped before it ran (another step failed), or what it fans out over. */
   function hint(node: WorkflowNode): string | null {
+    if (node.status === 'stopped' && node.error && !node.instances.some(inst => inst.startedAt !== null)) return workflowError(node.error, run, node);
     if (node.instances.length > 0) return null;
     if (node.forEach) return fill(strings.workflow.forEach, { path: node.forEach });
     return null;
@@ -149,10 +153,10 @@
     data-node-id={node.id}
     data-status={node.status}
     data-testid="workflow-node"
-    title={node.error ? workflowError(node.error) : stepTitle(node)}
+    title={node.error ? workflowError(node.error, run, node) : stepTitle(node)}
     onclick={() => onselect(node.id)}
   >
-    <WorkflowExecutionRow {store} {node} {profiles} {step} compact>
+    <WorkflowExecutionRow {store} {node} {profiles} {step} compact showOutcome={node.status === 'waiting' || node.status === 'stopped'}>
     {#snippet titleAside()}
       {#if node.forEach && progress.total > 0}<span class="count ui-label" data-testid="workflow-node-count">{progress.done}/{progress.total}</span>{/if}
       {#if loop}<span class="round {loop.state}" title={loopTitle(loop)} data-testid="workflow-round"><Repeat size={11} strokeWidth={2} />{roundLabel(loop)}</span>{/if}
@@ -169,6 +173,7 @@
 {/snippet}
 
 <div class="graph" bind:clientWidth={width} data-testid="workflow-graph" data-layout={wide ? 'rows' : 'list'}>
+  {@render top?.()}
   {#if wide}
     <div class="rows" class:looped={loops.length > 0} bind:this={rows}>
       <svg class="edges" aria-hidden="true">
@@ -219,7 +224,8 @@
   .tip.live { fill: color-mix(in srgb, var(--color-live) 70%, transparent); }
   /* The label sits at the left of the gap an arrow crosses; an arrow leaves a card's center, at least half a card from that edge. */
   .rows { position: relative; display: flex; flex-direction: column; gap: 10px; }
-  .rows.looped { padding-right: 8px; }
+  /* Room for the arc and its badge clear of the scrollbar strip at the panel's edge. */
+  .rows.looped { padding-right: 20px; }
   /* A loop's arc: dashed, so it never reads as one more dependency; live while a round runs. */
   .loop { fill: none; stroke: color-mix(in srgb, var(--color-muted-foreground) 55%, transparent); stroke-width: 1.5; stroke-dasharray: 4 3; stroke-linecap: round; }
   .loop.live { stroke: color-mix(in srgb, var(--color-live) 75%, transparent); animation: pulse 1.6s var(--loop-ease-in-out-48) infinite var(--loops); }
@@ -253,7 +259,7 @@
   .node.skipped { border-style: dashed; color: var(--color-muted-foreground); }
   .node.selected { background: var(--color-active); }
   .count { flex: none; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-  .note { color: var(--color-subtle); font-size: var(--text-xs); }
+  .note { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .bar { display: flex; gap: 2px; height: 4px; }
   .bar i { flex: 1; min-width: 3px; border-radius: var(--radius-full); background: var(--color-surface-3); }
   .bar i.running { background: var(--color-live); }

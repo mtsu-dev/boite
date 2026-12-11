@@ -20,7 +20,7 @@ first.
    execution limit allows.
 3. The run opens in the Subagents tab of the [right panel](panel.md), and the
    chat shows a Workflow card where it started, with its status, steps done out
-   of the total and the elapsed time. Each run's row in the Subagents tab also
+   of the total, when it started and the elapsed time. Each run's row in the Subagents tab also
    says when it started, so runs of the same plan stay apart; hovering it shows
    the full date and the run ID.
 4. When the run ends, its results come back to the conversation as one
@@ -68,18 +68,28 @@ it read the first results.
 - A phase with more steps than fit turns the run into a plain list of phases.
 - The header totals the reported tokens. It marks a total as partial when some
   started executions still have no measurement, or unknown when none reported.
+- The header's time counts only while steps work: a pause, a restart or the
+  wait before a retry is left out. The header also shows when the run started
+  and its run ID, which tells runs of one plan apart on a phone too.
+- A step that waits, or that never started because the run stopped or another
+  step failed, says so on its card.
 
 Click a step run by one agent to open its conversation. A step with several
 executions, or a step in a loop, opens its detail: dependencies, condition,
-loop, each execution and its output, with Open thread. In a loop past its
+loop, each execution and its output (its answer when the step asked for no
+data shape), with Open thread. In a loop past its
 first round, the detail also lists the previous round's execution and its
 output. Back to the graph returns to the run.
 
 ## Pause, stop and retry
 
 - Pause starts nothing new; steps already running finish. Resume picks up.
-- Stop asks first, then stops the running steps. The rest never starts and
-  finished steps keep their results.
+- Pause, Resume and Stop are named in words in the run's header. Stop asks
+  first, then stops the running steps. The rest never starts and finished
+  steps keep their results. The question closes by itself if the run ends
+  first. Stop workflows on the line above the message box asks the same way.
+- Stop all in the Subagents tab pauses the team, which holds the runs; a
+  paused run counts as paused in the tab's header, not at work.
 - A failed step blocks steps that depend on it. Independent steps and other
   items keep running. Retry starts a fresh conversation for a failed or
   stopped step with the previous error and keeps the earlier conversation's

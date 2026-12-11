@@ -5,7 +5,8 @@
   import { confirm } from '../lib/confirm.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { isLive, loopsOf, retryable, runProgress, workflowError, workflowTokenLabel } from '../lib/workflow-view';
+  import { clockTime, fullTime } from '../lib/format';
+  import { isLive, loopsOf, retryable, runProgress, runTiming, stepsLabel, workflowError, workflowTokenLabel } from '../lib/workflow-view';
   import Elapsed from './Elapsed.svelte';
   import WorkflowDetail from './WorkflowDetail.svelte';
   import WorkflowGraph from './WorkflowGraph.svelte';
@@ -19,6 +20,7 @@
   let node = $derived(run.nodes.find(entry => entry.id === selectedId) ?? null);
   let profiles = $derived(store.delegation?.config.profiles ?? []);
   let progress = $derived(runProgress(run));
+  let timing = $derived(runTiming(run));
   let tokens = $derived(workflowTokenLabel(run.nodes.flatMap(entry => entry.instances), run.usage, {
     measured: run.nodes.some(node => node.usage !== undefined),
     partial: run.nodes.some(node => node.usagePartial === true),
@@ -45,11 +47,30 @@
     else selectedId = id;
   }
 
-  async function stop(): Promise<void> {
-    const ok = await confirm.ask({ title: fill(strings.workflow.stopTitle, { name: run.name }), body: strings.workflow.stopBody, confirmLabel: strings.workflow.stop, cancelLabel: strings.common.cancel, danger: true });
-    if (ok) await store.controlWorkflow(run, 'stop');
+  /** The Stop confirmation open for this run, answered Cancel once the run ends under it: there is nothing left to stop. */
+  let asking = $state.raw<object | null>(null);
+  $effect(() => {
+    if (asking && !isLive(run) && confirm.current === asking) confirm.answer(false);
+  });
+
+  async function stop(event: MouseEvent): Promise<void> {
+    // A click does not focus a button in WebKit: focused now, the dialog hands focus back here and not to the
+    // composer, where the next Escape would stop the conversation's turn.
+    (event.currentTarget as HTMLButtonElement).focus();
+    const request = { title: fill(strings.workflow.stopTitle, { name: run.name }), body: strings.workflow.stopBody, confirmLabel: strings.workflow.stop, cancelLabel: strings.common.cancel, danger: true };
+    const answer = confirm.ask(request);
+    // The request as the store keeps it, which the effect above compares.
+    const mine = confirm.current;
+    asking = mine;
+    const ok = await answer.finally(() => { if (asking === mine) asking = null; });
+    if (ok && isLive(run)) await store.controlWorkflow(run, 'stop');
   }
 </script>
+
+{#snippet notices()}
+  {#if run.error && run.status !== 'done'}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-error" detail={workflowError(run.error, run)} actions={retryable(run) && store.owner ? retryAction : undefined} /></div>{/if}
+  {#if !run.delivered && run.deliveryError}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-delivery-error" detail={run.deliveryError} /></div>{/if}
+{/snippet}
 
 {#snippet retryAction()}
   <!-- The header's retry glyph, said in words where the failure is read. -->
@@ -60,13 +81,16 @@
   <header class="run-head">
     <button type="button" class="ghost small icon" aria-label={strings.delegation.backToTeam} title={strings.delegation.backToTeam} data-testid="workflow-run-back" onclick={onback}><ArrowLeft size={15} strokeWidth={1.75} /></button>
     <div class="title">
-      <h2><Workflow size={15} strokeWidth={1.75} /><span class="ui-label">{run.name}</span></h2>
+      <h2><Workflow size={15} strokeWidth={1.75} /><span class="ui-label" dir="auto" title={run.name} data-testid="workflow-run-name">{run.name}</span></h2>
       <p class="meta" data-testid="workflow-meta">
         <StatusMark {...workflowTone(run.status, true)} />
         <span class="ui-label">{strings.workflow.status[run.status]}</span>
-        <span class="ui-label">·</span><span class="ui-label">{fill(strings.workflow.steps, { done: String(progress.done), total: String(progress.total) })}</span>
-        <span class="ui-label">·</span><Elapsed startedAt={run.createdAt} finishedAt={run.finishedAt} active={run.status === 'running'} />
+        <span class="ui-label">·</span><span class="ui-label">{stepsLabel(progress)}</span>
+        {#if timing.startedAt !== null}<span class="ui-label">·</span><Elapsed startedAt={timing.startedAt} finishedAt={timing.finishedAt} active={timing.active} />{/if}
         <span class="ui-label">·</span><span class="ui-label" title={strings.workflow.tokensHelp}>{tokens}</span>
+        <!-- Runs of one plan share a name: the start and the run id tell them apart, in plain text a phone reaches too. -->
+        <span class="ui-label">·</span><span class="ui-label" title={fullTime(run.createdAt)} data-testid="workflow-started">{fill(strings.workflow.started, { time: clockTime(run.createdAt) })}</span>
+        <span class="ui-label">·</span><span class="ui-label run-id" data-testid="workflow-run-id">{run.id}</span>
       </p>
     </div>
     <div class="actions">
@@ -75,25 +99,25 @@
       {#if (run.status === 'running' || run.status === 'paused') && store.owner}
         {@const pausing = run.status === 'running'}
         {@const label = pausing ? strings.workflow.pause : strings.workflow.resume}
-        <button type="button" class="ghost small icon" aria-label={label} title={label} data-testid={pausing ? 'workflow-pause' : 'workflow-resume'} onclick={() => void store.controlWorkflow(run, pausing ? 'pause' : 'resume')}>{#if pausing}<Pause size={13} strokeWidth={1.75} />{:else}<Play size={13} strokeWidth={1.75} />{/if}</button>
+        <!-- Named in words, not by a tooltip: a phone shows none, and a tooltip shown before the swap kept the old action. -->
+        <button type="button" class="quiet small control" data-testid={pausing ? 'workflow-pause' : 'workflow-resume'} onclick={() => void store.controlWorkflow(run, pausing ? 'pause' : 'resume')}>{#if pausing}<Pause size={13} strokeWidth={1.75} />{:else}<Play size={13} strokeWidth={1.75} />{/if}<span class="ui-label">{label}</span></button>
       {/if}
       {#if retryable(run) && store.owner}
         <button type="button" class="ghost small icon" aria-label={strings.workflow.retry} title={strings.workflow.retry} data-testid="workflow-retry" onclick={() => void store.controlWorkflow(run, 'retry')}><RotateCcw size={13} strokeWidth={1.75} /></button>
       {/if}
       {#if isLive(run)}
-        <button type="button" class="ghost small icon stop" aria-label={strings.workflow.stop} title={strings.workflow.stop} data-testid="workflow-stop" onclick={() => void stop()}><Square size={11} fill="currentColor" /></button>
+        <button type="button" class="quiet small control stop" data-testid="workflow-stop" onclick={(event) => void stop(event)}><Square size={11} fill="currentColor" /><span class="ui-label">{strings.workflow.stop}</span></button>
       {/if}
     </div>
   </header>
 
-  {#if run.error && run.status !== 'done'}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-error" detail={workflowError(run.error, run)} actions={retryable(run) && store.owner ? retryAction : undefined} /></div>{/if}
-  {#if !run.delivered && run.deliveryError}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-delivery-error" detail={run.deliveryError} /></div>{/if}
-
+  <!-- Over a step's detail the notices stay above it; in the graph they scroll with the cards, which they would cut on a short window. -->
+  {#if node}{@render notices()}{/if}
   <div class="main">
     {#if node}
       <WorkflowDetail {store} {run} {node} {profiles} onback={() => (selectedId = null)} />
     {:else}
-      <WorkflowGraph {store} {run} {profiles} {selectedId} onselect={pick} />
+      <WorkflowGraph {store} {run} {profiles} {selectedId} onselect={pick} top={notices} />
     {/if}
   </div>
 </section>
@@ -106,8 +130,11 @@
   .title h2 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { margin: 3px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .actions { flex: none; display: flex; align-items: center; gap: 4px; }
+  .control { gap: 5px; }
   .stop { color: var(--color-danger); }
+  .run-id { font-family: var(--font-mono); user-select: all; overflow-wrap: anywhere; }
   .run-notice { flex: none; margin: 10px 16px 0; }
+  .main .run-notice { margin: 0 0 12px; }
   .main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .main > :global(*) { flex: 1; }
 </style>

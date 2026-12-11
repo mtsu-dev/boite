@@ -17,6 +17,7 @@
   import { promptText } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+  import { workflowDisplay } from '../lib/workflow-view';
 
   /**
    * A turn the core started by itself: on a persistent agent's thread a
@@ -36,7 +37,11 @@
   const council = $derived(part?.council);
   const label = $derived(council
     ? (council.round ? fill(strings.council.delivered, { round: String(council.round), topic: council.topic }) : fill(strings.council.deliveredEnd, { topic: council.topic }))
-    : part ? promptText(part).trim() || strings.chat.wake[kind] : strings.chat.wake[kind]);
+    : part ? said(promptText(part).trim()) || strings.chat.wake[kind] : strings.chat.wake[kind]);
+  /** A workflow's divider, written in English by the core, in the reader's language. */
+  function said(text: string): string {
+    return (kind === 'delegation' && workflowDisplay(text)) || text;
+  }
   /** What the agent read, when it says more than the label. */
   const prompt = $derived(part && part.text.trim() !== label ? part.text.trim() : '');
 </script>

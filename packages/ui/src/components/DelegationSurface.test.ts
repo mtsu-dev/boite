@@ -4,6 +4,7 @@ import { threadBusy } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { clockTime } from '../lib/format';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import { workspace, type Machine } from '../lib/workspace.svelte';
 import DelegationSurface from './DelegationSurface.svelte';
 
@@ -151,7 +152,17 @@ test('one list holds the workflow runs and the subagents, and a run opens its gr
     await unmount(shown.component);
     await render(shown);
     expect(document.querySelectorAll('[data-testid=delegation-run]')).toHaveLength(1);
+    // A paused run waits for a resume: the head counts it apart from the work going on.
+    expect(document.querySelector('[data-testid=delegation-head]')!.textContent).toContain('1 paused');
+    // One stopped reads in the singular, in French too.
+    await setLocaleSetting('fr');
+    flushSync();
+    const french = document.querySelector('[data-testid=delegation-head]')!.textContent!;
+    expect(french).toContain('1 arrêté');
+    expect(french).not.toContain('1 arrêtés');
+    expect(french).toContain('1 en pause');
   } finally {
+    await setLocaleSetting('en');
     await close(shown);
   }
 });

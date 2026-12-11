@@ -3,7 +3,8 @@
   import type { WorkflowRun } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { phasesOf, runProgress } from '../lib/workflow-view';
+  import { clockTime } from '../lib/format';
+  import { phasesOf, runProgress, runTiming, stepsLabel } from '../lib/workflow-view';
   import { workflowFailure } from '../lib/failure-cause';
   import ActivityCard from './ActivityCard.svelte';
   import StatusMark from './StatusMark.svelte';
@@ -29,12 +30,13 @@
   }
 </script>
 
-<ActivityCard live={run.status === 'running'} tone={run.status === 'done' ? 'done' : run.status === 'failed' ? 'failed' : undefined} heading={run.name} timing={{ startedAt: run.createdAt, finishedAt: run.finishedAt, active: run.status === 'running' }} onclick={open} data-testid="workflow-activity" data-run-id={run.id} data-status={run.status} title={strings.workflow.show}
+<ActivityCard live={run.status === 'running'} tone={run.status === 'done' ? 'done' : run.status === 'failed' ? 'failed' : undefined} heading={run.name} timing={runTiming(run)} onclick={open} data-testid="workflow-activity" data-run-id={run.id} data-status={run.status} title={strings.workflow.show}
   cause={run.status === 'failed' ? workflowFailure(run) : undefined}>
   {#snippet mark()}<Workflow size={15} strokeWidth={1.75} />{/snippet}
   {#snippet progress()}
     <StatusMark {...workflowTone(run.status, true)} />
-    <span>{strings.workflow.status[run.status]} · {fill(strings.workflow.steps, { done: String(steps.done), total: String(steps.total) })}</span>
+    <!-- Runs of one plan share a name: the start time tells their cards apart, as it does their rows in the panel. -->
+    <span>{strings.workflow.status[run.status]} · {fill(strings.workflow.runLine, { steps: stepsLabel(steps), time: clockTime(run.createdAt) })}</span>
   {/snippet}
   {#snippet extra()}
     <span class="phases" aria-hidden="true">
