@@ -269,6 +269,12 @@ until its acceptance is journalled, keeping the user message before its reply.
 Accepted inbox IDs remain tracked until delivery or cancellation, so a previous
 execution's terminal event cannot discard a late follow-up. Yolo mode approves
 native permissions without opening a permission card, including child sessions.
+OpenCode retries a provider error by itself, `session.retry.scheduled`, which
+the thread shows as Retrying. It retries a spent quota too, ten times up to 15
+minutes apart and again for each queued input, so a retry whose error is a usage
+limit fails the turn at once with a usage-limit refusal and interrupts the
+execution; the core resumes the turn at the reset
+([usage](usage.md#usage-limit)).
 
 The picker lists OpenCode's own models first, then the gateway's as
 `douane/<gateway id>`: Muse and the open families whose catalog row includes

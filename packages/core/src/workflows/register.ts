@@ -14,6 +14,7 @@ function stepModels(steps: unknown): (string | undefined)[] {
 
 export function registerWorkflowMethods(core: Core, probe: ProviderProbe): void {
   const principal = (ctx: RpcContext) => ctx.connection.identity.principal;
+  core.workflows.useProbe(probe);
   const routes = (threadId: string, steps: unknown) => core.delegation.prepareRoutes(threadId, probe, stepModels(steps));
   core.router.register('workflows.list', params => core.workflows.list(params.threadId));
   core.router.register('workflows.get', params => core.workflows.get(params.threadId, params.runId));
