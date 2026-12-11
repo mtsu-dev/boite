@@ -131,7 +131,7 @@ export const fr: Translation = {
     remove: 'Retirer',
     threadMenu: 'Actions du fil',
     unsentDraft: 'Brouillon non envoyé',
-    retitle: 'Regénérer le titre',
+    retitle: 'Régénérer le titre',
     retitling: "Rédaction d'un titre",
     state: {
       working: 'En cours',
