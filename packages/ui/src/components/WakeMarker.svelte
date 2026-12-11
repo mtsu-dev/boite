@@ -37,7 +37,8 @@
   const council = $derived(part?.council);
   const label = $derived(council
     ? (council.round ? fill(strings.council.delivered, { round: String(council.round), topic: council.topic }) : fill(strings.council.deliveredEnd, { topic: council.topic }))
-    : part ? said(promptText(part).trim()) || strings.chat.wake[kind] : strings.chat.wake[kind]);
+    // A restart's divider is the core's English label: the reader's language names it.
+    : part && kind !== 'resume' ? said(promptText(part).trim()) || strings.chat.wake[kind] : strings.chat.wake[kind]);
   /** A workflow's divider, written in English by the core, in the reader's language. */
   function said(text: string): string {
     return (kind === 'delegation' && workflowDisplay(text)) || text;

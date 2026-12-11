@@ -84,7 +84,6 @@ export const strings = {
     findNext: 'Next match (Enter)',
     finishedAt: 'done {time}',
     failedAt: 'failed {time}',
-    stoppedAt: 'stopped {time}',
     /** `{what}` is a list of `backgroundOne` and `backgroundMany` joined by `backgroundJoin`. */
     backgroundRunning: '{what} still running',
     forkOrigin: 'Forked from', forkReturn: 'Send conclusions back', forkSummary: 'Conclusions for the original conversation',

@@ -82,7 +82,6 @@ export const fr: Translation = {
     findNext: 'Résultat suivant (Entrée)',
     finishedAt: 'fini à {time}',
     failedAt: 'échec à {time}',
-    stoppedAt: 'arrêté à {time}',
     backgroundRunning: '{what} encore en cours',
     forkOrigin: 'Dérivé de', forkReturn: 'Renvoyer les conclusions', forkSummary: "Conclusions pour le fil d'origine",
     forkReturned: "Conclusions envoyées au fil d'origine", forkSourceUnavailable: "Fil d'origine indisponible",

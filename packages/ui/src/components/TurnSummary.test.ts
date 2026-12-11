@@ -169,7 +169,8 @@ test('a stopped turn says so on its line at rest, not the words of a finished on
   running = mount(TurnSummary, { target: document.body, props: { turn: turn({ status: 'stopped' }) } });
   flushSync();
   expect(text('turn-elapsed')).toBe('Stopped after 4m 41s');
-  expect(text('turn-finished-at')).toBe(`stopped ${clockTime(STARTED + 281_000)}`);
+  // The line already says it stopped: its end is the time alone, never a second "stopped".
+  expect(text('turn-finished-at')).toBe(clockTime(STARTED + 281_000));
   expect(document.querySelector('[data-testid=turn-summary]')?.classList.contains('settled')).toBe(false);
 });
 

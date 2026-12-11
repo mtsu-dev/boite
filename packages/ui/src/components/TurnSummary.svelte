@@ -129,7 +129,8 @@
   const memoryTitle = $derived(memory ? [fold.memory[memory.pass.status], ...(memory.pass.summary && memory.pass.status !== 'running' ? [memory.pass.summary] : [])].join(' · ') : '');
   /** A line that counts steps or carries a memory mark reads at rest: it is what the agent did, not a measurement. */
   const marked = $derived(!!steps || !!memory || compactions.length > 0);
-  const finishedLabel = $derived(turn.finishedAt === null ? '' : fill(turn.status === 'error' ? strings.chat.failedAt : turn.status === 'stopped' ? strings.chat.stoppedAt : strings.chat.finishedAt, { time: clockTime(turn.finishedAt) }));
+  // A stop already says so in the line's first words ("Stopped after"): its end is the time alone.
+  const finishedLabel = $derived(turn.finishedAt === null ? '' : turn.status === 'stopped' ? clockTime(turn.finishedAt) : fill(turn.status === 'error' ? strings.chat.failedAt : strings.chat.finishedAt, { time: clockTime(turn.finishedAt) }));
   const tokensLabel = $derived(`${formatTokens(total)} ${total === 1 ? strings.units.tokenOne : strings.units.tokens}`);
   /** Where there is no pointer, a settled line says how long it worked at rest; when it ended and what it spent wait behind one "i". */
   const details = $derived([finishedLabel, total > 0 ? tokensLabel : ''].filter(Boolean).join(' · '));
