@@ -23,7 +23,7 @@ export const strings = {
     /** The find counter's total once it reaches the highlight limit. */
     findMore: '{total}+',
     history: 'Recent commands',
-    historySearch: 'Search the commands',
+    historySearch: 'Search commands',
     historyEmpty: 'No command in this shell\'s history yet',
     historyNone: 'No command matches',
     historyOld: 'This machine runs an older Boite that cannot list them',
@@ -35,7 +35,7 @@ export const strings = {
     failed: 'The last command failed (exit {code})',
     /** A command typed after `!` in the composer: it runs in the conversation's folder, no agent turn. */
     run: {
-      menu: 'Run a shell command in this conversation\'s folder, its output shown here',
+      menu: 'Run a shell command here, without the agent',
       hint: '<command>',
       keywords: 'run shell command terminal bash',
       intent: 'Runs in this conversation\'s folder, without the agent',

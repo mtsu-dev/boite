@@ -31,7 +31,7 @@ export const fr: Translation = {
     running: 'Une commande tourne',
     failed: 'La dernière commande a échoué (code {code})',
     run: {
-      menu: 'Lancer une commande shell dans le dossier de ce fil, sa sortie affichée ici',
+      menu: 'Lancer une commande shell ici, sans l\'agent',
       hint: '<commande>',
       keywords: 'lancer exécuter commande shell terminal bash',
       intent: "S'exécute dans le dossier de ce fil, sans l'agent",
