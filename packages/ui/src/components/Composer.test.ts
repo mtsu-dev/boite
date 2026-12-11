@@ -1238,7 +1238,7 @@ test('the permission waits on its command row in the timeline, the field says a 
   press('Enter');
   await waitFor(() => store.openThread?.status === 'waiting' && document.querySelector('[data-testid=timeline] [data-testid=permission-card][data-decision=pending]') !== null);
   // Beside the row's Deny and Allow once, the field offers the third way: words for the agent.
-  await waitFor(() => /^Or tell .+ what to do instead$/.test(input().placeholder));
+  await waitFor(() => /^Or decline, tell .+ what to do$/.test(input().placeholder));
   // The decision lives in the transcript, once, on its own row: neither the composer card nor the question above it holds it.
   expect(document.querySelectorAll('[data-testid=permission-card]')).toHaveLength(1);
   expect(document.querySelector('[data-testid=composer] [data-testid=permission-card]')).toBeNull();
@@ -1319,7 +1319,7 @@ test('a message sent while a permission waits declines it and redirects, and Sen
   expect(send().classList.contains('primary')).toBe(false);
   expect(send().disabled).toBe(false);
   await waitFor(() => send().title !== 'Declines this request, then sends your message');
-  expect(send().title).toMatch(/^Declines “.+”, then sends your message$/);
+  expect(send().title).toMatch(/^Declines this request \(.+\), then sends your message$/);
   send().click();
   await waitFor(() => asks().length === 0);
   expect(rpc.mock.calls.filter(([method]) => method === 'permissions.answer').map(([, params]) => (params as { decision: string }).decision)).toEqual(['deny']);
@@ -2837,7 +2837,7 @@ test('the permission chip reads its mode in a word, offers No limits beside Auto
   query<HTMLButtonElement>('[data-testid=composer-mode]').click();
   await waitFor(() => document.querySelector('[data-testid=composer-mode-menu]') !== null);
   // Each mode is a word and one plain line; the live legacy mode keeps a row of its own at the end until another is picked.
-  expect(modeRows()).toEqual([['No limits', 'Approves everything, even what Auto still checks'], ['Auto', 'Runs everything without asking, except what the agent still checks'], ['Edit freely', 'Edits files on its own, asks before commands'], ['Ask first', 'Asks before it edits a file or runs a command'], ['Auto-deny', 'Refuses anything that needs asking']]);
+  expect(modeRows()).toEqual([['No limits', 'Approves every request, even the risky ones'], ['Auto', 'Runs all but what the agent flags as risky'], ['Edit freely', 'Edits files freely, asks before commands'], ['Ask first', 'Reads freely, asks before edits and commands'], ['Auto-deny', 'Refuses anything that needs asking']]);
   expect(query('[data-testid=composer-mode-menu] [aria-checked=true]').getAttribute('data-value')).toBe('dontAsk');
   for (const [mode, word] of [['yolo', 'No limits'], ['bypassPermissions', 'Auto'], ['acceptEdits', 'Edit freely'], ['default', 'Ask first']]) {
     if (!document.querySelector('[data-testid=composer-mode-menu]')) query<HTMLButtonElement>('[data-testid=composer-mode]').click();

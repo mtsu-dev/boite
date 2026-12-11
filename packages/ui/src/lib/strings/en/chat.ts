@@ -261,7 +261,7 @@ export const strings = {
       fetch: 'Open {subject}',
       web: 'Search the web for {subject}',
       agent: 'Start a helper agent',
-      other: 'Use its {tool} tool'
+      other: 'Use the {tool} tool'
     },
     /**
      * A decision's title by what it does (`lib/decision-title.ts`): the command's
@@ -304,6 +304,8 @@ export const strings = {
     permissionNeedsYou: 'Needs you',
     /** The state line of a command row whose permission waits, beside its Deny and Allow once. */
     permissionWaiting: 'Waiting for approval',
+    /** The card's "i": the raw tool name and input, under this heading, as the guide names it. */
+    permissionDetails: 'Technical details',
     turnFiles: 'Changed files',
     showTurnDiff: 'Show diff',
     hideTurnDiff: 'Hide diff',
@@ -328,12 +330,12 @@ export const strings = {
     /** A decided ask with no call to carry it: one line in the run, the verdict then what it was about. */
     allowedReceipt: 'Allowed: {subject}',
     deniedReceipt: 'Denied: {subject}',
-    /** Boite closed or restarted with the ask open: the agent was told no, the user never answered. */
+    /** Boite closed or restarted, or the turn was stopped, with the ask open: the agent was told no, the user never answered. */
     unansweredReceipt: 'Not answered: {subject}',
     /** The shield on a call's line once the user answered the agent's ask for it. */
     permissionAllowedBy: 'Allowed by you',
     permissionDeniedBy: 'Denied by you',
-    permissionUnanswered: 'Not answered: Boite closed before you did',
+    permissionUnanswered: 'Not answered: the turn ended before you did',
     questionHeading: 'Needs you',
     questionAsyncHeading: 'Needs you',
     questionAsyncHint: 'The agent keeps working. Without an answer it goes on with a default.',

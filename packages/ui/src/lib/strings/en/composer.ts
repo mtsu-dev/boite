@@ -47,12 +47,12 @@ export const strings = {
     answerTextPlaceholder: 'Type your answer',
     /** The box while a question at its top takes no text: a message is queued until the answer. */
     afterAnswerPlaceholder: 'A message waits until you answer',
-    /** The box while a permission waits on its command row in view, beside its Deny and Allow once. One line on a 360 px phone. */
-    permissionPlaceholder: 'Or tell {name} what to do instead',
+    /** The box while a permission waits on its command row in view, beside its Deny and Allow once: sending declines it first, so the box says so before a word is typed. One line on a 360 px phone. */
+    permissionPlaceholder: 'Or decline, tell {name} what to do',
     /** Send while a permission waits and the box holds text: it denies the permission, stops the turn and sends the message as the next one. */
     declineSend: 'Decline and send',
     /** Its tooltip, the permission named by its title ("Push orbit/csv-import"). */
-    declineSendHint: 'Declines “{title}”, then sends your message',
+    declineSendHint: 'Declines this request ({title}), then sends your message',
     /** With several waiting, Send declines them all. */
     declineSendHintMany: 'Declines the {count} waiting requests, then sends your message',
     declineSendHintFallback: 'Declines this request, then sends your message',

@@ -27,13 +27,13 @@ test('the box says two things at most: who reads it at rest, and reply while the
 test('a waiting permission: the field says a message is the other way out, Send names the decision it declines, offline and a removed account keep their words', async () => {
   const t = strings.composer;
   const push = { toolName: 'Bash', input: { command: 'git push origin orbit/csv-import' } };
-  expect(composerPlaceholder({ ...base, permission: push })).toBe('Or tell Claude what to do instead');
-  expect(composerPlaceholder({ ...base, permission: push, bot: 'Atlas', replying: true })).toBe('Or tell Atlas what to do instead');
+  expect(composerPlaceholder({ ...base, permission: push })).toBe('Or decline, tell Claude what to do');
+  expect(composerPlaceholder({ ...base, permission: push, bot: 'Atlas', replying: true })).toBe('Or decline, tell Atlas what to do');
   // The titles load apart from the first page: until they do, the tooltip names the request generically.
   expect(declineHint(push)).toBe('Declines this request, then sends your message');
   await import('./decision-title');
   await new Promise((resolve) => setTimeout(resolve));
-  expect(declineHint(push)).toBe('Declines “Push orbit/csv-import”, then sends your message');
+  expect(declineHint(push)).toBe('Declines this request (Push orbit/csv-import), then sends your message');
   // Send declines every waiting request of the thread: with two, the tooltip counts them rather than naming one.
   expect(declineHint(push, 2)).toBe('Declines the 2 waiting requests, then sends your message');
   // Send does something else in those states: they keep their own words.

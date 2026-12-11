@@ -25,7 +25,7 @@
   }: {
     toolName: string;
     decision: 'allow' | 'deny' | null;
-    /** Boite closed or restarted with the card open: the agent was told no, the user never answered. */
+    /** Boite closed or restarted, or the turn was stopped, with the card open: the agent was told no, the user never answered. */
     unanswered?: boolean;
     request: PermissionRequest | null;
     /**
@@ -95,7 +95,8 @@
     <span class="sentence" data-testid="permission-sentence" title={described.subject || toolName}>{sentence}</span>
     <span class="state" data-testid="permission-status">
       <span class="dot" aria-hidden="true"></span><span class="ui-label">{strings.chat.permissionWaiting}</span>
-      {#if request}<InfoTip text={`${toolName}\n${json(request.input)}`} topic={sentence} testid="permission-input" />{/if}
+      <!-- The raw call, named as the guide names it, opened above the "i" so it never covers the card's choices. -->
+      {#if request}<InfoTip text={`${toolName}\n${json(request.input)}`} topic={sentence} heading={strings.chat.permissionDetails} placement="top" testid="permission-input" />{/if}
     </span>
   </div>
   {#if asker}
@@ -133,7 +134,7 @@
 {:else}
 {@const verdict: Verdict = decision === 'deny' && unanswered ? 'unanswered' : decision}
 {@const receipt = verdictReceipt(verdict).split('{subject}')}
-<!-- Unanswered: the agent was told no because Boite closed, so the shield stays quiet, not red. -->
+<!-- Unanswered: the agent was told no because the turn ended unanswered, so the shield stays quiet, not red. -->
 <div class="permission resolved" data-testid="permission-card" data-decision={decision} data-unanswered={verdict === 'unanswered' || undefined} data-family={described.family}
   title={verdict === 'unanswered' ? strings.chat.permissionUnanswered : undefined}>
   <span class="glyph" class:denied={verdict === 'deny'} class:allowed={verdict === 'allow'}>
@@ -189,7 +190,9 @@
     .sentence { flex-basis: calc(100% - 40px); }
     .state { padding-left: 34px; min-height: 24px; }
     .choices :global(.decision-actions) { flex: 1 1 auto; flex-wrap: wrap; }
-    .choices :global(.decision-actions > button) { flex: 1 1 0; }
+    .choices :global(.decision-actions > button) { flex: 1 1 0; position: relative; }
+    /* A 44 px target round each button, as the composer's chips (ComposerBar). */
+    .choices :global(.decision-actions > button)::after { content: ''; position: absolute; inset: -2px 0; }
     /* Deny and Allow once stay the pair, two halves; Always allow takes the line under them. */
     .choices :global(.decision-actions > button.always) { flex-basis: 100%; order: 1; }
   }

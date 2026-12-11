@@ -9,9 +9,9 @@ box, and the agent asks in the chat for anything the mode does not cover.
 | Mode | What the agent may do without asking |
 | --- | --- |
 | Ask first | Reads freely, asks before editing a file or running a command |
-| Edit freely | Edits files without asking, asks before running a command |
-| Auto | Runs everything without asking, anywhere on this computer, except what the agent still checks |
-| No limits | Approves every tool request, even what Auto still checks; your hooks still run |
+| Edit freely | Edits files freely, asks before running a command |
+| Auto | Runs all but what the agent flags as risky, anywhere on this computer |
+| No limits | Approves every request, even the risky ones Auto still checks; your hooks still run |
 
 - The chip offers these four on most agents. Codex offers three and pi none
   (see Per agent below).
@@ -20,7 +20,7 @@ box, and the agent asks in the chat for anything the mode does not cover.
   itself, and a conversation set to Plan or Auto-deny by an older version
   shows it on its chip until you pick another mode. On Codex, Auto-deny gives
   full access and never asks.
-- Auto and No limits keep their chip in the warning ink rather than the
+- Auto and No limits keep their chip in full ink rather than the
   muted one, since they reach the whole computer. Boite asks for no
   confirmation.
 - Claude Code still raises its own safety checks in Auto, such as an `rm -rf`
@@ -36,7 +36,8 @@ box, and the agent asks in the chat for anything the mode does not cover.
 ## Change the mode
 
 1. Open the Permissions chip under the message box.
-2. Pick a mode. The draft heading says it, for example "with edits allowed".
+2. Pick a mode. The chip shows it, with its own icon; on a phone, a new
+   draft's welcome also says it, for example "with edits allowed".
 
 The new mode reaches the agent before its next prompt. Codex cannot change
 it during a turn, so a running Codex turn is interrupted and resumed with the
@@ -62,16 +63,22 @@ file name.
 1. Read the line, and open Technical details for the exact command or input.
 2. Press Allow once, Always allow or Deny.
 
-The call then carries a shield: Allowed by you or Denied by you.
+The call then carries a shield with Allowed or Denied.
+
+The same three choices stand on the bar over the message box while the card
+is scrolled out of view, and on the thread's row in Activity. With several
+requests waiting, both say how many. Sending a message while a card waits
+declines it first, as the empty message box says.
 
 Always allow lets the same call run again without a card for the rest of the
 conversation: the same command, the same file for a file tool, or else the
-very same input, for the same tool. Each time it runs, its line still reads
-Allowed. It ends when you change the conversation's mode, archive it, or close
+very same input, for the same tool. A card already waiting for that same call
+is allowed with it. Each time it runs, its line still reads Allowed. It ends when you change the conversation's mode, archive it, or close
 Boite. A deny is never remembered.
 
-If Boite closes or restarts while a card is still open, the agent is told no
-and the card reads Not answered, with a quiet shield: nobody denied it.
+If you stop the turn, or Boite closes or restarts, while a card is still
+open, the agent is told no and the card reads Not answered, with a quiet
+shield: nobody denied it.
 
 With Codex in its default mode, a command or file change outside what This
 folder allows, a wider sandbox (granted for the rest of the turn) and a tool

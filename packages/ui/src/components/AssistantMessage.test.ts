@@ -383,7 +383,7 @@ test('a permission is one element with its call: the card stands for the call wh
   expect(shield?.textContent?.trim()).toBe('Allowed');
 });
 
-test('a permission with no call of its name stays its own line inside the run', async () => {
+test('a permission with no call of its name keeps its own line under the run, never folded in it', async () => {
   const { store } = await openTrace();
   const message = store.openThread!.messages.at(-1)!;
   message.state = 'complete';
@@ -393,10 +393,26 @@ test('a permission with no call of its name stays its own line inside the run', 
   ];
   show(store, message);
   expect(document.querySelectorAll('.parts > .part')).toHaveLength(1);
-  document.querySelector<HTMLButtonElement>('[data-testid=tool-group-toggle]')!.click();
-  flushSync();
   expect(document.querySelector('[data-testid=permission-card]')?.getAttribute('data-decision')).toBe('deny');
   expect(document.querySelector('[data-testid=tool-permission]')).toBeNull();
+});
+
+test('several answered asks with no call read as their decisions, not as one folded Thinking row', async () => {
+  const { store } = await openTrace();
+  const message = store.openThread!.messages.at(-1)!;
+  message.state = 'complete';
+  message.parts = [
+    { type: 'permission', requestId: 'req-a', toolName: 'fake_tool', decision: 'allow' },
+    { type: 'permission', requestId: 'req-b', toolName: 'fake_tool', decision: 'deny' },
+    { type: 'permission', requestId: 'req-c', toolName: 'fake_tool', decision: 'deny', unanswered: true },
+    { type: 'text', text: 'denied' }
+  ];
+  show(store, message);
+  // Before, the three folded into a closed run whose line read Thinking.
+  expect(document.querySelector('[data-testid=tool-group-toggle]')).toBeNull();
+  const cards = [...document.querySelectorAll('[data-testid=permission-card]')];
+  expect(cards.map((card) => card.getAttribute('data-decision'))).toEqual(['allow', 'deny', 'deny']);
+  expect(cards[2]?.hasAttribute('data-unanswered')).toBe(true);
 });
 
 test('a compaction between calls rides on their line instead of taking a row', async () => {

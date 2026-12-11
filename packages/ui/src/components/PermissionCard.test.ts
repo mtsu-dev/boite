@@ -84,8 +84,7 @@ test('the waiting row is the command itself, its reason and the pair; out of vie
   const request: PermissionRequest = { id: 'perm', threadId: 'thread', turnId: 'turn', toolName: 'Bash', input: { command: 'git push origin main' }, description: 'Publish the branch', createdAt: 1 };
   const answer = (decision: 'allow' | 'deny') => { sent.push(decision); };
   running = mount(PermissionCard, { target: root, props: { toolName: 'Bash', decision: null, request, answer } });
-  const pill = mount(DecisionPill, { target: strip, props: { permission: request, answer } });
-  decisionTail.count = 1;
+  let pill = mount(DecisionPill, { target: strip, props: { permission: request, count: 1, answer } });
   flushSync();
   const away = (ratio: number) => { flushSync(() => seen!([{ intersectionRatio: ratio, intersectionRect: { height: ratio * 100 } as DOMRectReadOnly }])); };
   try {
@@ -115,12 +114,12 @@ test('the waiting row is the command itself, its reason and the pair; out of vie
     expect(document.querySelector('[data-testid=permission-sentence]')?.textContent).toBe('Allowed: git push origin main');
     expect(document.querySelector('[data-testid=permission-allow]')).toBeNull();
     // The row gone, nothing is in view: the strip keeps the pill only while one still waits.
-    decisionTail.count = 0;
+    unmount(pill);
+    pill = mount(DecisionPill, { target: strip, props: { permission: request, count: 0, answer } });
     flushSync();
     expect(strip.querySelector('[data-testid=decision-pill]')).toBeNull();
   } finally {
     unmount(pill);
-    decisionTail.count = 0;
     vi.unstubAllGlobals();
   }
 });
@@ -129,8 +128,7 @@ test('a pill answer that fails gives both buttons back, so the decision can be t
   const strip = document.body.appendChild(document.createElement('div'));
   const request: PermissionRequest = { id: 'perm-fail', threadId: 'thread', turnId: 'turn', toolName: 'Bash', input: { command: 'git push' }, description: 'Publish', createdAt: 1 };
   let tries = 0;
-  const pill = mount(DecisionPill, { target: strip, props: { permission: request, answer: async () => { tries++; throw new Error('offline'); } } });
-  decisionTail.count = 1;
+  const pill = mount(DecisionPill, { target: strip, props: { permission: request, count: 1, answer: async () => { tries++; throw new Error('offline'); } } });
   decisionTail.away = true;
   flushSync();
   try {
@@ -141,7 +139,6 @@ test('a pill answer that fails gives both buttons back, so the decision can be t
     await vi.waitFor(() => expect(tries).toBe(2));
   } finally {
     unmount(pill);
-    decisionTail.count = 0;
     decisionTail.away = true;
   }
 });
@@ -175,7 +172,27 @@ test('a card Boite closed on reads as not answered, quiet, not as denied by the 
   flushSync();
   const card = document.querySelector<HTMLElement>('[data-testid=permission-card]')!;
   expect(card.dataset.unanswered).toBe('true');
-  expect(card.title).toBe('Not answered: Boite closed before you did');
+  expect(card.title).toBe('Not answered: the turn ended before you did');
   expect(document.querySelector('[data-testid=permission-verdict]')?.textContent).toBe('Not answered: ');
   expect(card.querySelector('.glyph')?.classList.contains('denied')).toBe(false);
+});
+
+test('the raw call sits behind an "i" named Technical details, under that heading, and opens above it, clear of the choices', async () => {
+  const request: PermissionRequest = { id: 'perm-raw', threadId: 'thread', turnId: 'turn', toolName: 'fake_tool', input: { echo: true }, description: null, createdAt: 1 } as unknown as PermissionRequest;
+  running = mount(PermissionCard, { target: document.body, props: { toolName: 'fake_tool', decision: null, request, answer: () => undefined } });
+  flushSync();
+  // The bubble floats at its "i", and jsdom has no ResizeObserver to follow it with.
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const tip = document.querySelector<HTMLButtonElement>('[data-testid=permission-input]')!;
+  expect(tip.getAttribute('aria-label')).toBe('Technical details');
+  tip.click();
+  flushSync();
+  const bubble = document.querySelector('[data-testid=permission-input-text]')!;
+  expect(bubble.querySelector('[data-testid=permission-input-heading]')?.textContent).toBe('Technical details');
+  expect(bubble.textContent).toContain('fake_tool');
+  expect(bubble.textContent).toContain('"echo": true');
+  // jsdom lays nothing out: the card asks the bubble to open upward, which `floating` honours while there is room.
+  const source = (await import('./PermissionCard.svelte?raw')).default;
+  expect(source).toMatch(/<InfoTip [^>]*placement="top"[^>]*testid="permission-input"/);
+  vi.unstubAllGlobals();
 });

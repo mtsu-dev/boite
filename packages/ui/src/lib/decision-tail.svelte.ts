@@ -6,14 +6,14 @@ import type { Store } from './store.svelte';
  * (`ThreadDecision`). A permission waits on its own command row in the
  * timeline (`PermissionCard`), which the reader can scroll away from: the row
  * registers here while it is drawn, and the strip over the composer offers
- * the way back while none of the rows is in view (`DecisionPill`). `count` is
- * the open thread's pending permissions (MessageList), drawn or not, since a
- * long conversation draws only the messages near the reading position.
+ * the way back while none of the rows is in view (`DecisionPill`, which counts
+ * the thread's pending permissions itself, drawn or not, since a long
+ * conversation draws only the messages near the reading position).
  * `focus` and `nonce` let a line in the timeline bring one question up in the
  * composer, again after a fold.
  */
-export const decisionTail = $state<{ count: number; away: boolean; card: HTMLElement | null; focus: string | null; nonce: number }>({
-  count: 0, away: true, card: null, focus: null, nonce: 0
+export const decisionTail = $state<{ away: boolean; card: HTMLElement | null; focus: string | null; nonce: number }>({
+  away: true, card: null, focus: null, nonce: 0
 });
 
 /**

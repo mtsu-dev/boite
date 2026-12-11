@@ -41,7 +41,9 @@
   const answerEntries = textEntries();
   let answers = $derived(thread?.pendingAnswers?.length ? thread.pendingAnswers : null);
   let queued = $derived(composer && composer.queued.length > 0 ? composer : null);
-  let permission = $derived(thread ? store.pendingPermissions.find((request) => request.threadId === thread.id) ?? null : null);
+  /** This thread's waiting permissions, the same list Send declines (`ComposerBar`): the pill names the oldest and counts them all. */
+  let permissions = $derived(thread ? store.pendingPermissions.filter((request) => request.threadId === thread.id) : []);
+  let permission = $derived(permissions[0] ?? null);
   /** What this thread's subagents wait on approval for: the thread's row says "Needs you", so the ask shows here, where it is read. */
   let kids = $derived(thread ? new Map(store.threads.filter((row) => row.parentThreadId === thread.id && !row.archived).map((row) => [row.id, row] as const)) : null);
   let childAsks = $derived(kids?.size ? store.pendingPermissions.filter((request) => kids.has(request.threadId)) : []);
@@ -82,7 +84,7 @@
   </div>
 {/if}
 <div class="foot" class:alone data-testid="composer-foot">
-  {#if permission}{#await import('./DecisionPill.svelte') then pill}<pill.default {permission} answer={(decision: 'allow' | 'deny') => store.answer(permission.id, decision)} />{/await}{/if}
+  {#if permission}{#await import('./DecisionPill.svelte') then pill}<pill.default {permission} count={permissions.length} answer={(decision: 'allow' | 'deny', always?: boolean) => store.answer(permission.id, decision, always)} />{/await}{/if}
 </div>
 
 <style>

@@ -50,8 +50,8 @@ export function composerPlaceholder(input: {
 }
 
 /**
- * Send's tooltip while a permission waits and the box holds text: it declines that permission, named by its title in
- * quotes (a title is a sentence of its own, "Use its fake_tool tool"), then sends. With several waiting, Send declines
+ * Send's tooltip while a permission waits and the box holds text: it declines this request, its title in parentheses
+ * after it (a title is a sentence of its own, "Use the fake_tool tool", never spliced into this one), then sends. With several waiting, Send declines
  * them all (`permissionRedirect`), so the tooltip counts them instead of naming one.
  */
 export function declineHint(permission: Pick<PermissionRequest, 'toolName' | 'input'>, waiting = 1): string {

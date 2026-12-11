@@ -33,14 +33,17 @@ describe('permission modes', () => {
     expect(modeLabel('default', provider('codex-appserver'))).toBe('Works in this folder, asks to go beyond it');
     expect(modeHint('default', provider('codex-appserver'))).toContain('in this folder without asking');
     // Each line says what the agent then does, as a consequence.
-    expect(modeLabel('default', provider('claude-sdk'))).toBe('Asks before it edits a file or runs a command');
-    expect(modeLabel('acceptEdits', provider('claude-sdk'))).toBe('Edits files on its own, asks before commands');
-    expect(modeLabel('bypassPermissions', provider('claude-sdk'))).toBe('Runs everything without asking, except what the agent still checks');
+    expect(modeLabel('default', provider('claude-sdk'))).toBe('Reads freely, asks before edits and commands');
+    expect(modeLabel('acceptEdits', provider('claude-sdk'))).toBe('Edits files freely, asks before commands');
+    expect(modeLabel('bypassPermissions', provider('claude-sdk'))).toBe('Runs all but what the agent flags as risky');
     expect(modeHint('bypassPermissions', null)).toContain('anywhere on this computer');
-    // A plain name; the technical one stays in the hint.
-    expect(modeLabel('yolo', provider('claude-sdk'))).toBe('Approves everything, even what Auto still checks');
-    expect(modeHint('yolo', null)).toContain('(YOLO)');
+    // Auto and No limits part on the risky calls: the agent still checks them in Auto, No limits approves them.
+    expect(modeLabel('yolo', provider('claude-sdk'))).toBe('Approves every request, even the risky ones');
     expect(modeHint('yolo', null)).toContain('your hooks still run');
+    // The row's line and its tooltip say the same thing: the tooltip opens with the line's first words.
+    for (const mode of ['default', 'acceptEdits', 'bypassPermissions', 'yolo'] as const) {
+      expect(modeHint(mode, null).startsWith(modeLabel(mode, null).split(',')[0]!)).toBe(true);
+    }
   });
 
   it('reads each mode at rest in the same word on every agent, Codex\'s folder in the line under it', () => {

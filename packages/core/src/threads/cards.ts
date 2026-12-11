@@ -164,6 +164,12 @@ export class ThreadCards {
     this.#core.bus.emit('permission.resolved', { requestId: params.requestId, threadId, decision: params.decision });
     markRunning(this.#core, threadId);
     pending.resolve(params.decision);
+    if (params.always !== true) return;
+    // The same call already waiting on another card is covered by the rule just granted.
+    const call = rememberedCall(pending.request.toolName, pending.request.input);
+    for (const request of this.listPermissions(threadId)) {
+      if (rememberedCall(request.toolName, request.input) === call) this.answerPermission({ requestId: request.id, decision: 'allow' }, 'always allow');
+    }
   }
 
   /**
@@ -606,11 +612,12 @@ export class ThreadCards {
 
   /**
    * The turn ended with a card still open: it is denied, and every client is
-   * told so. Boite closing is no answer of the user's: the card says it was
-   * left unanswered, and the agent may ask again once the conversation goes on.
+   * told so. Boite closing or the user stopping the turn is no answer of the
+   * user's: the card says it was left unanswered, and the agent may ask again
+   * once the conversation goes on.
    */
   clearPermissionsOf(threadId: ThreadId, reason: CardClearReason = 'turn end'): void {
-    const unanswered = reason === 'shutdown';
+    const unanswered = reason === 'shutdown' || reason === 'stop';
     for (const [id, pending] of [...this.#permissions]) {
       if (pending.request.threadId !== threadId) continue;
       this.#permissions.delete(id);

@@ -249,7 +249,7 @@ export type MessagePart =
       requestId: RequestId;
       toolName: string;
       decision: 'allow' | 'deny' | null;
-      /** Boite closed or restarted with the card open: the agent was told no, the user never answered. */
+      /** Boite closed or restarted, or the turn was stopped, with the card open: the agent was told no, the user never answered. */
       unanswered?: true;
     }
   /**

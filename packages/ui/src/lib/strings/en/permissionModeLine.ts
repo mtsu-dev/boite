@@ -1,11 +1,11 @@
 export const strings = {
 
-  /** The menu row's one line under the mode's word: what the agent then does, as a consequence. */
+  /** The menu row's one line under the mode's word: what the agent then does, as a consequence. Its tooltip, `permissionModeLong`, says the same at more length. */
   permissionModeLine: {
-    default: 'Asks before it edits a file or runs a command',
-    acceptEdits: 'Edits files on its own, asks before commands',
-    bypassPermissions: 'Runs everything without asking, except what the agent still checks',
-    yolo: 'Approves everything, even what Auto still checks',
+    default: 'Reads freely, asks before edits and commands',
+    acceptEdits: 'Edits files freely, asks before commands',
+    bypassPermissions: 'Runs all but what the agent flags as risky',
+    yolo: 'Approves every request, even the risky ones',
     plan: 'Plans only, changes nothing',
     dontAsk: 'Refuses anything that needs asking'
   }

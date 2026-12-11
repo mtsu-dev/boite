@@ -424,7 +424,8 @@ export class FakeContext {
   /** The request itself is kept beside its resolver, which is what `permissions.list` answers with. */
   readonly pendingPermissions = new Map<
     string,
-    { request: PermissionRequest; resolve: (decision: 'allow' | 'deny') => void }
+    /** `unanswered`: the turn was stopped with the card open, nobody denied it. */
+    { request: PermissionRequest; resolve: (decision: 'allow' | 'deny', unanswered?: boolean) => void }
   >();
   /** The calls the user chose to always allow, per conversation, until its mode changes (`rememberedCall`). */
   readonly alwaysAllowed = new Map<ThreadId, Set<string>>();

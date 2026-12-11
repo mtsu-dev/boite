@@ -221,7 +221,7 @@ export const fr: Translation = {
       fetch: 'Ouvrir {subject}',
       web: 'Chercher {subject} sur le web',
       agent: 'Lancer un agent auxiliaire',
-      other: 'Utiliser son outil {tool}'
+      other: 'Utiliser l’outil {tool}'
     },
     decisionTitle: {
       push: 'Pousser {ref}',
@@ -256,6 +256,7 @@ export const fr: Translation = {
     },
     permissionNeedsYou: 'Vous attend',
     permissionWaiting: "En attente d'approbation",
+    permissionDetails: 'Détails techniques',
     turnFiles: 'Fichiers modifiés',
     showTurnDiff: 'Voir le diff',
     hideTurnDiff: 'Masquer le diff',
@@ -279,7 +280,7 @@ export const fr: Translation = {
     unansweredReceipt: 'Sans réponse : {subject}',
     permissionAllowedBy: 'Autorisé par vous',
     permissionDeniedBy: 'Refusé par vous',
-    permissionUnanswered: "Sans réponse : Boite s'est fermée avant vous",
+    permissionUnanswered: 'Sans réponse : le tour a pris fin avant votre réponse',
     questionHeading: 'Vous attend',
     questionAsyncHeading: 'Vous attend',
     questionAsyncHint: 'L\'agent continue. Sans réponse, il poursuit avec un choix par défaut.',

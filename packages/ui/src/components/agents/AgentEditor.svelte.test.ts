@@ -395,7 +395,7 @@ test('a new mochi is free to act: it is created with full access unless the owne
   await idle();
   expect(document.querySelector('[data-testid=agent-runtime]')?.textContent).toContain('Auto');
   // The row says what Auto lets it do, not only its word.
-  expect(document.querySelector('[data-testid=agent-permission-hint]')?.textContent).toBe('Runs everything without asking, anywhere on this computer, except what the agent still checks');
+  expect(document.querySelector('[data-testid=agent-permission-hint]')?.textContent).toBe('Runs all but what the agent flags as risky, anywhere on this computer');
   // Nothing checked yet: the projects start unfolded, every box at hand.
   expect(document.querySelector('[data-testid=agent-projects-toggle]')?.getAttribute('aria-expanded')).toBe('true');
   const first = store.projects.find(p => p.kind !== 'drafts')!;

@@ -22,8 +22,10 @@
    * title gathers on its own.
    * `lines`: the text's line breaks stay, for a tip that lists one fact a line.
    * `children`: words beside the mark, inside the same button, so a press on them opens the tip too.
+   * `heading`: what the bubble holds, on its first line and as the button's name, for a tip of raw details.
+   * `placement: 'top'` opens it above the "i" while there is room, clear of what stands under it.
    */
-  let { text, topic, testid, icon: Icon = Info, gather = false, lines = false, children }: { text: string; topic: string; testid?: string; icon?: typeof Info; gather?: boolean; lines?: boolean; children?: Snippet } = $props();
+  let { text, topic, testid, icon: Icon = Info, gather = false, lines = false, children, heading, placement }: { text: string; topic: string; testid?: string; icon?: typeof Info; gather?: boolean; lines?: boolean; children?: Snippet; heading?: string; placement?: 'top' | 'bottom' } = $props();
   let titled = $state(false);
   let gathering = $derived(gather || titled);
   /** A plain "i" its section's tip may gather: a lock or another mark stays on its row. */
@@ -112,7 +114,7 @@
   class="info-tip ghost"
   class:icon={!children}
   class:worded={!!children}
-  aria-label={fill(strings.common.moreInfo, { topic })}
+  aria-label={heading ?? fill(strings.common.moreInfo, { topic })}
   aria-expanded={tip.open}
   aria-describedby={tip.shown ? id : undefined}
   data-testid={testid ?? 'info-tip'}
@@ -139,9 +141,9 @@
     data-testid="{testid ?? 'info-tip'}-text"
     bind:this={bubble}
     use:tip.attach
-    use:floating={{ anchor: () => trigger ?? null, dismiss: close }}
+    use:floating={{ anchor: () => trigger ?? null, dismiss: close, ...(placement ? { placement } : {}) }}
     onanimationend={tip.end}
-  >{#if gathering}{#if text}<span class="lead">{text}</span>{/if}{#each rows as row, index (index)}<span class="gathered"><strong>{row.topic}</strong> {row.text}</span>{/each}{:else}{text}{/if}</span>
+  >{#if gathering}{#if text}<span class="lead">{text}</span>{/if}{#each rows as row, index (index)}<span class="gathered"><strong>{row.topic}</strong> {row.text}</span>{/each}{:else}{#if heading}<strong class="heading" data-testid="{testid ?? 'info-tip'}-heading">{heading}</strong>{/if}{text}{/if}</span>
 {/if}
 
 <style>
@@ -184,6 +186,8 @@
   .lead, .gathered { display: block; }
   .lead + .gathered, .gathered + .gathered { margin-top: var(--space-2); }
   .gathered strong { font-weight: 600; }
+  /* Raw details under their name: the heading in the interface's face, whatever face the details take. */
+  .heading { display: block; margin-bottom: var(--space-1); font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 600; white-space: normal; }
 
   .info-bubble.lines { white-space: pre-line; }
 

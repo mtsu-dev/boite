@@ -65,6 +65,13 @@ test('a phone row that needs you says it beside its dot, and an Activity row rea
   await Promise.resolve(); flushSync();
   expect(answer).toHaveBeenCalledWith('perm', 'allow');
   expect(opened).toBe(false);
+  // Always allow, between them as on the card, settles it in place too, with always.
+  for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); }
+  expect([...document.querySelectorAll<HTMLButtonElement>('.decision-actions > button')].map(button => button.textContent?.trim())).toEqual(['Deny', 'Always allow', 'Allow once']);
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-verb-always]')!.click();
+  await Promise.resolve(); flushSync();
+  expect(answer).toHaveBeenCalledWith('perm', 'allow', true);
+  expect(opened).toBe(false);
 });
 
 test('a phone list row says its state in a word after its mark, before its time: Needs you, Failed; work counts its own time', async () => {

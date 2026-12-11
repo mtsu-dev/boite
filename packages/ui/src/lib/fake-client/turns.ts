@@ -40,7 +40,8 @@ export async function stopTurn(ctx: FakeContext, threadId: ThreadId): Promise<bo
     if (pending.request.threadId !== threadId) continue;
     stopped = true;
     ctx.pendingPermissions.delete(requestId);
-    pending.resolve('deny');
+    // As the core: a stop is no answer of the user's, the card reads Not answered.
+    pending.resolve('deny', true);
   }
   for (const [questionId, pending] of [...ctx.pendingQuestions]) {
     if (pending.request.threadId !== threadId || pending.request.async === true) continue;

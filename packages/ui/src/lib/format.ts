@@ -185,16 +185,17 @@ export function clockTime(value: number, now = Date.now()): string {
   return `${set.calendar.format(then)} ${set.dayClock.format(then)}`;
 }
 
-/** `12s`, `4m 41s`, `1h 02m`: the one duration style, a turn's footer, a tool, a subagent and a trace alike. */
+/** `12s`, `4m 41s`, `1h 02m` (`3 min 30 s` in French): the one duration style, a turn's footer, a tool, a subagent and a trace alike. */
 export function elapsed(ms: number): string {
+  const units = strings.units.elapsed;
   const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return fill(units.seconds, { s: String(seconds) });
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
+  if (minutes < 60) return fill(units.minutes, { m: String(minutes), s: String(seconds % 60).padStart(2, '0') });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, '0')}m`;
+  if (hours < 24) return fill(units.hours, { h: String(hours), m: String(minutes % 60).padStart(2, '0') });
   // A day of work reads in days: `70d 16h`, never `1696h 04m`.
-  return `${Math.floor(hours / 24)}${strings.units.day} ${String(hours % 24).padStart(2, '0')}h`;
+  return fill(units.days, { d: String(Math.floor(hours / 24)), h: String(hours % 24).padStart(2, '0') });
 }
 
 /** A day and an hour: what a quota window's reset reads as. */

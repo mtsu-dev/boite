@@ -723,7 +723,7 @@ An unconfirmed provider submission is never retried automatically.
 A permission waits on its command row in the timeline: the command in mono,
 the agent's reason on one muted line, "Waiting for approval" and Deny / Allow
 once at the row's end (under it on a phone). While one waits the composer
-reads "Send a message to decline and redirect": a message sent then joins the
+reads "Or decline, tell {name} what to do": a message sent then joins the
 queue, every permission of the thread waiting is denied, and once the turn runs
 again Send now stops it and sends the message as the next turn. When the turn
 ends on its own first, the queue sends the message as usual. The core has no

@@ -28,7 +28,7 @@ export const fr: Translation = {
     settingsLeave: 'Retour',
     settingsBack: 'Retour aux réglages',
     /** Activity's second line: why the thread is listed. */
-    feed: { run: 'Veut lancer :', helperAsks: '{title} vous attend', updates: 'Terminés par leur agent', markAllRead: 'Tout marquer comme lu', markAllReadHint: 'Retire les échecs et range dans Terminés les fils que leur agent a finis. Les questions et les permissions restent.', verb: { answer: 'Répondre', review: 'Examiner', deny: 'Refuser', skip: 'Passer' } },
+    feed: { needs: 'En attente de vous :', run: 'Veut lancer :', helperAsks: '{title} vous attend', updates: 'Terminés par leur agent', markAllRead: 'Tout marquer comme lu', markAllReadHint: 'Retire les échecs et range dans Terminés les fils que leur agent a finis. Les questions et les permissions restent.', verb: { answer: 'Répondre', review: 'Examiner', deny: 'Refuser', skip: 'Passer' } },
     navigation: 'Navigation', activity: 'Activité',
     waitingElsewhere: '{count} en attente de vous',
     search: 'Trouver un fil', noThreads: 'Aucun fil ne correspond.'
