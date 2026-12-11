@@ -114,7 +114,12 @@
   }
 
   // The composer. A message keeps its id until it lands, so a retry after a lost answer returns the same post.
-  let text = $state('');
+  // Its words are the salon thread's draft, kept as a conversation's are: past a closed panel, a stop and a restart.
+  const draftKey = $derived(council?.salonThreadId ?? null);
+  const text = $derived((draftKey && store.composerStates[draftKey]?.text) || '');
+  function write(value: string) {
+    if (draftKey) store.editComposerText(draftKey, value);
+  }
   let sending = $state(false);
   let field = $state<HTMLTextAreaElement>();
   let attempt: { id: string; text: string } | null = null;
@@ -134,14 +139,14 @@
     const post = attempt;
     sending = true;
     error = null;
-    text = '';
+    write('');
     try {
       await client.call('council.post', { councilId, text: post.text, id: post.id });
       attempt = null;
       pinned = true;
       void reader?.refresh();
     } catch (failure) {
-      text = draft;
+      write(draft);
       error = errorText(failure);
     } finally {
       sending = false;
@@ -176,7 +181,7 @@
     const before = text.slice(0, query.start);
     const after = text.slice(caret).replace(/^\S*/, '').replace(/^ /, '');
     const inserted = `@${member.handle} `;
-    text = `${before}${inserted}${after}`;
+    write(`${before}${inserted}${after}`);
     const at = before.length + inserted.length;
     caret = at;
     requestAnimationFrame(() => { field?.focus(); field?.setSelectionRange(at, at); });
@@ -187,7 +192,7 @@
     const end = field?.selectionEnd ?? text.length;
     const before = text.slice(0, start);
     const lead = before && !/\s$/.test(before) ? ' ' : '';
-    text = `${before}${lead}@${text.slice(end)}`;
+    write(`${before}${lead}@${text.slice(end)}`);
     const at = before.length + lead.length + 1;
     caret = at;
     dismissed = null;
@@ -328,7 +333,7 @@
           <textarea
             readonly={sending}
             bind:this={field}
-            bind:value={text}
+            bind:value={() => text, write}
             rows="1"
             placeholder={labels.placeholder}
             aria-label={labels.placeholder}
@@ -353,6 +358,14 @@
         {#if error}<p class="note error" role="alert" data-testid="council-error">{error}</p>{/if}
         <!-- One notice once it is over: why it ended, then that the salon takes no more messages. -->
         <p class="closed" aria-live="polite" data-testid="council-closed">{statusLine} {labels.over}</p>
+        <!-- A message written before the end stays readable, to copy elsewhere, until it is cleared. -->
+        {#if text}
+          <div class="composer" data-testid="council-unsent">
+            <textarea readonly rows="1" value={text} aria-label={labels.unsent}></textarea>
+            <button type="button" class="small ghost" onclick={() => write('')} data-testid="council-unsent-clear">{strings.common.dismiss}</button>
+          </div>
+          <p class="note">{labels.unsent}</p>
+        {/if}
       {/if}
     </footer>
   {/if}

@@ -356,6 +356,29 @@ test('Stop ends a round under way and closes the composer', async () => {
   expect(document.querySelector('[data-testid=council-stop]')).toBeNull();
 });
 
+test('a message typed in the salon is kept as a draft: past a closed panel, and readable after Stop', async () => {
+  const { client, store } = await demo();
+  salon(store, 'cnl_demo_live');
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=council-composer]')).not.toBeNull());
+  type('ping from the owner');
+  const salonThread = (await client.call('council.get', { councilId: 'cnl_demo_live' })).council.salonThreadId;
+  // The salon thread's draft, which the composer journal keeps across a restart.
+  expect(store.composerStates[salonThread]?.text).toBe('ping from the owner');
+
+  // The panel closed and opened again: a new salon reads the same words.
+  for (const component of mounted.splice(0)) await unmount(component);
+  salon(store, 'cnl_demo_live');
+  await vi.waitFor(() => expect(query<HTMLTextAreaElement>('[data-testid=council-input]').value).toBe('ping from the owner'));
+
+  query<HTMLButtonElement>('[data-testid=council-stop]').click();
+  await vi.waitFor(() => expect(query('[data-testid=council-salon]').dataset.status).toBe('stopped'));
+  expect(query<HTMLTextAreaElement>('[data-testid=council-unsent] textarea').value).toBe('ping from the owner');
+  query<HTMLButtonElement>('[data-testid=council-unsent-clear]').click();
+  flushSync();
+  expect(document.querySelector('[data-testid=council-unsent]')).toBeNull();
+  expect(store.composerStates[salonThread]?.text ?? '').toBe('');
+});
+
 test('a debate from before the council keeps its card and reads in the salon, with its summary, no score and no table', async () => {
   const { store } = await demo();
   card(store, 'm-council-4');

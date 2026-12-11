@@ -53,6 +53,8 @@ export const strings = {
     offline: 'Not connected to this machine: send it once it reconnects.',
     /** In the composer's place once nothing more is read. */
     over: 'The salon takes no more messages.',
+    /** Under a message written before the council ended, kept so its words are not lost. */
+    unsent: 'Not sent: the council ended first.',
     loading: 'Loading the council',
     missing: 'This council no longer exists.',
     /** The core does not answer for councils: an older core, where the Council was an experiment. */
