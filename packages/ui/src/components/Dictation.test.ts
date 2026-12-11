@@ -132,7 +132,7 @@ test('the Linux app, whose webview grants no microphone, keeps the button off wi
   flushSync();
   const button = document.querySelector<HTMLButtonElement>('[data-testid="dictation-start"]')!;
   expect(button.disabled).toBe(true);
-  expect(button.title).toContain('not available in the Linux app');
+  expect(button.title).toContain('does not work in the Linux app');
   button.click();
   for (let i = 0; i < 10; i++) { await Promise.resolve(); flushSync(); }
   expect(call).not.toHaveBeenCalled();
