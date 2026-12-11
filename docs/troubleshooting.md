@@ -21,9 +21,10 @@ on the desktop and on a phone connected as the owner.
   system, how long the core has run and the log files with their sizes.
 - Problems: warnings and errors of the last 24 hours, grouped by kind, errors
   first. It shows only when there is one. A row says what happened in the
-  app's language, and a sign-in problem names the provider of the account;
-  open it to see the latest log line, where it came from and the threads it
-  touched.
+  app's language, and a sign-in problem names the provider of the account.
+  A kind Boite has no sentence for says where it happened: Boite on this
+  machine, the desktop app or the interface. Open a row to see the latest log
+  line, where it came from and the threads it touched.
 - Log: press Show the log to see the records, newest at the bottom. Filter by
   Level, Source, Thread, text and Period. New records appear while it is open.
   Load older goes further back.
@@ -46,7 +47,7 @@ report ([updates](updates.md)).
    grouped problems, threads and the timeline.
 
 The desktop app saves the full report in Downloads, including reports larger
-than 5 MiB. If it prompts you to update Boite on the machine that produced the
+than 5 MiB, and the line under the buttons names the file and its folder. If it prompts you to update Boite on the machine that produced the
 report, update it in Settings, Machines and updates, then retry. A phone offers
 its share sheet when it can, and a browser downloads the file. The machine
 that runs Boite also keeps its ten newest exports in `logs/exports`.
@@ -60,7 +61,9 @@ across exports of one machine.
 
 1. In Settings, Diagnostics, press Report a problem.
 2. Fill the Title and What happened: what you did, what you expected and what
-   you saw.
+   you saw. The title holds up to 200 characters; the count shows from 180.
+   What you typed stays if the dialog closes with Escape or a click beside
+   it, until you press Cancel or the issue is created.
 3. Leave Include anonymized logs on, or turn it off.
 4. Press Preview and read the text of the issue.
 5. When the GitHub CLI is signed in on the machine that runs Boite, press

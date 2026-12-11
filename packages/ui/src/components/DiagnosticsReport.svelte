@@ -1,9 +1,14 @@
+<script lang="ts" module>
+  /** What was typed and not sent: Escape or a press beside the dialog keeps it for the session, Cancel and a created issue drop it. */
+  const unsent = { title: '', description: '' };
+</script>
+
 <script lang="ts">
   import { tick } from 'svelte';
   import type { DiagnosticsIssue } from '@boite/contracts';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
-  import { focusInitial, focusedElement, restoreFocus } from '../lib/focus';
+  import { focusInitial, focusedElement, restoreFocus, trapModalTab } from '../lib/focus';
   import { openExternal } from '../lib/links';
   import { errorText } from '../lib/errors';
   import { fill, strings } from '../lib/strings';
@@ -18,12 +23,11 @@
   let { store, onclose }: { store: Store; onclose: () => void } = $props();
   const uid = $props.id();
   const s = $derived(strings.diagnostics);
-  const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
   const overlay = new Closing();
   let card = $state<HTMLDivElement>();
-  let title = $state('');
-  let description = $state('');
+  let title = $state(unsent.title);
+  let description = $state(unsent.description);
   let includeLogs = $state(true);
   let draft = $state<DiagnosticsIssue | null>(null);
   let created = $state<string | null>(null);
@@ -33,10 +37,14 @@
   const previous = focusedElement();
 
   const TITLE_MIN = 4, TITLE_MAX = 200;
-  let valid = $derived(title.trim().length >= TITLE_MIN && title.trim().length <= TITLE_MAX && description.trim().length > 0 && description.trim().length <= 20_000);
-  /** What the title still needs, said under it: too short once typed, at the cap once reached. */
+  let titleValid = $derived(title.trim().length >= TITLE_MIN && title.trim().length <= TITLE_MAX);
+  let valid = $derived(titleValid && description.trim().length > 0 && description.trim().length <= 20_000);
+  /** What the title still needs, said under it: too short once typed; near the cap, the count, before typing is cut. */
   let titleNote = $derived(title.trim().length > 0 && title.trim().length < TITLE_MIN ? fill(s.titleShort, { min: String(TITLE_MIN) })
-    : title.length >= TITLE_MAX ? fill(s.titleLong, { max: String(TITLE_MAX) }) : '');
+    : title.length >= TITLE_MAX - 20 ? fill(s.titleCount, { count: String(title.length), max: String(TITLE_MAX) }) : '');
+  /** Preview waits for this field once the title is good: say so rather than leave the button grey. */
+  let descriptionNote = $derived(titleValid && description.trim().length === 0 ? s.descriptionNeeded : '');
+  $effect(() => { unsent.title = title; unsent.description = description; });
   let exportFile = $derived(draft?.exportPath ? draft.exportPath.split(/[\\/]/).pop() ?? null : null);
 
   overlay.show();
@@ -70,15 +78,16 @@
       if (changed && !submit) return;
       draft = result;
       if (submit) {
-        if (result.url) created = result.url;
+        if (result.url) { created = result.url; unsent.title = ''; unsent.description = ''; }
         else error = result.error ?? '';
       }
     } catch (cause) {
       if (store.client === client) error = errorText(cause);
     } finally { busy = false; }
     // The button pressed is replaced by the next step: focus follows it, so the dialog keeps the keyboard and Escape.
+    // After Preview it always does: a click left the focus in a field, and the next Tab went back to the title.
     await tick();
-    if (card && (!card.contains(document.activeElement) || !document.activeElement?.isConnected)) (card.querySelector<HTMLElement>('.actions .primary:not(:disabled)') ?? card).focus({ preventScroll: true });
+    if (card && (!submit || !card.contains(document.activeElement) || !document.activeElement?.isConnected)) (card.querySelector<HTMLElement>('.actions .primary:not(:disabled)') ?? card).focus({ preventScroll: true });
   }
 
   async function openForm() {
@@ -87,29 +96,31 @@
     catch (cause) { error = errorText(cause); }
   }
 
+  /** Cancel drops what was typed; the other ways out keep it for the next open. */
+  function cancel() {
+    unsent.title = '';
+    unsent.description = '';
+    close();
+  }
+
+  /** On the window, so the keyboard stays in the dialog wherever the focus went: Tab walks its stops, Escape closes it. */
   function onkeydown(event: KeyboardEvent) {
+    if (!overlay.shown || overlay.closing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
       close();
-    } else if (event.key === 'Tab' && card) {
-      const stops = Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE));
-      const first = stops[0];
-      const last = stops.at(-1);
-      if (!first || !last) return;
-      const active = document.activeElement;
-      if (active !== card && (event.shiftKey ? active !== first : active !== last)) return;
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus({ preventScroll: true });
-    }
+    } else trapModalTab(event, card);
   }
 </script>
+
+<svelte:window onkeydowncapture={onkeydown} />
 
 {#if overlay.shown}
   <div class="scrim" class:closing={overlay.closing} role="presentation" use:overlay.attach onanimationend={overlay.end}
     onclick={event => { if (event.target === event.currentTarget) close(); }}>
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <div class="dialog" class:closing={overlay.closing} role="dialog" aria-modal="true" aria-labelledby="{uid}-heading" tabindex="-1" bind:this={card} {onkeydown} data-testid="diagnostics-report-dialog">
+    <div class="dialog" class:closing={overlay.closing} role="dialog" aria-modal="true" aria-labelledby="{uid}-heading" tabindex="-1" bind:this={card} data-testid="diagnostics-report-dialog">
       <h2 id="{uid}-heading">{s.report}</h2>
       <p class="hint">{s.reportHint}</p>
 
@@ -123,7 +134,9 @@
           {#if titleNote}<span class="hint" id="{uid}-title-note" data-testid="diagnostics-issue-title-note">{titleNote}</span>{/if}
         </label>
         <label class="field" for="{uid}-description">{s.description}
-          <textarea id="{uid}-description" data-testid="diagnostics-issue-description" bind:value={description} oninput={edited} rows="5" maxlength="20000" placeholder={s.descriptionPlaceholder}></textarea>
+          <textarea id="{uid}-description" data-testid="diagnostics-issue-description" bind:value={description} oninput={edited} rows="5" maxlength="20000" placeholder={s.descriptionPlaceholder}
+            aria-describedby={descriptionNote ? `${uid}-description-note` : undefined}></textarea>
+          {#if descriptionNote}<span class="hint" id="{uid}-description-note" data-testid="diagnostics-issue-description-note">{descriptionNote}</span>{/if}
         </label>
         <label for="{uid}-logs" class="switch-row">
           <span id="{uid}-logs-name">{s.includeLogs}</span>
@@ -144,7 +157,7 @@
         {#if error}<p class="alert" role="alert">{error}</p>{/if}
 
         <div class="actions">
-          <button type="button" class="ghost" onclick={close}><span class="ui-label">{s.cancel}</span></button>
+          <button type="button" class="ghost" data-testid="diagnostics-issue-cancel" onclick={cancel}><span class="ui-label">{s.cancel}</span></button>
           {#if !draft}
             <button type="button" class="primary" data-testid="diagnostics-issue-preview-button" disabled={!valid || busy} onclick={() => void ask(false)}><span class="ui-label">{s.preview}</span></button>
           {:else if draft.gh === 'ready'}
@@ -174,6 +187,7 @@
   pre { max-height: 240px; overflow: auto; margin: 4px 0 0; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-code-background); color: var(--color-code-foreground); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   .alert { color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .done { overflow-wrap: anywhere; }
-  .actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  /* The dialog scrolls under its buttons: a preview on a short window never pushes them out of reach. */
+  .actions { position: sticky; bottom: -18px; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin: 4px -18px -18px; padding: 8px 18px 18px; background: var(--overlay-surface); }
   @media (prefers-reduced-motion: reduce) { .scrim, .dialog { animation: none; } }
 </style>

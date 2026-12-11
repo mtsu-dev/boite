@@ -3,6 +3,7 @@ export const strings = {
     heading: 'Diagnostics',
     intro: 'What this machine recorded about its own problems. An export or an issue is anonymized: paths, names and addresses become placeholders, thread ids stay.',
     status: 'Status',
+    statusHint: 'How many errors, warnings, info and detail lines this machine logged in the last 24 hours.',
     loading: 'Reading the logs',
     version: 'Boite',
     system: 'System',
@@ -26,6 +27,8 @@ export const strings = {
       'account.auth-rejected': 'A provider refused an account’s sign-in.',
       'account.login.failed': 'A sign-in did not finish.',
       'account.fallback': 'A turn moved to another account of the same provider.',
+      'connection.closed': 'A connection to this machine closed unexpectedly.',
+      'connection.hello-refused': 'A device or app was refused when it connected.',
       'brain.sync-failed': 'The brain folder could not be synced.',
       'browser.start-failed': 'The agent browser did not start.',
       'browser.tab-crashed': 'A tab of the agent browser crashed.',
@@ -47,7 +50,13 @@ export const strings = {
       'startup.listen-failed': 'Boite could not open its port at startup.',
       'turn.failed.stderr': 'An agent stopped with an error.',
       'turn.settlement.abandoned': 'A finished turn could not be recorded completely.',
+      'ui.error': 'The interface hit an error.',
+      'ui.frozen': 'The interface stopped responding for a moment.',
+      'ui.reconnected': 'The interface lost its connection to this machine for a while.',
+      'ui.unhandled-rejection': 'A background task of the interface failed.',
     },
+    /** A problem of a kind missing above, by where it was logged: its line shows in its detail. */
+    unknownEvents: { core: 'Something went wrong in Boite on this machine.', shell: 'Something went wrong in the desktop app.', ui: 'Something went wrong in the interface.' },
     /** The same sentences naming the provider of the account, when the machine's line names one: `{provider}` is its name. */
     providerEvents: {
       'account.status': 'A {provider} account is no longer signed in, or its sign-in stopped working.',
@@ -57,6 +66,8 @@ export const strings = {
     },
     /** Over the machine's own line, under an expanded problem. */
     logLine: 'Log line',
+    /** `{origin}` is one of `origins`, `{event}` the event's identifier. */
+    loggedBy: 'Logged by {origin}, event {event}',
     times: '{count}×',
     /** `{time}` is a relative time that already says "ago". */
     lastSeen: 'last seen {time}',
@@ -88,14 +99,18 @@ export const strings = {
     export: 'Export anonymized logs',
     exportHint: 'The last 24 hours in one text file a developer can read: environment, grouped problems, threads and the timeline.',
     exportDone: 'Saved {name} ({size}).',
+    exportSaved: 'Saved {name} ({size}) in {folder}.',
     exportDownloaded: 'Downloaded {name} ({size}).',
     report: 'Report a problem',
     reportHint: 'Drafts an issue on GitHub for Boite with your description and, if you agree, the anonymized logs.',
     title: 'Title',
     titlePlaceholder: 'What went wrong, in a few words',
-    titleShort: 'A title needs at least {min} characters.', titleLong: 'A title holds at most {max} characters.',
+    titleShort: 'A title needs at least {min} characters.',
+    /** Under the title near its limit: `{count}` characters typed of `{max}`. */
+    titleCount: '{count}/{max}',
     description: 'What happened',
     descriptionPlaceholder: 'What you did, what you expected and what you saw',
+    descriptionNeeded: 'Say what happened to preview the issue.',
     includeLogs: 'Include anonymized logs',
     preview: 'Preview',
     previewHint: 'This is the text the issue will contain.',
