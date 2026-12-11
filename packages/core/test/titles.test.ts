@@ -17,9 +17,9 @@ const EVENT_TIMEOUT_MS = 5_000;
 describe('title rules', () => {
   test('a prompt gives its first line, cut at a word', () => {
     expect(titleFromPrompt('  \n# Fix the scheduler\nmore lines')).toBe('Fix the scheduler');
-    expect(titleFromPrompt('a'.repeat(70))).toBe('a'.repeat(60));
+    expect(titleFromPrompt('a'.repeat(70))).toBe(`${'a'.repeat(60)}...`);
     const long = 'port the scheduler to workers and keep the caps per account in the journal';
-    expect(titleFromPrompt(long)).toBe('port the scheduler to workers and keep the caps per account');
+    expect(titleFromPrompt(long)).toBe('port the scheduler to workers and keep the caps per account...');
     expect(titleFromPrompt('   \n\n')).toBe('');
   });
 

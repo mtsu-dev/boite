@@ -269,11 +269,13 @@ function calendarDay(value: number, now: number): string {
   return new Date(value).getFullYear() === new Date(now).getFullYear() ? set.calendar.format(value) : set.quotaYear.format(value);
 }
 
-/** The first line of a prompt, cut for a sidebar row. */
+/** The first line of a prompt, cut at a word for a sidebar row (the core's cut): `...` marks it, so it never reads as the whole sentence. */
 export function titleFrom(prompt: string, max = 60): string {
   const line = prompt.trim().split('\n')[0]?.trim() ?? '';
   if (line.length <= max) return line;
-  return line.slice(0, max).trimEnd();
+  const cut = line.slice(0, max);
+  const atWord = cut.lastIndexOf(' ');
+  return `${(atWord > max / 2 ? cut.slice(0, atWord) : cut).trimEnd()}...`;
 }
 
 /** A folder with the user's home folded to `~`, the part that tells two projects apart. */

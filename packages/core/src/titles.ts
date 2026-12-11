@@ -27,7 +27,8 @@ export function textOf(message: Message): string {
 }
 
 /**
- * The first line of a prompt, cut at a word when it runs past the width.
+ * The first line of a prompt, cut at a word when it runs past the width, and
+ * then marked `...` so a cut title never reads as the whole sentence.
  * Empty when the prompt has no word: the caller keeps the title it had.
  */
 export function titleFromPrompt(prompt: string, max = PROMPT_TITLE_MAX): string {
@@ -39,7 +40,7 @@ export function titleFromPrompt(prompt: string, max = PROMPT_TITLE_MAX): string 
   if (line.length <= max) return line;
   const cut = line.slice(0, max);
   const atWord = cut.lastIndexOf(' ');
-  return (atWord > max / 2 ? cut.slice(0, atWord) : cut).trimEnd();
+  return `${(atWord > max / 2 ? cut.slice(0, atWord) : cut).trimEnd()}...`;
 }
 
 /**
