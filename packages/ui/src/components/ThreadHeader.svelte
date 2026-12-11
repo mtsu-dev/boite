@@ -368,6 +368,12 @@
     flex: none;
     padding: 0 10px 0 8px;
   }
+  /* Incognito on is a filled chip, under the pointer too: the hover's fill alone looked the same as on. */
+  button.trace.on, button.trace.on:hover {
+    background: var(--color-foreground);
+    border-color: var(--color-foreground);
+    color: var(--color-on-foreground);
+  }
   /* The parent's title, muted, then a slash: the subagent's own title reads last, in full weight. */
   .crumb {
     flex: 0 1 auto;

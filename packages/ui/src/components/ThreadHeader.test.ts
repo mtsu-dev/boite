@@ -395,3 +395,31 @@ test('the title menu opens the Subagents tab of a thread that handed work out, a
   item()!.click(); await settle();
   expect(store.panel.active?.kind).toBe('agents');
 });
+
+test('the Incognito switch on a draft reads on at a glance, in a fill unlike the hover of a ghost button', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(`${import.meta.dirname}/ThreadHeader.svelte`, 'utf8').match(/<style>([\s\S]*)<\/style>/)![1]!
+    .replaceAll('var(--color-foreground)', 'rgb(1, 2, 3)').replaceAll('var(--color-on-foreground)', 'rgb(4, 5, 6)');
+  const ghost = readFileSync(`${import.meta.dirname}/../styles/controls.css`, 'utf8').match(/button\.ghost:hover:not\(:disabled\) \{[^}]*\}/)![0]
+    .replace('var(--color-active)', 'rgb(7, 8, 9)');
+  const style = document.createElement('style');
+  // The pointer stands in as a class; the component's rules come last, as its scoped class outranks the ghost's.
+  style.textContent = `${ghost.replace(':hover', '.hovered')}\n${css.replaceAll(':hover', '.hovered')}`;
+  document.head.append(style);
+  try {
+    const at = (classes: string) => {
+      const button = document.createElement('button');
+      button.className = classes;
+      document.body.append(button);
+      return getComputedStyle(button);
+    };
+    // Hovered while off, it takes the ghost's fill; on, the chip is filled in the text colour, under the pointer too.
+    expect(at('ghost trace worded hovered').backgroundColor).toBe('rgb(7, 8, 9)');
+    for (const on of [at('ghost trace worded on'), at('ghost trace worded on hovered')]) {
+      expect(on.backgroundColor).toBe('rgb(1, 2, 3)');
+      expect(on.color).toBe('rgb(4, 5, 6)');
+    }
+  } finally {
+    style.remove();
+  }
+});
