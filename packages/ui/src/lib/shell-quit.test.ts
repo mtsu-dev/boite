@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { ThreadSummary } from '@boite/contracts';
 import { Store } from './store.svelte';
 import { confirm } from './confirm.svelte';
-import { closingStores, confirmedQuitHold, QUIT_CHECK_TIMEOUT_MS, shellQuit } from './shell-quit';
+import { closingStores, confirmedQuitHold, QUIT_CHECK_TIMEOUT_MS, QUIT_RECOUNT_MS, shellQuit } from './shell-quit';
 import type { Machine } from './workspace.svelte';
 import { strings } from './strings';
 
@@ -159,4 +159,19 @@ test('idle quit never reveals a hidden window; confirmation reveals it and repea
   expect(reveal).toHaveBeenCalledTimes(1);
   confirm.answer(false);
   await keyboard;
+});
+
+test('the close question stops saying an agent works once its turn ends while it waits', async () => {
+  vi.useFakeTimers();
+  const quit = vi.fn(async () => {});
+  const busy = machine(['running']);
+  const request = shellQuit(() => [busy], quit)();
+  await vi.waitFor(() => expect(confirm.current?.body).toContain(strings.titlebar.quitWorkingOne));
+  (busy.threads as ThreadSummary[])[0]!.status = 'idle';
+  await vi.advanceTimersByTimeAsync(QUIT_RECOUNT_MS);
+  expect(confirm.current?.body).not.toContain(strings.titlebar.quitWorkingOne);
+  expect(confirm.current?.body).toContain(strings.titlebar.quitResidentBody);
+  confirm.answer(true);
+  await request;
+  expect(quit).toHaveBeenCalledTimes(1);
 });
