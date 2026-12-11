@@ -107,8 +107,14 @@
     await tick();
     focusComposer();
   }
+  /** When a character was last typed on the row: a space right after it is more typing (a rename just left), not a press. */
+  let typedAt = Number.NEGATIVE_INFINITY;
+  const TYPING_SPACE_MS = 1000;
   function rowKey(event: KeyboardEvent) {
-    if (event.key !== 'F2' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === ' ' && event.timeStamp - typedAt < TYPING_SPACE_MS) { typedAt = event.timeStamp; event.preventDefault(); return; }
+    if (event.key.length === 1 && event.key !== ' ') { typedAt = event.timeStamp; return; }
+    if (event.key !== 'F2' || event.shiftKey) return;
     event.preventDefault();
     rename();
   }
@@ -194,6 +200,7 @@
     onmouseup={(event) => { if (event.button === 1) event.preventDefault(); }}
     ondblclick={() => void openToWrite()}
     onkeydown={rowKey}
+    onkeyup={(event) => { if (event.key === ' ' && event.timeStamp - typedAt < TYPING_SPACE_MS) event.preventDefault(); }}
   >
     {#if lead}<span class="kind-line">{@render lead()}</span>{/if}
     <!-- Activity uses its kind or its own mark, and puts the time on the place line. -->

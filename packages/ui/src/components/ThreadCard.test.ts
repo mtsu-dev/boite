@@ -541,3 +541,18 @@ test('a middle click on a row keeps its release from pasting the primary selecti
   row.dispatchEvent(left);
   expect(left.defaultPrevented).toBe(false);
 });
+
+test('a space typed on a row right after a character is more typing, not a press that opens the thread', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  const row = document.querySelector<HTMLElement>('[data-testid=thread-row]')!;
+  const key = (key: string, type = 'keydown') => {
+    const event = new KeyboardEvent(type, { key, bubbles: true, cancelable: true });
+    row.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(key(' ')).toBe(false);
+  expect(key('d')).toBe(false);
+  expect(key(' ')).toBe(true);
+  expect(key(' ', 'keyup')).toBe(true);
+});
