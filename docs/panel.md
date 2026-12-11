@@ -133,7 +133,8 @@ machine's project cannot be added to this machine's message.
 ## Choose what the panel offers
 
 - Settings, General, Workspace, The side panel opens on: Its menu, Files
-  or Changes.
+  or Changes. It applies to a panel with no tab yet: a conversation that
+  already has tabs reopens on the tab it showed last.
 - Settings, Appearance, Buttons, Side panel menu hides surfaces you never use.
   A right click on a card of the empty panel, or on a surface's row of the
   menu, does the same, and the menu's last row,
@@ -157,7 +158,6 @@ screen.
   without closing the agent's browser tabs.
 - In a window under 981 px wide, the panel lies over the chat, and Escape
   hides it when the keyboard is not in a field.
-- The phone header's Browser button opens the agent's browser directly.
 - A reload keeps the tabs and starts with the panel closed.
 - A paired phone offers Changes, Files, Subagents, Messages, Browser, Device
   and Window. Files are read only, with no Save. Goal and todos and Processes
