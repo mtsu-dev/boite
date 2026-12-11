@@ -1,4 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { mount, unmount } from 'svelte';
 import App from '../App.svelte';
 import { store } from '../lib/store.svelte';
@@ -318,4 +320,35 @@ test('on a phone too, a page of one machine is picked above it without moving th
   store.showSettings('general', 'thread-retention');
   await waitFor(() => document.querySelector('[data-testid=done-retention-days]') !== null);
   expect(query('[data-testid=mobile-settings-page-scope] [data-testid=settings-machine]').textContent).toContain(remote.label);
+});
+
+test('on a phone, Usage under its tabs scrolls in one place: the page leaves the scrolling to the screen', async () => {
+  phoneWidth();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  // The rules as they ship: every page scrolls on its own, and the phone's detail scrolls too.
+  const page = readFileSync(resolve('src/styles/settings.css'), 'utf8').match(/^\.page \{[^}]*\}/m)![0];
+  const phone = readFileSync(resolve('src/components/MobileSettings.svelte'), 'utf8').match(/<style>([\s\S]*)<\/style>/)![1]!
+    .split('\n').filter(line => line.includes('.detail')).join('\n').replace(/:global\(([^()]*(?:\([^()]*\))?[^()]*)\)/g, '$1');
+  const style = document.createElement('style');
+  style.textContent = `${page}\n${phone}`;
+  document.head.append(style);
+  try {
+    window.history.replaceState(null, '', '/?fake=1');
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    store.booted = false;
+    store.page = 'chat';
+    closeTour();
+    running = mount(App, { target });
+    await waitFor(() => store.booted);
+    store.showSettings('usage');
+    await waitFor(() => document.querySelector('[data-testid=mobile-settings-detail] > [data-testid=usage-page]') !== null);
+    const detail = getComputedStyle(query('[data-testid=mobile-settings-detail]'));
+    const usage = getComputedStyle(query('[data-testid=usage-page]'));
+    expect(detail.overflowY).toBe('auto');
+    expect(usage.overflow).toBe('visible');
+    expect(usage.height).not.toBe('100%');
+  } finally {
+    style.remove();
+  }
 });

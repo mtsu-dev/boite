@@ -417,6 +417,8 @@
   /* The header already names the screen: its first card starts close under it, its title's room and no more;
      a first card without a title (Voice's status) keeps no room for one. */
   .detail > :global(.page) { padding-top: var(--space-2); }
+  /* The detail scrolls, and only it: a page that scrolled too under Usage's tabs or a machine bar drew a second bar beside it. */
+  .detail > :global(.page) { height: auto; overflow: visible; }
   .detail > :global(.page > :is(header + .card, .card:first-child, header + .settings-stack > .card:first-child)) { margin-top: var(--card-head); }
   .detail > :global(.page > :is(header + .card, .card:first-child, header + .settings-stack > .card:first-child):not(:has(> h2:first-child))) { margin-top: 0; }
   .bar { padding: var(--space-4) var(--space-4) 0; }
