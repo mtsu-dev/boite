@@ -22,8 +22,11 @@ test('This evening leaves the choices once it is no later than In an hour', () =
   const ids = (now: number) => snoozeChoiceItems(now).map(item => item.id);
   expect(ids(wednesday)).toEqual(['back', 'snooze:hour', 'snooze:evening', 'snooze:morning', 'snooze:week', 'snooze:custom']);
   expect(ids(at(9, 19))).toEqual(['back', 'snooze:hour', 'snooze:morning', 'snooze:week', 'snooze:custom']);
-  // Each preset says when it brings the thread back.
-  expect(snoozeChoiceItems(wednesday).find(item => item.id === 'snooze:morning')?.hint).toMatch(/^tomorrow at /);
+  // Each preset says when it brings the thread back, without naming again a day its label names.
+  const hint = (id: string) => snoozeChoiceItems(wednesday).find(item => item.id === id)?.hint;
+  expect(hint('snooze:morning')).toMatch(/^9:00\sAM$/);
+  expect(hint('snooze:evening')).toMatch(/^6:00\sPM$/);
+  expect(hint('snooze:hour')).toMatch(/^today at /);
 });
 
 test('a pick stands for its time, and Pick a date and time asks for one', () => {
