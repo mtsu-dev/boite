@@ -106,6 +106,9 @@ review and Done. Every conversation of the project shows the same board.
   itself.
 - A card that reads Goal not running has lost its goal. Start its goal, in its
   menu, starts it again.
+- A card that reads Goal paused or Goal complete stays in In progress: its
+  goal was paused, or marked complete by hand, in its conversation. Resume it
+  there, or move the card yourself.
 - Only you confirm or remove a card. An agent can only claim one.
 
 ## Limits

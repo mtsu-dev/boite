@@ -134,6 +134,15 @@ test('a start that loses to another device leaves no stray conversation, and a c
     await pick('Dark theme for the settings page', 'resume');
     expect((await client.call('threads.get', { threadId: 't-board-dark' })).activity?.goal).toMatchObject({ objective: 'Dark theme for the settings page', review: { maxRounds: 5 } });
     expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-state]')?.textContent).not.toBe('Goal not running');
+
+    // Paused or marked complete by hand in its conversation, the card in progress says so instead of looking at work.
+    await client.call('threads.activity.control', { threadId: 't-board-dark', kind: 'goal', action: 'pause' });
+    await settle();
+    expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-state]')!.textContent).toBe('Goal paused');
+    await client.call('threads.activity.control', { threadId: 't-board-dark', kind: 'goal', action: 'complete' });
+    await settle();
+    expect(card('Dark theme for the settings page').closest('[data-column]')!.getAttribute('data-column')).toBe('doing');
+    expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-state]')!.textContent).toBe('Goal complete');
   } finally {
     unmount(component);
   }

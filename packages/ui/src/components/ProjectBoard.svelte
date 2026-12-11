@@ -300,6 +300,10 @@
               <span class="state awaiting ui-label" data-testid="board-card-state">{strings.board.awaiting}</span>
             {:else if stalled(todo)}
               <span class="state muted ui-label" data-testid="board-card-state">{strings.board.stalled}</span>
+            {:else if todo.status === 'open' && todo.goal?.status === 'complete'}
+              <span class="state review ui-label" data-testid="board-card-state">{strings.board.goalComplete}</span>
+            {:else if todo.status === 'open' && todo.goal?.status === 'paused'}
+              <span class="state muted ui-label" data-testid="board-card-state">{strings.board.goalPaused}</span>
             {/if}
             {#if open && todo.goal?.checklist}
               <div class="checklist"><GoalChecklist {store} checklist={todo.goal.checklist} dense /></div>
