@@ -159,3 +159,16 @@ test('the project filter cuts a long name on one line and shows each folder as t
   expect(item.querySelector('.hint')?.textContent).toBe(shortPath(project.path));
   workspace.view = 'projects';
 });
+
+test('a right click on an empty card opens its project menu, as on its name', async ({ app: _app }) => {
+  const { contextMenu } = await import('../lib/context-menu.svelte');
+  const project = (await store.addProject('C:/Dev/Empty', { navigate: false }))!;
+  // A card without a thread sits in the No threads fold unless it is open: starting a draft there keeps it a card.
+  const { workspace } = await import('../lib/workspace.svelte');
+  await workspace.select(store, undefined, project.id);
+  const line = () => document.querySelector<HTMLElement>(`[data-testid=sidebar] section[data-project-id="${project.id}"] .none`);
+  await waitFor(() => line() !== null);
+  line()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+  expect(contextMenu.current?.items.some(item => 'id' in item && item.id === 'rename')).toBe(true);
+  contextMenu.close();
+});

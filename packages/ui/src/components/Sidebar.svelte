@@ -405,7 +405,7 @@
                 <RecentDone kind="archived" entries={[entry]} {scrollRoot} {now} open={archivedOpen && !collapsed} header={false} cap={10}
                   onrows={doneObserver(entry, 'archived')} />
               </div>
-              {#if lists.attention.length === 0 && lists.working.length === 0 && !project.archivedThreads && draftsHere.length === 0}<p class="none">{strings.sidebar.noThreads}</p>{/if}
+              {#if lists.attention.length === 0 && lists.working.length === 0 && !project.archivedThreads && draftsHere.length === 0}<!-- svelte-ignore a11y_no_noninteractive_element_interactions --><p class="none" oncontextmenu={(e) => openProjectMenu(e, machine, project, list)}>{strings.sidebar.noThreads}</p>{/if}
               </SharedProjectThreads>
             </div>
           </div>
