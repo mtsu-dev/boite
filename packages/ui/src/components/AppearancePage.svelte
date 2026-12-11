@@ -3,6 +3,7 @@
   import SettingField from './SettingField.svelte';
   import SettingsSection from './SettingsSection.svelte';
   import { errorText } from '../lib/errors';
+  import { stepChoice } from '../lib/focus';
   import { Minus, Plus } from '@lucide/svelte';
   import { onMount, untrack } from 'svelte';
   import { FONT_KEY, FONTS, MONO_KEY, MONOS, readFont, readMono, setFont, setMono, type Font, type Mono } from '../lib/fonts';
@@ -156,22 +157,6 @@
     window.addEventListener(COLORS_EVENT, followTheme);
     return () => { stopZoom(); window.removeEventListener('storage', followFaces); window.removeEventListener(COLORS_EVENT, followTheme); };
   });
-
-  /**
-   * A segmented choice is one radio group, as the thread list's view switch (`ViewSwitch.svelte`):
-   * one Tab stop on the value in use, the arrows pick the next one and keep the focus on it.
-   */
-  function stepChoice(event: KeyboardEvent) {
-    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
-    if (step === 0) return;
-    const radio = event.currentTarget as HTMLButtonElement;
-    const radios = [...(radio.closest('[role=radiogroup]')?.querySelectorAll<HTMLButtonElement>('[role=radio]') ?? [])];
-    const next = radios[(radios.indexOf(radio) + step + radios.length) % radios.length];
-    if (!next) return;
-    event.preventDefault();
-    next.click();
-    next.focus();
-  }
 
   function pickMaterial(next: Glass) {
     glass = next;

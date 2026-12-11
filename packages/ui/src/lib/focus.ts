@@ -94,3 +94,21 @@ export function reachField(event: MouseEvent, card: HTMLElement | undefined, fie
   event.preventDefault();
   field.focus();
 }
+
+/**
+ * A segmented choice is one radio group, as the thread list's view switch (`ViewSwitch.svelte`):
+ * one Tab stop on the value in use, the arrows pick the next one and keep the focus on it.
+ * A disabled option is stepped over. With `pick` false the arrows only move the focus, for a
+ * choice whose pick starts something heavy, such as a download.
+ */
+export function stepChoice(event: KeyboardEvent, pick = true): void {
+  const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+  if (step === 0) return;
+  const radio = event.currentTarget as HTMLButtonElement;
+  const radios = [...(radio.closest('[role=radiogroup]')?.querySelectorAll<HTMLButtonElement>('[role=radio]') ?? [])].filter((option) => option === radio || !option.disabled);
+  const next = radios[(radios.indexOf(radio) + step + radios.length) % radios.length];
+  if (!next || next === radio) return;
+  event.preventDefault();
+  if (pick) next.click();
+  next.focus();
+}

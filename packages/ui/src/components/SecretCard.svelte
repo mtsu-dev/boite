@@ -3,7 +3,7 @@
   import { SECRET_DEFAULT_LIFETIME, SECRET_LIFETIMES, SECRET_MAX_BYTES, type MessagePart, type SecretHeld, type SecretLifetime } from '@boite/contracts';
   import { errorText } from '../lib/errors';
   import { dayClock } from '../lib/format';
-  import { keepFocus } from '../lib/focus';
+  import { keepFocus, stepChoice } from '../lib/focus';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { showDecision } from '../lib/decision-tail.svelte';
@@ -126,6 +126,26 @@
 
   const kib = (count: number): string => (count / 1024).toFixed(count % 1024 === 0 ? 0 : 1);
 
+  /**
+   * Keys still arriving after Send, on a slow machine, stay in the card: the field keeps the focus, read-only while
+   * the value leaves, and when the card closes the focus goes to the message box's frame, which types nothing, never
+   * to the terminal or the box where the rest of the value would land in clear.
+   */
+  let typing = false;
+  function holdKeys(field: HTMLInputElement) {
+    const frame = field.closest<HTMLElement>('[data-testid=composer]');
+    const focus = () => { typing = true; };
+    const blur = () => { typing = false; };
+    field.addEventListener('focus', focus);
+    field.addEventListener('blur', blur);
+    return () => {
+      field.removeEventListener('focus', focus);
+      field.removeEventListener('blur', blur);
+      // A removed field fires no blur: the focus it held fell to the page.
+      if (typing && (document.activeElement === null || document.activeElement === document.body)) frame?.focus({ preventScroll: true });
+    };
+  }
+
   /** Keys and pastes in the field are the field's: no shortcut, composer or live view sees them. */
   function own(event: Event): void {
     event.stopPropagation();
@@ -155,7 +175,7 @@
       id={fieldId}
       class="field"
       data-testid="secret-field"
-      type="text"
+      type="password"
       autocomplete="off"
       autocapitalize="off"
       autocorrect="off"
@@ -168,7 +188,9 @@
       aria-invalid={tooLong || undefined}
       aria-describedby={nearLimit ? `${fieldId}-size` : undefined}
       placeholder={part.placeholder ?? s.fieldPlaceholder}
-      disabled={plain || busy}
+      disabled={plain}
+      readonly={busy}
+      {@attach holdKeys}
       bind:value
       {onkeydown}
       onkeyup={own}
@@ -195,16 +217,16 @@
       <p class="error note" role="alert" data-testid="secret-error">{error}</p>
     {/if}
     {#if store.secrets.secretLifetimes}
-      <div class="segmented lifetime" role="group" aria-label={s.lifetimeLabel} data-testid="secret-lifetime">
+      <div class="segmented lifetime" role="radiogroup" aria-label={s.lifetimeLabel} data-testid="secret-lifetime">
         {#each SECRET_LIFETIMES as step (step)}
-          <button type="button" class:on={lifetime === step} aria-pressed={lifetime === step} data-testid="secret-lifetime-{step}" disabled={busy}
-            onmousedown={keepFocus} onclick={() => (picked = step)}><span class="ui-label">{s.lifetimes[step]}</span></button>
+          <button type="button" role="radio" class:on={lifetime === step} aria-checked={lifetime === step} tabindex={lifetime === step ? 0 : -1} data-testid="secret-lifetime-{step}" disabled={busy}
+            onmousedown={keepFocus} onkeydown={stepChoice} onclick={() => (picked = step)}><span class="ui-label">{s.lifetimes[step]}</span></button>
         {/each}
       </div>
     {/if}
     <div class="actions">
       <p class="muted note" data-testid="secret-transit">{s.lifetimeNotes[lifetime]}</p>
-      <button type="button" class="ghost" data-testid="secret-decline" disabled={busy} onmousedown={keepFocus} onclick={decline}
+      <button type="button" class="small" data-testid="secret-decline" disabled={busy} onmousedown={keepFocus} onclick={decline}
         ><span class="ui-label">{s.decline}</span></button
       >
     </div>
@@ -214,7 +236,7 @@
     <span class="glyph"><KeyRound size={15} strokeWidth={1.75} /></span>
     <span class="outcome ui-label" data-testid="secret-outcome" title={outcome}>{outcome}</span>
     {#if held}
-      <button type="button" class="ghost revoke" data-testid="secret-revoke" aria-label={fill(s.revokeLabel, { name: part.name })} disabled={busy} onclick={revoke}
+      <button type="button" class="small revoke" data-testid="secret-revoke" aria-label={fill(s.revokeLabel, { name: part.name })} disabled={busy} onclick={revoke}
         ><span class="ui-label">{s.revoke}</span></button
       >
     {/if}
@@ -283,17 +305,12 @@
     overflow-wrap: anywhere;
   }
 
-  /* Masked like a password, but a text field, so no password manager offers to save it. */
+  /* A password field: the value is masked for screen readers and braille displays too, not only on screen. */
   .field {
     width: 100%;
     min-width: 0;
     font-family: var(--font-mono);
-    -webkit-text-security: disc;
     padding-inline-start: 34px;
-  }
-
-  .field::placeholder {
-    -webkit-text-security: none;
   }
 
   .actions {
@@ -308,11 +325,15 @@
   /* A narrow card gives the field its width: the note under the steps still says how long. */
   @media (max-width: 480px) { .for { display: none; } }
 
-  .actions > button { margin-inline-start: auto; color: var(--color-muted-foreground); }
-  /* Four steps share the card's width, so none runs past it on a phone. */
+  .actions > button { margin-inline-start: auto; }
+  /* Four steps share the card's width, so none runs past it on a phone; a longer label takes the room it needs first. */
   .lifetime { display: flex; align-self: stretch; min-width: 0; }
-  .lifetime button { flex: 1 1 0; min-width: 0; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .revoke { flex: none; margin-inline-start: auto; height: var(--control-sm); color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .lifetime button { flex: 1 1 auto; min-width: 0; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .revoke { flex: none; margin-inline-start: auto; }
+  /* A finger's target on a phone. */
+  @media (max-width: 720px) {
+    .actions > button, .revoke { min-height: var(--touch-target); }
+  }
   .field-row { display: flex; align-items: center; gap: 8px; position: relative; }
   .field-row > button { flex: none; }
   .field-glyph { display: flex; position: absolute; inset-inline-start: 11px; color: var(--color-muted-foreground); pointer-events: none; }
