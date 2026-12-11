@@ -29,7 +29,9 @@ shells. Stopping a turn ends what the agent started, never your shell.
 - New terminal opens a shell in a new tab. Split right and Split down put a
   shell beside or under the active one. Drag the line between two panes to
   resize them.
-- A tab holds up to four shells, and a conversation runs at most 16.
+- A tab holds up to four shells, and a conversation runs at most 16. At a
+  limit, New terminal or the split buttons are greyed out with the limit in
+  their tooltip, and their keys say it instead of reaching the shell.
 - Tabs are named Terminal 1, Terminal 2 and so on, and show the folder their
   shells are in. When they do not fit, arrows at both ends of the tabs scroll
   them, and the tab you open or pick always scrolls into view.

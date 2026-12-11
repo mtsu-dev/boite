@@ -2,10 +2,10 @@
   import { ChevronDown, ChevronLeft, ChevronRight, Columns2, History, Plus, Rows2, Search, X } from '@lucide/svelte';
   import { onMount, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { MAX_THREAD_TERMINALS, type ThreadId } from '@boite/contracts';
+  import type { ThreadId } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { MAX_PANES, MIN_SHARE, activeTab, paneNumber, panesOf, terminalIdOf, type TerminalTab } from '../lib/terminal-layout';
+  import { MIN_SHARE, paneNumber, panesOf, terminalIdOf, type TerminalTab } from '../lib/terminal-layout';
   import { baseName } from '../lib/terminal-marks';
   import { stripOverflows } from '../lib/strip-overflow';
   import type TerminalView from './TerminalView.svelte';
@@ -41,8 +41,10 @@
     ? panesOf(layout).map((pane) => ({ id: pane, panes: [pane], direction: 'row', sizes: [1] }))
     : layout.tabs);
   let shown = $derived(layout === null ? null : tabs.find((tab) => tab.panes.includes(layout!.active)) ?? tabs[0] ?? null);
-  let more = $derived(layout !== null && store.terminalsMultiple() && panesOf(layout).length < MAX_THREAD_TERMINALS);
-  let splits = $derived(more && !narrow.current && layout !== null && activeTab(layout).panes.length < MAX_PANES);
+  /** New terminal and the splits stay at a limit, disabled, their tooltip naming it. */
+  let multiple = $derived(layout !== null && store.terminalsMultiple());
+  let fullThread = $derived(layout === null ? null : store.terminalLimit(threadId, false));
+  let fullTab = $derived(layout === null ? null : store.terminalLimit(threadId, true));
   let hideLabel = $derived(store.keyLabel('terminal'));
   /** The screen with the keyboard: its shell, its live directory and whether a command runs. */
   let screen = $derived(layout === null ? null : store.terminalScreen(layout.active));
@@ -308,19 +310,19 @@
         <History size={15} strokeWidth={1.75} />
       </button>
       <span class="divider" aria-hidden="true"></span>
-      {#if more}
-        <button type="button" class="ghost icon" title={titled(strings.terminal.new, 'terminal-new')}
-          aria-label={strings.terminal.new} data-testid="terminal-new" onclick={() => store.newTerminal(threadId)}>
+      {#if multiple}
+        <button type="button" class="ghost icon" title={fullThread ?? titled(strings.terminal.new, 'terminal-new')}
+          aria-label={strings.terminal.new} data-testid="terminal-new" disabled={fullThread !== null} onclick={() => store.newTerminal(threadId)}>
           <Plus size={15} strokeWidth={1.75} />
         </button>
       {/if}
-      {#if splits}
-        <button type="button" class="ghost icon" title={titled(strings.terminal.splitRight, 'terminal-split')}
-          aria-label={strings.terminal.splitRight} data-testid="terminal-split" onclick={() => store.splitTerminal(threadId, 'row')}>
+      {#if multiple && !narrow.current}
+        <button type="button" class="ghost icon" title={fullTab ?? titled(strings.terminal.splitRight, 'terminal-split')}
+          aria-label={strings.terminal.splitRight} data-testid="terminal-split" disabled={fullTab !== null} onclick={() => store.splitTerminal(threadId, 'row')}>
           <Columns2 size={15} strokeWidth={1.75} />
         </button>
-        <button type="button" class="ghost icon" title={titled(strings.terminal.splitDown, 'terminal-split-vertical')}
-          aria-label={strings.terminal.splitDown} data-testid="terminal-split-down" onclick={() => store.splitTerminal(threadId, 'column')}>
+        <button type="button" class="ghost icon" title={fullTab ?? titled(strings.terminal.splitDown, 'terminal-split-vertical')}
+          aria-label={strings.terminal.splitDown} data-testid="terminal-split-down" disabled={fullTab !== null} onclick={() => store.splitTerminal(threadId, 'column')}>
           <Rows2 size={15} strokeWidth={1.75} />
         </button>
       {/if}

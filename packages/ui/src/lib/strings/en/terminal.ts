@@ -12,6 +12,10 @@ export const strings = {
     splitRight: 'Split right',
     splitDown: 'Split down',
     closeTab: 'Close the tab',
+    /** Ctrl+N, Ctrl+D or the buttons at the limit of `MAX_THREAD_TERMINALS`, and the disabled buttons' tooltip. */
+    threadFull: 'This conversation already runs {max} shells. Close one to open another.',
+    /** A split of a tab that holds `MAX_PANES` shells. */
+    tabFull: 'A tab holds {max} shells at most. Open a new terminal instead.',
     scrollLeft: 'Scroll the tabs left',
     scrollRight: 'Scroll the tabs right',
     resizePanes: 'Resize the split',

@@ -218,7 +218,9 @@ plus its Shift/Alt chords and `Ctrl+,`.
 While a terminal has the keyboard, T3 Code's chords act on the drawer ahead of
 the app's: `Ctrl+N` opens a shell in a new tab, `Ctrl+D` splits beside,
 `Ctrl+Shift+D` splits below and `Ctrl+W` closes the shell. They no longer reach
-the shell prompt, so `Ctrl+D` does not end it; `exit` does. `Ctrl+Shift+F`
+the shell prompt, so `Ctrl+D` does not end it; `exit` does. At 16 shells or
+a tab of four, `Terminals.terminalCommand` still keeps the key and raises the
+limit's notice; only a core with one shell per thread hands it to the shell. `Ctrl+Shift+F`
 finds, `Ctrl+Shift+H` lists the recent commands, `Ctrl+Up` and `Ctrl+Down`
 jump between commands and reach the shell when it marks none. The up arrow and
 `Ctrl+R` stay the shell's own history. A full-screen program, in the alternate
