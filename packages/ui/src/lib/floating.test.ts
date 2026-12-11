@@ -104,6 +104,29 @@ describe('floating', () => {
     other.destroy();
   });
 
+  // In a 560 px window the Context popover, held over a tall message box, got a 100 px sliver: Compact context
+  // and the prompt cache only showed after scrolling inside it.
+  it('opens from the chip itself when the room over the whole card is too short', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('innerHeight', 560);
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 480, right: 1280, width: 800, height: bottom - top, x: 480, y: top, toJSON() {} }) as DOMRect;
+    const card = document.createElement('div');
+    card.dataset.testid = 'composer';
+    card.getBoundingClientRect = () => rect(210, 540);
+    const chip = document.createElement('button');
+    chip.getBoundingClientRect = () => rect(500, 528);
+    card.append(chip);
+    const node = document.createElement('div');
+    node.style.cssText = 'box-sizing: border-box; height: 300px';
+    Object.defineProperty(node, 'scrollHeight', { configurable: true, get: () => 300 });
+    document.body.append(card, node);
+    const handle = floating(node, { anchor: () => chip, placement: 'top', cap: Infinity });
+    expect(node.style.maxHeight).toBe(`${500 - 6 - 12}px`);
+    expect(node.style.top).toBe(`${500 - 6 - 300}px`);
+    handle.destroy();
+  });
+
   // The dictation panel opened under the composer and covered the terminal drawer's tabs, the drawer sitting in
   // the window's room below the composer's card. A floor keeps the room below inside that card.
   it('opens upward when the room below its floor is too short, though the window has room', () => {

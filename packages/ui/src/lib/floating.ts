@@ -121,14 +121,17 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
     } else {
       // A chip of the message box opens over the whole card, never over the words being written in it.
       const card = options.placement === 'top' ? anchor.closest<HTMLElement>('[data-testid=composer]') : null;
-      const top0 = card && card !== anchor ? Math.min(box.top, card.getBoundingClientRect().top) : box.top;
+      const cardTop = card && card !== anchor ? Math.min(box.top, card.getBoundingClientRect().top) : box.top;
       // A floor ends the room below at its own bottom edge: a panel never spills onto what sits under that box.
       const floor = options.floor?.()?.getBoundingClientRect().bottom ?? Infinity;
       const below = Math.min(height - margin, floor) - box.bottom - gap;
       const ceiling = Math.max(margin, document.querySelector('.titlebar')?.getBoundingClientRect().bottom ?? 0);
-      const above = top0 - gap - ceiling;
       const cap = options.cap ?? Math.min(360, height * .45);
       const ideal = Math.min(node.scrollHeight, cap);
+      // In a short window the room over a tall card cannot hold the panel: it opens from the chip's own edge
+      // instead, over the draft, rather than as a sliver whose last rows only scroll into view.
+      const top0 = cardTop - gap - ceiling < ideal ? box.top : cardTop;
+      const above = top0 - gap - ceiling;
       const fit = options.fit?.(box, height, document.querySelector('.titlebar')?.getBoundingClientRect().bottom ?? 0, cap);
       const up = fit ? !fit.below : options.placement === 'top' ? above >= ideal || above > below : below < ideal && above > below;
       node.style.maxHeight = `${fit?.maxHeight ?? Math.max(0, Math.min(cap, up ? above : below))}px`;
