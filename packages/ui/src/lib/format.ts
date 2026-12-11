@@ -19,6 +19,8 @@ interface Formatters {
   tenths: Intl.NumberFormat;
   whole: Intl.NumberFormat;
   credits: Intl.NumberFormat;
+  /** A share with the language's own percent sign and spacing: `19%`, `19 %`. */
+  share: Intl.NumberFormat;
   weekday: Intl.DateTimeFormat;
   quotaDay: Intl.DateTimeFormat;
   quotaYear: Intl.DateTimeFormat;
@@ -56,6 +58,7 @@ function formatters(): Formatters {
     tenths: number({ minimumFractionDigits: 1, maximumFractionDigits: 1 }),
     whole: number({ maximumFractionDigits: 0 }),
     credits: number({ maximumSignificantDigits: 6 }),
+    share: number({ style: 'percent', maximumFractionDigits: 1 }),
     weekday: date({ weekday: 'short', hour: '2-digit', minute: '2-digit' }),
     quotaDay: date({ weekday: 'long' }),
     quotaYear: date({ year: 'numeric', month: 'short', day: 'numeric' }),
@@ -238,8 +241,9 @@ export function json(value: unknown): string {
   }
 }
 
-export function percent(value: number): string {
-  return `${Math.round(value)}%`;
+/** A share out of 100, whole or to a tenth, written as the language writes it: `19%`, `19 %` in French. */
+export function percent(value: number, tenths = false): string {
+  return formatters().share.format((tenths ? Math.round(value * 10) / 10 : Math.round(value)) / 100);
 }
 
 /**

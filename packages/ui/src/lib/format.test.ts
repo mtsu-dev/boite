@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, threadTitle } from './format';
+import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, percent, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, threadTitle } from './format';
 import { setLocaleSetting } from './i18n.svelte';
 
 test('elapsed reads like a stopwatch', () => {
@@ -165,5 +165,15 @@ test('French thousands are grouped with a space every bundled face draws', async
   try {
     expect(count(1_700)).toBe('1\u00a0700');
     expect(count(2_000_000)).toBe('2\u00a0000\u00a0000');
+  } finally { await setLocaleSetting('en'); }
+});
+
+test('a share reads as the language writes it, French with its space before the sign', async () => {
+  expect(percent(19.4)).toBe('19%');
+  expect(percent(19.44, true)).toBe('19.4%');
+  await setLocaleSetting('fr');
+  try {
+    expect(percent(19.4)).toBe('19\u00a0%');
+    expect(percent(0.04, true)).toBe('0\u00a0%');
   } finally { await setLocaleSetting('en'); }
 });

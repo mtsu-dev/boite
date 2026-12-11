@@ -6,7 +6,7 @@
   import type { AgentResourceSnapshot, AgentResourceUsage, MachineResourceSnapshot, ResourceByteUsage } from '@boite/contracts';
   import { RpcErrorCode } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
-  import { bytes, count, tenth } from '../lib/format';
+  import { bytes, count, percent } from '../lib/format';
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import InfoTip from './InfoTip.svelte';
@@ -44,7 +44,7 @@
   let retry = $state(0);
   let readRevision = 0;
   let visit = 0;
-  const cpu = (value: number) => `${tenth(value)}%`;
+  const cpu = (value: number) => percent(value, true);
   const available = (row: AgentResourceUsage, metric: 'cpu' | 'memory') => row.loadAvailable?.[metric] === true;
   const rate = (usage: ResourceByteUsage) => usage.readBytesPerSecond === null && usage.writeBytesPerSecond === null ? -1 : (usage.readBytesPerSecond ?? 0) + (usage.writeBytesPerSecond ?? 0);
   const value = (row: AgentResourceUsage) => sort === 'memory' ? available(row, 'memory') ? row.load.memoryBytes : -1 : sort === 'cpu' ? available(row, 'cpu') ? row.load.cpuPercent : -1 : sort === 'gpu' ? agentGpu ? gpuShare.get(row.threadId) ?? -1 : available(row, 'memory') ? row.load.memoryBytes : -1 : rate(row[sort]);
