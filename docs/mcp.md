@@ -97,3 +97,9 @@ and ACP agents that support HTTP MCP. A conversation with MCP turned off or
 protected execution active skips these servers. When the machine's admin
 policy blocks MCP, the page says so, **Test** is unavailable and no
 conversation gets these servers.
+
+Claude, Codex, OpenCode 2, Muse and some ACP agents look up the tools they
+need instead of reading every tool of every server before each message.
+Other agents, such as OpenCode 1, get two tools in place of your servers:
+one finds tools by words, the other runs the tool it found. A conversation
+then shows the server and tool behind each call in that call's details.

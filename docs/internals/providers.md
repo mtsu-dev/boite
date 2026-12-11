@@ -518,7 +518,10 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
   Providers shows the replacement, and Connect an AI and the model picker list
   current providers first.
 - `capabilities` is six booleans: `approvals`, `hooks`, `checkpoint`, `images`,
-  `planMode`, `resume`. `approvals: false` means the thread's permission mode
+  `planMode`, `resume`, and an optional seventh, `toolSearch`: the agent keeps
+  MCP tool definitions out of its model requests and searches them itself.
+  An agent without it gets the user's MCP servers behind Boite's tool search
+  ([MCP tool search](mcp.md#tool-search)). `approvals: false` means the thread's permission mode
   never reaches that agent, and the UI stops promising a gate that does not exist.
   `hooks: true` says the agent runs hooks of its own, which is what lets the
   descriptor name `hookSources` and puts the agent in Settings > Brain > Hooks.

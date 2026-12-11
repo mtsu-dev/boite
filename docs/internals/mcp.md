@@ -226,3 +226,60 @@ for conversations.
 | ACP | HTTP entries in session new and load, when the agent advertises HTTP MCP. OpenCode 2 native receives remote MCP entries in its launch environment. |
 | Muse | Native `mcp_servers` overrides with `transport: streamable_http`, the loopback URL and an authorization header expanded from the environment. Requires Muse 1.4.13+ (verified with Muse 1.4.14). If `.muse-version` is absent and `--version` (bounded to 2 s) fails transiently, the host is not reused across turns so the next turn retries the check. |
 | pi and echo | No Boite-managed MCP transport. |
+
+## Tool search
+
+An agent that sends every tool definition with each model request pays for
+the whole catalog on every turn. The agents whose descriptor sets
+`capabilities.toolSearch` find MCP tools with a search of their own and get
+every server as above. Any other agent, OpenCode 1 and ACP agents added by
+the user among them, gets one entry, `mcp`, in place of all its servers
+(`drivers/mcp.ts` `sessionMcp`, `LazyMcp.register` with `search`). That entry
+is `/mcp/lazy/<registration>` with no server name, served by `mcp/search.ts`:
+
+- `search` takes words (`query`, optional `limit`) and answers at most 10
+  tools as JSON: server, tool name, title, description (cut at 1,000
+  characters) and argument schema. A schema over 4,000 characters of JSON is
+  shortened in steps (descriptions cut, nested ones dropped, then each
+  top-level argument cut to its type) and marked `schemaShortened`; its
+  `required` list stays. Tool name words weigh 3, server and title words 2,
+  description words 1; camelCase and snake_case split, a word that starts a
+  longer one counts half, a word many tools share counts less. When nothing
+  matches, the answer lists each server's tool names instead.
+- `call` takes `server`, `tool` and `arguments` and sends `tools/call` to that
+  server through `LazyMcp.http`, with the token the agent presented: the same
+  thread check, cached lists, lazy start, HTTP proxy, redaction and result as
+  a direct call. The call's `_meta` (a progress token) passes through. A
+  server's notifications during the call go to the call's stream; its
+  requests (roots, elicitation) go to the agent's GET stream, else the call's
+  stream, and the agent's answer goes back to the server. A cancel reaches the
+  server.
+
+The lists come from each server's cached manifest while it does not run, so a
+search starts no server that answered before. An agent that asks for
+permission before an MCP tool asks for `call`, with the server, tool and
+arguments as its input, and Boite allows only that one call, as for any
+tool. Rules an
+agent's own configuration sets by MCP tool name see `mcp_call`, not the
+tool behind it. A context mode without MCP still gives no entry at all.
+
+Measured on 2026-12-11 with five common servers run from test credentials
+(GitHub MCP server 2.3.0 default toolsets, 46 tools; Playwright MCP, 25;
+Notion MCP, 24; filesystem, 16; memory, 9: 120 tools, 37,163 tokens of
+definitions alone). Each agent's first model request was captured by a local
+endpoint with and without the servers, and counted with the `o200k_base`
+tokenizer:
+
+| Agent | Own search | First request, tokens without, with servers |
+| --- | --- | --- |
+| Claude Code 2.1.332 | `ToolSearch`, deferred tools | 12,487, 14,083 (+1,596) |
+| Codex 0.177.1 | `tool_search` | 8,154, 8,539 (+385) |
+| Muse 1.4.14 | `tool_search` | 29,472, 29,595 (+123) |
+| Mistral Vibe | `search_tool_functions` | 9,974, 10,003 (+29) |
+| OpenCode 2.5.1 | code mode, catalog searched | 8,751, 9,250 (+499) |
+| OpenCode 1.19.6 | none | 12,267, 51,328 (+39,061) |
+
+Grok 1.0.106 carries `search_tool` and `use_tool` for MCP tools and
+Antigravity 1.5.2 loads them lazily through tool search unless
+`force_all_tools_eager` (read from their binaries, not captured). Hermes
+does not advertise HTTP MCP and gets no Boite server.

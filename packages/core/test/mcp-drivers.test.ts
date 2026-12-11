@@ -29,7 +29,7 @@ test.each(options)('$protocol receives scoped MCP on start and resume and skips 
     writeScriptedProvider(harness.dataDir, join(import.meta.dir, 'fixtures', option.fixture), {
       id: name, schemaVersion: 1, name, shortName: 'McpFake', protocol: option.protocol, auth: { kind: 'none' }, roots: ['{isolationDir}'],
       models: [{ id: option.model, name: 'Fixture', default: true }],
-      capabilities: { approvals: true, hooks: false, checkpoint: false, images: true, planMode: false, resume: true },
+      capabilities: { approvals: true, hooks: false, checkpoint: false, images: true, planMode: false, resume: true, toolSearch: true },
     });
     expect((await client.call('providers.reload', {})).rejected).toEqual([]);
     const account = await client.call('accounts.add', { providerId: name, label: 'Fixture', useDefaultLocation: true });
@@ -73,18 +73,59 @@ test.each(options)('$protocol receives scoped MCP on start and resume and skips 
   }
 }, 30000);
 
+test.each(options)('$protocol without its own tool search gets one entry with the tool search in place of the servers', async option => {
+  const name = 'mcp-search-fixture';
+  const logPath = join(harness.dataDir, 'driver.log');
+  process.env[option.log] = logPath;
+  if (option.protocol === 'acp') process.env['ACP_FAKE_HTTP_MCP'] = '1';
+  try {
+    const client = await harness.connect();
+    writeScriptedProvider(harness.dataDir, join(import.meta.dir, 'fixtures', option.fixture), {
+      id: name, schemaVersion: 1, name, shortName: 'McpSearch', protocol: option.protocol, auth: { kind: 'none' }, roots: ['{isolationDir}'],
+      models: [{ id: option.model, name: 'Fixture', default: true }],
+      capabilities: { approvals: true, hooks: false, checkpoint: false, images: true, planMode: false, resume: true },
+    });
+    expect((await client.call('providers.reload', {})).rejected).toEqual([]);
+    const account = await client.call('accounts.add', { providerId: name, label: 'Fixture', useDefaultLocation: true });
+    const project = await testProject(harness, client);
+    const thread = await client.call('threads.create', { projectId: project.id, providerId: name, accountId: account.id, title: 'MCP search' });
+    await client.call('mcp.save', {
+      name: 'Fixture MCP', transport: 'http', enabled: true, scope: 'projects', projectIds: [project.id],
+      url: 'http://127.0.0.1:1/mcp', secretHeaders: { Authorization: 'Bearer local-upstream-fixture' },
+    });
+    const turn = await startTurn(client, thread.id, 'First', 15000);
+    expect((await turn.finished).status).toBe('done');
+    const line = readScriptedLog(logPath).split('\n').find(entry => entry.startsWith(option.start))!.slice(option.start.length);
+    const parsed = JSON.parse(line);
+    const names = option.protocol === 'acp' ? parsed.map((value: { name: string }) => value.name) : Object.keys(parsed.mcp_servers ?? {});
+    expect(names).toEqual(['mcp']);
+    const url: string = option.protocol === 'acp' ? parsed[0].url : parsed.mcp_servers.mcp.url;
+    expect(url).toMatch(/\/mcp\/lazy\/[0-9a-f-]{36}$/);
+  } finally {
+    delete process.env[option.log];
+    delete process.env['ACP_FAKE_HTTP_MCP'];
+  }
+}, 30000);
+
 test('protected and tool-free sessions never register; Muse and OpenCode use their native HTTP config', () => {
   const url = 'http://127.0.0.1:1/mcp/lazy/fixture/name';
   const registration = {
     entries: { fixture: { type: 'http' as const, url, headers: {} } }, authorization: 'Bearer test-thread-token', release() {},
   };
   let registrations = 0;
-  const ctx = { thread: { contextMode: null }, lazyMcp: () => { registrations += 1; return registration; } } as unknown as SessionContext;
+  const asked: unknown[] = [];
+  const ctx = {
+    thread: { contextMode: null }, provider: { capabilities: { toolSearch: true } },
+    lazyMcp: (_env: unknown, _servers: unknown, options: unknown) => { registrations += 1; asked.push(options); return registration; },
+  } as unknown as SessionContext;
   expect(sessionMcp({ ...ctx, thread: { ...ctx.thread, contextMode: TOOL_FREE_CONTEXT } })).toBeNull();
   expect(sessionMcp({ ...ctx, protectedExecution: {} as SessionContext['protectedExecution'] })).toBeNull();
   expect(registrations).toBe(0);
   const active = sessionMcp(ctx);
   expect(active).toBe(registration);
+  // An agent with no tool search of its own gets Boite's in place of the servers.
+  sessionMcp({ ...ctx, provider: { capabilities: {} } as SessionContext['provider'] });
+  expect(asked).toEqual([{ search: false }, { search: true }]);
   const muse = museMcpConfig(active);
   expect(muse.args).toEqual(['-c', 'mcp_servers.fixture=' + JSON.stringify({
     transport: 'streamable_http', url, headers: { Authorization: '${BOITE_MCP_AUTHORIZATION}' },
