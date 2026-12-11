@@ -79,7 +79,8 @@
 </script>
 
 {#snippet railName(label: string, key: string | null = null, note: string | null = null, keyId: string | undefined = undefined)}
-  <span class="rail-name tooltip-surface" aria-hidden="true"><span class="ui-label">{label}</span>{#if note}<span class="ui-label note">{note}</span>{/if}{#if key}<span class="kbd" id={keyId}>{key}</span>{/if}</span>
+  <!-- A note reads under the name, not as the end of its sentence. -->
+  <span class="rail-name tooltip-surface" class:stack-name={note !== null} aria-hidden="true"><span class="ui-label">{label}</span>{#if note}<span class="ui-label note">{note}</span>{/if}{#if key}<span class="kbd" id={keyId}>{key}</span>{/if}</span>
 {/snippet}
 {#snippet statusName(label: string, note: string | null)}{@render railName(label, null, note)}{/snippet}
 {#snippet limitsName(label: string, lines: string[])}
