@@ -117,7 +117,8 @@
   let held = $derived(store.openThread?.status === 'waiting');
   /** One round button at the row's end: Stop while a turn runs and nothing typed waits to go, Send otherwise. */
   /** Nothing reaches a machine out of reach: no Stop, and Send queues what is written for its return. */
-  let stopShown = $derived(stopping && !held && !answering && !waiting && !(canSend && typed) && !machineAway(store));
+  // A running loop's bar holds the one Stop, for the turn and the loop (`ThreadActivity`).
+  let stopShown = $derived(stopping && !held && store.openThread?.activity?.loop?.status !== 'active' && !answering && !waiting && !(canSend && typed) && !machineAway(store));
   /** Send declines: a permission waits and the box holds something to send. */
   let declines = $derived(!answering && !waiting && canSend && declining ? declineHint(declining, store.pendingPermissions.filter((request) => request.threadId === key).length) : null);
   /** Why Answer cannot act yet: nothing picked or typed. */

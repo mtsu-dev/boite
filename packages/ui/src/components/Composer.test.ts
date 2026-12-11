@@ -1384,6 +1384,21 @@ test('/goal2 is in the slash menu with no experiment on and starts a reviewed go
   await waitFor(() => !store.busy);
 });
 
+test('a running loop turn leaves Stop to the loop bar: no Stop square, no second Working line', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+  store.openThread!.status = 'running';
+  flushSync();
+  await waitFor(() => document.querySelector('[data-testid=composer-stop]') !== null);
+  store.openThread!.activity = { goal: null, tasks: [], loop: { prompt: 'hello', intervalMs: 0, maxIterations: 10, status: 'active', iterations: 6, nextRunAt: null, error: null, history: [] } };
+  flushSync();
+  expect(document.querySelector('[data-testid=composer-stop]')).toBeNull();
+  await type('abc queued');
+  flushSync();
+  expect(document.querySelector('[data-testid=agent-dock-label]')).toBeNull();
+  store.openThread!.status = 'idle';
+});
+
 test('goal and loop coexist above the composer with expandable agent tasks', async ({ app: _app }) => {
   await store.open('t-trace');
   const call = vi.spyOn(store.client!, 'call');

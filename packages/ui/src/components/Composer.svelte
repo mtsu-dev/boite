@@ -200,7 +200,7 @@
     || (!!thread?.contactHold && !thread.archived));
   /** The turn runs and the round button is Send (an answer, words typed, files to wait for): the turn's Stop goes to
    *  the foot's line, so a finger, which has no Escape, can still end it. */
-  let stopsTurn = $derived(store.busy && thread?.status !== 'waiting' && (!!reply || sendWhenLoaded !== null || (sendable && !stopped && !accountGone)));
+  let stopsTurn = $derived(store.busy && thread?.status !== 'waiting' && thread?.activity?.loop?.status !== 'active' && (!!reply || sendWhenLoaded !== null || (sendable && !stopped && !accountGone)));
 
   // What Send does to the question at the top of the box (composerPlaceholder's `answer`) or to a waiting permission.
   let answer = $derived(reply ? (reply.options.length ? 'options' as const : 'text' as const) : docked && docked.threadId === thread?.id && !docked.async && store.busy ? 'after' as const : null);

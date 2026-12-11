@@ -45,6 +45,7 @@ export const fr: Translation = {
     blockedHint: "Votre prochain message relance l'objectif.",
     reply: 'Répondre',
     pause: 'Mettre en pause',
+    stopLoop: 'Arrêter le tour et mettre la boucle en pause',
     resume: 'Reprendre',
     remove: 'Retirer',
     removedGoal: 'Objectif « {text} » retiré',
