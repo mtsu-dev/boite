@@ -77,13 +77,13 @@
         return app.total === null
           ? fill(strings.appUpdate.downloaded, { received: bytes(app.received) })
           : fill(strings.appUpdate.downloading, { received: bytes(app.received), total: bytes(app.total) });
-      case 'ready': return app.error ?? strings.updateAll.ready;
+      case 'ready': return updater.errorShown ?? strings.updateAll.ready;
       // On Android nothing waits for agents: the system's own dialog confirms.
       case 'waiting': return androidApp() ? strings.appUpdate.androidInstalling : strings.appUpdate.waiting;
       case 'installing': return androidApp() ? strings.appUpdate.androidInstalling : strings.appUpdate.installing;
       case 'current': return strings.serverUpdate.current;
       case 'blocked': return fill(strings.appUpdate.blocked, { version: app.version ?? '' });
-      case 'error': return app.error ?? strings.appUpdate.failed;
+      case 'error': return updater.errorShown ?? strings.appUpdate.failed;
       default: return strings.appUpdate.idle;
     }
   }

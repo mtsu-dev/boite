@@ -258,6 +258,21 @@ export class AppUpdater {
   snapshot = $state.raw<UpdateSnapshot>({ ...idleSnapshot });
   lastCheckedAt = $state<number | null>(null);
   cancelling = $state(false);
+  /** The failure behind the words this window put in `snapshot.error`, read again in `errorShown`. */
+  #failure = $state.raw<{ raw: unknown; text: string } | null>(null);
+  /**
+   * `snapshot.error` in the language the page speaks now: a failure this
+   * window worded is worded again, so a language switch reaches it.
+   */
+  get errorShown(): string | null {
+    const failure = this.#failure;
+    return failure && this.snapshot.error === failure.text ? errorText(failure.raw) : this.snapshot.error;
+  }
+  #worded(error: unknown): string {
+    const text = errorText(error);
+    this.#failure = { raw: error, text };
+    return text;
+  }
   /** This computer's `autoInstallUpdates`, kept current by App: the timer's release installs by itself. */
   autoInstall = $state(false);
   #dismissedUpdate = $state<string | null>(readDismissedUpdate());
@@ -483,7 +498,7 @@ export class AppUpdater {
     try {
       return await this.#backend.cancelInstall();
     } catch (error) {
-      if (generation === this.#generation) this.snapshot = { ...this.snapshot, error: errorText(error) };
+      if (generation === this.#generation) this.snapshot = { ...this.snapshot, error: this.#worded(error) };
       return false;
     } finally {
       if (generation === this.#generation) this.cancelling = false;
@@ -589,7 +604,7 @@ export class AppUpdater {
     const current = await this.#backend.status().catch(() => null);
     if (generation !== this.#generation) return;
     if (current?.phase === 'ready' && current.version === offered.version && current.channel === offered.channel) {
-      this.#apply({ ...current, error: current.error ?? errorText(error) });
+      this.#apply({ ...current, error: current.error ?? this.#worded(error) });
       return;
     }
     this.#fail(error, generation);
@@ -609,7 +624,7 @@ export class AppUpdater {
 
   #fail(error: unknown, generation: number): void {
     if (generation !== this.#generation) return;
-    this.snapshot = { ...this.snapshot, phase: 'error', error: errorText(error), supported: this.snapshot.supported || this.#isShell() };
+    this.snapshot = { ...this.snapshot, phase: 'error', error: this.#worded(error), supported: this.snapshot.supported || this.#isShell() };
   }
 
   #pump(generation: number): void {
