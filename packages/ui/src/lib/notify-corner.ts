@@ -126,8 +126,9 @@ function place(): void {
       top = innerHeight - 12 - room + 8 - floor;
     } else {
       // A desktop corner starts 12 under the title bar, which holds the thread's header, and under the tab strip when
-      // threads are open as tabs: over it, a toast hid the tabs and took their clicks.
-      const edges = ['[data-testid=titlebar]', '[data-testid=thread-tabs]'].map(selector => shown(selector)?.getBoundingClientRect().bottom ?? 0);
+      // threads are open as tabs: over it, a toast hid the tabs and took their clicks. The side panel's bar too: its
+      // maximize and close sit in the same corner.
+      const edges = ['[data-testid=titlebar]', '[data-testid=thread-tabs]', '[data-testid=panel-titlebar]'].map(selector => shown(selector)?.getBoundingClientRect().bottom ?? 0);
       top = Math.max(...edges) + 12;
     }
     centre = null;
