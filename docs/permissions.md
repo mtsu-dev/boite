@@ -20,7 +20,7 @@ box, and the agent asks in the chat for anything the mode does not cover.
   itself, and a conversation set to Plan or Auto-deny by an older version
   shows it on its chip until you pick another mode. On Codex, Auto-deny gives
   full access and never asks.
-- Auto and No limits keep their chip in the warning ink rather than the
+- Auto and No limits keep their chip in full ink rather than the
   muted one, since they reach the whole computer. Boite asks for no
   confirmation.
 - Claude Code still raises its own safety checks in Auto, such as an `rm -rf`

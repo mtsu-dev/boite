@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { Bot, ShieldCheck } from '@lucide/svelte';
 import PermissionChip from './PermissionChip.svelte';
+import composerBarSource from './ComposerBar.svelte?raw';
 import { phoneWidth } from '../test/phone-width';
 
 const ITEMS = [
@@ -83,4 +84,10 @@ test('a mode that reaches the whole computer keeps the caution ink on its chip a
     expect(chip().classList.contains('caution')).toBe(caution);
     void unmount(mounted); mounted = undefined; document.body.innerHTML = '';
   }
+  // jsdom draws no component CSS: the composer bar's muted chip rule is more specific than the chip's own
+  // `.trigger.caution`, so the bar has to carry the caution ink itself, after its muted rule.
+  const muted = composerBarSource.indexOf('.bar .chips :global(.trigger) {');
+  const caution = composerBarSource.search(/\.bar \.chips :global\(\.trigger\.caution\) \{ color: var\(--color-caution\); \}/);
+  expect(muted).toBeGreaterThan(0);
+  expect(caution).toBeGreaterThan(muted);
 });
