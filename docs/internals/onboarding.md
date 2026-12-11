@@ -27,8 +27,7 @@ last frame and play again, like a GIF. A scene runs only while it is on screen
 in a shown window: one scrolled out of view or behind a hidden window holds its
 frame and starts where it stopped. Reduced motion does not stop the scenes,
 which are the tour's pictures; their timing comes from
-`--dur-demo-step` and `--dur-demo-word`, which reduced motion leaves alone, and
-only the glow around a scene stops. The conversation screen chains three parts,
+`--dur-demo-step` and `--dur-demo-word`, which reduced motion leaves alone. The conversation screen chains three parts,
 agent switching, dictation and diffs, as one demonstration: under the scene a
 segment per part fills while it plays, the part's sentence replaces the one
 under the title, and 1.4 s after a part ends the next one starts, the last
@@ -37,7 +36,8 @@ read as progress, not as answers, and stay in view. The scene holds the height
 of the tallest part seen at its width, so the segments do not move between
 parts. A local voice download in progress keeps the demonstration on dictation.
 Dictation ends with a draft to review; switching shows the next provider's
-answer. While playing, a scene has an inner accent glow and
+answer. While playing, a scene has a still inner accent ring (a pulse over the
+whole picture repainted it every frame and held WebKit near a core) and
 hover/focus pause/replay controls; touch always shows controls. Pause holds the
 scene and its loop until resumed. Step dots provide progress.
 

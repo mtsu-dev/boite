@@ -192,9 +192,8 @@
   figure { position: relative; margin: 8px -10px 0; padding: 8px 10px 4px; border-radius: calc(var(--radius-lg) + 6px); container-type: inline-size; }
   /* An inner accent glow while the scene plays, so it reads as an animation and not a picture. */
   figure::after { content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px var(--color-edge); opacity: 0; transition: opacity var(--dur-3) var(--ease-out-quint); }
-  /* A tour picture plays while seen, never stopped for performance (DESIGN 2026-10-16): `.playing` already needs
-     the scene on screen in a shown window, so the glow ignores the idle rest of `--loops` (render-cost.test.ts). */
-  figure.playing::after { opacity: 1; animation: glow calc(var(--dur-3) * 8) ease-in-out infinite alternate; }
+  /* It holds still: pulsing over the whole picture, it repainted it on every frame and kept WebKit near a core. */
+  figure.playing::after { opacity: 1; }
   /* Reserve a small row for playback so controls never cover the illustration: hidden, they rise no further than their margin. */
   .controls { position: relative; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 28px; margin-top: 2px; opacity: 0; transform: translateY(-2px); transition: opacity var(--dur-2) var(--ease-out-quint), transform var(--dur-2) var(--ease-out-quint); }
   .controls > button { width: 28px; height: 28px; color: var(--color-muted-foreground); }
@@ -348,7 +347,6 @@
   .notification strong { font-size: var(--text-xs); }
   .notification > :global(svg:last-child) { color: var(--color-success); }
   :is(.paused, .held) .stage, :is(.paused, .held) .stage :global(*) { animation-play-state: paused !important; }
-  @keyframes glow { from { opacity: 1; } to { opacity: 0.55; } }
   @keyframes first { 0%, 45% { opacity: 1; } 53%, 100% { opacity: 0; } }
   @keyframes second { 0%, 48% { opacity: 0; } 58%, 100% { opacity: 1; } }
   @keyframes later { 0%, 65% { opacity: 0; transform: translateY(4px); } 76%, 100% { opacity: 1; transform: none; } }
@@ -381,8 +379,6 @@
   /*
    * The scenes are the tour's pictures, played like a GIF even when the system
    * asks for less motion: they move only on screen and the pause stays one
-   * click away. The glow around them is decoration and stops.
+   * click away.
    */
-  @media (prefers-reduced-motion: reduce) { figure.playing::after { animation: none; } }
-  :global(html[data-motion="reduced"]) figure.playing::after { animation: none; }
 </style>
