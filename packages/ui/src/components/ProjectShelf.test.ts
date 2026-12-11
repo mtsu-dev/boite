@@ -175,6 +175,10 @@ test('an idle project starts a thread on its own machine when chosen, and archiv
   const rows = document.querySelectorAll('[data-testid=idle-project]');
   // An idle row takes a dragged thread like a project section does; an archived one never does.
   expect(rows[0]!.hasAttribute('data-thread-drop')).toBe(true);
+  // The row's action is told on its name alone: the pointer that reaches for the archive button reads that button's own title.
+  expect(rows[1]!.querySelector('[data-testid=idle-project-open]')!.hasAttribute('title')).toBe(false);
+  expect(rows[1]!.querySelector('.name')!.getAttribute('title')).toBe('New thread in boite · Workstation\n/w/boite');
+  expect(rows[1]!.querySelector('[data-testid=idle-project-archive]')!.getAttribute('title')).toBe('Archive project');
 
   // By name, then machine: Build server's copy first.
   click('[data-testid=idle-project-open]', rows[0]!);

@@ -130,13 +130,12 @@
             type="button"
             class="ghost main"
             data-testid="{kind}-project-open"
-            title={`${rowTitle(machine, project)}\n${project.path}`}
             disabled={busy !== null}
             onclick={(event) => start(event, machine, project)}
           >
             <span class="tile" aria-hidden="true"><ProjectTile {project} store={machine.store} size={18} /></span>
             {#if multi}<span class="host" data-testid="project-host" class:away={machine.store.connection !== 'ready'} aria-label={machine.label}><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={14} /></span>{/if}
-            <span class="name ui-label" class:gone={project.missing === true}>{projectName(project)}</span>
+            <span class="name ui-label" class:gone={project.missing === true} title={`${rowTitle(machine, project)}\n${project.path}`}>{projectName(project)}</span>
             {#if project.missing === true}<span class="missing" title={strings.sidebar.projectMissing}><FolderX size={13} aria-label={strings.sidebar.projectMissing} /></span>{/if}
           </button>
           {#each kept as list (list)}
