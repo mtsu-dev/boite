@@ -700,6 +700,20 @@
     return false;
   }
 
+  /**
+   * A click on an image's name in the box opens its preview and, with a
+   * keyboard, leaves the caret in the box: a click there was often meant for
+   * the box itself, and the keys that follow write in it. A tap keeps the
+   * phone's keyboard shut.
+   */
+  function openImage(attachment: Attachment) {
+    attachmentStrip?.open(attachment);
+    if (!box || touchScreen() || document.activeElement === box) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    track();
+  }
+
   function onkeydown(event: KeyboardEvent) {
     keys.pressed(event.timeStamp);
     if (event.isComposing) return;
@@ -792,7 +806,7 @@
     <ComposerField bind:box {store} {key} {text} {highlighted} {keywords} command={commandToken} references={previewReferences} {attachments}
       gutter={inputGutter} scroll={inputScroll} {placeholder} disabled={stopped || accountGone} suggest={boxEmpty && !composer?.sending && !composer?.editing && recall === null && !reply && !permission && !offline ? thread : null}
       onreference={(reference) => { if (box && reference.mention) { box.focus({ preventScroll: true }); box.setSelectionRange(reference.mention.end, reference.mention.end); track(); } }}
-      onopenimage={(attachment) => attachmentStrip?.open(attachment)} onhoverimage={(attachment) => highlightedImage = attachment} onsuggested={put}
+      onopenimage={openImage} onhoverimage={(attachment) => highlightedImage = attachment} onsuggested={put}
       onbeforeinput={(event) => {
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') { event.preventDefault(); travel(editing(), event.inputType === 'historyUndo'); return; }
         pendingEdit = boxSelection(box);
