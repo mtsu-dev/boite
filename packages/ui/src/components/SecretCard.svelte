@@ -167,7 +167,7 @@
       aria-label={fill(s.fieldLabel, { name: part.name })}
       aria-invalid={tooLong || undefined}
       aria-describedby={nearLimit ? `${fieldId}-size` : undefined}
-      placeholder={part.placeholder ?? undefined}
+      placeholder={part.placeholder ?? s.fieldPlaceholder}
       disabled={plain || busy}
       bind:value
       {onkeydown}

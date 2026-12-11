@@ -340,7 +340,8 @@
     ['limits', 'limit-resume', strings.quotas.autoResume],
     ['diagnostics', 'diagnostics-status', strings.diagnostics.export],
     ['diagnostics', 'diagnostics-status', strings.diagnostics.report],
-    ['diagnostics', 'diagnostics-log', strings.diagnostics.search]
+    ['diagnostics', 'diagnostics-log', strings.diagnostics.search],
+    ['accounts', 'secrets', strings.secrets.search]
   ]);
 
   /** Every page, every section the nav names and the settings above: what the nav's search looks through. */
@@ -483,7 +484,7 @@
 <div class="settings" data-testid="settings">
   <nav aria-label={strings.settings.heading}>
     <!-- The list's head leads back to the threads, like the bots column's; the rail's gear opens Settings' home. -->
-    <button type="button" class="ghost title" data-testid="settings-back" title={strings.settings.back} onclick={() => { store.showChat(); store.sidebarCollapsed = false; }}>
+    <button type="button" class="ghost title" data-testid="settings-back" title={strings.settings.back} aria-label={strings.settings.back} onclick={() => { store.showChat(); store.sidebarCollapsed = false; }}>
       <ChevronLeft size={18} aria-hidden="true" /><span class="ui-label">{strings.settings.heading}</span>
     </button>
     {@render searchField(false)}
