@@ -41,6 +41,15 @@ function machineKillFloor(reserveBytes: number): number {
   return Math.min(MACHINE_KILL_FLOOR_BYTES, reserveBytes / 8);
 }
 
+/**
+ * A sign-in the user is answering, in its terminal or over ACP (`accounts.ts`,
+ * `loginThreadId`): stopping it fails the sign-in and the next try costs the
+ * same, so the guard looks past it to the conversations.
+ */
+function signingIn(threadId: string): boolean {
+  return threadId.startsWith('login:');
+}
+
 /** Pure decisions. Each offending thread gets at most one victim per sample. */
 export function decideMemory(previous: MemoryPolicy, sample: MemorySample): {
   policy: MemoryPolicy;
@@ -48,7 +57,9 @@ export function decideMemory(previous: MemoryPolicy, sample: MemorySample): {
   nothingKillable: string[];
 } {
   const totals = new Map<string, number>();
-  for (const process of sample.processes) totals.set(process.threadId, (totals.get(process.threadId) ?? 0) + process.bytes);
+  for (const process of sample.processes) {
+    if (!signingIn(process.threadId)) totals.set(process.threadId, (totals.get(process.threadId) ?? 0) + process.bytes);
+  }
   const targets = new Map<string, { reason: MemoryKillReason; limitBytes: number }>();
   for (const [threadId, bytes] of totals) {
     if (bytes > sample.quotaBytes) targets.set(threadId, { reason: 'thread-quota', limitBytes: sample.quotaBytes });

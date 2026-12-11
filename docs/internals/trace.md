@@ -378,6 +378,9 @@ root) hold at least an eighth of the reserve, capped at 256 MB. Otherwise other
 programs hold the memory: stopping a small helper, such as the process an agent
 starts for its sign-in, would break the agent and free nothing. The pressure
 state still reads critical. Thread quotas and the agent budget have no floor.
+A sign-in the user is answering (its `login:<accountId>` processes, in a
+terminal or over ACP) is never a target: the guard looks past it to the
+heaviest conversation.
 
 Memory stops appear beside the interrupted tool. Persisted message/part
 boundaries keep later output from relocating the notice. Repeated notices at

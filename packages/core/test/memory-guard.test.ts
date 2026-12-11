@@ -89,6 +89,17 @@ describe('memory policy', () => {
     const build = [child(1, 300 * MB, true), child(2, 1500 * MB)];
     expect(decideMemory(initialMemoryPolicy(), { ...low, processes: build }).kills).toEqual([{ process: build[1]!, reason: 'machine', limitBytes: 1989 * MB }]);
   });
+  test('a sign-in the user is answering in its terminal is never stopped, the next heaviest conversation is', () => {
+    // A 1.5 GB machine: the agent's sign-in under the login shell weighs 390 MB, beside a 200 MB conversation.
+    const low = sample({ availableBytes: 100 * MB, reserveBytes: 400 * MB, budgetBytes: 4608 * MB, quotaBytes: 2304 * MB, agentBytes: 600 * MB, processes: [
+      child(1, 4 * MB, true, 'login:a-opencode'), child(2, 390 * MB, false, 'login:a-opencode'), child(3, 20 * MB, true), child(4, 180 * MB),
+    ] });
+    const result = decideMemory(initialMemoryPolicy(), low);
+    expect(result.kills.map(kill => kill.process.pid)).toEqual([4]);
+    // Alone on the machine, it is left to finish.
+    const alone = decideMemory(initialMemoryPolicy(), { ...low, processes: low.processes.slice(0, 2) });
+    expect(alone).toMatchObject({ kills: [], nothingKillable: [], policy: { state: 'critical' } });
+  });
   test('recovery takes two good readings, missing readings reset it and recovery never kills', () => {
     let policy = decideMemory(initialMemoryPolicy(), sample({ availableBytes: 50 })).policy;
     policy = decideMemory(policy, sample()).policy;
