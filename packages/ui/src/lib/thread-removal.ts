@@ -6,7 +6,14 @@ import { focusComposer } from './focus';
 import { fill, strings } from './strings';
 import type { Store } from './store.svelte';
 import { undo } from './undo.svelte';
-import { workspace } from './workspace.svelte';
+import { machineName, workspace } from './workspace.svelte';
+
+/** A paired device has no list of deleted conversations: it names the machine whose Settings hold it. */
+function restoreWhere(store: Store): string | null {
+  if (store.owner) return null;
+  const machine = workspace.machines.find((m) => m.store === store);
+  return machine ? machineName(machine) : store.core?.hostname ?? strings.machines.local;
+}
 
 export function canDeleteThread(thread: ThreadSummary): boolean {
   return !thread.parentThreadId && !thread.agentSessionId;
@@ -29,10 +36,11 @@ export async function deleteThread(store: Store, thread: ThreadSummary): Promise
     // Offline before the settings arrived: the retention is unknown, so say why nothing was deleted.
     if (!settings) { store.error = strings.connection.unavailable; return false; }
     const days = settings.threadDeletionRetentionDays ?? DEFAULT_THREAD_DELETION_RETENTION_DAYS;
-    const s = strings.sidebar;
+    const s = strings.sidebar, where = restoreWhere(store);
+    const retention = days === 0 ? s.deleteThreadForever : days === 1 ? s.deleteThreadDay : fill(s.deleteThreadDays, { count: String(days) });
     const choice = await confirm.choose({
       title: fill(s.deleteThreadTitle, { title: thread.title }),
-      body: days === 0 ? s.deleteThreadForever : days === 1 ? s.deleteThreadDay : fill(s.deleteThreadDays, { count: String(days) }),
+      body: `${retention} ${where === null ? s.deleteThreadRestore : fill(s.deleteThreadRestoreDevice, { machine: where })}`,
       confirmLabel: strings.common.delete, cancelLabel: strings.common.cancel, danger: true,
       ...(thread.archived ? {} : { altLabel: s.archive }),
     });
@@ -43,7 +51,9 @@ export async function deleteThread(store: Store, thread: ThreadSummary): Promise
   if (!(await store.removeThread(thread.id))) return false;
   // An incognito conversation is erased by the core: there is nothing to bring back.
   if (thread.incognito) { await tick(); focusComposer(); return true; }
-  undo.offer(fill(strings.sidebar.deletedToast, { title: thread.title }), async () => {
+  const where = restoreWhere(store);
+  const toast = where === null ? fill(strings.sidebar.deletedToast, { title: thread.title }) : fill(strings.sidebar.deletedToastDevice, { title: thread.title, machine: where });
+  undo.offer(toast, async () => {
     if (!(await store.restoreDeletedThread(thread.id))) throw new Error(store.error ?? strings.connection.unavailable);
     await workspace.select(store, thread.id);
   }, { session: store.core ? { store, startedAt: store.core.startedAt } : undefined });

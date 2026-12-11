@@ -209,10 +209,15 @@ export const strings = {
     archive: 'Archive',
     deleteUnavailable: 'Update Boite on the machine hosting this conversation to delete it. The conversation has been kept.',
     deleteThreadTitle: 'Delete "{title}"?',
-    deleteThreadForever: 'This machine keeps deleted conversations indefinitely, until you permanently delete them. Restore them from Deleted conversations, in Settings, General.',
-    deleteThreadDay: 'This machine keeps deleted conversations for 1 day, then permanently deletes their history. Restore them until then from Deleted conversations, in Settings, General.',
-    deleteThreadDays: 'This machine keeps deleted conversations for {count} days, then permanently deletes their history. Restore them until then from Deleted conversations, in Settings, General.',
+    deleteThreadForever: 'This machine keeps deleted conversations indefinitely, until you permanently delete them.',
+    deleteThreadDay: 'This machine keeps deleted conversations for 1 day, then permanently deletes their history.',
+    deleteThreadDays: 'This machine keeps deleted conversations for {count} days, then permanently deletes their history.',
+    /** Follows the retention sentence: where deleted conversations come back. */
+    deleteThreadRestore: 'Restore them from Deleted conversations, in Settings, General.',
     deletedToast: 'Deleted "{title}". Restore it from Deleted conversations, in Settings, General.',
+    /** The same two on a paired device, whose Settings have no list of deleted conversations: the machine hosting it has. */
+    deleteThreadRestoreDevice: 'Restore them from Deleted conversations, in Settings, General, on {machine}.',
+    deletedToastDevice: 'Deleted "{title}". Restore it from Deleted conversations, in Settings, General, on {machine}.',
     /** The toast after an archive, with its way back: the button and Ctrl+Z. */
     archivedToast: 'Archived "{title}"',
     undo: 'Undo',

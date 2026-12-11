@@ -357,7 +357,8 @@ The time must be in the future and within a year.
   Settings, General on desktop and Settings, General, Archived threads on
   a phone. Pick a machine in Archived threads to change its retention settings.
   On a paired phone, use Undo in the confirmation toast immediately after
-  deleting a conversation.
+  deleting a conversation; later, restore it from the machine the dialog and
+  the toast name.
 - Once a mode is picked in Conversation storage, it replaces Keep deleted
   conversations for: see [Conversation storage](#conversation-storage).
 - Archive project takes a project out of the list. Its threads keep running,

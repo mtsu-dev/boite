@@ -198,7 +198,7 @@ test.each([0, 12])('deletion shows the owning machine’s retention (%s days) an
   try {
     expect(confirm.current?.body).toContain(days === 0 ? 'indefinitely' : '12 days');
     // It names where they come back.
-    expect(confirm.current?.body).toContain('Deleted conversations, in Settings, General');
+    expect(confirm.current?.body).toContain('Deleted conversations, in Settings, General.');
     expect(confirm.current?.altLabel).toBe(strings.sidebar.archive);
   } finally { confirm.answer('alt'); await removal; }
   expect(await store.client!.call('threads.deleted', {})).toEqual([]);
@@ -211,9 +211,13 @@ test('a paired phone deletes a conversation and undo brings it back', async () =
   store.attach(new FakeClient({ delayMs: 0, principal: 'session' }));
   await store.connect();
   expect(store.owner).toBe(false);
-  vi.spyOn(confirm, 'choose').mockResolvedValue('confirm');
+  const choose = vi.spyOn(confirm, 'choose').mockResolvedValue('confirm');
   expect(await deleteThread(store, store.threads.find(t => t.id === 't-trace')!)).toBe(true);
   expect(store.threads.some(t => t.id === 't-trace')).toBe(false);
+  // Its own Settings have no list of deleted conversations: both lines name the machine that has it.
+  const host = store.core!.hostname;
+  expect(choose.mock.calls[0]![0].body).toContain(`in Settings, General, on ${host}.`);
+  expect(undo.current?.message).toContain(`in Settings, General, on ${host}.`);
   await undo.take();
   expect(store.threads.some(t => t.id === 't-trace')).toBe(true);
   expect(store.error).toBeNull();
