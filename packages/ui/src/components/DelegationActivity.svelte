@@ -5,6 +5,7 @@
   import { fill, strings } from '../lib/strings';
   import { agentModel, agentProgress, askingAgents, teamProgress } from '../lib/delegation-progress';
   import { openAgent } from '../lib/open-agent';
+  import { revealFold } from '../lib/fold-reveal';
   import { agentFailure } from '../lib/failure-cause';
   import { wordFit } from '../lib/word-fit';
   import ActivityCard from './ActivityCard.svelte';
@@ -53,10 +54,17 @@
   let more = $derived(agents.length - marks.length);
 
   let expanded = $state(false);
+  /** Unfolded at the bottom of the chat, its rows would open under the message box: the chat follows them (lib/fold-reveal.ts). */
+  let stopReveal: (() => void) | undefined;
+  function toggle(header: HTMLElement): void {
+    stopReveal?.();
+    expanded = !expanded;
+    stopReveal = expanded ? revealFold(header) : undefined;
+  }
 </script>
 
 <ActivityCard live={team.active} tone={rows.some(row => row.state === 'failed') ? 'failed' : rows.some(row => row.state === 'done') ? 'done' : undefined} heading={agents.length === 1 ? strings.delegation.groupOne : fill(strings.delegation.group, { count: String(agents.length) })}
-  timing={team} {expanded} onclick={() => { expanded = !expanded; }} data-testid="delegation-activity" data-count={agents.length} progressTestId="delegation-progress">
+  timing={team} {expanded} onclick={(event) => toggle(event.currentTarget)} data-testid="delegation-activity" data-count={agents.length} progressTestId="delegation-progress">
   {#snippet mark()}
     <span class="stack">
       {#each marks as agent (agent.thread.id)}<span class="logo"><ProviderLogo providerId={agent.thread.providerId} size={16} /></span>{/each}

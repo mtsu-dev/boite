@@ -117,3 +117,26 @@ test('a subagent row names its model and reasoning level, as the dock and the pa
   // Without a level of its own, the model's default reads, as in the dock.
   expect(rows[1]!.querySelector('[data-testid=delegation-agent-effort]')?.textContent).toBe('Medium');
 });
+
+test('unfolded at the bottom of the chat, the card scrolls the chat so its rows show above the message box', () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+  vi.stubGlobal('cancelAnimationFrame', () => { frames.length = 0; });
+  try {
+    const store = { pendingQuestions: [], pendingPermissions: [], subagentQuestions: () => [], modelOf: () => null } as unknown as Store;
+    const chat = document.createElement('div');
+    chat.style.overflowY = 'auto';
+    document.body.append(chat);
+    running = mount(DelegationActivity, { target: chat, props: { store, agents: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => agent(`t-${id}`, `Child ${id}`, { status: 'done' })) } });
+    flushSync();
+    // The card's head sits at the chat's foot: its rows open 180 px under the edge.
+    chat.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+    const card = document.querySelector<HTMLElement>('[data-testid=delegation-activity]')!;
+    card.parentElement!.getBoundingClientRect = () => new DOMRect(0, 260 - chat.scrollTop, 400, 220);
+    chat.scrollTo = ((options: ScrollToOptions) => { chat.scrollTop = options.top ?? 0; }) as typeof chat.scrollTo;
+    card.click();
+    flushSync();
+    for (const callback of frames.splice(0)) callback(performance.now());
+    expect(chat.scrollTop).toBe(180);
+  } finally { vi.unstubAllGlobals(); }
+});
