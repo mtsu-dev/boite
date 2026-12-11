@@ -33,3 +33,24 @@ test('Escape shuts a panel lying over the chat, and leaves a docked one and a fi
   escape(document.body, store);
   expect(store.panelOpen).toBe(false);
 });
+
+test('Escape leaves Settings as its back chevron does, but not from a field or a key another control took', async ({ ready }) => {
+  const { store } = await ready();
+  store.showSettings('appearance');
+  store.sidebarCollapsed = true;
+
+  // A field keeps its Escape: an edit is never lost with the page.
+  const field = document.body.appendChild(document.createElement('input'));
+  escape(field, store);
+  expect(store.page).toBe('settings');
+
+  // A menu, a recorder or a dialog that answered the key first.
+  const menu = document.body.appendChild(document.createElement('div'));
+  menu.addEventListener('keydown', (event) => event.preventDefault());
+  escape(menu, store);
+  expect(store.page).toBe('settings');
+
+  escape(document.body, store);
+  expect(store.page).toBe('chat');
+  expect(store.sidebarCollapsed).toBe(false);
+});

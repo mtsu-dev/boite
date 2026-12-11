@@ -66,7 +66,8 @@ the bar. Press an item to see what you wrote.
 Settings, General, Agent replies, Checklist model picks the model, and its
 effort when the model offers levels. Automatic picks Opus at medium or Sol at
 high, the conversation's own agent first, and falls back to the
-conversation's own model. Only the owner sees this setting.
+conversation's own model; with neither model here, the menu says so under
+Automatic. Only the owner sees this setting.
 
 ## Automatic goals
 

@@ -60,6 +60,8 @@ test('the keybindings file moves a chord, takes one away, and the Keyboard page 
   await waitFor(() => document.querySelector('[data-testid=settings-tab-keyboard]') !== null);
   query<HTMLButtonElement>('[data-testid=settings-tab-keyboard]').click();
   await waitFor(() => document.querySelector('[data-testid=keyboard-page]') !== null);
+  // The shortcuts are the machine's file, read by the app, never an agent's setting.
+  expect(query('[data-testid=settings-scope]').textContent?.trim()).toMatch(/^Shortcuts saved on /);
   const keyOf = (id: string) =>
     query(`[data-testid=keybinding-row][data-command=${id}] [data-testid=keybinding-key]`).textContent?.trim();
   expect(keyOf('theme-light')).toBe('Ctrl+Shift+L');
@@ -350,4 +352,20 @@ test('Voice is a peer of General in the App family on a desktop: its nav entry o
   expect(query('[data-testid=settings-tab-general]').getAttribute('aria-current')).toBeNull();
   query<HTMLButtonElement>('[data-testid=settings-back]').click();
   await waitFor(() => document.querySelector('[data-testid=settings]') === null);
+});
+
+test('Escape in the search empties it first, then leaves Settings for the threads', async ({ app: _app }) => {
+  query<HTMLButtonElement>('[data-testid=nav-settings]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null);
+  const field = query<HTMLInputElement>('[data-testid=settings-search]');
+  field.value = 'font';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => document.querySelector('[data-testid=settings-search-results]') !== null);
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await waitFor(() => field.value === '');
+  expect(store.page).toBe('settings');
+
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await waitFor(() => document.querySelector('[data-testid=settings]') === null);
+  expect(store.page).toBe('chat');
 });

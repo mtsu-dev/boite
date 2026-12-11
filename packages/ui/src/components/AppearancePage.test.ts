@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ setZoom: () => Promise.resolve() }) }));
 import { strings } from '../lib/strings';
@@ -102,6 +102,26 @@ for (const phone of [false, true]) {
     } finally { restore(); }
   });
 }
+
+test('the second click of a double click on "All themes" lands on the palette revealed under it and picks nothing', () => {
+  for (const match of appCss().matchAll(/(--palette-[\w-]+):\s*(#[0-9a-f]{6});/gi)) {
+    document.documentElement.style.setProperty(match[1]!, match[2]!.replace(/^#(.)\1(.)\2(.)\3$/i, '#$1$2$3'));
+  }
+  onTestFinished(() => document.documentElement.removeAttribute('style'));
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const click = (testid: string, detail: number) => document.querySelector(`[data-testid=${testid}]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+  click('palette-all', 1);
+  flushSync();
+  click('palette-nord', 2);
+  flushSync();
+  expect(pressed('palette-default')).toBe('true');
+  expect(pressed('palette-nord')).toBe('false');
+  // A click of its own still picks it.
+  click('palette-nord', 1);
+  flushSync();
+  expect(pressed('palette-nord')).toBe('true');
+});
 
 test('with the palette in use past the first row, "All themes" focuses the first palette it revealed', async () => {
   // The real palette tokens, which jsdom cannot load from app.css, so each preset is its own colors.

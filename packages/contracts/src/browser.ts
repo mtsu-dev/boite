@@ -424,6 +424,8 @@ export function browserCookiesError(cookies: unknown): string | null {
 
 type BrowserActionChecks = { [Kind in BrowserAction['kind']]: (action: BrowserAction & { kind: Kind }) => string | null };
 const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max;
+/** A profile name or id, counted in characters as seen: an emoji is one. */
+const profileRef = (value: unknown) => typeof value === 'string' && value !== '' && [...value].length <= BROWSER_PROFILE_NAME_MAX;
 
 function checkRecordingStart(action: BrowserAction & { kind: 'recording-start' }): string | null {
   if (action.indicators !== undefined && typeof action.indicators !== 'boolean') return 'recording indicators must be a boolean';
@@ -459,7 +461,7 @@ function checkSnapshot(action: BrowserAction & { kind: 'snapshot' }): string | n
 }
 
 function checkOpenUrl(action: BrowserAction & { kind: 'open' | 'navigate' }): string | null {
-  if (action.kind === 'open' && action.profile !== undefined && !text(action.profile, BROWSER_PROFILE_NAME_MAX)) return `browser profile must be a profile name or id of 1 to ${BROWSER_PROFILE_NAME_MAX} characters, default or private`;
+  if (action.kind === 'open' && action.profile !== undefined && !profileRef(action.profile)) return `browser profile must be a profile name or id of 1 to ${BROWSER_PROFILE_NAME_MAX} characters, default or private`;
   if (action.kind === 'open' && action.reuse !== undefined && typeof action.reuse !== 'boolean') return 'browser open reuse must be a boolean';
   if (action.kind === 'open' && action.manual !== undefined && typeof action.manual !== 'boolean') return 'browser open manual must be a boolean';
   if (text(action.url, 16384) && /^https?:\/\/[^\s/?#]+(?:[/?#][^\s]*)?$/i.test(action.url)) return null;
@@ -525,7 +527,7 @@ const ACTION_CHECKS: BrowserActionChecks = {
   'status': checkNoInput,
   'profiles': checkNoInput,
   'profile-add': action => browserProfileNameError(action.name),
-  'profile-switch': action => text(action.profile, BROWSER_PROFILE_NAME_MAX) ? null : 'choose a browser profile from browser profiles',
+  'profile-switch': action => profileRef(action.profile) ? null : 'choose a browser profile from browser profiles',
   'show': checkNoInput,
   'screenshot': checkNoInput,
   'close': checkNoInput,
@@ -640,7 +642,7 @@ export function browserProfileIdError(id: unknown): string | null {
 /** What a profile's name must be: it is found by name, so `default` and `private` stay keywords. */
 export function browserProfileNameError(name: unknown): string | null {
   const trimmed = typeof name === 'string' ? name.trim() : '';
-  if (!trimmed || trimmed.length > BROWSER_PROFILE_NAME_MAX || /[\u0000-\u001f]/.test(trimmed) || [DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE].includes(trimmed.toLowerCase())) {
+  if (!trimmed || [...trimmed].length > BROWSER_PROFILE_NAME_MAX || /[\u0000-\u001f]/.test(trimmed) || [DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE].includes(trimmed.toLowerCase())) {
     return `a browser profile name is 1 to ${BROWSER_PROFILE_NAME_MAX} characters other than default or private`;
   }
   return null;

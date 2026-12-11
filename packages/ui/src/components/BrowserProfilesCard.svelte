@@ -59,8 +59,11 @@
    * A name past the limit says so while it is typed: a field that stopped
    * taking keys cut a long name mid-word without a word.
    */
-  const tooLong = (name: string): string => name.trim().length > BROWSER_PROFILE_NAME_MAX
-    ? fill(s.nameTooLong, { count: String(name.trim().length), max: String(BROWSER_PROFILE_NAME_MAX) }) : '';
+  /** Counted in characters as seen, so an emoji is one, as the machine counts it (contracts/src/browser.ts). */
+  const tooLong = (name: string): string => {
+    const count = [...name.trim()].length;
+    return count > BROWSER_PROFILE_NAME_MAX ? fill(s.nameTooLong, { count: String(count), max: String(BROWSER_PROFILE_NAME_MAX) }) : '';
+  };
   let draftTooLong = $derived(tooLong(draft));
   let renameTooLong = $derived(renaming === null ? '' : tooLong(renamed));
   let ready = $derived(browserProfiles.source?.settings != null);

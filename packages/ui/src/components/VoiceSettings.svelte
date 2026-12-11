@@ -124,6 +124,19 @@
     finally { busy = false; }
   }
 
+  /**
+   * The engine last clicked, until its write lands: it shows at once and a
+   * second click during a slow write queues behind it (`apply`) instead of
+   * landing on a disabled button. A refusal puts the saved one back.
+   */
+  let wantedEngine = $state<SpeechConfig['engine'] | null>(null);
+  const engine = $derived(wantedEngine ?? config?.engine);
+  function pickEngine(next: SpeechConfig['engine']) {
+    if (engine === next) return;
+    wantedEngine = next;
+    void apply({ engine: next }).finally(() => { if (wantedEngine === next) wantedEngine = null; });
+  }
+
   async function manage<M extends 'speech.install' | 'speech.installCancel' | 'speech.uninstall'>(method: M, params: { model?: string; url?: string } = {}, fail = (text: string) => { error = text; }): Promise<boolean> {
     if (!store.client) return false;
     busy = true; error = '';
@@ -307,13 +320,13 @@
         {#snippet actions()}<PolicyLock {store} keys={['dictation']} />{/snippet}
         {#snippet control()}
         {#if phone.current}
-          <ChoiceSelect row label={strings.speech.engine} value={config!.engine} testid="voice-engine-current" optionTestid={(id) => `voice-${id}`}
+          <ChoiceSelect row label={strings.speech.engine} value={engine} testid="voice-engine-current" optionTestid={(id) => `voice-${id}`}
             options={[{ id: 'local' as const, name: strings.speech.local, disabled: busy || off }, { id: 'api' as const, name: strings.speech.api, disabled: busy || dictation !== null }]}
-            onpick={(engine) => { if (config!.engine !== engine) void apply({ engine }); }} />
+            onpick={pickEngine} />
         {:else}
         <div class="segmented" role="radiogroup" aria-label={strings.speech.engine}>
-          <button type="button" role="radio" class:on={config!.engine === 'local'} aria-checked={config!.engine === 'local'} tabindex={config!.engine === 'local' ? 0 : -1} onkeydown={stepChoice} data-testid="voice-local" disabled={busy || off} onclick={() => { if (config!.engine !== 'local') void apply({ engine: 'local' }); }}><span class="ui-label">{strings.speech.local}</span></button>
-          <button type="button" role="radio" class:on={config!.engine === 'api'} aria-checked={config!.engine === 'api'} tabindex={config!.engine === 'api' ? 0 : -1} onkeydown={stepChoice} data-testid="voice-api" disabled={busy || dictation !== null} onclick={() => { if (config!.engine !== 'api') void apply({ engine: 'api' }); }}><span class="ui-label">{strings.speech.api}</span></button>
+          <button type="button" role="radio" class:on={engine === 'local'} aria-checked={engine === 'local'} tabindex={engine === 'local' ? 0 : -1} onkeydown={stepChoice} data-testid="voice-local" disabled={off} onclick={() => pickEngine('local')}><span class="ui-label">{strings.speech.local}</span></button>
+          <button type="button" role="radio" class:on={engine === 'api'} aria-checked={engine === 'api'} tabindex={engine === 'api' ? 0 : -1} onkeydown={stepChoice} data-testid="voice-api" disabled={dictation !== null} onclick={() => pickEngine('api')}><span class="ui-label">{strings.speech.api}</span></button>
         </div>
         {/if}
         {/snippet}
@@ -331,7 +344,7 @@
       </SettingField>
     </section>
 
-    {#if config.engine === 'local'}
+    {#if engine === 'local'}
       <SettingsSection testid="voice-models" title={strings.speech.model} info={strings.speech.modelHint}>
         {#if status.models}
         <div class="models" role="radiogroup" aria-label={strings.speech.model}>

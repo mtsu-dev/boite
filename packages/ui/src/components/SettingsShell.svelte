@@ -244,11 +244,13 @@
    */
   const scopes = providePageScope(new PageScope(() => pageScopeOf(tab), () => (scopePicks ? scopePicker : undefined)));
   let scopeKind = $derived(scopes.line ?? (scopePicks && !scopes.hasMachineCard ? 'machine' : null));
+  /** The shortcuts are the machine's file, which the app reads: no agent setting there. */
+  let scopeTemplate = $derived(tab === 'keyboard' ? strings.settings.scopeShortcuts : strings.settings.scopeMachine);
   let scope = $derived.by((): string | null => {
     if (scopeKind === 'device') return strings.settings.scopeDevice;
     if (scopeKind !== 'machine') return null;
     const machine = workspace.machines.find((m) => m.store === target);
-    return machine ? fill(strings.settings.scopeMachine, { machine: machineName(machine) }) : null;
+    return machine ? fill(scopeTemplate, { machine: machineName(machine) }) : null;
   });
 
   /**
@@ -425,6 +427,12 @@
       event.preventDefault();
       event.stopPropagation();
       query = '';
+    } else if (event.key === 'Escape' && !event.isComposing) {
+      // Settings opens with the keyboard in this field: an empty one leaves, as Escape does elsewhere on the page (lib/app-keys.ts).
+      event.preventDefault();
+      event.stopPropagation();
+      store.showChat();
+      store.sidebarCollapsed = false;
     }
   }
 
@@ -531,7 +539,7 @@
         <div class="found">{@render searchResults()}</div>
       {:else}
         <header class="screen" data-testid="settings-crumb">
-          <SettingsPageHeader {title} page={tab} {scope} kind={scopeKind} picker={scopePicks ? scopePicker : undefined}
+          <SettingsPageHeader {title} page={tab} {scope} {scopeTemplate} kind={scopeKind} picker={scopePicks ? scopePicker : undefined}
             actions={tab === 'voice' ? voicePolicy : undefined} />
           {#snippet voicePolicy()}<PolicyLock store={target} keys={['dictation']} />{/snippet}
         </header>
