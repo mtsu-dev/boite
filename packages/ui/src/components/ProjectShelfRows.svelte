@@ -5,7 +5,7 @@
   import { archiveProjectWithUndo, projectMenu } from '../lib/project-menu';
   import { projectKey, type ProjectEntry } from '../lib/project-view.svelte';
   import type { Store } from '../lib/store.svelte';
-  import { archiveCount, projectGroupOpen, toggleProjectGroup, type ProjectShelfKind } from '../lib/project-threads.svelte';
+  import { archiveCount, byProjectName, projectGroupOpen, toggleProjectGroup, type ProjectShelfKind } from '../lib/project-threads.svelte';
   import { fill, strings } from '../lib/strings';
   import { dropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
   import { workspace, type Machine } from '../lib/workspace.svelte';
@@ -48,7 +48,7 @@
   let busy = $state<string | null>(null);
 
   /** One list by name, a machine's label settling a tie: the header's icon says where each lives. */
-  let rows = $derived(projects.slice().sort((a, b) => projectName(a.project).localeCompare(projectName(b.project)) || a.machine.label.localeCompare(b.machine.label)));
+  let rows = $derived(projects.slice().sort(byProjectName));
 
   const key = (machine: Machine, project: Project) => dropKey(machine.id, project.id);
 
