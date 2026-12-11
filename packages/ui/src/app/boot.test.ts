@@ -1,5 +1,5 @@
 import { flushSync } from 'svelte';
-import { expect, vi } from 'vitest';
+import { expect, onTestFinished, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
 import { work } from '../lib/work-prefs.svelte';
 import { projectThreadView } from '../lib/project-threads.svelte';
@@ -141,6 +141,10 @@ test('a notification link to a thread that is gone lands on the usual draft', as
 });
 
 test('New thread opens a draft and the first send creates the thread titled from the prompt', async ({ app: _app }) => {
+  const scrolled: Element[] = [];
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+  onTestFinished(() => { Element.prototype.scrollIntoView = scroll; });
 
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
@@ -158,6 +162,8 @@ test('New thread opens a draft and the first send creates the thread titled from
   await waitFor(() => store.openThread !== null && store.draft === null);
   expect(store.openThread?.title).toBe('Rename the scheduler caps');
   expect(store.threads.length).toBe(5);
+  // Its row comes into view, wherever the list stood.
+  await waitFor(() => scrolled.some(row => row.getAttribute('data-thread-id') === store.openThread?.id));
   await waitFor(() => store.openThread?.messages.length === 2);
   expect(store.openThread?.messages[0]?.role).toBe('user');
 });

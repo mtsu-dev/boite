@@ -91,6 +91,15 @@
   });
   const foldLabel = $derived(contactsRail.folded ? strings.contacts.rail.show : strings.contacts.rail.hide);
   $effect(() => { if (showRows && scrollRoot) void tick().then(() => { if (scrollRoot && showRows) scrollRoot.scrollTop = savedScroll; }); });
+  /** The open thread's id alone: a reply that updates the thread must not pull the list back to it. */
+  const openId = $derived(store.openThread?.id ?? null);
+  // A thread just opened, a first message's new one included, brings its row into view: at the narrowest window it
+  // could land under the fold. A row already in sight does not move.
+  $effect(() => {
+    const id = openId;
+    if (id === null) return;
+    void tick().then(() => scrollRoot?.querySelector(`[data-testid=thread-row][data-thread-id="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: 'nearest' }));
+  });
   /** The clock the rows' times read: a minute's precision is all they show. */
   const now = $derived(minuteClock.now);
   let machines = $derived(workspace.machinesOr(store));
