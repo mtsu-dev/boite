@@ -325,20 +325,12 @@
   <ComposerOptions bind:this={options} worktree={!answering && store.draft && draftRepository ? store.draft.worktree : null} {canAttach} attachKey={store.keyLabel('composer-attach')} onattach={() => picker?.click()} onattachfolder={folders ? () => folderPicker?.click() : undefined} onworktree={() => store.setDraftWorktree(!store.draft?.worktree)} {onmention} {oncommand} />
   {/key}
   <!-- The model chip stays named while the box answers a question: the next turn runs on it. -->
-  <!-- One row on a phone as on a desktop: what runs the turn (model, effort), then how it runs (permission) with the context at the end. -->
+  <!-- One row on a phone as on a desktop: what runs the turn (model, its sign-in, effort), then how it runs (permission) with the context at the end. -->
   <div class="chips" {@attach fitChipWords}>
     <div class="line runs">
     <!-- A bot's model is its own setting: a pick saves it there, as its settings page does. -->
     <ModelPicker bind:this={chip} {store} {choice} disabled={picking} readonly={botLocked} hint={botHint} onpick={pick} />
-    {#if choice && (effortLevels.length > 0 || speeds.length > 0)}
-      <!-- The effort is a slider of its own, read at rest: its level, the bolt while fast is on. -->
-      <EffortSlider bind:this={slider} levels={effortLevels} active={activeEffort} onpick={pickEffort} ondefault={agentDefault ? () => pickEffort(null) : undefined} {speeds} speed={speedOptions.speed} onspeed={(id) => void pick(speedOptions.pick(id))} readonly={botLocked} disabled={waking} hint={botHint} />
-    {/if}
-    </div>
-    <div class="line how">
-    {#if choice && modes.length > 0}
-      <PermissionChip items={modeChoices} active={displayedMode} onpick={pickMode} disabled={picking} readonly={botLocked} hint={botHint} />
-    {/if}
+    <!-- What keeps the model from running sits on its line: a narrow box never sends it to the next row alone. -->
     {#if signedOut && store.owner}
       <button type="button" class="ui-chip signed-out" data-testid="composer-reconnect" data-preload-view="connect" title={fill(strings.connect.signedOut, { provider: provider?.name ?? '' })} onclick={() => store.openConnect(signedOut.providerId, signedOut.id)}><span class="ui-label">{strings.connect.reconnect}</span></button>
     {/if}
@@ -349,6 +341,15 @@
       {:else}
         <span class="ui-chip signed-out" data-testid="composer-provider-off" title={sentence} aria-label={sentence}><span class="ui-label">{strings.providerSettings.off}</span></span>
       {/if}
+    {/if}
+    {#if choice && (effortLevels.length > 0 || speeds.length > 0)}
+      <!-- The effort is a slider of its own, read at rest: its level, the bolt while fast is on. -->
+      <EffortSlider bind:this={slider} levels={effortLevels} active={activeEffort} onpick={pickEffort} ondefault={agentDefault ? () => pickEffort(null) : undefined} {speeds} speed={speedOptions.speed} onspeed={(id) => void pick(speedOptions.pick(id))} readonly={botLocked} disabled={waking} hint={botHint} />
+    {/if}
+    </div>
+    <div class="line how">
+    {#if choice && modes.length > 0}
+      <PermissionChip items={modeChoices} active={displayedMode} onpick={pickMode} disabled={picking} readonly={botLocked} hint={botHint} />
     {/if}
     {#if showContext}
       <!-- The context is its own quiet item of the row, after the chips that set something; a draft shows it empty. -->
