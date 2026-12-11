@@ -303,7 +303,7 @@
       <span class="total" data-testid="changes-count">{strings.changes.loading}</span>
     {/if}
     <span class="spacer"></span>
-    {#if status}<DiffOptions split={codeWidth >= SPLIT_MIN_WIDTH} branch={own ? undefined : { name: status.branch ?? strings.changes.noBranch, title: branchTitle, hint: tracking || undefined }} />{/if}
+    {#if status && changes.length > 0}<DiffOptions split={codeWidth >= SPLIT_MIN_WIDTH} branch={own ? undefined : { name: status.branch ?? strings.changes.noBranch, title: branchTitle, hint: tracking || undefined }} />{/if}
     {#if reviewable}
       <button
         type="button"
@@ -333,7 +333,7 @@
   <div class="detail" bind:this={body} bind:clientWidth={codeWidth} onwheel={release} ontouchstart={release} onpointerdown={release} onkeydown={release}>
     {#if error}
       <p class="empty" role="status" data-testid="changes-error">{error}</p>
-    {:else if status && own}
+    {:else if status && own && entries.length > 0}
       <p class="notice" data-testid="changes-own">{strings.changes.agentChanges}</p>
     {/if}
     {#if !error && status && status.changes.length === 0 && entries.length === 0}

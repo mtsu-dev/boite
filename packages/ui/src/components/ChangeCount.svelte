@@ -14,7 +14,8 @@
   .change-count { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .added { color: var(--color-success); }
   .removed { color: var(--color-danger); }
-  /* In a panel strip short of room (RightPanel.svelte): "7, +16 −7", then the lines alone when there are lines. */
-  :global(.surface-head.tighter) .word { display: none; }
+  /* In a panel strip short of room (RightPanel.svelte): "7, +16 −7", then the lines alone when there are lines.
+     A count with no lines beside it keeps its word: a bare "0" reads as nothing. */
+  :global(.surface-head.tighter) .files:not(:last-child) .word { display: none; }
   :global(.surface-head.tightest) .files:not(:last-child) { display: none; }
 </style>
