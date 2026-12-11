@@ -208,6 +208,8 @@ there. A step's result is collected once its worktree is kept or removed.
 | Limit | Default | Maximum |
 | --- | --- | --- |
 | Steps in a plan | | 32 |
+| Plan `name` | | 80 characters |
+| Step `id` (a letter, then letters, digits, `_` or `-`) | | 32 characters |
 | Executions in a run, fan-out and loop rounds included (`maxSteps`) | 24 | 64 |
 | Rounds of a loop (`repeat.max`), the first included | 3 | 10 |
 | Executions running at once (`maxConcurrent`) | 3 | 8 |
@@ -215,6 +217,11 @@ there. A step's result is collected once its worktree is kept or removed.
 | Task after substitution | | 12,000 characters |
 | Final answer kept per execution | | 4,000 characters |
 | Structured output | | 16,000 characters of JSON |
+
+`checkPlan` (`packages/contracts/src/workflow-plan.ts`) refuses a step field
+outside the step schema, naming it, and a plan with more steps than its
+`maxSteps`: every step runs at least once, so its last steps would fail at run
+time.
 
 `maxConcurrent` controls this run. The team adds no concurrency or turn quota.
 For a plan containing shared-compute steps, the default and maximum concurrency

@@ -15,7 +15,9 @@ first.
    changed file of the parser, fixes what the reviews confirm, then writes a
    report".
 2. The agent writes the plan and starts it. Boite checks the whole plan before
-   anything starts, and refuses a bad one with the field named.
+   anything starts, and refuses a bad one with the field named: a field a
+   step does not know, such as a misspelled one, or more steps than the run's
+   execution limit allows.
 3. The run opens in the Subagents tab of the [right panel](panel.md), and the
    chat shows a Workflow card where it started, with its status, steps done out
    of the total and the elapsed time. Each run's row in the Subagents tab also
@@ -97,13 +99,16 @@ output. Back to the graph returns to the run.
 A plan can be kept as a template under a name and started again later.
 Templates are saved, listed and started by the agent from the command line,
 not from the panel: ask the agent to save the plan, or to start a template by
-name. An agent never replaces a template already saved under that name.
+name. An agent never replaces a template already saved under that name. A
+save of yours under a used name replaces that template and says so.
 
 ## Limits
 
 | Limit | Default | Maximum |
 | --- | --- | --- |
 | Steps in a plan | | 32 |
+| A plan's name | | 80 characters |
+| A step's ID: a letter, then letters, digits, `_` or `-` | | 32 characters |
 | Executions in a run, items and loop rounds included | 24 | 64 |
 | Rounds of a loop, the first included | 3 | 10 |
 | Executions running at once | 3 | 8 |

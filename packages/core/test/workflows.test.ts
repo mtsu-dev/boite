@@ -178,6 +178,12 @@ test('plans are refused by field before anything starts', async () => {
   expect(await thrown(bad({ name: 'x', steps: [{ id: 'a', profile: 'fast', task: 't', when: { path: 'a.b', equals: 1, empty: true } }] }))).toThrow('exactly one of');
   expect(await thrown(bad({ name: 'x', limits: { maxSteps: 500 }, steps: [{ id: 'a', profile: 'fast', task: 't' }] }))).toThrow('limits.maxSteps: expected an integer from 1 to 64');
   expect(await thrown(bad({ name: 'x', steps: [{ id: 'a', profile: 'fast', task: 't', context: { drop: ['memory'] } }] }))).toThrow('steps[0].context.drop: expected a list of instructions, guides, mcp, hooks');
+  // A misspelled field would be dropped and the step run without it.
+  expect(await thrown(bad({ name: 'x', steps: [{ id: 'a', task: 't', ouptut: { n: 'number' } }] }))).toThrow('steps[0].ouptut: not a step field; expected one of id, task,');
+  // Each step runs at least once: more steps than the default 24 executions fail at check, naming the field to add.
+  const many = Array.from({ length: 25 }, (_, i) => ({ id: `s${i}`, task: 't' }));
+  expect(await thrown(bad({ name: 'x', steps: many }))).toThrow('limits.maxSteps: the plan has 25 steps, over the limit of 24 executions per run; set "limits": { "maxSteps": 25 } or more, up to 64');
+  expect(await bad({ name: 'x', limits: { maxSteps: 25 }, steps: many })).toMatchObject({ levels: [many.map(s => s.id)] });
   expect(await bad(REVIEW)).toEqual({ levels: [['scan'], ['review'], ['fix'], ['report']] });
 });
 

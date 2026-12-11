@@ -33,7 +33,7 @@ enabled and paused, the pause blocks plan checks and new runs.
 }
 
 Fields of a step:
-  id        letters, digits, _ or -, starting with a letter
+  id        letters, digits, _ or -, starting with a letter, 32 at most
   task      the brief; {{step}}, {{step.field}}, {{item}}, {{index}} are filled in.
             The step sees only this text: name its files and how to verify.
   model     optional: provider/model from boite delegate models, any harness;
@@ -121,9 +121,8 @@ function value(output: unknown, result: string | null): string {
 
 type Print = (lines: string[], value: unknown) => void;
 
-// Workflow cores that retain retry conversations include these thread IDs.
-const previousAttempts = (instance: WorkflowInstance): string[] | undefined =>
-  (instance as WorkflowInstance & { previousAttempts?: string[] }).previousAttempts;
+/** The conversations of a retried execution's earlier attempts. */
+const previousAttempts = (instance: WorkflowInstance): string[] | undefined => instance.previousAttempts?.map(attempt => attempt.threadId);
 
 function showRun(run: WorkflowRun, selector: string | undefined, print: Print): void {
   const detailed = selector !== undefined;
@@ -256,8 +255,10 @@ export async function workflowCommand(client: CoreClient, threadId: string, rest
       const plan = source.startsWith('wfr_')
         ? (await client.call('workflows.get', { threadId, runId: source })).plan
         : readPlan(source, io.cwd, 'workflow save') as WorkflowPlan;
+      // The owner refreshes a template by its name: said, so a saved plan never goes unnoticed.
+      const earlier = (await client.call('workflows.templates.list', { threadId })).find(t => t.name === name.trim());
       const template = await client.call('workflows.templates.save', { threadId, name, plan });
-      print([`template: ${template.id}`, `name: ${template.name}`], template);
+      print([`template: ${template.id}`, `name: ${template.name}`, ...(earlier ? [`replaced: the plan of ${earlier.plan.steps.length} steps saved under this name`] : [])], template);
       return;
     }
     default:

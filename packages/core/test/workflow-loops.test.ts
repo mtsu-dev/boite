@@ -175,7 +175,7 @@ test('every round counts toward the run\'s execution limit', async () => {
   const run = await owner.call('workflows.start', { threadId, plan: { ...LOOP(5), limits: { maxSteps: 6 } }, requestId: 'limit' });
   const failed = await settled(h, threadId, run.id);
   // plan, then fix and review three times: the third review would be the seventh execution.
-  expect(failed.error).toBe('review: 1 executions would pass this run\'s limit of 6 (6 used); raise limits.maxSteps up to 64 or narrow the list');
+  expect(failed.error).toBe('review: 1 execution would pass this run\'s limit of 6 (6 used); raise limits.maxSteps up to 64');
 });
 
 test('loops and conditions are refused by field before anything starts', async () => {

@@ -131,7 +131,7 @@ export function openWorkflowNode(run: WorkflowRun, node: WorkflowNode, values: R
   const list = Array.isArray(items) ? items : null;
   const used = executionsUsed(run);
   const count = list?.length ?? 1;
-  if (used + count > run.limits.maxSteps) return finish('failed', `${count} executions would pass this run's limit of ${run.limits.maxSteps} (${used} used); raise limits.maxSteps up to ${WORKFLOW_LIMITS.maxSteps} or narrow the list`);
+  if (used + count > run.limits.maxSteps) return finish('failed', `${count} ${count === 1 ? 'execution' : 'executions'} would pass this run's limit of ${run.limits.maxSteps} (${used} used); raise limits.maxSteps up to ${WORKFLOW_LIMITS.maxSteps}${list ? ' or narrow the list' : ''}`);
   if (count === 0) {
     finish('done');
     closeLoop(run, node, now);
