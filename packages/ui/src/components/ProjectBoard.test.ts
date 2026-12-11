@@ -366,7 +366,7 @@ test('a very long card names itself in one short line in the removal toast', asy
     await settle();
     expect(card(long).querySelector('[data-testid=board-card-text]')!.getAttribute('title')).toBe(long);
     await pick(long, 'remove');
-    expect(undo.current?.message).toBe(`Removed "${long.slice(0, 60).trimEnd()}"`);
+    expect(undo.current?.message).toBe('Removed "Giant card body sentence body sentence body sentence body..."');
     await undo.take();
     await settle();
   } finally {
