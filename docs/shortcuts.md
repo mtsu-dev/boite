@@ -89,8 +89,10 @@ path when this device cannot open it. It maps command ids to keys, or to `null` 
 
 `mod` is Ctrl on Windows and Linux and Cmd on macOS. Each command's id shows
 on the Keyboard page. Boite applies a save at once, without a restart. Lines
-it cannot read appear under Refused on the Keyboard page, and the others still
-apply. A file that is not valid JSON applies nothing until you fix it.
+it cannot read appear under Shortcuts not applied. Each entry explains what
+went wrong. For a known command, choose Record another shortcut to try a
+different combination. Opening the page leaves the file alone. Other valid
+lines still apply. If the file contains invalid JSON, fix that first.
 
 ## What you cannot change
 

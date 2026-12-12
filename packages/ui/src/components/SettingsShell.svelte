@@ -569,6 +569,8 @@
 <style>
   /* The panel scrolls title, bar and page together, on one column. */
   .framed { scrollbar-gutter: stable both-edges; }
+  /* A card the page scrolls to lands below the pinned title, not under it. */
+  .framed:has(> .screen) { scroll-padding-top: calc(var(--settings-title) * 1.2 + var(--space-3) * 2 + var(--space-4)); }
   .framed > :global(.machine-bar) { padding: 24px var(--settings-gutter) 0; }
   .framed > :global(.page) { height: auto; overflow: visible; padding-top: 20px; }
   .framed > :global(.policy-banner) { margin: 24px var(--settings-gutter) 0; }
@@ -646,9 +648,26 @@
 
   .crumb { flex: 1; min-width: 0; }
   /* The screen's one title, at the top of its card in the settings column, one step over a card's. */
-  .screen { display: flex; flex-direction: column; align-items: flex-start; padding: var(--space-8) max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2)) 0; }
+  .screen { display: flex; flex-direction: column; align-items: flex-start; padding: var(--space-8) max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2)) var(--space-3); }
+  /* The title and its scope stay at the top while the page scrolls under them: the band above the title
+     scrolls away, a step of it stays. Over the card's own fades, on its ground. */
+  .screen { position: sticky; top: calc(var(--space-3) - var(--space-8)); z-index: 4; background: var(--color-background); }
+  @supports (animation-timeline: scroll()) {
+    .screen::after {
+      content: '';
+      position: absolute;
+      inset: 100% 0 auto;
+      height: var(--scroll-edge);
+      background: linear-gradient(to bottom, var(--color-background), transparent);
+      pointer-events: none;
+      opacity: 0;
+      animation: scroll-edge-in linear both;
+      animation-timeline: scroll(nearest block);
+      animation-range: 0 calc(var(--space-8) - var(--space-3));
+    }
+  }
   /* The first card's title follows the screen's title at the normal step, with no empty band between. */
-  .screen ~ :global(.page) { padding-top: var(--space-4); }
+  .screen ~ :global(.page) { padding-top: var(--space-1); }
   .screen ~ :global(.page > .card:first-child:has(> h2:first-child)),
   .screen ~ :global(.page > header:first-child + .card:has(> h2:first-child)) { margin-top: var(--card-head); }
 

@@ -9,7 +9,7 @@ import type { Store } from '../lib/store.svelte';
 import { chatPrefs, readChatPrefs } from '../lib/chat-prefs.svelte';
 import { phoneWidth } from '../test/phone-width';
 import { setLocaleSetting } from '../lib/i18n.svelte';
-import { presetPalette, setPalette } from '../lib/theme-colors';
+import { COLORS_KEY, colorMode, presetPalette, setPalette } from '../lib/theme-colors';
 import { appCss } from '../test/app-css';
 import { BACKDROP_STORAGE_KEY, backdrop } from '../lib/backdrop/choice.svelte';
 import { setExperiment } from '../lib/experiments';
@@ -305,4 +305,73 @@ test('the zoom hint names the wheel chord once one is bound, and keeps its own w
   } finally {
     delete shell.__TAURI_INTERNALS__;
   }
+});
+
+test('a theme shows on a small thread before it is picked: under the mouse or the focus for a while, held by a first tap, and saved only when chosen', () => {
+  for (const match of appCss().matchAll(/(--palette-[\w-]+):\s*(#[0-9a-f]{6});/gi)) {
+    document.documentElement.style.setProperty(match[1]!, match[2]!.replace(/^#(.)\1(.)\2(.)\3$/i, '#$1$2$3'));
+  }
+  try {
+    running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+    flushSync();
+    const get = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid=${id}]`);
+    const caption = () => get('theme-preview-caption')?.textContent;
+    const ground = () => get('theme-preview-scene')!.style.getPropertyValue('--color-background');
+    const pointer = (id: string, type: string, pointerType: string) => get(`palette-${id}`)!.dispatchEvent(new PointerEvent(type, { bubbles: type === 'pointerdown', pointerType }));
+    const original = presetPalette('default', colorMode()).background;
+    const catppuccin = presetPalette('catppuccin', colorMode()).background;
+    const tokyo = presetPalette('tokyo-night', colorMode()).background;
+    expect(new Set([original, catppuccin, tokyo]).size).toBe(3);
+    // The thread: the open one selected, one that needs the user, a message.
+    for (const id of ['theme-preview-selected', 'theme-preview-alert', 'theme-preview-message']) expect(get(id), id).not.toBeNull();
+    expect(caption()).toBe('In use: Original');
+    expect(ground()).toBe(original);
+
+    // The mouse over a tile shows it, leaving shows the one in use again; nothing is saved.
+    pointer('catppuccin', 'pointerenter', 'mouse');
+    flushSync();
+    expect(caption()).toBe('Preview: Catppuccin, not saved');
+    expect(ground()).toBe(catppuccin);
+    expect(get('palette-catppuccin')!.dataset.trying).toBe('true');
+    expect(get('theme-preview-use')).toBeNull();
+    pointer('catppuccin', 'pointerleave', 'mouse');
+    flushSync();
+    expect(caption()).toBe('In use: Original');
+    // The keyboard's focus does the same.
+    get('palette-tokyo-night')!.focus();
+    flushSync();
+    expect(ground()).toBe(tokyo);
+    get('palette-tokyo-night')!.blur();
+    flushSync();
+    expect(ground()).toBe(original);
+    expect(localStorage.getItem(COLORS_KEY)).toBeNull();
+
+    // A finger: the first tap holds the preview with its way back, which drops it unsaved.
+    pointer('catppuccin', 'pointerdown', 'touch');
+    get('palette-catppuccin')!.click();
+    flushSync();
+    expect(caption()).toBe('Preview: Catppuccin, not saved');
+    expect(pressed('palette-catppuccin')).toBe('false');
+    get('palette-catppuccin')!.blur();
+    flushSync();
+    expect(ground()).toBe(catppuccin);
+    get<HTMLButtonElement>('theme-preview-cancel')!.click();
+    flushSync();
+    expect(caption()).toBe('In use: Original');
+    expect(localStorage.getItem(COLORS_KEY)).toBeNull();
+    // Then a tap and "Use" picks it.
+    pointer('tokyo-night', 'pointerdown', 'touch');
+    get('palette-tokyo-night')!.click();
+    flushSync();
+    expect(get('theme-preview-use')!.textContent?.trim()).toBe('Use Tokyo Night');
+    get<HTMLButtonElement>('theme-preview-use')!.click();
+    flushSync();
+    expect(pressed('palette-tokyo-night')).toBe('true');
+    expect(caption()).toBe('In use: Tokyo Night');
+    expect(localStorage.getItem(COLORS_KEY)).not.toBeNull();
+    // A click of the mouse still picks at once, as before.
+    get('palette-catppuccin')!.click();
+    flushSync();
+    expect(pressed('palette-catppuccin')).toBe('true');
+  } finally { document.documentElement.removeAttribute('style'); }
 });
