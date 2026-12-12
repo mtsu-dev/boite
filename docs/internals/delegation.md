@@ -476,7 +476,7 @@ Muse versions and other ACP implementations remain refused. No permission fallba
 ```sh
 boite delegate models
 boite delegate spawn "List the parser's entry points. Do not edit files."
-boite delegate spawn "Review the parser changes. Do not edit files." --model codex/gpt-5.5 --effort high
+boite delegate spawn "Review the parser changes. Do not edit files." --model codex/gpt-6.3-astra --effort high
 boite delegate spawn "Play the build and report what breaks." --model codex/gpt-6-luna --effort max --speed fast
 boite delegate spawn "Review the parser changes." --profile reviewer
 boite delegate spawn "Fix the parser bug and commit it." --worktree

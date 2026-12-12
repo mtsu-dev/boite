@@ -22,7 +22,7 @@ enabled and paused, the pause blocks plan checks and new runs.
     { "id": "scan",
       "task": "List the source files of src/parser that changed this week.",
       "output": { "files": ["string"] } },
-    { "id": "review", "forEach": "scan.files", "model": "codex/gpt-5.5", "effort": "high",
+    { "id": "review", "forEach": "scan.files", "model": "codex/gpt-6.3-astra", "effort": "high",
       "task": "Review {{item}} for malformed-input bugs. Do not edit files.",
       "output": { "bugs": [{ "line": "number", "text": "string" }] } },
     { "id": "fix", "when": { "path": "review.bugs", "notEmpty": true },

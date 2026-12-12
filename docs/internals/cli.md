@@ -1127,7 +1127,7 @@ to propose; `projects` takes `+name -name` edits or a whole list
 of another machine of the group is `<machine>/<name>` (`+skoll/Hearthfall`),
 offered once that machine lets mochis in (`groupBots`) and stored as
 `<core-id>/<project-id>`; `model` takes `<provider>/<model>`
-(`codex/gpt-6.1-sol`), or a model id of the mochi's own provider; the other
+(`codex/gpt-6.3-astra`), or a model id of the mochi's own provider; the other
 keys read their value as `settings request` does. The refusals are the same, plus an unknown or ambiguous mochi
 (the refusal lists them) and a model on an account the owner granted only to
 other mochis. A model outside the mochi's allowed routes joins them when the card

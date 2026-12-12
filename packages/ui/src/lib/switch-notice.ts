@@ -75,7 +75,7 @@ export interface SwitchWords {
 }
 
 /**
- * `Opus 5.5 high` to `GPT 6.1 Sol medium` when the model changed, `Opus 5.5`
+ * `Opus 5.5 high` to `GPT 6.3 Astra medium` when the model changed, `Opus 5.5`
  * then `high` to `medium` when only the effort did: the model, the effort,
  * the speed and the account each appear only when they differ. An effort the
  * agent picks by itself reads as the default beside a named one.
