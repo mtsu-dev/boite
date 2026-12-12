@@ -77,17 +77,17 @@ test("a mochi's chip on a device that cannot change it reads its mode, and a cli
   expect(chip().getAttribute('aria-expanded')).toBe('false');
 });
 
-test('every mode but Ask wears the colored warning on its chip at rest, so a new conversation that keeps it shows it', () => {
-  for (const [active, caution] of [['yolo', true], ['bypassPermissions', true], ['acceptEdits', true], ['default', false]] as const) {
-    mounted = mount(PermissionChip, { target: document.body, props: { items: [...ITEMS, { ...ITEMS[0]!, id: 'bypassPermissions', label: 'Auto' }, { ...ITEMS[0]!, id: 'acceptEdits', label: 'Edit freely' }], active, onpick() {} } });
+test('a mode that reaches the whole computer keeps the caution ink on its chip at rest; Ask does not', () => {
+  for (const [active, caution] of [['yolo', true], ['bypassPermissions', true], ['default', false]] as const) {
+    mounted = mount(PermissionChip, { target: document.body, props: { items: [...ITEMS, { ...ITEMS[0]!, id: 'bypassPermissions', label: 'Auto' }], active, onpick() {} } });
     flushSync();
     expect(chip().classList.contains('caution')).toBe(caution);
     void unmount(mounted); mounted = undefined; document.body.innerHTML = '';
   }
   // jsdom draws no component CSS: the composer bar's muted chip rule is more specific than the chip's own
-  // `.trigger.caution`, so the bar has to carry the warning itself, after its muted rule: a color, not the full ink.
+  // `.trigger.caution`, so the bar has to carry the caution ink itself, after its muted rule.
   const muted = composerBarSource.indexOf('.bar .chips :global(.trigger) {');
-  const caution = composerBarSource.search(/\.bar \.chips :global\(\.trigger\.caution\) \{ color: var\(--color-danger\); background: color-mix\(in oklch, var\(--color-danger\) 14%, transparent\); \}/);
+  const caution = composerBarSource.search(/\.bar \.chips :global\(\.trigger\.caution\) \{ color: var\(--color-caution\); \}/);
   expect(muted).toBeGreaterThan(0);
   expect(caution).toBeGreaterThan(muted);
 });
