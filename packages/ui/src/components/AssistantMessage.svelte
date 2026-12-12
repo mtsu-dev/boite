@@ -21,6 +21,8 @@
   import DecisionCard from './DecisionCard.svelte';
   import MailAccessCard from './MailAccessCard.svelte';
   import Prose from './Prose.svelte';
+  import CommandProof from './CommandProof.svelte';
+  import { readProof } from '../lib/message-display';
   import ChatFile from './ChatFile.svelte';
   import InlineView from './InlineView.svelte';
   import ToolGroup from './ToolGroup.svelte';
@@ -226,11 +228,14 @@
     <!-- Narration is a class, not another branch: the paragraphs already drawn stay the same nodes when a step arrives after them. -->
     <div class="part" class:narration={narrated} data-kind={part.type} data-testid={narrated ? 'narration' : undefined}>
       {#if part.type === 'text'}
+        {@const proof = part.proof && !sliced ? readProof(shownText) : null}
         {#if message.role === 'system'}
           <div class="system-event" data-testid="message-system" role="note" aria-label={strings.chat.system}>
             <Activity size={14} strokeWidth={1.75} aria-hidden="true" />
             <div class="system-copy"><Prose text={shownText} {store} {threadId} /></div>
           </div>
+        {:else if proof}
+          <CommandProof {proof} {store} {threadId} {views} />
         {:else if !sliced && writtenPlan(shownText) && !(index === caretAt && part.complete !== true)}
           {@render plan(shownText)}
         {:else}

@@ -39,6 +39,12 @@ test('a hidden goal marker is not a match', () => {
   expect(findHits(messages, 'goal')).toEqual([]);
 });
 
+test('a folded command does not add an invisible hit before its result', () => {
+  const messages = [message('proof', 'assistant', [{ type: 'text', proof: true, text: '```\necho ok\nok\n```\n\nWindows pending.' }])];
+  expect(findHits(messages, 'ok')).toEqual([{ messageId: 'proof', nth: 0, part: 0, at: 0 }]);
+  expect(findHits(messages, 'Windows')).toHaveLength(1);
+});
+
 test('the drawn ranges follow reading order across elements, one per occurrence', () => {
   const root = document.createElement('div');
   root.innerHTML = '<p>aa <b>AA</b></p><p>xaax</p>';

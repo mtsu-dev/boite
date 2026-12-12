@@ -104,6 +104,8 @@ export const fr: Translation = {
     toolIssueMany: '{count} appels non aboutis',
     system: 'Système',
     toolInput: 'Entrée',
+    showCommand: 'Voir la commande',
+    hideCommand: 'Masquer la commande',
     toolOutput: 'Sortie',
     toolDocuments: 'Documents',
     textOmitted: 'Ce message est trop long pour être affiché en entier. {count} caractères ne sont pas affichés.',

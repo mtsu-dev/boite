@@ -1,11 +1,12 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import type { Message } from '@boite/contracts';
+import { proofPart, type Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
+import { findRanges } from '../lib/find';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
-import { textSlice, type TextSlice } from '../lib/timeline-rows';
+import { SPLIT_FROM, TimelineRows, textSlice, type TextSlice } from '../lib/timeline-rows';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
@@ -35,6 +36,46 @@ function show(store: Store, message: Message): void {
   mounted = mount(AssistantMessage, { target: document.body, props: { store, threadId: message.threadId, message, signedOut: null, showModel: false } });
   flushSync();
 }
+
+test('a proof keeps the result and note visible while its literal command opens on demand', async () => {
+  const { store } = await openTrace();
+  const message = store.openThread!.messages.at(-1)!;
+  const command = "/bin/bash -lc 'python3 - <<PY\n# " + 'a'.repeat(SPLIT_FROM) + "\nprint(\"<b>```</b>\")\nPY'";
+  const line = '**3 passed**';
+  const proof = proofPart({ threadId: message.threadId, messageId: message.id, line, unchecked: 'Windows command pending.' }, [
+    { type: 'tool', toolId: 'tool', name: 'Bash', status: 'done', input: { command }, output: line }
+  ]);
+  message.parts = [proof];
+  expect(new TimelineRows().build([message])).toHaveLength(1);
+  show(store, message);
+  expect(document.body.textContent).toContain(line);
+  expect(document.body.textContent).toContain('Windows command pending.');
+  expect(findRanges(document.body, 'command').map(range => range.startContainer.textContent)).toEqual(['Windows command pending.']);
+  expect(document.body.textContent).not.toContain('python3');
+  const toggle = document.querySelector<HTMLButtonElement>('button[aria-expanded=false]')!;
+  toggle.click();
+  flushSync();
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  await vi.waitFor(() => expect(document.querySelector('pre .hljs-built_in')?.textContent).toBe('print'));
+  expect(document.querySelector('pre')?.textContent).toBe(command);
+  expect(document.querySelector('pre b')).toBeNull();
+  const writeText = vi.fn();
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    document.querySelector<HTMLButtonElement>('.command button')!.click();
+    expect(writeText).toHaveBeenCalledWith(command);
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+  toggle.click();
+  flushSync();
+  expect(document.querySelector('pre')).toBeNull();
+  message.parts = [{ type: 'text', text: proof.text }];
+  flushSync();
+  expect(document.querySelector('pre')?.textContent).toContain(command);
+});
 
 test('live paragraphs update without rebuilding completed prose when tools and reasoning arrive', async () => {
   const { store } = await openTrace();
@@ -132,6 +173,9 @@ test('a line naming a file the turn attached draws its card there, with the line
   // The caption is what the brackets say; a caption that only repeats the file's name is left out.
   expect(Array.from(document.querySelectorAll('[data-testid=placed-file-caption]')).map(node => node.textContent)).toEqual(['The review, page 2 has the numbers']);
   expect(Array.from(document.querySelectorAll('[data-testid=text-run]')).map(node => node.textContent?.trim())).toEqual(['The report.', 'The log.', 'Done.']);
+  message.parts = [{ type: 'text', proof: true, text: '```\ncheck\npassed\n```\n\n![The review](reports/review.pdf)' }];
+  flushSync();
+  expect(document.querySelectorAll('[data-testid=placed-file] [data-testid=chat-file]')).toHaveLength(1);
 });
 
 test('the slices of a long answer in a turn that published a page join into one bubble at their continuous ends', async () => {
