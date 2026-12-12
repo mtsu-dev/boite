@@ -36,6 +36,7 @@ export const strings = {
     removeProfile: 'Remove this model',
     pause: 'Pause subagents',
     resume: 'Resume subagents',
+    resumeOnComputer: 'Subagents are paused. Resume them from the computer running Boite.',
     backToTeam: 'Back to the subagents',
     send: 'Send to the subagent',
     /** The grouped row where subagents started: how many, then where they stand, one count per state. */

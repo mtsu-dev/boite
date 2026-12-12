@@ -116,6 +116,7 @@ A paired phone is limited to this:
 | Read the plan in a conversation, the task manager in Settings and the Changes and Files panels. Use an emulator in the Device panel, watch a window in the Window panel and answer its capture request | Edit files, type in a watched window or open the terminal |
 | Click and type in the agent's browser, on sites signed in on that machine | Run scripts in it |
 | See the devices in Machines. When it reaches no machine of the group, pair itself again there with a new link | Add or remove other machines and devices |
+| Follow the mochis and teams, and stop subagents | Create or change a mochi or a team, or resume subagents: those stay on the computer running Boite, as the phone says |
 
 When an existing project includes the home folder, the phone's Files and
 Changes panels hide its login folders. A project kept inside a login folder,

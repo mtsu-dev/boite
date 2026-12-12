@@ -35,6 +35,7 @@ export const fr: Translation = {
     removeProfile: 'Retirer ce modèle',
     pause: 'Mettre les sous-agents en pause',
     resume: 'Reprendre les sous-agents',
+    resumeOnComputer: 'Les sous-agents sont en pause. Reprenez-les depuis l’ordinateur qui fait tourner Boite.',
     backToTeam: 'Retour aux sous-agents',
     send: 'Envoyer au sous-agent',
     groupOne: '1 sous-agent',

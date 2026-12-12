@@ -372,6 +372,7 @@ export const fr: Translation = {
     brainFiles: 'Fichiers du cerveau', procedures: 'Façons de travailler', proceduresHint: 'AGENTS.md dans le dossier du cerveau.', notes: 'Mémoire', notesHint: 'MEMORY.md dans le dossier du cerveau : ce qu’il garde d’un fil à l’autre. Il la réécrit après une réponse que vous avez vue, et y note ce qu’il apprend.',
     dangerZone: 'Arrêter le moteur', dangerHint: 'Arrête tous les mochis de ce moteur et déconnecte ses clients.',
     stopEngine: 'Arrêter ce moteur', stopEngineBody: 'Arrête tout le travail de ce moteur et déconnecte ses clients. Rouvrez Boite sur la machine hôte pour redémarrer le moteur.',
+    onComputer: 'Les mochis se créent et se modifient sur l’ordinateur qui fait tourner Boite.',
     createAgent: 'Créer un mochi', noAgents: 'Aucun mochi pour l’instant', noAgentsOn: 'Aucun mochi sur {machine} pour l’instant', more: 'Plus', noMatch: 'Aucun résultat',
     missedOne: '1 réponse manquée', missedMany: '{count} réponses manquées',
     backToChat: 'Retour à la discussion',

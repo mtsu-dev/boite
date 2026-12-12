@@ -5,6 +5,7 @@ import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { clockTime } from '../lib/format';
 import { setLocaleSetting } from '../lib/i18n.svelte';
+import { strings } from '../lib/strings';
 import { workspace, type Machine } from '../lib/workspace.svelte';
 import DelegationSurface from './DelegationSurface.svelte';
 
@@ -343,6 +344,21 @@ test('Resume subagents continues the team through the core\'s resume, and a new 
     expect(store.delegation!.config.paused).toBe(false);
   } finally {
     Element.prototype.scrollIntoView = scroll;
+    await close(shown);
+  }
+});
+
+test('a paired device that stopped the team reads where to resume it, the owner\'s settings staying off its screen', async () => {
+  const shown = await show({ delayMs: 0, principal: 'session', delegationDemo: true });
+  const { store } = shown;
+  try {
+    expect(document.querySelector('[data-testid=delegation-guest-paused]')).toBeNull();
+    await store.stopDelegatedAgent();
+    await settle();
+    expect(store.delegation!.config.paused).toBe(true);
+    expect(document.querySelector('[data-testid=delegation-settings-toggle]')).toBeNull();
+    expect(document.querySelector('[data-testid=delegation-guest-paused]')!.textContent).toBe(strings.delegation.resumeOnComputer);
+  } finally {
     await close(shown);
   }
 });
