@@ -21,6 +21,13 @@ test('empty commands and invalid loop intervals are refused before sending', () 
   }
 });
 
+test('/goal-reviewed starts a reviewed goal, and its old name /goal2 still does', () => {
+  expect(activityCommand('/goal-reviewed Ship the fix')).toEqual({ goal: { objective: 'Ship the fix', review: true } });
+  expect(isActivityCommand('/goal-reviewed Ship the fix')).toBe(true);
+  expect(() => activityCommand('/goal-reviewed')).toThrow('/goal-reviewed: expected an objective or loop cadence and prompt');
+  expect(activityCommand('/goal-reviewedx Ship the fix')).toBeNull();
+});
+
 test('/goal2 is a reviewed goal with no experiment on', () => {
   expect(activityCommand('/goal2 Ship the fix')).toEqual({ goal: { objective: 'Ship the fix', review: true } });
   expect(isActivityCommand('/goal2 Ship the fix')).toBe(true);

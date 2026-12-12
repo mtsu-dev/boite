@@ -29,7 +29,7 @@ export const strings = {
     /** Its label on a phone, where "Automatic goal" would leave no room for the objective. */
     autoGoalShort: 'Auto',
     goal2Description: 'Work toward an objective until a fresh reviewer passes it',
-    goal2Usage: 'Use /goal2 followed by an objective.',
+    goal2Usage: 'Use /goal-reviewed followed by an objective.',
     /** The goal's agent claimed completion and a reviewer conversation is checking it. */
     reviewing: 'Reviewing',
     reviews: 'Reviews',

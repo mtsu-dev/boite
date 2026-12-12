@@ -208,7 +208,7 @@ function activityPrompt(thread: Thread, kind: 'goal' | 'loop', prompt: string): 
   const ms = loop?.intervalMs ?? 0;
   const cadence = !loop ? null : ms > 0 ? ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${ms / 1000}s`
     : loop.maxIterations ? `${loop.maxIterations}x` : null;
-  const command = kind === 'goal' && thread.activity?.goal?.review ? 'goal2' : kind;
+  const command = kind === 'goal' && thread.activity?.goal?.review ? 'goal-reviewed' : kind;
   return cadence ? `/${command} ${cadence} ${prompt}` : `/${command} ${prompt}`;
 }
 

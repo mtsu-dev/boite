@@ -23,7 +23,8 @@ export function chipCommands(): Record<string, ChipCommand> {
   };
 }
 export const SKILL_PREFIX = 'skill:';
-const PROMPT_COMMANDS = ['goal', 'goal2', 'loop', 'btw'];
+/** Boite's own prompt commands: `goal2` is the row of `/goal-reviewed`, and its old name `/goal2` still works when typed. */
+const PROMPT_COMMANDS = ['goal', 'goal2', 'goal-reviewed', 'loop', 'btw'];
 /** The row that starts a command run on the machine: it writes the `!` the box reads (`lib/user-run.ts`). */
 export const RUN_ITEM = 'shell-run';
 
@@ -32,7 +33,7 @@ export function slashCompletion(item: PaletteItem): string | null {
   if (item.id.startsWith(SKILL_PREFIX)) return `${item.label} `;
   if (isAgentCommand(item)) return `/${item.id.slice(AGENT_PREFIX.length)} `;
   if (item.id === RUN_ITEM) return '!';
-  return PROMPT_COMMANDS.includes(item.id) ? `/${item.id} ` : null;
+  return PROMPT_COMMANDS.includes(item.id) ? `${item.label} ` : null;
 }
 
 /** Global manual skills are prompt text, with native and Boite commands taking name collisions. */
@@ -96,7 +97,7 @@ export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestion
     ...(undo ? [{ id: 'undo', kind: 'command' as const, label: '/undo', description: strings.composer.undoDescription }] : []),
     ...(runs ? [{ id: RUN_ITEM, kind: 'command' as const, label: '!', hint: strings.terminal.run.hint, keywords: strings.terminal.run.keywords, description: strings.terminal.run.menu }] : []),
     { id: 'goal', kind: 'command', label: '/goal', description: strings.activity.goalDescription },
-    { id: 'goal2', kind: 'command', label: '/goal2', description: strings.activity.goal2Description },
+    { id: 'goal2', kind: 'command', label: '/goal-reviewed', description: strings.activity.goal2Description },
     { id: 'loop', kind: 'command', label: '/loop', description: strings.activity.loopDescription },
     ...Object.entries(chips).map(([name, chip]) => ({
       id: name,

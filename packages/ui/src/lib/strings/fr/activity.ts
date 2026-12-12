@@ -24,7 +24,7 @@ export const fr: Translation = {
     autoGoal: 'Objectif automatique',
     autoGoalShort: 'Auto',
     goal2Description: "Travailler vers un objectif jusqu'à ce qu'un relecteur neuf le valide",
-    goal2Usage: "Utilisez /goal2 suivi d'un objectif.",
+    goal2Usage: "Utilisez /goal-reviewed suivi d'un objectif.",
     reviewing: 'En relecture',
     reviews: 'Relectures',
     reviewRound: 'Relecture {round}',

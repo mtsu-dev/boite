@@ -493,7 +493,7 @@ export class ActivityStore {
     // Only the first turn after a review carries its findings; later ones have them in the history.
     const feedback = review && last && last.verdict !== 'pass' && review.delivered < review.verdicts.length ? { round: last.round, feedback: last.summary } : undefined;
     const list = kind === 'goal' ? state.goal!.checklist : undefined;
-    const prompt = kind === 'goal' ? `/${review ? 'goal2' : kind} ${state.goal!.objective}` : loopCommand(state.loop!);
+    const prompt = kind === 'goal' ? `/${review ? 'goal-reviewed' : kind} ${state.goal!.objective}` : loopCommand(state.loop!);
     const iteration = state[kind]!.iterations + 1;
     try {
       const pending = this.#pendingAttachments(threadId);
