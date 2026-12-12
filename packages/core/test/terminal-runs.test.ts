@@ -61,12 +61,12 @@ describe('terminals.run', () => {
     const client = await harness.connect();
     const threadId = await threadWithTurn(client);
     const before = await client.call('threads.get', { threadId });
-    const message = await ran(client, threadId, 'echo hello; exit 3');
+    const message = await ran(client, threadId, 'echo hello && exit 3');
     expect(message.role).toBe('system');
     const part = message.parts[0] as ToolPart;
     expect(part.type).toBe('tool');
     expect(part.userRun).toEqual({});
-    expect(part.input).toEqual({ command: 'echo hello; exit 3' });
+    expect(part.input).toEqual({ command: 'echo hello && exit 3' });
     expect(part.output?.trim()).toBe('hello');
     expect(part.exitCode).toBe(3);
     expect(part.status).toBe('error');
