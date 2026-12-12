@@ -998,11 +998,15 @@ the turn's other events, which no channel holds back.
   step shows the preview and fetches the rest with `messages.thinking`
   (`store/deferred-parts.ts`), shared by duplicate opens and kept once read.
   A streaming message keeps its reasoning whole, since its deltas append to
-  it, and live events never cut it. The export asks without the flag.
+  it, and live events never cut it. The export asks without the flag, and
+  `omitTools` ignores it, since it renumbers the parts `messages.thinking`
+  addresses. A step comes whole unless its preview and title save at least
+  200 bytes (`contracts/src/transport.ts`), and the title stops at 200
+  characters.
   Measured with `bench/transfer/reasoning.ts` on 40 long local sessions per
-  agent (2026-12-11), the first phone page of the same messages lost 3.9 %
-  decoded and 5.5 % wire bytes for Claude, whose steps are short (median 305
-  characters), and 57.5 % decoded and 66.6 % wire for OpenCode, where
+  agent (2026-12-12), the first phone page of the same messages lost 3.4 %
+  decoded and 4.5 % wire bytes for Claude, whose steps are short (median 305
+  characters), and 57.3 % decoded and 66.3 % wire for OpenCode, where
   reasoning was 65.6 % of the page; Codex rollouts carry only encrypted
   reasoning, so none reached the page.
 - File links arrive with their name, MIME type and decoded byte count. Their

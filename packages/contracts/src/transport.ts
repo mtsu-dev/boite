@@ -1,7 +1,10 @@
 import type { Message, MessagePart } from './index';
 import { IMAGE_INLINE_CHARS, previewFileData, previewFilePart, previewImageData, previewImagePart, type ImagePreviews } from './file-preview.ts';
 import { longerThan, previewToolPart } from './message-preview.ts';
-import { previewThinkingPart } from './thought-title.ts';
+import { previewThinkingPart, THINKING_PREVIEW_CHARS } from './thought-title.ts';
+
+/** `,"textDeferred":true,"title":""` plus its escapes: what a preview adds besides its words. */
+const PREVIEW_FIELDS_BYTES = 40;
 
 /** What a client asks a page, and its live events, to leave on the core until it is looked at. */
 export interface TransportOptions {
@@ -73,8 +76,9 @@ function previewThinking(message: Message): Message {
     if (part.type !== 'thinking') return part;
     const next = previewThinkingPart(part);
     if (next === part) return part;
-    // Wide characters can make the preview and its title outweigh the step: it then comes whole.
-    if (utf8Bytes(next.text) + utf8Bytes(next.title ?? '') >= utf8Bytes(part.text)) return part;
+    // A preview saves at least a preview's worth of bytes, its two fields counted, or the step comes
+    // whole: a long title or wide characters would otherwise trade a few bytes for a round trip on open.
+    if (utf8Bytes(next.text) + utf8Bytes(next.title ?? '') + PREVIEW_FIELDS_BYTES > utf8Bytes(part.text) - THINKING_PREVIEW_CHARS) return part;
     changed = true;
     return next;
   });

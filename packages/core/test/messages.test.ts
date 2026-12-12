@@ -464,6 +464,10 @@ describe('deferred reasoning', () => {
     expect(title!.title!.length).toBeLessThanOrEqual(THINKING_PREVIEW_CHARS);
     expect(Buffer.byteLength(title!.text) + Buffer.byteLength(title!.title!)).toBeLessThan(Buffer.byteLength((sentence as { text: string }).text));
     expect(whole).toEqual(tight);
+    // A step just past the inline length whose long title leaves under a preview's worth of savings comes whole.
+    const close: MessagePart = { type: 'thinking', text: `${'Weigh each option. '.repeat(11)}\n\n${'The fence goes missing when the writer trims the last line '.repeat(4)}`, startedAt: 1_000, finishedAt: 2_000 };
+    harness.core.journal.putMessage({ id: 'msg_close', threadId, turnId: 'trn_seed', role: 'assistant', parts: [close], state: 'complete', createdAt: 5_500 });
+    expect((await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_close')!.parts[0]).toEqual(close);
     const dropped = (await client.call('threads.get', { threadId, compactThinking: true, omitTools: true })).messages.find((message) => message.id === 'msg_tools')!;
     expect(dropped.parts).toEqual([finished, short]);
   });

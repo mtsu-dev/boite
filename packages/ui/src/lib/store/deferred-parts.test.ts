@@ -149,3 +149,18 @@ test('a core without messages.thinking gives the whole reasoning through its his
   expect(compact.text).toBe('The first words and the rest.');
   expect(compact.textDeferred).toBeUndefined();
 });
+
+test('a reconnect while reasoning loads reads it again from the new client instead of leaving the preview', async () => {
+  const preview = { type: 'thinking', text: 'The first words', textDeferred: true, title: null } as Extract<Message['parts'][number], { type: 'thinking' }>;
+  const message = { id: 'message', parts: [preview] } as Message;
+  const ctx = { clientGeneration: 0, store: { core: { features: { deferredThinking: true } } } } as unknown as Omit<StoreContext, 'client'> & { client: unknown; clientGeneration: number };
+  const fresh = { call: vi.fn(async (): Promise<unknown> => ({ text: 'The first words and the rest.' })) };
+  // The first client answers after the connection was replaced: its answer is dropped.
+  const stale = { call: vi.fn(async (): Promise<unknown> => { ctx.client = fresh; ctx.clientGeneration = 1; return { text: 'stale' }; }) };
+  ctx.client = stale;
+  (ctx as unknown as { currentClient: (client: unknown, generation: number) => boolean }).currentClient = (client, generation) => ctx.client === client && ctx.clientGeneration === generation;
+  const parts = new DeferredParts(ctx as unknown as StoreContext, { messages: () => [message], threadSnapshots: () => [{ messages: [message] } as Thread] });
+  await parts.thinking('thread', 'message', 0);
+  expect(fresh.call).toHaveBeenCalledWith('messages.thinking', { threadId: 'thread', messageId: 'message', partIndex: 0 });
+  expect(preview).toEqual({ type: 'thinking', text: 'The first words and the rest.' });
+});

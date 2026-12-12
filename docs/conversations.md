@@ -36,6 +36,10 @@ background work show a pulsing icon and the elapsed time (with full details in
 the tooltip), while rows waiting on your answer keep the steady Needs you dot.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
+A finished reasoning step in a reply shows as one folded line, its title.
+Opening a long one shows its first words and Loading the rest of the
+reasoning until the rest arrives, on desktop and phone. A step still being
+written shows whole as it arrives.
 
 If an agent process exits unexpectedly, the conversation names the background
 jobs it last reported as unfinished. An idle conversation gives the agent one
@@ -341,9 +345,6 @@ a mode and press Apply.
 | Storage | compacted after 30 days and kept with its images | compacted after 30 days without activity |
 | Custom | you set each delay | you set each delay |
 
-- A finished reasoning step arrives with its title and first words; the rest
-  loads when you open it, on desktop and phone. A step still being written
-  shows whole as it arrives.
 - Compacted means smaller, not summarized: every message, the agent's
   reasoning, every tool call and every error stay. Long tool outputs are
   shortened and each image is stored once.

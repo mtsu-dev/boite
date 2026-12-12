@@ -180,7 +180,7 @@ export class DeferredParts {
     return promise;
   }
 
-  readonly #thoughts = new Map<string, { client: NonNullable<StoreContext['client']>; visit: number; promise: Promise<void> }>();
+  readonly #thoughts = new Map<string, { client: NonNullable<StoreContext['client']>; generation: number; visit: number; promise: Promise<void> }>();
 
   /**
    * The whole text of a reasoning step its page sent as a preview
@@ -193,7 +193,9 @@ export class DeferredParts {
     const visit = this.#visit, generation = this.ctx.clientGeneration;
     const key = JSON.stringify([threadId, messageId, partIndex]);
     const held = this.#thoughts.get(key);
-    if (held?.client === client && held.visit === visit) return held.promise;
+    if (held?.client === client && held.generation === generation && held.visit === visit) return held.promise;
+    // Every core that sends previews has the method: the history-page fallback is a net for a preview held
+    // in a cache across a core downgrade.
     const promise = client.call('messages.thinking', { threadId, messageId, partIndex }).catch(async error => {
       if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.MethodNotFound) throw error;
       const message = await fullMessage(client, this.threads.threadSnapshots(threadId), threadId, messageId, () => this.ctx.client === client && visit === this.#visit);
@@ -201,14 +203,16 @@ export class DeferredParts {
       const part = message?.parts[partIndex];
       if (part?.type !== 'thinking') throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `part ${partIndex} of message ${messageId} is not reasoning` });
       return { text: part.text };
-    }).then(full => {
-      if (!full || !this.ctx.currentClient(client, generation) || this.#visit !== visit) return;
+    }).then((full): Promise<void> | void => {
+      if (this.#visit !== visit) return;
+      // A reconnect dropped this answer while the step stays open: read it from the new client.
+      if (!full || !this.ctx.currentClient(client, generation)) return this.thinking(threadId, messageId, partIndex);
       for (const message of this.threads.messages(threadId, messageId)) {
         const part = message.parts[partIndex];
         if (part?.type === 'thinking' && part.textDeferred) { part.text = full.text; delete part.textDeferred; delete part.title; }
       }
     }).finally(() => { if (this.#thoughts.get(key)?.promise === promise) this.#thoughts.delete(key); });
-    this.#thoughts.set(key, { client, visit, promise });
+    this.#thoughts.set(key, { client, generation, visit, promise });
     return promise;
   }
 }
