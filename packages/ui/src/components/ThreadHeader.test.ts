@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { DEFAULT_DELEGATION_CONFIG, defaultCoordinationConfig } from '@boite/contracts';
+import { DEFAULT_DELEGATION_CONFIG, defaultCoordinationConfig, type AgentLetter } from '@boite/contracts';
 import { closeCoordination, coordinationRequest } from '../lib/coordination-request.svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
@@ -190,6 +190,22 @@ test('paused coordination puts a Paused chip in the header that opens Linked thr
   expect(document.querySelector('[data-testid=coordination-dialog]')).not.toBeNull();
   closeCoordination();
   await settle();
+});
+
+test('a pause Stop left shows no Paused chip until the thread has linked threads', async () => {
+  await start();
+  await store.configureCoordination({ ...defaultCoordinationConfig(), mode: 'brief' });
+  await settle();
+  const chip = () => document.querySelector('[data-testid=thread-header] [data-testid=thread-coordination-paused]');
+  const view = store.coordination!;
+  // What the core reports after Stop on a thread that never wrote to another one.
+  store.coordination = { ...view, config: { ...view.config, paused: true }, autoPaused: true, messages: [] };
+  await settle();
+  expect(chip()).toBeNull();
+  const letter = { id: 'l-1', from: { coreId: 'c', threadId: 't-other' }, to: view.self, text: 'Hello', status: 'delivered', createdAt: 1 } as unknown as AgentLetter;
+  store.coordination = { ...view, config: { ...view.config, paused: true }, autoPaused: true, messages: [letter] };
+  await settle();
+  expect(chip()).not.toBeNull();
 });
 
 test('a header unmounted with its rename open, as a machine switch does, still writes the title typed so far', async () => {

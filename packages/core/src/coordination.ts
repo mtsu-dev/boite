@@ -229,6 +229,7 @@ export class Coordination {
     const config = this.config(threadId);
     return {
       self: this.#self(threadId), config,
+      autoPaused: config.paused && Boolean(this.#core.journal.getSetting(`${AUTO_PAUSE_PREFIX}${threadId}`)),
       messages: withRelations(this.#core, this.#self('').coreId, threadId, this.rows('thread_id = ? ORDER BY created_at DESC LIMIT 100', threadId).map(r => withProjects(this.#core, this.#coreId, JSON.parse(r.data) as AgentLetter)).reverse()),
       sent: this.#count(threadId, 'out'), sendLimit: null,
       wakes: (this.#core.journal.db.query('SELECT count(*) AS n FROM coordination_wakes WHERE thread_id = ? AND at > ?').get(threadId, Date.now() - HOUR) as { n: number }).n,

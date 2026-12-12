@@ -78,6 +78,8 @@ Open the side panel's menu and choose Linked threads.
 - While coordination is paused, a Paused chip sits in the conversation's
   header. Click it to open Linked threads and resume.
 - Stop on a conversation also pauses its coordination until you write to it.
+  The Paused chip shows for that pause only once the conversation has
+  exchanged messages with another one.
 - A pause Boite set by itself, after a restart or a failed turn, ends with
   your next message.
 - An archived conversation is left out of the list and receives no message.

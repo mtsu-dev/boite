@@ -586,6 +586,12 @@ export interface HeldContactLetter {
 export interface CoordinationView {
   self: AgentAddress;
   config: CoordinationConfig;
+  /**
+   * `config.paused` is a pause the core applied by itself (Stop, a restart, a
+   * failed wake), which the user's next message lifts, not the owner's.
+   * Missing on older cores.
+   */
+  autoPaused?: boolean;
   messages: AgentLetter[];
   sent: number;
   /** Null: no limit. Older cores send a number. */

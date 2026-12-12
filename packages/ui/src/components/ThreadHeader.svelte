@@ -159,7 +159,9 @@
   /** Its subagents paused (Subagents > Settings or Stop all): the header says so, and opens the tab that resumes them. */
   let teamPaused = $derived(!!thread && store.delegation?.rootThreadId === thread.id && store.delegation.config.enabled && store.delegation.config.paused);
   /** Its Linked threads paused: the same chip, which opens the dialog that resumes them. */
-  let coordinationPaused = $derived(!!thread && store.coordination?.self.threadId === thread.id && store.coordination.config.mode !== 'off' && store.coordination.config.paused);
+  // A pause Stop or a restart left lifts with the next message: it says something only once the thread has linked threads.
+  let coordinationPaused = $derived(!!thread && store.coordination?.self.threadId === thread.id && store.coordination.config.mode !== 'off' && store.coordination.config.paused
+    && (!store.coordination.autoPaused || store.coordination.messages.length > 0));
 
   /** The view's own tool, first on the menu. A phone has no Ctrl+F or Ctrl+K: these rows are its way to the find bar and the palette. */
   /** A thread that handed work out also opens its Subagents tab from here, as from the button beside Stop. */
