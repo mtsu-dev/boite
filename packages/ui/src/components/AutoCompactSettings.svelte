@@ -1,8 +1,8 @@
 <script lang="ts">
   import SettingField from './SettingField.svelte';
   import { untrack } from 'svelte';
-  import { CircleCheck, Hourglass, Ruler, Timer, TimerOff } from '@lucide/svelte';
-  import { AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, cacheExpiryMinTokens, type AutoCompact, type AutoCompactMoment, type CompactionTarget } from '@boite/contracts';
+  import { CircleCheck, ClockFading, Hourglass, Ruler, Timer, TimerOff } from '@lucide/svelte';
+  import { AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, cacheExpiryMinCacheSeconds, cacheExpiryMinTokens, type AutoCompact, type AutoCompactMoment, type CompactionTarget } from '@boite/contracts';
   import { CompactionWrites, compactionPolicy, type CompactionEdit } from '../lib/compaction-settings';
   import { fill, strings } from '../lib/strings';
   import { formatTokens } from '../lib/format';
@@ -30,6 +30,8 @@
   const PRESETS = [100_000, 200_000, 400_000, 800_000];
   /** The cache-expiry floor's choices: any size (null), then sizes from a mochi's default up. */
   const FLOOR_PRESETS: (number | null)[] = [null, 60_000, 100_000, 200_000];
+  /** The shortest cache's choices, in seconds: any lifetime (null), then the providers' own (OpenAI 30 min, Claude 1 h). */
+  const LIFE_PRESETS: (number | null)[] = [null, 1800, 3600];
   /** Idle moments, from cache reuse to one that can make a new message wait. */
   const MOMENTS: { id: AutoCompactMoment; icon: typeof Timer; name: string; hint: string; recommended?: true }[] = [
     { id: 'cache-expiry', icon: Timer, name: strings.settings.autoCompactCacheExpiry, hint: strings.settings.autoCompactCacheExpiryHint, recommended: true },
@@ -162,6 +164,22 @@
     return true;
   }
 
+  /**
+   * The shortest prompt cache compacted at cache expiry
+   * (`AutoCompact.cacheExpiryMinCacheSeconds`), beside the floor and shown when
+   * it is. A chip saves at once; a lifetime saved elsewhere gets a chip of its own.
+   */
+  let life = $derived(rule ? cacheExpiryMinCacheSeconds(rule) : null);
+  let lifeChoices = $derived(life === null || LIFE_PRESETS.includes(life) ? LIFE_PRESETS : [...LIFE_PRESETS, life].sort((a, b) => (a ?? 0) - (b ?? 0)));
+  function lifeName(seconds: number | null): string {
+    if (seconds === null) return strings.settings.autoCompactMinCacheAny;
+    return seconds % 3600 === 0 ? fill(strings.settings.autoCompactMinCacheHours, { n: String(seconds / 3600) })
+      : fill(strings.settings.autoCompactMinCacheMinutes, { n: String(Math.round(seconds / 60)) });
+  }
+  function pickLife(seconds: number | null) {
+    void saveRule((current) => cacheExpiryMinCacheSeconds(current) === seconds ? null : { ...current, cacheExpiryMinCacheSeconds: seconds }, { store, target });
+  }
+
   function typeTokens(delay: number, value = tokens) {
     tokens = value;
     dirty = true;
@@ -255,6 +273,20 @@
               {#if !floorValid}
                 <span class="field-error" id="{uid}-floor-error" data-testid="auto-compact-floor-error">{fill(strings.settings.numberRange, { min: String(AUTO_COMPACT_TOKENS.min), max: String(AUTO_COMPACT_TOKENS.max) })}</span>
               {/if}
+            </span>
+          </div>
+          <div class="option on" data-testid="auto-compact-min-cache">
+            <span class="icon"><ClockFading size={18} strokeWidth={1.75} /></span>
+            <span class="words">
+              <span class="name"><span class="ui-label" id="{uid}-life-name">{strings.settings.autoCompactMinCache}</span><InfoTip topic={strings.settings.autoCompactMinCache} text={strings.settings.autoCompactMinCacheHint} /></span>
+              <span class="size">
+                <span class="presets" role="group" aria-labelledby="{uid}-life-name">
+                  {#each lifeChoices as preset (preset ?? 'any')}
+                    <button type="button" class="ui-chip" class:picked={life === preset} aria-pressed={life === preset} disabled={saving} data-testid="auto-compact-min-cache-preset-{preset ?? 'any'}"
+                      onclick={() => pickLife(preset)}><span class="ui-label">{lifeName(preset)}</span></button>
+                  {/each}
+                </span>
+              </span>
             </span>
           </div>
         {/if}

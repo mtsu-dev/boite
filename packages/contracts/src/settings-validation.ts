@@ -82,6 +82,8 @@ export const AUTO_COMPACT_MOMENTS = ['turn-end', 'background', 'cache-expiry'] a
 export type AutoCompactMoment = (typeof AUTO_COMPACT_MOMENTS)[number];
 /** The bounds of `AutoCompact.tokens`. */
 export const AUTO_COMPACT_TOKENS = { min: 1_000, max: 10_000_000 } as const;
+/** The bounds of `AutoCompact.cacheExpiryMinCacheSeconds`: a minute to a day. */
+export const AUTO_COMPACT_CACHE_SECONDS = { min: 60, max: 86_400 } as const;
 
 export interface AutoCompact {
   /**
@@ -104,6 +106,15 @@ export interface AutoCompact {
    * saved without one.
    */
   cacheExpiryMinTokens?: number | null;
+  /**
+   * The shortest prompt cache lifetime, in seconds, the `cache-expiry` moment
+   * and a mochi's cold wake compact before: on a shorter cache the moment
+   * comes minutes after an answer, often while the user is still reading it,
+   * and the summary drops detail they may come back for. Null compacts before
+   * any cache lapses. Absent: `CACHE_EXPIRY_MIN_CACHE_SECONDS`, an hour, so a
+   * later default still reaches a rule saved without one.
+   */
+  cacheExpiryMinCacheSeconds?: number | null;
 }
 
 /**
@@ -254,8 +265,8 @@ function browserProfilesRule(value: unknown): BrowserProfile[] | Refusal {
 
 function autoCompactRule(value: unknown): AutoCompact | null | Refusal {
   if (value === null) return null;
-  const { tokens, moments, cacheExpiryMinTokens: floor } = (record(value) ?? {}) as Partial<AutoCompact>;
-  const TOKENS = AUTO_COMPACT_TOKENS, MOMENTS: readonly AutoCompactMoment[] = AUTO_COMPACT_MOMENTS;
+  const { tokens, moments, cacheExpiryMinTokens: floor, cacheExpiryMinCacheSeconds: life } = (record(value) ?? {}) as Partial<AutoCompact>;
+  const TOKENS = AUTO_COMPACT_TOKENS, SECONDS = AUTO_COMPACT_CACHE_SECONDS, MOMENTS: readonly AutoCompactMoment[] = AUTO_COMPACT_MOMENTS;
   if (!(tokens === null || (Number.isInteger(tokens) && tokens! >= TOKENS.min && tokens! <= TOKENS.max))) {
     return refuse(`autoCompact.tokens must be null or an integer between ${TOKENS.min} and ${TOKENS.max}`);
   }
@@ -265,7 +276,14 @@ function autoCompactRule(value: unknown): AutoCompact | null | Refusal {
   if (!(floor === undefined || floor === null || (Number.isInteger(floor) && floor >= TOKENS.min && floor <= TOKENS.max))) {
     return refuse(`autoCompact.cacheExpiryMinTokens must be absent, null or an integer between ${TOKENS.min} and ${TOKENS.max}`);
   }
-  return { tokens: tokens as number | null, moments: MOMENTS.filter(moment => moments.includes(moment)), ...(floor === undefined ? {} : { cacheExpiryMinTokens: floor }) };
+  if (!(life === undefined || life === null || (Number.isInteger(life) && life >= SECONDS.min && life <= SECONDS.max))) {
+    return refuse(`autoCompact.cacheExpiryMinCacheSeconds must be absent, null or an integer between ${SECONDS.min} and ${SECONDS.max}`);
+  }
+  return {
+    tokens: tokens as number | null, moments: MOMENTS.filter(moment => moments.includes(moment)),
+    ...(floor === undefined ? {} : { cacheExpiryMinTokens: floor }),
+    ...(life === undefined ? {} : { cacheExpiryMinCacheSeconds: life }),
+  };
 }
 
 function compactionSummaryRule(value: unknown): string | null | Refusal {
