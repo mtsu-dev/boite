@@ -120,9 +120,9 @@ test('a composer the side panel narrows keeps its send button on the row of the 
   expect(wide.label).not.toBe('none');
 }, 30_000);
 
-test('a panel tab centres its icon in the tab, and the strip fades the end that hides a tab', async () => {
+test('panel tabs centre their icons beside the active label and fade the end that hides a tab', async () => {
   await size(1180, 800);
-  // A tab is its glyph alone, so a strip overflows with more of them: four files join the five places.
+  // Four files join the five places to fill the strip.
   await onStore(`store.panel.closeAll(); for (const kind of ['agents', 'messages', 'files', 'changes', 'tasks']) store.panel.open(kind); for (const path of ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']) store.panel.openFile(path);`);
   await page.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 9`);
   await page.settleAnimations();
@@ -133,10 +133,19 @@ test('a panel tab centres its icon in the tab, and the strip fades the end that 
   const offsets = await page.evaluate<number[]>(`[...document.querySelectorAll('${id('panel-tab')}')].flatMap((tab) => {
     const icon = tab.querySelector('.glyph svg').getBoundingClientRect();
     const box = tab.getBoundingClientRect();
-    return [(icon.top + icon.bottom) / 2 - (box.top + box.bottom) / 2, (icon.left + icon.right) / 2 - (box.left + box.right) / 2];
+    const dy = (icon.top + icon.bottom - box.top - box.bottom) / 2;
+    return tab.getAttribute('aria-selected') === 'true' ? [dy] : [dy, (icon.left + icon.right - box.left - box.right) / 2];
   })`);
   // An inline span set the icon on the text's baseline, 2.5 px above the centre.
   for (const offset of offsets) expect(Math.abs(offset)).toBeLessThanOrEqual(1);
+  // The active glyph leads a visible name and its close button, even when the row scrolls.
+  expect(await page.evaluate(`(() => {
+    const tab = document.querySelector('${id('panel-tab')}[aria-selected="true"]');
+    const icon = tab.querySelector('.glyph svg').getBoundingClientRect();
+    const name = tab.querySelector('.name').getBoundingClientRect();
+    const close = tab.querySelector('${id('panel-tab-close')}').getBoundingClientRect();
+    return name.width > 0 && icon.right <= name.left && name.right <= close.left && close.right <= tab.getBoundingClientRect().right;
+  })()`)).toBe(true);
   // The tab just opened is the active one, and once the strip's smooth scroll
   // ends no fade lies over it: it stood 6 px short of the end, under the fade.
   await page.waitFor(`(() => {
