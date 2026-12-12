@@ -286,10 +286,13 @@ export class Workbench {
     return this.ctx.command('threads.unwatchPullRequest', { threadId, url });
   }
 
-  async addTodo(threadId: ThreadId, text: string): Promise<void> {
+  /** The card the core added, for a caller that acts on it next (the Tasks panel's undo). */
+  async addTodo(threadId: ThreadId, text: string): Promise<Todo | undefined> {
     const trimmed = text.trim();
-    if (!this.#mayTodos() || !trimmed) return;
-    return this.ctx.command('todos.add', { threadId, text: trimmed });
+    if (!this.#mayTodos() || !trimmed) return undefined;
+    let added: Todo | undefined;
+    await this.ctx.command('todos.add', { threadId, text: trimmed }, (todo) => { added = todo; });
+    return added;
   }
 
   async updateTodo(
@@ -330,9 +333,11 @@ export class Workbench {
     }
   }
 
-  async removeTodo(threadId: ThreadId, todoId: string): Promise<void> {
-    if (!this.#mayTodos()) return;
-    return this.ctx.command('todos.remove', { threadId, todoId });
+  async removeTodo(threadId: ThreadId, todoId: string): Promise<boolean> {
+    if (!this.#mayTodos()) return false;
+    let removed = false;
+    await this.ctx.command('todos.remove', { threadId, todoId }, () => { removed = true; });
+    return removed;
   }
 
   /**

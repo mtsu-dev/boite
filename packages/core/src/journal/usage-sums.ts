@@ -130,39 +130,6 @@ export function usageByBucket(db: Database, edges: readonly number[]): UsageSumR
   return usageBySlots(db, edges);
 }
 
-/** Filter before extracting snapshots. The first turn of each group breaks ranking ties as in usageByThread. */
-export function historyThreads(from: number, to: number, projectId?: string | null) {
-  // Start with threads_project and turns_by_thread for one project. A null project can also mean an orphan turn.
-  const source = typeof projectId === 'string' ? 'threads th CROSS JOIN turns t' : 'turns t LEFT JOIN threads th';
-  const project = projectId === undefined ? '' : 'AND th.project_id IS ?';
-  return {
-    sql: `WITH x AS (
-      SELECT t.thread_id, t.finished_at, t.rowid AS seq, t.usage, ${LEGACY}, ${TURN_ROUTE},
-        COALESCE(th.title, '') AS title, th.project_id, COALESCE(th.provider_id, '') AS thread_provider_id,
-        COALESCE(th.archived, 0) AS archived
-      FROM ${source} ON th.id = t.thread_id
-      WHERE t.finished_at >= ? AND t.finished_at < ? ${project}
-    )
-    SELECT thread_id, provider_id, model, legacy, title, project_id, thread_provider_id, archived,
-      thread_id IN (${HIDDEN_THREADS}) AS hidden, ${USAGE_SUMS}
-    FROM x GROUP BY thread_id, provider_id, model, legacy ORDER BY MIN(finished_at), seq`,
-    params: projectId === undefined ? [from, to] : [from, to, projectId],
-  };
-}
-
-/** A legacy Codex turn's input is clamped separately. Keep older reports apart when pricing erased turns. */
-export function historyRemoved(from: number, to: number) {
-  return {
-    sql: `WITH x AS (
-      SELECT t.rowid AS seq, t.provider_id, t.model, t.usage, ${LEGACY}
-      FROM removed_turn_usage t WHERE unsure = 1 AND finished_at >= ? AND finished_at < ? AND usage IS NOT NULL
-    )
-    SELECT provider_id, model, legacy, ${USAGE_SUMS} FROM x
-    GROUP BY provider_id, model, legacy, CASE WHEN legacy THEN seq END`,
-    params: [from, to],
-  };
-}
-
 /** One finished turn as `turnsInRange` reads it: `[finished_at, thread_id, usage, execution]`. */
 type TurnValues = [number, string, string | null, string | null];
 
@@ -210,6 +177,10 @@ export function usageByThread(db: Database, from: number, to: number, threadIds?
     ? db.query('SELECT finished_at, thread_id, usage, execution FROM turns WHERE finished_at >= ? AND finished_at < ?').values(from, to)
     : db.query(`SELECT t.finished_at, t.thread_id, t.usage, t.execution FROM json_each(?) j CROSS JOIN turns t ON t.thread_id = j.value
         WHERE t.finished_at >= ? AND t.finished_at < ?`).values(JSON.stringify(threadIds), from, to)) as TurnValues[];
+  return sumThreadTurns(db, turns);
+}
+
+function sumThreadTurns(db: Database, turns: TurnValues[]): UsageThreadRow[] {
   const ids = [...new Set(turns.map((turn) => turn[1]))];
   const threads = new Map<string, ThreadNames>();
   for (const row of db.query('SELECT id, title, project_id, provider_id, model, archived FROM threads WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)) as ThreadNames[]) {
@@ -284,3 +255,39 @@ export function usageGroups(db: Database, scope: { key?: string; join?: string; 
     )
     .all(...params) as UsageGroup[];
 }
+
+/** Filter before decoding each report. A projectless turn can also have no thread row. */
+function projectThreads(db: Database, from: number, to: number, projectId: string | null): UsageThreadRow[] {
+  const source = projectId === null ? 'turns t LEFT JOIN threads th' : 'threads th CROSS JOIN turns t';
+  const turns = db.query(`SELECT t.finished_at, t.thread_id, t.usage, t.execution
+    FROM ${source} ON th.id = t.thread_id
+    WHERE th.project_id IS ? AND t.finished_at >= ? AND t.finished_at < ?
+    ORDER BY t.finished_at, t.rowid`).values(projectId, from, to) as TurnValues[];
+  return sumThreadTurns(db, turns);
+}
+
+/** Legacy Codex input is clamped per report. Keep those reports separate when pricing removed turns. */
+function removedUsage(db: Database, from: number, to: number): UsageGroupRow[] {
+  return db.query(`WITH x AS (
+      SELECT t.rowid AS seq, t.provider_id, t.model, t.usage, ${LEGACY}
+      FROM removed_turn_usage t WHERE unsure = 1 AND finished_at >= ? AND finished_at < ? AND usage IS NOT NULL
+    )
+    SELECT provider_id, model, legacy, ${USAGE_SUMS} FROM x
+    GROUP BY provider_id, model, legacy, CASE WHEN legacy THEN seq END`).all(from, to) as UsageGroupRow[];
+}
+
+/** The expensive range scans for one history request, from one WAL snapshot. */
+export function historyRows(db: Database, edges: readonly number[], projectId?: string | null) {
+  return db.transaction(() => {
+    const from = edges[0]!;
+    const to = edges[edges.length - 1]!;
+    return {
+      buckets: usageByBucket(db, edges),
+      threads: projectId === undefined ? usageByThread(db, from, to) : projectThreads(db, from, to, projectId),
+      hidden: new Set((db.query(HIDDEN_THREADS).all() as { id: string }[]).map(row => row.id)),
+      removed: projectId == null ? removedUsage(db, from, to) : [],
+    };
+  })();
+}
+
+export type HistoryRows = ReturnType<typeof historyRows>;

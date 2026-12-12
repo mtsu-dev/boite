@@ -308,7 +308,7 @@ them in SQLite:
 ```
 
 For file-backed journals a worker runs the queries on a read-only connection
-in one transaction. Each journal queues its readers. Disconnecting cancels
+in one transaction. History requests run one at a time. Disconnecting cancels
 the request, including while it waits. Project filtering happens before the
 ranking query decodes usage. The project selector still has totals for all
 projects.

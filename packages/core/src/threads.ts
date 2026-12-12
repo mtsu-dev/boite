@@ -430,6 +430,7 @@ export class ThreadStore {
     }
     // A subagent reopened by hand is not put away again for the work it already finished.
     if (!archived && thread.archived && thread.parentThreadId) this.#core.delegation.retirements.keep(threadId);
+    // Take the write lock before reading archive state, including in the outer family transaction below.
     const saved = this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
       if (!archived) {
         const state = archiveState(this.#core.journal, threadId);
@@ -451,7 +452,7 @@ export class ThreadStore {
       if ((thread.archived !== archived || (thread.doneAt ?? null) !== doneAt) && projectThread && thread.projectId !== null) this.#core.projects.announce(thread.projectId);
       if (archived) this.#core.bus.whenCommitted(() => this.#putAway(threadId, thread.cwd));
       return saved;
-    })());
+    }).immediate());
     return saved;
   }
 
@@ -521,7 +522,7 @@ export class ThreadStore {
     for (const thread of family) this.#removing.add(thread.id);
     try {
       // One write hides the family; until it commits, its runs and steps go on.
-      this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => { for (const thread of family) this.archive(thread.id, true); })());
+      this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => { for (const thread of family) this.archive(thread.id, true); }).immediate());
       this.#core.workflows.stopRoot(threadId, 'Conversation deleted');
       await Promise.all(family.map(thread => this.#core.scheduler.stopAndWait(thread.id)));
       await Promise.all(family.flatMap(thread => [
