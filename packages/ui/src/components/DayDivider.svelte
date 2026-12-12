@@ -2,7 +2,12 @@
   import { dayDate, dayLabel } from '../lib/day-breaks';
   import { longDay } from '../lib/format';
 
-  /** Where the conversation changes day: the day on a small chip across the column (`dayBreaks`). */
+  /**
+   * Where the conversation changes day: the day on a small chip across the
+   * column (`dayBreaks`). The rule across the column is the date's alone: an
+   * event (a pull request update, a delegation) opens on a short line of its
+   * own (`WakeMarker`), so a long history reads its days apart from its events.
+   */
   let { at }: { at: number } = $props();
 </script>
 

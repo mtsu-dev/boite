@@ -8,6 +8,26 @@
     const operation = turn?.execution?.operation;
     return operation !== undefined && KINDS.includes(operation) ? operation as WakeKind : undefined;
   }
+
+  /** The words the core opens each wake's label with (`threads/operations.ts`), before what happened. */
+  const CORE_LABELS: Record<WakeKind, string> = { routine: 'Routine', event: 'Agent event', 'pull-request': 'Pull request update', delegation: 'Agent delegation', coordination: 'Agent coordination', background: 'Background work finished', resume: 'Resumed after a restart' };
+
+  /**
+   * A wake's label cut in two: where it came from (the kind, a pull request's
+   * number) and what happened, `Pull request update, #904: checks passed`
+   * reading `Pull request #904` and `checks passed`. A label the core worded
+   * otherwise stays whole as the result, under its kind.
+   */
+  export function wakeLine(kind: WakeKind, label: string, names: { kind: string; pullRequest: string }): { origin: string; result: string } {
+    let rest = label.trim();
+    for (const lead of [CORE_LABELS[kind], names.kind]) {
+      if (rest === lead) return { origin: names.kind, result: '' };
+      const cut = [', ', ' · ', ': '].find(sep => rest.startsWith(lead + sep));
+      if (cut) { rest = rest.slice(lead.length + cut.length).trim(); break; }
+    }
+    const one = kind === 'pull-request' && !rest.includes(';') ? /^#(\d+):\s*(.+)$/.exec(rest) : null;
+    return one ? { origin: names.pullRequest.replace('{number}', one[1]!), result: one[2]! } : { origin: names.kind, result: rest };
+  }
 </script>
 
 <script lang="ts">
@@ -22,9 +42,11 @@
    * routine came due or something happened on its desk or in its projects;
    * on any thread a watched pull request changed, a delegated agent, another
    * agent or background work wrote back, or the core resumed after a restart.
-   * It opens with one thin divider across the column, the label the core
-   * gave it, its icon and its time on it, in place of a prompt bubble the
-   * user never wrote. The prompt the agent read unfolds under it.
+   * It opens on one short line at the column's start, in place of a prompt
+   * bubble the user never wrote: where it came from, what happened and its
+   * time. The rule across the column stays the day's (`DayDivider`), so a
+   * long history reads its dates apart from its events. The prompt the agent
+   * read unfolds under the line, in place.
    */
   let { message, kind }: { message: Message; kind: WakeKind } = $props();
   const ICONS = { routine: CalendarClock, event: Zap, 'pull-request': GitPullRequest, delegation: Bot, coordination: MessagesSquare, background: Activity, resume: RotateCw };
@@ -32,19 +54,18 @@
   let open = $state(false);
   const part = $derived(message.parts.find((p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text'));
   const label = $derived(part ? promptText(part).trim() || strings.chat.wake[kind] : strings.chat.wake[kind]);
+  const line = $derived(wakeLine(kind, label, { kind: strings.chat.wake[kind], pullRequest: strings.chat.wakePullRequest }));
   /** What the agent read, when it says more than the label. */
   const prompt = $derived(part && part.text.trim() !== label ? part.text.trim() : '');
 </script>
 
 <div class="wake" data-kind={kind} data-testid="wake-marker">
-  <span class="rule"></span>
   <button type="button" class="ghost small label" aria-expanded={prompt ? open : undefined} disabled={!prompt} title={prompt ? (open ? strings.chat.wakeHide : strings.chat.wakeShow) : undefined} onclick={() => (open = !open)}>
-    <Icon size={13} strokeWidth={1.75} />
-    <span class="ui-label text" class:attributed={part?.byPlugin}>{label}{#if part?.byPlugin}{' · '}{fill(strings.plugins.byPlugin, { name: part.byPlugin.pluginName })}{/if}</span>
+    <!-- One run of text, so a reader and a copy read "origin · result" with no stray spaces. -->
+    <span class="origin ui-label" data-testid="wake-origin"><Icon size={13} strokeWidth={1.75} />{line.origin}</span>{#if line.result || part?.byPlugin}<span class="visually-hidden">{' · '}</span><span class="ui-label text" class:attributed={part?.byPlugin} data-testid="wake-result">{line.result}{#if part?.byPlugin}{line.result ? ' · ' : ''}{fill(strings.plugins.byPlugin, { name: part.byPlugin.pluginName })}{/if}</span>{/if}
     <time datetime={new Date(message.createdAt).toISOString()} title={fullTime(message.createdAt)}>{clockTime(message.createdAt)}</time>
     {#if prompt}<span class="fold-caret" class:open aria-hidden="true"><ChevronRight size={12} /></span>{/if}
   </button>
-  <span class="rule"></span>
 </div>
 {#if prompt}
   <div class="fold" class:open>
@@ -53,25 +74,26 @@
 {/if}
 
 <style>
+  /* A short line, not a rule: the rule across the column is the day's. */
   .wake {
     align-self: stretch;
     display: flex;
     align-items: center;
-    gap: 12px;
+    min-width: 0;
     margin: 4px 0;
     font-size: var(--text-xs);
     color: var(--color-muted-foreground);
   }
-  .rule { flex: 1; min-width: 12px; height: 1px; background: var(--color-border); }
   .label {
     flex: 0 1 auto;
     min-width: 0;
+    max-width: 100%;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     height: auto;
     min-height: var(--control-sm);
-    padding: 2px 4px;
+    padding: 2px 6px 2px 2px;
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
@@ -79,9 +101,23 @@
     font-size: var(--text-xs);
   }
   .label:disabled { opacity: 1; cursor: default; }
-  .label:hover:not(:disabled), .label:focus-visible { background: none; }
+  .label:hover:not(:disabled), .label:focus-visible { background: var(--color-hover); }
   .label:hover:not(:disabled) .text, .label:focus-visible .text { color: var(--color-foreground); }
-  .label :global(svg) { color: var(--color-subtle); }
+  /* Where it came from, on a small chip: the kind's icon and name, a pull request's number. */
+  .origin {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 7px;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: var(--color-surface-2);
+    color: var(--color-foreground);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .origin :global(svg) { flex: none; color: var(--color-subtle); }
   .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-foreground); transition: color var(--dur-2) var(--ease-out-quint); }
   .text.attributed { white-space: normal; overflow-wrap: anywhere; }
   time { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
@@ -97,5 +133,11 @@
     font-size: var(--text-xs);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  @media (max-width: 720px) {
+    /* A finger's target: the line is the button that unfolds what the agent read. */
+    .label { min-height: var(--touch-target); justify-content: flex-start; text-align: left; }
+    /* No hover to read a cut result: it wraps under its origin instead. */
+    .text { white-space: normal; overflow-wrap: anywhere; }
   }
 </style>

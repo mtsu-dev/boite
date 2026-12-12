@@ -55,6 +55,26 @@ export function findHits(messages: readonly Message[], query: string): FindHit[]
   });
 }
 
+/**
+ * The words around one occurrence, for the find bar's list: a few words
+ * before it, the match as written, a line's worth after it, on one line, cut
+ * at word ends with an ellipsis where the text goes on.
+ */
+export function findExcerpt(message: Message, hit: Pick<FindHit, 'part' | 'at'>, query: string, before = 28, after = 72): { lead: string; match: string; tail: string } {
+  const text = readable(message).find((entry) => entry.part === hit.part)?.text ?? '';
+  const length = query.trim().length;
+  const flat = (value: string) => value.replace(/\s+/g, ' ');
+  let start = Math.max(0, hit.at - before);
+  if (start > 0) { const space = text.indexOf(' ', start); if (space >= 0 && space < hit.at) start = space + 1; }
+  let end = Math.min(text.length, hit.at + length + after);
+  if (end < text.length) { const space = text.lastIndexOf(' ', end); if (space > hit.at + length) end = space; }
+  return {
+    lead: (start > 0 ? '…' : '') + flat(text.slice(start, hit.at)).trimStart(),
+    match: text.slice(hit.at, hit.at + length),
+    tail: flat(text.slice(hit.at + length, end)).trimEnd() + (end < text.length ? '…' : ''),
+  };
+}
+
 /** The ranges of `query` in the text drawn under `root`, without case, in reading order. */
 export function findRanges(root: Node, query: string): Range[] {
   const needle = query.trim().toLowerCase();
