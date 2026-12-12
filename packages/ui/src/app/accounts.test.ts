@@ -1,9 +1,15 @@
-import { expect, vi } from 'vitest';
+import { beforeAll, expect, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
 import { strings } from '../lib/strings';
 import { mountOnFake, openProviderDetails, query, test, type, waitFor } from '../test/app';
+import { settingsShell } from '../lib/navigation-views';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
+
+// A loaded CI runner can take most of a wait to transform Settings on its first open: load it before the clocks start.
+beforeAll(async () => {
+  await settingsShell.load();
+}, 60_000);
 
 test('an isolated account that is not logged in logs in from the Accounts page', async ({ app: _app }) => {
   query<HTMLButtonElement>('[data-testid=nav-settings]').click();

@@ -37,11 +37,14 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+// Stops at the app suite's deadline (src/test/app.ts): a whole app mount on a loaded CI runner can take more than 5 s.
 async function waitFor(check: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 2000; attempt++) {
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
     if (check()) return;
     await new Promise((resolve) => setTimeout(resolve, 2));
   }
+  if (check()) return;
   throw new Error(`gave up waiting, body was:\n${document.body.textContent ?? ''}`);
 }
 
