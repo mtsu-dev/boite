@@ -96,7 +96,7 @@
       {#snippet actions()}
         <button type="button" class="small" disabled={busy} data-testid="telemetry-ask-basic" onclick={() => void choose('basic')}><span class="ui-label">{t.basic}</span></button>
         <button type="button" class="small" disabled={busy || lockedBy(store.policy, 'analytics') !== null} data-testid="telemetry-ask-enhanced" onclick={() => void choose('enhanced')}><span class="ui-label">{t.enhanced}</span></button>
-        <button type="button" class="ghost small" disabled={busy} data-testid="telemetry-ask-off" onclick={() => void choose('off')}><span class="ui-label">{t.off}</span></button>
+        <button type="button" class="small" disabled={busy} data-testid="telemetry-ask-off" onclick={() => void choose('off')}><span class="ui-label">{t.off}</span></button>
       {/snippet}
       <span class="fine" data-testid="telemetry-ask-fine">{strings.telemetry.choiceNotice}</span>
       {#if error}<span class="error" role="alert">{error}</span>{/if}

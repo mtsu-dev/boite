@@ -73,6 +73,9 @@ test('after a first answer and a quiet moment, a plain question asks once and a 
   expect(text).toContain('Help improve Boite?');
   expect(text).not.toMatch(/SOUL|DEAL|:c/);
   expect(text).toContain('counted anonymously (except turning analytics off)');
+  // Refusing weighs as much as either yes: the three answers are the same button.
+  const answers = ['basic', 'enhanced', 'off'].map(mode => document.querySelector<HTMLButtonElement>(`[data-testid=telemetry-ask-${mode}]`)!.className);
+  expect(new Set(answers).size).toBe(1);
 
   const call = vi.spyOn(client, 'call');
   document.querySelector<HTMLButtonElement>('[data-testid=telemetry-ask-enhanced]')!.click();
