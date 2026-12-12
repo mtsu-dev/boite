@@ -6,7 +6,7 @@
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { clockTime, fullTime } from '../lib/format';
-  import { isLive, loopsOf, retryable, runProgress, runTiming, stepsLabel, workflowError, workflowTokenLabel } from '../lib/workflow-view';
+  import { isLive, retryable, runProgress, runTiming, stepsLabel, workflowError, workflowTokenLabel } from '../lib/workflow-view';
   import Elapsed from './Elapsed.svelte';
   import WorkflowDetail from './WorkflowDetail.svelte';
   import WorkflowGraph from './WorkflowGraph.svelte';
@@ -34,17 +34,9 @@
     selectedId = null;
   });
 
-  /**
-   * A step run by one subagent opens its conversation in the chat; a step with
-   * several items, one in a loop (its rounds, its condition), or none started,
-   * opens its detail here.
-   */
+  /** A step opens its detail here first: what it was asked and what it answered, then a way into its conversation. */
   function pick(id: string): void {
-    const instances = run.nodes.find(entry => entry.id === id)?.instances ?? [];
-    const looped = loopsOf(run).some(loop => loop.body.includes(id));
-    const threadId = instances.length === 1 && !looped ? instances[0]!.threadId : null;
-    if (threadId) void store.open(threadId);
-    else selectedId = id;
+    selectedId = id;
   }
 
   /** The Stop confirmation open for this run, answered Cancel once the run ends under it: there is nothing left to stop. */

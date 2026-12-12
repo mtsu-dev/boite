@@ -6,7 +6,7 @@
   import { conditionLabel, loopsOf, shown, stepTitle, workflowError } from '../lib/workflow-view';
   import WorkflowExecutionRow from './WorkflowExecutionRow.svelte';
 
-  /** One step: where it sits in the plan, its executions, and a way into the chat of the one picked. */
+  /** One step: where it sits in the plan, its executions, what the one picked was asked and answered, and a way into its chat. */
   let { store, run, node, profiles, onback }: { store: Store; run: WorkflowRun; node: WorkflowNode; profiles: DelegationProfile[]; onback: () => void } = $props();
 
   let picked = $state<string | null>(null);
@@ -89,6 +89,7 @@
       {#if step}<p class="section-label">{strings.workflow.task}</p><pre class="well">{step.task}</pre>{/if}
     {:else}
       {#if instance.error && instance.error !== node.error}<p class="error" role="alert">{workflowError(instance.error, run, node)}</p>{/if}
+      {#if instance.task ?? step?.task}<p class="section-label">{strings.workflow.task}</p><pre class="well" data-testid="workflow-task">{instance.task ?? step?.task}</pre>{/if}
       {#if instance.output !== null && instance.output !== undefined}
         <p class="section-label">{strings.workflow.output}</p>
         <pre class="well mono" data-testid="workflow-output">{shown(instance.output)}</pre>

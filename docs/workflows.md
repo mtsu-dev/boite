@@ -74,10 +74,9 @@ it read the first results.
 - A step that waits, or that never started because the run stopped or another
   step failed, says so on its card.
 
-Click a step run by one agent to open its conversation. A step with several
-executions, or a step in a loop, opens its detail: dependencies, condition,
-loop, each execution and its output (its answer when the step asked for no
-data shape), with Open thread. In a loop past its
+Click a step to open its detail: dependencies, condition, loop, each
+execution with the task it was given and its output (its answer when the step
+asked for no data shape), and Open thread to go to its conversation. In a loop past its
 first round, the detail also lists the previous round's execution and its
 output. Back to the graph returns to the run.
 
