@@ -276,6 +276,29 @@ test('a drawer hidden before its shells are listed stays shut after a reload', a
   } finally { next.detach(); }
 });
 
+test('an archived thread whose drawer was open opens no shell and raises no error when read again', async ({ store, client }) => {
+  await store.open(store.threads[0]!.id);
+  const threadId = store.openThread!.id;
+  store.toggleTerminal();
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)).not.toBeNull());
+  // A finished workflow step is put away by the core while this page is gone, its drawer left open.
+  store.detach();
+  await client.call('threads.archive', { threadId, archived: true });
+  const next = new Store();
+  const spy = vi.spyOn(client, 'call');
+  try {
+    next.attach(client);
+    await next.connect();
+    await next.open(threadId);
+    expect(next.openThread?.archived).toBe(true);
+    next.restoreTerminal(threadId);
+    await Promise.resolve();
+    expect(next.terminalShown(threadId)).toBe(false);
+    expect(spy.mock.calls.some(([method]) => method === 'terminals.open' || method === 'terminals.list')).toBe(false);
+    expect(next.error).toBeNull();
+  } finally { spy.mockRestore(); next.detach(); }
+});
+
 test('back on line, the drawer drops a shell that ended in the gap and shows one started elsewhere', async ({ store, client }) => {
   await store.open(store.threads[0]!.id);
   const threadId = store.openThread!.id;

@@ -217,9 +217,14 @@ export class Terminals {
     try { localStorage.setItem(DRAWER_TAB_KEY, tab); } catch { /* private mode keeps it for this session */ }
   }
 
-  /** The drawer of a thread whose drawer was open when the page last showed it, unless the board holds the drawer. */
+  /**
+   * The drawer of a thread whose drawer was open when the page last showed it, unless the board holds the drawer.
+   * An archived thread runs no shell (the core refuses one): reading it, a finished workflow step say, opens none.
+   */
   restoreTerminal(threadId: ThreadId): void {
-    if (!this.ctx.store.owner || this.boardShown || this.terminalShown(threadId) || this.readStored(threadId)?.open !== true) return;
+    const s = this.ctx.store;
+    if (!s.owner || this.boardShown || this.terminalShown(threadId) || this.readStored(threadId)?.open !== true) return;
+    if ((s.openThread?.id === threadId ? s.openThread : s.threads.find((t) => t.id === threadId))?.archived) return;
     this.showTerminal(threadId);
   }
 

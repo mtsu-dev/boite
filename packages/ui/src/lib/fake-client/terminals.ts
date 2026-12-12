@@ -60,6 +60,7 @@ export function terminalMethods(ctx: FakeContext) {
       if (params.terminalId !== undefined && !THREAD_TERMINAL_KEY.test(params.terminalId)) {
         throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `terminalId must be term-2 to term-${MAX_THREAD_TERMINALS}, not ${JSON.stringify(params.terminalId)}`, data: { field: 'terminalId', expected: `term-2 to term-${MAX_THREAD_TERMINALS}` } });
       }
+      if (thread.archived) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `the thread ${thread.id} is archived`, data: { threadId: thread.id, field: 'archived', expected: false } });
       const id = threadTerminalId(thread.id, params.terminalId);
       if (!ctx.terminals.has(id)) ctx.terminals.set(id, { cwd: thread.cwd, output: prompt(thread.cwd), line: '', history: [] });
       const shell = ctx.terminals.get(id)!;
