@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { X } from '@lucide/svelte';
+  import { ArrowLeft, X } from '@lucide/svelte';
   import type { AgentMergeCandidate, AgentMergePreview, AgentMergeResult } from '@boite/contracts';
   import { mergeRequestId, undoReason } from '../../lib/agent-merge.svelte';
   import { memorySize, planLines, problemText, rulesLine, workLine } from '../../lib/agent-merge-plan';
@@ -14,7 +14,7 @@
   import { mobileOverlay } from '../../lib/mobile-history';
   import type { Store } from '../../lib/store.svelte';
   import { fill, strings } from '../../lib/strings';
-  import InfoTip from '../InfoTip.svelte';
+  import { workspace } from '../../lib/workspace.svelte';
   import AgentAvatar from './AgentAvatar.svelte';
 
   /**
@@ -22,8 +22,12 @@
    * `docs/internals/mochis.md`). Opened from a mochi's menu: that mochi is
    * checked first and lends the merged one its face and route. The left list
    * holds every mochi of the machine, greyed with the reason where one cannot
-   * join now; the right side says what the checked ones become, as the core
-   * would write it. Once merged, it says so and offers the undo.
+   * join now, its cause under its name and what to do about it at its right;
+   * the right side says what the checked ones become, as the core would write
+   * it, and first the replies the checked ones hold that were not read yet,
+   * each a way to its conversation. Going there steps the screen aside behind a
+   * Back to the merge button, nothing read or merged meanwhile; back, it
+   * checks again. Once merged, it says so and offers the undo.
    */
   let { store, agentId, onclose }: {
     /** The machine whose mochis merge. */
@@ -40,6 +44,8 @@
   const into = (() => agentId)();
   const view = $derived(AgentsView.of(store));
   let preview = $state<AgentMergePreview | null>(null);
+  let previewCurrent = $state(false);
+  let previewError = $state<string | null>(null);
   let checked = $state<string[]>([into]);
   let name = $state('');
   let named = false;
@@ -48,6 +54,10 @@
   let done = $state<{ result: AgentMergeResult; agentIds: string[]; before: number; candidates: AgentMergeCandidate[] } | null>(null);
   let dialog = $state<HTMLDivElement>();
   let previous: HTMLElement | null = null;
+  /** The screen stepped aside while the user reads or answers a mochi's conversation; its Back button brings it back. */
+  let aside = $state<string | null>(null);
+  /** Bumped to ask the core again: back from aside, the window shown again, or Check again. */
+  let recheck = $state(0);
 
   const candidates = $derived(preview?.candidates ?? []);
   /** The plan for what is checked now; a stale one, while the next is on its way, is not offered. */
@@ -66,7 +76,10 @@
   const rules = $derived(plan ? rulesLine(plan) : null);
   /** Their work folders, which stay where they are, and the routines whose command to check. */
   const work = $derived(plan ? workLine(plan, name.trim() || face?.name || '') : null);
-  const ready = $derived(!!plan && plan.problems.length === 0 && name.trim().length > 0 && !busy);
+  // The plan and the unread counts come from separate requests. Both must be current.
+  const checkError = $derived(done ? null : previewError || view.loadError);
+  const ready = $derived(previewCurrent && !!view.snapshot && !view.refreshing && !checkError
+    && !!plan && plan.problems.length === 0 && name.trim().length > 0 && !busy);
   /** Why the merge just made cannot be undone yet, as the merged mochi's status says: its first turn runs at once, and greys the undo until it ends. */
   const undoBlocked = $derived.by(() => {
     const merged = done ? statusOf(view.snapshot, done.result.agentId)?.merged : null;
@@ -74,18 +87,29 @@
   });
   /** A mochi starting or ending work, or one added or archived elsewhere, changes what may be checked: the screen asks again. */
   const moment = $derived((view.snapshot?.status ?? []).map(status => `${status.agentId}:${status.state}`).join() + '|' + (view.snapshot?.profiles ?? []).map(profile => `${profile.id}:${profile.revision}`).join());
+  /** The checked mochis' replies not read yet: archived with them, they would wait in Archived threads. Read from the live snapshot, never marked here. */
+  const unreadBefore = $derived(checked.flatMap(id => {
+    const unread = statusOf(view.snapshot, id)?.unread ?? 0;
+    const candidate = candidates.find(item => item.agentId === id);
+    return unread > 0 && candidate ? [{ agentId: id, name: candidate.name, unread }] : [];
+  }));
 
   let asked = 0;
   $effect(() => {
     const ids = [...checked];
     void moment;
-    if (done) return;
-    const client = store.client;
-    if (!client) { failure = strings.connection.unavailable; return; }
+    void recheck;
     const ask = ++asked;
+    // Keep the choices visible but require a fresh plan before allowing a merge.
+    previewCurrent = false;
+    previewError = null;
+    if (done || aside) return;
+    const client = store.client;
+    if (!client) { previewError = strings.connection.unavailable; return; }
     client.call('agents.merge.preview', { agentIds: ids, into }).then(next => {
       if (ask !== asked) return;
       preview = next;
+      previewCurrent = true;
       if (!named) {
         const own = next.candidates.find(candidate => candidate.agentId === into);
         if (own) { name = own.name; named = true; }
@@ -93,7 +117,7 @@
       // One that cannot join any more is unchecked, so the plan is the one drawn.
       const allowed = ids.filter(id => next.candidates.some(candidate => candidate.agentId === id && candidate.blocked === null));
       if (allowed.length !== ids.length) checked = allowed;
-    }, error => { if (ask === asked) failure = errorText(error); });
+    }, error => { if (ask === asked) previewError = errorText(error); });
   });
 
   function portal(node: HTMLElement) {
@@ -110,7 +134,28 @@
     overlay.show();
     void tick().then(() => dialog?.focus({ preventScroll: true }));
   });
-  $effect(() => { if (overlay.open) return mobileOverlay(close); });
+  $effect(() => { if (overlay.open && !aside) return mobileOverlay(close); });
+
+  /** Its conversation, with the screen stepped aside: the mochi's page opens it there, and nothing else happens. */
+  function visit(id: string) {
+    aside = id;
+    workspace.showAgents(store, id);
+  }
+  /** Back from a conversation: the screen comes back and asks the core again, what may join and what is unread. */
+  function back() {
+    aside = null;
+    checkAgain();
+    void tick().then(() => dialog?.focus({ preventScroll: true }));
+  }
+  /** The window seen again after another app or tab: what may join may have changed meanwhile. */
+  function onvisible() {
+    if (document.visibilityState !== 'visible' || done || aside || !overlay.open) return;
+    checkAgain();
+  }
+  function checkAgain() {
+    recheck++;
+    void view.refresh();
+  }
 
   function close() { if (!overlay.open) return; overlay.hide(); restoreFocus(previous); }
   let opened = false;
@@ -123,15 +168,16 @@
 
   async function submit() {
     if (!ready || !plan || !preview) return;
+    const { agentIds, into: target } = plan;
     const client = store.client;
     if (!client) { failure = strings.connection.unavailable; return; }
     busy = true;
     failure = null;
     try {
       const before = preview.candidates.length;
-      const result = await client.call('agents.merge', { agentIds: plan.agentIds, into: plan.into, name: name.trim(), requestId: mergeRequestId() });
+      const result = await client.call('agents.merge', { agentIds, into: target, name: name.trim(), requestId: mergeRequestId() });
       const after = await client.call('agents.merge.preview', { agentIds: [] });
-      done = { result, agentIds: plan.agentIds, before, candidates: after.candidates };
+      done = { result, agentIds, before, candidates: after.candidates };
       void view.refresh();
     } catch (error) {
       failure = errorText(error);
@@ -163,7 +209,7 @@
 
   const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
   function onkeydown(event: KeyboardEvent) {
-    if (!overlay.open) return;
+    if (!overlay.open || aside) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -190,9 +236,16 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={onkeydown} />
+<svelte:window onkeydowncapture={onkeydown} onfocus={onvisible} />
+<svelte:document onvisibilitychange={onvisible} />
 
-{#if overlay.shown}
+{#if overlay.shown && aside}
+  <!-- Stepped aside over the mochi's conversation: one button back to the screen as it was, checked again. -->
+  <div class="aside-bar" use:portal role="region" aria-label={words.title} data-testid="merge-aside">
+    <button type="button" class="primary small" onclick={back} data-testid="merge-back"><ArrowLeft size={14} />{words.back}</button>
+    <button type="button" class="ghost icon small" aria-label={strings.common.close} title={strings.common.close} onclick={close} data-testid="merge-aside-close"><X size={14} /></button>
+  </div>
+{:else if overlay.shown}
   <div class="scrim" class:closing={overlay.closing} role="presentation" use:portal use:overlay.attach onanimationend={overlay.end}
     onclick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div class="dialog" class:closing={overlay.closing} role="dialog" aria-modal="true" aria-labelledby="{uid}-title" tabindex="-1" data-testid="merge-dialog" bind:this={dialog}>
@@ -222,13 +275,20 @@
               {#each candidates as candidate (candidate.agentId)}
                 {@const on = checked.includes(candidate.agentId)}
                 {@const reason = candidate.blocked ? words.blocked[candidate.blocked] : null}
-                <li class="row-line">
+                {@const fix = candidate.blocked && candidate.blocked !== 'builtin' ? words.fix[candidate.blocked] : null}
+                <li class="row-line" class:blocked={!!reason}>
                   <label class="mrow" class:in={on} class:off={!!reason} title={reason ?? undefined} data-testid="merge-row" data-agent-id={candidate.agentId} data-blocked={candidate.blocked ?? undefined}>
                     <input type="checkbox" checked={on} disabled={!!reason || busy} onchange={(event) => toggle(candidate.agentId, event.currentTarget.checked)} data-testid="merge-check" />
                     <AgentAvatar kind="profile" id={candidate.agentId} name={candidate.name} avatar={candidate.avatar} size={26} lit={avatarLit({ open: on })} />
-                    <span class="who"><span class="nm">{candidate.name}</span><span class="sub">{sub(candidate)}</span></span>
+                    <span class="who"><span class="nm">{candidate.name}</span>
+                      {#if candidate.blocked}<span class="cause" data-testid="merge-cause">{words.cause[candidate.blocked]}</span>{:else}<span class="sub">{sub(candidate)}</span>{/if}</span>
                   </label>
-                  {#if reason}<InfoTip topic={fill(words.why, { name: candidate.name })} text={reason} testid="merge-why" />{/if}
+                  <!-- What to do about it, at its right: its conversation where an answer or its work holds it, a fresh check where time does. -->
+                  {#if candidate.blocked === 'waiting' || candidate.blocked === 'busy'}
+                    <button type="button" class="small fix" disabled={busy} data-testid="merge-fix" data-fix="open" title={reason ?? undefined} onclick={() => visit(candidate.agentId)}>{fix}</button>
+                  {:else if fix}
+                    <button type="button" class="small ghost fix" disabled={busy} data-testid="merge-fix" data-fix="check" title={reason ?? undefined} onclick={checkAgain}>{fix}</button>
+                  {/if}
                 </li>
               {/each}
             </ul>
@@ -256,6 +316,17 @@
               <AgentAvatar kind="profile" id={face?.agentId ?? into} name={name || face?.name || ''} avatar={face?.avatar ?? ''} size={40} lit />
               <input type="text" bind:value={name} maxlength="80" aria-label={words.name} autocomplete="off" disabled={busy} data-testid="merge-name" />
             </div>
+            {#if unreadBefore.length}
+              <!-- Replies the old mochis hold unread: archived with them, they would wait unseen. Each opens its conversation; nothing is read here. -->
+              <div class="unread-first" role="note" data-testid="merge-unread">
+                <span class="unread-title">{words.unreadTitle}</span>
+                <ul>
+                  {#each unreadBefore as old (old.agentId)}
+                    <li><button type="button" class="link" data-testid="merge-unread-open" disabled={busy} data-agent-id={old.agentId} onclick={() => visit(old.agentId)}>{fill(old.unread === 1 ? words.unreadOne : words.unreadMany, { name: old.name, count: count(old.unread) })}</button></li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
             {#if plan && lines}
               <dl class="lines" data-testid="merge-plan">
                 <div class="line"><dt>{words.memoryLabel}</dt><dd>
@@ -294,7 +365,12 @@
               </span>
             </div>
           {/if}
-          {#if failure}<p class="problem" role="alert" data-testid="merge-failure">{failure}</p>{/if}
+          {#if checkError || failure}
+            <p class="problem" role="alert" data-testid="merge-failure">
+              {checkError || failure}
+              {#if checkError}<button type="button" class="link" disabled={busy || view.refreshing} onclick={checkAgain} data-testid="merge-retry">{strings.common.retry}</button>{/if}
+            </p>
+          {/if}
         </section>
       </div>
     </div>
@@ -318,7 +394,22 @@
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 12px; align-items: start; }
   .box { min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-  .row-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  .row-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  /* Why it is greyed, under its name in full ink, and the way out at its right: never only behind a tooltip. */
+  .cause { font-size: var(--text-xs); line-height: 1.35; color: var(--color-foreground); white-space: normal; }
+  .row-line.blocked .mrow.off { opacity: 1; }
+  .row-line.blocked .mrow.off :global(.agent-avatar), .row-line.blocked .mrow.off .nm { opacity: 0.55; }
+  .fix { flex: none; margin-right: 4px; }
+  .unread-first { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-hover); font-size: var(--text-sm); }
+  .unread-title { font-weight: 600; }
+  .unread-first ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+  .link { height: auto; padding: 0; border: 0; background: none; color: var(--color-foreground); font-size: var(--text-sm); text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .link:hover { text-decoration-thickness: 2px; }
+  /* Stepped aside: one bar under the title bar, over the conversation's head and clear of its composer, back to the screen or closing it. */
+  .aside-bar { position: fixed; left: 50%; top: calc(var(--titlebar) + 8px + env(safe-area-inset-top)); z-index: 70; display: flex; align-items: center; gap: 4px; padding: 6px;
+    transform: translateX(-50%); background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay);
+    animation: pop var(--dur-2) var(--ease-out-quint); }
+  .aside-bar .primary { gap: 6px; }
   .mrow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: var(--row); padding: 6px 8px; border-radius: var(--radius-md); cursor: pointer;
     transition: background var(--dur-2) var(--ease-out-quint); }
   .mrow:hover { background: var(--color-hover); }
@@ -354,6 +445,6 @@
     .head .icon { width: var(--touch-target); height: var(--touch-target); }
     .body { grid-template-columns: minmax(0, 1fr); padding: 4px 14px calc(14px + env(safe-area-inset-bottom)); }
     .mrow { min-height: var(--touch-target); }
-    .foot button { min-height: var(--touch-target); }
+    .foot button, .fix, .aside-bar button { min-height: var(--touch-target); }
   }
 </style>

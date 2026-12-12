@@ -22,6 +22,7 @@
   import ProjectTile from './ProjectTile.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import ThreadState from './ThreadState.svelte';
+  import RowKey from './RowKey.svelte';
 
   /**
    * Every thread row's one line, in the sidebar, Recent, Activity and a phone's
@@ -48,6 +49,7 @@
     open = false,
     tile,
     showProvider = false,
+    digit = null,
     pullRequest = null,
     fit = false,
     ask,
@@ -64,6 +66,8 @@
     tile?: Project;
     /** Keep the provider visible beside a project tile when a bot is named below. */
     showProvider?: boolean;
+    /** While Alt is down the sidebar shows the shortcut in the leading icon's place. */
+    digit?: number | null;
     /** The thread's pull request, looked up by the row. */
     pullRequest?: ThreadSummary['pullRequest'];
     fit?: boolean;
@@ -83,8 +87,12 @@
 </script>
 
 <span class="headline" class:unread={thread.unread} class:hot={open || kind !== null} class:offline>
-  {#if tile}<ProjectTile project={tile} store={owner} size={16} />{/if}
-  {#if !tile || showProvider}<span class="provider" title={agentLabel(owner, thread)} data-testid="thread-provider"><ProviderLogo providerId={thread.providerId} size={14} /></span>{/if}
+  {#if digit !== null}
+    <RowKey {digit} threadId={thread.id} tile={!!tile} />
+  {:else if tile}
+    <ProjectTile project={tile} store={owner} size={16} />
+  {/if}
+  {#if tile ? showProvider : digit === null}<span class="provider" title={agentLabel(owner, thread)} data-testid="thread-provider"><ProviderLogo providerId={thread.providerId} size={14} /></span>{/if}
   {#if ask}<span class="lead"><span class="title ui-label" use:wordFit={thread.title}></span>{@render ask()}</span>{:else}<span class="title ui-label" use:wordFit={thread.title}></span>{/if}
   {#if draft}<span class="draft" data-testid="thread-draft" title={strings.sidebar.unsentDraft} aria-label={strings.sidebar.unsentDraft}><PencilLine size={12} /></span>{/if}
   {#if thread.pinned}<span class="pin"><Pin size={12} /></span>{/if}

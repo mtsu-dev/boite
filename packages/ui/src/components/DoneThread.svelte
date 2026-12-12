@@ -15,6 +15,8 @@
   import MachineIcon from './MachineIcon.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import Menu from './Menu.svelte';
+  import RowKey from './RowKey.svelte';
+  import { sidebarRows } from '../lib/sidebar-rows.svelte';
 
   /**
    * A done or archived conversation, drawn like a thread row and on its columns (ThreadCard.svelte's classic row):
@@ -32,6 +34,7 @@
     project?: Project;
     onopen?: () => void;
   } = $props();
+  const digit = $derived(sidebarRows.numberOf(owner, thread.id));
   const lock = new ThreadRestore();
   const deleting = $derived(lock.deleting === thread.id);
   const open = $derived(workspace.active === owner && owner.openThread?.id === thread.id);
@@ -95,7 +98,11 @@
   onpointerdown={drag}>
   <button type="button" class="ghost row" data-testid="done-thread-open" data-preload-thread={thread.id} title="{thread.title} · {agent}" disabled={deleting} onclick={select}>
     <span class="headline">
-      <span class="provider" aria-hidden="true"><ProviderLogo providerId={thread.providerId} size={14} /></span>
+      {#if digit !== null}
+        <RowKey {digit} threadId={thread.id} />
+      {:else}
+        <span class="provider" aria-hidden="true"><ProviderLogo providerId={thread.providerId} size={14} /></span>
+      {/if}
       {#if machine}
         <span class="machine" title={machine.label} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} /></span>
       {/if}
@@ -158,6 +165,7 @@
   .row:active:not(:disabled) { transform: none; }
   .headline { display: flex; align-items: center; min-width: 0; min-height: 20px; gap: 6px; margin-left: calc(-1 * var(--provider-shift)); }
   /* Put away: the mark a step back, like the title, and both wake under the pointer. */
+  .headline > :global(.row-key) { margin-right: 4px; }
   .provider { display: inline-flex; flex: none; margin-right: 4px; opacity: 0.5; transition: opacity var(--dur-2) var(--ease-out-quint); }
   .machine { display: inline-flex; align-items: center; flex: none; color: var(--color-muted-foreground); }
   /* Done or archived, put away: a step quieter than the live rows above it (lighter ink, regular weight), and it

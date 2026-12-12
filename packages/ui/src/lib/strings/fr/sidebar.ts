@@ -106,6 +106,10 @@ export const fr: Translation = {
     worktreeDefault: 'Worktree par défaut',
     autoArchiveMergedPr: 'Proposer de terminer après merge',
     autoRemoveWorktrees: 'Supprimer les worktrees terminés',
+    afterWork: 'Fin de travail',
+    afterWorkOf: 'Fin de travail dans {project}',
+    afterWorkOn: 'Actives : {count}',
+    afterWorkHint: 'Ce que fait Boite quand un fil de ce projet est terminé : après un merge, et avec son worktree.',
     backToProjectMenu: 'Retour',
     backToThreadMenu: 'Retour',
     importSession: 'Importer une session',
@@ -191,6 +195,11 @@ export const fr: Translation = {
       yourTurnOne: '1 mochi vous attend',
       yourTurnMany: '{count} mochis vous attendent',
       desk: 'Fils gérés par {name}',
+      toDo: 'À traiter',
+      toRead: 'À lire',
+      toReadOne: '1 mochi a des réponses à lire',
+      toReadMany: '{count} mochis ont des réponses à lire',
+      wakeZone: '{date} ({time}, fuseau {zone})',
     }
   }
 };
