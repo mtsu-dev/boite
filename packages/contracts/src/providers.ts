@@ -386,6 +386,13 @@ export interface ProviderCapabilities {
   images: boolean;
   planMode: boolean;
   resume: boolean;
+  /**
+   * The agent keeps MCP tool definitions out of its model requests and finds
+   * them with a search of its own. An agent without it gets the user's MCP
+   * servers behind Boite's two-tool search instead of their whole catalog
+   * (docs/internals/mcp.md, tool search). Absent means false.
+   */
+  toolSearch?: boolean;
 }
 
 /** Stable reasons for an unavailable thread control; clients localize these codes. */
