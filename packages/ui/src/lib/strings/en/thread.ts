@@ -80,6 +80,12 @@ export const strings = {
     manageNoFolder: 'Give to a mochi',
     /** The same with neither: the folder's branch, path and pull request. */
     manageTitle: 'Folder and branch',
+    /** `manage` when the header's branch row is in it: named after the move alone, nobody looks there for the branch. */
+    manageBranch: 'Branch, or move to a project or a mochi',
+    /** `manageNoBot` with the branch row. */
+    manageBranchNoBot: 'Branch, or move to a project',
+    /** `manageNoFolder` with the branch row. */
+    manageBranchNoFolder: 'Branch, or give to a mochi',
     /** A desktop header's project crumb: back to the thread list, at this thread. */
     backToList: 'Back to the {project} threads',
     terminalHint: "Terminal in this thread's folder",

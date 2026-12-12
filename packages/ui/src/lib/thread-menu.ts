@@ -76,7 +76,11 @@ function manageParts(store: Store, thread: ThreadSummary, options: ThreadMenuOpt
   const folder = placeItems(store, thread, options);
   // Named by what a user does there: the move only when a move row is in it, so the name never promises one.
   const moves = folder.some(item => item.id.startsWith('move'));
-  const name = bot.length ? (moves ? strings.thread.manage : strings.thread.manageNoFolder) : moves ? strings.thread.manageNoBot : strings.thread.manageTitle;
+  // The header's branch row is named too: under a name of moves alone, nobody opened the group to find it.
+  const branch = folder.some(item => item.id === 'thread-branch');
+  const name = bot.length
+    ? (moves ? (branch ? strings.thread.manageBranch : strings.thread.manage) : branch ? strings.thread.manageBranchNoFolder : strings.thread.manageNoFolder)
+    : moves ? (branch ? strings.thread.manageBranchNoBot : strings.thread.manageNoBot) : strings.thread.manageTitle;
   return { name, rows: [...bot, ...(bot.length && folder.length ? [separator('sep-folder')] : []), ...folder] };
 }
 
