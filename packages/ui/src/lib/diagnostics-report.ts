@@ -126,7 +126,8 @@ export class DiagnosticsReporter {
   push(level: CoreLogLevel, source: string, event: string, message: string, extra: { durationMs?: number; data?: LogData; threadId?: string } = {}): void {
     if (this.#off || this.#stopped) return;
     const text = message.replace(/[\r\n]+/g, ' ').trim().slice(0, 4096) || event;
-    const same = this.#queue.find(record => record.event === event && record.message === text);
+    const same = this.#queue.find(record => record.event === event && record.message === text &&
+      record.data?.screen === extra.data?.screen && record.data?.visibility === extra.data?.visibility && record.data?.editing === extra.data?.editing);
     if (same) {
       same.data = { ...same.data, repeats: Number(same.data?.repeats ?? 1) + 1 };
       return;
@@ -179,7 +180,9 @@ export class DiagnosticsReporter {
       this.#wasReady = true;
     } else if (state === 'connecting' && this.#wasReady && this.#offlineSince === null) {
       this.#offlineSince = now;
-      this.push('warn', 'connection', 'ui.disconnected', 'The connection to the core dropped; reconnecting');
+      this.push('warn', 'connection', 'ui.disconnected', 'The connection to the core dropped; reconnecting',
+        typeof document === 'undefined' ? {} : { data: { visibility: document.visibilityState,
+          editing: Boolean(document.activeElement?.matches('textarea, input, [contenteditable=true]')) } });
     } else if (state === 'ready' && this.#offlineSince !== null) {
       // A clock moved back reads as no time offline, never a negative one.
       const offline = Math.max(0, now - this.#offlineSince);
@@ -252,7 +255,13 @@ function watchPage(timers: Timers): () => void {
     const reporter = firstReporter();
     if (!reporter) return;
     const { message, stack } = describe(event.error ?? event.message);
-    reporter.push('error', 'window', 'ui.error', `The interface hit an error: ${message}`, { data: { ...(stack ? { stack } : {}), ...(where ? { at: where.slice(0, 300) } : {}) } });
+    // A native resize-loop event has no callback stack. Only record a known surface,
+    // never DOM text, routes, project identifiers or user-defined component names.
+    const screen = message.startsWith('ResizeObserver loop')
+      ? ['confirm-dialog', 'palette-input', 'project-board', 'activity-list', 'mobile-list', 'first-run', 'timeline']
+        .find(id => document.querySelector(`[data-testid="${id}"]`)) ?? 'other'
+      : undefined;
+    reporter.push('error', 'window', 'ui.error', `The interface hit an error: ${message}`, { data: { ...(screen ? { screen } : {}), ...(stack ? { stack } : {}), ...(where ? { at: where.slice(0, 300) } : {}) } });
   };
   const onRejection = (event: PromiseRejectionEvent) => firstReporter()?.error('window', 'ui.unhandled-rejection', event.reason, 'A background task failed and nothing handled it');
   window.addEventListener('error', onError);

@@ -304,8 +304,14 @@ The UI sends the day boundaries and the core sums the finished turns between
 them in SQLite:
 
 ```ts
-'usage.history': { params: { edges: Timestamp[]; providerId?: ProviderId }; result: UsageHistory };
+'usage.history': { params: { edges: Timestamp[]; providerId?: ProviderId; projectId?: ProjectId | null }; result: UsageHistory };
 ```
+
+For file-backed journals a worker runs the queries on a read-only connection
+in one transaction. Each journal queues its readers. Disconnecting cancels
+the request, including while it waits. Project filtering happens before the
+ranking query decodes usage. The project selector still has totals for all
+projects.
 
 - `edges` are 2 to 367 strictly ascending timestamps in milliseconds. The UI
   sends the client's local midnights, so a day is the user's day whatever time

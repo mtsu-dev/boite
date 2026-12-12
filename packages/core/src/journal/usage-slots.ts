@@ -138,6 +138,13 @@ type Segment = [number, number, number];
  * (an edge that is not a multiple of 15 minutes), so any edges stay exact.
  */
 export function usageBySlots(db: Database, edges: readonly number[]): UsageSlotRow[] {
+  const reads = slotReads(edges);
+  const rows = reads.flatMap(({ sql, params }) => db.query(sql).all(...params) as UsageSlotRow[]);
+  return reads.length > 1 ? mergeSlotRows(rows) : rows;
+}
+
+/** The same bound statements run on the journal or in the history reader's snapshot. */
+export function slotReads(edges: readonly number[]): { sql: string; params: string[] }[] {
   const ranges: Segment[] = [];
   const segments: Segment[] = [];
   const first = edges[0]!;
@@ -159,16 +166,18 @@ export function usageBySlots(db: Database, edges: readonly number[]): UsageSlotR
       if (hi > lo) segments.push([index, lo, hi]);
     }
   }
-  const rows = ranges.length === 0 ? [] : db.query(
-    `WITH b AS (SELECT json_extract(value, '$[0]') AS i, json_extract(value, '$[1]') AS lo, json_extract(value, '$[2]') AS hi FROM json_each(?))
+  const reads = [];
+  if (ranges.length > 0) reads.push({
+    sql: `WITH b AS (SELECT json_extract(value, '$[0]') AS i, json_extract(value, '$[1]') AS lo, json_extract(value, '$[2]') AS hi FROM json_each(?))
      SELECT b.i AS bucket, NULLIF(s.project_id, '') AS project_id, s.provider_id, CASE WHEN s.no_model THEN NULL ELSE s.model END AS model, s.legacy,
        ${SUM_COLUMNS.filter((column) => column !== 'cost').map((column) => `SUM(s.${column}) AS ${column}`).join(', ')},
        CASE WHEN SUM(s.priced) = 0 THEN NULL ELSE SUM(s.cost) END AS cost
      FROM b JOIN usage_slots s ON s.slot >= b.lo AND s.slot < b.hi
      GROUP BY b.i, s.project_id, s.provider_id, s.model, s.no_model, s.legacy`,
-  ).all(JSON.stringify(ranges)) as UsageSlotRow[];
-  if (segments.length === 0) return rows;
-  return mergeSlotRows([...rows, ...usageByTurns(db, segments)]);
+    params: [JSON.stringify(ranges)],
+  });
+  if (segments.length > 0) reads.push({ sql: TURN_BUCKETS, params: [JSON.stringify(segments)] });
+  return reads;
 }
 
 /**
@@ -176,8 +185,10 @@ export function usageBySlots(db: Database, edges: readonly number[]): UsageSlotR
  * in `turns` and those a removal erased: what the slots must always equal.
  */
 export function usageByTurns(db: Database, segments: readonly Segment[]): UsageSlotRow[] {
-  return db.query(
-    `WITH b AS (SELECT json_extract(value, '$[0]') AS i, json_extract(value, '$[1]') AS lo, json_extract(value, '$[2]') AS hi FROM json_each(?)),
+  return db.query(TURN_BUCKETS).all(JSON.stringify(segments)) as UsageSlotRow[];
+}
+
+const TURN_BUCKETS = `WITH b AS (SELECT json_extract(value, '$[0]') AS i, json_extract(value, '$[1]') AS lo, json_extract(value, '$[2]') AS hi FROM json_each(?)),
      x AS (
        SELECT b.i AS bucket, th.project_id, t.usage,
          CASE WHEN t.usage IS NOT NULL AND json_extract(t.usage, '$.buckets') IS NULL THEN 1 ELSE 0 END AS legacy,
@@ -200,12 +211,10 @@ export function usageByTurns(db: Database, segments: readonly Segment[]): UsageS
        COALESCE(SUM(CASE WHEN json_extract(x.usage, '$.buckets') IS NOT NULL AND COALESCE(json_extract(x.usage, '$.inputTokens'), 0) + COALESCE(json_extract(x.usage, '$.outputTokens'), 0)
          + COALESCE(json_extract(x.usage, '$.cacheReadTokens'), 0) + COALESCE(json_extract(x.usage, '$.cacheWriteTokens'), 0) = 0
          THEN json_extract(x.usage, '$.costUsdEquivalent') END), 0) AS tokenless_cost
-     FROM x GROUP BY bucket, project_id, provider_id, model, legacy`,
-  ).all(JSON.stringify(segments)) as UsageSlotRow[];
-}
+     FROM x GROUP BY bucket, project_id, provider_id, model, legacy`;
 
 /** Rows of one key summed into one. */
-function mergeSlotRows(rows: readonly UsageSlotRow[]): UsageSlotRow[] {
+export function mergeSlotRows(rows: readonly UsageSlotRow[]): UsageSlotRow[] {
   const merged = new Map<string, UsageSlotRow>();
   for (const row of rows) {
     const key = JSON.stringify([row.bucket, row.project_id, row.provider_id, row.model, row.legacy]);
