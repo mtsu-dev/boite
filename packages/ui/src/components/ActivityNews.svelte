@@ -19,12 +19,11 @@
    * card: the whole text, its line breaks kept, and Read more when it has a
    * link. A card stays until it is dismissed, as an update stays until it is
    * read: its own Dismiss at the kind line's end, where the other cards keep
-   * their menu, or Mark all as read (MarkAllRead.svelte). Dismissing marks it
+   * their menu, or Mark news as read (MarkAllRead.svelte). Dismissing marks it
    * read on the core, so it leaves every device; the move to Release is marked
    * through the app's updater (lib/announcements.svelte.ts). Nothing here adds
-   * to the Needs you count. Nothing left to read, no section. With no thread
-   * line above it (`markAll`), its heading is the page's first line and carries
-   * Mark all as read, as the first line does whichever it is.
+   * to the Needs you count. Nothing left to read, no section. Its heading
+   * carries the action for news, separate from filing finished threads.
    */
   let { store, markAll = false }: { store: Store; markAll?: boolean } = $props();
   $effect(() => { announcements.follow(store.client, store.connection === 'ready', store.returns); });

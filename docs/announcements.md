@@ -21,8 +21,8 @@ title bar, beside Settings.
   The link opens in your browser. Press it again to fold it.
 - A message stays until you dismiss it, as an update stays until you read it:
   the cross at the end of its first line (it shows when you point at the card,
-  always on a phone), or Mark all as read for every message and update at
-  once. A dismissed message leaves Activity on every device paired with the
+  always on a phone), or Mark news as read for all the news at once.
+  A dismissed message leaves Activity on every device paired with the
   same Boite, and the dot goes away once none is left.
 - With no message left, Activity has no News from Boite section.
 

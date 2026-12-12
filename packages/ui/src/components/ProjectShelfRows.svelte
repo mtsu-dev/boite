@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { projectHomonyms } from '../lib/machine-host';
   import { Archive, ArchiveRestore, CheckCheck, FolderX } from '@lucide/svelte';
   import type { Project, ThreadId } from '@boite/contracts';
   import { count as formatCount, projectName } from '../lib/format';
@@ -48,6 +49,7 @@
   let busy = $state<string | null>(null);
 
   /** One list by name, a machine's label settling a tie: the header's icon says where each lives. */
+  const homonyms = $derived(projectHomonyms(projects));
   let rows = $derived(projects.slice().sort((a, b) => projectName(a.project).localeCompare(projectName(b.project)) || a.machine.label.localeCompare(b.machine.label)));
 
   const key = (machine: Machine, project: Project) => dropKey(machine.id, project.id);
@@ -135,7 +137,7 @@
             onclick={(event) => start(event, machine, project)}
           >
             <span class="tile" aria-hidden="true"><ProjectTile {project} store={machine.store} size={18} /></span>
-            {#if multi}<span class="host" data-testid="project-host" class:away={machine.store.connection !== 'ready'} aria-label={machine.label}><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={14} /></span>{/if}
+            {#if multi}<span class="host" data-testid="project-host" class:away={machine.store.connection !== 'ready'} aria-label={machine.label}><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={14} />{#if homonyms.has(projectName(project))}<span>{machine.label}</span>{/if}</span>{/if}
             <span class="name ui-label" class:gone={project.missing === true}>{projectName(project)}</span>
             {#if project.missing === true}<span class="missing" title={strings.sidebar.projectMissing}><FolderX size={13} aria-label={strings.sidebar.projectMissing} /></span>{/if}
           </button>
@@ -252,7 +254,9 @@
     letter-spacing: -0.01em;
   }
   /* The machine, once two are listed: its icon before the name, as on a card. */
-  .host { display: flex; flex: none; color: var(--color-muted-foreground); }
+  .host { display: flex; align-items: center; gap: 4px; flex: none; max-width: 42%; color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .host :global(svg) { flex: none; }
+  .host span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .host.away { color: var(--color-danger); }
   .name.gone {
     text-decoration: line-through;

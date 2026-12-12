@@ -418,18 +418,18 @@ test('Mark all as read under a search clears the threads it lists and leaves the
   history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
   try {
     await onPhone();
-    const failed = store.threads.find(thread => thread.id === 't-trace')!;
-    store.threads = store.threads.map(thread => thread === failed ? { ...thread, status: 'error', unread: true } : thread);
+    const done = store.threads.find(thread => thread.id === 't-trace')!;
+    store.threads = store.threads.map(thread => thread === done ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null } : thread);
     workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
     const calls = vi.spyOn(client, 'call');
     mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
     await vi.waitFor(async () => { await settle(); expect(document.querySelectorAll('[data-testid=announcement]')).toHaveLength(2); });
     document.querySelector<HTMLElement>('[data-testid=mobile-search-open]')!.click(); await settle();
     const field = document.querySelector<HTMLInputElement>('[data-testid=mobile-search]')!;
-    field.value = failed.title; field.dispatchEvent(new Event('input')); await settle();
+    field.value = done.title; field.dispatchEvent(new Event('input')); await settle();
     expect(document.querySelector('[data-testid=activity-news]')).toBeNull();
     document.querySelector<HTMLElement>('[data-testid=activity-mark-all-read]')!.click();
-    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('threads.markRead', expect.objectContaining({ threadId: failed.id })));
+    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('threads.markRead', expect.objectContaining({ threadId: done.id })));
     await settle();
     expect(calls.mock.calls.some(([method]) => method === 'announcements.markRead')).toBe(false);
     expect((await client.call('announcements.list', {})).items.filter(item => !item.read)).toHaveLength(2);
@@ -473,6 +473,7 @@ test("a project header names another machine as a place once two are connected, 
     await settle();
     const host = () => document.querySelector<HTMLElement>(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=mobile-project-host]`);
     expect(host()?.textContent).toBe('on Builder');
+    expect(document.querySelector('[data-testid=mobile-project-group][data-machine-id="local"] [data-testid=mobile-project-host]')?.textContent).toBe('on Local');
     expect(host()?.querySelector('[data-testid=machine-away]')).toBeNull();
     expect(host()?.classList.contains('offline')).toBe(false);
     const reconnect = () => document.querySelector<HTMLButtonElement>(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=project-reconnect]`);

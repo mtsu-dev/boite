@@ -350,13 +350,11 @@ that starts a thread, Mochis and Contacts when they are on, and Settings.
 Activity's tab counts the conversations waiting for you; Mochis counts the mochis
 at work on every machine, as the desktop's switch does, in the waiting colour
 once one needs you. Conversations lists
-threads across connected machines; Activity puts waiting requests first,
-followed by running and queued turns. A failure or a stop stays in Activity while its thread is
-unread, as a finish does; Mark all as read (`MarkAllRead.svelte`, desktop and
-phone) calls `threads.markRead` on each machine's core for every listed
-failure, stop and finish, and leaves questions and permissions; a middle click on the
-desktop list foot's Activity button (`SidebarFoot.svelte`) does the same for the finished rows
-alone, on every machine, without opening the page (`readableThreads` with `['done']`). Each list's header shows the machine,
+threads across connected machines. Activity lists waiting requests and unread
+interruptions ahead of finished work. Move to Done and a middle click on the
+desktop Activity button use `readableThreads` to call `threads.markRead` for
+finished conversations only, on their respective machines. Mark news as read
+dismisses announcements independently. Each list's header shows the machine,
 which opens its connection settings, over the screen's name, and the project
 the + starts in, whose sheet also adds a project for owners. A conversation, a mochi's
 page and an open keyboard hide the bar; the conversation's header shows its

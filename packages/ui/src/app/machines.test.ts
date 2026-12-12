@@ -292,10 +292,11 @@ test('a project card shows its machine\'s icon once two machines are listed', as
   const card = (machine: string) => document.querySelector<HTMLElement>(`[data-testid=project][data-machine-id="${machine}"]`);
   const own = workspace.machines.find(machine => machine.store === store)!;
   await waitFor(() => card(own.id) !== null && card(remote.id) !== null);
-  // Each card's head carries its machine's icon, named for screen readers and in the tooltip, never in words.
+  // The same names on both machines need visible labels, including on the home machine.
   expect(card(own.id)!.querySelector('[data-testid=project-host]')?.getAttribute('aria-label')).toBe(own.label);
   expect(card(remote.id)!.querySelector('[data-testid=project-host]')?.getAttribute('aria-label')).toBe(remote.label);
-  expect(card(remote.id)!.querySelector('[data-testid=project-host]')?.textContent).toBe('');
+  expect(card(remote.id)!.querySelector('[data-testid=project-host]')?.textContent).toBe(remote.label);
+  expect(card(own.id)!.querySelector('[data-testid=project-host]')?.textContent).toBe(own.label);
   // Out of reach, the head says it once in a line of its own with Reconnect on it, above the rows, and the button
   // goes once the machine answers.
   const line = () => card(remote.id)?.querySelector<HTMLElement>('[data-testid=project-offline]') ?? null;
