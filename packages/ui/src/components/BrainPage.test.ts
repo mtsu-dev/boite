@@ -211,3 +211,27 @@ test('Change folder opens the field in the card with the path selected, entry er
   expect(input.closest('[data-testid="brain-sync-card"]')).not.toBeNull();
   expect([input.selectionStart, input.selectionEnd]).toEqual([0, config.path.length]);
 });
+
+test('Contents filters the open tab by name, path or description, and says when nothing matches', async () => {
+  const skill = (name: string, description: string) => ({ kind: 'skill', name, path: `skills/${name}/SKILL.md`, description, error: null });
+  const call = vi.fn(async () => ({ config: { path: '/work/brain', enabled: true }, git: null, lastSync: null, problems: [], links: [],
+    entries: [{ kind: 'instructions', name: 'AGENTS.md', path: 'AGENTS.md', description: '', error: null },
+      ...Array.from({ length: 40 }, (_, index) => skill(`skill-${index}`, 'Plain helper')), skill('release-notes', 'Writes the changelog')] }));
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: client(call), owner: true, connection: 'ready' } as unknown as Store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-filter"]')).not.toBeNull(); });
+  document.querySelector<HTMLButtonElement>('[data-testid="brain-category-skill"]')!.click();
+  flushSync();
+  const names = () => [...document.querySelectorAll('[data-testid="brain-entry"] summary')].map(row => row.textContent?.trim());
+  expect(names()).toHaveLength(41);
+  const field = document.querySelector<HTMLInputElement>('[data-testid="brain-filter"]')!;
+  const type = (text: string) => { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
+  type('CHANGELOG');
+  expect(names()).toEqual(['release-notes']);
+  type('skill-1 helper');
+  expect(names()).toHaveLength(11);
+  type('nothing like this');
+  expect(names()).toEqual([]);
+  expect(document.querySelector('[data-testid="brain-empty-category"]')?.textContent).toBe('Nothing here matches the filter.');
+  // The counts stay the folder's, whatever the filter hides.
+  expect(document.querySelector('[data-testid="brain-category-skill"]')?.textContent).toContain('41');
+});

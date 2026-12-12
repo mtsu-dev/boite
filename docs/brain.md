@@ -28,8 +28,9 @@ removes the setting and leaves your files alone.
 | `skills`, `.agents/skills`, `.claude/skills`, `.codex/skills` | Skills: each a `SKILL.md` with a name and a description |
 | `plugins`, `.claude/plugins`, `.codex/plugins` | Agent plugins, listed only |
 
-The page shows Instructions, Skills and Plugins tabs with a count each. Select
-a file to see its description and path. A malformed entry stays listed with
+The page shows Instructions, Skills and Plugins tabs with a count each. The
+filter field under them keeps the entries whose name, path or description
+holds every word typed. Select a file to see its description and path. A malformed entry stays listed with
 a red mark and what to change: a skill without its header shows the header to
 add. An empty tab names the files it looks for.
 

@@ -34,6 +34,7 @@ export const fr: Translation = {
     noUpstream: 'Configurez une branche distante dans Git pour activer la synchro.', dirty: 'Enregistrez vos changements dans Git avant de synchroniser.',
     counts: '{ahead} à envoyer, {behind} à recevoir', lastSync: 'Dernière synchro', never: 'Pas encore synchronisé',
     upToDate: 'À jour', noEntries: 'Rien de détecté dans cette catégorie.',
+    filter: 'Filtrer par nom, chemin ou description', noMatch: 'Rien ici ne correspond au filtre.',
     noInstructions: 'Aucun AGENTS.md, CLAUDE.md ou GEMINI.md à la racine de ce dossier.',
     noSkills: 'Aucun skills/<nom>/SKILL.md dans ce dossier.',
     entryNoHeader: 'Ce SKILL.md doit commencer par un en-tête avec un nom et une description, entre deux lignes --- :',
