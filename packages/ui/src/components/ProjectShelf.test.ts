@@ -246,7 +246,7 @@ test('idle and archived projects sit in two folds, each by name, the archived on
     expect(toggles.map(toggle => [toggle.dataset.testid, toggle.querySelector('.label')?.textContent, toggle.querySelector('.fold-count')?.textContent]))
       .toEqual([['project-shelf-toggle', 'No conversations', '2'], ['archived-shelf-toggle', 'Archived projects', '1']]);
     // The idle fold says what it holds under the pointer: no thread there.
-    expect(toggles[0]!.title).toContain('No thread in these projects');
+    expect(toggles[0]!.title).toContain('No conversation in these projects');
     await unfold(toggles[0]);
     expect(projectThreadView.folds.archived).toBe(false);
     expect([...document.querySelectorAll<HTMLElement>('[data-testid=project-shelf] li')].map(row => row.dataset.projectName)).toEqual(['alpha', 'zeta']);

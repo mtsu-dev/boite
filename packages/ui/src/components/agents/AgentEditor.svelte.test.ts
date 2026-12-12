@@ -108,7 +108,7 @@ test('an agent is entrusted projects of its machine from its main options, the d
   expect(chips()).toEqual(['Site']);
   expect(field.querySelector('.agent-chip-check')).toBeNull();
   expect(field.querySelector('[data-testid="agent-projects-checked"]')!.textContent).toBe('1 project checked');
-  expect(field.textContent).toContain('follows their threads');
+  expect(field.textContent).toContain('follows their conversations');
   const toggle = field.querySelector<HTMLButtonElement>('[data-testid="agent-projects-toggle"]')!;
   expect([toggle.textContent, toggle.getAttribute('aria-expanded')]).toEqual([strings.agents.projectsAdd, 'false']);
   toggle.click();

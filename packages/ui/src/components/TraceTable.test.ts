@@ -34,7 +34,7 @@ test('the tracking line speaks the app language, and a peak the system could not
     mounted = mount(TraceTable, { target: document.body, props: { records, capability: linux } });
     flushSync();
     const note = document.querySelector('[data-testid="trace-note"] p')!.textContent!;
-    expect(note).toContain('seuls les programmes que le fil lance lui-même sont listés');
+    expect(note).toContain('seuls les programmes que la conversation lance elle-même sont listés');
     expect(note).not.toContain('Job Objects');
     expect(note).not.toContain('poll');
     const rows = [...document.querySelectorAll('[data-testid="trace-row"]')];

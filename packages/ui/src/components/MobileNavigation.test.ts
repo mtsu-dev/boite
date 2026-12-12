@@ -172,7 +172,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   await settle();
   expect(document.querySelector('.whip')).toBeNull();
   id('mobile-conversations')!.click(); await settle();
-  expect(list()).toBe('Threads');
+  expect(list()).toBe('Conversations');
   expect(document.querySelector('.whip')).toBeNull();
   // "New" is the header's one labelled action, filled, its short word in sight at a phone's width; it opens its menu,
   // a thread first, then Add a project.
@@ -205,7 +205,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   expect(id('mobile-conversations')).toBeNull();
   id('mobile-settings-leave')!.click(); await settle();
   expect(store.page).toBe('chat');
-  expect(list()).toBe('Threads');
+  expect(list()).toBe('Conversations');
 
   // The magnifier swaps the title for the field; closing it clears the filter.
   expect(id('mobile-search')).toBeNull();
@@ -551,7 +551,7 @@ test('a phone opened on a machine with no AI keeps its Back to the list, where t
     const back = document.querySelector<HTMLButtonElement>('[data-testid=mobile-back]');
     expect(back).not.toBeNull();
     back!.click(); await settle();
-    expect(document.querySelector('[data-testid=mobile-list]:not(.covered)')?.getAttribute('aria-label')).toBe('Threads');
+    expect(document.querySelector('[data-testid=mobile-list]:not(.covered)')?.getAttribute('aria-label')).toBe('Conversations');
     const row = other.threads.find(t => !t.parentThreadId && !t.archived && t.projectId !== null)!;
     expect(document.querySelector(`[data-testid=mobile-row][data-thread-id="${row.id}"]`)).not.toBeNull();
   } finally {

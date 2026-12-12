@@ -144,7 +144,7 @@ test("the list foot counts the conversations and mochis at work on every machine
   await settle();
   expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('2');
   expect(chip()?.querySelector('[data-testid=foot-work-subagents]')?.textContent).toBe('1');
-  expect(chip()!.getAttribute('aria-label')).toBe('2 threads and mochis at work, 1 subagent');
+  expect(chip()!.getAttribute('aria-label')).toBe('2 conversations and mochis at work, 1 subagent');
 
   // A mochi mid-turn in its own conversation joins them; waiting on the user, it is not at work.
   agentDirectory(local).snapshot = { profiles: [{ id: 'agent-1', name: 'Mira', status: 'active' }], sessions: [{ id: 'session-1', agentId: 'agent-1' }],
@@ -153,7 +153,7 @@ test("the list foot counts the conversations and mochis at work on every machine
   local.threads = mochi('running');
   await settle();
   expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('3');
-  expect(chip()!.getAttribute('aria-label')).toBe('3 threads and mochis at work, 1 subagent');
+  expect(chip()!.getAttribute('aria-label')).toBe('3 conversations and mochis at work, 1 subagent');
   local.threads = mochi('waiting');
   await settle();
   expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('2');
@@ -162,7 +162,7 @@ test("the list foot counts the conversations and mochis at work on every machine
   local.threads = local.threads.map(thread => thread.id === 't-helper' ? { ...thread, status: 'idle' as const } : thread);
   await settle();
   expect(chip()?.querySelector('[data-testid=foot-work-subagents]')).toBeNull();
-  expect(chip()!.getAttribute('aria-label')).toBe('2 threads and mochis at work');
+  expect(chip()!.getAttribute('aria-label')).toBe('2 conversations and mochis at work');
 
   for (const store of stores) store.threads = rest(store);
   await settle();

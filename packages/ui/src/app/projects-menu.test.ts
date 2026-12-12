@@ -51,7 +51,7 @@ test('project menus keep Mark done separate from Archive, which can stop pending
   expect(query('[data-testid=context-menu] [data-value=more]').getAttribute('aria-haspopup')).toBe('menu');
   const groups = () => Array.from(query('[data-testid=context-menu]').querySelectorAll('[data-row], [role=separator]'))
     .map(el => el.getAttribute('role') === 'separator' ? '|' : labelOf(el)).join(',');
-  expect(groups()).toBe('Open,Open in a new tab,Add to message,|,Rename,Regenerate title,Pin,Copy thread ID,|,Hide until later,Mark done Still working,Archive,|,Move to a project,|,Delete');
+  expect(groups()).toBe('Open,Open in a new tab,Add to message,|,Rename,Regenerate title,Pin,Copy conversation ID,|,Hide until later,Mark done Still working,Archive,|,Move to a project,|,Delete');
   // The group opens its list in place, no panel in it (the panel selector has them), and Back returns.
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=more]').click();
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=copy]') !== null);
