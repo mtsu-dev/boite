@@ -497,12 +497,14 @@
   <MobileSettings {store} {target} bar={bar ? machineBar : undefined} pick={bar && choices.length > 1 ? scopePicker : undefined} notes={machineNotes} search={searchField} found={searching ? searchResults : undefined} {onopenthread} />
 {:else}
 <div class="settings" data-testid="settings">
-  <nav aria-label={strings.settings.heading} {@attach moreBelow}>
+  <nav aria-label={strings.settings.heading}>
     <!-- The list's head leads back to the threads, like the bots column's; the rail's gear opens Settings' home. -->
     <button type="button" class="ghost title" data-testid="settings-back" title={strings.settings.back} aria-label={strings.settings.back} onclick={() => { store.showChat(); store.sidebarCollapsed = false; }}>
       <ChevronLeft size={18} aria-hidden="true" /><span class="ui-label">{strings.settings.heading}</span>
     </button>
     {@render searchField(false)}
+    <!-- Only the pages scroll: the way back and the search stay at the column's head in a short window. -->
+    <div class="pages" {@attach moreBelow}>
     <!-- Home, the page Settings opens on: one tile per page (SettingsHome.svelte). -->
     <button type="button" class="ghost tab home" class:active={!searching && tab === 'home'} data-testid="settings-tab-home" aria-current={!searching && tab === 'home' ? 'page' : undefined} onclick={() => go('home')}>
       <HomeIcon size={SETTINGS_ICON_SIZE} strokeWidth={SETTINGS_ICON_STROKE} aria-hidden="true" />
@@ -529,6 +531,7 @@
         {/each}
       </div>
     {/each}
+    </div>
   </nav>
 
   <!-- The panel is keyed on the tab, so switching tabs fades the new page in
@@ -670,10 +673,10 @@
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    padding: 0 0 12px var(--frame-gap);
-    overflow-y: auto;
+    min-height: 0;
+    padding: 0 0 0 var(--frame-gap);
   }
+  .pages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; padding-bottom: 12px; overflow-y: auto; }
 
   /* The thread list's head: same height, size and inset, so the switch reads as one column changing.
      It leads back to the threads (SideHead.svelte's back title), so it only lights under the pointer. */
@@ -701,7 +704,7 @@
     line-height: 1.3;
     color: var(--color-muted-foreground);
   }
-  /* The nav scrolls, so a ring drawn outside a row is cut at the window's edge: it is drawn inside. */
+  /* The pages' list scrolls, so a ring drawn outside a row is cut at the window's edge: it is drawn inside. */
   .tab:focus-visible, .title:focus-visible { outline-offset: -2px; }
   /* The open page shows by its fill and its icon's accent, never by a bar on the row's side. */
 
@@ -734,7 +737,7 @@
      column, narrower: every page stays in view under its family and named in full, wrapping where
      a name is long, and the list scrolls on its own rather than hiding most pages in a clipped row. */
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
-    nav { width: var(--settings-nav-narrow); padding: 0 4px 12px; }
+    nav { width: var(--settings-nav-narrow); padding: 0 4px; }
     .tab { gap: 8px; padding: 5px 8px; font-size: var(--text-sm); }
     .family-head { padding-inline: 8px; }
     .title { margin-top: 8px; }
