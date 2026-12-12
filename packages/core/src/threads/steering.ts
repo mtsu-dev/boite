@@ -44,9 +44,9 @@ export class TurnSteering {
     const { signal } = controller;
     return {
       signal,
-      send: async (steer: Steer, text: string, images?: Parameters<Steer>[1], accepted?: () => void): Promise<boolean> => {
+      send: async (steer: Steer, text: string, images?: Parameters<Steer>[1], accepted?: () => void, media?: Parameters<Steer>[4]): Promise<boolean> => {
         signal.throwIfAborted();
-        const sent = steer(text, images, accepted && (() => { if (!signal.aborted) accepted(); }), signal);
+        const sent = steer(text, images, accepted && (() => { if (!signal.aborted) accepted(); }), signal, ...(media?.length ? [media] : []));
         try { return await abortable(sent, signal); }
         catch (error) {
           // A driver whose steer the attempt's end cut short before it wrote anything says so with false:
