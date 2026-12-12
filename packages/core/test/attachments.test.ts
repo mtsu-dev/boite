@@ -106,6 +106,12 @@ test('only the media kinds and formats a turn carries go natively, each still na
   expect(plain.media).toEqual([]);
   expect(plain.prompt).not.toContain('sentAs');
   expect(plain.prompt.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line).path)).toContain(heard.media[0]!.path);
+  // A voice note sent without text is the request itself.
+  const spoken = prepareAttachments(harness.dataDir, { prompt: ' ', attachments: [sound] }, undefined, { audio: ['ogg'] });
+  expect(spoken.prompt.split('\n')[0]).toBe("The user's message is the attached voice note, sent without text. Listen to it, then answer what it says as their request, in the language they speak.");
+  expect(heard.prompt.startsWith('Listen\n')).toBe(true);
+  // Without native media the empty prompt stays empty: the agent reads the file as before.
+  expect(prepareAttachments(harness.dataDir, { prompt: '', attachments: [sound] }).prompt.startsWith('\n\nAttached files')).toBe(true);
 });
 
 test('file names cannot escape storage or use Windows device names; empty files work', () => {
