@@ -77,6 +77,20 @@ describe('providers', () => {
     expect(harness.core.providers.load().rejected).toMatchObject([{ field: 'env.XDG_DATA_HOME' }]);
   });
 
+  test('toolSearch is an optional boolean capability', () => {
+    const descriptor = validDescriptor();
+    writeUserDescriptor('tool-search.json', descriptor);
+    expect(harness.core.providers.load().rejected).toEqual([]);
+    expect(harness.core.providers.require('mine').capabilities.toolSearch).toBeUndefined();
+    (descriptor.capabilities as Record<string, unknown>).toolSearch = true;
+    writeUserDescriptor('tool-search.json', descriptor);
+    expect(harness.core.providers.load().rejected).toEqual([]);
+    expect(harness.core.providers.require('mine').capabilities.toolSearch).toBe(true);
+    (descriptor.capabilities as Record<string, unknown>).toolSearch = 'yes';
+    writeUserDescriptor('tool-search.json', descriptor);
+    expect(harness.core.providers.load().rejected).toMatchObject([{ field: 'capabilities.toolSearch' }]);
+  });
+
   test('a directory cannot mask a runnable fallback executable', () => {
     const directory = join(harness.dataDir, 'not-an-executable');
     mkdirSync(directory);
@@ -783,6 +797,7 @@ describe('providers', () => {
       images: true,
       planMode: true,
       resume: true,
+      toolSearch: true,
     });
 
     const descriptor = harness.core.providers.require('codex');

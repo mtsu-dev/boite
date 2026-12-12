@@ -24,9 +24,13 @@ import { LineSplitter, STDOUT_LINE_MAX } from '../drivers/lines.ts';
 import { HttpMcpProxy, redactMcpMessage } from './http.ts';
 import type { ManagedServer } from './registry.ts';
 import { managedStdioLaunch } from './stdio.ts';
+import { ToolSearch, type SearchTarget } from './search.ts';
+import { EventStream, failure, isNotification, isRecord, isRequest, json, type Id, type McpMessage as Message } from './stream.ts';
 
 /** Where the sessions reach the servers: `<route><registration>/<server name>`. */
 export const LAZY_MCP_ROUTE = '/mcp/lazy/';
+/** The name of the tool search's entry, for a session that gets it. */
+const SEARCH_ENTRY = 'mcp';
 /** Set to `0` in the core's environment to give sessions the servers as configured. */
 const LAZY_MCP_ENV = 'BOITE_LAZY_MCP';
 
@@ -35,16 +39,6 @@ export interface StdioServer { command: string; args: string[]; env: Record<stri
 /** What the CLI is given in its place. */
 export interface LazyServerEntry { type: 'http'; url: string; headers: Record<string, string> }
 export interface McpRegistration { entries: Record<string, LazyServerEntry>; authorization: string; release(): void }
-
-type Id = string | number;
-interface Message {
-  jsonrpc?: string;
-  id?: Id | null;
-  method?: string;
-  params?: Record<string, unknown>;
-  result?: unknown;
-  error?: { code: number; message: string; data?: unknown };
-}
 
 /** What a server answered, kept between sessions under its command line. */
 interface Manifest {
@@ -65,57 +59,12 @@ const LIST_CAPABILITY: Record<ListMethod, string> = {
   'resources/templates/list': 'resources',
 };
 const MANIFEST_KEY = 'mcp-manifest:';
-/** An SSE comment this often keeps a long call's response under the server's 60 s idle timeout. */
-const KEEPALIVE_MS = 15_000;
 /** How long a starting server has to answer `initialize`. */
 const START_TIMEOUT_MS = 60_000;
 /** A server that does not leave once its stdin closed is stopped after this. */
 const EXIT_GRACE_MS = 3_000;
 /** The stderr a failed start reports, its end. */
 const STDERR_TAIL = 2_000;
-
-const encoder = new TextEncoder();
-
-/** One `text/event-stream` response: messages, keepalive comments, an end. */
-class EventStream {
-  readonly response: Response;
-  /** Requests this stream still owes an answer to. */
-  owed = 0;
-  closed = false;
-  onClose: (() => void) | null = null;
-  #controller: ReadableStreamDefaultController<Uint8Array> | null = null;
-  #keepalive: ReturnType<typeof setInterval>;
-
-  constructor(headers: Record<string, string>) {
-    const body = new ReadableStream<Uint8Array>({
-      start: (controller) => { this.#controller = controller; },
-      cancel: () => this.end(),
-    });
-    this.#keepalive = setInterval(() => this.#write(': keepalive\n\n'), KEEPALIVE_MS);
-    this.response = new Response(body, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...headers } });
-  }
-
-  send(message: Message): void { this.#write(`event: message\ndata: ${JSON.stringify(message)}\n\n`); }
-
-  /** One owed answer went out; the stream of a POST ends with its last. */
-  settle(): void {
-    this.owed -= 1;
-    if (this.owed <= 0) this.end();
-  }
-
-  end(): void {
-    if (this.closed) return;
-    this.closed = true;
-    clearInterval(this.#keepalive);
-    try { this.#controller?.close(); } catch { /* the client left first */ }
-    this.onClose?.();
-  }
-
-  #write(text: string): void {
-    if (this.closed) return;
-    try { this.#controller?.enqueue(encoder.encode(text)); } catch { this.end(); }
-  }
-}
 
 /** The real server of one session, once started. */
 interface Upstream {
@@ -140,6 +89,8 @@ interface Registration {
   servers: Map<string, StdioServer>;
   managed: Map<string, ManagedServer>;
   proxies: Map<string, HttpMcpProxy>;
+  /** The servers sit behind the tool search (`search.ts`): what the session reaches is the search. */
+  search: SearchTarget | null;
 }
 
 interface Session {
@@ -210,8 +161,8 @@ function readConfig(file: string): Record<string, unknown> | null {
   return config;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function serverNames(registration: Registration): string[] {
+  return [...new Set([...registration.servers.keys(), ...registration.managed.keys()])];
 }
 
 /** The same command line is the same server: its answers are reused under this key. */
@@ -224,27 +175,17 @@ function bearer(header: string | null): string | null {
   return match?.[1] ?? null;
 }
 
-function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
-}
-
-function failure(id: Id | null | undefined, code: number, message: string): Message {
-  return { jsonrpc: '2.0', id: id ?? null, error: { code, message } };
-}
-
 /** Why a server did not start, as the session's client reads it: the error's message, never its stack. */
 function startFailure(session: Session, error: unknown): string {
   const reason = error instanceof Error && error.message ? error.message : `the MCP server ${session.name} did not start`;
   return session.managed?.redact(reason) ?? reason;
 }
 
-function isRequest(message: Message): boolean { return typeof message.method === 'string' && message.id !== undefined && message.id !== null; }
-function isNotification(message: Message): boolean { return typeof message.method === 'string' && (message.id === undefined || message.id === null); }
-
 export class LazyMcp {
   readonly #core: Core;
   readonly #registrations = new Map<string, Registration>();
   readonly #sessions = new Map<string, Session>();
+  readonly #search = new ToolSearch((request, path) => this.http(request, path));
   #ids = 0;
   /** The longest line a server may write on stdout. A test seam. */
   lineMax = STDOUT_LINE_MAX;
@@ -262,20 +203,24 @@ export class LazyMcp {
    * from its environment so it never appears on a command line. `env` is the
    * environment the CLI itself gets; a server started later gets the same,
    * with its own variables on top, as the CLI would have given it.
+   * With `search`, the session gets one entry, `mcp`, in place of them all:
+   * the tool search, which reaches them the same way (`search.ts`).
    */
-  register(threadId: ThreadId, cwd: string, env: Record<string, string | undefined>, servers: Map<string, StdioServer>, managed = new Map<string, ManagedServer>()): { id: string; entries: Record<string, LazyServerEntry>; authorization: string } {
+  register(threadId: ThreadId, cwd: string, env: Record<string, string | undefined>, servers: Map<string, StdioServer>, managed = new Map<string, ManagedServer>(), search = false): { id: string; entries: Record<string, LazyServerEntry>; authorization: string } {
     const id = randomUUID();
     const proxies = new Map<string, HttpMcpProxy>();
     for (const [name, server] of managed) {
       if ('url' in server) proxies.set(name, new HttpMcpProxy(server));
     }
-    this.#registrations.set(id, { id, threadId, cwd, env, servers, managed, proxies });
+    const registration: Registration = { id, threadId, cwd, env, servers, managed, proxies, search: null };
+    if (search) registration.search = { id, servers: () => serverNames(registration) };
+    this.#registrations.set(id, registration);
     const base = this.#core.baseUrl();
-    const entries = Object.fromEntries([...new Set([...servers.keys(), ...managed.keys()])].map(name => [name, {
-      type: 'http' as const,
-      url: `${base}${LAZY_MCP_ROUTE}${id}/${encodeURIComponent(name)}`,
-      headers: { Authorization: `Bearer \${${AGENT_ENV.token}}` },
-    }]));
+    const headers = { Authorization: `Bearer \${${AGENT_ENV.token}}` };
+    const names = serverNames(registration);
+    const entries = search
+      ? names.length === 0 ? {} : { [SEARCH_ENTRY]: { type: 'http' as const, url: `${base}${LAZY_MCP_ROUTE}${id}`, headers } }
+      : Object.fromEntries(names.map(name => [name, { type: 'http' as const, url: `${base}${LAZY_MCP_ROUTE}${id}/${encodeURIComponent(name)}`, headers }]));
     return { id, entries, authorization: `Bearer ${this.#core.agents.tokenFor(threadId)}` };
   }
 
@@ -303,6 +248,7 @@ export class LazyMcp {
     const registration = this.#registrations.get(id);
     if (registration === undefined) return;
     this.#registrations.delete(id);
+    this.#search.release(id);
     for (const proxy of registration.proxies.values()) proxy.close();
     for (const session of this.#sessions.values()) if (session.registration === registration) this.#end(session);
   }
@@ -323,8 +269,13 @@ export class LazyMcp {
     const threadId = token === null ? null : this.#core.agents.authenticate(token);
     if (threadId === null) return new Response('a lazy MCP server answers only the agent token of its thread', { status: 401 });
     const slash = path.indexOf('/');
-    const registration = slash < 0 ? undefined : this.#registrations.get(path.slice(0, slash));
+    const registration = this.#registrations.get(slash < 0 ? path : path.slice(0, slash));
     if (registration === undefined || registration.threadId !== threadId) return new Response('this MCP registration ended with its session', { status: 404 });
+    if (slash < 0) {
+      if (registration.search === null) return new Response('this MCP registration has no tool search', { status: 404 });
+      onAuthenticated?.();
+      return this.#search.http(request, registration.search);
+    }
     let name: string;
     try { name = decodeURIComponent(path.slice(slash + 1)); } catch { return new Response('the server name is not URL-encoded', { status: 400 }); }
     const proxy = registration.proxies.get(name);

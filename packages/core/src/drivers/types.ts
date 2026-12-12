@@ -439,9 +439,10 @@ export interface TurnContext {
    * the core and started on their first call (`mcp/lazy.ts`): the entries
    * that replace them, by name, and the release to call once that CLI exited.
    * `env` is the CLI's own environment. Null when the core gives sessions the
-   * servers as configured.
+   * servers as configured. `search` gives one entry with Boite's two search
+   * tools in place of every server's catalog (`mcp/search.ts`).
    */
-  lazyMcp?(env: Record<string, string | undefined>, servers: Map<string, StdioServer>): McpRegistration | null;
+  lazyMcp?(env: Record<string, string | undefined>, servers: Map<string, StdioServer>, options?: { search: boolean }): McpRegistration | null;
   /** Changes when a provider session must pick up new MCP connections. */
   mcpRevision?: string | null;
   /**

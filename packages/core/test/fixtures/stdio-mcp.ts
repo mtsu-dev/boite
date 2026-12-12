@@ -5,7 +5,7 @@
  * and answers with what it got; `chunked` answers a few bytes at a time and
  * `flood` writes `LAZY_MCP_FLOOD` characters with no newline. Like a strict server, it refuses other
  * requests until the client says it is initialized, and answers `initialize`
- * after `LAZY_MCP_INIT_DELAY_MS`.
+ * after `LAZY_MCP_INIT_DELAY_MS`. Each call appends its tool name to `LAZY_MCP_CALLS`.
  */
 import { appendFileSync } from 'node:fs';
 
@@ -48,6 +48,7 @@ function handle(message: { id?: number | string; method?: string; params?: Recor
       return;
     case 'tools/call': {
       const params = message.params ?? {};
+      if (process.env.LAZY_MCP_CALLS) appendFileSync(process.env.LAZY_MCP_CALLS, `${String(params.name)}\n`);
       if (params.name === 'roots') {
         const asked = next++;
         waiting.set(asked, (result) => send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } }));

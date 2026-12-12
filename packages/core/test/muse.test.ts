@@ -126,7 +126,7 @@ function writeDescriptor(dataDir: string): void {
         },
       },
     ],
-    capabilities: { approvals: true, hooks: false, checkpoint: false, images: true, planMode: true, resume: true },
+    capabilities: { approvals: true, hooks: false, checkpoint: false, images: true, planMode: true, resume: true, toolSearch: true },
   });
 }
 

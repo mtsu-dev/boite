@@ -58,6 +58,7 @@
     "checkpoint": false,
     "images": true,
     "planMode": false,
-    "resume": true
+    "resume": true,
+    "toolSearch": true
   }
 }

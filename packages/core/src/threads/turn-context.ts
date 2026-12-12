@@ -760,7 +760,7 @@ export class TurnContexts {
 
   /** The thread's MCP servers through the core, unless `BOITE_LAZY_MCP=0` turned that off. A mochi's thread and its subagents' follow its own switches. */
   #lazyMcpFor(thread: ThreadSummary): NonNullable<SessionContext['lazyMcp']> {
-    return (env, servers) => {
+    return (env, servers, options) => {
       if (thread.contextMode?.mcp === false) return null;
       let managed: ReturnType<Core['mcp']['resolve']>;
       try { managed = this.#core.mcp.resolve(thread.projectId, this.#core.workforce.resident.ownerOf(thread.id)); }
@@ -771,7 +771,7 @@ export class TurnContexts {
       }
       const legacy = LazyMcp.enabled() ? servers : new Map();
       if (legacy.size === 0 && managed.size === 0) return null;
-      const { id, entries, authorization } = this.#core.lazyMcp.register(thread.id, thread.cwd, env, legacy, managed);
+      const { id, entries, authorization } = this.#core.lazyMcp.register(thread.id, thread.cwd, env, legacy, managed, options?.search === true);
       return { entries, authorization, release: () => this.#core.lazyMcp.release(id) };
     };
   }
