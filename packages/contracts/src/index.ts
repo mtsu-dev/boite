@@ -259,7 +259,7 @@ export interface RpcEvents extends
 export type RpcEventName = keyof RpcEvents;
 
 export { attachmentError, answerAttachmentError, decodedBytes, imageAttachmentBlocker, mediaInputOf } from './attachment-validation.ts';
-export { AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, AUTO_GOAL_MIN_CHARS, CACHE_KEEPALIVE_HOURS, MODEL_FAVORITES_MAX, checkSettingsPatch, compareModelFavorites, keepLaterFavorites, type AutoCompact, type AutoCompactMoment, type CacheKeepalive } from './settings-validation.ts';
+export { AUTO_COMPACT_CACHE_SECONDS, AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, AUTO_GOAL_MIN_CHARS, CACHE_KEEPALIVE_HOURS, MODEL_FAVORITES_MAX, checkSettingsPatch, compareModelFavorites, keepLaterFavorites, type AutoCompact, type AutoCompactMoment, type CacheKeepalive } from './settings-validation.ts';
 export { checkRpcParams } from './rpc-params.ts';
 export { defaultTitleModel } from './title-models.ts';
 export { ChangeLog, LIST_CHANGES_IDS, listCursorProblem, THREAD_LIST_PAGE_BYTES, ThreadListPages } from './list-changes.ts';
@@ -310,7 +310,7 @@ export {
   clampViewHeight, viewFrameHeight, viewThemeFragment, readViewMessage, viewDocument, viewTitleOf,
   type InlineView, type ViewCheckCapture, type ViewTheme, type ViewHostMessage, } from './view.ts';
 
-export { CACHE_EXPIRY_MIN_TOKENS, cacheExpiryMinTokens, compactionTarget, effectiveCompaction, type CompactionTarget, type CompactionPolicy } from './settings';
+export { CACHE_EXPIRY_MIN_CACHE_SECONDS, CACHE_EXPIRY_MIN_TOKENS, cacheExpiryMinCacheSeconds, cacheExpiryMinTokens, compactionTarget, effectiveCompaction, type CompactionTarget, type CompactionPolicy } from './settings';
 
 export { composerBatch } from './composer-batch';
 export { composerActivity, isComposerActivity, stableComposerValue } from './composer-activity';

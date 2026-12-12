@@ -497,6 +497,7 @@ test('the page keeps the agent’s size until the viewer asks explicitly to resi
   for (const [name, value] of [['clientWidth', 700], ['clientHeight', 500]] as const) {
     vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('screen-area') ? value : 0; });
   }
+  // A core from before `sizing` says nothing of who sized the page: the view leaves it as it is (RemoteBrowser.fit.test.ts covers a newer one).
   client = new FakeClient({ delayMs: 0, missing: OLD_CORE, principal: 'session' }); store = new Store(); store.attach(client); await store.connect();
   // The agent's own size: a phone preset it applied.
   const width = 393, height = 852;
@@ -514,7 +515,7 @@ test('the page keeps the agent’s size until the viewer asks explicitly to resi
   expect(viewports()).toHaveLength(0);
   document.querySelector<HTMLButtonElement>('[data-testid=remote-browser-display]')!.click(); await settle();
   document.querySelector<HTMLButtonElement>('.display-settings .options button')!.click(); await settle();
-  expect(viewports().map(([, params]) => (params as any).input)).toEqual([{ kind: 'viewport', width: 700, height: 500 }]);
+  expect(viewports().map(([, params]) => (params as any).input)).toEqual([{ kind: 'viewport', width: 700, height: 500, fit: true }]);
   // The agent sets its phone size again; keys in this view do not undo it.
   const enter = [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Enter');
   for (let i = 0; i < 3; i++) {

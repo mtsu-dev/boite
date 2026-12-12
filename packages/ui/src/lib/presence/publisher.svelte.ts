@@ -11,7 +11,7 @@ import { experimentOn } from '../experiments.svelte';
 import { presenceCore, presenceOn } from '../presence-switch';
 import type { Store } from '../store.svelte';
 import { dayEdges, totalTokens } from '../usage';
-import { agentsWorkingIn, subagentsWorkingIn, threadsWorkingIn } from '../work-counts';
+import { subagentsWorkingIn, threadsAndMochisWorkingIn } from '../work-counts';
 import { followAgentDirectories } from '../agent-directory.svelte';
 import { workspace } from '../workspace.svelte';
 import { presenceActivity, type PresenceWork } from './activity';
@@ -75,11 +75,8 @@ export function storeWork(store: Store): PresenceWork[] {
     child,
     at: thread.runningSince ?? thread.requestSince ?? thread.updatedAt,
   });
-  const agents = new Map(threadsWorkingIn(store).map(thread => [thread.id, thread]));
-  // A thread entrusted to a mochi is already a conversation at work: one thread, one agent.
-  if (experimentOn('resident-agents')) for (const { thread, waiting } of agentsWorkingIn(store)) if (!waiting && !agents.has(thread.id)) agents.set(thread.id, thread);
   return [
-    ...[...agents.values()].filter(shown).map(thread => work(thread, false)),
+    ...threadsAndMochisWorkingIn(store, experimentOn('resident-agents')).filter(shown).map(thread => work(thread, false)),
     ...subagentsWorkingIn(store).filter(shown).map(thread => work(thread, true)),
   ];
 }

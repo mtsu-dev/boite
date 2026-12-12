@@ -19,7 +19,7 @@
    * until there is something to act on or to wait for (`limitsNotice`). Quiet,
    * the gauge. Running low, a ring of what the best account has left and an
    * amber dot. Out, a red ring that fills as the first account's return comes
-   * near, a red dot and the time left under it. The sentence is the rail's
+   * near, a red dot and the time left beside it. The sentence is the rail's
    * name card; a click opens the glance; a right click hides it, like the
    * other list controls (`sidebar.limits`).
    */
@@ -111,7 +111,7 @@
 </script>
 
 {#if shown}
-  <div class="limits" class:low={meter?.kind === 'low'} class:out={meter?.kind === 'out'} class:leak={leak !== null}>
+  <div class="limits" class:counting={left !== null} class:low={meter?.kind === 'low'} class:out={meter?.kind === 'out'} class:leak={leak !== null}>
   <Menu variant="ghost" testid="nav-limits" popupTestid="limits-glance"
     {label} titled={!name} panelLabel={strings.quotas.glance} beforeopen={beforeOpen}
     oncontextmenu={(event) => controlMenu(event, store, 'sidebar.limits')}>
@@ -137,8 +137,9 @@
 {/if}
 
 <style>
-  /* The glyph, and out the time left under it, both inside the button's square: nothing hangs past its edge. */
-  .limits :global(.trigger) { position: relative; flex: none; flex-direction: column; gap: 2px; }
+  /* The glyph, and out the time left beside it on its centre line, as the foot's other figures sit. */
+  .limits :global(.trigger) { position: relative; flex: none; gap: 5px; }
+  .limits.counting :global(.trigger) { width: auto; padding: 0 7px 0 5px; }
   .glyph { position: relative; display: grid; place-items: center; }
   .ring { width: 21px; height: 21px; transform: rotate(-90deg); overflow: visible; }
   .ring circle { fill: none; stroke-width: 2.5; }
@@ -152,7 +153,7 @@
   .dot { position: absolute; width: 7px; height: 7px; right: -3px; top: -2px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2px var(--color-frame); }
   .limits.low .dot { background: var(--color-caution); }
   .limits.out .dot, .limits.leak .dot { background: var(--color-danger); }
-  /* The time left, under the ring: the one figure worth reading without a hover. */
-  .countdown { color: var(--color-danger); font-family: var(--font-mono); font-size: var(--text-min); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none; }
+  /* The time left, beside the ring: the one figure worth reading without a hover. */
+  .countdown { color: var(--color-danger); font-size: var(--foot-figure, var(--text-xs)); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none; }
   @media (prefers-reduced-motion: reduce) { .ring .arc { transition: none; } }
 </style>
