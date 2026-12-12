@@ -75,8 +75,14 @@
     if (section && section !== kept.section) untrack(() => { kept.section = section; view = section.id === 'updates' ? 'updates' : 'machines'; });
   });
   $effect(() => { kept.owner = here ?? primary; kept.view = view; });
-  // Settings left, or another tab of it: the next visit opens on the machines again.
-  onDestroy(() => { const owner = here ?? primary; if (owner.page !== 'settings' || owner.settingsTab !== 'machines') kept.owner = null; });
+  onDestroy(() => {
+    const owner = here ?? primary;
+    // Svelte still exposes the outgoing tab during teardown. Once navigation
+    // commits, only a desktop/phone remount should keep the selected tab.
+    queueMicrotask(() => {
+      if (kept.owner === owner && (owner.page !== 'settings' || owner.settingsTab !== 'machines')) kept.owner = null;
+    });
+  });
   /** What the updates tab would install, counted on its label so the tab beside says it without being open. */
   const pending = $derived(updateEverything.plan.reduce((count, machine) => count + machine.parts.filter((part) => part.startable).length, 0));
   function tabKey(event: KeyboardEvent) {
