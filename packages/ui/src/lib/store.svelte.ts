@@ -872,7 +872,7 @@ export class Store {
   get todos() { return this.#ctx.workbench.todos; }
   set todos(value) { this.#ctx.workbench.todos = value; }
   get traceWatched() { return this.#ctx.workbench.traceWatched; }
-  set traceWatched(value) { this.#ctx.workbench.traceWatched = value; }
+  watchTrace() { return this.#ctx.workbench.watchTrace(); }
 
   refreshTrace(...args: Parameters<Workbench['refreshTrace']>) { return this.#ctx.workbench.refreshTrace(...args); }
   gitStatus(...args: Parameters<Workbench['gitStatus']>) { return this.#ctx.workbench.gitStatus(...args); }

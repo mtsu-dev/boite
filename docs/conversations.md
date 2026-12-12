@@ -37,6 +37,22 @@ the tooltip), while rows waiting on your answer keep the steady Needs you dot.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
 
+### Follow work as it happens
+
+Point at the pulse icon on an active conversation or focus it with Tab to
+preview the current step, elapsed time and any known reason for a wait.
+Click or tap the icon to open that conversation with Work details pinned.
+You can also open Work details from the conversation header.
+
+The details follow the agent's task list and background work when available.
+Under Steps and logs, open a tool call to see its input and output. Captures
+and results holds files the agent shared in that turn. These sections use the
+messages already loaded in the conversation. On the owner's device, Trace
+opens the process list. Press Escape, use Close or tap outside to dismiss
+the details.
+
+### Interrupted work
+
 If an agent process exits unexpectedly, the conversation names the background
 jobs it last reported as unfinished. An idle conversation gives the agent one
 chance to check that work. If the check cannot run, or the work it restarted

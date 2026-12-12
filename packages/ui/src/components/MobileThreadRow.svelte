@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ThreadWork from './ThreadWork.svelte';
   import { rowAsks, rowSaysState, stateForm } from '../lib/status-order';
   import { Archive, Ellipsis, Pin, PinOff } from '@lucide/svelte';
   import { trackThreadPullRequest } from '../lib/thread-pull-request.svelte';
@@ -59,7 +60,7 @@
     where?: RowPlace;
     /** The card above names the machine and says it is out of reach: the row only mutes its title. */
     placed?: boolean;
-    onopen: () => void; onverb?: (event?: MouseEvent) => void; onaction: (action: string) => void;
+    onopen: () => void | Promise<void>; onverb?: (event?: MouseEvent) => void; onaction: (action: string) => void;
   } = $props();
   const owner = $derived(machine.store);
   const pin = $derived(items.find(item => item.id === 'pin'));
@@ -141,6 +142,9 @@
       {/if}
       {#if listLine}<span class="meta meta-room" aria-hidden="true"><span class="ui-label">&nbsp;</span></span>{/if}
     </button>
+    {#if reason === undefined && !away && (kind === 'waiting' || form === 'work')}
+      <div class="work-slot"><ThreadWork store={owner} {thread} {onopen} /></div>
+    {/if}
     <!-- A list row's place line over the room kept for it: the pull request's link cannot sit inside the row's button. -->
     {#if listLine}<div class="list-meta">{@render placeLine()}</div>{/if}
     {#if reason !== undefined && (ask || operation || helpers.length > 0)}
@@ -176,6 +180,8 @@
   /* Its own formatting context: the verb's bottom margin stays inside its ground instead of showing the slide's
      buttons under it. */
   .body { position: relative; display: flow-root; touch-action: pan-y; transform: translateX(var(--swipe, 0px)); transition: transform var(--dur-3) var(--ease-out-quint); background: var(--row-background, var(--color-background)); }
+  .work-slot { position: absolute; top: 0; right: 0; }
+  .body:has(.work-slot) .thread { padding-right: var(--touch-target); }
   .body:global(.dragging) { transition: none; }
   @media (hover: hover) {
     .thread:hover + .list-meta { --avatar-rest: none; }
