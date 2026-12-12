@@ -404,6 +404,16 @@ export class Terminals {
     this.setLayout(threadId, { ...layout, active: pane });
   }
 
+  /** The next tab's (`step` 1) or the previous one's shell takes the keyboard, round the strip. False with one tab. */
+  private cycleTab(threadId: ThreadId, step: 1 | -1): boolean {
+    const layout = this.layouts[threadId];
+    if (layout === undefined || layout.tabs.length < 2) return false;
+    const at = layout.tabs.indexOf(activeTab(layout));
+    const tab = layout.tabs[(at + step + layout.tabs.length) % layout.tabs.length]!;
+    this.focusTerminal(threadId, tab.panes[0]!);
+    return true;
+  }
+
   resizeTerminalPanes(threadId: ThreadId, tabId: string, index: number, share: number): void {
     const layout = this.layouts[threadId];
     if (layout !== undefined) this.setLayout(threadId, resizePanes(layout, tabId, index, share));
@@ -486,6 +496,8 @@ export class Terminals {
       case 'terminal-history': return this.withSession(id, (session) => { session.openHistory(); return true; });
       case 'terminal-previous-command': return this.withSession(id, (session) => session.jump(-1));
       case 'terminal-next-command': return this.withSession(id, (session) => session.jump(1));
+      case 'terminal-next-tab': return this.cycleTab(threadId, 1);
+      case 'terminal-previous-tab': return this.cycleTab(threadId, -1);
       default: return false;
     }
   }

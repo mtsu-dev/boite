@@ -73,6 +73,8 @@ export const fr: Translation = {
       terminalHistory: 'Commandes récentes du shell',
       terminalPreviousCommand: "Remonter à l'invite précédente",
       terminalNextCommand: "Descendre à l'invite suivante",
+      terminalNextTab: 'Onglet de terminal suivant',
+      terminalPreviousTab: 'Onglet de terminal précédent',
       zoomWheel: "Taille de l'interface à la molette",
       thread: 'Aller au fil {n}'
     }

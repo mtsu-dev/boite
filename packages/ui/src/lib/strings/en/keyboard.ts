@@ -72,6 +72,8 @@ export const strings = {
       terminalHistory: 'Recent commands of the shell',
       terminalPreviousCommand: 'Scroll to the previous prompt',
       terminalNextCommand: 'Scroll to the next prompt',
+      terminalNextTab: 'Next terminal tab',
+      terminalPreviousTab: 'Previous terminal tab',
       zoomWheel: 'Interface size with the wheel',
       /** `Go to thread 3`: the third row of the sidebar, as drawn. */
       thread: 'Go to thread {n}'

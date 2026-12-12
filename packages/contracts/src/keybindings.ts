@@ -40,6 +40,8 @@ export const KEYBINDING_COMMANDS = [
   'terminal-history',
   'terminal-previous-command',
   'terminal-next-command',
+  'terminal-next-tab',
+  'terminal-previous-tab',
   'reopen-thread',
   'copy-answer',
   'find',
@@ -83,6 +85,8 @@ export const TERMINAL_COMMANDS: readonly KeybindingCommand[] = [
   'terminal-history',
   'terminal-previous-command',
   'terminal-next-command',
+  'terminal-next-tab',
+  'terminal-previous-tab',
 ];
 
 export function isTerminalCommand(command: KeybindingCommand): boolean {

@@ -217,6 +217,25 @@ test('Ctrl+N and Ctrl+D reach the shell when they open nothing there', async ({ 
   } finally { multi.detach(); }
 });
 
+test('the next and previous tab keys go round the terminal tabs', async ({ store }) => {
+  await store.open(store.threads[0]!.id);
+  const threadId = store.openThread!.id;
+  const first = `terminal:${threadId}`;
+  store.toggleTerminal();
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)).not.toBeNull());
+  expect(store.terminalCommand(first, 'terminal-next-tab')).toBe(false);
+  expect(store.newTerminal(threadId)).toBe(true);
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)!.tabs).toHaveLength(2));
+  const second = store.terminalLayout(threadId)!.active;
+  expect(second).not.toBe(first);
+  expect(store.terminalCommand(second, 'terminal-next-tab')).toBe(true);
+  expect(store.terminalLayout(threadId)!.active).toBe(first);
+  expect(store.terminalCommand(first, 'terminal-previous-tab')).toBe(true);
+  expect(store.terminalLayout(threadId)!.active).toBe(second);
+  expect(store.terminalCommand(second, 'terminal-previous-tab')).toBe(true);
+  expect(store.terminalLayout(threadId)!.active).toBe(first);
+});
+
 test('at 16 shells Ctrl+N and Ctrl+D open nothing, end no shell and say the limit', async ({ store, client }) => {
   await store.open(store.threads[0]!.id);
   const threadId = store.openThread!.id;
