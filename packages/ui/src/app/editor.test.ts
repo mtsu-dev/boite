@@ -582,12 +582,13 @@ test('a tree opened on a path marks no row until that path is the marked one, so
   spy.mockRestore();
 });
 
-test('in the app, Download on a file the panel cannot show saves it into Downloads and says so', async () => {
+test('in the app, Download on a PDF the panel shows saves it into Downloads and says so', async () => {
   await openWorkbench();
   store.panel.openFile('assets/handbook.pdf');
-  await waitFor(() => document.querySelector('[data-testid=file-download]') !== null);
-  // The file is named by its size, not a format tag.
-  expect(query('[data-testid=file-binary]').textContent).not.toContain('application/');
+  // A PDF reads in its frame, with Download under it, and no format tag.
+  await waitFor(() => document.querySelector('[data-testid=file-pdf]') !== null && document.querySelector('[data-testid=file-download]') !== null);
+  expect(document.querySelector('[data-testid=file-binary]')).toBeNull();
+  expect(query('[data-testid=file-panel]').textContent).not.toContain('application/');
   const invoke = vi.fn(async () => ({ path: '/home/ada/Downloads/handbook.pdf', opened: false }));
   window.__TAURI_INTERNALS__ = { invoke } as unknown as typeof window.__TAURI_INTERNALS__;
   try {
