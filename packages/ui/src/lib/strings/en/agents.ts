@@ -412,7 +412,7 @@ export const strings = {
     brainFiles: 'Brain files', procedures: 'Ways of working', proceduresHint: 'AGENTS.md in the brain folder.', notes: 'Memory', notesHint: 'MEMORY.md in the brain folder: what it keeps between conversations. It rewrites it after a turn you saw, and notes facts as it learns them.',
     dangerZone: 'Stop the engine', dangerHint: 'Stops every mochi on this core and disconnects its clients.',
     stopEngine: 'Stop this core', stopEngineBody: 'Stops all work on this core and disconnects its clients. Reopen Boite on the host to start the core again.',
-    onComputer: 'Mochis are created and changed on the computer running Boite.',
+    onComputer: 'New mochis are created on the computer running Boite. To change one from here, ask it in its conversation.',
     createAgent: 'Create a mochi', noAgents: 'No mochis yet', noAgentsOn: 'No mochis on {machine} yet', more: 'More', noMatch: 'Nothing matches',
     missedOne: '1 missed answer', missedMany: '{count} missed answers',
     backToChat: 'Back to the conversation',

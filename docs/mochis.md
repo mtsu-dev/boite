@@ -43,8 +43,10 @@ Review opens the mochi for a command too long to read there.
    pick New mochi (before your first project the sidebar is folded away:
    press Ctrl+S to show it). On a phone, open Mochis and press New mochi.
    A paired phone or browser lists the mochis and opens their conversations,
-   but mochis are created and changed on the computer running Boite: its
-   Mochis screen says so in place of New mochi.
+   but new mochis are created on the computer running Boite: its Mochis
+   screen says so in place of New mochi. To change a mochi from the phone,
+   ask it in its conversation; a change to its settings comes back as a card
+   you apply on the computer.
 2. Give it a name and, under What it does, its standing instructions, for
    example "every morning, read the new issues and sum them up in five lines".
    Its settings keep that field under the same name. Escape leaves the form,

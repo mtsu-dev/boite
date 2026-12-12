@@ -98,7 +98,7 @@ test('a machine with no mochi says so on the phone list, with the way to make on
   }
 });
 
-test('a paired phone reads its mochis and is told they are created and changed on the computer', async ({ ready }) => {
+test('a paired phone reads its mochis and is told new ones are created on the computer and changed by asking them', async ({ ready }) => {
   const restore = phoneWidth();
   let rail: ReturnType<typeof mount> | null = null;
   try {
