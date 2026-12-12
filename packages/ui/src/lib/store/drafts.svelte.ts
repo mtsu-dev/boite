@@ -539,7 +539,8 @@ export class Drafts {
     if (!this.#key) return;
     try {
       // Nothing typed into an incognito conversation or its draft reaches the device's storage.
-      const kept = source && !this.#incognito(source) ? withInFlight(source.input, this.#inFlight(source)) : null;
+      const held = source && !this.#incognito(source) ? this.#inFlight(source) : null;
+      const kept = source && !this.#incognito(source) ? withInFlight(source.input, held) : null;
       const input = kept && hasContent(kept) ? savedInput(kept, this.#assetId) : null;
       const value = input && source ? source.section === 'drafts' ? { draft: source.draft, input, parked: source.parked ?? 0, choice: source.choice ? $state.snapshot(source.choice) : null } : input : null;
       const stored = this.#storedAssetIds;
@@ -561,7 +562,8 @@ export class Drafts {
         const updatedAt = this.#revision = Math.max(Date.now(), this.#revision + 1);
         const entry = { section: source?.section ?? previous!.section, id: source?.id ?? previous!.id, value, serialized, assetRevision, backedUp: false };
         this.#entries.set(key, entry);
-        if (!source || !this.#incognito(source)) this.ctx.sync.touched(entry.section, entry.id, value === null);
+        // A prompt on its way out leaves the core's box at once, as a cleared one does: the core may take its turn as the app dies.
+        if (!source || !this.#incognito(source)) this.ctx.sync.touched(entry.section, entry.id, value === null || !!held?.request);
         // Each atomic entry includes its own revision; null is a deletion tombstone.
         // The old complete v1 backup remains available throughout migration.
         const line = `${this.#key}:entry:${key}`;
