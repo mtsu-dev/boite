@@ -87,10 +87,12 @@ review and Done. Every conversation of the project shows the same board.
    under the chat on Board or Terminal. On a phone, use Project board in the
    title menu.
 2. Press Add a card and write what needs doing.
-3. Move the card to In progress. Check the models that will do the work and
-   review it. Both use your quota. Confirm to start a conversation with the
-   card's text as a `/goal2` objective, on the agent, model and mode of the
-   conversation the board is open in.
+3. Move the card to In progress. For local cards, check the models that will
+   do the work and review it. Both use your quota. Confirm to start work.
+   On a shared board, Boite starts work as soon as it reserves the card for
+   you, without asking for confirmation.
+   The new conversation uses the card's text as a `/goal2` objective and the
+   agent, model and mode of the conversation you opened the board from.
 4. When the review passes, the card moves to In review and waits for you.
 5. Move it to Done to confirm it.
 
@@ -98,8 +100,9 @@ review and Done. Every conversation of the project shows the same board.
   Move to, Open its conversation and Remove the card.
 - On a phone, the board shows one column per screen: swipe between them, or
   tap a dot under the board.
-- Moving a card back to To do unlinks its conversation. If the agent is
-  still working, choose whether to stop it or let it continue separately.
+- Moving a local card back to To do unlinks its conversation. If the agent
+  is still working, choose whether to stop it or let it continue separately.
+  On a shared board, Boite must stop the work before it releases the card.
 - A card that reads Goal not running has lost its goal. Start its goal, in its
   menu, starts it again. If the conversation already has another goal,
   open the conversation to review it. Starting from the card keeps that

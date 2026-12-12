@@ -23,12 +23,13 @@ The board needs a core that sends `features.projectBoard` in its hello.
 | In review   | a goal whose reviewer is reading, and `claimed` cards that wait for the user |
 | Done        | cards the user confirmed |
 
-Before starting work from a card, both drag and menu actions show the worker
-and reviewer models and ask for confirmation. Confirming starts a conversation with the
-card's text as a `/goal2` objective. It runs on the agent, account, model,
-effort and mode of the thread the board is open in, and in a worktree of its
-own when that thread has one. The card is linked first (`todos.update`
-`goalThreadId`), then the goal is set, so its first change reaches the board.
+For local cards, both drag and menu actions show the worker and reviewer
+models and ask for confirmation before starting work. Confirming starts a
+conversation with the card's text as a `/goal2` objective. It inherits the
+agent, account, model, effort and mode of the thread the board is open in.
+If that thread has a worktree, the new conversation gets its own. The client
+sets `goalThreadId` with `todos.update` before it sets the goal so the first
+goal update reaches the board.
 The card then shows the agent's model and machine, a dot while a turn runs, and
 the goal's checklist as a bar (`done/total`, dropped items left out); its text
 unfolds the checklist.
@@ -52,8 +53,8 @@ Only reviewed goals appear on the board. The client checks the linked
 conversation again after confirmation, and card starts set `goal.onlyIfMissing`
 so a concurrent goal cannot be replaced between the check and the write.
 
-Moving a card to To do unlinks its conversation. If work is active, the user
-can keep it running or stop it first. A failed stop keeps the link. In
+Moving a local card to To do unlinks its conversation. If work is active,
+the user can keep it running or stop it first. A failed stop keeps the link. In
 review sets `claimed`, Done sets `done`, In progress on a linked card sets
 `open`.
 
@@ -96,6 +97,10 @@ their specified fields. Concurrent edits of one field take authority arrival
 order; wall clocks never choose a winner. Removal is terminal for that card ID,
 even after restart. A new card needs a new ID. History, receipts and tombstones
 currently have no retention pruning.
+
+Moving an unassigned shared card to In progress skips the model confirmation.
+The client creates a worker conversation, claims the card and calls
+`sharedBoard.start` only after the authority grants the claim.
 
 A claim compares `expectedRevision`, requires an open unassigned card and
 reserves a canonical worker on its own endpoint. The same worker cannot hold
