@@ -295,8 +295,8 @@ test('a project card shows its machine\'s icon once two machines are listed', as
   // The same names on both machines need visible labels, including on the home machine.
   expect(card(own.id)!.querySelector('[data-testid=project-host]')?.getAttribute('aria-label')).toBe(own.label);
   expect(card(remote.id)!.querySelector('[data-testid=project-host]')?.getAttribute('aria-label')).toBe(remote.label);
-  expect(card(remote.id)!.querySelector('[data-testid=project-host]')?.textContent).toBe(remote.label);
-  expect(card(own.id)!.querySelector('[data-testid=project-host]')?.textContent).toBe(own.label);
+  expect(card(remote.id)!.querySelector('[data-testid=project-host-name]')?.textContent).toBe(remote.label);
+  expect(card(own.id)!.querySelector('[data-testid=project-host-name]')?.textContent).toBe(own.label);
   // Out of reach, the head says it once in a line of its own with Reconnect on it, above the rows, and the button
   // goes once the machine answers.
   const line = () => card(remote.id)?.querySelector<HTMLElement>('[data-testid=project-offline]') ?? null;

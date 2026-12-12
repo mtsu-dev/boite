@@ -350,8 +350,9 @@
             >
               {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<span class="mark"><ProjectTile {project} store={owner} size={18} /><span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span></span
               >{#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}
-                title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} />{#if homonyms.has(projectName(project))}<span>{machine.label}</span>{/if}</span>{/if}<span class="name project-title ui-label" class:gone={project.missing === true}>{projectName(project)}</span
-              >{#if collapsed}<ProjectThreadCount {entry} />{/if}{#if project.missing === true}<span class="missing" data-testid="project-missing" title={strings.sidebar.projectMissing} aria-label={strings.sidebar.projectMissing}><FolderX size={13} aria-hidden="true" /></span>{/if}{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && lists.working.length === 0}<ProjectRollup {rollup} />{/if}
+                title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}<span class="name project-title ui-label" class:gone={project.missing === true}>{projectName(project)}</span
+              >{#if multi && homonyms.has(projectName(project))}<span class="host-name" data-testid="project-host-name" aria-hidden="true">{machine.label}</span
+              >{/if}{#if collapsed}<ProjectThreadCount {entry} />{/if}{#if project.missing === true}<span class="missing" data-testid="project-missing" title={strings.sidebar.projectMissing} aria-label={strings.sidebar.projectMissing}><FolderX size={13} aria-hidden="true" /></span>{/if}{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && lists.working.length === 0}<ProjectRollup {rollup} />{/if}
             </button>
             <ProjectThreadCounters {entry} working={lists.working.length} waiting={needs.count} failed={needs.failed} {listed} {controls} {collapsed} {away} />
             <button
@@ -584,9 +585,8 @@
     .mark > :global(*) { transition: none; }
   }
   /* The machine, once two are listed: its icon before the name, its name and state in the tooltip. */
-  .host { display: flex; align-items: center; gap: 4px; flex: none; max-width: 42%; color: var(--color-muted-foreground); font-size: var(--text-xs); }
-  .host :global(svg) { flex: none; }
-  .host span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .host { display: flex; flex: none; color: var(--color-muted-foreground); }
+  .host-name { flex: none; max-width: 35%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   /* The rows under it carry no machine icon, so the header says the machine is unreachable. */
   .host.away { color: var(--color-danger); }
   .head :global(.counters) { flex: 0 1000 auto; min-width: min-content; }

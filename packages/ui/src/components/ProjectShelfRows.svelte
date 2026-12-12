@@ -137,8 +137,9 @@
             onclick={(event) => start(event, machine, project)}
           >
             <span class="tile" aria-hidden="true"><ProjectTile {project} store={machine.store} size={18} /></span>
-            {#if multi}<span class="host" data-testid="project-host" class:away={machine.store.connection !== 'ready'} aria-label={machine.label}><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={14} />{#if homonyms.has(projectName(project))}<span>{machine.label}</span>{/if}</span>{/if}
+            {#if multi}<span class="host" data-testid="project-host" class:away={machine.store.connection !== 'ready'} aria-label={machine.label}><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={14} /></span>{/if}
             <span class="name ui-label" class:gone={project.missing === true}>{projectName(project)}</span>
+            {#if multi && homonyms.has(projectName(project))}<span class="host-name" data-testid="project-host-name" aria-hidden="true">{machine.label}</span>{/if}
             {#if project.missing === true}<span class="missing" title={strings.sidebar.projectMissing}><FolderX size={13} aria-label={strings.sidebar.projectMissing} /></span>{/if}
           </button>
           {#each kept as list (list)}
@@ -254,9 +255,8 @@
     letter-spacing: -0.01em;
   }
   /* The machine, once two are listed: its icon before the name, as on a card. */
-  .host { display: flex; align-items: center; gap: 4px; flex: none; max-width: 42%; color: var(--color-muted-foreground); font-size: var(--text-xs); }
-  .host :global(svg) { flex: none; }
-  .host span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .host { display: flex; flex: none; color: var(--color-muted-foreground); }
+  .host-name { flex: none; max-width: 35%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .host.away { color: var(--color-danger); }
   .name.gone {
     text-decoration: line-through;

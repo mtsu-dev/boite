@@ -102,8 +102,9 @@ when the machine answers.
 If a machine's conversation list is incomplete, press Try again in the list.
 The conversations already loaded stay available while Boite reloads it.
 
-Fold a project to hide its threads. Its heading shows the thread count just
-after the project name, on desktop and phone.
+When projects on different machines share a name, the machine name follows
+the project name. Fold a project to hide its threads and see the thread
+count in its heading, on desktop and phone.
 
 In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no thread runs and nothing
