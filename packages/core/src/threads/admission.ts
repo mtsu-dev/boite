@@ -1,6 +1,7 @@
 import { previewReferencesError, type Attachment, type ComposerChoice, type PreviewReference, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { assertDriverRunnable } from '../drivers/index.ts';
+import { uploadedCopy } from '../large-uploads.ts';
 import { refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
 import { checkAttachmentArray, checkAttachments } from './inputs.ts';
@@ -57,6 +58,7 @@ export function prepareTurnExecution(core: Core, thread: ThreadSummary, attachme
   checkStoredEffort(provider, account.id, thread.model, thread.effort);
   checkStoredSpeed(provider, account.id, thread.model, thread.speed ?? null);
   checkAttachments(attachments, provider, () => imageInputModel(core, provider, thread));
+  for (const file of attachments) if (file.kind === 'file') uploadedCopy(core.dataDir, file);
   core.sharedAccess.uploads(threadId, attachments);
   return thread;
 }
