@@ -4,18 +4,19 @@ import { scanRecall, type RecallRow, type RecallScan } from './agents/recall-sca
 import { searchChat, type ChatHit, type ChatSearch } from './chat-search.ts';
 import { unavailable } from './errors.ts';
 import { searchThreadMessages } from './journal/message-search.ts';
+import { historyRows, type HistoryRows } from './journal/usage-sums.ts';
 import { workerEntry } from './worker-entry.ts';
 
-export type JournalSearch = { kind: 'chat'; search: ChatSearch } | { kind: 'messages'; params: RpcParams<'threads.search'> } | { kind: 'recall'; scan: RecallScan };
+export type JournalSearch = { kind: 'usage'; edges: number[] } | { kind: 'chat'; search: ChatSearch } | { kind: 'messages'; params: RpcParams<'threads.search'> } | { kind: 'recall'; scan: RecallScan };
 export type JournalSearchRequest = JournalSearch & { path: string };
 export type ChatSearchReply = { hits: ChatHit[] } | { error: string };
-export type JournalSearchReply = ChatSearchReply | { hits: ThreadMessageMatch[] } | { hits: RecallRow[] };
+export type JournalSearchReply = ChatSearchReply | { hits: HistoryRows } | { hits: ThreadMessageMatch[] } | { hits: RecallRow[] };
 
 /** A search waits and runs for this long at most, under the two minutes a caller waits for its answer. */
 const TIMEOUT_MS = 110_000;
 
 /** The searches run one at a time: ten agents searching at once cost one thread, not ten. */
-const last = { chat: Promise.resolve<unknown>(undefined), messages: Promise.resolve<unknown>(undefined), recall: Promise.resolve<unknown>(undefined) };
+const last = { usage: Promise.resolve<unknown>(undefined), chat: Promise.resolve<unknown>(undefined), messages: Promise.resolve<unknown>(undefined), recall: Promise.resolve<unknown>(undefined) };
 
 export function assertSearchActive(signal?: AbortSignal): void {
   if (signal?.aborted) throw unavailable('Conversation search cancelled');
@@ -58,7 +59,11 @@ export function searchJournalRecall(db: Database, scan: RecallScan, signal?: Abo
   return readSearch(db, { kind: 'recall', scan }, () => scanRecall(db, scan), 20_000, signal);
 }
 
-async function readSearch<T extends ChatHit | ThreadMessageMatch | RecallRow>(db: Database, request: JournalSearch, inMemory: () => T[], timeoutMs: number, signal: AbortSignal | undefined): Promise<T[]> {
+export function readUsageHistory(db: Database, edges: number[], signal?: AbortSignal): Promise<HistoryRows> {
+  return readSearch(db, { kind: 'usage', edges }, () => historyRows(db, edges), TIMEOUT_MS, signal);
+}
+
+async function readSearch<T>(db: Database, request: JournalSearch, inMemory: () => T, timeoutMs: number, signal: AbortSignal | undefined): Promise<T> {
   assertSearchActive(signal);
   const path = db.filename;
   if (!path || path === ':memory:') return Promise.resolve().then(() => {
@@ -72,7 +77,7 @@ async function readSearch<T extends ChatHit | ThreadMessageMatch | RecallRow>(db
     const turn = last[request.kind];
     // The next search starts once the ones before this one and this one are over.
     last[request.kind] = turn.then(() => new Promise<void>(done => { release = done; if (settled) done(); }));
-    const finish = (error?: Error, hits?: T[]): void => {
+    const finish = (error?: Error, hits?: T): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
@@ -82,9 +87,10 @@ async function readSearch<T extends ChatHit | ThreadMessageMatch | RecallRow>(db
       if (worker) worker.terminate(); else release();
       if (hits) resolve(hits); else reject(error);
     };
-    const timeout = setTimeout(() => finish(unavailable(`Conversation search timed out after ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
+    const label = request.kind === 'usage' ? 'Usage history' : 'Conversation search';
+    const timeout = setTimeout(() => finish(unavailable(`${label} timed out after ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
     timeout.unref();
-    const abort = () => finish(unavailable('Conversation search cancelled'));
+    const abort = () => finish(unavailable(`${label} cancelled`));
     signal?.addEventListener('abort', abort, { once: true });
     void turn.then(() => {
       if (settled) return;
@@ -94,13 +100,13 @@ async function readSearch<T extends ChatHit | ThreadMessageMatch | RecallRow>(db
         worker.addEventListener('close', () => {
           worker = undefined;
           if (settled) release();
-          else finish(new Error('Conversation search worker closed before replying'));
+          else finish(new Error(`${label} worker closed before replying`));
         }, { once: true });
         // A scan never holds a stopping core. Typed structurally: the DOM lib's Worker has no unref.
         (worker as { unref?: () => void }).unref?.();
         worker.onerror = event => finish(new Error(event.message));
         worker.onmessage = (event: MessageEvent<JournalSearchReply>) => {
-          if ('error' in event.data) finish(new Error(event.data.error)); else finish(undefined, event.data.hits as T[]);
+          if ('error' in event.data) finish(new Error(event.data.error)); else finish(undefined, event.data.hits as T);
         };
         worker.postMessage({ path, ...request } satisfies JournalSearchRequest);
       } catch (error) {

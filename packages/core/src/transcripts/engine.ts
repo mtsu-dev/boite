@@ -31,7 +31,8 @@ import { DEFAULT_THREAD_DELETION_RETENTION_DAYS, TRANSCRIPT_READ_MAX_BYTES, TRAN
 import { ownIsolationDir } from '../accounts.ts';
 import type { Core } from '../core.ts';
 import { messageOf, refused } from '../errors.ts';
-import { sessionReferenced } from '../threads/native-sessions.ts';
+import { sessionReferenced, threadDatabases, type OpenCodeDatabase } from '../threads/native-sessions.ts';
+import { removeTranscripts } from '../threads/transcript-purge.ts';
 import { transcriptJob } from '../transcript-jobs.ts';
 import type { TranscriptReply } from './jobs.ts';
 import { filesOf, idsOf, removeSession, scanSessions, unchanged, type RawSession } from './locate.ts';
@@ -471,6 +472,13 @@ export class Transcripts {
     }
   }
 
+  #purgeFamily(rootId: string, deletedAt: number) {
+    const journal = this.#core.journal;
+    let databases: OpenCodeDatabase[] = [];
+    const ids = journal.purgeDeletedFamily(rootId, deletedAt, family => { databases = threadDatabases(journal.db, family); });
+    return { purged: ids, databases };
+  }
+
   /** Removes the files of the sessions whose conversation just left the journal, and notes those that are gone. */
   async #removeLeft(sessions: readonly RawSession[]): Promise<number> {
     let freed = 0;
@@ -551,13 +559,14 @@ export class Transcripts {
     if (this.#halted() || !this.#current()) return -added;
     for (const member of step.threads) this.store.leave(member.id, each(member.sessions));
     // Everything is in the archive: the family leaves the journal, unless it was restored meanwhile.
-    const purged = this.#core.journal.purgeDeletedFamily(step.rootId, step.deletedAt);
+    const { purged, databases } = this.#purgeFamily(step.rootId, step.deletedAt);
     if (purged.length === 0) {
       for (const raw of step.threads.flatMap(member => member.sessions)) this.#settle(raw, true);
       return -added;
     }
     for (const threadId of purged) this.#core.bus.emit('thread.removed', { threadId });
     this.#core.bus.emit('thread.deletionsUpdated', {});
+    await removeTranscripts(this.#core, databases);
     return await this.#removeLeft(step.threads.flatMap(member => member.sessions)) - added;
   }
 
@@ -574,7 +583,7 @@ export class Transcripts {
       const root = members.find(thread => thread.id === step.rootId) ?? members[0];
       if (root !== undefined) { this.store.putThread(this.#archived(root), now); this.store.leave(root.id, each(step.sessions)); }
     }
-    const purged = this.#core.journal.purgeDeletedFamily(step.rootId, step.deletedAt);
+    const { purged, databases } = this.#purgeFamily(step.rootId, step.deletedAt);
     if (purged.length === 0) {
       for (const raw of step.sessions) this.#settle(raw, true);
       return 0;
@@ -592,6 +601,7 @@ export class Transcripts {
     }
     for (const threadId of purged) this.#core.bus.emit('thread.removed', { threadId });
     this.#core.bus.emit('thread.deletionsUpdated', {});
+    await removeTranscripts(this.#core, databases);
     return freed + await this.#removeLeft(step.sessions);
   }
 

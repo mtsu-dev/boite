@@ -1,18 +1,9 @@
+import { OPENCODE_V2, openCodeChildEnv } from '../providers/opencode.ts';
 import { builtinSkills, COUNCIL_SKILL, mochiSkills, PROVE_IT_SKILL } from '../builtin-skills.ts';
 import type {
-  Account,
-  AgentCommand,
-  AgentTotals,
-  Message,
-  MessageId,
-  MessagePart,
-  MessageRole,
-  ProviderDescriptor,
-  SentFrom,
-  ThreadId,
-  ThreadSummary,
-  Turn,
-  TurnId,
+  Account, AgentCommand, AgentTotals,
+  Message, MessageId, MessagePart, MessageRole,
+  ProviderDescriptor, SentFrom, ThreadId, ThreadSummary, Turn, TurnId,
 } from '@boite/contracts';
 import { agentEnvOf } from '../agent.ts';
 import { agentGuide } from '../agent-guide.ts';
@@ -34,6 +25,7 @@ import { noteStderr } from '../drivers/stderr-tail.ts';
 import { watchProviderProcess } from './provider-process-log.ts';
 import type { ThreadStore } from '../threads.ts';
 import { BACKGROUND_COMPACT, compactionTail } from './background-compact.ts';
+import { noteOpenCodeDatabase } from './native-sessions.ts';
 import { nativeCommandPrompt } from './operations.ts';
 import { lastUserInput } from './inputs.ts';
 import { stoppedInput } from './stopped-input.ts';
@@ -157,9 +149,23 @@ export class TurnContexts {
     };
   }
 
+  // ACP reads the model from its context. Keep the saved selection intact.
+  #contextThread(thread: ThreadSummary, provider: ProviderDescriptor, effectiveModel?: string): ThreadSummary {
+    const shared = this.#core.sharedAccess.contextThread(thread);
+    return provider.id === OPENCODE_V2 && effectiveModel !== undefined ? { ...shared, model: effectiveModel } : shared;
+  }
+
+  #accountEnv(thread: ThreadSummary, provider: ProviderDescriptor, account: Account): Record<string, string> {
+    const env = this.#core.accounts.accountEnv(account, provider, thread);
+    if (provider.id !== OPENCODE_V2) return env;
+    const child = openCodeChildEnv(env, thread, thread.sessionId, this.#core.delegation.remote.parentOf(thread.id) !== undefined);
+    if (child !== env) noteOpenCodeDatabase(this.#core.journal, thread.id, account.id);
+    return child;
+  }
+
   /** Setup only: no journalled turn, no consumed deferred input and no message sink. */
-  makeSessionContext(thread: ThreadSummary, provider: ProviderDescriptor, account: Account): SessionContext {
-    thread = this.#core.sharedAccess.contextThread(thread);
+  makeSessionContext(thread: ThreadSummary, provider: ProviderDescriptor, account: Account, effectiveModel?: string): SessionContext {
+    thread = this.#contextThread(thread, provider, effectiveModel);
     const threadId = thread.id;
     const backgroundOwner = { providerId: provider.id, sessionGeneration: thread.sessionGeneration ?? 0, parentTurnId: null };
     const current = (): boolean => this.#core.journal.getThread(threadId)?.selectionVersion === thread.selectionVersion;
@@ -170,7 +176,7 @@ export class TurnContexts {
       sessionId: thread.sessionId,
       resumeAt: thread.sessionResumeAt ?? null,
       sessionBefore: provider.protocol === 'claude-sdk' ? this.#sessionBefore(thread, '') : undefined,
-      accountEnv: this.#core.accounts.accountEnv(account, provider, thread),
+      accountEnv: this.#accountEnv(thread, provider, account),
       catalog: piCatalogOf(this.#core, provider, account.id),
       readCatalogIdentity: this.#catalogIdentity(provider, account),
       systemGuide: this.#systemGuide(thread, provider),
@@ -235,7 +241,8 @@ export class TurnContexts {
     let deferred: (() => void)[] | null = [];
     const effect = (run: () => void): void => { if (deferred) deferred.push(run); else run(); };
     const hostContextMode = thread.contextMode;
-    thread = this.#core.sharedAccess.contextThread(thread);
+    const savedModel = thread.model;
+    thread = this.#contextThread(thread, provider, turn.execution?.effectiveModel);
     const threadId = thread.id;
     const protectedExecution = this.#core.sharedAccess.execution.context(threadId);
     const backgroundOwner = { providerId: provider.id, sessionGeneration: thread.sessionGeneration ?? 0, parentTurnId: turn.id };
@@ -254,10 +261,10 @@ export class TurnContexts {
     const publishContext = (use: Omit<import('@boite/contracts').ContextUse, 'at'>): void => {
       const now = this.#threads.require(threadId);
       if (now.accountId !== thread.accountId || !this.#threads.accountSessions.stillOn(now, switches)) {
-        this.#threads.accountSessions.noteLeft(threadId, thread.accountId, switches, thread.model, use);
+        this.#threads.accountSessions.noteLeft(threadId, thread.accountId, switches, savedModel, use);
         return;
       }
-      this.#threads.agentState.noteContext(threadId, now.model === thread.model ? use : { ...use, window: null });
+      this.#threads.agentState.noteContext(threadId, now.model === savedModel ? use : { ...use, window: null });
     };
     /** Compaction dividers that already moved the meter, by slot: a part sent again is no new compaction. */
     const compacted = new Set<string>();
@@ -530,7 +537,7 @@ export class TurnContexts {
     effect(() => this.#core.sharedAccess.uploads(threadId, uploads));
     const build = (history: HistoryInput, account: Account): TurnContext => {
       signal?.throwIfAborted();
-      const env = this.#core.accounts.accountEnv(account, provider, thread);
+      const env = this.#accountEnv(thread, provider, account);
       // The sounds and videos the model this turn runs reads, as `modelOf` in the Codex driver names it.
       const media = nativeMediaOf(this.#core, provider, account.id, turn.execution?.effectiveModel ?? thread.model);
       const prepared = prepareAttachments(this.#core.dataDir, history, provider, media);
