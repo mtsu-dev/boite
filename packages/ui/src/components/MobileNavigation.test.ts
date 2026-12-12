@@ -165,14 +165,14 @@ test('the header holds the search, opened in place, the new thread and the Setti
   expect(list()).toBe('Activity');
   // Activity answers what is asked: it creates nothing, the thread list's "+" is one tab away.
   expect(id('mobile-new')).toBeNull();
-  // The Whip waits in Activity's header: the thread list's row is full with its views, three squares, "New" and the gear.
+  // The Whip stays off the phone's headers, loaded and on: a bare icon there read as a list action.
   whipEntry.need(error => { throw error; });
   await vi.waitFor(() => expect(whipEntry.feature).toBeDefined());
   await settle();
-  expect(id('whip-button-mobile')).not.toBeNull();
+  expect(document.querySelector('.whip')).toBeNull();
   id('mobile-conversations')!.click(); await settle();
   expect(list()).toBe('Threads');
-  expect(id('whip-button-mobile')).toBeNull();
+  expect(document.querySelector('.whip')).toBeNull();
   // The new thread is the header's one labelled action, filled, its short word in sight at a phone's width.
   expect(id('mobile-new')?.classList.contains('primary')).toBe(true);
   expect(id('mobile-new')?.getAttribute('aria-label')).toBe('New thread');
