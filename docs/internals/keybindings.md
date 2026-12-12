@@ -111,6 +111,8 @@ A chord is modifiers, then one key, joined with `+`, case and spaces ignored.
 | `terminal-history` | `mod+shift+h` | In a terminal: the shell's recent commands |
 | `terminal-previous-command` | `mod+up` | In a terminal: scroll to the previous command |
 | `terminal-next-command` | `mod+down` | In a terminal: scroll to the next command |
+| `terminal-next-tab` | `mod+pagedown` | In a terminal: the next tab, after the last the first |
+| `terminal-previous-tab` | `mod+pageup` | In a terminal: the previous tab, before the first the last |
 | `close-surface` | `mod+w` | The active surface of the panel, never the window |
 | `settings` | `mod+,` | Settings |
 | `stash` | `mod+shift+s` | Put the composer text aside, or take it back |

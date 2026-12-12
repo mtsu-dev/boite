@@ -30,7 +30,9 @@ shells. Stopping a turn ends what the agent started, never your shell.
 ## Tabs and splits
 
 - New terminal opens a shell in a new tab. Split right and Split down put a
-  shell beside or under the active one. Drag the line between two panes to
+  shell beside or under the active one. A tab splits in one direction only:
+  Split down in a tab split right stacks all of its shells, and the reverse
+  sets them all side by side. Drag the line between two panes to
   resize them. Shells stacked by Split down keep a few rows each: while
   their tab shows, the drawer does not get shorter than they need.
 - A tab holds up to four shells, and a conversation runs at most 16. At a
@@ -88,6 +90,7 @@ the shell:
 | `Ctrl+D` | Split right |
 | `Ctrl+Shift+D` | Split down |
 | `Ctrl+W` | Close the shell |
+| `Ctrl+PageDown`, `Ctrl+PageUp` | Next or previous tab |
 
 Because `Ctrl+D` splits on Windows and Linux, type `exit` there to end a
 shell. Other Ctrl-letter keys

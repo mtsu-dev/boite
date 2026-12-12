@@ -100,6 +100,8 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'terminal-history', label: () => strings.keyboard.commands.terminalHistory, ownerOnly: true },
   { id: 'terminal-previous-command', label: () => strings.keyboard.commands.terminalPreviousCommand, ownerOnly: true },
   { id: 'terminal-next-command', label: () => strings.keyboard.commands.terminalNextCommand, ownerOnly: true },
+  { id: 'terminal-next-tab', label: () => strings.keyboard.commands.terminalNextTab, ownerOnly: true },
+  { id: 'terminal-previous-tab', label: () => strings.keyboard.commands.terminalPreviousTab, ownerOnly: true },
   { id: 'reopen-thread', label: () => strings.keyboard.commands.reopenThread, run: (store) => { void reopenLastArchived(store); } },
   { id: 'copy-answer', label: () => strings.keyboard.commands.copyAnswer, run: (store) => { const open = store.openThread; if (open) { const text = lastAnswer(open.messages); if (text) void store.copy(text); } } },
   // A new thread has nothing to find in yet: there the same chord picks its project.

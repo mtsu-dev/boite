@@ -54,6 +54,9 @@ const DEFAULT_BINDINGS: Record<KeybindingCommand, KeybindingEntry> = {
   // VS Code's: from one command's prompt to the next, with the shell integration.
   'terminal-previous-command': 'mod+up',
   'terminal-next-command': 'mod+down',
+  // The browser's and VS Code's keys for the next and previous tab.
+  'terminal-next-tab': 'mod+pagedown',
+  'terminal-previous-tab': 'mod+pageup',
   // The browser's key for the tab just closed: here the thread just archived.
   'reopen-thread': 'mod+shift+t',
   'copy-answer': 'mod+alt+c',
@@ -359,7 +362,7 @@ function modifierNames(event: Modifiers, mac: boolean): string[] {
 export const COMMAND_GROUPS: { id: 'general' | 'surfaces' | 'terminal' | 'thread' | 'jump' | 'theme'; commands: KeybindingCommand[] }[] = [
   { id: 'general', commands: ['new-thread', 'palette', 'sidebar', 'panel', 'settings', 'providers', 'appearance', 'add-project', 'pair', 'import-session', 'zoom-wheel'] },
   { id: 'surfaces', commands: ['terminal', 'browser', 'changes', 'files', 'tasks', 'trace', 'close-surface'] },
-  { id: 'terminal', commands: ['terminal-new', 'terminal-split', 'terminal-split-vertical', 'terminal-close', 'terminal-find', 'terminal-history', 'terminal-previous-command', 'terminal-next-command'] },
+  { id: 'terminal', commands: ['terminal-new', 'terminal-split', 'terminal-split-vertical', 'terminal-close', 'terminal-find', 'terminal-history', 'terminal-previous-command', 'terminal-next-command', 'terminal-next-tab', 'terminal-previous-tab'] },
   { id: 'thread', commands: ['send-and-draft', 'stash', 'pin', 'rename', 'retitle', 'archive', 'reopen-thread', 'copy-answer', 'find', 'composer-model', 'composer-effort', 'composer-mode', 'composer-attach'] },
   { id: 'jump', commands: ['thread-1', 'thread-2', 'thread-3', 'thread-4', 'thread-5', 'thread-6', 'thread-7', 'thread-8', 'thread-9'] },
   { id: 'theme', commands: ['theme-dark', 'theme-light', 'theme-system'] }

@@ -39,6 +39,7 @@ While a terminal has the keyboard, its own shortcuts come first:
 | Ctrl+Shift+F | Find in the terminal |
 | Ctrl+Shift+H | Recent commands of the shell |
 | Ctrl+Up, Ctrl+Down | Scroll to the previous or next prompt, where a command was typed |
+| Ctrl+PageDown, Ctrl+PageUp | Next or previous terminal tab |
 
 Pin, archive, Regenerate title, the theme, a few Settings tabs and the
 effort, permissions and Attach files of the message box have no default
