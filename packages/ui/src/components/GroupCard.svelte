@@ -180,7 +180,7 @@
   /** A machine alone in its group, or in none, may join another one and bring its devices; one with company leaves first. */
   let alone = $derived(!group || group.cores.every((core) => core.coreId === group!.self));
 
-  /** What a device calls itself (`phone`, `browser`, an app's name), in this language. */
+  /** What a device calls itself (its system and browser, `phone` or `browser` before those, an app's name), in this language. */
   function deviceName(device: GroupDevice): string {
     const name = device.name.toLowerCase();
     if (name === 'phone' || name === 'pwa') return strings.group.phone;
@@ -188,7 +188,8 @@
     return device.name;
   }
   function deviceIcon(device: GroupDevice): typeof Smartphone {
-    return device.name.toLowerCase() === 'browser' ? Globe : Smartphone;
+    // A computer's browser by its system (`device.ts` `systemAndBrowser`); a phone, a tablet or an app keeps the phone.
+    return /^(browser|windows|macos|linux|chromeos)\b/i.test(device.name) ? Globe : Smartphone;
   }
   function addedOn(device: GroupDevice, addedAt: number | undefined): string | null {
     // The name this device gave that machine, else the one the machine gives itself.

@@ -49,6 +49,8 @@ offline need HTTPS.
 
 - On a slow connection, Boite shows Starting while it loads.
 - The code works once, for ten minutes: treat it like a password.
+- Its row in Machines and updates is named after its system and browser,
+  such as Android · Chrome.
 - To take a phone out, press Remove from the group on its row there.
   A fresh link adds it again, including when the phone was offline during removal.
 - On iPhone, add the Home Screen app from inside it, with its Scan button:

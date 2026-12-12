@@ -170,6 +170,8 @@ export interface WsClientOptions {
   version?: string;
   /** What this client runs on, read at every hello (`hello` `client.device`); null says nothing. */
   device?: () => string | null;
+  /** The name a device key joins the group under, shown in its list (`hello` `device.name`); null takes `device`. */
+  deviceName?: () => string | null;
   socketFactory?: SocketFactory;
   reconnect?: boolean;
   /** Milliseconds before reconnect attempt `n`, zero based. */
