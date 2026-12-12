@@ -16,9 +16,9 @@ interface Entry {
 
 type Record_ = Record<ThreadId, Entry>;
 
-/** What a row says waits for the user: a permission, or a question asked without stopping. */
-function asking(thread: Pick<ThreadSummary, 'status' | 'openQuestions'>): boolean {
-  return thread.status === 'waiting' || (thread.openQuestions ?? 0) > 0;
+/** How many things the row says wait for the user: a permission, and each question asked without stopping. */
+function asks(thread: Pick<ThreadSummary, 'status' | 'openQuestions'>): number {
+  return (thread.status === 'waiting' ? 1 : 0) + (thread.openQuestions ?? 0);
 }
 
 /**
@@ -31,8 +31,8 @@ function asking(thread: Pick<ThreadSummary, 'status' | 'openQuestions'>): boolea
 export class ThreadSnoozes {
   readonly #core: Core;
   readonly #timers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
-  /** The snoozed threads that were already asking the last time they were seen: only a new ask brings one back. */
-  readonly #asking = new Set<ThreadId>();
+  /** What each snoozed thread already asked the last time it was seen: only a new ask brings one back. */
+  readonly #asking = new Map<ThreadId, number>();
   #cached: Record_ | null = null;
   #started = false;
   #closed = false;
@@ -58,7 +58,7 @@ export class ThreadSnoozes {
         changed = true;
         continue;
       }
-      if (asking(withLoad(this.#core, thread))) this.#asking.add(threadId);
+      this.#asking.set(threadId, asks(withLoad(this.#core, thread)));
       this.#arm(threadId, entry.until - Date.now());
     }
     if (changed) this.#save(record);
@@ -90,8 +90,7 @@ export class ThreadSnoozes {
     } else {
       record[threadId] = { until, at: Date.now() };
       this.#save(record);
-      if (asking(withLoad(this.#core, thread))) this.#asking.add(threadId);
-      else this.#asking.delete(threadId);
+      this.#asking.set(threadId, asks(withLoad(this.#core, thread)));
       this.#arm(threadId, until - Date.now());
     }
     this.#log(threadId, until === null ? 'The thread is listed again' : `The thread is put off until ${new Date(until).toISOString()}`, until === null ? 'shown' : 'snoozed', until);
@@ -102,13 +101,14 @@ export class ThreadSnoozes {
     const entry = this.#load()[thread.id];
     if (!entry) return;
     if (thread.archived) { this.#drop(thread.id); return; }
+    // The row that wakes it goes out after the event being delivered, which still carries the snooze.
+    const wake = (reason: string) => { this.#asking.delete(thread.id); queueMicrotask(() => this.#wake(thread.id, reason, false)); };
     // Moving to another machine: the copy there starts listed, so the source does too.
-    if (thread.machineMove?.status === 'moving' || thread.machineMove?.status === 'confirming') { this.#wake(thread.id, 'it moves to another machine', false); return; }
-    if ((thread.lastUserMessageAt ?? 0) > entry.at) { this.#wake(thread.id, 'the user wrote in it', false); return; }
-    const now = asking(thread);
-    if (now && !this.#asking.has(thread.id)) { this.#wake(thread.id, 'it asks for the user', false); return; }
-    if (now) this.#asking.add(thread.id);
-    else this.#asking.delete(thread.id);
+    if (thread.machineMove?.status === 'moving' || thread.machineMove?.status === 'confirming') { wake('it moves to another machine'); return; }
+    if ((thread.lastUserMessageAt ?? 0) > entry.at) { wake('the user wrote in it'); return; }
+    const now = asks(thread);
+    if (now > (this.#asking.get(thread.id) ?? 0)) { wake('it asks for the user'); return; }
+    this.#asking.set(thread.id, now);
   }
 
   /** A row archived or deleted: its snooze goes with it, quietly, since the row is already off the lists. */

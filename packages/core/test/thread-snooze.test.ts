@@ -89,10 +89,20 @@ describe('threads.snooze', () => {
     const { threadId } = await echoThread(harness, client);
     await client.call('threads.subscribe', { threadId });
     await startTurn(client, threadId, 'hello');
-    await client.call('threads.snooze', { threadId, until: Date.now() + 3_600_000 });
-    await client.call('questions.ask', { threadId, text: 'Which one?', options: ['short', 'long'] });
-    await waitFor(() => harness.core.snoozes.of(threadId) === null);
-    expect((await row(harness, threadId)).snoozedUntil).toBeNull();
+    const observer = await harness.connect();
+    let last: ThreadSummary | null = null;
+    observer.on('thread.updated', (summary) => { if (summary.id === threadId) last = summary; });
+    // The second question comes while the first is still open.
+    for (const text of ['Which one?', 'And this one?']) {
+      await client.call('threads.snooze', { threadId, until: Date.now() + 3_600_000 });
+      await client.call('questions.ask', { threadId, text, async: true, options: ['short', 'long'] });
+      await waitFor(() => harness.core.snoozes.of(threadId) === null);
+      expect((await row(harness, threadId)).snoozedUntil).toBeNull();
+      // The row a client keeps is the woken one, not the snoozed one the question was announced with.
+      await Bun.sleep(100);
+      expect(last).toMatchObject({ snoozedUntil: null });
+    }
+    observer.close();
   });
 
   test('a move to another machine brings it back: the copy there starts listed', async () => {
