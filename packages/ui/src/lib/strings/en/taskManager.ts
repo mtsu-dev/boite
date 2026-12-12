@@ -13,7 +13,7 @@ export const strings = {
     tcpHint: 'TCP downloads and uploads observed while this view is open. Brief connections and UDP traffic can be missed.',
     gpuHint: 'How busy this agent keeps the GPU engine it uses most, measured by Windows.',
     signIn: 'Sign-in',
-    stop: 'Stop processes', stopConfirm: 'Stop every process in this thread?', stopping: 'Stopping processes',
+    stop: 'Stop processes', stopConfirm: 'Stop every process in this conversation?', stopping: 'Stopping processes',
     machines: 'Machines', online: (online: number, total: number) => `${online} of ${total} ${total === 1 ? 'machine' : 'machines'} online`, memoryInUse: 'Memory in use',
     agentsOn: (machine: string) => `Agents on ${machine}`,
     machine: {

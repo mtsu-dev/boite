@@ -50,8 +50,8 @@ the plugin should not get, then press Allow.
 
 | Permission | What it lets the plugin do |
 | --- | --- |
-| Read your threads | Titles, messages, state, and the projects they sit in |
-| Manage your threads | Create, archive, rename, start a turn. It spends your agents' quota |
+| Read your conversations | Titles, messages, state, and the projects they sit in |
+| Manage your conversations | Create, archive, rename, start a turn. It spends your agents' quota |
 | See your projects | Icons, file lists and the skill menu |
 | Manage your projects | Add, rename or archive a project |
 | Read your boards | The cards of every project board |
@@ -63,7 +63,7 @@ the plugin should not get, then press Allow.
 | See your screens | What an agent's browser, an emulator or a window shows |
 | Use your screens | Taps, types and opens there |
 | Read this machine's state | Load, usage, quotas, agents and settings |
-| Show a thread | Brings a thread or a mochi to the front in the app |
+| Show a conversation | Brings a conversation or a mochi to the front in the app |
 | Change Boite's interface | Its code runs in the app: it can do anything you do. Shown in red |
 
 - A plugin with a program also shows Runs a program on this machine, which
@@ -76,7 +76,7 @@ the plugin should not get, then press Allow.
 - To change its grants later, press the gear on its card, then Edit under
   Authorizations. A running service or app restarts with the new ones.
 - A message sent by a plugin names it under "By plugin". A conversation
-  resumed by a plugin shows its name where work resumed. An archived thread
+  resumed by a plugin shows its name where work resumed. An archived conversation
   also records which plugin archived it.
 - An older plugin shows Reaches all of Boite: its program gets your full
   access to Boite, not a list of permissions.

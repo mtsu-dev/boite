@@ -1,5 +1,7 @@
 # Accounts
 
+An agent is the AI program that works in your conversations, such as Claude
+Code or Codex. Settings, Providers lists them, those to add under Add an agent.
 Boite runs each agent with your own sign-in. You can use the login you already
 have in a terminal, add a second account for the same agent, or send several
 agents through a subscription gateway.

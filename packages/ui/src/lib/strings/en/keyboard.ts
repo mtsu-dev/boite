@@ -9,7 +9,7 @@ export const strings = {
     wheelKey: 'Wheel',
     intro: 'Click a shortcut, then press the keys you want instead. It applies at once on this machine. Where it works limits a shortcut to a terminal or to outside one. In a terminal, the terminal\'s own shortcuts come before those set to Everywhere.',
     search: 'Filter commands',
-    groups: { general: 'General', surfaces: 'Side panel', thread: 'Thread and composer', jump: 'Go to a thread', theme: 'Theme', terminal: 'Terminal' },
+    groups: { general: 'General', surfaces: 'Side panel', thread: 'Conversation and composer', jump: 'Go to a conversation', theme: 'Theme', terminal: 'Terminal' },
     record: 'Press the keys',
     recordWheel: 'Hold the keys and turn the wheel',
     change: 'Change the shortcut',
@@ -56,10 +56,10 @@ export const strings = {
       closeSurface: 'Close the active surface',
       stash: 'Stash the composer text, or take it back',
       sendAndDraft: 'Send the message',
-      pin: 'Pin or unpin this thread',
-      reopenThread: 'Reopen the thread archived last',
+      pin: 'Pin or unpin this conversation',
+      reopenThread: 'Reopen the conversation archived last',
       copyAnswer: 'Copy the last answer',
-      find: 'Find in this thread, or pick a new thread\'s project',
+      find: 'Find in this conversation, or pick a new conversation\'s project',
       composerModel: 'Choose the model of the message box',
       composerEffort: 'Choose the effort of the message box',
       composerMode: 'Choose the permissions of the message box',
@@ -76,7 +76,7 @@ export const strings = {
       terminalPreviousTab: 'Previous terminal tab',
       zoomWheel: 'Interface size with the wheel',
       /** `Go to thread 3`: the third row of the sidebar, as drawn. */
-      thread: 'Go to thread {n}'
+      thread: 'Go to conversation {n}'
     }
   }
 } as const;

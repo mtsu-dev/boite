@@ -40,7 +40,7 @@ middle of a conversation without losing it.
 ## Default models
 
 In Settings, Providers, expand an agent's row: its Default model sets the
-model and effort for new threads, on this device. Existing threads keep their own choice. Without one,
+model and effort for new conversations, on this device. Existing conversations keep their own choice. Without one,
 Claude starts on Opus 5.5 at high effort, Codex on GPT 6.1 Sol at medium and
 Grok on Grok 4.7 at high.
 

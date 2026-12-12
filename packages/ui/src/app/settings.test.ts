@@ -205,7 +205,7 @@ test('the checklist model sits with how agents answer on General, with no experi
   // One card per topic: how the list groups, what a conversation shows, what reaches you, in that order.
   const topics = [...document.querySelectorAll<HTMLElement>('[data-testid^=settings-card-]')];
   expect(topics.map((card) => [card.id, card.querySelector('h2 .ui-label')?.textContent])).toEqual([
-    ['settings-thread-list', 'Thread list'], ['settings-conversations', 'In the conversation'], ['settings-notifications', 'Notifications']
+    ['settings-thread-list', 'Conversation list'], ['settings-conversations', 'In the conversation'], ['settings-notifications', 'Notifications']
   ]);
   expect(query('#settings-thread-list [data-testid=setting-group-working-threads]')).toBeTruthy();
   expect(query('#settings-conversations [data-testid=chat-expand-diffs]')).toBeTruthy();
@@ -274,9 +274,9 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Browser profiles')));
   // A setting inside a card is found by its own label: the retention of done threads sits in the deleted conversations card.
-  field.value = 'delete done threads';
+  field.value = 'delete done conversations';
   field.dispatchEvent(new Event('input', { bubbles: true }));
-  await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Delete done threads after')));
+  await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Delete done conversations after')));
   // The Discord rich presence is found in General by its switch's words, no longer under Experiments.
   field.value = 'show in discord';
   field.dispatchEvent(new Event('input', { bubbles: true }));

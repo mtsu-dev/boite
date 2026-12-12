@@ -1096,7 +1096,7 @@ test('a fake reviewed goal fails its first review, works on the finding and pass
   expect(review.verdicts.map(v => v.verdict)).toEqual(['fail', 'pass']);
   expect(review).toMatchObject({ phase: 'working', reviewerThreadId: null, delivered: 1 });
   for (const verdict of review.verdicts) expect((await client.call('threads.get', { threadId: verdict.threadId })).parentThreadId).toBe(threadId);
-  expect(thread.messages.filter(m => m.role === 'user').map(m => m.parts[0]?.type === 'text' && m.parts[0].text)).toEqual(['/goal2 Rename the empty state', '/goal2 Rename the empty state']);
+  expect(thread.messages.filter(m => m.role === 'user').map(m => m.parts[0]?.type === 'text' && m.parts[0].text)).toEqual(['/goal-reviewed Rename the empty state', '/goal-reviewed Rename the empty state']);
 });
 
 test('a fake reviewed goal keeps a checklist and sends a claim back while items stay open', async ({ createClient }) => {

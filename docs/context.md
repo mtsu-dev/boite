@@ -25,7 +25,7 @@ every agent, the ring drops at once to what the agent reports is left. An agent
 that reports nothing yet leaves the ring empty, its hover text saying the
 new size is not measured yet, until its next answer measures it. When Claude uses
 a server tool such as its advisor, the meter shows what the main model saw on
-its last pass. On a Claude thread, `/clear` empties it at once, and What the agent sees opens the system
+its last pass. On a Claude conversation, `/clear` empties it at once, and What the agent sees opens the system
 prompt and tool definitions of the last request, with an estimated size.
 
 ## Compact the conversation
@@ -112,9 +112,9 @@ Claude Code stops a turn when three compactions in a row refilled the context
 to its limit within three turns ("Autocompact is thrashing"). What every
 request carries is then too big for a summary to shrink, most often an
 instruction file such as `AGENTS.md` or `CLAUDE.md`. The error names each one
-over 40,000 bytes in the thread's folder and its parents. Boite does not
+over 40,000 bytes in the conversation's folder and its parents. Boite does not
 resume such a turn by itself, since a resume fails the same way. Shrink the
-named files, or raise the token limit, then write to the thread.
+named files, or raise the token limit, then write to the conversation.
 
 ## Queue a message while the agent works
 

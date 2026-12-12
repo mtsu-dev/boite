@@ -51,7 +51,7 @@ each surface.
 
 Below a divider, the menu also offers rows that open no tab: Terminal and
 Project board, drawers under the conversation (the board holds the project's
-todos in columns), and Linked threads, a dialog that lets other agents find
+todos in columns), and Linked conversations, a dialog that lets other agents find
 and message this conversation ([coordination](coordination.md)).
 
 ## Changes and files
@@ -125,7 +125,7 @@ with references cannot be stashed or sent with /goal or /loop.
 ## Give the agent a file or a conversation
 
 Drag a file tab, a row of the Files tree, a subagent of the Agents panel or a
-conversation of the thread list onto the message box. It adds a mention at the
+conversation of the conversation list onto the message box. It adds a mention at the
 cursor: `@docs/plan.md` for a file, `@` and the conversation's id then its
 title in parentheses for a conversation. The agent reads the file or the conversation itself; nothing is
 copied into your message.

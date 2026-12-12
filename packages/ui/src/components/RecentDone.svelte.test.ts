@@ -121,8 +121,8 @@ test('a done row names its machine only while two machines are connected', async
 });
 
 test.each([
-  ['done', 'Some completed threads could not be loaded.'],
-  ['archived', 'Some archived threads could not be loaded.'],
+  ['done', 'Some completed conversations could not be loaded.'],
+  ['archived', 'Some archived conversations could not be loaded.'],
 ] as const)('a failed %s read names the list and keeps the other machine usable', async (kind, message) => {
   const first = await ready('first'); await ready('second');
   vi.spyOn(first.client, 'call').mockRejectedValueOnce(new Error('offline'));

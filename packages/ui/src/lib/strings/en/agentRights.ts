@@ -18,7 +18,7 @@ export const strings = {
     proposed: {
       alone: ['read', 'search', 'prepare a fix or a draft', 'commit locally'],
       ask: ['push', 'merge', 'send a message or a mail', 'write to an outside service', 'touch a server', 'spend money'],
-      never: ['force-push', 'delete a thread', 'read a password'],
+      never: ['force-push', 'delete a conversation', 'read a password'],
     },
   }
 } as const;

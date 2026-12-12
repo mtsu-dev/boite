@@ -3,7 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
   providerSettings: {
     heading: 'Fournisseurs',
-    intro: 'Un agent déjà connecté sur cet ordinateur est repris tout seul.',
+    intro: "Un agent est le programme d'IA qui travaille dans vos conversations, comme Claude Code ou Codex ; chaque fournisseur ici en apporte un. Un agent déjà connecté sur cet ordinateur est repris tout seul.",
     step: {
       installing: 'Installation',
       install: 'Pas installé',
@@ -51,7 +51,7 @@ export const fr: Translation = {
     accounts: 'Comptes',
     installation: 'Installation',
     managedCopy: 'Copie de Boite',
-    addHeading: 'Ajouter un fournisseur',
+    addHeading: 'Ajouter un agent',
     offHeading: 'Désactivés',
     off: 'Désactivé',
     experimental: 'Expérimental',
@@ -59,14 +59,14 @@ export const fr: Translation = {
     replacedBy: 'Remplacé par {name}',
     /** The switch's accessible name: `{provider}` is the provider's own name. */
     enable: 'Utiliser {provider}',
-    enableHint: "Désactivé, Boite ne lance rien de ce fournisseur et aucune liste ne le propose. Ses comptes et ses fils sont conservés.",
+    enableHint: "Désactivé, Boite ne lance rien de ce fournisseur et aucune liste ne le propose. Ses comptes et ses conversations sont conservés.",
     /** Beside the switch of an agent turned on but not installed yet. */
     offeredOnceInstalled: 'Proposé une fois installé',
     /** A thread whose provider is off: the owner's composer chip and the sentence behind it. */
     turnOn: 'Activer',
-    threadOff: '{provider} est désactivé. Activez-le, ou choisissez un autre modèle, pour continuer ce fil.',
+    threadOff: '{provider} est désactivé. Activez-le, ou choisissez un autre modèle, pour continuer cette conversation.',
     /** The same chip where nobody here may turn it on (a paired device, the admin policy). */
-    threadOffLocked: '{provider} est désactivé sur cette machine. Choisissez un autre modèle pour continuer ce fil.',
+    threadOffLocked: '{provider} est désactivé sur cette machine. Choisissez un autre modèle pour continuer cette conversation.',
     defaultModel: 'Modèle par défaut',
     checkUpdates: 'Rechercher des mises à jour',
     updating: 'Mise à jour en cours'

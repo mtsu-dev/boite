@@ -20,7 +20,7 @@ export const fr: Translation = {
     dialog: {
       createTitle: 'Nouvelle équipe',
       editTitle: 'Modifier {team}',
-      intro: 'Quelques mochis et vous dans un salon. Chaque mochi répond depuis son propre fil.',
+      intro: 'Quelques mochis et vous dans un salon. Chaque mochi répond depuis sa propre conversation.',
       name: 'Nom',
       namePlaceholder: 'Équipe lancement',
       brief: 'Mission',

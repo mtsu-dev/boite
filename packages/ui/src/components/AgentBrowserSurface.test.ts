@@ -42,7 +42,7 @@ test('nothing streams before Show; Show watches the picked tab, Hide covers it a
   });
   app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
   // The owner starts on a new tab page, as a browser opens on one.
-  expect(query('agent-browser-start')!.textContent).toMatch(/Open a page in this thread’s browser on .+/);
+  expect(query('agent-browser-start')!.textContent).toMatch(/Open a page in this conversation’s browser on .+/);
 
   const docs = await open('https://example.com/docs');
   const shop = await open('https://shop.example/cart'); await settle();
@@ -195,7 +195,7 @@ test('a full tab strip says so instead of a draft, and closing a tab already gon
   await settle();
   query('agent-browser-new')!.click(); await settle();
   expect(query('agent-browser-draft')).toBeNull();
-  expect(document.querySelector('.failure.banner')!.textContent).toBe('A thread has at most 8 browser tabs. Close one to open another.');
+  expect(document.querySelector('.failure.banner')!.textContent).toBe('A conversation has at most 8 browser tabs. Close one to open another.');
   // The tab went with its browser before the click reached the core: the strip reads the tabs again, quietly.
   const gone = opened[0]!.tabId!;
   const call = client.call.bind(client);

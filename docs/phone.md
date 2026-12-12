@@ -67,11 +67,11 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 ## Use it
 
-- The bottom bar holds Threads, Activity, Contacts when it is on, and Mochis.
-  New, in the thread list's header, starts a conversation or adds a project.
+- The bottom bar holds Conversations, Activity, Contacts when it is on, and Mochis.
+  New, in the conversation list's header, starts a conversation or adds a project.
 - Turned sideways, the phone keeps this layout.
 - Mark all as read, above Activity's list, clears failures and News from
-  Boite and sends the threads their agent finished to Done. Questions and
+  Boite and sends the conversations their agent finished to Done. Questions and
   permissions stay until you answer them.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.

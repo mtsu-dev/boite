@@ -992,9 +992,9 @@ test('a folded project counts its threads and keeps their state until it unfolds
   if (!store.isCollapsed(project.id)) store.toggleProject(project.id);
   flushSync();
   expect(counter()?.textContent).toBe(String(total));
-  expect(counter()?.getAttribute('aria-label')).toBe(`${total} threads`);
+  expect(counter()?.getAttribute('aria-label')).toBe(`${total} conversations`);
   // The count's words are the one tooltip over it: the folder sits on the name, not on the whole head around the count.
-  expect(counter()?.getAttribute('title')).toBe(`${total} threads`);
+  expect(counter()?.getAttribute('title')).toBe(`${total} conversations`);
   expect(head().hasAttribute('title')).toBe(false);
   expect(head().querySelector('.name')!.getAttribute('title')).toBe(`${head().querySelector('.name')!.textContent}\n${project.path}`);
   expect(counter()?.parentElement).toBe(head());
@@ -1039,7 +1039,7 @@ test('a folded project counts its threads and keeps their state until it unfolds
   expect(counter()?.textContent).toBe('0');
   first!.archived = false;
   flushSync();
-  expect(counter()?.getAttribute('aria-label')).toBe('1 thread');
+  expect(counter()?.getAttribute('aria-label')).toBe('1 conversation');
 });
 
 async function openIdleThread(): Promise<string> {

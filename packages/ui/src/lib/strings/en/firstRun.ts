@@ -15,7 +15,7 @@ export const strings = {
     agents: 'Agents',
     /** The three steps a first run shows, the first one to take now. */
     steps: 'Getting started',
-    stepConnect: 'Connect an AI you already use',
+    stepConnect: 'Connect an agent you already use',
     stepProject: 'Open a project folder',
     stepTask: 'Describe a task, the agent does it',
     /** An agent whose program is already on this machine. */
@@ -24,7 +24,7 @@ export const strings = {
     others: 'Other agents',
     otherMachine: 'Connect another computer or a phone',
     /** Over the marks the lists use, each shown beside its word. */
-    marks: 'In your lists, each thread wears its state',
+    marks: 'In your lists, each conversation wears its state',
     /** What each mark of the legend asks of you, beside its word. */
     marksWaiting: 'An answer or a permission waits for you',
     marksWorking: 'The agent is on it',

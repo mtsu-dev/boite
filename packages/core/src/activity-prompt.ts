@@ -18,8 +18,8 @@ export function loopCommand(loop: { prompt: string; intervalMs: number; maxItera
 
 /** Instructions for automated turns stay out of the journal's user message. */
 export function activityPrompt(kind: ActivityTurn['kind'], text: string, iteration: number, review?: ActivityTurn['review'], checklist?: ActivityTurn['checklist']): string {
-  const reviewed = /^\/goal2(?:\s|$)/.test(text);
-  const objective = text.replace(kind === 'loop' ? /^\/loop\s+(?:(?:\d+(?:\.\d+)?[smh]|\d+x)\s+)?/ : /^\/(?:goal2?|loop)\s*/, '');
+  const reviewed = /^\/(?:goal-reviewed|goal2)(?:\s|$)/.test(text);
+  const objective = text.replace(kind === 'loop' ? /^\/loop\s+(?:(?:\d+(?:\.\d+)?[smh]|\d+x)\s+)?/ : /^\/(?:goal-reviewed|goal2?|loop)\s*/, '');
   if (kind === 'loop') return `Iteration ${iteration}. Execute the following task once for this iteration. Boite owns the repetition and stopping count; do not start another loop or repeat the task yourself. Report the result of this iteration.\n${objective}`;
   if (!reviewed) return `Work toward this goal: ${objective}\nContinue until the objective is achieved. When you have verified completion, ${COMPLETE}. ${BLOCKED} ${WAIT}\n${TASKS}`;
   const claim = `When you believe it is done and you ran the checks that prove it, ${COMPLETE}. That marker is a claim, not the end: Boite then asks a reviewer who has none of this conversation to check the checkout itself. Leave your changes in the working tree, and say in that answer what you changed and which commands verified it.`;

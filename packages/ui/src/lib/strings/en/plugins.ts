@@ -4,8 +4,8 @@ export const strings = {
     /** The machine whose plugins the page shows. */
     machine: 'Machine',
     /** A desktop app asked to show a thread or a mochi on a machine this window does not have. */
-    revealUnknownMachine: 'The thread or mochi an app asked to show is on a machine this window is not connected to. Add it in Settings, Machines and updates.',
-    revealMachineOffline: 'The thread or mochi an app asked to show is on {machine}, which is not connected right now.',
+    revealUnknownMachine: 'The conversation or mochi an app asked to show is on a machine this window is not connected to. Add it in Settings, Machines and updates.',
+    revealMachineOffline: 'The conversation or mochi an app asked to show is on {machine}, which is not connected right now.',
     intro: 'Plugins add agent commands, skills, slash commands, desktop apps and gateways. The switch on a card turns one off without uninstalling it; the gear holds its settings and details. A program a plugin downloads is checked against the SHA-256 its manifest publishes. That program runs on this machine with your rights: install only from a publisher you trust.',
     install: 'Install',
     update: 'Update to {version}',
@@ -49,7 +49,7 @@ export const strings = {
     previewRuns: 'Runs',
     previewPools: 'Account pools',
     previewApp: 'Desktop app',
-    previewAppBody: 'Opens a window of its own and gets full access to Boite through the owner token: it can read and drive every thread, like this app.',
+    previewAppBody: 'Opens a window of its own and gets full access to Boite through the owner token: it can read and drive every conversation, like this app.',
     app: 'Desktop app',
     /** A schema 2 plugin's desktop app: it reaches Boite through its own token, never the owner's. */
     previewAppScoped: 'Opens a window of its own. It reaches Boite only through what the plugin may reach, listed here.',
@@ -72,8 +72,8 @@ export const strings = {
      * plugin adds to Boite's window.
      */
     permission: {
-      'threads.read': { title: 'Read your threads', line: 'Titles, messages, state, and the projects they sit in.' },
-      'threads.write': { title: 'Manage your threads', line: 'Create, archive, rename, start a turn. It spends your agents\' quota.' },
+      'threads.read': { title: 'Read your conversations', line: 'Titles, messages, state, and the projects they sit in.' },
+      'threads.write': { title: 'Manage your conversations', line: 'Create, archive, rename, start a turn. It spends your agents\' quota.' },
       'projects.read': { title: 'See your projects', line: 'Icons, file lists and the skill menu.' },
       'projects.write': { title: 'Manage your projects', line: 'Add, rename or archive a project.' },
       'todos.read': { title: 'Read your boards', line: 'The cards of every project board.' },
@@ -85,7 +85,7 @@ export const strings = {
       'screens.read': { title: 'See your screens', line: 'What an agent\'s browser, an emulator or a window shows.' },
       'screens.write': { title: 'Use your screens', line: 'Taps, types and opens there.' },
       'status.read': { title: 'Read this machine\'s state', line: 'Load, usage, quotas, agents and settings.' },
-      'ui.reveal': { title: 'Show a thread', line: 'Brings a thread or a mochi to the front in the app.' },
+      'ui.reveal': { title: 'Show a conversation', line: 'Brings a conversation or a mochi to the front in the app.' },
       ui: { title: 'Change Boite\'s interface', line: 'Its code runs in the app: it can do anything you do.' },
     },
     /** The dialog that asks the owner what a plugin may reach, before an install or an update, and later from its row. */

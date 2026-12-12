@@ -10,7 +10,7 @@ reviewed goals.
 | Command | What it does |
 | --- | --- |
 | `/goal <objective>` | Keep working toward an objective, until the agent says it is done |
-| `/goal2 <objective>` | Work toward an objective until a fresh reviewer passes it |
+| `/goal-reviewed <objective>` | Work toward an objective until a fresh reviewer passes it. Its old name, `/goal2`, still works |
 
 1. Type the command and your objective in the message box, or pick it in the
    slash menu.
@@ -20,7 +20,7 @@ reviewed goals.
    Undo brings it back as it was, running again if it ran.
 
 When the agent stops on a blocker, the bar reads Waiting for your answer, and
-your next message resumes the goal. Goals work with every agent. `/goal2`
+your next message resumes the goal. Goals work with every agent. `/goal-reviewed`
 starts only in a top-level conversation, not in a subagent's.
 
 When the agent ends a turn while subagents or a workflow it started still run,
@@ -96,7 +96,7 @@ review and Done. Every conversation of the project shows the same board.
    switch between those two tabs.
 2. Press Add a card and write what needs doing.
 3. Move the card to In progress. Boite starts a new conversation with the
-   card's text as a `/goal2` objective, on the agent, model and mode of the
+   card's text as a `/goal-reviewed` objective, on the agent, model and mode of the
    conversation the board is open in.
 4. When the review passes, the card moves to In review and waits for you.
 5. Move it to Done to confirm it.

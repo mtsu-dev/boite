@@ -13,13 +13,13 @@ export const fr: Translation = {
     splitRight: 'Diviser à droite',
     splitDown: 'Diviser en bas',
     closeTab: "Fermer l'onglet",
-    threadFull: 'Ce fil fait déjà tourner {max} shells. Fermez-en un pour en ouvrir un autre.',
+    threadFull: 'Cette conversation fait déjà tourner {max} shells. Fermez-en un pour en ouvrir un autre.',
     tabFull: 'Un onglet contient {max} shells au plus. Ouvrez plutôt un nouveau terminal.',
     scrollLeft: 'Faire défiler les onglets vers la gauche',
     scrollRight: 'Faire défiler les onglets vers la droite',
     resizePanes: 'Redimensionner la division',
     find: 'Chercher dans le terminal',
-    needsThread: 'Ouvrez un fil pour utiliser le terminal.',
+    needsThread: 'Ouvrez une conversation pour utiliser le terminal.',
     /** The find counter's total once it reaches the highlight limit. */
     findMore: '{total}+',
     history: 'Commandes récentes',
@@ -35,7 +35,7 @@ export const fr: Translation = {
       menu: 'Lancer une commande shell ici, sans l\'agent',
       hint: '<commande>',
       keywords: 'lancer exécuter commande shell terminal bash',
-      intent: "S'exécute dans le dossier de ce fil, sans l'agent",
+      intent: "S'exécute dans le dossier de cette conversation, sans l'agent",
       ran: 'Vous avez lancé',
       running: 'En cours',
       stop: 'Arrêter la commande',
@@ -44,11 +44,11 @@ export const fr: Translation = {
       timedOut: 'Arrêtée : limite de temps atteinte',
       omitted: '{count} caractères précédents omis',
       ownerOnly: "Les commandes se lancent seulement depuis l'app de la machine, pas depuis un appareil associé.",
-      needsThread: 'Envoyez un premier message dans ce fil avant de lancer une commande.',
+      needsThread: 'Envoyez un premier message dans cette conversation avant de lancer une commande.',
       commandRequired: 'Écrivez une commande après !.',
       textOnly: 'Les commandes acceptent seulement du texte. Retirez les pièces jointes et les références de prévisualisation.',
       editing: 'Terminez ou annulez la modification du message avant de lancer une commande.',
-      busy: "Ce fil fait déjà tourner {max} commandes. Attendez qu'une se termine.",
+      busy: "Cette conversation fait déjà tourner {max} commandes. Attendez qu'une se termine.",
       offline: 'Reconnectez cette machine avant de lancer une commande.'
     }
   }

@@ -6,7 +6,7 @@ export const fr: Translation = {
     "description": "Les statistiques améliorées restent facultatives. Aucun message, nom de projet, chemin, compte ou enregistrement n'est collecté.",
     "choiceNotice": "Votre choix est compté anonymement (sauf pour le refus).",
     "basic": "Compteurs anonymes",
-    "basicHint": "Compter les installations actives, lancements, fils et résultats des tours. Les identifiants d'usage changent chaque jour ; un identifiant distinct compte uniquement les installations.",
+    "basicHint": "Compter les installations actives, lancements, conversations et résultats des tours. Les identifiants d'usage changent chaque jour ; un identifiant distinct compte uniquement les installations.",
     "enhanced": "Statistiques améliorées",
     "enhancedHint": "Partager les modèles publics choisis, le niveau de raisonnement, les modes de vitesse et de permission, les durées et les volumes de jetons avec un identifiant aléatoire stable. Les modèles privés sont regroupés sous « autre ». Désactiver demande la suppression du profil et de ses événements.",
     "unconfigured": "Cette version n'a pas de relais statistique configuré. Rien n'est envoyé.",

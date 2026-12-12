@@ -68,7 +68,7 @@ test('a mochi\'s connectors: one switch per server of its machine, reads and wri
   await client.call('mcp.toggle', { id: 'lookup', enabled: false });
   await vi.waitFor(() => expect(row('lookup').dataset.on).toBe('false'));
   expect(row('lookup').querySelector<HTMLInputElement>('[role=switch]')!.disabled).toBe(true);
-  expect(text(row('lookup'))).toContain('Turned off for every thread.');
+  expect(text(row('lookup'))).toContain('Turned off for every conversation.');
 
   // A server that signs in can be connected from here too: the owner signs in, never the mochi.
   await client.call('mcp.save', { transport: 'http', url: 'https://notes.example.test/mcp', name: 'Notes', enabled: true, scope: 'global', projectIds: [], oauth: {} });

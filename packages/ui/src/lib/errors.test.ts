@@ -14,11 +14,11 @@ const gone = () => new RpcFailure({
 });
 
 test('a thread whose folder is gone reads in the app\'s language, not the core\'s English', async () => {
-  expect(errorText(gone())).toBe('This thread\'s folder is gone. Nothing runs here until it works in a folder again.');
+  expect(errorText(gone())).toBe('This conversation\'s folder is gone. Nothing runs here until it works in a folder again.');
   await setLocaleSetting('fr');
   const text = errorText(gone());
   expect(text).not.toContain('does not exist any more');
-  expect(text.startsWith('Le dossier de ce fil')).toBe(true);
+  expect(text.startsWith('Le dossier de cette conversation')).toBe(true);
 });
 
 test('any other failure keeps its own message', () => {
@@ -72,7 +72,7 @@ test('a call the machine did not answer in time reads in the app language, witho
   expect(errorText(failure, 'studio')).toBe('studio did not answer in time. Check the conversation before trying again: it may have been done.');
   expect(errorText(failure)).not.toContain('todos.update');
   await setLocaleSetting('fr');
-  expect(errorText(failure, 'studio')).toBe("studio n'a pas répondu à temps. Vérifiez le fil avant de réessayer : c'est peut-être déjà fait.");
+  expect(errorText(failure, 'studio')).toBe("studio n'a pas répondu à temps. Vérifiez la conversation avant de réessayer : c'est peut-être déjà fait.");
   // The failure itself still names the method, for the logs.
   expect(failure.message).toContain('todos.update timed out');
 });
@@ -109,10 +109,10 @@ test('an archived thread and a spent pairing link read in the screen language, w
   const archived = new RpcFailure({ code: RpcErrorCode.Refused, message: 'the thread thr_vz5csyey3wcwdmtas7kg is archived', data: { threadId: 'thr_vz5csyey3wcwdmtas7kg', field: 'archived', expected: false } });
   const spent = new RpcFailure({ code: RpcErrorCode.Unauthorized, message: 'the pairing link was already used, expired, or never issued' });
   await setLocaleSetting('fr');
-  expect(errorText(archived)).toBe('Ce fil est archivé. Restaurez-le pour vous en servir à nouveau.');
+  expect(errorText(archived)).toBe('Cette conversation est archivée. Restaurez-la pour vous en servir à nouveau.');
   expect(errorText(spent)).toMatch(/^Ce lien pour ajouter un appareil a déjà servi/);
   await setLocaleSetting('en');
-  expect(errorText(archived)).toBe('This thread is archived. Restore it to use it again.');
+  expect(errorText(archived)).toBe('This conversation is archived. Restore it to use it again.');
   expect(errorText(spent)).toMatch(/^This link to add a device was already used/);
 });
 

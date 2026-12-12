@@ -7,7 +7,7 @@ export const strings = {
     filesLoading: 'A file is still loading. Answer once it is ready.',
     prefix: 'Error',
     activityUnsupported: 'This core does not support goals or loops. Update Boite on {machine}, then reconnect. Your command has not been sent.',
-    pullRequestUnsupported: 'Update Boite on the machine hosting this thread to show its pull request. This core does not support pull request lookup yet.',
+    pullRequestUnsupported: 'Update Boite on the machine hosting this conversation to show its pull request. This core does not support pull request lookup yet.',
     noEndpoint: 'No core endpoint could be resolved.',
     coreStart: 'The core on this computer did not start: {reason}',
     coreRetrying: 'Boite tries again by itself.',
@@ -38,7 +38,7 @@ export const strings = {
     dropped: 'The connection to {machine} was lost before it answered. Check whether it was done before trying again.',
     droppedHere: 'The connection to this machine was lost before it answered. Check whether it was done before trying again.',
     /** An action an archived thread refuses, such as its terminal. */
-    threadArchived: 'This thread is archived. Restore it to use it again.',
+    threadArchived: 'This conversation is archived. Restore it to use it again.',
     /** A paired device's Add a project refused (the core's `assertDeviceProjectFolder`). */
     deviceHomeFolder: 'A paired device cannot add the home folder, a folder that holds it or a disk root as a project: they hold every login on the machine. Pick a folder inside it, or add this one on the machine itself.',
     deviceSecretFolder: 'A paired device cannot add a folder that holds keys or tokens as a project. Pick another folder, or add this one on the machine itself.',

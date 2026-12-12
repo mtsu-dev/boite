@@ -24,9 +24,9 @@ on the desktop and on a phone connected as the owner.
   app's language, and a sign-in problem names the provider of the account.
   A kind Boite has no sentence for says where it happened: Boite on this
   machine, the desktop app or the interface. Open a row to see the latest log
-  line, where it came from and the threads it touched.
+  line, where it came from and the conversations it touched.
 - Log: press Show the log to see the records, newest at the bottom. Filter by
-  Level, Source, Thread, text and Period. New records appear while it is open.
+  Level, Source, Conversation, text and Period. New records appear while it is open.
   Load older goes further back.
 
 Settings, Memory and processes holds Resource limits and Task manager
@@ -44,7 +44,7 @@ report ([updates](updates.md)).
 
 1. In Settings, Diagnostics, press Export anonymized logs.
 2. The file holds the last 24 hours, up to 20,000 log records: environment,
-   grouped problems, threads and the timeline.
+   grouped problems, conversations and the timeline.
 
 The desktop app saves the full report in Downloads, including reports larger
 than 5 MiB, and the line under the buttons names the file and its folder. If it prompts you to update Boite on the machine that produced the
@@ -53,7 +53,7 @@ its share sheet when it can, and a browser downloads the file. The machine
 that runs Boite also keeps its ten newest exports in `logs/exports`.
 
 An export is anonymized: project paths and names, your user and machine
-names, emails and private addresses become placeholders. Thread ids stay, so
+names, emails and private addresses become placeholders. Conversation ids stay, so
 a developer can follow one conversation. A project keeps the same placeholder
 across exports of one machine.
 

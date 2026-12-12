@@ -20,7 +20,7 @@ with the account you already pay for, and shows its work in one app.
 
 ## Connect an agent
 
-1. With no agent connected, press Connect an AI under the message box and
+1. With no agent connected, press Connect an agent under the message box and
    pick your agent. In Settings, Providers, each agent's row shows its next
    step instead, such as Install or Sign in. Until the agent is ready, the
    row also says what it needs, such as a Claude plan or an Anthropic API key.

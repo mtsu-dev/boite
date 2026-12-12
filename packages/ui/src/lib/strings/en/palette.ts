@@ -1,12 +1,12 @@
 export const strings = {
 
   palette: {
-    placeholder: 'Search threads, messages, projects or commands',
+    placeholder: 'Search conversations, messages, projects or commands',
     searchAll: 'Search all',
     mentions: 'Mentions in messages',
     searchFailed: 'Some messages could not be searched.',
     speakers: { user: 'You:', assistant: 'Agent:' },
-    matchFields: { project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent thread:' },
+    matchFields: { project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent conversation:' },
     /** A heading over threads in one state: at work, the rest by recency, done, archived. */
     groups: { running: 'Running', finished: 'Recent', done: 'Done', archived: 'Archived' },
     /** Beside a heading cut at its cap: how many rows it left out, and how to reach them. */
@@ -18,7 +18,7 @@ export const strings = {
     /** Extra words a machine row answers to. */
     machineWords: 'machine computer server rename updates',
     /** Extra words a project row answers to: picking one starts a thread there. */
-    newThreadWords: 'new thread start draft',
+    newThreadWords: 'new conversation thread start draft',
     /**
      * Extra words each command row answers to, never shown: the ways people
      * name what the row does. Written per language, so a French query finds
@@ -65,11 +65,11 @@ export const strings = {
     fileHeading: 'Files',
     /** The keys the palette answers to, at its foot. */
     legend: { move: 'Move', pick: 'Open', close: 'Close' },
-    find: 'Find in this thread',
+    find: 'Find in this conversation',
     terminal: 'Show or hide the terminal',
     commands: 'Commands',
     empty: 'Nothing matches.',
-    newThread: 'New thread',
+    newThread: 'New conversation',
     /** A subagent's row, after its title: the thread that started it, so two "Explore" rows read apart. */
     subagentOf: 'in {parent}',
     addProject: 'Add a project',
@@ -87,11 +87,11 @@ export const strings = {
     tasks: 'Show the tasks',
     subagents: 'Show the subagents',
     agents: 'Open the mochis',
-    pin: 'Pin this thread',
-    unpin: 'Unpin this thread',
-    rename: 'Rename this thread',
-    retitle: 'Regenerate the title of this thread',
-    archive: 'Archive this thread',
+    pin: 'Pin this conversation',
+    unpin: 'Unpin this conversation',
+    rename: 'Rename this conversation',
+    retitle: 'Regenerate the title of this conversation',
+    archive: 'Archive this conversation',
     themeDark: 'Theme: dark',
     themeLight: 'Theme: light',
     themeSystem: 'Theme: system'

@@ -25,10 +25,10 @@ export const strings = {
       subagentsOne: '1 subagent',
       subagentsMany: '{count} subagents',
       /** The sidebar foot's same count in its name card, naming what it counts: the conversations, and the mochis with Mochis on. */
-      threadsWorkingOne: '1 thread at work',
-      threadsWorkingMany: '{count} threads at work',
-      mochisWorkingOne: '1 thread or mochi at work',
-      mochisWorkingMany: '{count} threads and mochis at work',
+      threadsWorkingOne: '1 conversation at work',
+      threadsWorkingMany: '{count} conversations at work',
+      mochisWorkingOne: '1 conversation or mochi at work',
+      mochisWorkingMany: '{count} conversations and mochis at work',
       /** The list that count opens on a click: its heading, and the list when nothing works any more while it is open. */
       atWork: 'At work',
       atWorkNone: 'Nothing at work',

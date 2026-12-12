@@ -161,7 +161,7 @@ test('a project where nothing runs and nothing waits sits under Inactive; one wi
 
   // No threads starts closed; open, it lists both projects, each with its history's count.
   const shelf = document.querySelector<HTMLButtonElement>('[data-testid=project-shelf-toggle]')!;
-  expect([shelf.getAttribute('aria-expanded'), shelf.querySelector('.label')?.textContent]).toEqual(['false', 'No threads']);
+  expect([shelf.getAttribute('aria-expanded'), shelf.querySelector('.label')?.textContent]).toEqual(['false', 'No conversations']);
   shelf.click();
   const row = (id: string) => document.querySelector(`[data-testid=project-shelf] [data-testid=idle-project][data-project-id="${id}"]`);
   await waitFor(() => row(archivedOnly.id) !== null && row(finished.id) !== null);

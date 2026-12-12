@@ -47,7 +47,7 @@ test('a send to a long thread whose cache expired asks first on desktop and phon
     await page.type('[data-testid=composer-input]', text);
     await page.click('[data-testid=composer-send]');
     await page.waitFor(`document.querySelector('[data-testid=confirm-dialog]')`);
-    expect(await page.text('#confirm-title')).toBe('Compact this 150K token thread before sending?');
+    expect(await page.text('#confirm-title')).toBe('Compact this 150K token conversation before sending?');
     expect(await page.text('[data-testid=confirm-ok]')).toBe('Compact, then send');
     expect(await page.text('[data-testid=confirm-alt]')).toBe('Send as is');
     expect(await page.evaluate(`(() => { const r = document.querySelector('[data-testid=confirm-dialog]').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`)).toBe(true);

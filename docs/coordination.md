@@ -26,7 +26,7 @@ General, What agents may do alone, under Other conversations an agent reaches:
 - It never cuts a conversation from the subagents it started, a workflow from
   its steps, a team from its members, a mochi from the projects you entrusted to
   it, or a project shared with a contact from that contact.
-- A conversation's own Linked threads settings narrow it further, never widen
+- A conversation's own Linked conversations settings narrow it further, never widen
   it.
 - It bounds what the agents of this machine reach. A message another machine
   sends here still arrives.
@@ -59,14 +59,14 @@ to write one to three short lines, and to keep to messages tied to work.
 4. Two checkmarks mark an outgoing letter that arrived. An Unconfirmed, Expired or
    Failed letter shows that state; tap it for the reason.
 
-The tag says who started whom: Started this thread, Started from here, Parent,
+The tag says who started whom: Started this conversation, Started from here, Parent,
 Subagent, or Looks after the project for the [mochi](mochis.md) you entrusted the
 project to. On a phone or a narrow panel, the list and the open discussion
 swap, with a back arrow.
 
 ## Turn it off or limit it
 
-Open the side panel's menu and choose Linked threads.
+Open the side panel's menu and choose Linked conversations.
 
 | Control | What it does |
 | --- | --- |
@@ -76,7 +76,7 @@ Open the side panel's menu and choose Linked threads.
 | Resources and responsibilities | What this agent owns, can answer or should avoid, so other agents find the right contact |
 
 - While coordination is paused, a Paused chip sits in the conversation's
-  header. Click it to open Linked threads and resume.
+  header. Click it to open Linked conversations and resume.
 - Stop on a conversation also pauses its coordination until you write to it.
   The Paused chip shows for that pause only once the conversation has
   exchanged messages with another one.
@@ -85,9 +85,9 @@ Open the side panel's menu and choose Linked threads.
 - An archived conversation is left out of the list and receives no message.
   An agent allowed to reach it can still read it.
 - Only the owner changes these settings. A paired device can look at them.
-- A mochi's thread starts with coordination on like any other. Its letters to
-  the threads of its projects still go when those threads are Off, paused or
-  limited to their project; a Pause on the mochi's own thread stops them.
+- A mochi's conversation starts with coordination on like any other. Its letters to
+  the conversations of its projects still go when those conversations are Off, paused or
+  limited to their project; a Pause on the mochi's own conversation stops them.
 
 ## Other machines
 
@@ -99,7 +99,7 @@ connections stay open.
 
 - Reading a conversation on another machine needs a reading grant on that
   machine. Finding and messaging do not.
-- Threads from the other machines, in that machine's Settings, Machines and
+- Conversations from the other machines, in that machine's Settings, Machines and
   updates, lets agents of the other machines start conversations there. It is
   off by default.
 - Mochis from the other machines lets a mochi of another machine look after the
@@ -123,7 +123,7 @@ connections stay open.
 
 - A message holds up to 4,000 characters. Messages arrive in batches of up to
   four and expire after 15 minutes of waiting. A mochi's messages to the
-  threads of its projects wait six hours, and some messages to a contact wait
+  conversations of its projects wait six hours, and some messages to a contact wait
   seven days.
 - There is no hourly cap on messages, wake turns or new conversations.
 - Coordination is advice, not a lock: Boite does not stop a command an agent

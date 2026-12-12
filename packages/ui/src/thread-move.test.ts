@@ -274,7 +274,7 @@ test('a running thread stays draggable; its move asks first, waits for the turn,
 
   const answer = moveThread(store, 't-bench', 'p-notes');
   await waitFor(() => document.querySelector('[data-testid=confirm-ok]') !== null);
-  expect(document.body.textContent).toContain('The thread moves to notes when the current turn ends.');
+  expect(document.body.textContent).toContain('The conversation moves to notes when the current turn ends.');
   expect(query('[data-testid=confirm-ok]').textContent?.trim()).toBe('Move after this turn');
   query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
   expect(await answer).toBe(true);
@@ -305,7 +305,7 @@ test('a working sub-thread keeps the move out, and a move asked anyway says to s
   const move = vi.spyOn(store, 'move');
   expect(await moveThread(store, 't-descriptors', 'p-boite')).toBe(false);
   expect(move).not.toHaveBeenCalled();
-  expect(store.error).toBe('A sub-thread is working; stop it before moving this thread');
+  expect(store.error).toBe('A subagent is working; stop it before moving this conversation');
   store.error = null;
 });
 
@@ -395,7 +395,7 @@ test('a move to Builder leaves the source read-only and opens the new conversati
   await store.client!.call('threads.archive', { threadId: 't-trace' });
   await workspace.select(store, 't-trace');
   await waitFor(() => store.openThread?.archived === true);
-  expect(document.querySelector(`${receipt} button`)?.textContent?.trim()).toBe('Open thread');
+  expect(document.querySelector(`${receipt} button`)?.textContent?.trim()).toBe('Open conversation');
   // Builder already has a fixture with the old ID. The receipt opens the new one.
   expect(builder.threads.some(thread => thread.id === 't-trace')).toBe(true);
   query<HTMLButtonElement>(`${receipt} button`).click();
@@ -440,5 +440,5 @@ test('a move to Builder leaves the source read-only and opens the new conversati
   });
   query<HTMLButtonElement>(`${receipt} button`).click();
   await waitFor(() => store.error !== null);
-  expect(store.error).toBe('Connect to this machine in Settings to open its thread.');
+  expect(store.error).toBe('Connect to this machine in Settings to open its conversation.');
 });

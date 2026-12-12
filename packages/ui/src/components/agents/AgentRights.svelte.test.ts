@@ -39,7 +39,8 @@ test('a creation starts from the proposed lists, Never set apart last, and edits
   mounted = mount(AgentRights, { target: document.body, props: { view, agent: null, get draft() { return form.draft; }, set draft(value) { form.draft = value; } } });
   await settle();
   const proposed = strings.agentRights.proposed;
-  expect(form.draft).toEqual({ alone: [...proposed.alone], ask: [...proposed.ask], never: [...proposed.never] });
+  // Stored as the core writes them; English shows `delete a thread` as `delete a conversation`.
+  expect(form.draft).toEqual(AGENT_RIGHTS_PROPOSED);
   expect(field('alone').value).toBe(proposed.alone.join('\n'));
   expect(field('never').value).toBe(proposed.never.join('\n'));
   const boxes = [...document.querySelectorAll('.rulebox')];
@@ -49,7 +50,7 @@ test('a creation starts from the proposed lists, Never set apart last, and edits
 
   await write('alone', ' read \n\n search   the web ');
   expect(form.draft?.alone).toEqual(['read', 'search the web']);
-  expect(form.draft?.never).toEqual([...proposed.never]);
+  expect(form.draft?.never).toEqual(AGENT_RIGHTS_PROPOSED.never);
   expect(call).not.toHaveBeenCalled();
 });
 
@@ -63,9 +64,8 @@ test('a mochi made before the lists shows none and starts from the proposed ones
   document.querySelector<HTMLButtonElement>('[data-testid="agent-rights-propose"]')!.click();
   await settle();
   expect(call).toHaveBeenCalledOnce();
-  const proposed = strings.agentRights.proposed;
   expect(call.mock.calls[0]![0]).toBe('agents.profile.save');
-  expect(call.mock.calls[0]![1]).toMatchObject({ id: profile.id, expectedRevision: 3, value: { name: 'Mira', rights: { alone: [...proposed.alone], ask: [...proposed.ask], never: [...proposed.never] } } });
+  expect(call.mock.calls[0]![1]).toMatchObject({ id: profile.id, expectedRevision: 3, value: { name: 'Mira', rights: AGENT_RIGHTS_PROPOSED } });
 });
 
 test('a paired phone reads the lists and cannot write them', async () => {
@@ -93,7 +93,7 @@ test('a list saves on its own, keeps the other two, and a ninth line stays in th
   expect(document.querySelector('[data-testid="agent-rights-alone-problem"]')?.textContent).toBe('"Check the logs" is listed twice: keep it once.');
   await write('alone', 'read');
   expect(document.querySelector('[data-testid="agent-rights-alone-problem"]')).toBeNull();
-  await write('never', 'force-push\ndelete a thread');
+  await write('never', 'force-push\ndelete a conversation');
   expect(document.querySelector('[data-testid="agent-rights-never-problem"]')).toBeNull();
   expect(call).toHaveBeenCalledOnce();
   expect(call.mock.calls[0]![1].value.rights).toEqual({ alone: ['read'], ask: ['push'], never: ['force-push', 'delete a thread'] });

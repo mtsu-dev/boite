@@ -3,12 +3,12 @@ export const strings = {
   /** The title and hint of each experiment with a switch, by its id (`lib/experiment-copy.ts`). */
   experiments: {
     'draft-backdrop': {
-      title: 'New thread background',
-      hint: 'An animated scene in the manner of an early 2000s console behind the empty new thread screen. Pick it under Appearance. Respects reduced motion'
+      title: 'New conversation background',
+      hint: 'An animated scene in the manner of an early 2000s console behind the empty new conversation screen. Pick it under Appearance. Respects reduced motion'
     },
     contacts: {
       title: 'Contacts',
-      hint: 'A Home page beside Threads where you link your Boite with another owner\'s through Tailscale. A built-in mochi, the Operator, carries every request between your agents and theirs. Applies to this machine. Not ready for everyday use'
+      hint: 'A Home page beside Conversations where you link your Boite with another owner\'s through Tailscale. A built-in mochi, the Operator, carries every request between your agents and theirs. Applies to this machine. Not ready for everyday use'
     },
     teams: {
       title: 'Teams',
@@ -20,11 +20,11 @@ export const strings = {
     },
     'session-import': {
       title: 'Session import',
-      hint: 'Open a Claude Code or Codex session started outside Boite as a thread, from the command palette. Not ready for everyday use'
+      hint: 'Open a Claude Code or Codex session started outside Boite as a conversation, from the command palette. Not ready for everyday use'
     },
     'background-compaction': {
       title: 'Background compaction',
-      hint: 'Automatic compactions run on a copy of the conversation while the agent keeps working, and the thread moves to it when it is ready. Applies to this machine. Not ready for everyday use'
+      hint: 'Automatic compactions run on a copy of the conversation while the agent keeps working, and the conversation moves to it when it is ready. Applies to this machine. Not ready for everyday use'
     },
     'device-stream': {
       title: 'Live device stream',

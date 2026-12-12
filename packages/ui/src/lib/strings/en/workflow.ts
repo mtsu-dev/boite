@@ -55,7 +55,7 @@ export const strings = {
     result: 'Result',
     output: 'Output',
     items: 'Executions',
-    openThread: 'Open thread',
+    openThread: 'Open conversation',
     back: 'Back to the graph',
     close: 'Close details',
     notStarted: 'Not started yet.',

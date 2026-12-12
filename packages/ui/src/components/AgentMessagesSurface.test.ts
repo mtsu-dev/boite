@@ -126,7 +126,7 @@ test('an empty list says what comes here, and says so when Linked threads is Off
   expect(document.querySelector('[data-testid=agent-messages-off]')).toBeNull();
   store.coordination = { ...store.coordination, config: { ...store.coordination.config, mode: 'off' } };
   flushSync();
-  expect(document.querySelector('[data-testid=agent-messages-off]')?.textContent).toBe('Linked threads is Off for this thread: other agents cannot find, read or write to it.');
+  expect(document.querySelector('[data-testid=agent-messages-off]')?.textContent).toBe('Linked conversations is Off for this conversation: other agents cannot find, read or write to it.');
   document.querySelector<HTMLButtonElement>('[data-testid=agent-messages-coordination]')!.click();
   expect(coordinationRequest.threadId).toBe('t-quiet');
   closeCoordination();

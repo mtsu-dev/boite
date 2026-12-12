@@ -17,14 +17,14 @@ export const strings = {
     projectDoneThreadsOne: '{project}: 1 done',
     projectArchivedThreadsOne: '{project}: 1 archived',
     /** The fold under the list for projects without a single conversation, and what choosing one does. */
-    idleProjects: 'No threads',
+    idleProjects: 'No conversations',
     /** The section on top of the Projects view: projects whose every conversation is at work, so nothing there waits on the user. */
     workingProjects: 'Working',
     workingProjectsHint: 'Every conversation in these projects is at work. A project moves down once one needs you.',
     /** The section under the open projects: conversations, none at work and none waiting on the user. */
     pausedProjects: 'Inactive',
-    pausedProjectsHint: 'Nothing runs in these projects and nothing waits on you. A project moves up once a thread starts or needs you.',
-    idleProjectsHint: 'No thread in these projects, running or stopped. Choose one to start a thread.',
+    pausedProjectsHint: 'Nothing runs in these projects and nothing waits on you. A project moves up once a conversation starts or needs you.',
+    idleProjectsHint: 'No conversation in these projects, running or stopped. Choose one to start a conversation.',
     filter: 'Filter',
     /** The Filter menu's group of switches: what the list folds away or shows. */
     filterDisplay: 'Display',
@@ -34,7 +34,7 @@ export const strings = {
     filterWorking: 'Working',
     groupingOptions: 'Display options',
     /** The thread list's name, in the rail and over the list. */
-    threads: 'Threads',
+    threads: 'Conversations',
     /** The phone's Mochis tab, read aloud: how many work now, and whether one needs the user. */
     surfaceWorking: '{count} at work',
     surfaceWaiting: '{count} at work, something needs you',
@@ -50,14 +50,14 @@ export const strings = {
     /** The list head's two arrows: the views this window showed, as a mouse's back and forward buttons walk them. */
     history: 'History', historyBack: 'Back', historyForward: 'Forward',
     displayOrder: 'Sort by',
-    groupWorkingRow: 'Working threads',
+    groupWorkingRow: 'Working conversations',
     groupIdleRow: 'Inactive projects',
-    showDoneRow: 'Done threads',
+    showDoneRow: 'Done conversations',
     /** A line under each display switch, what turning it on does: a phone has no tooltip. */
-    groupWorkingLine: 'Folds threads at work',
-    showDoneLine: 'Lists threads marked done',
+    groupWorkingLine: 'Folds conversations at work',
+    showDoneLine: 'Lists conversations marked done',
     groupIdleLine: 'Folds projects at rest',
-    showDoneHint: 'Lists the threads marked done after the live ones, in Projects and Recent. This device only.',
+    showDoneHint: 'Lists the conversations marked done after the live ones, in Projects and Recent. This device only.',
     autoArchiveMergedPrHint: 'After every PR merges or closes, Boite asks the agent whether the conversation is done. Applies to this project.',
     autoRemoveWorktreesHint: 'An hour after every conversation in a worktree is done or archived, Boite deletes the worktree if nothing would be lost: its last commit is on another branch, or a merged pull request has that exact commit. A merged branch goes too. Uncommitted changes always stay. Applies to this project.',
     noActiveProjects: 'No conversations need attention.',
@@ -69,8 +69,8 @@ export const strings = {
     doneToast: 'Marked "{title}" done',
     /** The same, when done conversations are deleted after a while (Settings, Archived threads). */
     doneToastDeletes: 'Marked "{title}" done. Deleted on {date}',
-    doneLoadFailed: 'Some completed threads could not be loaded.',
-    archivedLoadFailed: 'Some archived threads could not be loaded.',
+    doneLoadFailed: 'Some completed conversations could not be loaded.',
+    archivedLoadFailed: 'Some archived conversations could not be loaded.',
     /** The pull request under a done or archived conversation, which opens it on the forge. */
     prMerged: '#{number} merged',
     prClosed: '#{number} closed',
@@ -79,11 +79,11 @@ export const strings = {
     archivedByPlugin: 'Archived by plugin {name}',
     reopenThread: 'Restore',
     reopenNamedThread: 'Restore "{title}"',
-    doneNotice: 'This thread is done',
-    archivedNotice: 'This thread is archived',
+    doneNotice: 'This conversation is done',
+    archivedNotice: 'This conversation is archived',
     /** Above the composer, or the done notice, of a thread whose worktree Boite removed. */
     contactHold: {
-      title: 'Contact mail holds this thread',
+      title: 'Contact mail holds this conversation',
       toolsTitle: 'Contact mail restricts tools',
       toolsBody: 'Boite limits sensitive tools because this conversation has read messages from a contact.',
       body: 'Its history holds messages from {contacts}, sent outside a shared project. Boite cannot bound what that mail asks, so it refuses every turn here.',
@@ -92,12 +92,12 @@ export const strings = {
       ownerOnly: 'Trust it from the computer that runs this Boite.'
     },
     worktreeGone: {
-      title: 'This thread\'s folder was cleaned up',
-      merged: 'Boite removed this thread\'s worktree {when}, after #{number} was merged.',
-      clean: 'Boite removed this thread\'s worktree {when}: every commit in it was already on another branch.',
+      title: 'This conversation\'s folder was cleaned up',
+      merged: 'Boite removed this conversation\'s worktree {when}, after #{number} was merged.',
+      clean: 'Boite removed this conversation\'s worktree {when}: every commit in it was already on another branch.',
       branchDeleted: 'Branch {branch} was deleted.',
       branchKept: 'Branch {branch} is still there.',
-      done: 'This thread is done and its folder was cleaned up.'
+      done: 'This conversation is done and its folder was cleaned up.'
     },
     allProjects: 'All projects',
     filterProject: 'Filter by project',
@@ -105,16 +105,16 @@ export const strings = {
     customOrder: 'Custom order',
     moveProjectUp: 'Move project up',
     moveProjectDown: 'Move project down',
-    search: 'Search threads, messages, projects and commands',
-    newThread: 'New thread',
+    search: 'Search conversations, messages, projects and commands',
+    newThread: 'New conversation',
     /** The phone header's new thread button where the row is narrow; its label stays `newThread`. */
     newShort: 'New',
-    newThreadIn: 'New thread in {project}',
+    newThreadIn: 'New conversation in {project}',
     addProject: 'Add a project',
     noProjects: 'No project yet.',
-    noThreads: 'No thread yet.',
-    threadCountOne: '{count} thread',
-    threadCountMany: '{count} threads',
+    noThreads: 'No conversation yet.',
+    threadCountOne: '{count} conversation',
+    threadCountMany: '{count} conversations',
     noMatch: 'Nothing matches.',
     unread: 'Unread',
     collapse: 'Hide sidebar',
@@ -125,13 +125,13 @@ export const strings = {
     copyPath: 'Copy path',
     /** The toast after Copy path, the path under it. */
     pathCopied: 'Path copied',
-    copyThreadId: 'Copy thread ID',
+    copyThreadId: 'Copy conversation ID',
     openInTab: 'Open in a new tab',
     /** The strip of conversations kept open above the chat, for a screen reader. */
-    threadTabs: 'Open threads',
+    threadTabs: 'Open conversations',
     closeThreadTab: 'Close {title}',
     threadTabUnread: '{title}, unread',
-    threadTabUntitled: 'Untitled thread',
+    threadTabUntitled: 'Untitled conversation',
     manageProject: 'Manage project',
     renameProject: 'Rename project',
     projectName: 'Project name',
@@ -149,7 +149,7 @@ export const strings = {
     projectRestoredToast: 'Restored {project}',
     archivedProjects: 'Archived projects',
     restoreProject: 'Restore',
-    restoreAndStart: 'Restore {project} and start a thread',
+    restoreAndStart: 'Restore {project} and start a conversation',
     removeProject: 'Remove from Boite',
     /** On a project whose folder was deleted, moved or renamed outside Boite. */
     projectMissing: 'Folder not found',
@@ -159,7 +159,7 @@ export const strings = {
     removeProjectBody: 'Its conversations stop. Add the same folder again to recover their history and reopen the ones that were open. Files on disk stay in place.',
     removeEmptyProjectBody: 'It has no conversation yet. Add the same folder again to get it back. Files on disk stay in place.',
     remove: 'Remove',
-    threadMenu: 'Thread actions',
+    threadMenu: 'Conversation actions',
     /** A pencil on a thread's row: something typed in its box and not sent. */
     unsentDraft: 'Unsent draft',
     retitle: 'Regenerate title',
@@ -212,8 +212,8 @@ export const strings = {
       }
     },
     /** A folded project's mark for the threads it hides: `2 threads: Needs you`. */
-    rollupOne: '1 thread: {state}',
-    rollupMany: '{count} threads: {state}',
+    rollupOne: '1 conversation: {state}',
+    rollupMany: '{count} conversations: {state}',
     /** The list's foot: what the tightest subscription window has left, `6% of your weekly limit left` (`quotaLimitName`). */
     pin: 'Pin',
     unpin: 'Unpin',
@@ -234,7 +234,7 @@ export const strings = {
     undo: 'Undo',
     undoHint: 'Undo (Ctrl+Z)',
     undoKeyHint: (action: string) => `${action} (Ctrl+Z)`,
-    draft: 'New thread',
+    draft: 'New conversation',
     /** A draft row's menu: what is typed there and not sent goes. */
     deleteDraft: 'Delete draft',
     /** A draft sent while its machine was away: its conversation starts once the machine is back. */
@@ -247,7 +247,7 @@ export const strings = {
     mochis: {
       heading: 'Mochis',
       /** The category's tooltip: what it gathers and in which order. */
-      hint: 'Your mochis and teams: the ones that need you first, then the ones at work. Each lists the threads it still handles.',
+      hint: 'Your mochis and teams: the ones that need you first, then the ones at work. Each lists the conversations it still handles.',
       add: 'New mochi or team',
       /** Under the category before the first mochi: what one is, since the tour does not show them. */
       none: 'No mochis yet. A mochi keeps its name, memory and routines, and works on its own.',
@@ -259,7 +259,7 @@ export const strings = {
       yourTurnOne: '1 mochi needs you',
       yourTurnMany: '{count} mochis need you',
       /** The spoken name of the threads listed under a card. */
-      desk: 'Threads {name} handles',
+      desk: 'Conversations {name} handles',
     }
   }
 } as const;

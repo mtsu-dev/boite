@@ -13,7 +13,7 @@ export const fr: Translation = {
     tooLong: 'Une carte compte au plus {max} caractères ; celle-ci en a {count}.',
     actions: 'Actions de la carte',
     moveTo: 'Déplacer vers {column}',
-    openThread: 'Ouvrir son fil',
+    openThread: 'Ouvrir sa conversation',
     remove: 'Supprimer la carte',
     removed: 'Carte « {text} » supprimée',
     reviewing: 'En relecture',

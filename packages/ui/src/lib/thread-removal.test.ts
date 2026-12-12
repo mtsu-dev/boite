@@ -88,7 +88,7 @@ test('reopening with nothing archived says so', async () => {
     return method === 'threads.list' ? (answer as { archived?: boolean }[]).filter(thread => !thread.archived) as never : answer;
   });
   expect(await reopenLastArchived(store)).toBe(false);
-  expect(store.error).toBe('No archived thread to reopen.');
+  expect(store.error).toBe('No archived conversation to reopen.');
   expect(store.errorSeverity).toBe('minor');
 });
 

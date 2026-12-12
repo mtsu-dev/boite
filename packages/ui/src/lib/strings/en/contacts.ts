@@ -13,14 +13,14 @@ export const strings = {
     /** The column's button and its empty row. */
     add: 'Add a contact',
     /** The title bar's button that folds the column on the right. */
-    rail: { show: 'Show contacts beside the threads', hide: 'Hide contacts beside the threads', home: 'Contacts home' },
+    rail: { show: 'Show contacts beside the conversations', hide: 'Hide contacts beside the conversations', home: 'Contacts home' },
     waiting: '{count} waiting',
     link: { connected: 'Connected', connecting: 'Connecting', offline: 'Offline' },
     lastSeen: 'Seen {time}',
     rename: 'Rename {name}',
     nameLabel: 'Contact name',
     trusted: 'Trusted',
-    trustedTip: 'The Operator acts on its requests without asking you: it puts its agents in touch with the right thread, or starts one. Opening a project always asks you. Its messages reach your agents without waiting for you. Reading conversations is never granted that way.',
+    trustedTip: 'The Operator acts on its requests without asking you: it puts its agents in touch with the right conversation, or starts one. Opening a project always asks you. Its messages reach your agents without waiting for you. Reading conversations is never granted that way.',
     youShare: 'You share with {name}',
     theyShare: '{name} shares with you',
     nothingOpen: 'Nothing yet',
@@ -28,13 +28,13 @@ export const strings = {
     openTo: 'Share a project with {name}',
     noProject: 'Every project is already shared',
     read: 'Read',
-    readTip: 'Its agents may read this project\'s conversations, not only write to its threads. Off by default.',
+    readTip: 'Its agents may read this project\'s conversations, not only write to its conversations. Off by default.',
     readLabel: 'Let {name} read {project}',
     closeProject: 'Stop sharing {project}',
     /** The compact board beside a shared project: its cards per column, a click opens the board. */
     board: 'Open the {project} board',
     closeTitle: 'Stop sharing {project} with {name}?',
-    closeBody: 'Its letters waiting for this project are rejected and its threads leave {name}\'s directory.',
+    closeBody: 'Its letters waiting for this project are rejected and its conversations leave {name}\'s directory.',
     closeConfirm: 'Stop sharing',
     about: 'This contact',
     words: 'Check words',
@@ -85,7 +85,7 @@ export const strings = {
       /** Where a pending request stands: with the Operator, or waiting on the owner's answer to its card. */
       stage: { bot: 'With the Operator', owner: 'Waiting for you', host: 'On its way to the Mochis machine' },
       /** What the Operator will do once the owner accepts a request of a contact not trusted. */
-      plan: { connect: 'The Operator picks {thread}', connectIn: 'The Operator picks {thread}, in {project}', start: 'The Operator starts a new thread in {project}', acceptTip: 'Does what the Operator picked. No project is shared.' },
+      plan: { connect: 'The Operator picks {thread}', connectIn: 'The Operator picks {thread}, in {project}', start: 'The Operator starts a new conversation in {project}', acceptTip: 'Does what the Operator picked. No project is shared.' },
       /** The arrow beside Accept: the owner picks the thread themselves. */
       pick: { label: 'Pick the conversation yourself', search: 'Search conversations and mochis', empty: 'No conversation here yet', none: 'No conversation matches "{query}"' },
       /** A request the Operator accepted by putting two threads in touch. */
@@ -93,12 +93,12 @@ export const strings = {
     },
     /** The Contacts mochi's card: the threads it put in touch and what it flagged. */
     bot: {
-      tip: 'Boite\'s built-in mochi. Every request between your agents and your contacts goes through it: it finds the right thread, puts the two in touch and holds letters that look dangerous.',
+      tip: 'Boite\'s built-in mochi. Every request between your agents and your contacts goes through it: it finds the right conversation, puts the two in touch and holds letters that look dangerous.',
       open: 'Open',
       openTip: 'Open {name}\'s conversation',
-      none: 'No thread works with a contact yet.',
+      none: 'No conversation works with a contact yet.',
       relations: 'In touch',
-      relationsTip: 'A thread here and a contact\'s thread the Operator put in touch. They write to each other; no project is opened.',
+      relationsTip: 'A conversation here and a contact\'s conversation the Operator put in touch. They write to each other; no project is opened.',
       end: 'End',
       endLabel: 'End the relation between {thread} and {contact}',
       endTitle: 'End this relation?',

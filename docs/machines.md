@@ -63,7 +63,7 @@ or when the network is public and must be marked private in Windows settings.
 
 - Opening a conversation switches the chat and the composer to its machine.
 - The machine button at the foot of the sidebar, or the display menu over
-  the thread list, narrows the list from All machines to one machine.
+  the conversation list, narrows the list from All machines to one machine.
 - The command palette (Ctrl+K) finds conversations, projects and machine
   names, this computer's too; picking a machine opens its Machines and
   updates page. It lists conversations by state: Running, Recent, Done, then
@@ -88,7 +88,7 @@ They are saved on this device. A server can set its own name, see
 ## Move a conversation
 
 On desktop or phone, open the conversation's menu and choose **Move to
-another machine**. The destination needs **Threads from the other machines**
+another machine**. The destination needs **Conversations from the other machines**
 enabled and a project for the same Git repository. For a project without Git,
 the folder name must match.
 
@@ -104,7 +104,7 @@ it confirms the move, the original conversation stays locked and the move
 resumes once that machine reconnects. If the prepared folder disappears or
 the destination's branch, commit or transferred changes differ, the
 conversation stays on the original machine. After a successful move, the
-source stays read-only and **Open thread** opens the destination, even from
+source stays read-only and **Open conversation** opens the destination, even from
 the archive. You can still pin, archive or delete the source. An agent can
 propose a move in chat. You choose the machine.
 
@@ -141,7 +141,7 @@ the machine refusing this device, erases these copies.
 | --- | --- | --- |
 | Settings | Group card | Every other machine follows this one's settings. A setting changed on a follower stays there with a star; click the star to follow again. |
 | Mochis | Group card | Hosts new mochis and the Contacts mochi. |
-| Threads from the other machines | A machine's row | Accept moved conversations. Agents on other machines may start threads in this machine's projects and add its folders. Off by default. |
+| Conversations from the other machines | A machine's row | Accept moved conversations. Agents on other machines may start conversations in this machine's projects and add its folders. Off by default. |
 | Mochis from the other machines | A machine's row | A mochi of another machine may look after this machine's projects entrusted to it. Off by default. |
 
 The settings copy runs from a window connected to both machines, while it is
@@ -160,7 +160,7 @@ Agents of machines in a group can find and message each other
 - A machine this window cannot reach shows Offline and when the group last saw
   it. Connecting shows only while an attempt runs. Boite checks less often
   the longer a machine stays offline. Returning to the app or opening one of
-  the machine's threads prompts a fresh check.
+  the machine's conversations prompts a fresh check.
 - A machine's failed update or version check shows once, under its own row.
 
 ## Remove a machine or a device

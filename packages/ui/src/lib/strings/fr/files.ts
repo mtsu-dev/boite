@@ -8,7 +8,7 @@ export const fr: Translation = {
     filter: 'Filtrer',
     filterHint: 'Restreindre les lignes des dossiers ouverts : un dossier fermé n’est pas parcouru',
     reading: 'Lecture de ce dossier',
-    empty: 'Le dossier de ce fil est vide',
+    empty: 'Le dossier de cette conversation est vide',
     noMatch: 'Aucune ligne des dossiers ouverts ne correspond. Ouvrez un dossier pour le parcourir aussi.',
     failed: 'Ce dossier est illisible. {reason}',
     capped: 'Seules les {count} premières entrées de ce dossier sont listées.',

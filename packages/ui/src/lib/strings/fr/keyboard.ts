@@ -10,7 +10,7 @@ export const fr: Translation = {
     wheelKey: 'Molette',
     intro: 'Cliquez sur un raccourci, puis appuyez sur les touches voulues. Le changement s\'applique aussitôt sur cette machine. Où il fonctionne réserve un raccourci au terminal ou au reste de l\'app. Dans un terminal, les raccourcis du terminal passent avant ceux réglés sur Partout.',
     search: 'Filtrer les commandes',
-    groups: { general: 'Général', surfaces: 'Panneau latéral', thread: 'Fil et message', jump: 'Aller à un fil', theme: 'Thème', terminal: 'Terminal' },
+    groups: { general: 'Général', surfaces: 'Panneau latéral', thread: 'Conversation et message', jump: 'Aller à une conversation', theme: 'Thème', terminal: 'Terminal' },
     record: 'Appuyez sur les touches',
     recordWheel: 'Tenez les touches et tournez la molette',
     change: 'Changer le raccourci',
@@ -57,10 +57,10 @@ export const fr: Translation = {
       closeSurface: 'Fermer la surface active',
       stash: 'Mettre le message de côté, ou le reprendre',
       sendAndDraft: 'Envoyer le message',
-      pin: 'Épingler ou désépingler ce fil',
-      reopenThread: 'Rouvrir le dernier fil archivé',
+      pin: 'Épingler ou désépingler cette conversation',
+      reopenThread: 'Rouvrir la dernière conversation archivée',
       copyAnswer: 'Copier la dernière réponse',
-      find: 'Chercher dans ce fil, ou choisir le projet d\'un nouveau fil',
+      find: 'Chercher dans cette conversation, ou choisir le projet d\'une nouvelle conversation',
       composerModel: 'Choisir le modèle de la zone de message',
       composerEffort: "Choisir l'effort de la zone de message",
       composerMode: 'Choisir les permissions de la zone de message',
@@ -76,7 +76,7 @@ export const fr: Translation = {
       terminalNextTab: 'Onglet de terminal suivant',
       terminalPreviousTab: 'Onglet de terminal précédent',
       zoomWheel: "Taille de l'interface à la molette",
-      thread: 'Aller au fil {n}'
+      thread: 'Aller à la conversation {n}'
     }
   }
 };

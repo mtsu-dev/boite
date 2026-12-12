@@ -336,7 +336,7 @@ test('pin and unpin follow the open thread', async () => {
   await tick();
   await type('pin this');
   expect(rows()).toEqual(['pin']);
-  expect(document.body.textContent).toContain('Pin this thread');
+  expect(document.body.textContent).toContain('Pin this conversation');
   key('Enter');
   await new Promise((resolve) => setTimeout(resolve, 5));
   expect(store.openThread?.pinned).toBe(true);
@@ -345,7 +345,7 @@ test('pin and unpin follow the open thread', async () => {
   flushSync();
   await tick();
   await type('pin this');
-  expect(document.body.textContent).toContain('Unpin this thread');
+  expect(document.body.textContent).toContain('Unpin this conversation');
 });
 
 test('a load tick leaves the row the keyboard is on where it is', async () => {
