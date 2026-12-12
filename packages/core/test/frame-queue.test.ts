@@ -360,14 +360,14 @@ test('an interactive call starts at once behind eight slow pull request reads, a
   } finally { queue.close(); }
 });
 
-test('background calls alone never hold more than six of a connection\'s slots, and interactive calls still get eight', async () => {
+test.each(['threads.pullRequests', 'providers.probe', 'delegation.models', 'quotas.list'])('%s leaves two slots for interactive calls on the same connection', async method => {
   const connection = { close: () => undefined } as unknown as ServerConnection;
   const gate = Promise.withResolvers<void>();
   let active = 0, maximum = 0;
   const run = async () => { active++; maximum = Math.max(maximum, active); await gate.promise; active--; };
   const queue = new FrameQueue(run);
   try {
-    const slow = Array.from({ length: 10 }, (_, id) => queue.enqueue(connection, JSON.stringify({ id, method: 'threads.pullRequests' })));
+    const slow = Array.from({ length: 10 }, (_, id) => queue.enqueue(connection, JSON.stringify({ id, method })));
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(active).toBe(6);
     const fast = Array.from({ length: 4 }, (_, id) => queue.enqueue(connection, JSON.stringify({ id, method: 'threads.get' })));

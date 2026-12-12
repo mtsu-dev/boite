@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { resolveModelSelection } from '@boite/contracts';
 import type { AccountId, AgentProfile, AgentSelection, ModelInfo, Protocol, ProviderDescriptor, Thread } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import type { PiCatalog } from '../drivers/types.ts';
+import type { NativeMedia, PiCatalog } from '../drivers/types.ts';
 import { antigravityVariant } from '../drivers/acp/antigravity-catalog.ts';
 import { isAntigravity } from '../drivers/antigravity.ts';
 import { agentEnv as piLaunchEnv, piAgentDir, piAgentDirFollowsCwd, piCatalogModels, piModelsFile, sessionDirOf } from '../drivers/pi/mapping.ts';
@@ -11,7 +11,7 @@ import { piModelOf } from '../drivers/pi/models.ts';
 import { sessionModelOf } from '../drivers/pi/session-model.ts';
 import type { PiPair } from '../drivers/pi/session-model.ts';
 import { folderExtends, folderStartModel, piLaunchChoices } from '../drivers/pi/start-model.ts';
-import { probedModelsOf } from '../drivers/index.ts';
+import { getDriver, probedModelsOf } from '../drivers/index.ts';
 import { refused } from '../errors.ts';
 import { DISK_VIEW, type FileView } from '../file-view.ts';
 import { diskView } from './checkpoint-files.ts';
@@ -61,6 +61,23 @@ export function knownModels(core: Core, provider: ProviderDescriptor, accountId:
   if (!PROBED_PROTOCOLS.includes(provider.protocol) || probedModelsOf(provider.protocol, provider.id, accountId) !== null) return modelsFor(provider, accountId);
   const saved = readSavedCatalog(core, provider.id, accountId);
   return saved === null ? null : [...saved.models, ...provider.models];
+}
+
+/**
+ * The sounds and videos a turn on `model` sends natively: the kinds the
+ * model's catalog entry lists (`ModelInfo.media`) that the provider's driver
+ * carries (`DriverCapabilities.media`), with the extensions it takes. Empty
+ * for the agent's own model, a model no list knows yet, or a driver that
+ * carries none: those files go as files only, which every agent reads.
+ */
+export function nativeMediaOf(core: Core, provider: ProviderDescriptor, accountId: AccountId, model: string | null): NativeMedia {
+  if (model === null) return {};
+  let carried: NativeMedia | undefined;
+  try { carried = getDriver(provider.protocol).capabilities?.media; } catch { return {}; }
+  if (!carried) return {};
+  const listed = knownModels(core, provider, accountId);
+  const media = listed === null ? undefined : resolveModelSelection(listed, model)?.model.media;
+  return Object.fromEntries((media ?? []).flatMap(kind => carried[kind] ? [[kind, carried[kind]]] : []));
 }
 
 /**

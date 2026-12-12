@@ -87,6 +87,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // The Boite team's announcements: public text the core fetched, and the read marks a phone clears its own dot with.
   // The read state is the owner's one list, as threads.markRead is; nothing else is written.
   'announcements.list', 'announcements.markRead',
+  // Paired readers can translate a bundled note. The core owns the prompt, version lookup and title model.
+  'announcements.translate',
   // Paired phones stream their microphone to the owner's configured local engine.
   'speech.streamStart',
   'speech.streamChunk',

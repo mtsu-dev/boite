@@ -1,4 +1,4 @@
-import type { EffortLevel, ModelInfo, SpeedTier } from '@boite/contracts';
+import { MEDIA_INPUTS, type EffortLevel, type MediaInput, type ModelInfo, type SpeedTier } from '@boite/contracts';
 
 interface CapabilityRefusals {
   effort?: true;
@@ -73,6 +73,24 @@ function normalizeSpeeds(row: Row, speed: unknown): SpeedTier[] | null | undefin
   return [...options.values()].map(({ markedDefault: _, ...tier }) => tier);
 }
 
+/**
+ * The input kinds a catalog row lists (`inputModalities` in Codex's
+ * `model/list`, `input_modalities` in a gateway's list), lowercased, or null
+ * when the row lists none.
+ */
+export function inputModalitiesOf(row: Row): string[] | null {
+  const listed = row.inputModalities ?? row.input_modalities;
+  if (!Array.isArray(listed)) return null;
+  return listed.slice(0, 20).flatMap(entry => typeof entry === 'string' ? [entry.trim().toLowerCase()] : []);
+}
+
+/** The sounds or videos a row says its model reads, in `MEDIA_INPUTS` order. Undefined: none. */
+function mediaOf(row: Row): MediaInput[] | undefined {
+  const listed = inputModalitiesOf(row);
+  const media = MEDIA_INPUTS.filter(kind => listed?.includes(kind));
+  return media.length ? media : undefined;
+}
+
 /** Parse native and gateway catalog fields into the same explicit controls. */
 export function modelCapabilities(row: Row, options: { claude?: boolean } = {}): Partial<DiscoveredModel> {
   const caps = object(row.capabilities);
@@ -89,9 +107,11 @@ export function modelCapabilities(row: Row, options: { claude?: boolean } = {}):
     ...(speeds === null ? { speeds: true } : {}),
     ...(adaptive === false ? { adaptive: true } : {}),
   };
+  const media = mediaOf(row);
   return {
     ...(effort ? { effort } : {}),
     ...(speeds ? { speeds } : {}),
+    ...(media ? { media } : {}),
     ...(Object.keys(refusal).length ? { capabilityRefusals: refusal } : {}),
   };
 }
@@ -112,7 +132,8 @@ export function fillModelCapabilities(native: DiscoveredModel, proxy: Discovered
   const effort = fillEffort(native, proxy);
   const speeds = native.speeds ?? (native.capabilityRefusals?.speeds ? undefined : proxy.speeds);
   const aliases = new Map([...(proxy.aliases ?? []), ...(native.aliases ?? [])].map(alias => [alias.id, alias]));
-  return { ...native, effort, speeds, ...(aliases.size ? { aliases: [...aliases.values()] } : {}) };
+  const media = native.media ?? proxy.media;
+  return { ...native, effort, speeds, ...(media ? { media } : {}), ...(aliases.size ? { aliases: [...aliases.values()] } : {}) };
 }
 
 export function publicModel({ capabilityRefusals: _refusals, ...model }: DiscoveredModel): ModelInfo {

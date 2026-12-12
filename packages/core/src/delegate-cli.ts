@@ -133,7 +133,9 @@ export function choiceRow(choice: DelegationModelChoice): string {
   // The id is what `--speed` stores and `delegate list` shows; a label that says something else stands in front of it.
   const tiers = choice.speeds ?? [];
   const speeds = tiers.length ? ` speed=${tiers.map(speedName).join('|')}` : '';
-  return `${choice.providerId}/${choice.model} ${JSON.stringify(choice.name)}${efforts}${speeds}${choice.current ? ' [this conversation]' : ''}`;
+  // What a delegating agent needs to route a sound or a video to a model that reads it.
+  const media = choice.media?.length ? ` reads=${choice.media.join('|')}` : '';
+  return `${choice.providerId}/${choice.model} ${JSON.stringify(choice.name)}${efforts}${speeds}${media}${choice.current ? ' [this conversation]' : ''}`;
 }
 
 export async function delegateCommand(client: CoreClient, threadId: string, rest: string[], options: DelegateOptions, print: Print): Promise<void> {

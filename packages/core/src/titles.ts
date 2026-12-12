@@ -7,6 +7,7 @@
  */
 
 import type { Message } from '@boite/contracts';
+import type { TitleContext } from './drivers/types.ts';
 
 /** What a title from a prompt is cut to, the same width a client uses on create. */
 const PROMPT_TITLE_MAX = 60;
@@ -63,6 +64,10 @@ export function cleanAgentTitle(answer: string, max = AGENT_TITLE_MAX): string |
   const cut = unquoted.slice(0, max);
   const atWord = cut.lastIndexOf(' ');
   return (atWord > max / 2 ? cut.slice(0, atWord) : cut).trimEnd();
+}
+
+export function titleInput(ctx: TitleContext): string {
+  return ctx.translateNote ? ctx.prompt : titleRequest(ctx.prompt, ctx.answer, ctx.initial, ctx.nameBranch);
 }
 
 /** The prompt an agent is asked with: the exchange, bounded, and one instruction. */
