@@ -78,6 +78,7 @@
   });
 
   let tabs = $state<HTMLDivElement | undefined>(undefined);
+  let tabsWidth = $state(0);
   let root = $state<HTMLElement | undefined>(undefined);
   let overflowing = $state(false);
   let dragging = $state(false);
@@ -147,6 +148,7 @@
     // measure: the observer calls again once it has one. Measured at zero, 44 px
     // chevrons wider than the tabs flipped the state on every run.
     if (!node || node.clientWidth === 0) return;
+    tabsWidth = node.clientWidth;
     const gap = parseFloat(getComputedStyle(node.parentElement ?? node).columnGap) || 0;
     const room = [...(node.parentElement?.querySelectorAll<HTMLElement>(':scope > .chev') ?? [])].reduce((sum, chevron) => sum + chevron.offsetWidth + gap, 0);
     overflowing = stripOverflows(node.scrollWidth, node.clientWidth, room, untrack(() => overflowing));
@@ -186,15 +188,15 @@
     };
   });
 
-  // The tab that is showing is always the one in view, also once the chevrons
-  // that an overflow brings have narrowed the strip under it.
+  // Reveal the selection when the strip narrows, including a resize that keeps
+  // both chevrons. Scrolling the strip by hand does not change its width.
   $effect(() => {
     const id = panel.activeSurfaceId;
-    void overflowing;
+    void tabsWidth;
     if (!id || !tabs) return;
     const tab = tabs.querySelector<HTMLElement>(`[data-surface-id="${CSS.escape(id)}"]`);
     // jsdom has no layout, so it has no `scrollIntoView` either.
-    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    tab?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
   });
 
   /** The X shuts the panel and hands the keys to the header's door that opens it again; clicked, it left them on the page. */
@@ -381,7 +383,7 @@
 >
   {#if !rightPanel.floating && !over}<PanelResizeHandle {store} bind:dragging />{/if}
 
-  <header class="strip" data-panel-move data-testid="panel-titlebar">
+  <header class="strip" class:file={active?.kind === 'file'} data-panel-move data-testid="panel-titlebar">
     {#if rightPanel.floating}
       <button type="button" class="ghost small icon move-handle" data-panel-move data-testid="panel-move"
         title={strings.browser.move} aria-label={strings.browser.move} disabled={rightPanel.maximized}>
@@ -569,6 +571,7 @@
 
 <style>
   .panel {
+    container: right-panel / inline-size;
     position: relative;
     width: var(--panel-width);
     flex: none;
@@ -606,10 +609,12 @@
 
   .strip {
     display: flex;
+    flex-wrap: wrap;
+    align-content: center;
     align-items: center;
     gap: 2px;
-    height: 44px;
-    padding: 0 8px 0 8px;
+    min-height: 44px;
+    padding: 5px 8px;
     border-bottom: 1px solid var(--color-border);
     flex: none;
     min-width: 0;
@@ -625,29 +630,38 @@
   /* The tabs scroll, so they clip: a keyboard ring drawn outside a tab or its close would be cut, it goes inside. */
   .tabs :global(:focus-visible) { outline-offset: -2px; }
 
-  /* Only the tabs give way. A control that shrank too took part of the room the
-     chevrons cost, so the tabs lost less than `measure` counted and the
-     chevrons went and came back on every frame at the panel's narrowest. */
-  .surface-head { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 8px; overflow: hidden; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  /* At narrow widths the tools get their own line. File tools include the
+     path and zoom or save controls, so they keep that line at any width. */
+  .surface-head { order: 1; flex: 0 0 100%; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .surface-head:empty { display: none; }
+  .surface-head + button { margin-left: auto; }
   .surface-head.tighter { gap: 4px; }
+  @container right-panel (width < 480px) {
+    .file .surface-head { gap: 2px; }
+  }
+  /* Only the tabs shrink when the chevrons appear, by exactly their width. */
+  @container right-panel (width >= 540px) {
+    .strip:not(.file) { flex-wrap: nowrap; }
+    .strip:not(.file) .tabs { flex: 0 1 auto; }
+    .strip:not(.file) .surface-head { order: 0; flex: 1 0 240px; padding-left: 8px; }
+  }
   /* Its actions are the strip's targets: 32 px, each named by its tooltip. */
   .surface-head :global(button.small.icon) { width: var(--control-head); height: var(--control-head); }
   .strip > :not(.tabs, .spacer, .thread-line, .surface-head) {
     flex: none;
   }
 
-  /* Short on room, the showing tab's name is cut first, then the row scrolls. */
   .tabs {
     display: flex;
     align-items: center;
     gap: 4px;
+    flex: 1;
+    max-width: max-content;
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
     scroll-behavior: smooth;
-    /* A tab brought into view clears the end fade too, not only the edge. */
-    scroll-padding-inline: 28px;
   }
 
   .tabs::-webkit-scrollbar {
@@ -684,10 +698,9 @@
   /* The showing panel widens to its short name and its close, cut before it
      could crowd the window's controls at the strip's end. */
   .tab.active {
-    flex: 0 1 auto;
     width: auto;
     min-width: 56px;
-    max-width: 168px;
+    max-width: min(168px, 100%);
     padding: 0 4px 0 8px;
     background: var(--color-active);
     color: var(--color-foreground);
@@ -808,7 +821,7 @@
     /* One back arrow, the thread's title, then the door that names the panel and switches it. */
     .panel-close { order: -1; margin-left: -2px; }
     .tabs, .chev, .spacer { display: none; }
-    .strip { gap: 6px; }
+    .strip { gap: 6px; flex-wrap: nowrap; }
     .strip :global(.panel-door) { margin-left: auto; }
     /* Two lines at most, as every phone title. */
     .thread-line { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: 600; line-height: 1.2; color: var(--color-foreground); margin-block: 0; padding-block: 0; text-box: normal; }

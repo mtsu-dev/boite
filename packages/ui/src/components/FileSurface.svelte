@@ -347,17 +347,20 @@
       >
         <Scan size={13} strokeWidth={1.75} />
       </button>
-      {#if natural}
-        <span class="meta ui-label" data-testid="file-natural">
-          {fill(strings.files.natural, { width: String(natural.width), height: String(natural.height) })}
-        </span>
-      {/if}
     {/if}
 
-    {#if content?.kind === 'text' && (content.language || language)}
-      <span class="meta ui-label" data-testid="file-language">{content.language ?? language}</span>
+    {#if content}
+      <span class="details">
+        {#if content.kind === 'image' && natural}
+          <span class="meta ui-label" data-testid="file-natural">
+            {fill(strings.files.natural, { width: String(natural.width), height: String(natural.height) })}
+          </span>
+        {:else if content.kind === 'text' && (content.language || language)}
+          <span class="meta ui-label" data-testid="file-language">{content.language ?? language}</span>
+        {/if}
+        <span class="meta ui-label" data-testid="file-size">{bytes(content.bytes)}</span>
+      </span>
     {/if}
-    {#if content}<span class="meta ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
 
     {#if mentionable}
       <button
@@ -557,6 +560,23 @@
   .spacer {
     flex: 1;
     min-width: 4px;
+  }
+
+  .details { display: contents; }
+
+  /* The desktop tab already names the file. Stack its details before they
+     can push the final action past the edge of a narrow panel. */
+  @container right-panel (width < 480px) {
+    :global(.in-strip) .path { flex: 1; }
+    :global(.in-strip) .spacer,
+    :global(.in-strip) .path:has(~ .percent) { display: none; }
+    :global(.in-strip) .details { display: grid; gap: 4px; min-width: 0; }
+    :global(.in-strip) .percent ~ .details { margin-inline: auto; }
+    :global(.in-strip) .meta { font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
+  @container right-panel (width < 340px) {
+    :global(.in-strip) .path { display: none; }
+    :global(.in-strip) .details { margin-right: auto; }
   }
 
   .meta,
