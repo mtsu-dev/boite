@@ -5,7 +5,7 @@
   import { workflowTone } from '../lib/status-tone';
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
-  import { nodeTiming, routeOf, stepTitle, workflowTokenLabel } from '../lib/workflow-view';
+  import { nodeTiming, routeOf, stepTitle, workedTiming, workflowTokenLabel } from '../lib/workflow-view';
   import { workspace } from '../lib/workspace.svelte';
   import AgentExecutionRow from './AgentExecutionRow.svelte';
 
@@ -22,7 +22,7 @@
   const route = $derived(admitted ?? (step?.model && !step.machine && !step.compute ? requestedExecutionRoute(store, step.model, step.effort ?? null) : null));
   const requested = $derived(execution?.contextMode === undefined);
   const context = $derived(requested ? resolveContext(step?.context) : execution?.contextMode);
-  const timing = $derived(instance ? { startedAt: instance.startedAt, finishedAt: instance.finishedAt, active: instance.status === 'running' } : nodeTiming(node));
+  const timing = $derived(instance ? workedTiming([instance]) : nodeTiming(node));
   const status = $derived(instance?.status ?? node.status);
   const measured = $derived(instance ? [instance] : node.instances);
   const prior = $derived(instance ? undefined : node.usage);

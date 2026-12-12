@@ -69,7 +69,8 @@ it read the first results.
 - The header totals the reported tokens. It marks a total as partial when some
   started executions still have no measurement, or unknown when none reported.
 - The header's time counts only while steps work: a pause, a restart or the
-  wait before a retry is left out. The header also shows when the run started
+  wait before a retry is left out. A step's card and its executions count
+  the same way, earlier attempts and rounds included. The header also shows when the run started
   and its run ID, which tells runs of one plan apart on a phone too.
 - A step that waits, or that never started because the run stopped or another
   step failed, says so on its card.

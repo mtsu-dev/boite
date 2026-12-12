@@ -74,3 +74,17 @@ test("a run's elapsed time counts only the time its executions worked", () => {
   // A step stopped before any of its executions started has no time of its own.
   expect(nodeTiming(node('s28', { status: 'stopped', startedAt: t, instances: [instance('s28', { status: 'stopped', finishedAt: t + 21_000 })] })).startedAt).toBeNull();
 });
+
+test('a retried step counts the time of its earlier attempts, as its tokens do', () => {
+  const t = 1_000_000;
+  // 21 s of work, a retry, then a stop a moment after the new attempt started: its tokens count both attempts.
+  const step = { startedAt: t, finishedAt: t + 21_000 };
+  const retried = node('a', { status: 'stopped', instances: [instance('a', { status: 'stopped', startedAt: t + 60_000, finishedAt: t + 60_400, previousAttempts: [{ threadId: 'thr_old', ...step }] })] });
+  const card = nodeTiming(retried);
+  expect(card.finishedAt! - card.startedAt!).toBe(21_400);
+  const head = runTiming(run([retried], { status: 'stopped' }));
+  expect(head.finishedAt! - head.startedAt!).toBe(21_400);
+  // Retried and not started again yet, the step still shows the time it worked.
+  const waiting = nodeTiming(node('a', { status: 'running', instances: [instance('a', { status: 'waiting', previousAttempts: [{ threadId: 'thr_old', ...step }] })] }));
+  expect(waiting.finishedAt! - waiting.startedAt!).toBe(21_000);
+});
