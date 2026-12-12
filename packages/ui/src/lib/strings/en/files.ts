@@ -4,11 +4,19 @@ export const strings = {
   files: {
     tree: 'Files of the working directory',
     noRoot: 'No working directory',
-    filter: 'Filter',
-    filterHint: 'Narrow the rows already loaded',
+    filter: 'Loaded rows',
+    filterHint: 'Filter the loaded rows',
     reading: 'Reading this directory',
     empty: 'This directory is empty',
     noMatch: 'No loaded row matches',
+    // A miss in the loaded rows offers a walk of the whole working directory, which a remote machine answers slowly.
+    searchProject: 'Search the whole project',
+    searching: 'Searching the project, {count} folders read',
+    searchNone: 'Nothing in the project matches',
+    searchCapped: 'Searched {count} folders so far',
+    searchMore: 'Continue search',
+    searchIncomplete: 'Incomplete search. Some folders could not be fully read.',
+    searchCancelled: 'Search cancelled',
     failed: 'This directory could not be read. {reason}',
     capped: 'Only the first {count} entries of this directory are listed.',
     // The viewer and the editor, one file per tab.

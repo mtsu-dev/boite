@@ -350,6 +350,37 @@ test('an unsaved edit survives a tab switch and its tab asks before closing, at 
   await onStore(`store.panel.closeAll();`);
 }, 60_000);
 
+test('resizing a crowded panel keeps the active tab and file tools in reach', async () => {
+  await onStore(`store.panel.closeAll(); for (const kind of ['agents', 'messages', 'files', 'changes', 'tasks']) store.panel.open(kind);`);
+  const width = await page.evaluate<number>(`import('/src/lib/right-panel.svelte.ts').then(({ rightPanel }) => rightPanel.width)`);
+  try {
+    for (const [path, tool] of [['assets/preview.png', 'file-natural'], ['src/lib/store.svelte.ts', 'file-save']] as const) {
+      await onStore(`store.panel.openFile('${path}');`);
+      await page.waitFor(`document.querySelector('${id(tool)}')`);
+      for (const size of [500, 300]) {
+        await onStore(`(await import('/src/lib/right-panel.svelte.ts')).rightPanel.setWidth(${size});`);
+        await page.settleAnimations();
+        await page.waitFor(`(() => {
+          const tabs = document.querySelector('${id('panel-tabs')}').getBoundingClientRect();
+          const active = document.querySelector('${id('panel-tab')}[aria-selected="true"]').getBoundingClientRect();
+          return active.left >= tabs.left - 1 && active.right <= tabs.right + 1;
+        })()`, 3_000);
+        const hidden = await page.evaluate(`(() => {
+          const head = document.querySelector('${id('panel-surface-head')}');
+          const box = head.getBoundingClientRect();
+          return [...head.querySelectorAll('button')].filter(button => {
+            const r = button.getBoundingClientRect();
+            return !r.width || r.left < box.left - 1 || r.right > box.right + 1;
+          }).map(button => button.dataset.testid);
+        })()`);
+        expect(hidden).toEqual([]);
+      }
+    }
+  } finally {
+    await onStore(`store.panel.closeAll(); (await import('/src/lib/right-panel.svelte.ts')).rightPanel.setWidth(${width});`);
+  }
+}, 30_000);
+
 test('the tab strip keeps its chevrons still at every width down to the narrowest', async () => {
   await onStore(`store.panel.closeAll(); store.panel.open('agents'); store.panel.open('messages');`);
   await page.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 2`);

@@ -4,7 +4,8 @@ export const fr: Translation = {
 
   rightPanel: {
     backToChat: 'Revenir à la discussion',
-    resize: 'Redimensionner le panneau, double-clic pour réinitialiser',
+    resize: 'Redimensionner le panneau. Double-clic pour la largeur par défaut, encore pour la vôtre',
+    hide: 'Masquer le panneau',
     maximize: 'Agrandir le panneau',
     restore: 'Restaurer le panneau',
     scrollLeft: 'Faire défiler les onglets vers la gauche',

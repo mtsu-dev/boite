@@ -433,6 +433,42 @@ describe('the right panel', () => {
     expect(new RightPanelStore().for('t-1').surfaces).toHaveLength(0);
   });
 
+  test('a wider window gives the chat the room: the panel keeps the width it showed until a double click asks for more', () => {
+    const { root } = panel();
+    root.width = 740;
+    root.saveWidth();
+    const at = (viewport: number) => ({ viewport, sibling: 312 });
+    // 1 160 px leave the panel 372 of its 740.
+    expect(root.docked(1160, 312)).toBe(372);
+    // The window grows to 1 360: the panel stays at 372, the chat takes the 200 px.
+    root.resized(at(1160), at(1360));
+    expect(root.docked(1360, 312)).toBe(372);
+    root.resized(at(1360), at(1600));
+    expect(root.docked(1600, 312)).toBe(372);
+    // The 740 asked for stays stored.
+    expect(root.width).toBe(740);
+    expect(window.localStorage.getItem(PANEL_WIDTH_KEY)).toBe('740');
+    // A narrower window still narrows the panel, and growing again keeps that narrower width.
+    root.resized(at(1600), at(1100));
+    expect(root.docked(1100, 312)).toBe(312);
+    root.resized(at(1100), at(1600));
+    expect(root.docked(1600, 312)).toBe(312);
+    // The handle's double click: the default width first, then the stored one, as far as the room allows.
+    root.toggleDefault();
+    expect(root.docked(1600, 312)).toBe(PANEL_DEFAULT);
+    expect(window.localStorage.getItem(PANEL_WIDTH_KEY)).toBe(String(PANEL_DEFAULT));
+    root.toggleDefault();
+    expect(root.width).toBe(740);
+    expect(root.docked(1600, 312)).toBe(740);
+    expect(root.docked(1360, 312)).toBe(572);
+    expect(window.localStorage.getItem(PANEL_WIDTH_KEY)).toBe('740');
+    // A width set by hand drops the hold at once.
+    root.resized(at(1160), at(1360));
+    expect(root.docked(1360, 312)).toBe(372);
+    root.setWidth(500);
+    expect(root.docked(1360, 312)).toBe(500);
+  });
+
   test('the width is remembered, and clamped to what the layout leaves', () => {
     const { root } = panel();
     expect(root.width).toBe(PANEL_DEFAULT);

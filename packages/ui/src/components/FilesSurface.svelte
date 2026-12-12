@@ -5,7 +5,7 @@
   // same as a small one until someone opens a folder.
   import { tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import { ChevronRight, File, FileAudio, FileImage, FileText, FileVideo, Folder, FolderOpen, FolderTree, RefreshCw, CircleAlert } from '@lucide/svelte';
+  import { ChevronRight, File, FileAudio, FileImage, FileText, FileVideo, Folder, FolderOpen, FolderSearch, FolderTree, RefreshCw, CircleAlert } from '@lucide/svelte';
   import { FILES_LIST_MAX, type FileEntry } from '@boite/contracts';
   import { bytes } from '../lib/format';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
@@ -93,7 +93,114 @@
     return out;
   }
 
-  let rows = $derived(collect('', 0, filter.trim().toLowerCase()));
+  let word = $derived(filter.trim().toLowerCase());
+  let rows = $derived(collect('', 0, word));
+
+  /**
+   * A walk of the whole working directory for the filter's word, asked for by
+   * hand once the loaded rows miss it: one `files.list` per directory, a few at
+   * a time, so a remote machine answers it as slowly as it lists. Cancel stops
+   * asking at once. The folders on the way to each match open in the tree.
+   */
+  const SEARCH_BATCH = 400;
+  const SEARCH_PARALLEL = 4;
+  const SEARCH_SKIPPED = new Set(['.git', '.boite', 'node_modules']);
+  type Search = {
+    read: number; found: number; incomplete: boolean;
+    state: 'running' | 'paused' | 'done' | 'cancelled';
+  };
+  let search = $state.raw<Search | null>(null);
+  let stopSearch: (() => void) | null = null;
+  let more: (() => void) | null = null;
+
+  function cancelSearch(): void {
+    stopSearch?.();
+    stopSearch = null;
+    more = null;
+  }
+
+  function searchProject(): void {
+    const owner = visit;
+    const wanted = word;
+    if (!owner || wanted === '') return;
+    cancelSearch();
+    let live = true;
+    const listed = new Map<string, FileEntry[]>();
+    const queue = [''];
+    let read = 0, found = 0, incomplete = false;
+    const report = (state: Search['state']) => { search = { state, read, found, incomplete }; };
+    stopSearch = () => { live = false; report('cancelled'); };
+
+    // Open only the paths that have matches, and keep results already displayed on Cancel.
+    async function walk(root: Visit): Promise<void> {
+      more = null;
+      report('running');
+      const until = read + SEARCH_BATCH;
+      while (queue.length && read < until) {
+        const batch = queue.splice(0, Math.min(SEARCH_PARALLEL, until - read));
+        const answers = await Promise.all(batch.map(async path => {
+          const known = loaded.get(path) ?? root.listings.peek(root.id, root.cwd, path);
+          if (known) return known;
+          const answer = await root.listings.read(root.id, root.cwd, path);
+          return answer.ok ? answer.value : null;
+        }));
+        if (!live || visit !== root) return;
+        read += batch.length;
+        const opened = new Set<string>();
+        batch.forEach((path, index) => {
+          const entries = answers[index];
+          if (!entries || entries.length >= FILES_LIST_MAX) incomplete = true;
+          if (!entries) return;
+          listed.set(path, entries);
+          for (const entry of entries) {
+            if (entry.kind === 'dir' && !SEARCH_SKIPPED.has(entry.name)) queue.push(entry.path);
+            if (!entry.name.toLowerCase().includes(wanted)) continue;
+            found++;
+            let dir = path;
+            while (dir && !opened.has(dir)) {
+              opened.add(dir);
+              dir = dir.slice(0, Math.max(0, dir.lastIndexOf('/')));
+            }
+          }
+        });
+        if (opened.size) {
+          const next = { ...expanded };
+          for (const dir of opened) {
+            next[dir] = true;
+            const entries = listed.get(dir);
+            if (entries && !loaded.has(dir)) loaded.set(dir, entries);
+          }
+          expanded = next;
+        }
+        report('running');
+      }
+      if (queue.length) {
+        more = () => void walk(root);
+        report('paused');
+      } else {
+        stopSearch = null;
+        report('done');
+      }
+    }
+    void walk(owner);
+  }
+
+  let searchLine = $derived(
+    !search ? null
+    : search.state === 'running' ? fill(strings.files.searching, { count: String(search.read) })
+    : search.state === 'cancelled' ? strings.files.searchCancelled
+    : search.state === 'paused' ? fill(strings.files.searchCapped, { count: String(search.read) })
+    : search.incomplete ? strings.files.searchIncomplete
+    : search.found === 0 ? strings.files.searchNone
+    : null
+  );
+  let offerSearch = $derived(word !== '' && (!search ? rows.length === 0 : search.state === 'cancelled' || (search.state === 'done' && search.incomplete)));
+
+  $effect(() => {
+    void word;
+    void threadId;
+    return () => { cancelSearch(); search = null; };
+  });
 
   function refreshAtIdle(path: string): void {
     if (refreshing.has(path)) return;
@@ -236,6 +343,8 @@
   }
 
   function refresh(): void {
+    cancelSearch();
+    search = null;
     problem = null;
     const directories = new Set(['', ...loaded.keys()]);
     for (const [path, open] of Object.entries(expanded)) if (open) directories.add(path);
@@ -254,6 +363,8 @@
     if (id === null) return;
     return untrack(() => {
       if (!visit || visit.id !== id || visit.cwd !== cwd || visit.listings !== listings) {
+        cancelSearch();
+        search = null;
         visit = { id, cwd, listings };
         loaded.clear();
         expanded = {};
@@ -273,14 +384,6 @@
       <span class="ui-label">{rootName}</span>
     </span>
     <span class="spacer"></span>
-    <input
-      class="filter"
-      bind:value={filter}
-      placeholder={strings.files.filter}
-      title={strings.files.filterHint}
-      aria-label={strings.files.filterHint}
-      data-testid="files-filter"
-    />
     <button
       type="button"
       class="icon-button"
@@ -293,6 +396,19 @@
       <RefreshCw size={14} strokeWidth={1.75} />
     </button>
   </SurfaceHead>
+
+  <!-- The filter has its own row, full width: its scope reads in full whatever the strip leaves beside the tabs. -->
+  <div class="filter-row">
+    <input
+      class="filter"
+      type="search"
+      bind:value={filter}
+      placeholder={strings.files.filter}
+      title={strings.files.filterHint}
+      aria-label={strings.files.filterHint}
+      data-testid="files-filter"
+    />
+  </div>
 
   {#if problem !== null}
     <div class="problem"><Notice icon={CircleAlert} tone="danger" testid="files-error" detail={fill(strings.files.failed, { reason: problem })} /></div>
@@ -354,7 +470,7 @@
             <File size={13} strokeWidth={1.75} />
           {/if}
         </span>
-        <span class="name ui-label">{row.entry.name}</span>
+        <span class="name ui-label" class:dir={row.entry.kind === 'dir'}>{row.entry.name}</span>
         {#if row.entry.kind === 'file'}
           <span class="size ui-label" data-testid="files-size">{bytes(row.entry.bytes)}</span>
         {/if}
@@ -362,7 +478,23 @@
     {/each}
 
     {#if rows.length === 0 && problem === null}
-      <EmptyState compact testid="files-empty" line={filter.trim() === '' ? strings.files.empty : strings.files.noMatch} />
+      <EmptyState compact testid="files-empty" line={word === '' ? strings.files.empty : strings.files.noMatch} />
+    {/if}
+    {#if word !== '' && problem === null && (searchLine !== null || offerSearch)}
+      <!-- The filter reads the loaded rows only: a miss there offers the whole project, a walk that can be cancelled. -->
+      <div class="project-search" data-testid="files-project-search">
+        {#if searchLine !== null}<span class="search-state ui-label" role="status" data-testid="files-search-state">{searchLine}</span>{/if}
+        {#if search?.state === 'running'}
+          <button type="button" class="small" data-testid="files-search-cancel" onclick={cancelSearch}>{strings.common.cancel}</button>
+        {:else if search?.state === 'paused'}
+          <button type="button" class="small" data-testid="files-search-more" onclick={() => more?.()}>{strings.files.searchMore}</button>
+        {:else if offerSearch}
+          <button type="button" class="small" data-testid="files-search" onclick={searchProject}>
+            <FolderSearch size={13} strokeWidth={1.75} />
+            <span>{strings.files.searchProject}</span>
+          </button>
+        {/if}
+      </div>
     {/if}
   </div>
 
@@ -381,6 +513,7 @@
     height: 100%;
   }
 
+  /* Short on room the root's name is cut, its full path in the tooltip. */
   .root {
     display: inline-flex;
     align-items: center;
@@ -393,15 +526,30 @@
     white-space: nowrap;
   }
 
+  .root :global(svg) {
+    flex: none;
+  }
+
+  .root .ui-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .spacer {
     flex: 1;
     min-width: 4px;
   }
 
+  .filter-row {
+    display: flex;
+    flex: none;
+    padding: 6px 6px 2px;
+  }
+
   .filter {
-    width: 110px;
-    min-width: 60px;
-    flex: 0 1 auto;
+    flex: 1;
+    min-width: 0;
     height: var(--control-sm);
     padding: 0 8px;
     font-size: var(--text-sm);
@@ -420,20 +568,27 @@
     padding: 6px;
   }
 
+  /* Every row keeps the chevron's gutter, a file's empty, so glyphs and names
+     line up; a child row moves in by one gutter (PanelListRow's 16 px step). */
   .chev {
+    display: inline-flex;
+    flex: none;
     align-items: center;
     justify-content: center;
-    width: 12px;
+    width: 16px;
+    color: var(--color-subtle);
   }
 
   .glyph {
     display: inline-flex;
     flex: none;
+    margin-right: 2px;
     color: var(--color-subtle);
   }
 
+  /* A folder reads apart from a file: its glyph in the accent, its name in the foreground's weight. */
   .glyph[data-file-kind='dir'] {
-    color: var(--color-muted-foreground);
+    color: var(--color-accent);
   }
 
   .glyph[data-file-kind='image'],
@@ -450,10 +605,39 @@
     white-space: nowrap;
   }
 
+  .name.dir {
+    color: var(--color-foreground);
+    font-weight: 500;
+  }
+
+  /* Sizes in one column on the right edge, their digits aligned. */
   .size {
     flex: none;
+    min-width: 8ch;
+    padding-left: 8px;
+    text-align: right;
     color: var(--color-subtle);
     font-variant-numeric: tabular-nums;
+  }
+
+  .project-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px 8px;
+  }
+
+  .project-search button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .search-state {
+    flex: 1 1 100%;
+    font-size: var(--text-sm);
+    color: var(--color-muted-foreground);
   }
 
   .footer {

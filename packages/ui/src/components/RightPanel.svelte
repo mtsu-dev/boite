@@ -1,7 +1,7 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minimize2, X, GripHorizontal, PanelsTopLeft } from '@lucide/svelte';
+  import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minimize2, X, GripHorizontal, PanelRightClose, PanelsTopLeft } from '@lucide/svelte';
   import { floatingPanel, RESIZE_DIRECTIONS } from '../lib/floating-panel';
   import { browserBridge } from '../lib/browser-bridge';
   import { stripOverflows } from '../lib/strip-overflow';
@@ -12,7 +12,7 @@
   import { separator, type MenuItem } from '../lib/menu';
   import { closeTabs } from '../lib/panel-close';
   import { innerWidth } from 'svelte/reactivity/window';
-  import { clampPanel, panelOverChat, panelSibling, rightPanel } from '../lib/right-panel.svelte';
+  import { panelOverChat, panelSibling, rightPanel, trackDockedWidth } from '../lib/right-panel.svelte';
   import type { BoundPanel, Surface, SurfaceKind } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -65,20 +65,20 @@
   /** The showing surface's way back, which a phone's head arrow takes first (`lib/panel-tools.svelte.ts`). */
   const tools = providePanelTools();
   const phone = $derived((innerWidth.current ?? window.innerWidth) <= 720);
-  /**
-   * The docked width: the one asked for, within the room the chat keeps once
-   * the thread list and the contacts column take theirs. The asked width stays
-   * stored for when the room comes back.
-   */
-  const docked = $derived(clampPanel(rightPanel.width, innerWidth.current ?? window.innerWidth, panelSibling(store, innerWidth.current ?? window.innerWidth)));
+  const viewport = $derived(innerWidth.current ?? window.innerWidth);
+  /** The thread list and the contacts column beside the chat. */
+  const sibling = $derived(panelSibling(store, viewport));
+  const docked = $derived(rightPanel.docked(viewport, sibling));
   /** Too little room for the chat beside the list and a column: the panel lies over the chat instead. */
-  const over = $derived(panelOverChat(innerWidth.current ?? window.innerWidth, panelSibling(store, innerWidth.current ?? window.innerWidth)));
+  const over = $derived(panelOverChat(viewport, sibling));
+  trackDockedWidth(() => ({ viewport, sibling }));
   $effect(() => {
     rightPanel.over = over && !rightPanel.floating;
     return () => { rightPanel.over = false; };
   });
 
   let tabs = $state<HTMLDivElement | undefined>(undefined);
+  let tabsWidth = $state(0);
   let root = $state<HTMLElement | undefined>(undefined);
   let overflowing = $state(false);
   let dragging = $state(false);
@@ -148,6 +148,7 @@
     // measure: the observer calls again once it has one. Measured at zero, 44 px
     // chevrons wider than the tabs flipped the state on every run.
     if (!node || node.clientWidth === 0) return;
+    tabsWidth = node.clientWidth;
     const gap = parseFloat(getComputedStyle(node.parentElement ?? node).columnGap) || 0;
     const room = [...(node.parentElement?.querySelectorAll<HTMLElement>(':scope > .chev') ?? [])].reduce((sum, chevron) => sum + chevron.offsetWidth + gap, 0);
     overflowing = stripOverflows(node.scrollWidth, node.clientWidth, room, untrack(() => overflowing));
@@ -167,8 +168,9 @@
   $effect(() => {
     const node = tabs;
     if (!node) return;
-    // The strip is remeasured when its width or its content changes.
+    // The strip is remeasured when its width or its content changes: the showing tab carries its name.
     void surfaces.length;
+    void panel.activeSurfaceId;
     untrack(measure);
     // jsdom lays nothing out and ships no ResizeObserver: the strip still renders.
     if (typeof ResizeObserver === 'undefined') return;
@@ -186,15 +188,15 @@
     };
   });
 
-  // The tab that is showing is always the one in view, also once the chevrons
-  // that an overflow brings have narrowed the strip under it.
+  // Reveal the selection when the strip narrows, including a resize that keeps
+  // both chevrons. Scrolling the strip by hand does not change its width.
   $effect(() => {
     const id = panel.activeSurfaceId;
-    void overflowing;
+    void tabsWidth;
     if (!id || !tabs) return;
     const tab = tabs.querySelector<HTMLElement>(`[data-surface-id="${CSS.escape(id)}"]`);
     // jsdom has no layout, so it has no `scrollIntoView` either.
-    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    tab?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
   });
 
   /** The X shuts the panel and hands the keys to the header's door that opens it again; clicked, it left them on the page. */
@@ -381,7 +383,7 @@
 >
   {#if !rightPanel.floating && !over}<PanelResizeHandle {store} bind:dragging />{/if}
 
-  <header class="strip" data-panel-move data-testid="panel-titlebar">
+  <header class="strip" class:file={active?.kind === 'file'} data-panel-move data-testid="panel-titlebar">
     {#if rightPanel.floating}
       <button type="button" class="ghost small icon move-handle" data-panel-move data-testid="panel-move"
         title={strings.browser.move} aria-label={strings.browser.move} disabled={rightPanel.maximized}>
@@ -414,12 +416,13 @@
       data-testid="panel-tabs"
     >
       {#each surfaces as surface (surface.id)}
+        {@const showing = surface.id === panel.activeSurfaceId}
         <div
           class="tab"
-          class:active={surface.id === panel.activeSurfaceId}
+          class:active={showing}
           role="tab"
           tabindex="0"
-          aria-selected={surface.id === panel.activeSurfaceId}
+          aria-selected={showing}
           data-surface-id={surface.id}
           data-kind={surface.kind} data-preload-view={surface.kind === 'council' ? 'council' : surface.kind === 'agents' ? 'panel-agents' : undefined}
           data-testid="panel-tab"
@@ -432,20 +435,23 @@
           oncontextmenu={(event) => openTabMenu(event, store, panel, surfaces, surface)}
           use:longPress
         >
-          <!-- Every open panel is its glyph alone, named in its tooltip (a phone's door names it too).
-               The showing one is filled. Its close is a corner cross under the pointer. -->
-          <span class="glyph solo" aria-hidden="true"><SurfaceIcon kind={surface.kind} size={14} /></span>
-          <span class="name ui-label sr-only">{label(surface)}</span>
-          <button
-            type="button"
-            class="corner"
-            aria-label={fill(strings.rightPanel.closeTab, { title: label(surface) })}
-            data-testid="panel-tab-close"
-            onclick={(event) => {
-              event.stopPropagation();
-              void closeTabs(panel, 'close', surface.id);
-            }}
-          ><X size={10} strokeWidth={2.5} /></button>
+          <!-- The showing panel reads its short name and carries the one tab close. Every other
+               open panel is its glyph alone, named in its tooltip; a middle click or its menu closes it. -->
+          <span class="glyph" aria-hidden="true"><SurfaceIcon kind={surface.kind} size={14} /></span>
+          <span class="name ui-label" class:sr-only={!showing}>{label(surface)}</span>
+          {#if showing}
+            <button
+              type="button"
+              class="tab-close"
+              title={fill(strings.rightPanel.closeTab, { title: label(surface) })}
+              aria-label={fill(strings.rightPanel.closeTab, { title: label(surface) })}
+              data-testid="panel-tab-close"
+              onclick={(event) => {
+                event.stopPropagation();
+                void closeTabs(panel, 'close', surface.id);
+              }}
+            ><X size={12} strokeWidth={2} /></button>
+          {/if}
         </div>
       {/each}
     </div>
@@ -483,18 +489,19 @@
       <PanelDoor {store} testid="panel-toggle" inPanel />
     {/if}
 
+    <!-- A desktop's last control hides the whole panel, drawn as a panel folding away so it never reads as the tab's cross. -->
     <button
       type="button"
       class="icon-button panel-close"
-      title={phone ? (tools.back?.label ?? strings.rightPanel.backToChat) : strings.common.close}
-      aria-label={phone ? (tools.back?.label ?? strings.rightPanel.backToChat) : strings.common.close}
+      title={phone ? (tools.back?.label ?? strings.rightPanel.backToChat) : strings.rightPanel.hide}
+      aria-label={phone ? (tools.back?.label ?? strings.rightPanel.backToChat) : strings.rightPanel.hide}
       data-testid="panel-close"
       onclick={shut}
     >
       {#if phone}
         <ArrowLeft size={20} strokeWidth={1.75} />
       {:else}
-        <X size={14} strokeWidth={1.75} />
+        <PanelRightClose size={15} strokeWidth={1.75} />
       {/if}
     </button>
   </header>
@@ -564,6 +571,7 @@
 
 <style>
   .panel {
+    container: right-panel / inline-size;
     position: relative;
     width: var(--panel-width);
     flex: none;
@@ -601,10 +609,12 @@
 
   .strip {
     display: flex;
+    flex-wrap: wrap;
+    align-content: center;
     align-items: center;
     gap: 2px;
-    height: 44px;
-    padding: 0 8px 0 8px;
+    min-height: 44px;
+    padding: 5px 8px;
     border-bottom: 1px solid var(--color-border);
     flex: none;
     min-width: 0;
@@ -620,11 +630,21 @@
   /* The tabs scroll, so they clip: a keyboard ring drawn outside a tab or its close would be cut, it goes inside. */
   .tabs :global(:focus-visible) { outline-offset: -2px; }
 
-  /* Only the tabs give way. A control that shrank too took part of the room the
-     chevrons cost, so the tabs lost less than `measure` counted and the
-     chevrons went and came back on every frame at the panel's narrowest. */
-  .surface-head { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 8px; overflow: hidden; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  /* At narrow widths the tools get their own line. File tools include the
+     path and zoom or save controls, so they keep that line at any width. */
+  .surface-head { order: 1; flex: 0 0 100%; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .surface-head:empty { display: none; }
+  .surface-head + button { margin-left: auto; }
   .surface-head.tighter { gap: 4px; }
+  @container right-panel (width < 480px) {
+    .file .surface-head { gap: 2px; }
+  }
+  /* Only the tabs shrink when the chevrons appear, by exactly their width. */
+  @container right-panel (width >= 540px) {
+    .strip:not(.file) { flex-wrap: nowrap; }
+    .strip:not(.file) .tabs { flex: 0 1 auto; }
+    .strip:not(.file) .surface-head { order: 0; flex: 1 0 240px; padding-left: 8px; }
+  }
   /* Its actions are the strip's targets: 32 px, each named by its tooltip. */
   .surface-head :global(button.small.icon) { width: var(--control-head); height: var(--control-head); }
   .strip > :not(.tabs, .spacer, .thread-line, .surface-head) {
@@ -635,13 +655,13 @@
     display: flex;
     align-items: center;
     gap: 4px;
+    flex: 1;
+    max-width: max-content;
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
     scroll-behavior: smooth;
-    /* A tab brought into view clears the end fade too, not only the edge. */
-    scroll-padding-inline: 28px;
   }
 
   .tabs::-webkit-scrollbar {
@@ -658,6 +678,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 6px;
     width: var(--control);
     height: var(--control);
     flex: none;
@@ -674,34 +695,37 @@
     color: var(--color-foreground);
   }
 
+  /* The showing panel widens to its short name and its close, cut before it
+     could crowd the window's controls at the strip's end. */
   .tab.active {
+    width: auto;
+    min-width: 56px;
+    max-width: min(168px, 100%);
+    padding: 0 4px 0 8px;
     background: var(--color-active);
     color: var(--color-foreground);
   }
 
-  .solo { display: inline-flex; }
+  .glyph { display: inline-flex; flex: none; }
+  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 500; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  /* Its close, a small cross on its corner, under the pointer or a focused tab only; hidden, a tap there picks the tab. */
-  .corner {
-    position: absolute;
-    /* Inside the square: the strip clips what leaves it. */
-    top: 0;
-    right: 0;
+  /* The tab's close, inside the widened tab: always there, a pointer, a finger or the keyboard reach it. */
+  .tab-close {
+    flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 14px;
-    height: 14px;
+    width: 20px;
+    height: 20px;
+    min-width: 0;
+    min-height: 0;
     padding: 0;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-full);
-    background: var(--color-surface-3);
-    color: var(--color-foreground);
-    opacity: 0;
-    visibility: hidden; pointer-events: none;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-muted-foreground);
   }
-  .tab:hover .corner, .tab:focus-within .corner { opacity: 1; visibility: visible; pointer-events: auto; }
-  .corner:hover:not(:disabled) { background: var(--color-surface-2); }
+  .tab-close:hover:not(:disabled) { background: var(--color-hover); color: var(--color-foreground); }
 
   .chev {
     flex: none;
@@ -797,7 +821,7 @@
     /* One back arrow, the thread's title, then the door that names the panel and switches it. */
     .panel-close { order: -1; margin-left: -2px; }
     .tabs, .chev, .spacer { display: none; }
-    .strip { gap: 6px; }
+    .strip { gap: 6px; flex-wrap: nowrap; }
     .strip :global(.panel-door) { margin-left: auto; }
     /* Two lines at most, as every phone title. */
     .thread-line { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: 600; line-height: 1.2; color: var(--color-foreground); margin-block: 0; padding-block: 0; text-box: normal; }
