@@ -1,7 +1,7 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minimize2, X, GripHorizontal, PanelsTopLeft } from '@lucide/svelte';
+  import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minimize2, X, GripHorizontal, PanelRightClose, PanelsTopLeft } from '@lucide/svelte';
   import { floatingPanel, RESIZE_DIRECTIONS } from '../lib/floating-panel';
   import { browserBridge } from '../lib/browser-bridge';
   import { stripOverflows } from '../lib/strip-overflow';
@@ -12,7 +12,7 @@
   import { separator, type MenuItem } from '../lib/menu';
   import { closeTabs } from '../lib/panel-close';
   import { innerWidth } from 'svelte/reactivity/window';
-  import { clampPanel, panelOverChat, panelSibling, rightPanel } from '../lib/right-panel.svelte';
+  import { panelOverChat, panelSibling, rightPanel, trackDockedWidth } from '../lib/right-panel.svelte';
   import type { BoundPanel, Surface, SurfaceKind } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -65,14 +65,13 @@
   /** The showing surface's way back, which a phone's head arrow takes first (`lib/panel-tools.svelte.ts`). */
   const tools = providePanelTools();
   const phone = $derived((innerWidth.current ?? window.innerWidth) <= 720);
-  /**
-   * The docked width: the one asked for, within the room the chat keeps once
-   * the thread list and the contacts column take theirs. The asked width stays
-   * stored for when the room comes back.
-   */
-  const docked = $derived(clampPanel(rightPanel.width, innerWidth.current ?? window.innerWidth, panelSibling(store, innerWidth.current ?? window.innerWidth)));
+  const viewport = $derived(innerWidth.current ?? window.innerWidth);
+  /** The thread list and the contacts column beside the chat. */
+  const sibling = $derived(panelSibling(store, viewport));
+  const docked = $derived(rightPanel.docked(viewport, sibling));
   /** Too little room for the chat beside the list and a column: the panel lies over the chat instead. */
-  const over = $derived(panelOverChat(innerWidth.current ?? window.innerWidth, panelSibling(store, innerWidth.current ?? window.innerWidth)));
+  const over = $derived(panelOverChat(viewport, sibling));
+  trackDockedWidth(() => ({ viewport, sibling }));
   $effect(() => {
     rightPanel.over = over && !rightPanel.floating;
     return () => { rightPanel.over = false; };
@@ -167,8 +166,9 @@
   $effect(() => {
     const node = tabs;
     if (!node) return;
-    // The strip is remeasured when its width or its content changes.
+    // The strip is remeasured when its width or its content changes: the showing tab carries its name.
     void surfaces.length;
+    void panel.activeSurfaceId;
     untrack(measure);
     // jsdom lays nothing out and ships no ResizeObserver: the strip still renders.
     if (typeof ResizeObserver === 'undefined') return;
@@ -414,12 +414,13 @@
       data-testid="panel-tabs"
     >
       {#each surfaces as surface (surface.id)}
+        {@const showing = surface.id === panel.activeSurfaceId}
         <div
           class="tab"
-          class:active={surface.id === panel.activeSurfaceId}
+          class:active={showing}
           role="tab"
           tabindex="0"
-          aria-selected={surface.id === panel.activeSurfaceId}
+          aria-selected={showing}
           data-surface-id={surface.id}
           data-kind={surface.kind} data-preload-view={surface.kind === 'council' ? 'council' : surface.kind === 'agents' ? 'panel-agents' : undefined}
           data-testid="panel-tab"
@@ -432,20 +433,23 @@
           oncontextmenu={(event) => openTabMenu(event, store, panel, surfaces, surface)}
           use:longPress
         >
-          <!-- Every open panel is its glyph alone, named in its tooltip (a phone's door names it too).
-               The showing one is filled. Its close is a corner cross under the pointer. -->
-          <span class="glyph solo" aria-hidden="true"><SurfaceIcon kind={surface.kind} size={14} /></span>
-          <span class="name ui-label sr-only">{label(surface)}</span>
-          <button
-            type="button"
-            class="corner"
-            aria-label={fill(strings.rightPanel.closeTab, { title: label(surface) })}
-            data-testid="panel-tab-close"
-            onclick={(event) => {
-              event.stopPropagation();
-              void closeTabs(panel, 'close', surface.id);
-            }}
-          ><X size={10} strokeWidth={2.5} /></button>
+          <!-- The showing panel reads its short name and carries the one tab close. Every other
+               open panel is its glyph alone, named in its tooltip; a middle click or its menu closes it. -->
+          <span class="glyph" aria-hidden="true"><SurfaceIcon kind={surface.kind} size={14} /></span>
+          <span class="name ui-label" class:sr-only={!showing}>{label(surface)}</span>
+          {#if showing}
+            <button
+              type="button"
+              class="tab-close"
+              title={fill(strings.rightPanel.closeTab, { title: label(surface) })}
+              aria-label={fill(strings.rightPanel.closeTab, { title: label(surface) })}
+              data-testid="panel-tab-close"
+              onclick={(event) => {
+                event.stopPropagation();
+                void closeTabs(panel, 'close', surface.id);
+              }}
+            ><X size={12} strokeWidth={2} /></button>
+          {/if}
         </div>
       {/each}
     </div>
@@ -483,18 +487,19 @@
       <PanelDoor {store} testid="panel-toggle" inPanel />
     {/if}
 
+    <!-- A desktop's last control hides the whole panel, drawn as a panel folding away so it never reads as the tab's cross. -->
     <button
       type="button"
       class="icon-button panel-close"
-      title={phone ? (tools.back?.label ?? strings.rightPanel.backToChat) : strings.common.close}
-      aria-label={phone ? (tools.back?.label ?? strings.rightPanel.backToChat) : strings.common.close}
+      title={phone ? (tools.back?.label ?? strings.rightPanel.backToChat) : strings.rightPanel.hide}
+      aria-label={phone ? (tools.back?.label ?? strings.rightPanel.backToChat) : strings.rightPanel.hide}
       data-testid="panel-close"
       onclick={shut}
     >
       {#if phone}
         <ArrowLeft size={20} strokeWidth={1.75} />
       {:else}
-        <X size={14} strokeWidth={1.75} />
+        <PanelRightClose size={15} strokeWidth={1.75} />
       {/if}
     </button>
   </header>
@@ -631,6 +636,7 @@
     flex: none;
   }
 
+  /* Short on room, the showing tab's name is cut first, then the row scrolls. */
   .tabs {
     display: flex;
     align-items: center;
@@ -658,6 +664,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 6px;
     width: var(--control);
     height: var(--control);
     flex: none;
@@ -674,34 +681,38 @@
     color: var(--color-foreground);
   }
 
+  /* The showing panel widens to its short name and its close, cut before it
+     could crowd the window's controls at the strip's end. */
   .tab.active {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 56px;
+    max-width: 168px;
+    padding: 0 4px 0 8px;
     background: var(--color-active);
     color: var(--color-foreground);
   }
 
-  .solo { display: inline-flex; }
+  .glyph { display: inline-flex; flex: none; }
+  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 500; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  /* Its close, a small cross on its corner, under the pointer or a focused tab only; hidden, a tap there picks the tab. */
-  .corner {
-    position: absolute;
-    /* Inside the square: the strip clips what leaves it. */
-    top: 0;
-    right: 0;
+  /* The tab's close, inside the widened tab: always there, a pointer, a finger or the keyboard reach it. */
+  .tab-close {
+    flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 14px;
-    height: 14px;
+    width: 20px;
+    height: 20px;
+    min-width: 0;
+    min-height: 0;
     padding: 0;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-full);
-    background: var(--color-surface-3);
-    color: var(--color-foreground);
-    opacity: 0;
-    visibility: hidden; pointer-events: none;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-muted-foreground);
   }
-  .tab:hover .corner, .tab:focus-within .corner { opacity: 1; visibility: visible; pointer-events: auto; }
-  .corner:hover:not(:disabled) { background: var(--color-surface-2); }
+  .tab-close:hover:not(:disabled) { background: var(--color-hover); color: var(--color-foreground); }
 
   .chev {
     flex: none;

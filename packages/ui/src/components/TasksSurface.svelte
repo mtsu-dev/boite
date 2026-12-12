@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { ChevronRight, Circle, CircleCheck, CircleDot, GitPullRequest, Plus, Repeat, Target, X } from '@lucide/svelte';
-  import type { Todo } from '@boite/contracts';
+  import { ChevronRight, Circle, CircleCheck, CircleDot, Ellipsis, GitPullRequest, Plus, Repeat, Target, Trash2, X } from '@lucide/svelte';
+  import type { SharedBoardCommand, SharedProjectScope, Todo } from '@boite/contracts';
+  import { secureId } from '../lib/secure-id';
   import { watchStatus } from '../lib/pull-request-watch';
   import InfoTip from './InfoTip.svelte';
   import GoalChecklist from './GoalChecklistLoader.svelte';
@@ -8,6 +9,9 @@
   import { time } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+  import { contextMenu } from '../lib/context-menu.svelte';
+  import { longPress } from '../lib/long-press';
+  import { undo } from '../lib/undo.svelte';
 
   let { store }: { store: Store } = $props();
   const sectionId = $props.id();
@@ -55,10 +59,51 @@
     await store.addTodo(id, text);
   }
 
+  async function editShared(owner: Store, scope: SharedProjectScope, command: SharedBoardCommand): Promise<void> {
+    const receipt = await owner.shared.call('sharedBoard.apply', { ...scope, command });
+    if (receipt.outcome !== 'applied' && receipt.outcome !== 'queued') throw new Error(strings.shared.conflict);
+  }
+
   function move(todo: Todo, status: Todo['status']): void {
     const id = thread?.id;
     if (!id) return;
-    void store.updateTodo(id, todo.id, { status });
+    const owner = store;
+    if (todo.shared) {
+      const scope = { threadId: id, sharedProjectId: todo.shared.sharedProjectId };
+      void editShared(owner, scope, { kind: 'update', cardId: todo.id, requestId: secureId(), status }).catch(error => owner.reportError(error));
+    } else void owner.updateTodo(id, todo.id, { status });
+  }
+
+  /**
+   * Removing a todo, out of reach of its Confirm: the row's menu (its button,
+   * a right click or a long press). Undo adds a new card on its original board.
+   * Only a local goal link can be restored. A shared assignment needs a new claim.
+   */
+  async function remove(owner: Store, id: string, todo: Todo): Promise<void> {
+    const scope = todo.shared && { threadId: id, sharedProjectId: todo.shared.sharedProjectId };
+    if (scope) await editShared(owner, scope, { kind: 'remove', cardId: todo.id, requestId: secureId() });
+    else if (!await owner.removeTodo(id, todo.id)) return;
+    undo.offer(fill(strings.tasks.removed, { text: todo.text }), async () => {
+      if (scope) {
+        const cardId = secureId();
+        await editShared(owner, scope, { kind: 'add', cardId, requestId: secureId(), text: todo.text });
+        if (todo.status !== 'open') await editShared(owner, scope, { kind: 'update', cardId, requestId: secureId(), status: todo.status });
+        return;
+      }
+      const back = await owner.addTodo(id, todo.text);
+      if (back && (todo.status !== 'open' || todo.goalThreadId)) {
+        await owner.updateTodo(id, back.id, { ...(todo.status !== 'open' ? { status: todo.status } : {}), ...(todo.goalThreadId ? { goalThreadId: todo.goalThreadId } : {}) });
+      }
+    });
+  }
+
+  function todoMenu(event: MouseEvent, todo: Todo): void {
+    const owner = store;
+    const id = thread?.id;
+    if (!id) return;
+    contextMenu.open(event, [{ id: 'remove', label: strings.tasks.removeTodo, glyph: Trash2, danger: true, testid: 'todo-remove' }], (action) => {
+      if (action === 'remove') void remove(owner, id, todo).catch(error => owner.reportError(error));
+    });
   }
 </script>
 
@@ -285,8 +330,9 @@
             <Plus size={13} strokeWidth={1.75} />
           </button>
         </form>
-        {#each todos as todo (todo.id)}
-          <div class="line todo" class:muted={todo.status === 'done'} data-testid="todo-row" data-status={todo.status}>
+        {#each todos as todo (JSON.stringify([todo.shared?.sharedProjectId, todo.id]))}
+          <div class="line todo" class:muted={todo.status === 'done'} data-testid="todo-row" data-status={todo.status}
+            role="group" aria-label={todo.text} oncontextmenu={(event) => todoMenu(event, todo)} use:longPress>
             <span class="mark" data-status={todo.status}>
               {#if todo.status === 'done'}
                 <CircleCheck size={13} strokeWidth={1.75} />
@@ -302,9 +348,11 @@
             {/if}
             </span>
             {#if todo.status !== 'open'}
+              <!-- The way back to open stays on the row, a waiting card's included. -->
               <button
                 type="button"
                 class="ghost small icon"
+                class:shown={todo.status === 'claimed'}
                 title={strings.tasks.markOpen}
                 aria-label={strings.tasks.markOpen}
                 data-testid="todo-open"
@@ -325,7 +373,19 @@
                 <CircleDot size={13} strokeWidth={1.75} />
               </button>
             {/if}
-            {#if todo.status !== 'done'}
+            {#if todo.status === 'claimed'}
+              <!-- A card waiting on you: its confirmation is a named button, always there. -->
+              <button
+                type="button"
+                class="small confirm"
+                title={strings.tasks.markDone}
+                data-testid="todo-done"
+                onclick={() => move(todo, 'done')}
+              >
+                <CircleCheck size={13} strokeWidth={1.75} />
+                <span>{strings.tasks.confirm}</span>
+              </button>
+            {:else if todo.status === 'open'}
               <button
                 type="button"
                 class="ghost small icon"
@@ -343,12 +403,13 @@
             <button
               type="button"
               class="ghost small icon"
-              title={strings.tasks.removeTodo}
-              aria-label={strings.tasks.removeTodo}
-              data-testid="todo-remove"
-              onclick={() => thread && void store.removeTodo(thread.id, todo.id)}
+              title={strings.tasks.todoMenu}
+              aria-label={strings.tasks.todoMenu}
+              aria-haspopup="menu"
+              data-testid="todo-menu"
+              onclick={(event) => todoMenu(event, todo)}
             >
-              <X size={13} strokeWidth={1.75} />
+              <Ellipsis size={13} strokeWidth={1.75} />
             </button>
           </div>
         {:else}
@@ -681,8 +742,21 @@
   }
 
   .todo:hover .ghost,
-  .todo:focus-within .ghost {
+  .todo:focus-within .ghost,
+  .todo .ghost.shown {
     opacity: 1;
+  }
+
+  /* A waiting card's confirmation: words, not a glyph, so it never reads as the menu beside it. */
+  .confirm {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: var(--control-sm);
+    padding: 0 8px;
+    font-size: var(--text-sm);
+    font-weight: 500;
   }
 
   .empty {
