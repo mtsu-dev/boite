@@ -247,11 +247,12 @@ export class RightPanelStore {
   /**
    * The files the editors show, per thread and path, with the edit over each.
    * Switching tabs, hiding the panel or opening another thread unmounts the
-   * editor, and the edit used to go with it. Held in memory only: the layout
-   * is stored, a draft is not.
+   * editor, and the edit used to go with it. The edit is stored on the device
+   * as it is typed, like the layout, so a restart finds it under its tab.
    */
-  readonly documents = new FileDocuments((key, path) =>
-    this.threads[key]?.surfaces.some((surface) => surface.kind === 'file' && surface.path === path) ?? false
+  readonly documents = new FileDocuments(
+    (key, path) => this.threads[key]?.surfaces.some((surface) => surface.kind === 'file' && surface.path === path) ?? false,
+    true
   );
 
   /**
@@ -265,6 +266,7 @@ export class RightPanelStore {
 
   constructor() {
     this.load();
+    this.documents.restore();
   }
 
   load(): void {

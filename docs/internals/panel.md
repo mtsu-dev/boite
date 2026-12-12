@@ -274,8 +274,12 @@ A text file is edited in place and saved with the Save button or the platform's
 save chord through `files.write`.
 
 An edit not saved yet stays with its tab
-while another tab, another thread or a hidden panel unmounts the editor, in
-memory only, and closing that tab asks first.
+while another tab, another thread or a hidden panel unmounts the editor, and
+closing that tab asks first. Each change of the edit is also written to
+`localStorage`, one `boite:file-draft:v1:` line per thread key and path, as the
+composer's drafts are: a restart or a reload puts it back over its file while
+the stored layout still holds that tab, and drops the other lines. A save the
+disk confirmed, a discard, a closed tab or a forgotten thread removes the line.
 
 `lib/file-documents.svelte.ts` holds one document per thread and path, shared
 by every editor mounted on the file. A core may finish two writes in either

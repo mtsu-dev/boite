@@ -602,6 +602,27 @@ describe('the right panel', () => {
     expect(bound.disk('notes.md')).toBe('on disk');
   });
 
+  test('a file tab\'s unsaved text survives a restart, and goes once saved or its tab closed', async () => {
+    const { bound } = panel();
+    const readme = bound.openFile('README.md');
+    const main = bound.openFile('src/main.ts');
+    bound.keepDraft(readme.id, 'edited readme');
+    bound.keepDraft(main.id, 'edited main');
+    // The app starts again: a new panel store reads the device's storage.
+    const restarted = new RightPanelStore().for('t-1');
+    expect(restarted.draft(readme.id)).toBe('edited readme');
+    expect(restarted.draft(main.id)).toBe('edited main');
+    expect(restarted.unsaved([readme.id, main.id])).toHaveLength(2);
+    // Saved, the disk holds it: nothing waits for the next start.
+    await restarted.save('README.md', 'edited readme', async () => ({ ok: true, value: { bytes: 13, modifiedAt: 1 } }));
+    expect(restarted.draft(readme.id)).toBeUndefined();
+    restarted.close(main.id);
+    const again = new RightPanelStore().for('t-1');
+    expect(again.draft(readme.id)).toBeUndefined();
+    expect(again.draft(main.id)).toBeUndefined();
+    expect(Object.keys(window.localStorage).filter((line) => line.startsWith('boite:file-draft:'))).toEqual([]);
+  });
+
   test('a file tab keeps its unsaved text until it is closed, and each close names what it takes', () => {
     const { root, bound } = panel();
     const readme = bound.openFile('README.md');
