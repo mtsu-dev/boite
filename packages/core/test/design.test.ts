@@ -1,6 +1,6 @@
 import { thrown } from './settle.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateRawSync, zstdCompressSync } from 'node:zlib';
 import { AGENT_ENV } from '@boite/contracts';
@@ -532,6 +532,22 @@ describe('design importers and system extractor', () => {
     expect(zipBundle.tokensCss).toContain('--accent: #10b981');
     const logoEntry = Object.entries(zipBundle.assetUrls).find(([k]) => k.endsWith('logo.png'));
     expect(logoEntry?.[1]).toMatch(/^\/file\//);
+  });
+
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('skips unreadable stylesheets during creation and extraction', async () => {
+    const unreadable = join(cwd, 'src', 'app.css');
+    writeFileSync(unreadable, ':root { --hidden: 8px; }');
+    writeFileSync(join(cwd, 'tokens.css'), ':root { --visible: 12px; }');
+    chmodSync(unreadable, 0);
+    try {
+      const client = await harness.connect();
+      const doc = await client.call('design.create', { threadId, title: 'Styles', fromProjectTokens: true });
+      const extracted = await client.call('design.extractSystem', { threadId, slug: doc.slug });
+      expect(extracted.sources).toEqual(['tokens.css']);
+      expect(extracted.tokensCss).toContain('--visible: 12px');
+    } finally {
+      chmodSync(unreadable, 0o600);
+    }
   });
 
   test('extracts CSS tokens and Svelte components from repository files', async () => {

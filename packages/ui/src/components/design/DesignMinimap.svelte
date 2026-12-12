@@ -90,6 +90,8 @@
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
+    onpointercancel={onPointerUp}
+    onlostpointercapture={onPointerUp}
     ondblclick={(event) => {
       event.stopPropagation();
       onfit();

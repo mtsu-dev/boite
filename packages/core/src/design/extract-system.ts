@@ -40,13 +40,15 @@ export async function extractProjectDesignSystem(cwd: string): Promise<DesignSys
     const abs = join(cwd, rel);
     if (!existsSync(abs)) continue;
     let found;
+    let raw: string;
     try {
       found = existingInside(cwd, rel, 'file', 'design system source');
+      if (found.stats.size > 512 * 1024) continue;
+      raw = await readFile(found.absolute, 'utf8');
     } catch {
       continue;
     }
-    if (found.stats.size > 512 * 1024) continue;
-    const content = (await readFile(found.absolute, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+    const content = raw.replace(/\/\*[\s\S]*?\*\//g, '');
     const propRe = /(--[A-Za-z0-9_-]{1,64})\s*:\s*([^;{}]+?)(?:;|(?=\s*\}))/g;
     let count = 0;
     let m: RegExpExecArray | null;

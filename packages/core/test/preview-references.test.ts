@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { previewReferencesError, type PreviewReference } from '@boite/contracts';
+import { previewPrompt, previewReferencesError, type PreviewReference } from '@boite/contracts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import { continuationInput } from '../src/continuation.ts';
 import { thrown } from './settle.ts';
@@ -90,6 +90,16 @@ test('design pin references validate cleanly and format agent feedback while kee
       hasStroke: true,
     },
   };
+  const formatted = previewPrompt('', [{
+    ...pinRef,
+    design: { ...pinRef.design!, title: 'Flow\r\nsection', frameTitle: 'Hero\npart', frameFile: 'frames/one\rtwo.html' },
+    selector: 'button`\nlabel',
+    text: 'Keep this\nfeedback',
+  }]);
+  expect(formatted).toContain('(Flow section):');
+  expect(formatted).toContain('Hero part (frames/one two.html)');
+  expect(formatted).toContain('selector `button label`');
+  expect(formatted).toContain('Keep this\nfeedback');
   expect(previewReferencesError([pinRef], '')).toBeNull();
   expect(previewReferencesError([{ ...pinRef, design: { ...pinRef.design!, frameFile: '../secret.html' } }], '')).toContain('frameFile');
   expect(previewReferencesError([{ ...pinRef, mention: { start: 0, end: 4 } }], '@pin')).toContain('mention');

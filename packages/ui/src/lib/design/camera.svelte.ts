@@ -119,7 +119,7 @@ export class Camera {
     this.#wake();
     if (running) return;
     cancelAnimationFrame(this.#raf);
-    this.#flyTo = null;
+    this.#panTo = this.#flyTo = null;
     let last = performance.now();
     const step = (now: number) => {
       const g = this.#zoomTo;

@@ -80,6 +80,12 @@ export function previewReferencesError(value: unknown, prompt?: string): string 
   return null;
 }
 
+// Keep imported metadata on one line and inside its delimiters. The reviewer's
+// own feedback stays verbatim, including line breaks.
+function pinMetadata(value: string): string {
+  return value.replace(/[`\r\n\u0085\u2028\u2029]+/g, ' ');
+}
+
 function formatDesignPinBlock(pins: PreviewReference[]): string {
   const bySlug = new Map<string, PreviewReference[]>();
   for (const pin of pins) {
@@ -92,14 +98,14 @@ function formatDesignPinBlock(pins: PreviewReference[]): string {
   for (const [slug, group] of bySlug) {
     const title = group.find((p) => p.design?.title)?.design?.title ?? slug;
     const lines = [
-      `Design feedback for \`${DESIGN_ROOT}/${slug}\` (${title}):`,
+      `Design feedback for \`${DESIGN_ROOT}/${slug}\` (${pinMetadata(title)}):`,
       ...group.map((pin, idx) => {
         const d = pin.design!;
         const where = d.frameTitle && d.frameFile ? `${d.frameTitle} (${d.frameFile})`
           : d.frameTitle ?? d.frameFile ?? d.frameId;
-        const sel = pin.selector ? ` selector \`${pin.selector}\`` : '';
+        const sel = pin.selector ? ` selector \`${pinMetadata(pin.selector)}\`` : '';
         const stroke = d.hasStroke ? ' (freehand sketch)' : '';
-        return `${idx + 1}. [${d.pinId}] ${where} at (${Math.round(pin.bounds.x)}, ${Math.round(pin.bounds.y)})${sel}${stroke}: ${pin.text}`;
+        return `${idx + 1}. [${d.pinId}] ${pinMetadata(where)} at (${Math.round(pin.bounds.x)}, ${Math.round(pin.bounds.y)})${sel}${stroke}: ${pin.text}`;
       }),
       `Please update the artboards and resolve applied pins with \`boite design resolve ${slug} <pin-id>\`.`,
     ];

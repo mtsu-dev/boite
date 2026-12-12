@@ -3,10 +3,13 @@ import { buildFrameSrcdoc, restoreDesignAssets } from '../../lib/design/frame-do
 import { designPinsToReferences } from '../../lib/design/io';
 import { DESIGN_PIN_REFERENCES_PER_TURN, previewReferencesError } from '@boite/contracts';
 import { expect, test, vi } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { flushSync, mount, tick, unmount } from 'svelte';
 import { FakeClient } from '../../lib/fake-client';
 import { RightPanelStore } from '../../lib/right-panel.svelte';
 import { Store } from '../../lib/store.svelte';
+import { Camera } from '../../lib/design/camera.svelte';
+import DesignMinimap from './DesignMinimap.svelte';
+import DesignImportDialog from './DesignImportDialog.svelte';
 import DesignSurface from './DesignSurface.svelte';
 
 async function setup(width = 1200) {
@@ -313,6 +316,81 @@ test('narrow phone width opens inspector as an overlay sheet with close control'
   } finally {
     await ctx.cleanup();
   }
+});
+
+test('a zoom interrupting a pending pan does not swallow the next pan', () => {
+  vi.useFakeTimers();
+  const cam = new Camera();
+  try {
+    cam.panTo({ ...cam.view, x: 80 });
+    cam.zoomAt(50, 50, 1.5);
+    vi.advanceTimersByTime(900);
+    expect(cam.view.k).toBeCloseTo(1.125);
+    cam.panTo({ ...cam.view, x: 180 });
+    vi.advanceTimersByTime(32);
+    expect(cam.view.x).toBe(180);
+  } finally {
+    cam.destroy();
+    vi.useRealTimers();
+  }
+});
+
+test.each(['pointercancel', 'lostpointercapture'])('minimap releases the camera on %s', async (event) => {
+  vi.useFakeTimers();
+  const cam = new Camera();
+  const map = mount(DesignMinimap, {
+    target: document.body,
+    props: { frames: [], annotations: [], selectedFrameId: null, cam, onfit() {} },
+  });
+  try {
+    await tick(); // Svelte attaches pointercancel in a microtask.
+    const svg = document.querySelector<SVGSVGElement>('[data-testid=design-minimap] svg')!;
+    svg.setPointerCapture = vi.fn();
+    svg.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    expect(cam.busy).toBe(true);
+    svg.dispatchEvent(new PointerEvent(event, { bubbles: true, pointerId: 1 }));
+    vi.advanceTimersByTime(250);
+    expect(cam.busy).toBe(false);
+  } finally {
+    await unmount(map);
+    cam.destroy();
+    vi.useRealTimers();
+  }
+});
+
+test('import cannot be dismissed or submitted twice during file reading or the request', async () => {
+  const close = vi.fn();
+  const onimport = vi.fn();
+  let finish!: (html: string) => void;
+  const text = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+  const props = { onclose: close, onimport };
+  const dialog = mount(DesignImportDialog, { target: document.body, props });
+  function tryClosing() {
+    const modal = document.querySelector<HTMLElement>('[data-testid=design-import-dialog]')!;
+    modal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    modal.parentElement!.click();
+    modal.querySelector<HTMLButtonElement>('.close-btn')!.click();
+    modal.querySelector<HTMLButtonElement>('.ghost')!.click();
+    expect(close).not.toHaveBeenCalled();
+  }
+  try {
+    const input = document.querySelector<HTMLInputElement>('.dropzone input')!;
+    Object.defineProperty(input, 'files', { value: [{ name: 'home.html', size: 12, text }] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    const submit = document.querySelector<HTMLButtonElement>('[data-testid=design-import-submit]')!;
+    submit.click();
+    flushSync();
+    tryClosing();
+    submit.click();
+    expect(text).toHaveBeenCalledTimes(1);
+    finish('<h1>Home</h1>');
+    await vi.waitFor(() => expect(onimport).toHaveBeenCalledTimes(1));
+  } finally {
+    await unmount(dialog);
+  }
+  const busy = mount(DesignImportDialog, { target: document.body, props: { ...props, busy: true } });
+  try { tryClosing(); } finally { await unmount(busy); }
 });
 
 test('import dialog imports pasted HTML into a new design', async () => {

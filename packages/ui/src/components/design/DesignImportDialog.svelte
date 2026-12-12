@@ -26,11 +26,19 @@
   let pickedFile = $state<File | null>(null);
 
   let fileError = $state('');
+  let reading = $state(false);
+  let pending = $derived(reading || busy);
+
+  function close(): void {
+    if (!pending) onclose();
+  }
 
   async function submit(): Promise<void> {
+    if (!canSubmit) return;
     const cleanTitle = title.trim() || undefined;
     if (tab === 'file') {
       if (!pickedFile) return;
+      reading = true;
       fileError = '';
       try {
         const source = await fileToImportSource(pickedFile);
@@ -38,6 +46,8 @@
         else fileError = strings.design.importFileLabel;
       } catch (err) {
         fileError = err instanceof Error ? err.message : String(err);
+      } finally {
+        reading = false;
       }
       return;
     }
@@ -58,14 +68,14 @@
   }
 
   let canSubmit = $derived(
-    !busy &&
+    !pending &&
       ((tab === 'file' && pickedFile !== null) ||
         (tab === 'figma-url' && figmaUrl.trim().length > 0) ||
         (tab === 'html' && htmlInput.trim().length > 0))
   );
 </script>
 
-<div class="backdrop" role="presentation" onclick={onclose}>
+<div class="backdrop" role="presentation" onclick={close}>
   <div
     class="modal"
     role="dialog"
@@ -75,12 +85,12 @@
     data-testid="design-import-dialog"
     onclick={(e) => e.stopPropagation()}
     onkeydown={(e) => {
-      if (e.key === 'Escape') onclose();
+      if (e.key === 'Escape') close();
     }}
   >
     <header class="head">
       <h3>{strings.design.importTitle}</h3>
-      <button type="button" class="close-btn" aria-label={strings.common.close} onclick={onclose}>
+      <button type="button" class="close-btn" disabled={pending} aria-label={strings.common.close} onclick={close}>
         <X size={15} strokeWidth={1.8} />
       </button>
     </header>
@@ -137,9 +147,9 @@
     </div>
 
     <footer class="foot">
-      <button type="button" class="btn ghost" onclick={onclose}>{strings.common.cancel}</button>
+      <button type="button" class="btn ghost" disabled={pending} onclick={close}>{strings.common.cancel}</button>
       <button type="button" class="btn primary" disabled={!canSubmit} onclick={() => void submit()} data-testid="design-import-submit">
-        {busy ? strings.design.importing : strings.design.importAction}
+        {pending ? strings.design.importing : strings.design.importAction}
       </button>
     </footer>
   </div>
