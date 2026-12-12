@@ -399,6 +399,8 @@ export const strings = {
     },
     editMessage: 'Edit and send again from here',
     retry: 'Retry this answer',
+    /** A failed turn's error card while its automatic resume counts down: send it now. */
+    resumeNow: 'Resume now',
     fork: 'Fork from here',
     forkHere: 'Fork into a new thread',
     forkWorktree: 'Fork into a new worktree',

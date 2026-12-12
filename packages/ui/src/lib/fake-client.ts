@@ -99,7 +99,7 @@ import { worktreeMethods } from './fake-client/worktrees';
 import { serverUpdateMethods } from './fake-client/server-update';
 import { planRetry, retryMethods, seedRetry } from './fake-client/retry';
 import { closeSideQuestions } from './fake-client/side-questions';
-import { holdAfterRestart, offerRecovery } from './fake-client/recovery';
+import { failLastTurn, holdAfterRestart, offerRecovery } from './fake-client/recovery';
 import { journalInspectionMethods } from './fake-client/journal-inspection';
 import { forkReturnMethods } from './fake-client/fork-return';
 import { startLoad } from './fake-client/load';
@@ -272,6 +272,10 @@ export class FakeClient implements ObservableClient {
   }
   offerRecovery(threadId: ThreadId, recovery: ThreadRecovery) {
     offerRecovery(this.#ctx, threadId, recovery);
+  }
+  /** A fixture for a turn the provider failed: its answer ends on an error card. */
+  failLastTurn(threadId: ThreadId, error: string) {
+    return failLastTurn(this.#ctx, threadId, error);
   }
 
 

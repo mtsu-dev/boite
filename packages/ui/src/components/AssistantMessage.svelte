@@ -31,15 +31,14 @@
   import { viewAt } from '../lib/inline-view';
   import { headingAt } from '../lib/markdown';
   import KeepaliveMarker from './KeepaliveMarker.svelte';
-  import ErrorCard from './ErrorCard.svelte';
+  import TurnErrorCard from './TurnErrorCard.svelte';
   import AgentNoticeLine from './AgentNoticeLine.svelte';
-  import { retryTurn } from '../lib/composer-edit';
   import WindowCard from './WindowCardLoader.svelte';
   import { keepaliveRun } from '../lib/message-order';
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import AgentAvatar from './agents/AgentAvatar.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
-  import { asksDocked, cardedCall, failedCall, questionDocked } from '../lib/one-status';
+  import { asksDocked, cardResume, cardedCall, failedCall, questionDocked } from '../lib/one-status';
   import { machineAway } from '../lib/machine-away';
   import { textRevision } from '../lib/text-revisions';
 
@@ -139,10 +138,10 @@
   const writtenPlan = (text: string) => message.role === 'assistant' && isWrittenPlan(text);
   /**
    * An error that ended the thread's last turn, at rest, can be answered in
-   * place: the same prompt sent again (`retryTurn`, the turn's own Retry).
+   * place: the turn resumes in its own session (`cardResume`), its prompt is
+   * not sent again.
    */
-  const retryable = $derived(store.openThread?.id === threadId && !store.openThread.archived && !store.busy && store.openThread.turns.at(-1)?.id === message.turnId
-    && !store.composerStates[threadId]?.sending && (store.composerStates[threadId]?.queued.length ?? 0) === 0);
+  const resumable = $derived(store.openThread?.id === threadId ? cardResume(store) : null);
   const end = $derived(to ?? message.parts.length);
   /**
    * A running turn whose machine is out of reach: what it said is its last known
@@ -358,9 +357,8 @@
         <WindowCard {store} threadId={message.threadId} agent={agentName ?? (execution ? providerName(store, execution.providerId) : strings.windows.consent.anAgent)} {part} />
       {:else if part.type === 'error'}
         {@const account = store.owner ? signedOut : null}
-        {@const prompt = !account && retryable ? store.openThread?.messages.find(entry => entry.turnId === message.turnId && entry.role === 'user') : undefined}
-        <ErrorCard message={part.message} call={failedCall(message)} reconnect={account ? () => store.openConnect(account.providerId, account.id) : undefined}
-          retry={prompt ? () => void retryTurn(store, threadId, prompt) : undefined} />
+        <TurnErrorCard {store} message={part.message} call={failedCall(message)} reconnect={account ? () => store.openConnect(account.providerId, account.id) : undefined}
+          resume={!account && resumable?.turnId === message.turnId ? resumable : null} />
       {/if}
     </div>
     {/if}
