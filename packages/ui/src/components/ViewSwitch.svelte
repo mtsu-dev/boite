@@ -44,6 +44,7 @@
      room for the machine and three finger squares after it. */
   .title { padding: 3px; }
   .title .side { position: relative; height: 40px; padding: 0 10px; font-size: var(--text-body); }
-  /* Its target fills the track's padding, so a finger off a word's centre still picks it. */
-  .title .side::before { content: ''; position: absolute; inset: -2px 0; }
+  /* Its target fills the track's padding, so a finger off a word's centre still picks it: past the side's 1 px border
+     and the 3 px padding, 46 px in all. */
+  .title .side::before { content: ''; position: absolute; inset: -4px 0; }
 </style>
