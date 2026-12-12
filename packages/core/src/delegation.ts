@@ -19,6 +19,7 @@ import { ChildWorktrees } from './delegation/worktrees.ts';
 import { checkConfig, createChild, readConfig, type ChildRequest } from './delegation/children.ts';
 import { Retirements } from './delegation/retirement.ts';
 import { pauseHold, pauseOver } from './delegation/pauses.ts';
+import { continuation } from './delegation/resume.ts';
 import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
 import { delegationPrompt, mailOrigin, subagentRole, teamInstructions } from './delegation/guide.ts';
 import { RemoteDelegation } from './delegation/remote.ts';
@@ -803,18 +804,10 @@ export class Delegation {
     const agents: string[] = [];
     for (const row of this.#rows(root.id)) {
       if (agentId !== undefined && row.thread_id !== agentId) continue;
-      const child = this.#core.journal.getThread(row.thread_id);
-      const turn = this.#lastTurn(row.thread_id);
-      if (!child || child.archived || !turn || childBusy(this.#core, child)) continue;
-      const lost = withLoad(this.#core, child).backgroundWait?.state === 'interrupted' || unwoken(this.#core, child.id) !== null;
-      if (turn.status === 'done' && !lost) continue;
-      const why = turn.status === 'done' ? 'its background work ended without waking it' : `it ended ${turn.status}${turn.error ? `: ${turn.error}` : ''}`;
-      // One continuation per stopped turn, whoever asks: a second resume finds it on its way; one a Stop rejected goes again.
-      const requestId = `resume:${turn.id}`;
-      const sent = this.#core.journal.db.query('SELECT status FROM delegation_messages WHERE sender_id = ? AND (request_id = ? OR substr(request_id, 1, ?) = ?)').all(root.id, requestId, requestId.length + 1, `${requestId}:`) as { status: string }[];
-      if (sent.some(row => row.status !== 'rejected')) continue;
-      this.send({ threadId: root.id, toThreadId: child.id, requestId: sent.length ? `${requestId}:${sent.length}` : requestId, text: `Continue your task from where your last turn stopped (${why}). Check what is already done before redoing anything, then finish and end with your result.`.slice(0, 4000) }, principal === 'agent' ? 'agent' : 'user', carriesOn ? { carriesOn } : {});
-      agents.push(child.id);
+      const next = continuation(this.#core, root.id, row.thread_id);
+      if (!next) continue;
+      this.send({ threadId: root.id, toThreadId: row.thread_id, ...next }, principal === 'agent' ? 'agent' : 'user', carriesOn ? { carriesOn } : {});
+      agents.push(row.thread_id);
     }
     const runs = agentId === undefined ? this.#core.workflows.resumePaused(root.id, principal) : [];
     this.#changed(root.id);
