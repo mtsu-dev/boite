@@ -795,7 +795,9 @@ export class Delegation {
     const root = this.#core.threads.require(threadId);
     if (root.parentThreadId) throw refused('a subagent cannot resume its team; tell its parent what blocks you with boite delegate send');
     if (root.archived || this.#closed) throw refused('subagents of an archived thread stay stopped');
-    if (agentId !== undefined && this.#core.journal.getThread(agentId)?.parentThreadId !== root.id) throw invalidParams(`agentId: ${agentId} is not a direct child of this thread; boite delegate list shows them`);
+    if (agentId !== undefined && !this.#rows(root.id).some(row => row.thread_id === agentId)) {
+      throw invalidParams(`agentId: ${agentId} ${this.#core.journal.getThread(agentId) ? 'is not a direct child of this thread' : 'matches no conversation'}; boite delegate list shows the ids of this thread's subagents`);
+    }
     if (!this.config(root.id).enabled) throw refused('subagents are off for this conversation; tell the user the owner turns them back on in Subagents > Settings');
     const unpaused = this.unpause(root.id, principal);
     const agents: string[] = [];
