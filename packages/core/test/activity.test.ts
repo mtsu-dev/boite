@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { ThreadActivity } from '@boite/contracts';
 import { Core } from '../src/core.ts';
-import { ActivityStore } from '../src/activity.ts';
+import { ActivityStore, GOAL_TURNS_WITHOUT_CLAIM } from '../src/activity.ts';
 import { connect } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoThread, rolledBackArchive, startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -114,6 +114,38 @@ test('goal continues across turns, reports tasks and stops only on completion', 
   expect(prompt).toEqual({ type: 'text', text: '/goal Verify the change', activity: { kind: 'goal', iteration: 1 } });
   expect(thread.messages.filter(message => message.role === 'user').map(message => message.parts.filter(part => part.type === 'image').length)).toEqual([1, 0]);
 });
+
+test('a goal whose agent never claims pauses itself after a fixed number of turns, and a resume gives it as many again', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  let count = 0;
+  restore = setDriver('echo', {
+    protocol: 'echo',
+    startTurn(ctx) {
+      count++;
+      const id = ctx.emit.startMessage('assistant');
+      ctx.emit.part(id, 0, { type: 'text', text: 'Still working.' });
+      ctx.emit.complete(id, 'complete');
+      return { stop() {}, done: Promise.resolve({ status: 'done', sessionId: 'goal-session', usage: null }) };
+    },
+  });
+  const ended: string[] = [];
+  h.core.activity.onGoal(event => { ended.push(event.outcome); });
+  await client.call('threads.activity.set', { threadId, goal: { objective: 'Never claims' } });
+  await waitFor(() => h.core.activity.get(threadId).goal?.status === 'paused', 20_000);
+  await waitFor(() => h.core.threads.get(threadId).status === 'idle');
+  const turns = h.core.activity.get(threadId).goal!.iterations;
+  expect(count).toBe(GOAL_TURNS_WITHOUT_CLAIM);
+  expect(turns).toBe(GOAL_TURNS_WITHOUT_CLAIM);
+  expect(h.core.activity.get(threadId).goal?.error).toBe(`Paused after ${GOAL_TURNS_WITHOUT_CLAIM} turns without a completion claim. Resume to continue.`);
+  expect(ended).toEqual(['stopped']);
+  await new Promise(resolve => setTimeout(resolve, 600));
+  expect(count).toBe(turns);
+  await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'resume' });
+  await waitFor(() => count > turns && h.core.threads.get(threadId).status === 'idle');
+  expect(h.core.activity.get(threadId).goal).toMatchObject({ status: 'active', error: null });
+  await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'pause' });
+}, 40_000);
 
 test('a goal waits for the subagents it started instead of starting turn after turn', async () => {
   const client = await h.connect();

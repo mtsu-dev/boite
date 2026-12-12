@@ -23,6 +23,8 @@ const GOAL_REVIEW_ROUNDS = 5;
 const newReview = (): GoalReview => ({ phase: 'working', maxRounds: GOAL_REVIEW_ROUNDS, reviewerThreadId: null, claimTurnId: null, delivered: 0, verdicts: [] });
 /** Completion claims one open checklist item may send back before the review decides alone. */
 const CHECKLIST_BOUNCES = 2;
+/** Goal turns in a row that end without a completion or blocker claim before the goal pauses itself. */
+export const GOAL_TURNS_WITHOUT_CLAIM = 20;
 /**
  * How often a goal held by work its agent started looks again. The turn that
  * brings that work's result back reschedules it at once; this only covers
@@ -48,6 +50,8 @@ export class ActivityStore {
   readonly #reviewing = new Map<string, ReviewRun>();
   /** Goals whose last completion claim the checklist sent back: their next turn says so. */
   readonly #bounced = new Set<string>();
+  /** Goal turns since the last claim, start or resume: at `GOAL_TURNS_WITHOUT_CLAIM` the goal pauses. */
+  readonly #unclaimed = new Map<string, number>();
   /** Keeps each `/goal2`'s checklist ([goal-tracker](./goal-tracker.ts)). */
   readonly tracker: GoalTracker;
   /** Reads an agent's models before a reviewer starts on one; set by `modules.ts`. */
@@ -240,6 +244,7 @@ export class ActivityStore {
       if (params.goal?.review && thread.parentThreadId) throw refused('a reviewed goal starts reviewer conversations; start it in a top-level thread');
       this.#stopReview(params.threadId);
       this.#bounced.delete(params.threadId);
+      this.#unclaimed.delete(params.threadId);
       // A goal that replaces an automatic one leaves its card in To do, linked to nothing.
       if (state.goal?.auto) unlinkGoalCards(this.#core, params.threadId);
       state.goal = params.goal === null ? null : { objective: auto ? params.goal.objective : params.goal.objective.trim(), status: 'active', iterations: 0, error: null, ...(params.goal.review ? { review: newReview(), checklist: newChecklist() } : {}), ...(auto ? { auto: true as const } : {}) };
@@ -292,6 +297,7 @@ export class ActivityStore {
     if (params.action === 'pause' && item.status === 'complete') throw refused(`this ${params.kind} is complete; there is nothing to pause`);
     // Paused, removed or finished by hand, a goal stops paying for its review.
     if (params.kind === 'goal' && params.action !== 'resume') this.#stopReview(params.threadId);
+    if (params.kind === 'goal') this.#unclaimed.delete(params.threadId);
     // A removed automatic goal leaves its card in To do, linked to nothing.
     if (params.action === 'remove' && params.kind === 'goal' && state.goal?.auto) unlinkGoalCards(this.#core, params.threadId);
     if (params.action === 'remove') state[params.kind] = null;
@@ -414,6 +420,16 @@ export class ActivityStore {
       else if (signal === 'complete' && reviewed) { Object.assign(reviewed, { phase: 'reviewing', claimTurnId: turn.id }); this.#save(turn.threadId); }
       else if (signal === 'complete') { state.goal.status = 'complete'; this.#save(turn.threadId); }
       if (signal && !(signal === 'complete' && reviewed) && this.#goalListeners.size) this.#goalEnded({ threadId: turn.threadId, outcome: signal, text: this.#answer(turn) });
+      // An agent that never claims would otherwise take turn after turn without end.
+      const unclaimed = signal ? 0 : (this.#unclaimed.get(turn.threadId) ?? 0) + 1;
+      this.#unclaimed.set(turn.threadId, unclaimed);
+      if (unclaimed >= GOAL_TURNS_WITHOUT_CLAIM) {
+        const error = `Paused after ${GOAL_TURNS_WITHOUT_CLAIM} turns without a completion claim. Resume to continue.`;
+        Object.assign(state.goal, { status: 'paused', error });
+        this.#unclaimed.delete(turn.threadId);
+        this.#save(turn.threadId);
+        this.#goalEnded({ threadId: turn.threadId, outcome: 'stopped', text: error });
+      }
     }
     // Let the scheduler release its running slot and clients submit queued user input first.
     this.#schedule(turn.threadId, 250);
