@@ -1,6 +1,6 @@
 /**
  * Which harness, account, model and reasoning level a delegated child runs on.
- * An agent names a model (`codex/gpt-5.5`, `gpt-5.5`, `opus`) and a level;
+ * An agent names a model (`codex/gpt-6.3-astra`, `gpt-6.3-astra`, `opus`) and a level;
  * Boite picks the account: the parent's for its own provider, else that
  * provider's usable login. A child runs on a speed tier only when the request
  * names one: it never inherits the parent's.

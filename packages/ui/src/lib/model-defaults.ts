@@ -16,7 +16,7 @@ const LOW_TO_XHIGH = [level('low', 'Low'), level('medium', 'Medium'), level('hig
 export const BUILT_IN_MODELS: Readonly<Record<string, ModelInfo>> = {
   claude: { id: 'claude-opus-5-5', name: 'Opus 5.5', effort: { default: 'high', levels: [...LOW_TO_XHIGH, level('max', 'Max'),
     { ...level('ultrathink', 'Ultrathink'), description: 'Extended thinking, asked for in the prompt' }] } },
-  codex: { id: 'gpt-6.1-sol', name: 'GPT 6.1 Sol', effort: { default: 'medium', levels: [...LOW_TO_XHIGH, level('max', 'Max'), level('ultra', 'Ultra')] } },
+  codex: { id: 'gpt-6.3-astra', name: 'GPT 6.3 Astra', effort: { default: 'medium', levels: [...LOW_TO_XHIGH, level('max', 'Max'), level('ultra', 'Ultra'), level('persistent', 'Persistent')] } },
   grok: { id: 'grok-4.7', name: 'Grok 4.7', effort: { default: 'high', levels: LOW_TO_XHIGH } }
 };
 export const INITIAL_MODEL_DEFAULTS: ModelDefaults = Object.fromEntries(Object.entries(BUILT_IN_MODELS)

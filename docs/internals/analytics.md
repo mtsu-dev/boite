@@ -115,7 +115,7 @@ changes.
 `packages/contracts/src/telemetry.ts` matches public model families (Claude,
 GPT and o-series, Gemini, Grok, DeepSeek, GLM, Kimi) with closed patterns, so a
 new release of a known family needs no Boite update. Only the segment after the
-last `/` is checked: `codex/gpt-6.1-sol` reports `gpt-6.1-sol` and the prefix is
+last `/` is checked: `codex/gpt-6.3-astra` reports `gpt-6.3-astra` and the prefix is
 dropped.
 An effort suffix in the ID (`gemini-3.8-flash-high`, `claude-opus-4-6-thinking`,
 as Antigravity names its models) is removed before matching. Unknown models, custom aliases, paths and fine-tuned IDs become `other`

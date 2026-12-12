@@ -33,7 +33,7 @@ test('the cost is each token kind at its rate per million', () => {
 
 test('the price list covers the major makers with usable rates', () => {
   const models = list.models as Record<string, (number | null)[]>;
-  for (const id of ['claude-opus-5-5', 'gpt-6.1-sol', 'gemini-3.1-pro-preview', 'grok-4.7', 'deepseek-v4-pro', 'kimi-k3', 'glm-5.3', 'devstral-2512', 'qwen3.6-plus', 'muse-spark-1.3']) {
+  for (const id of ['claude-opus-5-5', 'gpt-6.3-astra', 'gemini-4-neon', 'grok-4.7', 'deepseek-v4-pro', 'kimi-k3', 'glm-5.3', 'mistral-large-latest', 'qwen3.6-plus', 'muse-spark-1.3']) {
     expect(models[id]).toBeDefined();
   }
   for (const rates of Object.values(models)) {
