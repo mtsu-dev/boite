@@ -11,6 +11,7 @@ import type { CallOptions, ClientState, ConnectionOutage, EventHandler, FrameSoc
 import { RpcFailure, closedFailure, droppedFailure, transportFailure, unansweredFailure, unreachableFailure } from './rpc-error';
 import { receiveFrame, type Pending } from './ws-client-frames';
 import { OutageCount, type FailedPhase } from './ws-client-outage';
+import { helloCredential } from './ws-client-hello';
 import {
   IDLE_PROBE_MS, PROBE_DEADLINE_MS, QUIET_CALL_MS, RACE_AFTER_HIDDEN_MS, RESUME_PROBE_MS, MESSAGE_TOO_BIG, STEADY_MS, UPLOAD_FLOOR_BYTES_PER_S,
   browserSocket, closeQuietly, defaultBackoff, frameBytes, isLoopbackUrl, megabytes, openDeadline, pageHidden, quickRetry, rpcUrl, streamUrl, frameSocket
@@ -715,14 +716,9 @@ export class WsClient implements ObservableClient {
   #helloParams(): RpcParams<'hello'> {
     const device = this.#options.device();
     const signer = this.#signer;
-    const key = signer?.key ?? null;
-    const credential: Partial<RpcParams<'hello'>> = signer !== null && key !== null && this.#grant !== null
-      ? { grant: this.#grant, nonce: this.#nonce, device: key.admit(this.#grant, this.#options.deviceName() ?? device ?? this.#options.clientName) }
-      : signer !== null && key !== null && signer.coreId !== null ? { device: key.hello(signer.coreId) }
-      : this.#ticket !== null ? { ticket: this.#ticket }
-      : this.#grant === null ? { token: this.#options.token } : { grant: this.#grant, nonce: this.#nonce };
+    const name = this.#options.deviceName() ?? device ?? this.#options.clientName;
     return {
-      ...credential,
+      ...helloCredential({ key: signer?.key ?? null, coreId: signer?.coreId ?? null, grant: this.#grant, nonce: this.#nonce, ticket: this.#ticket, token: this.#options.token, name }),
       protocolVersion: PROTOCOL_VERSION,
       client: { name: this.#options.clientName, version: this.#options.version, ...(device ? { device } : {}) },
       accepts: ['thread.load', 'thread.progress', 'composer.revision']
