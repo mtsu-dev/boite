@@ -172,6 +172,23 @@ test('paired resource usage is sanitized, read-only and unavailable to agent tok
   }
 }, 15000);
 
+test('a sign-in Boite runs is listed under its provider, without the account id', async () => {
+  const harness = await startTestCore();
+  try {
+    const owner = await harness.connect();
+    const account = await owner.call('accounts.add', { providerId: 'echo', label: 'Second' });
+    // accounts.ts traces a sign-in's processes under `login:<accountId>`, a thread the journal does not hold.
+    const signIn = harness.core.procs.spawn(`login:${account.id}`, process.execPath, ['-e', 'setTimeout(() => {}, 30000)']);
+    const snapshot = harness.core.procs.resourceUsage();
+    expect(snapshot.agents.map(row => [row.threadId, row.providerId, row.status, row.load.processes])).toEqual([['login:echo', 'echo', 'running', 1]]);
+    expect(JSON.stringify(snapshot)).not.toContain(account.id);
+    harness.core.procs.killTree(`login:${account.id}`);
+    await signIn.exited;
+  } finally {
+    await harness.stop();
+  }
+});
+
 describe('a child process peak memory', () => {
   const usage = (maxRSS: number) => ({ resourceUsage: () => ({ cpuTime: { total: 2_000 }, maxRSS }) });
 

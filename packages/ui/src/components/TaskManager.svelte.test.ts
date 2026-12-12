@@ -66,6 +66,26 @@ test('available zero readings differ from missing measurements, with search and 
   expect(document.querySelector('[data-testid="task-manager-search-clear"]')).toBeNull();
 });
 
+test('a sign-in Boite runs is listed under its provider, with nothing to open or stop', async ({ store, client }) => {
+  visibility();
+  const snapshot = await client.call('resources.usage', {});
+  const agent = snapshot.agents[0]!;
+  const provider = store.providers.find(row => row.id === agent.providerId)!;
+  const signIn = { ...agent, threadId: `login:${provider.id}`, title: 'Sign-in', model: null, status: 'running' as const, projectId: null, parentThreadId: null };
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'resources.usage' ? Promise.resolve({ ...snapshot, agents: [agent, signIn] }) as ReturnType<typeof client.call> : original(method, params as never));
+  const select = vi.spyOn(workspace, 'select');
+  mounted = mount(TaskManager, { target: document.body, props: { store } });
+  await settle();
+  const row = element(`[data-thread-id="login:${provider.id}"]`);
+  expect(row.querySelector('.title')!.textContent).toBe(`${strings.taskManager.signIn}${provider.name}`);
+  expect(row.querySelector('.identity button')).toBeNull();
+  expect(row.textContent).not.toContain(strings.taskManager.stop);
+  (row.querySelector('.title') as HTMLElement).click(); await settle();
+  expect(select).not.toHaveBeenCalled();
+  expect(element(`[data-thread-id="${agent.threadId}"]`).textContent).toContain(strings.taskManager.stop);
+});
+
 test('watching follows visibility, stops on close and resumes immediately when visible', async ({ store, client }) => {
   vi.useFakeTimers();
   const visible = visibility();

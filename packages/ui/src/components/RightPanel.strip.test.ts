@@ -149,6 +149,28 @@ test('a right click on a surface row of the launcher offers to put it away, as i
   expect(contextMenu.current).toBeNull();
 });
 
+test('the launcher\'s search names a hidden panel: it says so and leads to Customize', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  store.panel.closeAll();
+  store.panel.openChanges();
+  work.show('panel.trace', false);
+  mountPanel();
+  await settle();
+  query<HTMLButtonElement>('[data-testid=panel-add]')!.click(); await settle();
+  const field = query<HTMLInputElement>('[data-testid=panel-add-menu] [data-testid=panel-find]')!;
+  const rows = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid=panel-add-menu] [data-row]')).map((row) => row.dataset['value']);
+  field.value = 'proc'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  expect(query('[data-testid=panel-find-none]')).toBeNull();
+  expect(query('[data-testid=panel-find-hidden]')?.textContent).toContain('Processes is hidden from this list.');
+  expect(rows()).toEqual(['customize']);
+  // A word no panel holds, hidden or not, still finds nothing.
+  field.value = 'zzz'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  expect(query('[data-testid=panel-find-hidden]')).toBeNull();
+  expect(query('[data-testid=panel-find-none]')).not.toBeNull();
+});
+
 // A panel switch moves the body only: the head and its selector stay where they were.
 test('a panel switch slides the body in and keeps the head still', async () => {
   client = new FakeClient({ delayMs: 0 });

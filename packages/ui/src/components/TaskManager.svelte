@@ -168,10 +168,17 @@
     <p class="empty" data-testid="task-manager-empty">{query.trim() && snapshot.agents.length > 0 ? strings.taskManager.noMatches : strings.resources.empty}</p>
   {/if}
   {#each rows as entry (entry.threadId)}
+    {@const signIn = entry.threadId.startsWith('login:')}
+    {@const provider = owner.providers.find(row => row.id === entry.providerId)?.name ?? entry.providerId}
     <section class="card agent" data-testid="task-manager-agent" data-thread-id={entry.threadId}>
       <div class="identity">
         <ProviderLogo providerId={entry.providerId} size={20} />
-        <button class="quiet title" onclick={() => { const from = owner; onopenthread?.(); void workspace.select(from, entry.threadId); }}><span class="ui-label">{entry.title}</span><small>{owner.providers.find(row => row.id === entry.providerId)?.name ?? entry.providerId}{entry.model ? ` · ${entry.model}` : ''}</small></button>
+        <!-- A sign-in Boite runs for a provider (`login:<providerId>`, resource-usage.ts) is no conversation to open or stop from here. -->
+        {#if signIn}
+          <span class="title"><span class="ui-label">{strings.taskManager.signIn}</span><small>{provider}</small></span>
+        {:else}
+          <button class="quiet title" onclick={() => { const from = owner; onopenthread?.(); void workspace.select(from, entry.threadId); }}><span class="ui-label">{entry.title}</span><small>{provider}{entry.model ? ` · ${entry.model}` : ''}</small></button>
+        {/if}
         <StatusMark {...threadTone(entry.status)} />
         <span class="status ui-label">{strings.threadStatus[entry.status]}</span>
       </div>
@@ -191,7 +198,7 @@
           </div>
         {/each}
       </dl>
-      {#if owner.owner}
+      {#if owner.owner && !signIn}
         <div class="actions">
           {#if confirming === entry.threadId}
             <span class="ui-label">{strings.taskManager.stopConfirm}</span><button class="danger" disabled={!!stopping} onclick={() => void stop(entry.threadId)}><span class="ui-label">{strings.taskManager.stop}</span></button><button class="quiet" onclick={() => confirming = null}><span class="ui-label">{strings.common.cancel}</span></button>

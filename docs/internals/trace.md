@@ -144,7 +144,7 @@ as many as `trace.get` returns without a `limit`.
 | --- | --- |
 | `trace.get` | One thread's recorded processes, newest first |
 | `resources.list` | Threads with live processes, their last sampled `ThreadLoad`, busiest first |
-| `resources.usage` | Agent identity and cached CPU, memory, storage and TCP readings, without process arguments or paths |
+| `resources.usage` | Agent identity and cached CPU, memory, storage and TCP readings, without process arguments or paths; a sign-in (`login:<accountId>`) reads as `login:<providerId>`, without the account |
 | `resources.machine` | The machine's own CPU, memory, GPUs and fixed disks, and on Windows each agent's GPU share; model names, sizes and loads, no path beyond a drive letter or mount point |
 | `resources.killTree` | Stops the registered thread tree or groups; wait for live count zero before treating exits as observed |
 | `ThreadLoad` | Sampled process count, CPU percentage and memory on each thread summary |

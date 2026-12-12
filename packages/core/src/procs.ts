@@ -8,7 +8,7 @@ import type { MemoryProcess } from './memory-guard-logic.ts';
 import { registryPlatform } from './platform/index.ts';
 import { type KnownProcess, type ProcessIdentity, unseenIdentity } from './process-identity.ts';
 import type { CapturedProcessTree, GuardStatus, NativeProcessExit, NativeProcessInfo, ProcessPlatform, SubtreeLineage } from './platform/types.ts';
-import { bunUsageOf, ResourceCollection } from './resource-usage.ts';
+import { bunUsageOf, ResourceCollection, resourceOwners } from './resource-usage.ts';
 import { traceWrite } from './trace-writes.ts';
 import { orphansOf, parentAtStart } from './process-orphans.ts';
 import { forgetOnMissing, resolveSpawnCommand, startResolved } from './spawn-command.ts';
@@ -154,9 +154,9 @@ export class ProcRegistry {
     this.#resources.unwatch(connectionId);
   }
 
-  /** Paths, commands and account identifiers never enter this paired-device DTO. */
+  /** Paths, commands and account identifiers never enter this paired-device DTO; a sign-in reads as its provider's. */
   resourceUsage(): AgentResourceSnapshot {
-    return this.#resources.snapshot(this.liveThreads(), id => this.#journal.getThread(id), id => this.loadOf(id));
+    return this.#resources.snapshot(this.liveThreads(), resourceOwners(this.#journal), id => this.loadOf(id));
   }
 
   applySettings(settings: Settings): void {
