@@ -5,6 +5,8 @@ test('Always allow keeps a command by its command, whatever its description says
   expect(rememberedCall('Bash', { command: 'bun test', description: 'Run the tests' })).toBe(rememberedCall('Bash', { command: 'bun test', description: 'Run them again' }));
   expect(rememberedCall('Bash', { command: 'bun test' })).not.toBe(rememberedCall('Bash', { command: 'bun test --watch' }));
   expect(rememberedCall('Bash', { command: 'bun test' })).not.toBe(rememberedCall('Shell', { command: 'bun test' }));
+  expect(rememberedCall('exec', { cmd: 'rm -rf build', workdir: '/a' })).not.toBe(rememberedCall('exec', { cmd: 'rm -rf build', workdir: '/b' }));
+  expect(rememberedCall('Run', { command: 'git', path: 'a' })).not.toBe(rememberedCall('Run', { command: 'git', path: 'b' }));
 });
 
 test('Always allow keeps a file tool by its file, and any other call by its whole input', () => {

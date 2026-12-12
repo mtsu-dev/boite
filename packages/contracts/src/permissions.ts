@@ -56,9 +56,12 @@ export function permissionAutoDecision(mode: PermissionMode): 'allow' | 'deny' |
  */
 export function rememberedCall(toolName: string, input: unknown): string {
   const fields = input !== null && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : null;
-  for (const key of ['command', 'cmd', 'file_path', 'filePath', 'path'] as const) {
-    const value = fields?.[key];
-    if (typeof value === 'string' || Array.isArray(value) && value.every(part => typeof part === 'string')) return JSON.stringify([toolName, key, value]);
+  const named = (value: unknown) => typeof value === 'string' || Array.isArray(value) && value.every(part => typeof part === 'string');
+  // Every target the call names counts, with the folder and arguments it runs in: one of them alone could match another call.
+  const targets = fields ? (['command', 'cmd', 'file_path', 'filePath', 'path'] as const).filter(key => named(fields[key])) : [];
+  if (fields && targets.length) {
+    const reach = [...targets, ...(['args', 'cwd', 'workdir'] as const).filter(key => fields[key] !== undefined)];
+    return JSON.stringify([toolName, ...reach.map(key => [key, fields[key]])]);
   }
   return JSON.stringify([toolName, 'input', input ?? null]);
 }
