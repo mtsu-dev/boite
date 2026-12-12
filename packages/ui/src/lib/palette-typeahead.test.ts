@@ -4,7 +4,7 @@ import { test } from '../test/fake-client';
 import CommandPalette from '../components/CommandPalette.svelte';
 import { handleAppKey } from './app-keys';
 import { isMac } from './keybindings';
-import { holdingPaletteKeys, takePaletteKeys } from './palette-typeahead';
+import { holdingPaletteKeys, seedPaletteQuery, takePaletteKeys } from './palette-typeahead';
 
 let view: ReturnType<typeof mount> | undefined;
 afterEach(() => {
@@ -82,4 +82,24 @@ test('with the palette already loaded, keys and an Escape pressed before its fie
   expect(press(document.body, 'Escape')).toBe(false);
   expect(store.paletteOpen).toBe(false);
   await vi.waitFor(() => expect(document.activeElement).toBe(box));
+});
+
+test('a palette shut from elsewhere before it drew gives the box its keyboard back and keeps no query for the next one', async ({ ready }) => {
+  const { store } = await ready();
+  const box = document.body.appendChild(document.createElement('textarea'));
+  box.focus();
+  seedPaletteQuery('old');
+  handleAppKey(chord(), { store, inShell: false, modal: false, quitHold: null });
+  expect(press(document.body, 'a')).toBe(false);
+  view = mount(CommandPalette, { target: document.body, props: { store } });
+  // Shut before the field could take the keys, by something other than Escape or the chord.
+  store.paletteOpen = false;
+  flushSync();
+  expect(holdingPaletteKeys()).toBe(false);
+  expect(document.activeElement).toBe(box);
+  store.paletteOpen = true;
+  flushSync();
+  const field = () => document.querySelector<HTMLInputElement>('[data-testid=palette-input]');
+  await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+  expect(field()?.value).toBe('');
 });

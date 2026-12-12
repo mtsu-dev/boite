@@ -3,7 +3,7 @@ import type { KeybindingCommand } from '@boite/contracts';
 import { runCommand } from './commands.svelte';
 import { errorText } from './errors';
 import { closeTabs } from './panel-close';
-import { holdingPaletteKeys, holdPaletteKeys, takePaletteKeys } from './palette-typeahead';
+import { dropPaletteKeys, holdPaletteKeys } from './palette-typeahead';
 import { pressedInTerminal, terminalKey } from './keybindings';
 import { rightPanel } from './right-panel.svelte';
 import { isQuitChord, type QuitHold } from './quit-hold';
@@ -44,7 +44,7 @@ const appKeyCommands = new Map<KeybindingCommand, AppKeyCommand>([
     if (store.paletteOpen) {
       store.paletteOpen = false;
       // Shut again before it drew: the keyboard goes back where it was.
-      if (holdingPaletteKeys()) takePaletteKeys().returnTo?.focus({ preventScroll: true });
+      dropPaletteKeys();
       return;
     }
     store.paletteOpen = true;

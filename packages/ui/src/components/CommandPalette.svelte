@@ -11,7 +11,7 @@
   import { archivedThreads } from '../lib/archive';
   import { pluginUi } from '../lib/plugin-ui.svelte';
   import { focusComposer, focusedElement, isTab, restoreFocus } from '../lib/focus';
-  import { takePaletteKeys } from '../lib/palette-typeahead';
+  import { dropPaletteKeys, takePaletteKeys } from '../lib/palette-typeahead';
   import { projectName, relativeTime, threadTitle } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
   import { BOTS_SECTION, THEME_SECTION, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
@@ -69,6 +69,8 @@
   $effect(() => {
     if (!store.paletteOpen) {
       overlay.hide();
+      // Shut before its field took what was typed or seeded for it: the next opening starts empty.
+      untrack(() => dropPaletteKeys());
       // Shut from outside (the Ctrl+K chord again): the focus would die with the input.
       untrack(() => {
         const active = document.activeElement;

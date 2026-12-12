@@ -16,7 +16,7 @@ let seeded = '';
 
 function onKey(event: KeyboardEvent): void {
   // Closed before it ever drew (its code could not load): the keys go where they always did.
-  if (!wanted()) { takePaletteKeys(); return; }
+  if (!wanted()) { dropPaletteKeys(); return; }
   if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === 'Escape') {
     const close = cancel;
@@ -59,6 +59,13 @@ export function takePaletteKeys(): { text: string; returnTo: HTMLElement | null 
   held = '';
   returnTo = null;
   return taken;
+}
+
+/** The palette shut before its field took the keys: nothing held or seeded is kept, and the keyboard goes back where it was. */
+export function dropPaletteKeys(): void {
+  const holding = cancel !== null;
+  const back = takePaletteKeys().returnTo;
+  if (holding) back?.focus({ preventScroll: true });
 }
 
 /** Whether keys are held for a palette still on its way. */
