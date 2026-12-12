@@ -6,12 +6,14 @@ so that each one reaches all the others.
 
 ## Make a group
 
-1. On the first computer, open Settings, Machines and updates and press Add a
+1. On the first computer, open Settings, Machines and updates. The page opens
+   on its Machines tab; under Connect, after the list of machines, press Add a
    device. A machine in no group starts one named after itself.
 2. Press Copy link.
-3. On the other computer, open the same page and paste the link under Join.
-   That machine joins the group, with the phones added on it. A machine
-   already in a group with other machines must leave it first.
+3. On the other computer, open the same page and paste the link under Link
+   from another machine, in the same Connect section, then press Join. That
+   machine joins the group, with the phones added on it. A machine already in
+   a group with other machines must leave it first, so it shows no Join.
 
 The link works once, for ten minutes, and whoever holds it joins: send it like
 a password. A phone scans the QR code of the same card instead
@@ -63,9 +65,11 @@ or when the network is public and must be marked private in Windows settings.
 - The machine button at the foot of the sidebar, or the display menu over
   the thread list, narrows the list from All machines to one machine.
 - The command palette (Ctrl+K) finds conversations, projects and machine
-  names. It lists conversations by state: Running, Finished, Done, then
-  Archived once you type, each most recent first, before projects, mochis and
-  commands. A new conversation's project picker lists every connected machine.
+  names. It lists conversations by state: Needs you, Running, Finished, Done,
+  then Archived once you type, each most recent first, before projects,
+  mochis and commands. A conversation under Needs you says what it waits for,
+  such as Answer or Allow or deny, with the question or command when it is
+  known; Running holds the work agents do on their own. A new conversation's project picker lists every connected machine.
 - Each settings page that belongs to one machine has a machine picker on top
   once there is more than one machine to pick. It opens on the computer you
   are on, or the main machine in a browser or on a phone, whatever machine the
@@ -117,9 +121,15 @@ not hold the others back: the window opens on one that answers. A machine
 out of reach shows a hollow grey ring beside Offline. The machine button at
 the foot of the sidebar shows a monitor with a green dot while every
 machine answers, with the ring while one is offline, and a crossed monitor
-once none answers. Its card
-also counts the machines where you must act, such as a machine that refused
-this device's key, which offers Add again.
+once none answers. Pointing at it shows the same card a click opens, in the
+same place: each machine on its own line with its own state. Offline is a
+machine switched off, left alone. Connection lost is a machine that dropped
+while you depended on it, such as one running a turn, with Reconnect beside
+it, so two machines with the same name still say which one needs you. A click
+or Enter makes the lines clickable to narrow the list to one machine; on a
+touch screen a tap opens the full menu at once. The button's label counts the
+machines where you must act, such as a machine that refused this device's
+key, which offers Add again.
 
 When the app starts while a machine is off, its list and the last 8
 conversations you opened there on this device still show. Boite keeps no copy

@@ -40,7 +40,7 @@ export function revealRequested(from: Store, target: UiRevealTarget): void {
 /**
  * The window comes back as the tray's Show brings it (unminimized, shown,
  * focused), then opens the thread, the agent's page or the app updates (in
- * Settings, Machines). The app updates and a target without `coreId` open on
+ * Settings, Machines, Updates tab). The app updates and a target without `coreId` open on
  * the machine whose core asked; a target with one opens on that machine, and
  * a machine this window lacks, or has but not connected, says so on the page
  * the window shows. `show` is the shell command; a test hands in its own.
@@ -49,7 +49,7 @@ export async function reveal(workspace: RevealWorkspace, from: Store, target: Ui
   await show();
   if (target.kind === 'update') {
     await workspace.select(from);
-    if (workspace.active === from) from.showSettings('machines', 'machines');
+    if (workspace.active === from) from.showSettings('machines', 'updates');
     return;
   }
   const on = target.coreId === undefined ? from : machineFor(workspace, from, target.coreId);

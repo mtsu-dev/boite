@@ -658,10 +658,13 @@ test(
     // The version the core announces, the suite's build here; core.test.ts checks the stamped one.
     expect(await page.evaluate<string>(textOf('settings-version'))).toBe(SUITE_VERSION);
     await page.click(testid('settings-tab-machines'));
-    // The updates card heads the page with the version of the core it runs; the machine's row repeats a version
-    // only where it differs, so this one names the machine alone. The address stays under Advanced.
+    // The updates card, in the tab beside the list, heads with the version of the core it runs; the machine's row repeats
+    // a version only where it differs, so this one names the machine alone. The address stays under Advanced.
+    await page.waitFor(`document.querySelector('${testid('machines-tab-updates')}')`);
+    await page.click(testid('machines-tab-updates'));
     await page.waitFor(`document.querySelector('${testid('updates-version')} .number')`);
     expect(await page.evaluate<string>(`document.querySelector('${testid('updates-version')} .number').textContent.trim()`)).toBe(SUITE_VERSION);
+    await page.click(testid('machines-tab-machines'));
     await page.waitFor(`document.querySelector('${testid('machine-card')}')`);
     expect(await page.evaluate<boolean>(`!!document.querySelector('${testid('machine-card')} ${testid('machine-version')}')`)).toBe(false);
     expect(await page.evaluate<string>(textOf('machine-card-status'))).toBe('Connected');

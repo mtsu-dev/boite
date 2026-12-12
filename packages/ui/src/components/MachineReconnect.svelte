@@ -11,9 +11,11 @@
    * the Offline mark never ends the card on a label: a closed client opens again, one waiting out its
    * backoff tries now, as Machines' Reconnect does. The card comes back by itself once the machine answers.
    */
-  let { store, testid = 'project-reconnect', inline = false }: {
+  let { store, testid = 'project-reconnect', inline = false, row = false }: {
     store: Store;
     testid?: string;
+    /** One of a menu's rows (the rail's machines, MachineStatus.svelte): the arrows walk to it. */
+    row?: boolean;
     /** Drawn among other actions (a Machines row): the button alone, no foot of its own. */
     inline?: boolean;
   } = $props();
@@ -34,7 +36,7 @@
 </script>
 
 <div class="reconnect" class:inline>
-  <button type="button" class="small" data-testid={testid} disabled={busy} onclick={() => void reconnect()}>{#if busy}<Spinner size={13} />{:else}<RefreshCw size={13} aria-hidden="true" />{/if}<span class="ui-label">{strings.connection.reconnect}</span></button>
+  <button type="button" class="small" data-row={row || undefined} data-testid={testid} disabled={busy} onclick={() => void reconnect()}>{#if busy}<Spinner size={13} />{:else}<RefreshCw size={13} aria-hidden="true" />{/if}<span class="ui-label">{strings.connection.reconnect}</span></button>
 </div>
 
 <style>

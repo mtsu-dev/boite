@@ -27,6 +27,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 const one = <T extends HTMLElement>(testid: string) => document.querySelector<T>(`[data-testid="${testid}"]`);
+/** The Machines page opens on its machines: the card and each machine's own updates sit in the Updates tab beside them. */
+function updatesTab() {
+  one<HTMLButtonElement>('machines-tab-updates')!.click();
+  flushSync();
+}
 
 /** The desktop app's updater, answering `snapshot` and letting the test publish what the shell says next. */
 async function app(snapshot: UpdateSnapshot, extra: Partial<AppUpdateBackend> = {}) {
@@ -255,6 +260,7 @@ test.each([false, true])('an Android controller check failure appears and retrie
   const calls = vi.spyOn(client, 'call');
   view = mount(MachinesPage, { target: document.body, props: { mobile } });
   flushSync();
+  updatesTab();
   expect(one('app-updates-card')?.textContent).not.toContain(error);
   expect(one('machine-update-failure')?.textContent).toContain(error);
   one('machine-update-failure')!.querySelector('button')!.click();
@@ -268,6 +274,7 @@ test('a failed server install keeps its retry even when its detail is on the mac
   const call = vi.spyOn(client, 'call');
   view = mount(MachinesPage, { target: document.body, props: {} });
   flushSync();
+  updatesTab();
   expect(one('app-updates-card')!.textContent).not.toContain(error);
   expect(one('machine-update-failure')!.textContent).toContain(error);
   one<HTMLButtonElement>('updates-run-all')!.click();
@@ -311,6 +318,7 @@ test('two machines under one name keep their own rows, and a refused cancel says
   const second = await machine('server-b', true);
   workspace.machines = workspace.machines.map((entry) => ({ ...entry, label: 'Server' }));
   view = mount(MachinesPage, { target: document.body, props: {} });
+  updatesTab();
   await vi.waitFor(() => { flushSync(); expect(document.querySelectorAll('[data-testid="updates-other"][data-part="boite"]')).toHaveLength(2); });
   one<HTMLButtonElement>('updates-run-all')!.click();
   await vi.waitFor(() => { flushSync(); expect(document.querySelectorAll('[data-testid="server-update-cancel"]')).toHaveLength(2); });

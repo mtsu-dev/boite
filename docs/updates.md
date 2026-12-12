@@ -23,15 +23,18 @@ On a wide window the card opens by itself once per release. Remind me later
 puts that release off, even after a restart; a newer release shows it again.
 On a phone the card opens only when you press the button, as a sheet.
 
-Settings, Machines and updates has the same controls: the installed version,
-the release found with its changelog, the channel, Check for updates and
-Update. Each machine's row there reads Up to date, Update available,
-Updating or Update failed.
+Settings, Machines and updates has the same controls in its Updates tab,
+beside the Machines tab: the installed version, the release found with its
+changelog, the channel, Check for updates and Update. The tab counts what it
+would install. Under it, On each machine lists a server's own channel and what
+failed there, with Retry. Each machine's row on the Machines tab reads Up to
+date, Update available, Updating or Update failed; any state but Up to date
+opens the Updates tab.
 
 ### Install updates by itself
 
 Turn on Install updates by itself when nothing runs, in Settings, Machines
-and updates, to skip the click. It is off by default. A release found by the
+and updates, Updates tab, to skip the click. It is off by default. A release found by the
 six-hour check then installs only while the window is hidden in the tray and
 no conversation, queued message or process runs. Boite comes back in the
 tray. Otherwise it tries again at the next check. This setting only updates
@@ -47,7 +50,7 @@ features.
 1. Back up your Boite data. On Windows it is in `%LOCALAPPDATA%\boite2`, on
    macOS in `~/Library/Application Support/boite2`; on Linux,
    [install](install.md#install-on-linux) gives the folder.
-2. In Settings, Machines and updates, press Release or Nightly. Nightly first
+2. In Settings, Machines and updates, Updates tab, press Release or Nightly. Nightly first
    asks Switch to Nightly?: press Switch to Nightly to go on, or Stay on
    Release to change nothing. Release asks nothing.
 3. Boite checks that channel at once and downloads its newest release.

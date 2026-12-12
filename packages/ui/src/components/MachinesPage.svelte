@@ -1,3 +1,9 @@
+<script module lang="ts">
+  import type { Store } from '../lib/store.svelte';
+  /** The tab picked on a machine's page and the last link followed there, kept while Machines stays open through a remount. */
+  const kept: { owner: Store | null; view: 'machines' | 'updates'; section: object | null } = { owner: null, view: 'machines', section: null };
+</script>
+
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { lockedBy } from '../lib/policy';
@@ -21,12 +27,12 @@
   import UpdatesCard from './UpdatesCard.svelte';
   import ChannelChoice from './ChannelChoice.svelte';
   import { appUpdater, showAppUpdateUi } from '../lib/app-update.svelte';
+  import { updateEverything } from '../lib/update-everything.svelte';
   import { machineUpdateFailures, machineUpdateState, type MachineUpdates, type MachineUpdateState } from '../lib/machine-updates';
   import PairMachine from './PairMachine.svelte';
   import MachineReconnect from './MachineReconnect.svelte';
   import WindowAllowlistCard from './WindowAllowlistCard.svelte';
   import WindowExclusionsCard from './WindowExclusionsCard.svelte';
-  import type { Store } from '../lib/store.svelte';
   import type { ServerUpdateStatus } from '@boite/contracts';
   /** `store`: the machine whose windows the page's last cards change, this window's own. */
   let { mobile = false, showTitle = true, onopenthread, store: here }: { mobile?: boolean; showTitle?: boolean; onopenthread?: () => void; store?: Store } = $props();
@@ -50,6 +56,38 @@
     owner.error = null;
     onopenthread?.();
     void workspace.select(owner, threadId);
+  }
+  /**
+   * Two tabs: the machines, their group and the ways to connect one first,
+   * where a link to this page lands; the updates beside them. A link to the
+   * updates card opens its tab, a link to any other card the machines'.
+   */
+  type View = 'machines' | 'updates';
+  const VIEWS: View[] = ['machines', 'updates'];
+  const uid = $props.id();
+  /** The tab this page shows first: the one picked on this machine's page before it was drawn again, else the machines. */
+  function firstView(): View { return kept.owner === (here ?? primary) ? kept.view : 'machines'; }
+  let view = $state<View>(firstView());
+  const asked = $derived((here ?? primary).settingsSection);
+  $effect(() => {
+    const section = asked;
+    // A link is followed once: the page drawn again (the window crossing the phone width) keeps the tab picked since.
+    if (section && section !== kept.section) untrack(() => { kept.section = section; view = section.id === 'updates' ? 'updates' : 'machines'; });
+  });
+  $effect(() => { kept.owner = here ?? primary; kept.view = view; });
+  // Settings left, or another tab of it: the next visit opens on the machines again.
+  onDestroy(() => { const owner = here ?? primary; if (owner.page !== 'settings' || owner.settingsTab !== 'machines') kept.owner = null; });
+  /** What the updates tab would install, counted on its label so the tab beside says it without being open. */
+  const pending = $derived(updateEverything.plan.reduce((count, machine) => count + machine.parts.filter((part) => part.startable).length, 0));
+  function tabKey(event: KeyboardEvent) {
+    const at = VIEWS.indexOf(view);
+    const next = event.key === 'ArrowRight' ? VIEWS[(at + 1) % VIEWS.length]
+      : event.key === 'ArrowLeft' ? VIEWS[(at + VIEWS.length - 1) % VIEWS.length]
+      : event.key === 'Home' ? VIEWS[0] : event.key === 'End' ? VIEWS[VIEWS.length - 1] : null;
+    if (!next) return;
+    event.preventDefault();
+    view = next;
+    void tick().then(() => document.getElementById(`${uid}-tab-${next}`)?.focus());
   }
   const migration = new ConnectionGroup(workspace);
   onDestroy(() => migration.stop());
@@ -152,6 +190,14 @@
     return [fill(strings.serverUpdate.moved, { version: move.from }), end].filter(Boolean).join(' ');
   }
 
+  /** The machines with something of their own on the Updates tab: a channel to choose, a failure to read and retry. */
+  const machineUpdates = $derived(workspace.machines.flatMap((machine) => {
+    const readings = updates(machine);
+    const failures = readings ? machineUpdateFailures(readings) : [];
+    const channel = away(machine) !== null ? null : serverChannel(machine);
+    return channel || failures.length > 0 ? [{ machine, channel, moved: channel && moveNote(channel), failures }] : [];
+  }));
+
   /** The form already on the page takes it; a second one is drawn only when none is. */
   const topForm = $derived(!desktopShell() && groupStore.principal !== 'owner' && !workspace.machines.some(machine => machine.store.connection === 'ready'));
   async function repair() {
@@ -214,8 +260,21 @@
   <section class="connections-section" id="settings-machines" aria-label={strings.machines.heading}>
   {#if showTitle}<SettingsPageHeader title={strings.settings.tabs.machines} page="machines" />{/if}
 
-  <UpdatesCard />
+  <div class="segmented view-tabs" role="tablist" tabindex="-1" aria-label={strings.machines.tabs.label} data-testid="machines-tabs" onkeydown={tabKey}>
+    {#each VIEWS as id (id)}
+      <button type="button" role="tab" id="{uid}-tab-{id}" aria-selected={view === id} aria-controls="{uid}-panel-{id}" tabindex={view === id ? 0 : -1}
+        class:on={view === id} data-testid="machines-tab-{id}" onclick={() => (view = id)}
+      ><span class="ui-label">{strings.machines.tabs[id]}</span>{#if id === 'updates' && pending > 0}<span class="pending" data-testid="machines-tab-pending" title={fill(strings.machines.tabs.pending, { count: String(pending) })}
+        ><span aria-hidden="true">{pending}</span><span class="visually-hidden">{fill(strings.machines.tabs.pending, { count: String(pending) })}</span></span>{/if}</button>
+    {/each}
+  </div>
 
+  {#if view === 'updates'}
+  <div class="panel" role="tabpanel" id="{uid}-panel-updates" aria-labelledby="{uid}-tab-updates" data-testid="machines-panel-updates">
+    <UpdatesCard />
+  </div>
+  {:else}
+  <div class="panel" role="tabpanel" id="{uid}-panel-machines" aria-labelledby="{uid}-tab-machines" data-testid="machines-panel-machines">
     <!-- A device of a group has nothing to add: its group brings every machine. One that reaches none adds itself here. -->
     {#if topForm}<PairMachine {mobile} bind:this={pairingForm} />{/if}
     {#each groupStores as owner (owner.group?.id ?? 'ungrouped')}
@@ -237,8 +296,6 @@
         {@const home = coreId !== undefined && owner.group?.settingsHome === coreId}
         {@const bots = coreId !== undefined && owner.group?.botsHome === coreId}
         {@const manual = byHand(machine)}
-        {@const channel = gone ? null : serverChannel(machine)}
-        {@const moved = channel && moveNote(channel)}
         {@const shared = groupThreadsShown(machine, owner, coreId)}
         {@const options = optionsOf(machine, shared && !gone)}
         <li data-core-id={coreId} class="machine-card" class:away={gone} class:lost={away(machine) === 'lost'} data-testid="machine-card" data-group-member={coreId && owner.group?.cores.some(core => core.coreId === coreId) ? "true" : undefined} data-machine-id={machine.id} data-away={away(machine) ?? undefined}>
@@ -264,10 +321,10 @@
                 <span class="status ui-label" class:ready={machine.store.connection === 'ready'} data-testid="machine-card-status">{machine.store.pairingRequired ? strings.mobile.pairingRequired : findingRoute && machine.store.connection !== 'ready' ? strings.group.connecting : gone ? fill(strings.machines.offlineLine, { machine: machineName(machine) }) : carrier !== undefined && machine.store.connection === 'ready' ? fill(strings.group.relayed, { machine: machineName(carrier) }) : strings.connection[machine.store.connection]}</span>
                 {#if gone && !findingRoute && lastSeenAt !== undefined}<time class="last-seen" datetime={new Date(lastSeenAt).toISOString()}>{fill(strings.group.memberLastSeen, { date: relativeTime(lastSeenAt) })}</time>{/if}
                 {#if machine.store.connection === 'ready' && machine.store.core?.version && machine.store.core.version !== headVersion}<span class="version" data-testid="machine-version">{machine.store.core.version}</span>{/if}
-                <!-- A current machine shows a quiet check, its words for a screen reader: the card above already says
-                     "Up to date", and a word on every row repeated it. Other states say themselves. -->
+                <!-- A current machine shows a quiet check, its words for a screen reader: a word on every row
+                     repeated the Updates tab's "Up to date". Other states say themselves and open that tab. -->
                 {#if state === 'current'}<span class="updates" data-testid="machine-updates-state" data-state={state} title={strings.serverUpdate.current}><Check size={14} aria-hidden="true" /><span class="visually-hidden">{updateLabels[state]}</span></span>
-                {:else if state}<span class="updates ui-label" data-testid="machine-updates-state" data-state={state}>{failure ? failureLabel : updateLabels[state]}</span>{/if}
+                {:else if state}<button type="button" class="updates ui-label link" data-testid="machine-updates-state" data-state={state} aria-controls="{uid}-panel-updates" onclick={() => (view = 'updates')}>{failure ? failureLabel : updateLabels[state]}</button>{/if}
                 {#if manual}<InfoTip topic={strings.serverUpdate.manualTitle} text={manual} />{/if}
               </span>
             </div>
@@ -298,15 +355,6 @@
               </div>
             {/if}
           </div>
-          {#if channel}
-            <div class="server-channel" data-testid="machine-server-channel">
-              <ChannelChoice channel={channel.channel} testid="machine-server-channel"
-                disabled={machine.store.serverUpdater.busy || ['downloading', 'waiting', 'installing'].includes(channel.phase)}
-                onchoose={(next, consent) => machine.store.serverUpdater.setChannel(next, consent)} />
-              {#if moved}<p class="note" data-testid="machine-server-moved">{moved}</p>
-              {:else if channel.phase === 'blocked' && channel.version}<p class="note" data-testid="machine-server-blocked">{fill(strings.appUpdate.blocked, { version: channel.version })}</p>{/if}
-            </div>
-          {/if}
           <div class="disclosure-fold" class:open={customizing === machine.id} inert={customizing !== machine.id}>
             <div>
               <div class="icon-choices" role="group" aria-label={strings.machines.icon}>
@@ -316,14 +364,6 @@
               </div>
             </div>
           </div>
-          {#each failures as failure}
-            <div class="error update-failure" role="alert" data-testid="machine-update-failure">
-              <span>{failure.source === 'agent' ? failure.name : strings.machines.updateSource[failure.source]}{failure.reason ? ` · ${failure.reason}` : ''}</span>
-              {#if failure.source === 'server' && (machine.store.serverUpdater.error || !machine.store.serverUpdater.snapshot?.version)}
-                <button type="button" class="ghost small" disabled={machine.store.serverUpdater.busy} onclick={() => void machine.store.serverUpdater.load(true)}><span class="ui-label">{strings.common.retry}</span></button>
-              {/if}
-            </div>
-          {/each}
           {#if mobile && machine.store.pairingRequired && (machine.store.error === strings.errors.unpaired || machine.store.error === strings.errors.revoked)}
             <p class="pair-hint">{strings.mobile.pairInstalled}</p>
           <!-- A thread's failure carries the thread's title, never its cause: say it is a thread, and open it. -->
@@ -340,8 +380,47 @@
     </GroupCard>
     {/each}
     {#if memberRepair}<PairMachine {mobile} bind:this={pairingForm} onpaired={() => memberRepair = false} />{/if}
+
+  </div>
+  {/if}
   </section>
 
+  <!-- The page's own cards, under the tab they belong to, stay the page's children: settings.css draws a card that way. -->
+  {#if view === 'updates'}
+  <!-- What only one machine answers, under its name: a managed server's channel, and what failed there with its retry. -->
+  {#if machineUpdates.length > 0}
+    <section class="card machine-updates" aria-labelledby="{uid}-by-machine" data-testid="machine-updates">
+      <h2 id="{uid}-by-machine">{strings.machines.tabs.byMachine}</h2>
+      <ul class="machines">
+        {#each machineUpdates as { machine, channel, moved, failures } (machine.id)}
+          <li class="machine-card" data-testid="machine-updates-row" data-machine-id={machine.id}>
+            <div class="main">
+              <span class="logo"><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={18} /></span>
+              <span class="identity"><span class="title update-name">{listedName(machine)}</span></span>
+            </div>
+            {#if channel}
+              <div class="server-channel" data-testid="machine-server-channel">
+                <ChannelChoice channel={channel.channel} testid="machine-server-channel"
+                  disabled={machine.store.serverUpdater.busy || ['downloading', 'waiting', 'installing'].includes(channel.phase)}
+                  onchoose={(next, consent) => machine.store.serverUpdater.setChannel(next, consent)} />
+                {#if moved}<p class="note" data-testid="machine-server-moved">{moved}</p>
+                {:else if channel.phase === 'blocked' && channel.version}<p class="note" data-testid="machine-server-blocked">{fill(strings.appUpdate.blocked, { version: channel.version })}</p>{/if}
+              </div>
+            {/if}
+            {#each failures as failure}
+              <div class="error update-failure" role="alert" data-testid="machine-update-failure">
+                <span>{failure.source === 'agent' ? failure.name : strings.machines.updateSource[failure.source]}{failure.reason ? ` · ${failure.reason}` : ''}</span>
+                {#if failure.source === 'server' && (machine.store.serverUpdater.error || !machine.store.serverUpdater.snapshot?.version)}
+                  <button type="button" class="ghost small" disabled={machine.store.serverUpdater.busy} onclick={() => void machine.store.serverUpdater.load(true)}><span class="ui-label">{strings.common.retry}</span></button>
+                {/if}
+              </div>
+            {/each}
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+  {:else}
   <!-- Chosen on the device itself, a phone included: it says where that device opens. -->
   <MainMachine />
 
@@ -351,6 +430,7 @@
     <WindowAllowlistCard store={here} />
     <WindowExclusionsCard store={here} />
   {/if}
+  {/if}
 </div>
 
 <style>
@@ -358,7 +438,21 @@
   /* The windows cards' machine, over their first title's room. */
   .cards-scope { display: flex; margin: var(--space-8) 0 0; }
   .connections-section { scroll-margin-top: 24px; }
-  .connections-section > :global(.card) { margin-bottom: 20px; }
+  .panel > :global(.card) { margin-bottom: 20px; }
+  .view-tabs { display: flex; width: fit-content; margin-bottom: var(--space-4); }
+  .view-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; }
+  .pending {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: var(--radius-full);
+    background: var(--color-accent);
+    color: var(--color-accent-ink);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
+  }
 
   .machines {
     list-style: none;
@@ -497,6 +591,19 @@
   .updates[data-state='current'] { display: inline-flex; align-items: center; overflow: visible; }
   .updates[data-state='available'] { color: var(--color-foreground); }
   .updates[data-state='failed'] { color: var(--color-danger); }
+  /* A state with something to do opens the Updates tab, read as a link inside the line. */
+  button.updates {
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .update-name { font-weight: 500; overflow-wrap: anywhere; }
   .actions {
     display: flex;
     align-items: center;

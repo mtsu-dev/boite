@@ -137,7 +137,7 @@ test('header layout', async () => {
   await page.waitFor(`document.querySelector('${id('machine-status-menu')}')`);
   // This PC goes by its own name, marked as the user's.
   const here = await page.evaluate<string>(`import('/src/lib/workspace.svelte.ts').then(({ workspace }) => workspace.active.core?.hostname ?? 'This PC')`);
-  expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('machine-status-menu')} [data-row]')).slice(0,2).map(el => el.textContent.trim())`)).toEqual(['All machines', here === 'This PC' ? here : `${here} (you)`]);
+  expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('machine-status-menu')} [data-row]')).slice(0,2).map(el => el.querySelector('.who').textContent.trim())`)).toEqual(['All machines', here === 'This PC' ? here : `${here} (you)`]);
   expect(await page.evaluate(`document.querySelector('${id('machine-status-menu')} [role=separator]') !== null`)).toBe(true);
   await capture('machine-menu.png');
   await page.click(`${id('machine-status-menu')} [data-value=all]`);

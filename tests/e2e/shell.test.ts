@@ -986,7 +986,7 @@ shellTest('the machine picker opens a folder on the selected core and reports a 
     await remote.stop();
     // The redesign marks a machine out of reach with the offline ring on the rail's monitor, no red class.
     await page?.waitFor(`document.querySelector('[data-testid=status-connection] [data-testid=machine-offline]')`);
-    expect(await page?.evaluate(`document.querySelector('[data-testid=machine-status]').getAttribute('aria-label')`)).toContain('1 need attention');
+    expect(await page?.evaluate(`document.querySelector('[data-testid=machine-status]').getAttribute('aria-label')`)).toContain('1 needs attention');
     await page?.screenshot(join(import.meta.dir, '.artifacts', 'shell-machine-disconnected.png'));
     await page?.click(testid('nav-settings'));
     await page?.click(testid('settings-tab-machines'));

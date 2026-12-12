@@ -29,6 +29,8 @@ export const fr: Translation = {
     manual: 'Connecter avec une URL et un jeton',
     filter: 'Filtrer les machines', all: 'Toutes les machines',
     filterHint: 'cliquer pour filtrer',
+    selected: 'Choix actuel',
+    tabs: { label: 'Machines et mises à jour', machines: 'Machines', updates: 'Mises à jour', pending: '{count} à installer', byMachine: 'Sur chaque machine' },
     state: '{name} : {state}',
     main: 'Machine principale', mainLast: 'La dernière utilisée',
     mainHint: "Boite s'ouvre sur cette machine. Si elle est éteinte, Boite s'ouvre sur une autre.",

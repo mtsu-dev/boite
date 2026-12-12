@@ -29,6 +29,27 @@ describe('floating', () => {
     handle.destroy();
   });
 
+  // The rail's machines card opens on its button: a control then arriving beside it in the sidebar's foot, which keeps
+  // its size, slid the button left and left the card behind where the button had been.
+  it('follows a trigger that a control arriving in its foot slides along', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+    const foot = document.createElement('div');
+    const anchor = document.createElement('button');
+    const node = document.createElement('div');
+    foot.append(anchor);
+    document.body.append(foot, node);
+    let left = 212;
+    anchor.getBoundingClientRect = () => new DOMRect(left, 700, 30, 30);
+    const handle = floating(node, { anchor: () => anchor, layoutAnchor: () => foot, placement: 'top', align: 'start' });
+    expect(node.style.left).toBe('212px');
+    left = 178;
+    foot.prepend(document.createElement('button'));
+    await new Promise(resolve => setTimeout(resolve));
+    expect(node.style.left).toBe('178px');
+    handle.destroy();
+  });
+
   // A phone picked the agent browser from the panel switcher's sheet, then pressed Back: the sheet, still playing its
   // exit, held the history entry, so that Back closed it again instead of the panel under it.
   it('gives Back to what lies under a phone sheet as soon as its exit starts', async () => {

@@ -154,6 +154,11 @@ export function readableThreads<M>(rows: readonly Pick<FeedRow<M>, 'machine' | '
   return byMachine;
 }
 
+/** A parent listed only for a sub-agent takes that sub-agent's action and filter category. */
+export function feedTarget<R extends { verb?: FeedVerb | null }>(row: R, helpers: readonly R[]): R {
+  return row.verb ? row : helpers.find(helper => helper.verb) ?? row;
+}
+
 /** One event, one row: a lead row with the sub-agent rows that share its event, which it shows as lines of its own. */
 export function feedGroups<R extends { nested?: boolean }>(rows: readonly R[]): { row: R; helpers: R[] }[] {
   const groups: { row: R; helpers: R[] }[] = [];

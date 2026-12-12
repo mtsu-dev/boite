@@ -54,9 +54,11 @@
   import { rowPlaces, type RowPlace } from '../lib/row-place';
   import { feedWhere } from '../lib/feed-row';
   import { hostName } from '../lib/machine-host';
-  import { activityFeed, feedGroups, storeNeeds, type FeedKind, type FeedVerb } from '../lib/activity-feed';
+  import { activityFeed, feedGroups, feedTarget, storeNeeds, type FeedKind, type FeedVerb } from '../lib/activity-feed';
   import { tabHeader } from '../lib/tab-header.svelte';
   import EmptyState from './EmptyState.svelte';
+  import ActivityFilters from './ActivityFilters.svelte';
+  import ActivityUpdates from './ActivityUpdates.svelte';
   import MarkAllRead from './MarkAllRead.svelte';
   import { threadsNeedingYou } from '../lib/app-rail';
   import { needsUser, projectRollup, threadState } from '../lib/thread-state';
@@ -409,7 +411,7 @@
     <!-- Recent's filters are the display menu's, counted on its button: the list starts with its rows. -->
     {#snippet threadRow(row: typeof rows[number], grouped = false, helpers: typeof rows = [])}
       <!-- Activity: the row's verb is its own, else the first asking sub-agent's, which opens that sub-agent (ActivityRow.svelte). -->
-      {@const target = row.verb ? row : helpers.find(helper => helper.verb) ?? row}
+      {@const target = feedTarget(row, helpers)}
       <MobileThreadRow machine={row.machine} thread={row.thread} project={row.project} {now} compact={!grouped} reason={row.reason} at={row.at} {helpers} verb={target.verb ?? null} kind={target.kind ?? null} where={rowWhere(row, grouped)} placed={grouped && !!hostName(row.machine, machines, home?.id)?.away} items={rowItems(row.machine.store, row.thread)}
         onopen={() => { show('chat'); void workspace.select(row.machine.store, row.thread.id); }}
         onverb={(event) => { leaveForAct(target.machine.store, target.thread.id, event?.currentTarget as Element ?? null, true); show('chat'); void workspace.select(target.machine.store, target.thread.id); }}
@@ -505,21 +507,28 @@
       {@const updates = feedGroups(rows.filter(row => row.section === 'updates'))}
       {@const asked = ContactInboxRows && contactsShownAnywhere(store) && !query}
       {@const needsCount = needs.length + (asked ? inbox.contacts : 0)}
+      {@const readable = rows.map(row => ({ machine: row.machine, thread: row.thread, kind: row.kind ?? null }))}
+      {@const shownNeeds = inbox.kind === 'all' ? needs : needs.filter(({ row, helpers }) => feedTarget(row, helpers).kind === inbox.kind)}
       <!-- The section's number is the tab's badge: its top rows (a sub-agent counts on its parent) and what contacts ask. -->
       <!-- The amber dot beside "Needs you", as on the desktop page; only updates left, one line says nothing waits. -->
       <!-- The first line carries Mark all as read on its right, whichever line it is, as on the desktop page. -->
       {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
         {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="feed-count">{count(needsCount)}</span></h2>
         {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
-        <MarkAllRead rows={rows.map(row => ({ machine: row.machine, thread: row.thread, kind: row.kind ?? null }))} news={!query} />
+        {#if inbox.kind === 'all'}<MarkAllRead rows={readable} news={!query} />{/if}
       </div>{/if}
-      <div class="feed-tiles">{#if asked && ContactInboxRows}<ContactInboxRows {store} />{/if}<WindowList items={needs} keyOf={group => JSON.stringify([group.row.machine.id, group.row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('activity')}>
+      <ActivityFilters {needs} contacts={asked ? inbox.contacts : 0} />
+      <div class="feed-tiles">
+        {#if asked && ContactInboxRows && (inbox.kind === 'all' || inbox.kind === 'contacts')}<ContactInboxRows {store} visible={listShown && !leaving} />{/if}
+        <WindowList items={shownNeeds} keyOf={group => JSON.stringify([group.row.machine.id, group.row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('activity')}>
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>
-      {#if updates.length > 0}<h2 class="section-label feed-section" data-testid="activity-updates">{strings.mobile.feed.updates}</h2>{/if}
+      {#if inbox.kind === 'all' && updates.length > 0}
+      <ActivityUpdates rows={readable} />
       <div class="feed-tiles"><WindowList items={updates} keyOf={group => JSON.stringify([group.row.machine.id, group.row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('activity-updates')}>
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>
+      {/if}
     {:else}
       <WindowList items={attention} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements(atWorkShown ? 'at-work' : listScreen)}>
         {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
@@ -550,7 +559,7 @@
         {#if listScreen === 'threads' && !entries.length}<button class="primary" data-testid="mobile-first-thread" disabled={draftOwner.connection !== 'ready'} onclick={newThread}><Plus size={16} /><span class="ui-label">{strings.sidebar.newThread}</span></button>{/if}
       </div>
     {/if}
-    {#if listScreen === 'activity' && !query}
+    {#if listScreen === 'activity' && !query && inbox.kind === 'all'}
       <!-- The Boite team's news after it all, under the updates, as on the desktop page; a search lists threads only. -->
       <!-- With no line above it, its heading carries Mark all as read, as the feed's first line does. -->
       <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll={rows.length === 0 && !(ContactInboxRows && contactsShownAnywhere(store) && inbox.contacts > 0)} />{/snippet}</Deferred>
@@ -696,7 +705,6 @@
     .recent-done { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-border); }
     /* A section's name over its rows, from the rows' edge; the second stands off the first. */
     .feed-section { margin: 8px 12px 4px; }
-    .feed-head ~ .feed-section { margin-top: 20px; }
     /* The first line and Mark all as read on its right edge; the button keeps the line's height. */
     .feed-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: var(--control-sm); margin: 8px 6px 4px 0; }
     .feed-head > :is(.feed-section, .all-done) { margin-block: 0; min-width: 0; }
