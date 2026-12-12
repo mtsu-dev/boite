@@ -160,3 +160,41 @@ test('a paired reader still gets the log without requesting a process trace', as
   expect(call.mock.calls.some(([method]) => method === 'trace.get')).toBe(false);
   expect(store.traceWatched).toBe(false);
 });
+
+test('a later turn needs its own hover or focus', async () => {
+  const store = await start();
+  mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
+  flushSync();
+  button().dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+  flushSync();
+  expect(button().hasAttribute('aria-describedby')).toBe(true);
+  store.openThread!.status = 'idle';
+  store.openThread!.progress = null;
+  flushSync();
+  expect(button()).toBeNull();
+  store.openThread!.status = 'running';
+  flushSync();
+  expect(button().hasAttribute('aria-describedby')).toBe(false);
+});
+
+test('incoming calls keep the open log and its keyboard focus', async () => {
+  const store = await start();
+  const msg = store.openThread!.messages.at(-1)!;
+  const call = msg.parts[0]!;
+  if (call.type !== 'tool') throw new Error('expected a tool');
+  const append = (i: number) => msg.parts.push({ ...call, toolId: 'call' + i, output: 'result ' + i });
+  for (let i = 1; i <= 5; i++) append(i);
+  mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
+  flushSync();
+  button().click();
+  await vi.waitFor(() => expect(details()?.querySelectorAll('[data-testid=tool-toggle]')).toHaveLength(6));
+  const oldest = details().querySelectorAll<HTMLButtonElement>('[data-testid=tool-toggle]')[5]!;
+  oldest.focus();
+  oldest.click();
+  flushSync();
+  expect(details().textContent).toContain('12 passed');
+  append(6);
+  flushSync();
+  expect(details().textContent).toContain('12 passed');
+  expect(document.activeElement).toBe(oldest);
+});

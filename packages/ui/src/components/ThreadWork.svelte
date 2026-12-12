@@ -29,7 +29,7 @@
   } = $props();
 
   const id = $props.id();
-  const preview = new Closing();
+  let preview = $state(new Closing());
   const panel = new Closing();
   // The viewer portals to the page. Release the top layer while a picture is open.
   const viewer = untrack(() => onopen ? null : new ListViewer());
@@ -50,6 +50,11 @@
   const detail = $derived(wait ? wait.detail : progress?.detail?.trim());
   const since = $derived(ready && live ? thread.runningSince ?? wait?.since ?? progress?.since : null);
   const spent = $derived(since == null ? null : elapsed(secondClock.now - since));
+
+  // The trigger can disappear without a pointerleave or blur between turns.
+  $effect(() => {
+    if ((!live || !ready) && preview.shown) preview = new Closing();
+  });
 
   function peek() {
     if (!panel.shown) preview.show();

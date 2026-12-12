@@ -38,7 +38,16 @@
     }
     return { calls: calls.reverse(), files: files.reverse() };
   });
-  let shown = $state(6);
+  // Keep the oldest visible entry mounted when a new tool starts above it.
+  const key = (entry: Entry<'tool'>) => entry.messageId + ':' + entry.index;
+  let oldest = $state('');
+  const shown = $derived(Math.max(6, calls.findIndex(entry => key(entry) === oldest) + 1));
+  $effect.pre(() => {
+    if (calls.length >= 6 && shown === 6) oldest = key(calls[5]!);
+  });
+  function more() {
+    oldest = key(calls[Math.min(shown + 6, calls.length) - 1]!);
+  }
 </script>
 
 {#if tasks.length}
@@ -81,7 +90,7 @@
     {/each}
   </div>
   {#if calls.length > shown}
-    <button class="ghost small" type="button" onclick={() => shown += 6}>{strings.thread.workMore}</button>
+    <button class="ghost small" type="button" onclick={more}>{strings.thread.workMore}</button>
   {/if}
 {/if}
 {#if trace}
