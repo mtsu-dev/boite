@@ -298,6 +298,30 @@ export function setLocaleSetting(setting: LocaleSetting): Promise<void> {
 }
 
 /**
+ * A press on a language control. The control lights at once; the screen
+ * speaks the pick at the next frame, so quick presses through the choices
+ * redraw every sentence once rather than once a press, and the last one shows
+ * at once instead of seconds later. A page not painted applies it at once.
+ */
+let picked: LocaleSetting | null = null;
+let landing: Promise<void> = Promise.resolve();
+
+export function pickLocaleSetting(setting: LocaleSetting): Promise<void> {
+  if (typeof requestAnimationFrame !== 'function' || document.visibilityState === 'hidden') return setLocaleSetting(setting);
+  // An earlier pick still fetching its language stands down.
+  latest = setting;
+  if (picked === null) {
+    landing = new Promise((resolve) => requestAnimationFrame(() => {
+      const next = picked ?? setting;
+      picked = null;
+      void setLocaleSetting(next).then(resolve);
+    }));
+  }
+  picked = setting;
+  return landing;
+}
+
+/**
  * Applies the stored language on boot and loads it, English when it cannot.
  * `main.ts` awaits it before the first frame, and draws nothing of the app when
  * it rejects: with no catalogue at all, every sentence would be missing

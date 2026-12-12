@@ -139,14 +139,17 @@ test('the language switch changes the tour it is on, and the choice is the setti
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe('Next');
 
   await click('onboarding-locale-fr');
+  // The press lights at once; the tour speaks it at the next frame.
+  expect(query('[data-testid=onboarding-locale-fr]').getAttribute('aria-pressed')).toBe('true');
+  await vi.waitFor(() => expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('fr'));
+  flushSync();
 
-  expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('fr');
   expect(document.documentElement.lang).toBe('fr');
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe('Suivant');
-  expect(query('[data-testid=onboarding-locale-fr]').getAttribute('aria-pressed')).toBe('true');
 
   await click('onboarding-locale-system');
-  expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('system');
+  await vi.waitFor(() => expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('system'));
+  flushSync();
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe('Next');
 });
 

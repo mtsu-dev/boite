@@ -9,7 +9,7 @@
   import { Closing } from '../lib/closing.svelte';
   import { focusedElement, restoreFocus } from '../lib/focus';
   import { mobileOverlay } from '../lib/mobile-history';
-  import { fill, LOCALES, localeSetting, setLocaleSetting, strings, type LocaleSetting } from '../lib/i18n.svelte';
+  import { fill, LOCALES, localeSetting, pickLocaleSetting, strings, type LocaleSetting } from '../lib/i18n.svelte';
   import { phoneTour, steps, type OnboardingStep } from '../lib/onboarding';
   import { closeTour, tourRequested } from '../lib/onboarding.svelte';
   import { readTheme, setTheme, type Theme } from '../lib/theme';
@@ -161,8 +161,8 @@
           <OnboardingScene scene="welcome" />
           <div class="preferences">
             <div class="preference"><Languages size={17} /><span class="ui-label">{strings.settings.language}</span><div class="segmented" role="group" aria-label={strings.settings.language}>
-              <button class:on={locale === 'system'} aria-pressed={locale === 'system'} data-testid="onboarding-locale-system" onclick={() => { locale = 'system'; setLocaleSetting(locale); }}><span class="ui-label">{strings.settings.languageSystem}</span></button>
-              {#each LOCALES as id (id)}<button class:on={locale === id} aria-pressed={locale === id} data-testid="onboarding-locale-{id}" onclick={() => { locale = id; setLocaleSetting(id); }}><span class="ui-label">{strings.settings.languageNames[id]}</span></button>{/each}
+              <button class:on={locale === 'system'} aria-pressed={locale === 'system'} data-testid="onboarding-locale-system" onclick={() => { locale = 'system'; void pickLocaleSetting(locale); }}><span class="ui-label">{strings.settings.languageSystem}</span></button>
+              {#each LOCALES as id (id)}<button class:on={locale === id} aria-pressed={locale === id} data-testid="onboarding-locale-{id}" onclick={() => { locale = id; void pickLocaleSetting(id); }}><span class="ui-label">{strings.settings.languageNames[id]}</span></button>{/each}
             </div></div>
             <div class="preference"><Palette size={17} /><span class="ui-label">{strings.settings.theme}</span><div class="segmented" role="group" aria-label={strings.settings.theme}>
               {#each themes as option (option.id)}<button class:on={theme === option.id} aria-pressed={theme === option.id} data-testid="onboarding-theme-{option.id}" onclick={() => { theme = option.id; setTheme(theme); }}><span class="ui-label">{option.label}</span></button>{/each}

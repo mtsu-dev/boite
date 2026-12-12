@@ -8,7 +8,7 @@ import { FONT_KEY, MONO_KEY } from '../lib/fonts';
 import type { Store } from '../lib/store.svelte';
 import { chatPrefs, readChatPrefs } from '../lib/chat-prefs.svelte';
 import { phoneWidth } from '../test/phone-width';
-import { CLOCK_STORAGE_KEY, clockSetting, setClockSetting, setLocaleSetting } from '../lib/i18n.svelte';
+import { activeLocale, CLOCK_STORAGE_KEY, clockSetting, onLocaleSwitch, setClockSetting, setLocaleSetting } from '../lib/i18n.svelte';
 import { presetPalette, setPalette } from '../lib/theme-colors';
 import { appCss } from '../test/app-css';
 import { BACKDROP_STORAGE_KEY, backdrop } from '../lib/backdrop/choice.svelte';
@@ -253,6 +253,33 @@ test('the language segment lights the language set elsewhere (another window, a 
   } finally { await setLocaleSetting('system'); }
   flushSync();
   expect(pressed('locale-system')).toBe('true');
+});
+
+test('quick presses through the languages light each at once and redraw the screen once, in the last one', async () => {
+  await setLocaleSetting('fr');
+  await setLocaleSetting('en');
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  let swaps = 0;
+  const stop = onLocaleSwitch(() => { swaps += 1; });
+  try {
+    for (let round = 0; round < 6; round += 1) {
+      for (const id of ['locale-en', 'locale-fr'] as const) {
+        document.querySelector<HTMLButtonElement>(`[data-testid=${id}]`)!.click();
+        flushSync();
+        expect(pressed(id)).toBe('true');
+      }
+    }
+    await vi.waitFor(() => expect(activeLocale()).toBe('fr'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flushSync();
+    expect(swaps).toBe(1);
+    expect(activeLocale()).toBe('fr');
+    expect(pressed('locale-fr')).toBe('true');
+  } finally {
+    stop();
+    await setLocaleSetting('system');
+  }
 });
 
 test('round 20: each face shows a sample line in itself, and the chat width a paragraph at the width pointed at before it is picked', () => {

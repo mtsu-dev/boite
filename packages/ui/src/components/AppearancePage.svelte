@@ -10,7 +10,7 @@
   import { percent } from '../lib/format';
   import { currentZoom, inShell, setZoom, stepZoom, subscribeZoom, wantedZoom, ZOOM_DEFAULT, ZOOM_STEPS } from '../lib/zoom';
   import { effectiveGlass, hasMaterialChoice, readGlass, setGlass, supportedGlass, type Glass } from '../lib/glass';
-  import { clockSetting, fill, LOCALES, localeSetting, setClockSetting, setLocaleSetting, strings, type ClockSetting, type LocaleSetting } from '../lib/i18n.svelte';
+  import { clockSetting, fill, LOCALES, localeSetting, pickLocaleSetting, setClockSetting, strings, type ClockSetting, type LocaleSetting } from '../lib/i18n.svelte';
   import { readTheme, setTheme, THEME_STORAGE_KEY, type Theme } from '../lib/theme';
   import { COLORS_EVENT } from '../lib/theme-colors';
   import { readChatWidth, setChatWidth, type ChatWidth } from '../lib/chat-width';
@@ -131,7 +131,7 @@
   const CLOCKS: readonly ClockSetting[] = ['system', '12', '24'];
   function pickLocale(next: LocaleSetting) {
     locale = next;
-    setLocaleSetting(next);
+    void pickLocaleSetting(next);
   }
 
   let glass = $state<Glass>(untrack(() => readGlass()));
