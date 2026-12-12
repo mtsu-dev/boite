@@ -109,7 +109,7 @@ ${CONTROL_HELP}
   settings mochi request <key> <value> --why <text>
                                  a card asking the user to change one, for you
                                  or --mochi <name>: name Ada, status paused,
-                                 model codex/gpt-6.1-sol (<provider>/<model>,
+                                 model codex/gpt-6.3-astra (<provider>/<model>,
                                  any provider), projects +boite -old
                                  (+<machine>/<name> for a project of another
                                  machine of the group), instructions with
