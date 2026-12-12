@@ -297,6 +297,36 @@ test('loop repeats, Escape pauses it while idle, resume runs again, remove clear
   expect(h.core.activity.get(threadId).loop).toBeNull();
 });
 
+test('removing a loop stops the iteration it is running, and only that turn', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  const stops: string[] = [];
+  restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    let end!: (value: { status: 'stopped'; sessionId: null; usage: null }) => void;
+    return { stop() { stops.push(ctx.prompt); end({ status: 'stopped', sessionId: null, usage: null }); }, done: new Promise(resolve => { end = resolve; }) };
+  } });
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'check', intervalMs: 1000 } });
+  await waitFor(() => h.core.threads.get(threadId).status === 'running');
+  await client.call('threads.activity.control', { threadId, kind: 'loop', action: 'remove' });
+  await waitFor(() => h.core.threads.get(threadId).status !== 'running');
+  expect(stops).toHaveLength(1);
+  expect(h.core.activity.get(threadId).loop).toBeNull();
+  // A turn the user started is not the loop's: removing a loop again leaves it running.
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'check', intervalMs: 60_000 } });
+  await waitFor(() => h.core.threads.get(threadId).status === 'running');
+  await client.call('turns.stop', { threadId });
+  await waitFor(() => h.core.threads.get(threadId).status !== 'running');
+  await client.call('threads.activity.control', { threadId, kind: 'loop', action: 'remove' });
+  await client.call('turns.start', { threadId, prompt: 'mine' });
+  await waitFor(() => h.core.threads.get(threadId).status === 'running');
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'later', intervalMs: 60_000 } });
+  await client.call('threads.activity.control', { threadId, kind: 'loop', action: 'remove' });
+  await Bun.sleep(50);
+  expect(h.core.threads.get(threadId).status).toBe('running');
+  expect(stops).toHaveLength(2);
+  await client.call('turns.stop', { threadId });
+});
+
 test('an archive that rolls back keeps the loop running', async () => {
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);

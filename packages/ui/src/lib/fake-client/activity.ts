@@ -343,7 +343,13 @@ export function activityMethods(ctx: FakeContext) {
       applyControl(activity, params);
       if (params.action === 'remove' || params.action === 'complete') {
         const key = `${thread.id}:${params.kind}`;
-        ctx.activityGenerations.set(key, (ctx.activityGenerations.get(key) ?? 0) + 1);
+        const generation = ctx.activityGenerations.get(key) ?? 0;
+        // As the core: removed, it stops the turn it started that still runs.
+        const turn = thread.turns.find(turn => turn.status === 'running');
+        const own = turn && ctx.activityTurns.get(turn.id);
+        const running = ctx.inFlight.get(thread.id);
+        if (params.action === 'remove' && running && own?.kind === params.kind && own.generation === generation) running.cancelled = true;
+        ctx.activityGenerations.set(key, generation + 1);
         ctx.activityAttachments.delete(key);
       }
       updateLoopClock(activity, params);

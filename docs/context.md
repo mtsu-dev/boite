@@ -147,7 +147,8 @@ and go out in order once it is back.
   interval, such as `/loop 2x <prompt>`.
 
 Both work with every agent and keep running when you switch conversations or
-close the app. The bar above the box can pause, resume or remove them.
+close the app. The bar above the box can pause, resume or remove them;
+removing one also stops the turn it is running.
 While a turn of a loop runs, the bar's Stop the turn and pause the loop
 button is its one stop; Escape does the same. After a
 restart of Boite, press resume to continue. Archiving the conversation pauses

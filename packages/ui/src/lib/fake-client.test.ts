@@ -1178,6 +1178,19 @@ test.for(['remove', 'complete'] as const)('fake %s invalidates a goal before its
   expect((await client.call('threads.get', { threadId })).activity?.loop?.status).toBe('complete');
 });
 
+test('fake remove of a loop stops the iteration it is running', async ({ createClient }) => {
+  vi.useFakeTimers();
+  const client = await createClient({ delayMs: 50 });
+  const { id: threadId } = await newThread(client);
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'tick', intervalMs: 1000 } });
+  for (let i = 0; i < 100 && (await client.call('threads.get', { threadId })).status !== 'running'; i++) await vi.advanceTimersByTimeAsync(1);
+  await client.call('threads.activity.control', { threadId, kind: 'loop', action: 'remove' });
+  await vi.runAllTimersAsync();
+  const thread = await client.call('threads.get', { threadId });
+  expect(thread.activity?.loop).toBeNull();
+  expect(thread.turns.map(turn => turn.status)).toEqual(['stopped']);
+});
+
 test('fake settings ignore retired launch limits from older clients', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const legacy = { maxConcurrentTurns: 1, perAccountConcurrency: 1, warmProcessMinutes: 3 };
