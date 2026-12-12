@@ -24,7 +24,7 @@ export const fr: Translation = {
     anyModelHint: "Pour chaque tâche, l'agent choisit un modèle et son niveau de réflexion, par exemple Codex pour une revue de code. Désactivé, les sous-agents utilisent le modèle de ce fil ou les modèles ci-dessous.",
     profiles: 'Modèles suggérés',
     profilesHint: "L'agent les voit par leur nom. Ajoutez-en un pour suggérer un modèle et un niveau de réflexion pour un type de tâche.",
-    empty: "Aucun sous-agent pour l'instant. Demandez à l'agent de répartir le travail : chaque sous-agent apparaît ici, et l'ouvrir montre son propre fil.",
+    empty: "Aucun sous-agent pour l'instant. L'agent peut confier une partie de la tâche à des sous-agents ou lancer un workflow, un plan d'étapes : demandez-lui de répartir le travail. Chaque sous-agent et chaque exécution s'affichent ici : ouvrez-les pour les suivre.",
     councilElsewhere: 'Les membres du conseil de cette conversation répondent dans son salon.',
     addProfile: 'Ajouter un modèle',
     profileName: 'Modèle {count}',

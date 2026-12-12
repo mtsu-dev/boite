@@ -67,7 +67,7 @@ test('a conversation that handed nothing out shows a title and one sentence on h
     expect(document.querySelectorAll('[data-testid=delegation-member], [data-testid=delegation-run]')).toHaveLength(0);
     expect(document.querySelectorAll('textarea, details')).toHaveLength(0);
     expect([...document.querySelectorAll('p')].map(p => p.dataset.testid)).toEqual(['delegation-empty']);
-    expect(document.querySelector('[data-testid=delegation-empty]')!.textContent).toContain('Ask the agent to split the work');
+    expect(document.querySelector('[data-testid=delegation-empty]')!.textContent).toContain('run a workflow');
     // One empty state: the head adds no "None yet" over the sentence, and no click a phone cannot make.
     expect(document.querySelector('[data-testid=delegation-head]')).toBeNull();
     expect(document.querySelector('[data-testid=delegation-empty]')!.textContent).not.toContain('click');
