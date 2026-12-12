@@ -5,6 +5,7 @@
   import { MediaQuery } from 'svelte/reactivity';
   import { Bot, ChevronDown, Ellipsis, FolderInput, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, MessagesSquare, Search, UsersRound, VenetianMask } from '@lucide/svelte';
   import { focusOnMount } from '../lib/actions';
+  import { focusComposer } from '../lib/focus';
   import { needsAnAI } from '../lib/first-run';
   import { contextMenu } from '../lib/context-menu.svelte';
   import { pendingLine } from '../lib/thread-move.svelte';
@@ -104,17 +105,22 @@
 
   let titleButton = $state<HTMLButtonElement | undefined>(undefined);
 
-  /** Enter and Escape give the keyboard back to the title, never to the page, where Escape stops the turn. */
+  /**
+   * Enter gives the keyboard back to the title, Escape to the message box: on
+   * the title, the next Space reopened the rename and the words typed after it
+   * became the title. Never to the page, where Escape stops the turn.
+   */
   async function onRenameKey(event: KeyboardEvent) {
+    const cancelled = event.key === 'Escape';
     if (event.key === 'Enter') {
       event.preventDefault();
       void commitRename();
-    } else if (event.key === 'Escape') {
+    } else if (cancelled) {
       rename?.cancel();
       rename = null;
     } else return;
     await tick();
-    titleButton?.focus({ preventScroll: true });
+    if (!cancelled || !focusComposer()) titleButton?.focus({ preventScroll: true });
   }
 
   /** The agent this thread was entrusted to, if any. */

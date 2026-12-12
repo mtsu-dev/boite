@@ -140,6 +140,19 @@ test('Enter commits once and Escape commits nothing, whatever blur follows', asy
   expect(rename).toHaveBeenCalledTimes(1);
 });
 
+test('Escape in the rename hands the keyboard to the message box, so a Space typed next does not reopen the rename', async () => {
+  const rename = await start();
+  const box = Object.assign(document.createElement('textarea'), { value: '' });
+  box.dataset.testid = 'composer-input';
+  document.body.append(box);
+  const input = await renameOpen('Dropped');
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await settle();
+  expect(document.activeElement).toBe(box);
+  expect(document.querySelector('[data-testid=thread-rename-input]')).toBeNull();
+  expect(rename).not.toHaveBeenCalled();
+});
+
 test('a header unmounted with its rename open, as a machine switch does, still writes the title typed so far', async () => {
   const rename = await start();
   await renameOpen('Typed before the switch');
