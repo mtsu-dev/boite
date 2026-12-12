@@ -78,6 +78,13 @@ test('an indented fence keeps its indent through the stream, so its code outdent
     expect(code(blocks.map(block => renderMarkdown(block)).join(''))).toEqual([expected]);
   }
 });
+test('the same output line in a failed command stays distinguishable from success', () => {
+  const prove = (status: 'done' | 'error') => proofPart({ threadId: 't', messageId: 'm', line: '12 passed', unchecked: 'Windows' }, [
+    { type: 'tool', toolId: 'test', name: 'Bash', status, input: { command: 'test && package' }, output: '12 passed' },
+  ]);
+  expect(prove('error')).not.toEqual(prove('done'));
+  expect(prove('error').proofSource).toEqual({ messageId: 'm', toolId: 'test', status: 'error' });
+});
 test('a published command and its output render literally even when they contain Markdown', () => {
   const command = 'cat <<EOF\n```\nEOF';
   const line = '**test passed**';

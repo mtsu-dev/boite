@@ -130,6 +130,39 @@ export function usageByBucket(db: Database, edges: readonly number[]): UsageSumR
   return usageBySlots(db, edges);
 }
 
+/** Filter before extracting snapshots. The first turn of each group breaks ranking ties as in usageByThread. */
+export function historyThreads(from: number, to: number, projectId?: string | null) {
+  // Start with threads_project and turns_by_thread for one project. A null project can also mean an orphan turn.
+  const source = typeof projectId === 'string' ? 'threads th CROSS JOIN turns t' : 'turns t LEFT JOIN threads th';
+  const project = projectId === undefined ? '' : 'AND th.project_id IS ?';
+  return {
+    sql: `WITH x AS (
+      SELECT t.thread_id, t.finished_at, t.rowid AS seq, t.usage, ${LEGACY}, ${TURN_ROUTE},
+        COALESCE(th.title, '') AS title, th.project_id, COALESCE(th.provider_id, '') AS thread_provider_id,
+        COALESCE(th.archived, 0) AS archived
+      FROM ${source} ON th.id = t.thread_id
+      WHERE t.finished_at >= ? AND t.finished_at < ? ${project}
+    )
+    SELECT thread_id, provider_id, model, legacy, title, project_id, thread_provider_id, archived,
+      thread_id IN (${HIDDEN_THREADS}) AS hidden, ${USAGE_SUMS}
+    FROM x GROUP BY thread_id, provider_id, model, legacy ORDER BY MIN(finished_at), seq`,
+    params: projectId === undefined ? [from, to] : [from, to, projectId],
+  };
+}
+
+/** A legacy Codex turn's input is clamped separately. Keep older reports apart when pricing erased turns. */
+export function historyRemoved(from: number, to: number) {
+  return {
+    sql: `WITH x AS (
+      SELECT t.rowid AS seq, t.provider_id, t.model, t.usage, ${LEGACY}
+      FROM removed_turn_usage t WHERE unsure = 1 AND finished_at >= ? AND finished_at < ? AND usage IS NOT NULL
+    )
+    SELECT provider_id, model, legacy, ${USAGE_SUMS} FROM x
+    GROUP BY provider_id, model, legacy, CASE WHEN legacy THEN seq END`,
+    params: [from, to],
+  };
+}
+
 /** One finished turn as `turnsInRange` reads it: `[finished_at, thread_id, usage, execution]`. */
 type TurnValues = [number, string, string | null, string | null];
 

@@ -7,6 +7,7 @@ import { FakeClient } from '../lib/fake-client';
 import { Store, store as primaryStore } from '../lib/store.svelte';
 import * as palette from '../lib/palette';
 import { followDesktopOf, setExperiment } from '../lib/experiments';
+import { workspace } from '../lib/workspace.svelte';
 
 let running: Record<string, unknown> | null = null;
 let store: Store;
@@ -223,6 +224,58 @@ test('a mention uses the same bounded query when searching and jumping', async (
   await vi.waitFor(() => expect(store.messageSearchJump).toMatchObject({ threadId: 't-trace', query }));
 });
 
+test('a PDF without text opens at the received file, with no path or contents in search', async () => {
+  const path = 'assets/handbook.pdf';
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('privatebytes'));
+  const message = await client.call('artifacts.publish', { threadId: 't-trace', path });
+  const query = 'handbook.pdf';
+  expect((await client.call('threads.search', { query })).matches).toMatchObject([{ messageId: message.id, snippet: query }]);
+  store.paletteOpen = true;
+  flushSync();
+  await type(query);
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-section=mentions] mark')?.textContent).toBe('handbook');
+  });
+  document.querySelector<HTMLButtonElement>('[data-section=mentions] button')!.click();
+  await vi.waitFor(() => expect(store.messageSearchJump).toMatchObject({ threadId: 't-trace', messageId: message.id, query }));
+  await client.call('threads.remove', { threadId: 't-trace' });
+  expect((await client.call('threads.search', { query })).matches).toEqual([]);
+});
+
+test('the palette names unavailable machines and searches them on recovery without losing the query', async () => {
+  const other = new Store();
+  other.machineId = 'two';
+  const remote = new FakeClient({ delayMs: 0 });
+  other.attach(remote);
+  await other.connect();
+  try {
+    other.connection = 'closed';
+    const calls = vi.spyOn(remote, 'call');
+    vi.spyOn(workspace, 'machinesOr').mockReturnValue([{ id: 'one', label: 'Desk', store }, { id: 'two', label: 'Laptop', store: other }]);
+    store.paletteOpen = true;
+    flushSync();
+    await type('trace');
+    const hint = () => document.querySelector('[data-testid=palette-search-hint]');
+    expect(hint()?.textContent).toContain('Laptop');
+    expect(rows()).toContain('thread:t-trace');
+    other.core!.features!.messageSearch = false;
+    other.connection = 'ready';
+    flushSync();
+    expect(hint()?.textContent).toContain('Laptop');
+    other.core!.features!.messageSearch = true;
+    await vi.waitFor(() => {
+      flushSync();
+      expect(calls.mock.calls).toContainEqual(['threads.search', { query: 'trace', replacePending: true }]);
+      expect(hint()).toBeNull();
+    });
+    expect(document.querySelector<HTMLInputElement>('[data-testid=palette-input]')?.value).toBe('trace');
+  } finally {
+    other.detach();
+    remote.close();
+  }
+});
+
 test('message search debounces typing, sends a newer query while an older one waits, and reports only current failures', async () => {
   vi.useFakeTimers();
   let rejectFirst!: (error: Error) => void;
@@ -254,7 +307,7 @@ test('message search debounces typing, sends a newer query while an older one wa
   await vi.advanceTimersByTimeAsync(0);
   flushSync();
   expect(queries).toEqual(['first search', 'older core']);
-  expect(hint()).toBeNull();
+  expect(hint()?.textContent).toContain('not searched');
   await type('trace');
   await vi.advanceTimersByTimeAsync(120);
   flushSync();
@@ -289,7 +342,7 @@ test('a command runs: settings opens on the tab asked, and Escape closes without
   await tick();
   await type('zzzz');
   expect(rows()).toEqual([]);
-  expect(document.body.textContent).toContain('Nothing matches.');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Nothing matches.'));
   key('Escape');
   expect(store.paletteOpen).toBe(false);
 });
@@ -485,5 +538,12 @@ test('a failed follow-up message search clears stale mentions above the error hi
     flushSync();
     expect(document.querySelector('[data-testid=palette-search-hint]')).not.toBeNull();
     expect(document.querySelectorAll('[data-section=mentions] [data-testid=palette-row]').length).toBe(0);
+  });
+  fail = false;
+  document.querySelector<HTMLButtonElement>('[data-testid=palette-search-hint] button')!.click();
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-section=mentions] mark')?.textContent).toBe('beta');
+    expect(document.querySelector('[data-testid=palette-search-hint]')).toBeNull();
   });
 });

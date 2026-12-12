@@ -62,7 +62,7 @@ export interface FakeMoveSource {
   mailboxes: number;
   connectors: number;
   /** Threads on its desk: followed, started or entrusted. */
-  threads: number;
+  threadTitles: string[];
   grants: number;
   merge: AgentMergeInfo | null;
   /** Its work folder, which stays here, and what it holds; null when it holds nothing. */
@@ -92,9 +92,10 @@ export function fakeMovePreview(source: FakeMoveSource): AgentMovePreview {
     brain: counted
       ? { files: texts.length, bytes: texts.reduce((sum, text) => sum + encoder.encode(text).length, 0), notebooks: books.length, skills: 0, openItems: source.openItems, runs: 0, others: 0 }
       : { files: 0, bytes: 0, notebooks: 0, skills: 0, openItems: 0, runs: 0, others: 0 },
+    threadTitles: source.threadTitles,
     plain: !counted || fakePlain(books.length, open),
     left: {
-      triggers: source.triggers, mailboxes: source.mailboxes, connectors: source.connectors, decisions: 0, threads: source.threads, grants: source.grants,
+      triggers: source.triggers, mailboxes: source.mailboxes, connectors: source.connectors, decisions: 0, threads: source.threadTitles.length, grants: source.grants,
       picture: false, merged: undoable ? merge.from.map(old => old.name) : [], messages: 0,
       ...(source.workFolder === null ? {} : { workFolder: { ...source.workFolder } }), checks: [...source.checks],
     },

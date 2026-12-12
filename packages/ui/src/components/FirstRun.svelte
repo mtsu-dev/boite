@@ -33,6 +33,7 @@
   }
 </script>
 
+<div class="first-run-scroll">
 <EmptyState line={strings.firstRun.welcome} testid="first-run" markTestid="first-run-mark">
   {#snippet action()}
     {#if store.owner}
@@ -58,6 +59,9 @@
           <ChevronRight size={16} aria-hidden="true" />
         </button>
       </div>
+      <button type="button" class="ghost other" data-testid="first-run-other-machine" onclick={() => store.showSettings('machines')}>
+        <MonitorSmartphone size={15} strokeWidth={1.75} aria-hidden="true" /><span class="ui-label">{strings.firstRun.otherMachine}</span><ChevronRight size={14} aria-hidden="true" />
+      </button>
         </li>
         <li class="step"><span class="number" aria-hidden="true">2</span><span class="ui-label">{strings.firstRun.stepProject}</span></li>
         <li class="step"><span class="number" aria-hidden="true">3</span><span class="ui-label">{strings.firstRun.stepTask}</span></li>
@@ -72,16 +76,19 @@
           <li><span class="key"><span class="slot"><FailMark size={10} /></span><span class="ui-label">{strings.sidebar.state.error}</span></span><span class="means">{strings.firstRun.marksFailed}</span></li>
         </ul>
       </section>
-      <button type="button" class="ghost other" data-testid="first-run-other-machine" onclick={() => store.showSettings('machines')}>
-        <MonitorSmartphone size={15} strokeWidth={1.75} aria-hidden="true" /><span class="ui-label">{strings.firstRun.otherMachine}</span><ChevronRight size={14} aria-hidden="true" />
-      </button>
     {:else}
       <p data-testid="first-run-device">{strings.connect.device}</p>
     {/if}
   {/snippet}
 </EmptyState>
+</div>
 
 <style>
+  .first-run-scroll { flex: 1; min-height: 0; align-self: stretch; display: flex; flex-direction: column; overflow-y: auto; }
+  .first-run-scroll :global(.empty-state) { flex-shrink: 0; flex-basis: auto; }
+  @media (max-height: 680px) {
+    .first-run-scroll :global(.mark) { width: 64px; height: 64px; margin-bottom: 0; }
+  }
   .steps { display: flex; flex-direction: column; gap: var(--space-2); width: min(360px, calc(100vw - 2 * var(--space-6))); margin: 0; padding: 0; list-style: none; text-align: left; }
   .step { display: flex; align-items: center; gap: var(--space-3); min-height: 28px; color: var(--color-muted-foreground); font-size: var(--text-base); }
   /* The step to take now: its number filled in the ink, its words at full strength; the next ones an outline. */
@@ -101,6 +108,7 @@
   .agent > :global(svg) { flex: none; color: var(--color-subtle); }
   /* A quiet way out for a second device: an icon, its words and a chevron, so it reads as the door it is. */
   .other { gap: var(--space-2); height: auto; min-height: 32px; padding: 4px 10px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .other .ui-label { white-space: normal; text-align: left; }
   .other > :global(svg) { flex: none; color: var(--color-subtle); }
   /* The legend: a card of its own under the steps, at their width, its marks in their number column. */
   .legend { width: min(360px, calc(100vw - 2 * var(--space-6))); margin: var(--space-3) 0 0; padding: var(--space-3) var(--space-3) var(--space-2); border-radius: var(--radius-lg); background: var(--color-surface-2); text-align: left; }

@@ -109,7 +109,7 @@
   function clearFinished(event: MouseEvent) {
     if (event.button !== 1) return;
     const rows = activityFeed(machines.flatMap(machine => machine.store.threads.filter(feedThread).map(thread => ({ machine, thread, project: undefined }))));
-    for (const [machine, requests] of readableThreads(rows, ['done'])) void machine.store.markRead(requests);
+    for (const [machine, requests] of readableThreads(rows)) void machine.store.markRead(requests);
   }
 
   function pickMachine(id: string | null) {

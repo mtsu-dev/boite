@@ -3,10 +3,11 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   palette: {
-    placeholder: 'Cherchez un fil, un message ou une commande',
+    placeholder: 'Chercher un fil, un message, un fichier ou une commande',
     searchAll: 'Tout chercher',
     mentions: 'Mentions dans les messages',
-    searchFailed: 'La recherche a échoué sur une partie des messages.',
+    searching: 'Recherche dans les messages et pièces jointes',
+    searchFailed: 'Messages et pièces jointes non recherchés sur {machines}.',
     speakers: { user: 'Vous :', assistant: 'Agent :' },
     matchFields: { project: 'Projet :', model: 'Modèle :', branch: 'Branche :', pr: 'Pull request :', machine: 'Machine :', parent: 'Fil parent :' },
     groups: { running: 'En cours', finished: 'Finis', done: 'Terminés', archived: 'Archivés' },

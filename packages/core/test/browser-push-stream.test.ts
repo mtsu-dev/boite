@@ -79,13 +79,15 @@ test('wide pictures come at half size and lighter while the viewer scrolls, and 
   await Bun.sleep(SCREENCAST_SETTLE_MS + 150);
   const before = taken.length;
   stream.scrolledAt = Date.now();
-  for (let i = 0; i < 5; i++) { chromium.draw(); await Bun.sleep(20); }
-  await settle();
-  expect(chromium.of('Page.startScreencast').at(-1)!.params).toEqual({ format: 'jpeg', quality: 50, maxWidth: 1000, maxHeight: 2160 });
+  // Deliver one burst in the same tick. A sleeping test can miss the whole motion window.
+  for (let i = 0; i < 5; i++) chromium.draw();
   expect(taken.length).toBe(before + 5);
   // Nothing more is drawn: the screencast goes back to full size and the page is shown whole.
   await Bun.sleep(SCREENCAST_SETTLE_MS + 80);
-  expect(chromium.of('Page.startScreencast').at(-1)!.params).toEqual({ format: 'jpeg', quality: 70, maxWidth: 2000, maxHeight: 4320 });
+  const full = { format: 'jpeg', quality: 70, maxWidth: 2000, maxHeight: 4320 };
+  expect(chromium.of('Page.startScreencast').map(one => one.params)).toEqual([
+    full, { format: 'jpeg', quality: 50, maxWidth: 1000, maxHeight: 2160 }, full,
+  ]);
   expect(text(taken.at(-1)!)).toBe('still');
   expect(chromium.of('Page.captureScreenshot').at(-1)!.params).toEqual({ format: 'jpeg', quality: 70 });
   // Another width asked by the viewer restarts the screencast at it.

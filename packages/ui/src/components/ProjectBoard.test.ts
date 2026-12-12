@@ -2,10 +2,12 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { confirm } from '../lib/confirm.svelte';
 import DrawerTabs from './DrawerTabs.svelte';
 import ProjectBoard from './ProjectBoard.svelte';
 
 afterEach(() => {
+  confirm.answer(false);
   localStorage.removeItem('boite:drawer-tab');
   document.body.innerHTML = '';
 });
@@ -70,6 +72,10 @@ test('the board puts each card in its column, starts a /goal2 for a card put in 
     const before = new Set(store.threads.map(thread => thread.id));
     const calls = vi.spyOn(client, 'call');
     await pick('Export invoices as CSV', 'move:doing');
+    expect(calls.mock.calls.some(([method]) => method === 'threads.create')).toBe(false);
+    expect(confirm.current?.body).toContain('echo-1');
+    expect(confirm.current?.body).toContain('review');
+    confirm.answer(true);
     await settle();
     // The fake agent claims at once, so its goal may already be under review.
     expect(texts('todo')).not.toContain('Export invoices as CSV');
@@ -99,6 +105,11 @@ test('the board puts each card in its column, starts a /goal2 for a card put in 
     expect(todo.classList.contains('over')).toBe(true);
     todo.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
     await settle();
+    expect(texts('doing')).toContain('Dark theme for the settings page');
+    expect(confirm.current?.altLabel).toBe('Detach and keep running');
+    confirm.answer('alt');
+    await settle();
+    expect(calls.mock.calls.some(([method]) => method === 'turns.stop')).toBe(false);
     expect(texts('todo')).toContain('Dark theme for the settings page');
     expect((await client.call('todos.list', { threadId: 't-trace' })).find(entry => entry.id === 'board-todo-3')!.goalThreadId).toBeNull();
   } finally {
@@ -127,12 +138,79 @@ test('a start that loses to another device leaves no stray conversation, and a c
     const dark = card('Dark theme for the settings page');
     expect(dark.closest('[data-column]')!.getAttribute('data-column')).toBe('doing');
     expect(dark.querySelector('[data-testid=board-card-state]')!.textContent).toBe('Goal not running');
+    await client.call('delegation.configure', { threadId: 't-board-dark', config: { enabled: true, paused: false, profiles: [
+      { id: 'check', name: 'Reviewer', providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null }
+    ] } });
     await pick('Dark theme for the settings page', 'resume');
+    expect(confirm.current?.body).toContain('echo-1 will review');
+    expect(confirm.current?.body).toContain('claude-opus-5-5');
+    confirm.answer(true);
+    await settle();
     expect((await client.call('threads.get', { threadId: 't-board-dark' })).activity?.goal).toMatchObject({ objective: 'Dark theme for the settings page', review: { maxRounds: 5 } });
     expect(card('Dark theme for the settings page').querySelector('[data-testid=board-card-state]')?.textContent).not.toBe('Goal not running');
   } finally {
     unmount(component);
   }
+});
+
+test('dropping a card can be cancelled before creating a conversation', async () => {
+  const { store, client } = await ready();
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  try {
+    await settle();
+    const calls = vi.spyOn(client, 'call');
+    card('Export invoices as CSV').dispatchEvent(new Event('dragstart', { bubbles: true }));
+    document.querySelector('[data-column=doing]')!.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(confirm.current?.body).toContain('echo-1');
+    confirm.answer(false);
+    await settle();
+    expect(texts('todo')).toContain('Export invoices as CSV');
+    expect(calls.mock.calls.some(([method]) => method === 'threads.create')).toBe(false);
+    await pick('Export invoices as CSV', 'move:doing');
+    expect(confirm.current?.body).toContain('echo-1');
+    store.openThread!.model = 'changed-elsewhere';
+    confirm.answer(true);
+    await settle();
+    expect(calls.mock.calls.some(([method]) => method === 'threads.create')).toBe(false);
+  } finally { unmount(component); }
+});
+
+test.each(['refused', 'busy', 'pending', 'review', 'turn'])('returning a card to To do waits for Stop (%s)', async outcome => {
+  const { store, client } = await ready({ principal: 'session' });
+  HTMLElement.prototype.scrollTo = () => {};
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: true } });
+  try {
+    let threadId = outcome === 'review' ? 't-board-scroll' : 't-board-dark';
+    const todoId = outcome === 'review' ? 'board-todo-4' : outcome === 'turn' ? 'board-todo-1' : 'board-todo-3';
+    if (outcome === 'turn') {
+      // The demo's dark card has a static running badge. Start a real fake
+      // turn here so the successful Stop also exercises the scheduler.
+      threadId = (await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' })).id;
+      await client.call('todos.update', { threadId: 't-trace', todoId, goalThreadId: threadId });
+      await client.call('turns.start', { threadId, prompt: '[permission]' });
+    }
+    await settle();
+    const text = store.todos['p-boite']!.find(todo => todo.id === todoId)!.text;
+    const call = client.call.bind(client);
+    const calls = vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+      if (method === 'turns.stop' && outcome === 'refused') throw new Error('Stop refused');
+      if (method === 'turns.stop' && outcome === 'pending') return { stopped: true, pending: 1 };
+      return call(method, params);
+    });
+    await pick(text, 'move:todo');
+    expect(confirm.current?.confirmLabel).toBe('Stop and move');
+    confirm.answer(true);
+    await vi.waitFor(() => {
+      flushSync();
+      if (outcome === 'review' || outcome === 'turn') expect(texts('todo')).toContain(text);
+      else expect(store.error).toContain(outcome === 'refused' ? 'Stop refused' : 'still linked');
+    });
+    expect(calls.mock.calls).toContainEqual(['turns.stop', { threadId }]);
+    const linked = (await client.call('todos.list', { threadId: 't-trace' })).find(todo => todo.id === todoId);
+    expect(linked?.goalThreadId).toBe(outcome === 'review' || outcome === 'turn' ? null : threadId);
+    if (outcome === 'review') expect((await client.call('threads.get', { threadId })).activity?.goal?.status).toBe('paused');
+  } finally { unmount(component); }
 });
 
 test('a phone swipes the board one column a screen, a dot per column, and reaches it from a paired device', async () => {

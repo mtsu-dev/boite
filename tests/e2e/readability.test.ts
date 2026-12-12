@@ -57,13 +57,16 @@ test('connecting another machine keeps thread rows at their single-machine heigh
   expect(await height()).toBeCloseTo(single, 1);
   // In Projects the header names the machine; a row repeating it would only take room from the title.
   expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('thread-row')}')).every(e => !e.querySelector('.machine'))`)).toBe(true);
-  // Every header carries its machine's icon, named in its tooltip and for screen readers, never in words.
+  // The icon stays compact. Both machines have projects of the same names, so their labels follow the titles.
   expect(await page.evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll('${id('project-row')}'));
     const builder = rows.filter(e => e.title.endsWith(' · Builder'));
     return builder.length > 0 && builder.length < rows.length && rows.every(e => {
       const host = e.querySelector('${id('project-host')}[title]');
-      return !!host && host.textContent.trim() === '' && (builder.includes(e) ? host.getAttribute('aria-label') === 'Builder' : host.getAttribute('aria-label') !== 'Builder');
+      const label = e.querySelector('${id('project-host-name')}');
+      return !!host && host.textContent.trim() === '' && !!label && label.textContent === host.getAttribute('aria-label')
+        && label.getBoundingClientRect().left >= e.querySelector('.name').getBoundingClientRect().right
+        && (builder.includes(e) ? label.textContent === 'Builder' : label.textContent !== 'Builder');
     });
   })()`)).toBe(true);
   // The project's tile leads its header, the machine after it; under the keyboard (or a mouse) the tile gives way to the fold chevron.

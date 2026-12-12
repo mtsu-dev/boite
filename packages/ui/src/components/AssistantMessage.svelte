@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Activity, Bot, FishingHook, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
+  import ProofOutput from './ProofOutput.svelte';
   import { showDecision } from '../lib/decision-tail.svelte';
   import { replyOf, repliesOf, sendAnswer, writeAnswer } from '../lib/question-reply.svelte';
   import type { Account, Message } from '@boite/contracts';
@@ -226,6 +227,7 @@
     <!-- Narration is a class, not another branch: the paragraphs already drawn stay the same nodes when a step arrives after them. -->
     <div class="part" class:narration={narrated} data-kind={part.type} data-testid={narrated ? 'narration' : undefined}>
       {#if part.type === 'text'}
+        {#if part.proof && !sliced?.start}<ProofOutput {store} {threadId} source={part.proofSource} />{/if}
         {#if message.role === 'system'}
           <div class="system-event" data-testid="message-system" role="note" aria-label={strings.chat.system}>
             <Activity size={14} strokeWidth={1.75} aria-hidden="true" />

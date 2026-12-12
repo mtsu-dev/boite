@@ -195,7 +195,10 @@ cancellation before spawning, and queue time counts against an explicit timeout.
 With `worktree: {}`, `threads.create` records the reservation and reserves the
 branch ref at the project's default branch commit before running `git worktree
 add` and writing the thread. Boite checks the remote's default branch with a
-short timeout and falls back to the corresponding local branch when offline.
+short timeout. Offline it compares the cached remote tip to the local tip.
+It prefers the cached tip if the local branch is missing or strictly behind.
+Otherwise it keeps the local tip. The thread records the starting commit and
+any fallback branch and divergence in `worktreeStart`.
 Checkout runs with `-c checkout.workers=0` (one checkout worker per core) unless
 the repository's or the user's git config sets `checkout.workers`; the core
 reads that once per repository. The temporary branch is `boite/wt-<id>`, unless explicitly named;

@@ -212,6 +212,8 @@ export interface ThreadSummary {
   branch: string | null;
   /** Only automatically created temporary branches may be named by the title model. */
   branchNamingPending?: boolean;
+  /** Original commit of a new worktree. A fallback means Git could not refresh the remote default. */
+  worktreeStart?: { commit: string; fallback?: string; diverged?: boolean } | null;
   permissionMode: PermissionMode;
   status: ThreadStatus;
   /**
@@ -282,6 +284,8 @@ export interface ThreadSummary {
   /** Working or asking subagents on other machines. Null clears a previously reported wait. */
   remoteSubagents?: WorkingChildren | null;
   unread: boolean;
+  /** First reply that finished away from the reader, until the conversation is opened. */
+  firstUnreadMessageId?: MessageId;
   archived: boolean;
   /** Kept above the other threads of its project in the sidebar, whatever runs. */
   pinned: boolean;

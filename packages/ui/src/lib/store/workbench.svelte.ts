@@ -19,7 +19,7 @@ import type {
   ThreadResources,
   Todo
 } from '@boite/contracts';
-import { RpcErrorCode, TRACE_LIMIT } from '@boite/contracts';
+import { RpcErrorCode, threadBusy, TRACE_LIMIT } from '@boite/contracts';
 import { untrack } from 'svelte';
 import { strings } from '../strings';
 import { RpcFailure } from '../rpc-error';
@@ -283,10 +283,39 @@ export class Workbench {
   async updateTodo(
     threadId: ThreadId,
     todoId: string,
-    patch: { status?: Todo['status']; text?: string; goalThreadId?: ThreadId | null }
-  ): Promise<void> {
-    if (!this.#mayTodos()) return;
-    return this.ctx.command('todos.update', { threadId, todoId, ...patch });
+    patch: { status?: Todo['status']; text?: string; goalThreadId?: ThreadId | null },
+    detach?: { threadId: ThreadId; stop: boolean }
+  ): Promise<boolean> {
+    const { client, clientGeneration } = this.ctx;
+    if (!client || !this.#mayTodos()) return false;
+    const current = () => this.ctx.currentClient(client, clientGeneration);
+    try {
+      if (detach) {
+        const linked = async () => {
+          const cards = await client.call('todos.list', { threadId });
+          return current() && cards.some(card => !card.shared && card.id === todoId && card.goalThreadId === detach.threadId);
+        };
+        if (!await linked()) return false;
+        if (detach.stop) {
+          // Stop also pauses the goal and its reviewer. Between turns there may
+          // be no foreground turn to stop, so verify that the goal is at rest.
+          const result = await client.call('turns.stop', { threadId: detach.threadId });
+          if (!current()) return false;
+          if (result.pending) throw new Error(strings.board.stopFailed);
+          if (!result.stopped) {
+            const thread = await client.call('threads.get', { threadId: detach.threadId, limit: 1, compactToolParts: true });
+            if (threadBusy(thread) || thread.activity?.goal?.status === 'active') throw new Error(strings.board.stopFailed);
+          }
+          // Another device may have replaced the link while Stop was pending.
+          if (!current() || !await linked()) return false;
+        }
+      }
+      await client.call('todos.update', { threadId, todoId, ...patch });
+      return current();
+    } catch (error) {
+      if (current()) this.ctx.fail(error);
+      return false;
+    }
   }
 
   async removeTodo(threadId: ThreadId, todoId: string): Promise<void> {

@@ -7,6 +7,10 @@ import { copyStreamMessageSearch, refreshStreamMessageSearch } from './message-s
 import { runWrite } from './statements.ts';
 import { copyBlobs, hydratePart, storePart, storeParts } from './part-blobs.ts';
 
+function searchable(part: MessagePart | undefined): boolean {
+  return part?.type === 'text' || part?.type === 'file' || part?.type === 'artifact' || part?.type === 'image';
+}
+
 const DELTA_WINDOW_MS = 16;
 /** The shortest wait before a streaming message's parts are written to its row. */
 const PERSIST_MS = 500;
@@ -52,6 +56,8 @@ interface PendingDelta {
 interface OpenMessage {
   message: Message;
   dirty: boolean;
+  /** A replacement can also remove the last searchable part. */
+  searchDirty?: boolean;
   /**
    * Each part's stored JSON as last committed, to the row or to
    * `streaming_parts`, cleared when that part changes, so a write stores only
@@ -164,14 +170,12 @@ export class StreamBuffer {
         }
         const json = [...entry.json];
         const { id, threadId } = entry.message;
-        let textChanged = false;
         entry.message.parts.forEach((part, index) => {
           if (json[index] !== undefined) return;
-          if (part.type === 'text') textChanged = true;
           json[index] = storePart(this.#db, entry.message, index, part);
           runWrite(this.#db, UPSERT_SIDE, id, index, threadId, json[index]);
         });
-        if (textChanged) refreshStreamMessageSearch(this.#db, id, searchableMessageText(entry.message));
+        if (entry.searchDirty) refreshStreamMessageSearch(this.#db, id, searchableMessageText(entry.message));
         written.push([entry, json, false]);
       }
       if (hook !== null) committed = hook.write();
@@ -185,6 +189,7 @@ export class StreamBuffer {
     // Clean only once committed: a rolled-back write stays dirty for the next try.
     for (const [entry, json, whole] of written) {
       entry.dirty = false;
+      entry.searchDirty = false;
       entry.json = json;
       entry.side = !whole;
       if (whole) entry.rowAt = now;
@@ -271,6 +276,7 @@ export class StreamBuffer {
       const current = open.message.parts[partIndex];
       if (current !== undefined && samePart(current, part)) return;
       padInPlace(open.message.parts, partIndex);
+      open.searchDirty ||= searchable(current) || searchable(part);
       open.message.parts[partIndex] = part;
       open.json[partIndex] = undefined;
       if (isNativeAgentPart(part)) this.#journal.markNativeAgents(messageId, open.message.threadId);
@@ -298,6 +304,7 @@ export class StreamBuffer {
     if (open !== undefined) {
       padInPlace(open.message.parts, partIndex);
       appendText(open.message.parts, partIndex, text);
+      open.searchDirty ||= open.message.parts[partIndex]?.type === 'text';
       open.json[partIndex] = undefined;
       this.#markDirty(open);
       return;
@@ -377,6 +384,7 @@ export class StreamBuffer {
     // A write inside a caller's transaction is not committed yet: it stays dirty.
     if (!this.#db.inTransaction) {
       entry.dirty = false;
+      entry.searchDirty = false;
       entry.json = parts;
       entry.side = false;
       entry.rowAt = Date.now();

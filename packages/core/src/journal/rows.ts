@@ -47,9 +47,11 @@ export interface ThreadRow {
   cwd: string;
   branch: string | null;
   branch_naming_pending?: number;
+  worktree_start?: string | null;
   permission_mode: string;
   status: string;
   unread: number;
+  first_unread_message_id?: string | null;
   interruption_read_at?: number | null;
   agent_done_at?: number | null;
   archived: number;
@@ -152,9 +154,11 @@ export function toThread(row: ThreadRow): ThreadSummary {
     cwd: row.cwd,
     branch: row.branch,
     branchNamingPending: row.branch_naming_pending === 1,
+    ...(row.worktree_start ? { worktreeStart: parseJson<ThreadSummary['worktreeStart']>(row.worktree_start, 'threads.worktree_start') } : {}),
     permissionMode: row.permission_mode as ThreadSummary['permissionMode'],
     status: row.status as ThreadSummary['status'],
     unread: row.unread !== 0,
+    ...(row.unread && row.first_unread_message_id ? { firstUnreadMessageId: row.first_unread_message_id } : {}),
     ...(row.interruption_read_at != null ? { interruptionReadAt: row.interruption_read_at } : {}),
     archived: row.archived !== 0,
     ...(row.done_at != null ? { doneAt: row.done_at } : {}),

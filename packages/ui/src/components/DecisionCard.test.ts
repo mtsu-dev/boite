@@ -50,10 +50,16 @@ test('a refused answer gives the pair back', async () => {
 });
 
 test('an answered card folds to one row that says what the owner chose', () => {
-  render({ answer: { optionIds: ['later'] }, pending: false });
+  const respond = render({ answer: { optionIds: ['later'] }, pending: false });
   const row = document.querySelector('[data-testid="decision-card"]')!;
   expect([row.getAttribute('data-state'), row.getAttribute('data-outcome')]).toEqual(['answered', 'later']);
   expect(row.querySelector('[data-testid="decision-verdict"]')!.textContent).toBe('Not yet');
   expect(row.querySelector('[data-testid="decision-lines"]')).toBeNull();
-  expect(row.getAttribute('title')).toContain('- git push origin fix/login');
+  const toggle = row.querySelector<HTMLButtonElement>('button')!;
+  toggle.click();
+  flushSync();
+  expect([...row.querySelectorAll('[data-testid=decision-lines] li')].map(li => li.textContent)).toEqual(decision.lines);
+  expect(row.querySelector('[data-testid=decision-not-done]')!.textContent).toContain(decision.notDone);
+  expect(row.querySelector('.decision-actions')).toBeNull();
+  expect(respond).not.toHaveBeenCalled();
 });

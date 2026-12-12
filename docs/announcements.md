@@ -21,8 +21,8 @@ title bar, beside Settings.
   The link opens in your browser. Press it again to fold it.
 - A message stays until you dismiss it, as an update stays until you read it:
   the cross at the end of its first line (it shows when you point at the card,
-  always on a phone), or Mark all as read for every message and update at
-  once. A dismissed message leaves Activity on every device paired with the
+  always on a phone), or Mark news as read for all the news at once.
+  A dismissed message leaves Activity on every device paired with the
   same Boite, and the dot goes away once none is left.
 - With no messages or version history left, the section disappears.
 
@@ -31,7 +31,7 @@ title bar, beside Settings.
 When a build includes notes, up to two changes appear under its Nightly
 date or Release number. Expand the list to see the rest by topic. The cross
 hides the note immediately. For a few seconds, press Undo to bring it back.
-Mark all as read also clears the note.
+Mark news as read also clears the note.
 
 Notes open in English. In the French interface, press Traduire on the
 note to read it in French. Original switches back. This works in History

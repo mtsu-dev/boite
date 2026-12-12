@@ -89,6 +89,26 @@ function branches(project: { path: string }): string[] {
 }
 
 describe('worktrees.list', () => {
+  test('overlapping list requests share a git failure and the next request reads again', async () => {
+    const project = await repoProject();
+    const sweep = new WorktreeSweep(harness.core);
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    let attempts = 0;
+    const spy = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, command, args, options) => {
+      if (command === 'git' && args.includes('worktree') && args.includes('list') && ++attempts === 1) {
+        return spawn(scope, command, ['--git-dir=/nonexistent', ...args], options);
+      }
+      return spawn(scope, command, args, options);
+    });
+    try {
+      const results = await Promise.allSettled([sweep.list(project.id), sweep.list(project.id)]);
+      expect(attempts).toBe(1);
+      expect(results.map(row => row.status)).toEqual(['rejected', 'rejected']);
+      expect(await sweep.list(project.id)).toEqual([]);
+      expect(attempts).toBe(2);
+    } finally { spy.mockRestore(); }
+  });
+
   test('reports each linked worktree with what removing it would lose, never the main checkout', async () => {
     const project = await repoProject();
     const clean = addWorktree(project, 'clean');

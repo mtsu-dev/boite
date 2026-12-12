@@ -991,6 +991,72 @@ test('a window opened around the reader pages down as they reach its bottom, and
   expect(thread.messages.some((message) => message.id === 'm-long-100')).toBe(false);
 });
 
+test('opening an unread thread beyond the last page loads the first unread reply', async ({ ready }) => {
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  await live.open('t-long');
+  await live.open('t-trace');
+  live.threads = live.threads.map(row => row.id === 't-long' ? { ...row, unread: true, firstUnreadMessageId: 'm-long-101' } : row);
+  await live.open('t-long');
+  expect(live.openThread!.messages.some(message => message.id === 'm-long-101')).toBe(true);
+  expect(live.messagesAfter).not.toBeNull();
+  const messages = live.openThread!.messages;
+  stubLayout((messages.length + 81) * ESTIMATE);
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+  await settle();
+  const box = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  box.dispatchEvent(new Event('scroll'));
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=unread-divider]')?.closest('article')?.dataset.mid).toBe('m-long-101'));
+  expect(document.querySelector('[data-testid=jump-to-latest]')?.textContent?.trim()).toBe(strings.chat.jumpToLatest);
+});
+
+test('opening an unread thread marks the first reply, not the prompt or the last reply', async ({ ready }) => {
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  const reply = { ...thread(1)[0]!, id: 'm-first', turnId: 'reply' };
+  live.threads = live.threads.map(row => row.id === 't-long' ? { ...row, unread: true, firstUnreadMessageId: reply.id } : row);
+  await live.open('t-long');
+  const messages = [...thread(8), { ...reply, id: 'prompt', role: 'user' as const }, reply, { ...reply, id: 'next', turnId: 'later' }];
+  stubLayout(messages.length * ESTIMATE);
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+  await settle();
+  const marker = document.querySelector('[data-testid=unread-divider]');
+  expect(marker?.closest('article')?.dataset.mid).toBe(reply.id);
+  const box = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  box.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 })); await settle();
+  expect(document.querySelector('[data-testid=unread-divider]')).toBeNull();
+});
+
+test('the first new message keeps one divider until the reader reaches the end, even after reopening', async ({ ready }) => {
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  await live.open('t-long');
+  live.openThread!.messages = thread(10);
+  live.openThread!.messagesBefore = null;
+  const messages = live.openThread!.messages;
+  stubLayout(messages.length * ESTIMATE);
+  const show = () => mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+  running = show(); await settle();
+  const scroll = async (distance: number) => {
+    const box = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+    box.scrollTop = scrollHeight - VIEW_HEIGHT - distance;
+    box.dispatchEvent(new Event('scroll')); await settle();
+  };
+  await scroll(180);
+  const add = async (id: string) => {
+    messages.push({ ...JSON.parse(JSON.stringify(messages.at(-1)!)), id });
+    scrollHeight += ESTIMATE; await settle();
+  };
+  await add('first-new'); await add('second-new');
+  const marked = () => [...document.querySelectorAll('[data-testid=unread-divider]')].map(d => d.closest('article')?.dataset.mid);
+  expect(marked()).toEqual(['first-new']);
+  await unmount(running); running = show(); await settle();
+  expect(marked()).toEqual(['first-new']);
+  await scroll(35);
+  expect(marked()).toEqual(['first-new']);
+  await scroll(0);
+  expect(marked()).toEqual([]);
+  await scroll(180); await add('third-new');
+  expect(marked()).toEqual(['third-new']);
+});
+
 test('what arrives while the reader is scrolled up is counted on the way back, and the count clears at the bottom', async ({ ready }) => {
   window.localStorage.clear();
   const { store: live } = await ready({ delayMs: 0, long: true });

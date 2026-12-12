@@ -495,7 +495,7 @@ export class FakeContext {
       wake: (threadId, prompt, operation, label) => this.startTurn(threadId, prompt, [], operation, undefined, undefined, [], false, label),
       thread: threadId => this.threads.get(threadId),
       project: projectId => this.projects.some(project => project.id === projectId && !project.archived),
-      settle: threadId => { const thread = this.threads.get(threadId); if (thread?.unread) { thread.unread = false; this.touch(thread); } },
+      settle: threadId => { const thread = this.threads.get(threadId); if (thread?.unread) { thread.unread = false; delete thread.firstUnreadMessageId; this.touch(thread); } },
       waiting: threadId => [...this.pendingQuestions.values()].some(q => q.request.threadId === threadId) || [...this.pendingPermissions.values()].some(p => p.request.threadId === threadId),
       question: threadId => {
         const ask = [...this.pendingQuestions.values()].find(q => q.request.threadId === threadId)?.request;

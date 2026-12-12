@@ -127,6 +127,11 @@ export const fr: Translation = {
     diffAdded: '+{count}',
     diffRemoved: '−{count}',
     noOutput: 'Aucune sortie',
+    proofDone: 'Commande terminée',
+    proofError: 'Échec de la commande',
+    proofUnknown: 'État de la commande inconnu',
+    proofUnavailable: 'Impossible de charger la sortie enregistrée.',
+    unreadDivider: 'Nouveaux messages',
     toolExitCode: 'Code de sortie {code}',
     /** A failed step's mark when no exit code says more. */
     toolFailed: 'Échec',

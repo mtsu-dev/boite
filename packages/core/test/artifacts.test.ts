@@ -100,7 +100,7 @@ test('agent CLI publishes a real command result and its capture with the verific
   expect([sent.code, sent.err]).toEqual([0, '']);
   const message = JSON.parse(sent.out);
   expect(message.parts).toEqual([
-    { type: 'text', text: expect.stringContaining(`${line}\n`), proof: true },
+    { type: 'text', text: expect.stringContaining(`${line}\n`), proof: true, proofSource: { messageId: call.id, toolId: tool.toolId, status: 'done' } },
     expect.objectContaining({ type: 'file', name: 'desktop.png' }),
   ]);
   expect(message.parts[0].text).toContain(`Windows reste à vérifier. ${secretMask('PROOF_VALUE')}`);
@@ -109,6 +109,12 @@ test('agent CLI publishes a real command result and its capture with the verific
   await waitFor(() => published.has(message.id));
   expect(published.get(message.id)?.parts).toEqual(message.parts);
   expect(turnResult(harness.core, finished)).toBe(answer);
+  const fork = await client.call('threads.fork', { threadId, messageId: message.id });
+  const copied = (await client.call('threads.get', { threadId: fork.id })).messages.at(-1)?.parts[0];
+  if (copied?.type !== 'text' || !copied.proofSource) throw new Error('Missing copied proof');
+  const { messageId, toolId } = copied.proofSource;
+  expect(messageId).not.toBe(call.id);
+  expect((await client.call('messages.toolOutput', { threadId: fork.id, messageId, toolId })).output).toBe(tool.output);
 });
 
 test('refuses unrelated threads, outside paths, missing files, directories and oversized data', async () => {

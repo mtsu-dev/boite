@@ -23,7 +23,8 @@ The board needs a core that sends `features.projectBoard` in its hello.
 | In review   | a goal whose reviewer is reading, and `claimed` cards that wait for the user |
 | Done        | cards the user confirmed |
 
-A card put in In progress starts a new conversation of the project with the
+Before starting work from a card, both drag and menu actions show the worker
+and reviewer models and ask for confirmation. Confirming starts a conversation with the
 card's text as a `/goal2` objective. It runs on the agent, account, model,
 effort and mode of the thread the board is open in, and in a worktree of its
 own when that thread has one. The card is linked first (`todos.update`
@@ -48,7 +49,8 @@ a removed conversation stops showing until a restore brings it back. A card in
 progress whose conversation has no goal, a start cut short or a goal removed
 there, reads "Goal not running" and its menu starts the goal again.
 
-Moving a card to To do unlinks its conversation, which goes on by itself. In
+Moving a card to To do unlinks its conversation. If work is active, the user
+can keep it running or stop it first. A failed stop keeps the link. In
 review sets `claimed`, Done sets `done`, In progress on a linked card sets
 `open`.
 

@@ -53,7 +53,7 @@
   import { compareEntries, compareRecent } from '../lib/thread-order';
   import { rowPlaces, type RowPlace } from '../lib/row-place';
   import { feedWhere } from '../lib/feed-row';
-  import { hostName } from '../lib/machine-host';
+  import { hostMark, hostName, projectHomonyms } from '../lib/machine-host';
   import { activityFeed, feedGroups, storeNeeds, type FeedKind, type FeedVerb } from '../lib/activity-feed';
   import { tabHeader } from '../lib/tab-header.svelte';
   import EmptyState from './EmptyState.svelte';
@@ -161,6 +161,7 @@
   let place = $derived(store.pairingRequired ? strings.mobile.pairingRequired : store.connection === 'ready' ? (machine ? machineName(machine) : strings.mobile.computer) : strings.connection[store.connection]);
   let project = $derived(store.openProject ?? store.projects.find(p => p.archived !== true));
   let groups = $derived(projectView.sorted(machines.flatMap(machine => machine.store.projects.filter(project => !project.archived).map(project => ({ machine, project })))));
+  const homonyms = $derived(projectHomonyms(groups));
   /** The thread list on screen, with projects to show: its header names its two views. */
   let threadViews = $derived(headerList === 'threads' && store.page === 'chat' && !recover && groups.length > 0);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold, as on the desktop. */
@@ -418,6 +419,7 @@
     {#if listScreen === 'threads' && workspace.view === 'projects'}
       {#snippet projectRows(projects: ProjectEntry[])}
       {#each projects as group (projectKey(group))}
+        {@const projectHost = homonyms.has(projectName(group.project)) ? hostMark(group.machine.label, group.machine.store.connection) : hostName(group.machine, machines, home?.id)}
         {@const groupRows = rowsByProject.get(group.machine.id)?.get(group.project.id) ?? []}
         {@const workingOpen = projectGroupOpen(group, 'working')}
         {@const doneOpen = archiveCount(group.project, 'done') > 0 && (doneFilter.shown || projectGroupOpen(group, 'done'))}
@@ -440,7 +442,7 @@
                  A search lists every match, folded or not, as the desktop's search does: the header folds again once it is cleared. -->
             <h2><button type="button" class="ghost project-toggle" data-testid="mobile-project-toggle" aria-expanded={!folded} aria-controls="{controls}-body" disabled={!!query}
               onclick={() => toggleProject(group, { working: workingRows.map(row => row.thread), attention: attentionRows.map(row => row.thread) }, drafts.length)}>
-              <ProjectTile project={group.project} store={group.machine.store} /><span class="name">{projectName(group.project)}</span>{#if folded}<ProjectThreadCount entry={group} />{/if}<span class="fold-caret" class:open={!folded} aria-hidden="true"><ChevronRight size={16} /></span>{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && workingRows.length === 0}<ProjectRollup {rollup} />{/if}{#if hostName(group.machine, machines, home?.id)}<MachinePlace host={{ ...hostName(group.machine, machines, home?.id)!, away: false }} dim={group.machine.store.connection !== 'ready'} testid="mobile-project-host" />{/if}
+              <ProjectTile project={group.project} store={group.machine.store} /><span class="name">{projectName(group.project)}</span>{#if folded}<ProjectThreadCount entry={group} />{/if}<span class="fold-caret" class:open={!folded} aria-hidden="true"><ChevronRight size={16} /></span>{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && workingRows.length === 0}<ProjectRollup {rollup} />{/if}{#if projectHost}<MachinePlace host={{ ...projectHost, away: false }} dim={group.machine.store.connection !== 'ready'} testid="mobile-project-host" />{/if}
             </button></h2>
             <ProjectThreadCounters entry={group} working={group.machine.store.threadsOf(group.project.id).filter(thread => workingThread(group.machine.store, thread)).length} waiting={waitingHere} failed={needsHere.failed} listed={attentionRows.filter(row => needsYou(threadState(row.thread, rowAsks(row.machine.store, row.thread.id)))).length} {controls} collapsed={folded} searching={!!query} away={group.machine.store.connection !== 'ready'} />
             {#if projectView.order === 'manual'}
@@ -507,11 +509,10 @@
       {@const needsCount = needs.length + (asked ? inbox.contacts : 0)}
       <!-- The section's number is the tab's badge: its top rows (a sub-agent counts on its parent) and what contacts ask. -->
       <!-- The amber dot beside "Needs you", as on the desktop page; only updates left, one line says nothing waits. -->
-      <!-- The first line carries Mark all as read on its right, whichever line it is, as on the desktop page. -->
       {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
         {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="feed-count">{count(needsCount)}</span></h2>
         {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
-        <MarkAllRead rows={rows.map(row => ({ machine: row.machine, thread: row.thread, kind: row.kind ?? null }))} news={!query} />
+        <MarkAllRead rows={rows.map(row => ({ machine: row.machine, thread: row.thread, kind: row.kind ?? null }))} news={false} />
       </div>{/if}
       <div class="feed-tiles">{#if asked && ContactInboxRows}<ContactInboxRows {store} />{/if}<WindowList items={needs} keyOf={group => JSON.stringify([group.row.machine.id, group.row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('activity')}>
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
@@ -552,8 +553,7 @@
     {/if}
     {#if listScreen === 'activity' && !query}
       <!-- The Boite team's news after it all, under the updates, as on the desktop page; a search lists threads only. -->
-      <!-- With no line above it, its heading carries Mark all as read, as the feed's first line does. -->
-      <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll={rows.length === 0 && !(ContactInboxRows && contactsShownAnywhere(store) && inbox.contacts > 0)} />{/snippet}</Deferred>
+      <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll />{/snippet}</Deferred>
     {/if}
     {/if}
   </section>
@@ -697,7 +697,7 @@
     /* A section's name over its rows, from the rows' edge; the second stands off the first. */
     .feed-section { margin: 8px 12px 4px; }
     .feed-head ~ .feed-section { margin-top: 20px; }
-    /* The first line and Mark all as read on its right edge; the button keeps the line's height. */
+    /* The first line and the filing action on its right edge; the button keeps the line's height. */
     .feed-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: var(--control-sm); margin: 8px 6px 4px 0; }
     .feed-head > :is(.feed-section, .all-done) { margin-block: 0; min-width: 0; }
     /* The section's count, the tab badge's number: amber marks it, the word stays grey. */

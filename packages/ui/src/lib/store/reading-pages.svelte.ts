@@ -21,6 +21,9 @@ export function publishSearchJump(store: Store, thread: Thread, match: SearchJum
 export interface ReadingPosition {
   top: number;
   pinned: boolean;
+  /** Preserve the divider independently of the visible row and the thread list's unread dot. */
+  seenLast?: MessageId | null;
+  firstUnreadMessageId?: MessageId;
   heights: Map<string, number>;
   /**
    * The message at the top of the reader's view, what the core is asked the

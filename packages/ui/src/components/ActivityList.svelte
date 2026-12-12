@@ -68,11 +68,10 @@
 <section class="activity-page" data-testid="activity-list" aria-label={strings.mobile.activity} tabindex="-1" bind:this={page}>
   <div class="column">
     <!-- The section names the mark its rows wear: the amber dot beside "Needs you", learned together. -->
-    <!-- The first line carries Mark all as read on its right, whichever line it is. -->
     {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
       {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="count">{count(needsCount)}</span></h2>
       {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
-      <MarkAllRead {rows} />
+      <MarkAllRead {rows} news={false} />
     </div>{/if}
     {#if ContactInboxRows && contactsShownAnywhere(store)}<ContactInboxRows {store} />{/if}
     {#each needs as { row, helpers } (`${row.machine.id}:${row.thread.id}`)}<ActivityRow {row} {helpers} {now} />{/each}
@@ -86,7 +85,7 @@
     {/if}
     <!-- The Boite team's news after it all, under the updates: read, not answered, so outside Needs you, and dismissed
          as the updates are (ActivityNews.svelte). -->
-    <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll={needsCount === 0 && rows.length === 0} />{/snippet}</Deferred>
+    <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll />{/snippet}</Deferred>
   </div>
 </section>
 
@@ -117,7 +116,7 @@
   /* From the rows' tile edge (ThreadCard's compact 10 px). */
   h2 { margin: 0 0 var(--space-2) 10px; }
   .feed-head ~ h2 { margin-top: var(--space-6); }
-  /* The first line and Mark all as read on its right edge, centred on the line's words. */
+  /* The first line and the filing action on its right edge, centred on the line's words. */
   .feed-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; min-height: var(--control-sm); margin-bottom: var(--space-2); }
   .feed-head > :is(h2, .all-done) { margin-bottom: 0; }
   .feed-head:has(> .all-done) { margin-bottom: var(--space-4); }

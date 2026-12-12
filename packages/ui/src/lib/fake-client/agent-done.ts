@@ -67,6 +67,7 @@ export function applyWaitingDone(ctx: FakeContext, threadId: ThreadId): void {
 /** The user read the thread's answer: a Done its agent asked for follows, as on the core; a refusal drops it. */
 export function markThreadRead(ctx: FakeContext, thread: Thread): void {
   thread.unread = false;
+  delete thread.firstUnreadMessageId;
   ctx.touch(thread);
   readAgentDone(ctx, thread);
 }

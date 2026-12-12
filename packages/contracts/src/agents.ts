@@ -355,6 +355,8 @@ export interface WorkFolderCount { files: number; bytes: number; more: boolean }
  * confirmation the owner reads before the click. Nothing is written.
  */
 export interface AgentMovePreview {
+  /** The source owner's list only. The destination receives a count in left. */
+  threadTitles?: string[];
   /**
    * Its brain folder, which goes whole and byte for byte to a machine with
    * `features.botMoveBrain`: every file, counted by kind. `files` and `bytes`

@@ -188,7 +188,7 @@ test('the history stays after the note is hidden; opening a note there marks not
   expect(marks(calls)).toEqual([]);
 });
 
-test('the move to Release stays first, then the note, then the news; Mark all as read clears the note with them', async ({ ready }) => {
+test('the move to Release stays first, then the note, then the news; Mark news as read clears the note with them', async ({ ready }) => {
   history.replaceState(null, '', '/?announcements=versions');
   const moved = { at: '2026-12-04T09:00:00Z', from: '2.0.0-nightly.20261203.1', seen: false };
   appUpdater.snapshot = { phase: 'current', currentVersion: '2.0.0', currentChannel: 'stable', channel: 'stable', version: null, notes: null,
