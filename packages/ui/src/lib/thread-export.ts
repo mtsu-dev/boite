@@ -55,7 +55,8 @@ export async function loadAllThreadMessages(
   features?: CoreInfo['features'],
   onProgress?: (progress: ExportProgress) => void,
 ): Promise<Message[]> {
-  const pageFlags = features
+  // The export writes reasoning whole or not at all: never its page preview (`compactThinking`).
+  const { compactThinking: _preview, ...pageFlags } = features
     ? lightPageFlags(features)
     : ({ compactImages: true, compactFiles: true, compactTools: true, compactToolParts: true } as const);
   const omitTools = options

@@ -1,5 +1,5 @@
 import type { ModelInfo, ProviderDescriptor, QuotaResetOutcome } from '@boite/contracts';
-import { modelCapabilities } from '../model-capabilities.ts';
+import { inputModalitiesOf, modelCapabilities } from '../model-capabilities.ts';
 import pkg from '../../../package.json';
 import { messageOf, unavailable } from '../../errors.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
@@ -35,10 +35,14 @@ function modelsFrom(provider: ProviderDescriptor, data: CodexModel[]): ModelInfo
     const id = entry.id;
     if (typeof id !== 'string' || id.length === 0 || seen.has(id)) continue;
     seen.add(id);
+    // A server that lists the model's inputs without `image` refuses an image
+    // to it: say so before the turn, as for any model that reads none.
+    const inputs = inputModalitiesOf({ ...entry });
     models.push({
       id,
       name: entry.displayName ?? id,
       default: entry.isDefault === true,
+      ...(inputs !== null && inputs.length > 0 && !inputs.includes('image') ? { images: false as const } : {}),
       ...modelCapabilities({ ...entry }),
     });
   }

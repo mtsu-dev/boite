@@ -89,6 +89,25 @@ test('a turn of fifty screenshots is accepted, journalled and read back, whole o
   expect((await client.call('messages.attachment', { threadId, messageId: light.id, partIndex: last.partIndex })).data).toBe(images.at(-1)!.data);
 }, 60_000);
 
+test('only the media kinds and formats a turn carries go natively, each still named as a file with what it was sent as', () => {
+  const sound: FileAttachment = { kind: 'file', name: 'memo.ogg', mimeType: 'audio/ogg', data: Buffer.from('OggS-sound').toString('base64') };
+  const clip: FileAttachment = { kind: 'file', name: 'clip.mp4', mimeType: 'video/mp4', data: Buffer.from('mp4-clip').toString('base64') };
+  const lossless: FileAttachment = { kind: 'file', name: 'take.flac', mimeType: 'audio/flac', data: Buffer.from('fLaC').toString('base64') };
+  const image: Attachment = { kind: 'image', name: 'shot.png', mimeType: 'image/png', data: Buffer.from('png').toString('base64') };
+  const heard = prepareAttachments(harness.dataDir, { prompt: 'Listen', attachments: [sound, lossless, clip, file, image] }, undefined, { audio: ['wav', 'ogg'] });
+  expect(heard.attachments).toEqual([image]);
+  expect(heard.media).toEqual([{ kind: 'audio', mimeType: 'audio/ogg', name: 'memo.ogg', path: expect.any(String), data: sound.data }]);
+  expect(readFileSync(heard.media[0]!.path).toString()).toBe('OggS-sound');
+  const lines = heard.prompt.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+  expect(lines.map(line => [line.name, line.sentAs])).toEqual([['memo.ogg', 'audio'], ['take.flac', undefined], ['clip.mp4', undefined], ['report.pdf', undefined]]);
+  expect(heard.prompt).toContain('A file with `sentAs` is also in this message as that input');
+  // Nothing carried: every sound and video is a file line, under the usual note.
+  const plain = prepareAttachments(harness.dataDir, { prompt: 'Listen', attachments: [sound, clip] });
+  expect(plain.media).toEqual([]);
+  expect(plain.prompt).not.toContain('sentAs');
+  expect(plain.prompt.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line).path)).toContain(heard.media[0]!.path);
+});
+
 test('file names cannot escape storage or use Windows device names; empty files work', () => {
   for (const name of ['../../outside.txt', 'C:\\outside.txt', 'CON', 'evil:stream', 'file\nname', '..']) {
     const ref = JSON.parse(fileReference(harness.dataDir, { ...file, name, data: '' }));

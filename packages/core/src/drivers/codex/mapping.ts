@@ -1,5 +1,5 @@
 import type { AgentTask, ImageAttachment, NativeAgentUpdate, QuestionAnswer, QuestionOption, ToolStatus, Usage } from '@boite/contracts';
-import type { SessionContext, TurnContext } from '../types.ts';
+import type { MediaAttachment, SessionContext, TurnContext } from '../types.ts';
 import { stringify } from '../tool-text.ts';
 import type { CodexItem, CodexThreadOpened, CodexTokenUsage, ToolView } from './protocol.ts';
 import { AGENT_OWN_MODEL, COMMAND_TOOL_NAME, FILE_CHANGE_TOOL_NAME, SLEEP_TOOL_NAME } from './protocol.ts';
@@ -220,6 +220,15 @@ export function modelOf(ctx: SessionContext | Pick<TurnContext, 'thread' | 'turn
   const model = ctx.thread.model;
   if (model === null || model === AGENT_OWN_MODEL) return null;
   return model;
+}
+
+/**
+ * One `UserInput` per native sound: `localAudio`, the stored copy's path,
+ * which the app-server reads itself. Codex has no video input and the driver
+ * declares only `audio` (`CODEX_MEDIA`), so no video gets here.
+ */
+export function mediaInputsOf(media: readonly MediaAttachment[] = []): { type: 'localAudio'; path: string }[] {
+  return media.flatMap(entry => entry.kind === 'audio' ? [{ type: 'localAudio' as const, path: entry.path }] : []);
 }
 
 /** One `UserInput` image variant per attachment, a data URL as the app-server takes it. */

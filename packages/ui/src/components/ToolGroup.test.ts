@@ -149,3 +149,20 @@ test('a live thought whose machine goes away freezes the run clock at the last w
   flushSync();
   expect([afterCall, elapsed()]).toEqual(['8s', '6s']);
 });
+
+test('a run of finished reasoning reads the title of its last step\'s whole text, and opening that step asks for the rest', async () => {
+  const first = { type: 'thinking', text: 'Reading the driver', startedAt: 1_000, finishedAt: 2_000 } as const;
+  const last = { type: 'thinking', text: '**Reading the tests** The first words', textDeferred: true, title: 'Checking the tests', startedAt: 2_000, finishedAt: 3_000 } as const;
+  const loadThinking = vi.fn(async () => {});
+  component = mount(ToolGroup, { target: document.body, props: { parts: [first, last], isBackground: () => false, loadThinking } });
+  flushSync();
+  expect(document.querySelector('[data-testid=tool-group-label]')?.textContent).toBe('Checking the tests');
+  document.querySelector<HTMLButtonElement>('[data-testid=tool-group-toggle]')!.click();
+  flushSync();
+  const labels = [...document.querySelectorAll('[data-testid=thinking-label]')].map(label => label.textContent);
+  expect(labels).toEqual(['Reading the driver', 'Checking the tests']);
+  document.querySelectorAll<HTMLButtonElement>('[data-testid=thinking-toggle]')[1]!.click();
+  flushSync();
+  await tick();
+  expect(loadThinking).toHaveBeenCalledWith(last);
+});
