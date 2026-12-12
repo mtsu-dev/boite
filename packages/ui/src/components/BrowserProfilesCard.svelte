@@ -242,7 +242,8 @@
   li :global(.menu .trigger.ghost) { width: auto; max-width: 100%; padding: 0 8px; font-size: var(--text-sm); }
   li :global(.menu .trigger .ui-label) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .danger { color: var(--color-danger); }
-  .engine { padding: 0 8px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  /* Inline padding only: the label's block padding pays back its negative margin, or alone on a wrapped line its words cross the row's edge. */
+  .engine { padding-inline: 8px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .row-problem { flex-basis: 100%; margin: 0 0 4px; }
   form { display: flex; gap: 8px; align-items: center; margin: 0; }
   .rename { flex: 1; min-width: 0; }
