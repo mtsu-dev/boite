@@ -5,6 +5,7 @@
  * on its own.
  */
 import {
+  decodedBytes as inlineBytes,
   ATTACHMENT_MAX_BYTES,
   ATTACHMENTS_PER_TURN,
   ATTACHMENTS_TOTAL_MAX_BYTES,
@@ -33,8 +34,7 @@ export function stripDataPrefix(value: string): string {
 
 /** What a base64 body weighs once decoded, without decoding it. */
 export function decodedBytes(data: string): number {
-  const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
-  return Math.max(0, Math.floor((data.length * 3) / 4) - padding);
+  return Math.max(0, inlineBytes(data));
 }
 
 /** The file an attachment was read from on this device, so its thumbnail skips decoding the base64 again. */

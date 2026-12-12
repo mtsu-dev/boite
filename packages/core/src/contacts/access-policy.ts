@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync, type BigIntStats } from 'node:fs';
-import { contactToolMethod, TOOL_FREE_CONTEXT, type ThreadSummary, type RpcMethodName, type RpcParams, type SharedAccessAction, type SharedAccessEvent, type SharedAccessPage, type SharedFileOverride, type SharedProjectActor, type SharedSecretClass } from '@boite/contracts';
+import { uploadedFile, contactToolMethod, TOOL_FREE_CONTEXT, type ThreadSummary, type RpcMethodName, type RpcParams, type SharedAccessAction, type SharedAccessEvent, type SharedAccessPage, type SharedFileOverride, type SharedProjectActor, type SharedSecretClass } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { Connection, RpcContext } from '../router.ts';
 import { invalidParams, refused } from '../errors.ts';
@@ -110,9 +110,16 @@ export class SharedAccess {
     if (record) this.record(this.#context(record), 'tool', 'denied', 'unsupported-tool', null, record.job.id);
     throw refused('shared file policy: this tool has no enforceable shared execution boundary');
   }
+  /** Check before the first slice and again on admission, including a replay from a different thread. */
+  assertChunkedUpload(threadId: string): void {
+    const thread = this.core.threads.require(threadId);
+    if (thread.incognito || (thread.parentThreadId && this.core.journal.getThread(thread.parentThreadId)?.incognito)) throw refused('incognito conversations require inline files', { inlineOnly: 'incognito' });
+    if (this.#protected(threadId)) throw refused('shared file policy requires inline files for inspection', { inlineOnly: 'shared' });
+  }
   /** Uploaded bytes have no captured host-file identity. Secret uploads must use authorized source publication. */
   uploads(threadId: string, files: {name?: string | null; data: string}[]): void {
     if (!files.length) return;
+    if (files.some(file => uploadedFile(file.data))) this.assertChunkedUpload(threadId);
     if (letterScope(this.core, threadId).legacy) this.denyTool(threadId);
     const record = this.bound(threadId);
     if (!record) return;

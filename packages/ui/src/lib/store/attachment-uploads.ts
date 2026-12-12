@@ -1,4 +1,4 @@
-import type { Attachment } from '@boite/contracts';
+import { uploadedFile, type Attachment } from '@boite/contracts';
 import type { Client } from '../client';
 import type { StoreContext } from './context';
 import { unresolvedAssetId } from '../draft-attachments';
@@ -15,7 +15,7 @@ export class AttachmentUploads {
     for (const held of this.#entries) held.selected = false;
     const client = this.ctx.client;
     if (client && supported) for (const attachment of files) {
-      if (unresolvedAssetId(attachment)) continue;
+      if (unresolvedAssetId(attachment) || uploadedFile(attachment.data)) continue;
       let held = this.#entries.find(entry => !entry.released && this.ctx.currentClient(entry.client, entry.generation) && same(entry.attachment, attachment));
       if (!held) {
         held = { client, generation: this.ctx.clientGeneration, attachment: { ...attachment }, id: null, selected: true, pins: 0, released: false };
