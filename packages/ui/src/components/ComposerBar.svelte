@@ -438,6 +438,11 @@
     padding: var(--composer-bar-padding, 4px 8px 8px 10px);
   }
 
+  /* The recording takes the input row. Keep the mounted field and its selection for when it ends. */
+  :global(.composer:has(.record-note) > .input-wrap) { display: none; }
+  .bar:has(:global(.record-note)) { flex-wrap: wrap; }
+  .tools:has(:global(.record-note)) { order: -1; flex: 0 0 100%; position: static; min-width: 0; }
+  .tools:has(:global(.record-note)) > button { display: none; }
   .tools { display: flex; align-items: center; flex: none; gap: 8px; }
 
   .chips {

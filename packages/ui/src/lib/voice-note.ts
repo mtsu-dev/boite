@@ -3,13 +3,14 @@ import { microphoneConstraints, microphoneContext } from './microphone';
 import { SpeechRecorder } from './speech-recorder';
 import { strings } from './strings';
 
-export type RecordingFormat = 'webm' | 'ogg' | 'wav';
+export type RecordingFormat = 'webm' | 'ogg' | 'm4a' | 'wav';
+const recorderTypes = { webm: 'audio/webm;codecs=opus', ogg: 'audio/ogg;codecs=opus', m4a: 'audio/mp4' } as const;
 
 export function recordingFormat(extensions: readonly string[]): RecordingFormat | null {
-  for (const ext of ['webm', 'ogg'] as const) {
-    if (extensions.includes(ext) && globalThis.MediaRecorder?.isTypeSupported?.('audio/' + ext + ';codecs=opus')) return ext;
+  for (const ext of ['webm', 'ogg', 'm4a'] as const) {
+    if (extensions.includes(ext) && globalThis.MediaRecorder?.isTypeSupported?.(recorderTypes[ext])) return ext;
   }
-  // Some phone browsers only encode MP4. The dictation recorder already writes PCM WAV.
+  // The dictation recorder writes PCM WAV when no common compressed format is available.
   return extensions.includes('wav') ? 'wav' : null;
 }
 
@@ -45,7 +46,7 @@ export class VoiceNote {
     analyser.fftSize = 512;
     analyser.smoothingTimeConstant = 0.6;
     context.createMediaStreamSource(stream).connect(analyser);
-    const recorder = this.recorder = new MediaRecorder(stream, { mimeType: 'audio/' + this.format + ';codecs=opus', audioBitsPerSecond: 48000 });
+    const recorder = this.recorder = new MediaRecorder(stream, { mimeType: recorderTypes[this.format], audioBitsPerSecond: 48000 });
     recorder.ondataavailable = event => { if (!this.disposed && event.data.size) this.chunks.push(event.data); };
     recorder.onerror = () => { this.failed = true; ended(); };
     recorder.onstop = ended;
@@ -60,8 +61,13 @@ export class VoiceNote {
 
   async stop(): Promise<File> {
     try {
-      if (this.pcm) this.chunks.push(new Blob([new Uint8Array(await this.pcm.stop())]));
-      else {
+      let length = Math.round(performance.now() - this.started);
+      if (this.pcm) {
+        const wav = await this.pcm.stop();
+        // SpeechRecorder writes a 44-byte header followed by mono 16 kHz, 16-bit samples.
+        length = Math.round((wav.length - 44) / 32);
+        this.chunks.push(new Blob([new Uint8Array(wav)]));
+      } else {
         const recorder = this.recorder!;
         if (recorder.state !== 'inactive') await new Promise<void>(resolve => {
           recorder.addEventListener('stop', () => resolve(), { once: true });
@@ -70,7 +76,8 @@ export class VoiceNote {
         if (this.failed || !this.chunks.length) throw new Error(strings.speech.failed);
         if (performance.now() - this.started < 200) throw new Error(strings.speech.silence);
       }
-      return new File(this.chunks, 'voice-note-' + Date.now() + '.' + this.format, { type: 'audio/' + this.format });
+      const type = this.format === 'm4a' ? 'audio/mp4' : 'audio/' + this.format;
+      return new File(this.chunks, 'voice-note-' + Date.now() + '-' + length + '.' + this.format, { type });
     } finally { this.dispose(); }
   }
 

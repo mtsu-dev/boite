@@ -79,8 +79,8 @@
     const run = ++generation;
     error = ''; needsSetup = false; audio = null; seconds = 0; analyser = null; previewText = ''; heard = undefined;
     phase = 'opening'; onbusy(true);
-    onpreview('', strings.speech.opening, false);
     recordingNote = !!format;
+    if (!recordingNote) onpreview('', strings.speech.opening, false);
     if (format) {
       const capture = note = new VoiceNote(format);
       try {
@@ -92,7 +92,6 @@
         if (run !== generation || disposed) { capture.dispose(); return; }
         analyser = capture.analyser;
         phase = 'recording';
-        onpreview('', strings.speech.recordingNote, false);
         if (ended) void stop();
       } catch (cause) { capture.dispose(); if (run === generation && !disposed) fail(cause); }
       return;
@@ -196,8 +195,9 @@
    * below. Nothing in the composer moves while it runs, and the menu never
    * covers the draft or the live transcript.
    */
+  const inline = $derived(recordingNote && holding);
   const panel = new Closing();
-  $effect(() => { if (phase === 'idle') panel.hide(); else panel.show(); });
+  $effect(() => { if (phase === 'idle' || noteMode) panel.hide(); else panel.show(); });
   function keydown(event: KeyboardEvent) {
     if (phase !== 'idle' && event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); cancel(); }
   }
@@ -207,20 +207,31 @@
 <svelte:document onvisibilitychange={() => { if (document.hidden && (phase === 'recording' || phase === 'opening')) cancel(); }} />
 
 <div class="dictation" data-testid="dictation" data-phase={phase}>
+  {#if inline}
+    <div class="record-note" role="group" aria-label={strings.speech.recordingNote} data-testid="voice-recorder">
+      <button type="button" class="icon ghost discard" data-testid="dictation-cancel" title={strings.speech.discard} aria-label={strings.speech.discard} onclick={cancel}><Trash2 size={18} /></button>
+      <span class="dot" aria-hidden="true"></span>
+      <span class="wave"><DictationSpectrum {analyser} mode={phase === 'recording' ? 'live' : 'busy'} /></span>
+      <span class="duration">{clock}</span>
+      <button type="button" class="finish" data-testid="recording-finish" aria-label={strings.speech.stopNote} title={strings.speech.stopNote} disabled={busy} onclick={() => void stop()}>
+        {#if busy}<LoaderCircle size={16} class="spinner" />{:else}<Square size={13} fill="currentColor" />{/if}
+      </button>
+    </div>
+  {:else}
   <button type="button" class="icon-button microphone" class:note={noteMode} class:listening={phase === 'recording'} class:busy bind:this={microphone}
     data-testid={phase === 'recording' ? 'dictation-stop' : 'dictation-start'}
     title={phase === 'recording' && !noteMode ? `${label} · ${engine === 'local' ? strings.speech.private : strings.speech.cloud}` : label}
     aria-label={label} aria-pressed={phase === 'recording'} data-mode={noteMode ? 'note' : 'dictation'}
     disabled={store.connection !== 'ready' || busy || (checking && phase === 'idle')}
     onclick={() => { if (phase === 'recording') void stop(); else { cancel(); void start(); } }}>
-    {#if phase === 'recording' && noteMode}<Square size={13} fill="currentColor" />
-    {:else if phase === 'recording'}<Check size={16} strokeWidth={2.25} />
+    {#if phase === 'recording'}<Check size={16} strokeWidth={2.25} />
     {:else if busy}<LoaderCircle size={16} class="spinner" />
     {:else if noteMode}<AudioLines size={17} strokeWidth={2} />
     {:else}<Mic size={16} strokeWidth={1.75} />{/if}
   </button>
   {#if phase === 'recording'}<span class="sr-only">{noteMode ? strings.speech.recordingNote : strings.speech.listening}</span>{/if}
-  {#if panel.shown}
+  {/if}
+  {#if panel.shown && !noteMode}
     <div class="panel" class:recording={phase === 'recording'} class:closing={panel.closing} class:failed={phase === 'error'} role="group" aria-label={strings.speech.heading} data-testid="dictation-panel"
       use:panel.attach use:floating={{ anchor: () => microphone?.closest<HTMLElement>('.composer') ?? microphone ?? null, placement: 'bottom', align: 'end', sheet: false }} onanimationend={panel.end}>
       {#if holding}
@@ -231,11 +242,6 @@
       {#if phase === 'recording'}<span class="dot" aria-hidden="true"></span>{/if}
       <span class="wave"><DictationSpectrum {analyser} mode={phase === 'recording' ? 'live' : phase === 'error' || phase === 'idle' ? 'still' : 'busy'} /></span>
       {#if holding}<span class="duration ui-label">{clock}</span>{/if}
-      {#if phase === 'recording'}
-        <button type="button" class="finish" data-testid="recording-finish" aria-label={label} title={label} onclick={() => void stop()}>
-          {#if noteMode}<Square size={12} fill="currentColor" />{:else}<Check size={17} strokeWidth={2.5} />{/if}
-        </button>
-      {/if}
       {#if phase === 'error' && audio}<button type="button" class="icon ghost" data-testid="dictation-retry" title={strings.speech.retry} aria-label={strings.speech.retry} onclick={() => void transcribe()}><RotateCcw size={15} /></button>{/if}
       {#if phase === 'error' && needsSetup && store.owner}<button type="button" class="icon ghost" title={strings.speech.heading} aria-label={strings.speech.heading} onclick={() => store.showSettings('voice')}><Settings2 size={15} /></button>{/if}
     </div>
@@ -248,8 +254,7 @@
   .microphone { flex: none; margin: calc((var(--icon-button-target) - var(--icon-button)) / 2); }
   /* Same face and place as the attach button beside it; while it records it is the Finish button, tinted. */
   .microphone { transition: background var(--dur-2), color var(--dur-2), border-color var(--dur-2), box-shadow var(--dur-2); }
-  .microphone.note { background: var(--color-accent-soft); color: var(--color-foreground); border-color: color-mix(in oklch, var(--color-accent) 55%, transparent); }
-  .microphone.note.listening { background: var(--color-danger); color: var(--color-on-danger); }
+  .microphone.note { background: var(--primary-fill); color: var(--primary-ink); border-radius: var(--radius-full); }
   .microphone.listening { color: var(--color-foreground); background: var(--color-active); border-color: var(--color-muted-foreground); }
   .microphone.busy:disabled { opacity: 1; color: var(--color-accent); }
   .panel {
@@ -265,7 +270,13 @@
   .panel .discard:hover { color: var(--color-danger); background: color-mix(in oklch, var(--color-danger) 14%, transparent); }
   .panel.recording { padding-right: 4px; max-width: calc(100vw - 24px); }
   .dot { width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--color-danger); }
-  .panel .finish { margin-left: 6px; padding: 0; background: var(--primary-fill); color: var(--primary-ink); border: none; }
+  .dictation:has(.record-note) { flex: 1; min-width: 0; }
+  .record-note { display: flex; flex: 1; min-width: 0; gap: 10px; align-items: center; padding: 4px 0; }
+  .record-note button { flex: none; width: var(--control); height: var(--control); border-radius: var(--radius-full); padding: 0; }
+  .record-note .finish { background: var(--primary-fill); color: var(--primary-ink); border: none; }
+  .record-note .discard:hover { color: var(--color-danger); }
+  .record-note .wave { flex: 1; height: 28px; margin: 0; }
+  .record-note .duration { font-size: var(--text-sm); color: var(--color-foreground); }
   .panel.recording .duration { color: var(--color-foreground); font-size: var(--text-sm); }
   .wave { min-width: 0; display: block; width: 140px; height: 22px; margin: 0 4px; }
   .duration { min-width: 3.4ch; font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--color-muted-foreground); text-align: right; }

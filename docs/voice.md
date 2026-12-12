@@ -7,16 +7,19 @@ speech into text for other models and for answers to questions.
 ## Record a voice note
 
 1. Press Record a voice note. Speak for up to two minutes. The timer and
-   live sound level appear beside the message box.
+   live sound level take the place of the text field while you record.
 2. Press the square to stop and attach the recording. To discard it instead,
    press the bin or Escape.
 3. Press Play voice note to listen. You can remove the note, type a message
-   alongside it or send it by itself.
+   alongside it or send it by itself. The player shows the length and how far
+   you have played. You can listen again in the conversation, even after
+   reopening it.
 
 Boite saves voice notes with other attachments on the computer running
 the conversation. The model receives the audio when you send the message.
 Voice notes need no transcription setup. Switching to a model without
-audio input leaves the recording attached as a file.
+audio input before sending keeps the recording as a file. You can still
+play it. The new model gets a file reference without a transcript.
 
 ## Set up dictation
 

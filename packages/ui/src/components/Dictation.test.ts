@@ -143,9 +143,11 @@ test('a native note attaches only on stop and never starts transcription', async
   expect(onfiles).not.toHaveBeenCalled();
   expect(recorder.dispose).toHaveBeenCalled();
   await record();
+  expect(document.querySelector('[data-testid=dictation-panel]')).toBeNull();
+  expect(document.querySelector('[data-testid=dictation-stop]')).toBeNull();
   document.querySelector<HTMLButtonElement>('[data-testid=recording-finish]')!.click();
   await vi.waitFor(() => { flushSync(); expect(onfiles).toHaveBeenCalledOnce(); });
-  expect(onfiles).toHaveBeenCalledWith([expect.objectContaining({ type: 'audio/wav', name: expect.stringMatching(/^voice-note-\d+\.wav$/), size: 3244 })]);
+  expect(onfiles).toHaveBeenCalledWith([expect.objectContaining({ type: 'audio/wav', name: expect.stringMatching(/^voice-note-\d+-\d+\.wav$/), size: 3244 })]);
   expect(call).toHaveBeenCalledOnce();
   expect(ontext).not.toHaveBeenCalled();
   expect(document.querySelector('[data-phase=idle]')).not.toBeNull();
@@ -166,7 +168,7 @@ test('dictation still transcribes when the core has no native format for the mod
   await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-mode=dictation]:enabled')).not.toBeNull(); });
   document.querySelector<HTMLButtonElement>('[data-testid=dictation-start]')!.click();
   await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-phase=recording]')).not.toBeNull(); });
-  document.querySelector<HTMLButtonElement>('[data-testid=recording-finish]')!.click();
+  document.querySelector<HTMLButtonElement>('[data-testid=dictation-stop]')!.click();
   await vi.waitFor(() => expect(ontext).toHaveBeenCalledWith('Write it here.'));
   expect(onfiles).not.toHaveBeenCalled();
 });
@@ -176,6 +178,8 @@ test('voice notes use a codec the browser can record and the selected model acce
   expect(recordingFormat(['webm', 'ogg', 'wav'])).toBe('ogg');
   expect(recordingFormat(['webm', 'wav'])).toBe('wav');
   expect(recordingFormat(['webm'])).toBeNull();
+  vi.stubGlobal('MediaRecorder', { isTypeSupported: (mime: string) => mime === 'audio/mp4' });
+  expect(recordingFormat(['m4a', 'wav'])).toBe('m4a');
   vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
   expect(recordingFormat(['ogg', 'webm'])).toBe('webm');
 });
@@ -188,16 +192,21 @@ test('a restored note plays through a desktop-safe blob URL and releases it on r
   const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   try {
     mounted = mount(VoiceNoteChip, { target: document.body, props: {
-      attachment: { kind: 'file', name: 'voice-note-123.webm', mimeType: 'audio/webm', data: 'AQ==' },
+      attachment: { kind: 'file', name: 'voice-note-123-4800.webm', mimeType: 'audio/webm', data: 'AQ==' },
     } });
     flushSync();
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ type: 'audio/webm', size: 1 }));
     const player = document.querySelector('audio')!;
     expect(player.src).toBe('blob:note');
+    expect(document.querySelector('button')!.textContent).toContain('0:05');
     document.querySelector('button')!.click();
-    expect(play).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
+    await Promise.resolve();
     player.dispatchEvent(new Event('playing'));
+    player.currentTime = 2;
+    player.dispatchEvent(new Event('timeupdate'));
     flushSync();
+    expect(document.querySelector('button')!.textContent).toContain('0:02 / 0:05');
     document.querySelector('button')!.click();
     expect(pause).toHaveBeenCalledOnce();
     await unmount(mounted); mounted = undefined;
