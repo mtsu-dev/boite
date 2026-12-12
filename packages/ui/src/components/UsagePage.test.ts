@@ -428,7 +428,7 @@ test('API estimate keeps Projects beside Biggest threads when nothing is priced,
   await settle();
   click('[data-testid=usage-metric-cost]');
   await settle();
-  expect(document.querySelector('#settings-usage-threads')?.textContent).toContain('No threads to rank for this measure.');
+  expect(document.querySelector('#settings-usage-threads')?.textContent).toContain('No conversations to rank for this measure.');
   expect(document.querySelector('#settings-usage-projects')?.textContent).toContain('No projects to rank for this measure.');
   expect(document.querySelector('[data-testid=usage-metric-cost]')?.getAttribute('title')).toContain('public API rates');
 });

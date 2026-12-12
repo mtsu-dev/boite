@@ -174,7 +174,7 @@ test('an idle project starts a thread on its own machine when chosen, and archiv
   });
   flushSync();
   const toggle = document.querySelector<HTMLButtonElement>('[data-testid=project-shelf-toggle]')!;
-  expect(toggle.querySelector('.label')?.textContent).toBe('No threads');
+  expect(toggle.querySelector('.label')?.textContent).toBe('No conversations');
   await unfold(toggle);
   expect(projectThreadView.folds.idle).toBe(true);
   const rows = document.querySelectorAll('[data-testid=idle-project]');
@@ -182,7 +182,7 @@ test('an idle project starts a thread on its own machine when chosen, and archiv
   expect(rows[0]!.hasAttribute('data-thread-drop')).toBe(true);
   // The row's action is told on its name alone: the pointer that reaches for the archive button reads that button's own title.
   expect(rows[1]!.querySelector('[data-testid=idle-project-open]')!.hasAttribute('title')).toBe(false);
-  expect(rows[1]!.querySelector('.name')!.getAttribute('title')).toBe('New thread in boite · Workstation\n/w/boite');
+  expect(rows[1]!.querySelector('.name')!.getAttribute('title')).toBe('New conversation in boite · Workstation\n/w/boite');
   expect(rows[1]!.querySelector('[data-testid=idle-project-archive]')!.getAttribute('title')).toBe('Archive project');
 
   // By name, then machine: Build server's copy first.
@@ -244,7 +244,7 @@ test('idle and archived projects sit in two folds, each by name, the archived on
     flushSync();
     const toggles = [...document.querySelectorAll<HTMLButtonElement>('.fold-header')];
     expect(toggles.map(toggle => [toggle.dataset.testid, toggle.querySelector('.label')?.textContent, toggle.querySelector('.fold-count')?.textContent]))
-      .toEqual([['project-shelf-toggle', 'No threads', '2'], ['archived-shelf-toggle', 'Archived projects', '1']]);
+      .toEqual([['project-shelf-toggle', 'No conversations', '2'], ['archived-shelf-toggle', 'Archived projects', '1']]);
     // The idle fold says what it holds under the pointer: no thread there.
     expect(toggles[0]!.title).toContain('No thread in these projects');
     await unfold(toggles[0]);

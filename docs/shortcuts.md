@@ -7,19 +7,19 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 
 | Shortcut | What it does |
 | --- | --- |
-| Ctrl+K | Search threads, messages, projects and commands |
-| Ctrl+N | Start a new thread in the open project |
-| Ctrl+Enter | Send the message, then open a fresh draft with the same choices; Open thread on the toast goes to the message |
+| Ctrl+K | Search conversations, messages, projects and commands |
+| Ctrl+N | Start a new conversation in the open project |
+| Ctrl+Enter | Send the message, then open a fresh draft with the same choices; Open conversation on the toast goes to the message |
 | Ctrl+Shift+S | Stash the composer text, or take it back |
-| Ctrl+F | Find in this thread; Enter and Shift+Enter walk the matches |
+| Ctrl+F | Find in this conversation; Enter and Shift+Enter walk the matches |
 | Ctrl+Alt+C | Copy the last answer |
 | Ctrl+Shift+M | Open the model menu of the message box |
-| Ctrl+Shift+T | Reopen the thread archived last |
-| F2 | Rename the open thread (on a row of the sidebar, that row's thread; on a project's card, that project) |
-| Alt+1 to Alt+9 | Go to the thread in that row of the sidebar |
+| Ctrl+Shift+T | Reopen the conversation archived last |
+| F2 | Rename the open conversation (on a row of the sidebar, that row's conversation; on a project's card, that project) |
+| Alt+1 to Alt+9 | Go to the conversation in that row of the sidebar |
 | Ctrl+S | Fold or unfold the sidebar; in a file editor, save the file |
 | Ctrl+, | Settings (pressed in Settings, the page stays) |
-| Escape | Leave Settings for the threads; words in its search are cleared first |
+| Escape | Leave Settings for the conversations; words in its search are cleared first |
 | Ctrl+Alt+B | Show or hide the side panel |
 | Ctrl+Shift+J | Open the browser surface |
 | Ctrl+Shift+C | Open the changes surface |
@@ -52,8 +52,8 @@ or use the desktop app.
 
 Ctrl+K lists the commands too, each with its shortcut. Keyboard shortcuts
 opens Settings, Keyboard, and while the chat shows a message box, its model,
-effort, permissions and Attach files are there. On a phone showing the thread
-list, the commands of the thread left open behind it are not offered. The
+effort, permissions and Attach files are there. On a phone showing the conversation
+list, the commands of the conversation left open behind it are not offered. The
 Keyboard page is the computer owner's: a paired device does not show it.
 
 Tab moves through the buttons. When Tab or an arrow key lands on a button
@@ -155,14 +155,14 @@ The Keyboard page and the shortcuts file both refuse these keys.
   a desktop, for mouse and pen only, and you can turn it off in Settings,
   Appearance. Phones keep their own scrollbars, and high contrast mode keeps
   the native ones.
-- A thread starts loading when you press its row, before you release the
+- A conversation starts loading when you press its row, before you release the
   button, so it opens faster, most of all on a remote machine. A drag or a
   press you cancel loads nothing. On a slow or data-saving connection, a tap
   waits for its release.
 
 ## Going further
 
-- [Conversations](conversations.md): threads, archiving and titles.
+- [Conversations](conversations.md): conversations, archiving and titles.
 - [Context](context.md): queued messages and stopping a turn.
 - [Terminal](terminal.md): the terminal under the chat.
 - [Panel](panel.md): the surfaces beside the chat.

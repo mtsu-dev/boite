@@ -58,7 +58,7 @@ test('the strip\'s + launcher switches the panel: every panel in one scroll, the
   expect(listed()).not.toContain('panel-maximize');
   expect(listed()).not.toContain('panel-hide');
   expect(new Set(listed()).size).toBe(listed().length);
-  expect(sections()).toEqual(['Used in this thread', 'Work', 'Agents', 'Tools']);
+  expect(sections()).toEqual(['Used in this conversation', 'Work', 'Agents', 'Tools']);
   expect(query('[data-testid=panel-add-menu] [data-value=files]')?.classList.contains('active')).toBe(true);
   expect(query('[data-testid=panel-add-menu] [data-value=files] .check')).not.toBeNull();
 

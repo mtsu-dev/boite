@@ -113,7 +113,7 @@ test('sending an edit with a missing provider reports why and preserves the draf
   await waitFor(() => !query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
   query<HTMLButtonElement>('[data-testid=composer-send]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  expect(store.error).toBe("This thread's provider is unavailable. Reconnect it before editing a sent message.");
+  expect(store.error).toBe("This conversation's provider is unavailable. Reconnect it before editing a sent message.");
   expect({ text: state.text, attachments: state.attachments, editing: state.editing }).toEqual(before);
   expect(store.openThread!.messages.map(row => row.id)).toEqual(history);
   expect(stage).not.toHaveBeenCalled();

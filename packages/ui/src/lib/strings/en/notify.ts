@@ -3,7 +3,7 @@ export const strings = {
   notify: {
     done: 'Done',
     failed: 'Failed',
-    openThread: 'Open thread',
+    openThread: 'Open conversation',
     needsYou: 'Needs your answer',
     connected: 'Notifications are connected',
     /** A limit alert; `{percent}` is the share of the window left. */

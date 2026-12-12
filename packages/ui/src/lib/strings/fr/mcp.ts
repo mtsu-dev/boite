@@ -130,7 +130,7 @@ export const fr: Translation = {
       untested: 'Testez-le pour voir ce qu’il sait faire.',
       noTools: 'Aucun outil.',
       toggle: 'Autoriser {agent} à utiliser {name}',
-      off: 'Désactivé pour tous les fils. Réactivez-le dans Tous les connecteurs.',
+      off: 'Désactivé pour toutes les conversations. Réactivez-le dans Tous les connecteurs.',
       all: 'Tous les connecteurs',
       empty: 'Aucun connecteur sur cette machine. Ajoutez-en un dans Tous les connecteurs.',
       missing: 'Mettez à jour le cœur Boite de cette machine pour choisir les connecteurs d’un mochi.',

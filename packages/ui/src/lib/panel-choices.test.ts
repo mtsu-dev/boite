@@ -51,10 +51,10 @@ test('one list holds every panel once in named groups, the showing panel checked
   const named = Object.fromEntries(items.map((item) => [item.id, item]));
   expect(named['trace']).toMatchObject({ label: 'Processes', title: 'Processes, formerly Trace' });
   expect(named['messages']).toMatchObject({ label: 'Messages', title: 'Messages, formerly Discussions' });
-  expect(named['coordination']).toMatchObject({ label: 'Linked threads', title: 'Linked threads, formerly Thread links' });
+  expect(named['coordination']).toMatchObject({ label: 'Linked conversations', title: 'Linked conversations, formerly Linked threads' });
   // The two lists of work to do say whose work each holds, by name and by line: the project's or the thread's.
   expect(named['board-toggle']).toMatchObject({ label: 'Project board', hint: "The whole project's todos, in columns" });
-  expect(named['tasks']).toMatchObject({ label: 'Goal and todos', hint: "This thread's goal, loop, todos and watches", title: 'Goal and todos, formerly Task manager' });
+  expect(named['tasks']).toMatchObject({ label: 'Goal and todos', hint: "This conversation's goal, loop, todos and watches", title: 'Goal and todos, formerly Task manager' });
   // Every row says in one plain line what it holds.
   for (const item of items.filter((one) => !one.separator)) expect(item.hint, item.id).toBeTruthy();
   expect(named['trace']?.hint).toBe(strings.rightPanel.roles.trace);
@@ -95,7 +95,7 @@ test('the panels this thread used lead, newest first, and leave their usual grou
   // A file tab counts as Files; each row stays once, so the families lose what the used group took.
   // The board opens no tab: it stays apart, under its divider.
   const items = list(usedPanels(store, 't1'));
-  expect(sections(items)).toEqual(['Used in this thread', 'Work', 'Agents', 'Tools']);
+  expect(sections(items)).toEqual(['Used in this conversation', 'Work', 'Agents', 'Tools']);
   expect(ids(items).slice(0, 3)).toEqual(['files', 'trace', 'changes']);
   expect(new Set(ids(items)).size).toBe(ids(items).length);
   notePanelUse(store, 't1', 'trace');

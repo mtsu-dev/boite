@@ -394,11 +394,11 @@ test('the empty surface points at Open only when a device is listed, and never a
   }) as typeof client.call);
   app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
   const empty = () => document.querySelector('[data-testid=device-empty]')!.textContent;
-  await vi.waitFor(() => expect(empty()).toBe('No device is open in this thread. Press Open on a device below, or ask the agent to open one.'));
+  await vi.waitFor(() => expect(empty()).toBe('No device is open in this conversation. Press Open on a device below, or ask the agent to open one.'));
   none = true;
   await unmount(app); app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
   await vi.waitFor(() => expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain('No simulators or emulators were found'));
-  expect(empty()).toBe('No device is open in this thread.');
+  expect(empty()).toBe('No device is open in this conversation.');
   expect(document.body.textContent).not.toContain('boite device');
 });
 

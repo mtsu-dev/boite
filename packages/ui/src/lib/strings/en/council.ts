@@ -28,7 +28,7 @@ export const strings = {
     toOne: 'To {name} only',
     replyTo: 'In reply to {name}',
     /** Who wrote what changed between two rounds: the thread that started the council. */
-    author: 'The thread',
+    author: 'The conversation',
     /** Who wrote the last post of a debate from before the council. */
     summary: 'Summary',
     /** Who has not answered the round yet. */
@@ -36,8 +36,8 @@ export const strings = {
     writingMany: '{names} are writing…',
     allAnswered: 'Everyone answered.',
     /** Between two rounds. */
-    betweenRounds: 'Round {round} is done. For another round, ask for it in the thread that started the council.',
-    closed: 'Council closed. Its reviews went back to the thread.',
+    betweenRounds: 'Round {round} is done. For another round, ask for it in the conversation that started the council.',
+    closed: 'Council closed. Its reviews went back to the conversation.',
     closeRound: 'Close this round',
     closeRoundHint: 'Close this round now: a reply still being written is dropped, and a member with no finished reply has no score',
     stop: 'Stop the council',

@@ -109,10 +109,10 @@ test('an archived thread and a spent pairing link read in the screen language, w
   const archived = new RpcFailure({ code: RpcErrorCode.Refused, message: 'the thread thr_vz5csyey3wcwdmtas7kg is archived', data: { threadId: 'thr_vz5csyey3wcwdmtas7kg', field: 'archived', expected: false } });
   const spent = new RpcFailure({ code: RpcErrorCode.Unauthorized, message: 'the pairing link was already used, expired, or never issued' });
   await setLocaleSetting('fr');
-  expect(errorText(archived)).toBe('Ce fil est archivé. Restaurez-le pour vous en servir à nouveau.');
+  expect(errorText(archived)).toBe('Cette conversation est archivée. Restaurez-la pour vous en servir à nouveau.');
   expect(errorText(spent)).toMatch(/^Ce lien pour ajouter un appareil a déjà servi/);
   await setLocaleSetting('en');
-  expect(errorText(archived)).toBe('This thread is archived. Restore it to use it again.');
+  expect(errorText(archived)).toBe('This conversation is archived. Restore it to use it again.');
   expect(errorText(spent)).toMatch(/^This link to add a device was already used/);
 });
 

@@ -130,7 +130,7 @@ export const strings = {
       untested: 'Test it to see what it can do.',
       noTools: 'No tools.',
       toggle: 'Let {agent} use {name}',
-      off: 'Turned off for every thread. Turn it back on in All connectors.',
+      off: 'Turned off for every conversation. Turn it back on in All connectors.',
       all: 'All connectors',
       empty: 'No connectors on this machine yet. Add one in All connectors.',
       missing: 'Update this machine’s Boite core to choose a mochi’s connectors.',

@@ -8,7 +8,7 @@ export const strings = {
     pinnedEmpty: 'No quota reading for this model provider.',
     position: 'Move quota card',
     dragHint: 'Drag to a corner or the sidebar. Use arrow keys to move, Home to dock.',
-    positions: { 'top-left': 'Top left', 'top-right': 'Top right', 'bottom-left': 'Bottom left', 'bottom-right': 'Bottom right', dock: 'Dock below threads' },
+    positions: { 'top-left': 'Top left', 'top-right': 'Top right', 'bottom-left': 'Bottom left', 'bottom-right': 'Bottom right', dock: 'Dock below conversations' },
     machineAccounts: 'Account limits for {machine}',
     outdated: 'Update Boite on this machine to see its limits on this device.',
     usingCredits: 'Using credits',
@@ -72,7 +72,7 @@ export const strings = {
     loading: 'Reading provider limits',
     tracked: 'Tracked accounts',
     trackedHint: 'Boite only asks the accounts switched on here.',
-    autoResume: 'Resume threads after a usage limit',
+    autoResume: 'Resume conversations after a usage limit',
     autoResumeHint: 'After a reset, Boite waits a minute and resumes once per usage window. Stop or a new message cancels the resume.',
     providers: 'Manage providers',
     unavailable: 'No quota reading available.',
@@ -80,7 +80,7 @@ export const strings = {
     /** The sidebar's gauge button and the popover it opens. */
     glance: 'Account limits',
     /** The glance's tag on the account the open thread runs on. */
-    thisThread: 'This thread',
+    thisThread: 'This conversation',
     /** The list column's limits line: whose limit it reads, the account named where its provider has several. */
     lineLeft: '{percent}% of {provider}\'s {window} limit left',
     lineLeftAccount: '{percent}% of {provider}\'s {window} limit left on {account}',

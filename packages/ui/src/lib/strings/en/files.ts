@@ -7,7 +7,7 @@ export const strings = {
     filter: 'Filter',
     filterHint: 'Narrow the rows of the open folders: a closed folder is not searched',
     reading: 'Reading this directory',
-    empty: "This thread's folder is empty",
+    empty: "This conversation's folder is empty",
     noMatch: 'No row of the open folders matches. Open a folder to search it too.',
     failed: 'This directory could not be read. {reason}',
     capped: 'Only the first {count} entries of this directory are listed.',

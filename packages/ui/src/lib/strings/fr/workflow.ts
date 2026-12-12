@@ -49,7 +49,7 @@ export const fr: Translation = {
     result: 'Résultat',
     output: 'Sortie',
     items: 'Exécutions',
-    openThread: 'Ouvrir le fil',
+    openThread: 'Ouvrir la conversation',
     back: 'Retour au graphe',
     close: 'Fermer le détail',
     notStarted: 'Pas encore démarrée.',

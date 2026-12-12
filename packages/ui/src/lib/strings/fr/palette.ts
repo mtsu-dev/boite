@@ -3,12 +3,12 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   palette: {
-    placeholder: 'Cherchez un fil, un message, un projet ou une commande',
+    placeholder: 'Cherchez une conversation, un message, un projet ou une commande',
     searchAll: 'Tout chercher',
     mentions: 'Mentions dans les messages',
     searchFailed: 'La recherche a échoué sur une partie des messages.',
     speakers: { user: 'Vous :', assistant: 'Agent :' },
-    matchFields: { project: 'Projet :', model: 'Modèle :', branch: 'Branche :', pr: 'Pull request :', machine: 'Machine :', parent: 'Fil parent :' },
+    matchFields: { project: 'Projet :', model: 'Modèle :', branch: 'Branche :', pr: 'Pull request :', machine: 'Machine :', parent: 'Conversation parente :' },
     groups: { running: 'En cours', finished: 'Récents', done: 'Terminés', archived: 'Archivés' },
     moreOne: '1 de plus',
     more: '{count} de plus',
@@ -18,7 +18,7 @@ export const fr: Translation = {
     /** Extra words a machine row answers to. */
     machineWords: 'machine ordinateur serveur renommer mises à jour',
     /** Extra words a project row answers to: picking one starts a thread there. */
-    newThreadWords: 'nouveau fil nouvelle conversation démarrer brouillon new thread',
+    newThreadWords: 'nouvelle conversation nouveau fil démarrer brouillon new thread',
     keywords: {
       newThread: 'brouillon démarrer conversation',
       addProject: 'dossier ouvrir',
@@ -56,11 +56,11 @@ export const fr: Translation = {
     currentTheme: 'Utilisé',
     fileHeading: 'Fichiers',
     legend: { move: 'Naviguer', pick: 'Ouvrir', close: 'Fermer' },
-    find: 'Chercher dans ce fil',
+    find: 'Chercher dans cette conversation',
     terminal: 'Afficher ou masquer le terminal',
     commands: 'Commandes',
     empty: 'Rien ne correspond.',
-    newThread: 'Nouveau fil',
+    newThread: 'Nouvelle conversation',
     subagentOf: 'dans {parent}',
     addProject: 'Ajouter un projet',
     importSession: 'Importer une session',
@@ -77,11 +77,11 @@ export const fr: Translation = {
     tasks: 'Afficher les tâches',
     subagents: 'Afficher les sous-agents',
     agents: 'Ouvrir les mochis',
-    pin: 'Épingler ce fil',
-    unpin: 'Désépingler ce fil',
-    rename: 'Renommer ce fil',
-    retitle: 'Régénérer le titre de ce fil',
-    archive: 'Archiver ce fil',
+    pin: 'Épingler cette conversation',
+    unpin: 'Désépingler cette conversation',
+    rename: 'Renommer cette conversation',
+    retitle: 'Régénérer le titre de cette conversation',
+    archive: 'Archiver cette conversation',
     themeDark: 'Thème : sombre',
     themeLight: 'Thème : clair',
     themeSystem: 'Thème : système'

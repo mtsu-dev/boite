@@ -195,7 +195,7 @@ test('the salon shows who reviews, each answer with its score, round by round, t
     ['p3', '2', '· 9/10'], ['p1', '2', '· 8/10'],
   ]);
   const thread = query('[data-testid=council-post][data-author=author]');
-  expect(thread.textContent).toContain('The thread');
+  expect(thread.textContent).toContain('The conversation');
   expect(thread.querySelector('[data-testid=council-post-score]')).toBeNull();
 
   const owner = query('[data-testid=council-post][data-author=owner]');
@@ -225,7 +225,7 @@ test('a closed salon shows every round in the table and takes no more messages',
   expect(text('[data-testid=council-system]')).toContain('Gemini 4 Pro did not answer round 1');
   // One notice: why it ended and that the salon takes no more messages.
   expect(document.querySelector('[data-testid=council-status-line]')).toBeNull();
-  expect(text('[data-testid=council-closed]')).toBe('Council closed. Its reviews went back to the thread. The salon takes no more messages.');
+  expect(text('[data-testid=council-closed]')).toBe('Council closed. Its reviews went back to the conversation. The salon takes no more messages.');
   for (const control of ['council-composer', 'council-close-round', 'council-stop']) expect(document.querySelector(`[data-testid=${control}]`)).toBeNull();
 });
 

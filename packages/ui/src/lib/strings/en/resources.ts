@@ -28,7 +28,7 @@ export const strings = {
     empty: 'Nothing is running right now.',
     processes: 'processes',
     killTree: 'Kill tree',
-    killConfirm: 'Kill every process of this thread?',
+    killConfirm: 'Kill every process of this conversation?',
     killConfirmYes: 'Kill',
   }
 } as const;

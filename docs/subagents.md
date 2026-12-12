@@ -67,7 +67,7 @@ a message to the parent, never an answer to the child.
 - Ask the main agent to send the child an instruction. Claude reads it at its
   next tool call; Codex, Muse Code, pi and Grok can take it while they work.
   Other agents get it on their next turn.
-- Or open the child's conversation and write to it like any thread.
+- Or open the child's conversation and write to it like any other.
 - A child whose background work ended without waking it reads Interrupted.
   Press Resume on its row to ask it to check how that work ended and finish.
 
@@ -146,11 +146,11 @@ worktree.
 - A mochi has its own Allow subagents switch, in its settings. Its children
   use only the accounts its [Account access](mochis.md) allows.
 - A child can run on another machine of your group only while that machine's
-  Threads from the other machines switch is on.
+  Conversations from the other machines switch is on.
 
 ## Going further
 
-- [Workflows](workflows.md): checked plans of many steps over child threads.
+- [Workflows](workflows.md): checked plans of many steps over child conversations.
 - [Council](council.md): several models review one request.
 - [Coordination](coordination.md): conversations that message each other.
 - [Permissions](permissions.md) and [Models](models.md).

@@ -260,9 +260,9 @@ test('a core from before the permission domains lists todos as written, on the c
     delete standup.granted;
     standup.permissions = ['threads.read', 'todos'] as never;
   });
-  expect([...row('standup')!.querySelectorAll('[data-testid="plugin-permission"]')].map((el) => el.textContent)).toEqual(['Read your threads', 'todos']);
+  expect([...row('standup')!.querySelectorAll('[data-testid="plugin-permission"]')].map((el) => el.textContent)).toEqual(['Read your conversations', 'todos']);
   const standup = await gear('standup');
-  expect([...standup.querySelectorAll('[data-testid="plugin-authorization"]')].map((el) => el.textContent)).toEqual(['Read your threads', 'todos']);
+  expect([...standup.querySelectorAll('[data-testid="plugin-authorization"]')].map((el) => el.textContent)).toEqual(['Read your conversations', 'todos']);
 });
 
 test('the gear shows what the plugin\'s token may call, and no settings section when it declares none', async () => {

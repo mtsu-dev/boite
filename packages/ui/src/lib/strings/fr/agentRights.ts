@@ -18,7 +18,7 @@ export const fr: Translation = {
     proposed: {
       alone: ['lire', 'chercher', 'préparer un correctif ou un brouillon', 'commiter en local'],
       ask: ['pousser', 'fusionner', 'envoyer un message ou un mail', 'écrire sur un service extérieur', 'toucher un serveur', 'dépenser'],
-      never: ['force-push', 'supprimer un fil', 'lire un mot de passe'],
+      never: ['force-push', 'supprimer une conversation', 'lire un mot de passe'],
     },
   }
 };

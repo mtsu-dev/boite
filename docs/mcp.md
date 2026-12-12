@@ -104,7 +104,7 @@ Click **Test** on a server nobody has tested yet to see its tools.
 
 Use the switch to give a server to that mochi or keep it away. The choice
 applies to the mochi and its subagents from its next message, and leaves your
-other threads as they are. A mochi you have not set keeps the servers set to
+other conversations as they are. A mochi you have not set keeps the servers set to
 **All projects**. A server turned off on this page stays off for every mochi.
 **All connectors** opens this page. The choices stay on the machine: a mochi
 moved to another machine gets that machine's servers. A server that signs in

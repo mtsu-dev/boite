@@ -181,7 +181,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   expect(id('mobile-new')?.getAttribute('aria-haspopup')).toBe('menu');
   expect(id('mobile-new')?.querySelector('.short')?.textContent).toBe('New');
   id('mobile-new')!.click(); await settle();
-  expect(contextMenu.current?.items.map(item => item.label)).toEqual(['New thread', 'Add a project']);
+  expect(contextMenu.current?.items.map(item => item.label)).toEqual(['New conversation', 'Add a project']);
   contextMenu.current!.onpick('project'); contextMenu.current = null; await settle();
   expect(store.projectPickerOpen).toBe(true);
   store.projectPickerOpen = false; await settle();
@@ -764,7 +764,7 @@ test('the phone Filter sheet sorts projects, says under each switch what it does
   const sort = menu.querySelector<HTMLElement>('[data-testid=mobile-project-sort]');
   expect([...sort?.querySelectorAll('[role=radio]') ?? []].map(radio => radio.textContent?.trim())).toEqual(['Last activity', 'Custom order']);
   expect([...menu.querySelectorAll('[data-testid=display-switch-line]')].map(line => line.textContent)).toEqual([
-    'Folds threads at work', 'Lists threads marked done', 'Folds projects at rest',
+    'Folds conversations at work', 'Lists conversations marked done', 'Folds projects at rest',
   ]);
   // Tab past the last row: the focus lands outside, and the sheet goes with it.
   const outside = document.body.appendChild(document.createElement('button'));

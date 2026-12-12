@@ -44,7 +44,7 @@ test('an owner turns communication off and on, and sees what was sent without a 
   expect(active.coordination?.config.mode).toBe('brief');
   const budget = document.querySelector('[data-testid="coordination-budget"]')?.textContent ?? '';
   expect(budget).toContain('0 messages sent this hour');
-  expect(budget).toContain('Other agents woke this thread 0 times this hour');
+  expect(budget).toContain('Other agents woke this conversation 0 times this hour');
   expect(budget).not.toContain(' of ');
 
   const resources = document.querySelector<HTMLTextAreaElement>('[data-testid="coordination-resources"]')!;
@@ -86,10 +86,10 @@ test('the summary follows Across projects and machines, and typed resources surv
   const summary = () => document.querySelector('.summary')?.textContent;
   await active.configureCoordination({ ...active.coordination!.config, remote: false });
   await settle();
-  expect(summary()).toBe('Other agents of this project on this machine can find this thread, read it and message it.');
+  expect(summary()).toBe('Other agents of this project on this machine can find this conversation, read it and message it.');
   await active.configureCoordination({ ...active.coordination!.config, remote: true });
   await settle();
-  expect(summary()).toBe('Other agents here and on linked machines can find this thread, read it and message it.');
+  expect(summary()).toBe('Other agents here and on linked machines can find this conversation, read it and message it.');
 
   document.querySelector<HTMLDetailsElement>('details.options')!.open = true;
   const resources = document.querySelector<HTMLTextAreaElement>('[data-testid="coordination-resources"]')!;

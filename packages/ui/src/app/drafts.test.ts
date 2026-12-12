@@ -231,7 +231,7 @@ test('the sidebar draft row hands the keyboard back to the composer', async ({ a
 test('a draft names its project in the heading and the dropdown moves it to another one', async ({ app: _app }) => {
 
   // The one plus left says where it will open the draft, and a project row has none.
-  expect(query<HTMLButtonElement>('[data-testid=new-thread]').title).toBe('New thread in notes (Ctrl+N)');
+  expect(query<HTMLButtonElement>('[data-testid=new-thread]').title).toBe('New conversation in notes (Ctrl+N)');
   // A glyph in the list's head, not a wide row with its shortcut written out.
   expect(query<HTMLButtonElement>('[data-testid=new-thread]').textContent?.trim()).toBe('');
   expect(query('[data-testid=new-thread]').querySelector('kbd')).toBeNull();

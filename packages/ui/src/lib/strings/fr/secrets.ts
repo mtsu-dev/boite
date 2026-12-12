@@ -45,6 +45,6 @@ export const fr: Translation = {
     back: 'Retour',
     search: 'Secret Drop et secrets',
     transit: "En mémoire uniquement. Chaque carte fixe combien de temps l'agent peut utiliser sa clé ; l'arrêt de Boite les efface toutes.",
-    info: "Secret Drop : quand un agent a besoin d'une clé, une carte vous la demande dans son fil, et vous choisissez combien de temps l'agent peut s'en servir : une fois, pour le tour, pendant une heure ou pour la conversation. L'agent reçoit une référence, jamais la valeur. Boite garde la clé en mémoire uniquement et l'efface à cette limite, quand vous la révoquez ici ou sur la carte, quand la conversation est archivée ou à l'arrêt de Boite. Rien ne reste pour le projet. Un agent peut toujours relire un fichier dans lequel il écrit le secret ; cette valeur peut alors parvenir à son fournisseur. Le masquage fonctionne uniquement dans Boite."
+    info: "Secret Drop : quand un agent a besoin d'une clé, une carte vous la demande dans sa conversation, et vous choisissez combien de temps l'agent peut s'en servir : une fois, pour le tour, pendant une heure ou pour la conversation. L'agent reçoit une référence, jamais la valeur. Boite garde la clé en mémoire uniquement et l'efface à cette limite, quand vous la révoquez ici ou sur la carte, quand la conversation est archivée ou à l'arrêt de Boite. Rien ne reste pour le projet. Un agent peut toujours relire un fichier dans lequel il écrit le secret ; cette valeur peut alors parvenir à son fournisseur. Le masquage fonctionne uniquement dans Boite."
   }
 };

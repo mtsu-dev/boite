@@ -9,7 +9,7 @@ export const strings = {
     /** A toast after Ctrl+Enter: the message went to its thread and the window moved on to a fresh draft. Its button opens that thread. */
     sentAway: 'Message sent',
     sentAwayDetail: 'The agent works on it while you write the next one.',
-    openSent: 'Open thread',
+    openSent: 'Open conversation',
     stashed: 'Text stashed',
     stashedDetail: '{keys} in an empty box brings it back.',
     unstash: 'Take it back',
@@ -28,7 +28,7 @@ export const strings = {
     filesPutBackMany: '{count} files are back as the removed turns left them.',
     draftCleared: 'Draft cleared',
     draftReplaced: 'Draft replaced',
-    editUnavailable: "This thread's provider is unavailable. Reconnect it before editing a sent message.",
+    editUnavailable: "This conversation's provider is unavailable. Reconnect it before editing a sent message.",
     filesUnavailable: 'The messages were rewound, but this edit has no complete file backup. The code could not be restored.',
     filesBusy: 'The messages were rewound. Another agent is still working in this folder, so the files were left as they are.',
     /** After an edit of a sent message, when files may hold work a Git operation of the removed turns brought (a pull, a merge, a popped stash) beside other edits: they stay as they are, on purpose. Git may not have changed them itself (a dropped stash entry is read as popped), hence "may". A notice, not an error. `{paths}`: the first names, then filesGitMore. */
@@ -59,16 +59,16 @@ export const strings = {
     /** With several waiting, Send declines them all. */
     declineSendHintMany: 'Declines the {count} waiting requests, then sends your message',
     declineSendHintFallback: 'Declines this request, then sends your message',
-    switchTitle: 'Switch this thread to {provider}?',
-    switchBody: '{provider} starts a new session that receives about 20K tokens of this thread: its last compaction summary, or excerpts of the opening, then the latest exchanges. The rest of the {tokens} tokens stays in the history, but {provider} does not read it. Nothing is compacted.',
+    switchTitle: 'Switch this conversation to {provider}?',
+    switchBody: '{provider} starts a new session that receives about 20K tokens of this conversation: its last compaction summary, or excerpts of the opening, then the latest exchanges. The rest of the {tokens} tokens stays in the history, but {provider} does not read it. Nothing is compacted.',
     switchConfirm: 'Switch',
     switchCancel: 'Stay on {provider}',
-    cacheTitle: 'Rebuild the cache of a {tokens} token thread?',
+    cacheTitle: 'Rebuild the cache of a {tokens} token conversation?',
     cacheBody: 'This change may make the provider process the whole conversation again uncached on the next turn, using more quota. Changing a model or reasoning effort can affect the cache, as can enabling Claude Fast mode for the first time.',
     cacheConfirm: 'Change',
     cacheCancel: 'Keep as is',
     /** A send to a long conversation whose prompt cache expired (`lib/cold-resume.ts`). */
-    coldTitle: 'Compact this {tokens} token thread before sending?',
+    coldTitle: 'Compact this {tokens} token conversation before sending?',
     coldBody: 'Its prompt cache has expired, so this message would make the agent read the whole conversation again uncached. Compacting first replaces it with a summary of about 20k tokens: this turn costs a little more, every later one less. Your message goes as soon as the compaction ends.',
     coldCompact: 'Compact, then send',
     coldSend: 'Send as is',
@@ -132,7 +132,7 @@ export const strings = {
     outboxKept: 'Kept on this device and sent in order, once each',
     outboxStarts: 'Kept on this device: the conversation starts once {machine} is back',
     outboxWaiting: 'Waiting for {machine}',
-    outboxNext: 'Goes out when the thread is free',
+    outboxNext: 'Goes out when the conversation is free',
     outboxSending: 'Sending',
     outboxFailed: 'Not sent: {reason}',
     outboxRetry: 'Send again',
@@ -176,7 +176,7 @@ export const strings = {
     compactNoSession: 'Send a message before compacting',
     compactHint: 'The agent swaps the conversation so far for a summary, which frees context. Every message stays here to read.',
     newBadge: 'new',
-    lockedHint: 'A thread keeps its provider and account',
+    lockedHint: 'A conversation keeps its provider and account',
     /** The model menu's provider name when it has several accounts: the button that lists them. */
     switchAccount: 'Switch account',
     /** The permission chip's name; on a phone, the "+" row that reads the mode beside it. */

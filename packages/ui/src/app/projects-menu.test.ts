@@ -47,7 +47,7 @@ test('project menus keep Mark done separate from Archive, which can stop pending
   const labelOf = (el: Element) => el.textContent?.trim().replace(/\s+/g, ' ');
   const labels = Array.from(document.querySelectorAll('[data-testid=context-menu] [data-row]'), labelOf);
   // Open, Open in a new tab and Add to message come first, then title, pin and ID actions, then Hide until later beside Done and Archive. t-bench is still working, so Mark done is disabled and says why.
-  expect(labels).toEqual(['Open', 'Open in a new tab', 'Add to message', 'Rename', 'Regenerate title', 'Pin', 'Copy thread ID', 'Hide until later', 'Mark done Still working', 'Archive', 'Move to a project', 'Delete']);
+  expect(labels).toEqual(['Open', 'Open in a new tab', 'Add to message', 'Rename', 'Regenerate title', 'Pin', 'Copy conversation ID', 'Hide until later', 'Mark done Still working', 'Archive', 'Move to a project', 'Delete']);
   expect(query('[data-testid=context-menu] [data-value=more]').getAttribute('aria-haspopup')).toBe('menu');
   const groups = () => Array.from(query('[data-testid=context-menu]').querySelectorAll('[data-row], [role=separator]'))
     .map(el => el.getAttribute('role') === 'separator' ? '|' : labelOf(el)).join(',');

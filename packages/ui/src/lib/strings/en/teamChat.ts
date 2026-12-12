@@ -24,7 +24,7 @@ export const strings = {
     dialog: {
       createTitle: 'New team',
       editTitle: 'Edit {team}',
-      intro: 'A few mochis and you in one chat. Each mochi answers from its own thread.',
+      intro: 'A few mochis and you in one chat. Each mochi answers from its own conversation.',
       name: 'Name',
       namePlaceholder: 'Launch crew',
       brief: 'Brief',

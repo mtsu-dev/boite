@@ -46,7 +46,7 @@ test('the tracking line speaks the app language, and a peak the system could not
 test('an older core without a reason still gets a sentence from its mode', () => {
   mounted = mount(TraceTable, { target: document.body, props: { records: [], capability: { os: 'windows', mode: 'events', note: 'exact' } } });
   flushSync();
-  expect(document.querySelector('[data-testid="trace-note"] p')!.textContent).toBe('Every process this thread launches is reported as it starts and ends, the ones its own processes launch included.');
+  expect(document.querySelector('[data-testid="trace-note"] p')!.textContent).toBe('Every process this conversation launches is reported as it starts and ends, the ones its own processes launch included.');
 });
 
 test('the expanded row gives a path line only when the program was started by a path', () => {

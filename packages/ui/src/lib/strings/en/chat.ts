@@ -79,7 +79,7 @@ export const strings = {
     /** The jump button once something arrived below the reader. */
     newMessage: '1 new message',
     newMessages: '{count} new messages',
-    findPlaceholder: 'Find in thread',
+    findPlaceholder: 'Find in conversation',
     findNone: 'No match',
     findCount: '{at} of {total}',
     findPrevious: 'Previous match (Shift+Enter)',
@@ -229,7 +229,7 @@ export const strings = {
     promptFromAgent: 'Sent by the agent of',
     /** A line of the starting thread's timeline: its agent started another thread. */
     agentStartedThread: 'The agent started {title} in {project}',
-    openLinkedThread: 'Open this thread',
+    openLinkedThread: 'Open this conversation',
     /** One of the user's own hooks ended the turn (`part.type === 'hook'`). */
     hookBlocked: 'A hook blocked this message',
     hookStopped: 'A hook stopped the turn',
@@ -394,14 +394,14 @@ export const strings = {
     planSaveShort: 'Save',
     planSavedShort: 'Saved',
     planActions: 'Plan actions',
-    planSaveHint: "Write the plan as a markdown file at the root of this thread's folder",
+    planSaveHint: "Write the plan as a markdown file at the root of this conversation's folder",
     planSaved: 'Saved as {name}',
     planProgress: '{done} of {total}',
     copyMessage: 'Copy message',
     /** The menu of a file, folder or thread link in an answer, opened by a right click or a long press. */
     openLink: 'Open',
     copyPath: 'Copy path',
-    copyThreadAddress: 'Copy thread address',
+    copyThreadAddress: 'Copy conversation address',
     copyLink: 'Copy link',
     /** A chat file link's click and menu (lib/file-open.svelte.ts). {machine} is a machine's name. */
     fileLink: {
@@ -418,7 +418,7 @@ export const strings = {
     editMessage: 'Edit and send again from here',
     retry: 'Retry this answer',
     fork: 'Fork from here',
-    forkHere: 'Fork into a new thread',
+    forkHere: 'Fork into a new conversation',
     forkWorktree: 'Fork into a new worktree',
     /** A prompt's exact time, under its bubble: `Sent Tue 28 Sep 2026, 10:31:05`. */
     sentAt: 'Sent {time}',

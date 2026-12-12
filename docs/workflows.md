@@ -77,7 +77,7 @@ it read the first results.
 
 Click a step to open its detail: dependencies, condition, loop, each
 execution with the task it was given and its output (its answer when the step
-asked for no data shape), and Open thread to go to its conversation. In a loop past its
+asked for no data shape), and Open conversation to go to its conversation. In a loop past its
 first round, the detail also lists the previous round's execution and its
 output. Back to the graph returns to the run.
 

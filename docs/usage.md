@@ -17,9 +17,9 @@ Open Settings, Usage.
    machines. A chosen project or provider shows at the top of the overview;
    its cross clears it. The page keeps your choices until Boite restarts.
 3. Read the overview for the total, each provider's share and the chart by
-   day, Biggest threads for the ten threads that spent the most, Projects for
+   day, Biggest conversations for the ten conversations that spent the most, Projects for
    what each project spent, and Breakdown for each model or each day.
-4. Press a thread to open its own page. Its totals and subagents follow the
+4. Press a conversation to open its own page. Its totals and subagents follow the
    provider and date filters. The chart and turn list show up to the latest
    2,000 turns in that selection. Open the conversation takes you to it.
    Press a project to narrow the page to it.
@@ -72,8 +72,8 @@ signed-in accounts, such as 5 hours and Weekly, with their reset times.
 - The tray icon and the gauge beside Settings at the foot of the sidebar open the same
   limits in a small popup. Look for the blue Meta logo to find a Muse Code
   subscription connected through Douane. Drag a row's handle to reorder
-  accounts. The account the open thread runs on is highlighted and tagged
-  This thread; behind Douane, only when one Douane account serves that provider.
+  accounts. The account the open conversation runs on is highlighted and tagged
+  This conversation; behind Douane, only when one Douane account serves that provider.
 - The gauge stays grey while every account has room. When the best account
   runs low, it becomes a ring of what is left. When every account is out, the
   ring turns red, fills as the first reset comes near and shows the time left
@@ -103,8 +103,8 @@ when the provider supplies it. Choose Resume to continue the request, or
 Resume with another model to pick one available on the same account for that
 turn. The model selected for later messages stays as it was.
 
-Resume threads after a usage limit, in Settings, Limits, is on by default.
-A thread stopped by a subscription limit resumes a minute after the limit
+Resume conversations after a usage limit, in Settings, Limits, is on by default.
+A conversation stopped by a subscription limit resumes a minute after the limit
 resets, once per window. Changing its account, model or provider cancels the
 old timer. If Boite confirms quota is available on the new selection, it
 continues the interrupted request right away. Stop, a new message or Do not
@@ -120,7 +120,7 @@ ends the wait.
 ## The prompt cache timer
 
 A clock beside the context meter counts down how long the provider keeps the
-conversation cached, while the thread is idle. A message sent while the
+conversation cached, while the conversation is idle. A message sent while the
 cache is warm can cost less input, depending on the provider and model.
 Once the cache lapses the clock reads cache cold: the next message pays its
 full input again. Point at the meter, or tap it on a phone, to read this in

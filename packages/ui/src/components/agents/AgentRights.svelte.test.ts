@@ -96,7 +96,7 @@ test('a list saves on its own, keeps the other two, and a ninth line stays in th
   await write('never', 'force-push\ndelete a thread');
   expect(document.querySelector('[data-testid="agent-rights-never-problem"]')).toBeNull();
   expect(call).toHaveBeenCalledOnce();
-  expect(call.mock.calls[0]![1].value.rights).toEqual({ alone: ['read'], ask: ['push'], never: ['force-push', 'delete a thread'] });
+  expect(call.mock.calls[0]![1].value.rights).toEqual({ alone: ['read'], ask: ['push'], never: ['force-push', 'delete a conversation'] });
 });
 
 test('the proposed lines are stored as the core writes them and shown in the language the app speaks', async () => {

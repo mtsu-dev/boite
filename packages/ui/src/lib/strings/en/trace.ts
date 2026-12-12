@@ -17,13 +17,13 @@ export const strings = {
     io: 'I/O',
     exit: 'Exit',
     live: 'live',
-    empty: 'This thread has launched no process yet.',
+    empty: 'This conversation has launched no process yet.',
     /** Under the tracking line: what this machine can see of the processes, by `TraceCapability.reason`. */
     reason: {
-      jobs: 'Every process this thread launches is reported as it starts and ends, the ones its own processes launch included.',
-      'port-failed': 'Every process this thread launches is grouped, but their starts and ends are checked every half second: a very short one can be missed.',
-      'jobs-unavailable': 'Windows could not group the processes here: only the ones the thread launches directly are seen, and a very short one can be missed.',
-      children: 'On this system only the programs the thread starts itself are listed, not the programs those start.',
+      jobs: 'Every process this conversation launches is reported as it starts and ends, the ones its own processes launch included.',
+      'port-failed': 'Every process this conversation launches is grouped, but their starts and ends are checked every half second: a very short one can be missed.',
+      'jobs-unavailable': 'Windows could not group the processes here: only the ones the conversation launches directly are seen, and a very short one can be missed.',
+      children: 'On this system only the programs the conversation starts itself are listed, not the programs those start.',
     },
     /** One row for the same command that ended the same way several times. */
     runs: '{count} runs',

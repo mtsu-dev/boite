@@ -66,7 +66,7 @@ file name.
 The call then carries a shield with Allowed or Denied.
 
 The same three choices stand on the bar over the message box while the card
-is scrolled out of view, and on the thread's row in Activity. With several
+is scrolled out of view, and on the conversation's row in Activity. With several
 requests waiting, both say how many. Sending a message while a card waits
 declines it first, as the empty message box says.
 

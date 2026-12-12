@@ -15,7 +15,7 @@ export const fr: Translation = {
     tcpHint: 'Réception et envoi TCP observés pendant que cette vue est ouverte. Les connexions brèves et le trafic UDP peuvent échapper à la mesure.',
     gpuHint: 'Utilisation du moteur GPU le plus sollicité par cet agent, mesurée par Windows.',
     signIn: 'Connexion',
-    stop: 'Arrêter les processus', stopConfirm: 'Arrêter tous les processus de ce fil ?', stopping: 'Arrêt des processus',
+    stop: 'Arrêter les processus', stopConfirm: 'Arrêter tous les processus de cette conversation ?', stopping: 'Arrêt des processus',
     machines: 'Machines', online: (online: number, total: number) => `${online} ${online <= 1 ? 'machine' : 'machines'} en ligne sur ${total}`, memoryInUse: 'Mémoire utilisée',
     agentsOn: (machine: string) => `Agents sur ${machine}`,
     machine: {

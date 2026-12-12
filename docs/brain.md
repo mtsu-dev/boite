@@ -42,7 +42,7 @@ add. An empty tab names the files it looks for.
 - Boite does not install the plugins it lists. Install them through their
   agent. Boite's own plugins are a separate thing, in Settings, Plugins.
 - Your brain does not reach a [mochi](mochis.md#memory-and-brain): it works
-  from its own brain folder. Threads it starts read yours as any thread does.
+  from its own brain folder. Conversations it starts read yours as any conversation does.
 
 ## Use it outside Boite too
 
@@ -102,7 +102,7 @@ block shows the text agents get now.
   top of the card, puts every block back. Both ask you to confirm first.
 - Blocks marked **Read-only** are written by Boite itself and cannot be
   edited. Each shows its whole text; a highlighted part, such as the parent
-  thread or a skill's path, is a value Boite fills in for each conversation.
+  conversation or a skill's path, is a value Boite fills in for each conversation.
   A block whose text changes with the case, such as a subagent whose parent
   runs on another machine, lists each other form under the case that brings
   it. When coordination is paused, the pause notice stays even if you empty the

@@ -62,13 +62,13 @@ export const strings = {
     cacheReadLast: 'Read last turn',
     minutes: (n: number) => `${n} min`,
     hours: (n: number) => `${n} h`,
-    none: 'No thread open',
+    none: 'No conversation open',
     noneBody: 'Pick one on the left, or start a new one.',
     trace: 'Trace',
     /** The header's button: it shows or hides the panel, whatever surface is in it. */
     panel: 'Panel',
     /** The closed door's tooltip: what a panel is, before its key. */
-    panelHint: "Panels: this thread's changes, files, browser and tools, beside the chat",
+    panelHint: "Panels: this conversation's changes, files, browser and tools, beside the chat",
     panelMenu: 'Panels',
     /** The open door, which names the panel and switches it. */
     panelSwitch: '{name}: switch or close the panel',
@@ -87,14 +87,14 @@ export const strings = {
     /** `manageNoFolder` with the branch row. */
     manageBranchNoFolder: 'Branch, or give to a mochi',
     /** A desktop header's project crumb: back to the thread list, at this thread. */
-    backToList: 'Back to the {project} threads',
-    terminalHint: "Terminal in this thread's folder",
+    backToList: 'Back to the {project} conversations',
+    terminalHint: "Terminal in this conversation's folder",
     cwd: 'Working directory',
     model: 'Model',
     defaultModel: 'Default model',
-    renamePlaceholder: 'Thread title',
+    renamePlaceholder: 'Conversation title',
     /** The draft's own heading, the project's name in the dropdown after it. */
-    start: 'Start a thread',
+    start: 'Start a conversation',
     inWorktree: 'in a worktree',
     inProject: 'in',
     /** Before the machine the draft's project is on, which ends the heading. */

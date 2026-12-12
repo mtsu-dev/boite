@@ -188,7 +188,7 @@ test("a click on the list foot's work count lists the conversations behind it on
   expect(document.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('1');
   expect(document.querySelector('[data-testid=foot-work-subagents]')?.textContent).toBe('1');
   const button = document.querySelector<HTMLButtonElement>('[data-testid=foot-work]')!;
-  expect(button.getAttribute('aria-label')).toBe('1 thread or mochi at work, 1 subagent');
+  expect(button.getAttribute('aria-label')).toBe('1 conversation or mochi at work, 1 subagent');
   // Its list names the conversation with its project, its machine and its subagent, and opens it on that machine.
   const select = vi.spyOn(workspace, 'select').mockResolvedValue();
   inbox.open = true;

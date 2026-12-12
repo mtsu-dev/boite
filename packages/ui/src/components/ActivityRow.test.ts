@@ -218,7 +218,7 @@ test('the menu stands in one place on every kind of card, Needs you and Updates 
   mounted = mount(ContactInboxRows, { target: document.body, props: { store } });
   await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=activity-contact]')).not.toBeNull(); });
   place(document.querySelector<HTMLElement>('[data-testid=activity-contact]')!, '.pair');
-  expect(menus).toEqual([...Array(4).fill('Thread actions'), 'More actions']);
+  expect(menus).toEqual([...Array(4).fill('Conversation actions'), 'More actions']);
   workspace.machines = [];
 });
 
