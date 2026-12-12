@@ -313,9 +313,8 @@ test('a fenced block carries a copy button that writes the code to the clipboard
     props: { text: 'Run it:\n\n```sh\nbun run --cwd packages/ui test\n```\n' }
   });
   flushSync();
-  await tick();
 
-  // One button per fenced block, inside the wrapper the effect hangs around it.
+  // The timeline measures this first render. A later wrapper would force another layout.
   const button = query<HTMLButtonElement>('[data-testid=code-copy]');
   expect(button.parentElement?.classList.contains('code-block')).toBe(true);
   expect(document.querySelectorAll('[data-testid=code-copy]')).toHaveLength(1);
