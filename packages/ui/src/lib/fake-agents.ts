@@ -387,9 +387,8 @@ export class FakeAgents {
   /** The core's `agents.move.queue`: the same checks now, the move once the bot's threads are all idle, at once for an idle one. */
   private queueMove(p: RpcParams<'agents.move.queue'>): RpcResult<'agents.move.queue'> {
     const agent = this.profile(p.agentId);
-    const found = this.runner?.member?.(typeof p.machine === 'string' ? p.machine : '');
+    const found = this.runner?.member?.(typeof p.machine === 'string' ? p.machine : '', 'agents.move');
     if (!found) this.refuse('agents.move.machine: this machine is in no group; --machine names another machine of its group');
-    if ('refused' in found) this.refuse(found.refused);
     if (agent.status === 'archived') this.refuse(`agents.move: ${agent.name} is archived; restore it before moving it`);
     const queued: AgentQueuedMove = { agentId: agent.id, machine: found.coreId, requestId: typeof p.requestId === 'string' ? p.requestId : this.nextId('mov'), at: Date.now() };
     this.queued.set(agent.id, queued);
@@ -408,9 +407,8 @@ export class FakeAgents {
     const done = this.movedOut.get(requestId);
     if (done) return structuredClone(done);
     const agent = this.profile(p.agentId);
-    const found = this.runner?.member?.(typeof p.machine === 'string' ? p.machine : '');
+    const found = this.runner?.member?.(typeof p.machine === 'string' ? p.machine : '', 'agents.move');
     if (!found) this.refuse('agents.move.machine: this machine is in no group; --machine names another machine of its group');
-    if ('refused' in found) this.refuse(found.refused);
     if (agent.status === 'archived') this.refuse(`agents.move: ${agent.name} is archived; restore it before moving it`);
     if (!found.botMove || !found.agents) this.refuse(`agents.move: update Boite on ${found.name}; it cannot take a mochi from another machine yet`);
     const older = found.botMoveBrain ? null : fakeOlderTargetRefusal(agent.name, this.getBrain(agent.id), this.notebooks.list(agent.id).notebooks.length, this.openItems.file(agent.id), found.name); if (older !== null) this.refuse(older);
@@ -453,9 +451,8 @@ export class FakeAgents {
   private movePreview(p: RpcParams<'agents.move.preview'>): RpcResult<'agents.move.preview'> {
     const agent = this.profile(p.agentId);
     if (typeof p.machine === 'string') {
-      const found = this.runner?.member?.(p.machine);
+      const found = this.runner?.member?.(p.machine, 'agents.move');
       if (!found) this.refuse('agents.move.machine: this machine is in no group; --machine names another machine of its group');
-      if ('refused' in found) this.refuse(found.refused);
     }
     const open = this.openItems.file(agent.id);
     const desk = new Map<string, string>();
@@ -805,9 +802,9 @@ export class FakeAgents {
     const agentId = p.agentId ?? (p.threadId ? this.ownerOf(p.threadId) : null);
     if (!agentId) this.refuse('agentId: expected an agent, or the thread of one');
     this.profile(agentId);
-    const peer = p.machine === undefined ? undefined : this.runner?.member?.(p.machine);
-    if (peer && 'refused' in peer) this.refuse(peer.refused);
+    const peer = p.machine === undefined ? undefined : this.runner?.member?.(p.machine, 'agents.watch');
     const runner = p.machine === undefined ? this.runner : peer?.agents?.runner;
+    if (p.watched && p.machine !== undefined && !runner?.thread) this.refuse(`agents.watch.machine: ${peer?.name ?? p.machine} is unavailable`);
     const watch = p.watched ? followedWatch(runner, agentId, p.watchThreadId, peer) : null;
     if (p.watched && !watch) this.refuse(`watchThreadId: unknown thread ${p.watchThreadId}`);
     const sameMachine = (w: AgentWatch) => peer ? w.coreId === peer.coreId : p.machine === undefined ? w.coreId === undefined : w.machine === p.machine || w.coreId === p.machine;

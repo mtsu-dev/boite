@@ -33,8 +33,8 @@ export interface AgentRunner {
   gatherConnectors?: (agentId: string, from: readonly string[]) => void;
   /** The route a new thread takes on this core: a built-in bot created with none named runs there. */
   defaultRoute?: () => AgentSelection | null;
-  /** Another member of this core's group named by core id, a prefix of it or its name, as `agents.move` finds it. */
-  member?: (machine: string) => FakeMember | { refused: string };
+  /** Resolve a group member or report the calling method's machine field. */
+  member?: (machine: string, method: 'agents.move' | 'agents.watch') => FakeMember;
   /** This core's name in its group, as a moved bot's note says where it came from. */
   selfName?: () => string;
   /** Why this live built-in bot may not be archived, or null: a copy the group does not use goes (the core's `ContactBotHome.retire`). */

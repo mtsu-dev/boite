@@ -15,9 +15,14 @@ export interface FindHit {
   at: number;
 }
 
+/** Default lowercasing expands dotted I into i plus a combining dot. Keep one code unit so excerpts and DOM ranges index the original text. */
+function findText(text: string): string {
+  return text.replaceAll('\u0130', 'I').toLowerCase();
+}
+
 function occurrences(text: string, needle: string): number[] {
   if (!needle) return [];
-  const hay = text.toLowerCase();
+  const hay = findText(text);
   const found: number[] = [];
   for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) found.push(at);
   return found;
@@ -49,7 +54,7 @@ function readable(message: Message): { part: number; text: string; command?: str
  * drawn is still counted and can be jumped to.
  */
 export function findHits(messages: readonly Message[], query: string): FindHit[] {
-  const needle = query.trim().toLowerCase();
+  const needle = findText(query.trim());
   if (!needle) return [];
   // A query is one line, so no occurrence spans two parts: counted part by part, they are the message's.
   return messages.flatMap((message) => {
@@ -81,12 +86,12 @@ export function findExcerpt(message: Message, hit: Pick<FindHit, 'part' | 'at'>,
 
 /** The ranges of `query` in the text drawn under `root`, without case, in reading order. */
 export function findRanges(root: Node, query: string): Range[] {
-  const needle = query.trim().toLowerCase();
+  const needle = findText(query.trim());
   if (!needle) return [];
   const ranges: Range[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = (node.nodeValue ?? '').toLowerCase();
+    const text = findText(node.nodeValue ?? '');
     const first = text.indexOf(needle);
     if (first < 0 || node.parentElement?.closest('.proof-output, .proof button, .proof .command')) continue;
     for (let at = first; at >= 0; at = text.indexOf(needle, at + needle.length)) {

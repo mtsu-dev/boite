@@ -323,6 +323,23 @@ test('local watches preserve stalls during questions and follow the core desk st
   expect(watch()).toMatchObject({ state: 'done' });
 });
 
+test('a remote watch distinguishes an unknown machine, a missing thread and an offline machine', async ({ createClient }) => {
+  const desk = await createClient({ delayMs: 0, coreId: 'desk', coreName: 'Desk', publicUrl: 'https://desk.test' });
+  const studio = await createClient({ delayMs: 0, coreId: 'remote', coreName: 'Studio', publicUrl: 'https://studio.test' });
+  await desk.call('group.create', { name: 'Home' });
+  await studio.call('group.join', { invite: (await desk.call('group.invite', {})).invite });
+  const agent = await desk.call('agents.profile.save', { value: { name: 'Scout', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+  const watch = { agentId: agent.id, machine: 'Studio', watchThreadId: 't-trace', watched: true };
+  await expect.soft(desk.call('agents.watch', { ...watch, machine: 'Missing' })).rejects.toThrow('agents.watch.machine: no machine Missing');
+  await expect(desk.call('agents.watch', { ...watch, watchThreadId: 'gone' })).rejects.toThrow('watchThreadId: unknown thread gone');
+  await desk.call('agents.watch', watch);
+  studio.close();
+  await expect.soft(desk.call('agents.watch', watch)).rejects.toThrow('agents.watch.machine: Studio');
+  expect((await desk.call('agents.snapshot', {})).watches).toHaveLength(1);
+  await desk.call('agents.watch', { ...watch, watched: false });
+  expect((await desk.call('agents.snapshot', {})).watches).toHaveLength(0);
+});
+
 test('watching a remote thread twice keeps one distinct entry even when its id exists locally', async ({ ready }) => {
   const { client } = await ready({ delayMs: 0 });
   const thread = await client.call('threads.get', { threadId: 't-trace' });
