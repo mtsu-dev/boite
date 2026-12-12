@@ -189,6 +189,34 @@ test('the watched tab reaches every frame request; a refused frame says why, bac
   expect(frames().every(([, params]) => (params as { tabId?: string }).tabId === 'browser:test')).toBe(true);
 });
 
+test('a click that focuses the address bar keeps the whole address selected, so typing replaces it', async () => {
+  client = new FakeClient({ delayMs: 0, missing: OLD_CORE }); store = new Store(); store.attach(client); await store.connect();
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) => {
+    if (method === 'browser.remoteFrame') return Promise.resolve(frameAt('f1', { url: 'https://example.test/3' }));
+    return original(method as never, params as never);
+  }) as typeof client.call);
+  vi.useFakeTimers();
+  app = mount(RemoteBrowser, { target: document.body, props: { store, threadId: 't-trace' } }); await settle();
+  await vi.advanceTimersByTimeAsync(1); await settle();
+  const address = document.querySelector<HTMLInputElement>('[data-testid=remote-browser-address]')!;
+  expect(address.value).toBe('https://example.test/3');
+  // A press focuses the bar; the engine then puts the caret where the button comes up, mid-address.
+  address.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+  address.focus(); address.setSelectionRange(10, 10);
+  const up = new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true });
+  address.dispatchEvent(up);
+  expect(up.defaultPrevented).toBe(true);
+  expect([address.selectionStart, address.selectionEnd]).toEqual([0, address.value.length]);
+  // A click in a bar already focused places the caret as usual.
+  address.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+  address.setSelectionRange(4, 4);
+  const again = new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true });
+  address.dispatchEvent(again);
+  expect(again.defaultPrevented).toBe(false);
+  expect([address.selectionStart, address.selectionEnd]).toEqual([4, 4]);
+});
+
 test('the address bar, Return and erase on an empty field reach the page', async () => {
   client = new FakeClient({ delayMs: 0, missing: OLD_CORE, principal: 'session' }); store = new Store(); store.attach(client); await store.connect();
   const original = client.call.bind(client), inputs: unknown[] = [];

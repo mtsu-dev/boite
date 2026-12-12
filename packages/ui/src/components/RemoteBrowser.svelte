@@ -557,6 +557,17 @@
     const target = event.target as Node | null;
     if (displaySettings && target && !displayPanel?.contains(target) && !displayButton?.contains(target)) displaySettings = false;
   }
+  /**
+   * A click that focuses the bar keeps the whole address selected, so what is typed next replaces it:
+   * WebKit puts the caret where the button comes up, inside the address the focus had selected.
+   */
+  let selectOnUp = false;
+  function addressUp(event: MouseEvent & { currentTarget: HTMLInputElement }) {
+    if (!selectOnUp) return;
+    selectOnUp = false;
+    event.preventDefault();
+    event.currentTarget.select();
+  }
   /** Escape gives up an edit: the bar shows the page's address again. */
   function addressKey(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.isComposing) return;
@@ -591,7 +602,7 @@
   <BrowserNav {addressId} {secure} loading={!!frame && !fresh && !paused} spinning={!!frame && !fresh} disabled={!usable} onsubmit={go}
     onback={() => void input({ kind: 'history', direction: 'back' })} onforward={() => void input({ kind: 'history', direction: 'forward' })} onreload={() => void input({ kind: 'reload' })}>
     {#snippet field()}
-      <input id={addressId} bind:value={address} data-testid="remote-browser-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} onfocus={e => { editingAddress = true; e.currentTarget.select(); }} onblur={() => { editingAddress = false; }} onkeydown={addressKey} />
+      <input id={addressId} bind:value={address} data-testid="remote-browser-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} onpointerdown={e => { selectOnUp = document.activeElement !== e.currentTarget; }} onmouseup={addressUp} onfocus={e => { editingAddress = true; e.currentTarget.select(); }} onblur={() => { editingAddress = false; }} onkeydown={addressKey} />
     {/snippet}
     {#snippet status()}
       {#if !paused && (error || !frame)}<span class="state ui-label" data-testid="remote-browser-state">{error ? strings.remoteBrowser.reconnecting : strings.remoteBrowser.waiting}</span>{/if}
