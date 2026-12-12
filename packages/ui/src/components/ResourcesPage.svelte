@@ -210,7 +210,7 @@
   .bar .budget { left: 0; background: var(--color-accent); }
   .bar .reserve { right: 0; background: repeating-linear-gradient(135deg, var(--color-muted-foreground) 0 3px, transparent 3px 6px); }
   /* A conversation's own limit: a mark inside the ceiling, never a share of its own. */
-  .bar .cap { width: 2px; margin-left: -1px; background: var(--color-background); }
+  .bar .cap { width: 2px; margin-left: -1px; transition: none; background: var(--color-background); }
   .legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .legend strong { color: var(--color-foreground); font-weight: 600; font-variant-numeric: tabular-nums; }
   .key::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }

@@ -40,32 +40,27 @@
 
 <!-- On a desktop page the scope sits on the title's own line, so it stays in view with the title
      while the page scrolls (SettingsShell keeps the header pinned); the phone keeps it under the title. -->
-{#snippet scopeLine()}
-  <p class="scope page-scope" class:picks data-testid={mobile ? 'mobile-settings-page-scope' : 'settings-scope'} data-scope={kind}>
-    {#if kind === 'device'}<MonitorSmartphone size={14} strokeWidth={1.75} aria-hidden="true" />
-    {:else if !picks}<Monitor size={14} strokeWidth={1.75} aria-hidden="true" />{/if}
-    {#if picks}{@render picks(scopeTemplate ?? strings.settings.scopeMachine)}{:else}<span class="ui-label">{scope}</span>{/if}
-  </p>
-{/snippet}
-
-<div class="heading" class:mobile class:quota class:section>
-  <div class="title-row" data-testid={mobile ? undefined : 'settings-title-row'}>
-    <svelte:element this={section ? 'h2' : 'h1'} class="ui-label-box title">
-      {#if heading}{@render heading()}{:else}<span class="ui-label">{title}</span>{/if}
-      {#if info && !description}<InfoTip topic={title} text={info} testid={mobile ? 'mobile-settings-info' : 'settings-info'} />{/if}
-      {@render actions?.()}
-    </svelte:element>
-    {#if scope && !mobile}{@render scopeLine()}{/if}
-  </div>
+<div class="heading" class:mobile class:quota class:section class:title-row={!!scope && !mobile}
+  data-testid={mobile ? undefined : 'settings-title-row'}>
+  <svelte:element this={section ? 'h2' : 'h1'} class="ui-label-box title">
+    {#if heading}{@render heading()}{:else}<span class="ui-label">{title}</span>{/if}
+    {#if info && !description}<InfoTip topic={title} text={info} testid={mobile ? 'mobile-settings-info' : 'settings-info'} />{/if}
+    {@render actions?.()}
+  </svelte:element>
   {#if description}<p class="hint">{description}</p>{/if}
-  {#if scope && mobile}{@render scopeLine()}{/if}
+  {#if scope}
+    <p class="scope page-scope" class:picks data-testid={mobile ? 'mobile-settings-page-scope' : 'settings-scope'} data-scope={kind}>
+      {#if kind === 'device'}<MonitorSmartphone size={14} strokeWidth={1.75} aria-hidden="true" />
+      {:else if !picks}<Monitor size={14} strokeWidth={1.75} aria-hidden="true" />{/if}
+      {#if picks}{@render picks(scopeTemplate ?? strings.settings.scopeMachine)}{:else}<span class="ui-label">{scope}</span>{/if}
+    </p>
+  {/if}
 </div>
 
 <style>
   .heading { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
   .title { min-width: 0; margin: 0; color: var(--color-foreground); font-size: var(--settings-title); font-weight: 650; line-height: 1.2; letter-spacing: -0.02em; }
-  .title-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; max-width: 100%; }
-  .mobile .title-row { display: contents; }
+  .heading.title-row { flex-flow: row wrap; align-items: center; gap: var(--space-1) var(--space-3); max-width: 100%; }
   /* The scope beside the title: a quiet pill, the picker's own edge when it holds the machine picker. */
   .heading:not(.mobile) .page-scope { margin: 0; min-width: 0; padding: 2px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-full); line-height: 1.4; }
   .heading:not(.mobile) .page-scope.picks { padding: 0; border-color: transparent; }
