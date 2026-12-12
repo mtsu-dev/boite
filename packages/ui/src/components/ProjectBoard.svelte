@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { MessagesSquare, Play, Plus, Puzzle } from '@lucide/svelte';
-  import type { SharedBoardCommand, SharedProjectThread, ThreadId, Todo } from '@boite/contracts';
+  import { CONVERSATION_PROFILE_ID, threadBusy, type SharedBoardCommand, type SharedProjectThread, type ThreadId, type Todo } from '@boite/contracts';
+  import { confirm } from '../lib/confirm.svelte';
+  import { titleFrom } from '../lib/format';
   import { BOARD_COLUMNS, cardColumn, type BoardColumn } from '../lib/board';
   import { separator, type MenuItem } from '../lib/menu';
   import { fill, strings } from '../lib/strings';
@@ -72,7 +74,43 @@
 
   async function resume(todo: Todo): Promise<void> {
     if (scope && todo.shared?.card.assignment && localWorker(todo)) await store.shared.call('sharedBoard.start', {...scope, threadId: todo.shared.card.assignment.worker.threadId, cardId: todo.id, claimId: todo.shared.card.assignment.claimId});
-    else if (!scope) await store.resumeCardGoal(threadId, todo);
+    else if (!scope && await approveStart(todo)) await store.resumeCardGoal(threadId, todo);
+  }
+
+  /** A new card inherits the open thread's model, but not its delegation
+   * profiles. An existing conversation may have a separate reviewer. */
+  async function approveStart(todo: Todo): Promise<boolean> {
+    const client = store.client;
+    const origin = threadId;
+    if (!client) return false;
+    const linked = todo.goalThreadId;
+    const from = linked
+      ? await client.call('threads.get', { threadId: linked, limit: 1, compactToolParts: true })
+      : store.openThread;
+    if (!from || from.id !== (linked ?? origin)) return false;
+    const { providerId, accountId, model: selectedModel } = from;
+    const models = store.providerOf(providerId)?.models ?? [];
+    const fallback = linked ? null : models.find(model => model.default)?.id ?? models[0]?.id;
+    const model = selectedModel ?? fallback ?? fill(strings.board.defaultModel, { provider: providerId });
+    const profiles = linked ? (await client.call('delegation.get', { threadId: linked })).config.profiles : [];
+    const reviewer = profiles.find(p => p.id.toLowerCase() === 'reviewer' || p.name.trim().toLowerCase() === 'reviewer')
+      ?? profiles.find(p => p.id === CONVERSATION_PROFILE_ID);
+    const current = () => store.client === client && threadId === origin && !scope && todos.some(card =>
+      card.id === todo.id && card.goalThreadId === linked && card.text === todo.text && !card.goal);
+    if (!current()) return false;
+    const accepted = await confirm.ask({
+      title: strings.board.startTitle,
+      body: fill(strings.board.startBody, { card: titleFrom(todo.text, 100), model, reviewer: reviewer?.model ?? model }),
+      confirmLabel: strings.board.start,
+      cancelLabel: strings.common.cancel
+    });
+    if (!accepted || !current()) return false;
+    const latest = linked ? store.threads.find(thread => thread.id === linked) : store.openThread;
+    if (!latest || latest.id !== from.id || latest.model !== selectedModel || latest.accountId !== accountId || latest.providerId !== providerId) {
+      error = strings.board.modelChanged;
+      return false;
+    }
+    return true;
   }
 
   function columnOf(todo: Todo): Column {
@@ -88,8 +126,8 @@
 
   async function move(todo: Todo, to: Column): Promise<void> {
     if (columnOf(todo) === to) return;
-    if (narrow) goTo(COLUMNS.indexOf(to));
     if (scope && todo.shared) {
+      if (narrow) goTo(COLUMNS.indexOf(to));
       error = '';
       starting = [...starting, todo.id];
       try {
@@ -101,14 +139,38 @@
       finally { starting = starting.filter(id => id !== todo.id); }
       return;
     }
+    if (scope || todo.shared) return;
+    error = '';
     if (to === 'doing' && !todo.goalThreadId) {
-      starting = [...starting, todo.id];
-      try { await store.startCardGoal(threadId, todo); }
+      try {
+        if (!await approveStart(todo)) return;
+        starting = [...starting, todo.id];
+        if (narrow) goTo(COLUMNS.indexOf(to));
+        await store.startCardGoal(threadId, todo);
+      } catch (e) { error = errorText(e); }
       finally { starting = starting.filter((id) => id !== todo.id); }
       return;
     }
-    if (to === 'todo') await store.updateTodo(threadId, todo.id, { status: 'open', ...(todo.goalThreadId ? { goalThreadId: null } : {}) });
-    else await store.updateTodo(threadId, todo.id, { status: to === 'doing' ? 'open' : to === 'review' ? 'claimed' : 'done' });
+    const linked = todo.goalThreadId;
+    if (to === 'todo' && linked) {
+      const thread = store.threads.find(thread => thread.id === linked);
+      const active = todo.goal?.status === 'active' || thread && threadBusy(thread);
+      const origin = threadId;
+      const client = store.client;
+      const choice = active ? await confirm.choose({
+        title: strings.board.returnTitle,
+        body: fill(strings.board.returnBody, { card: titleFrom(todo.text, 100) }),
+        cancelLabel: strings.common.cancel,
+        altLabel: strings.board.detach,
+        confirmLabel: strings.board.stop,
+        danger: true
+      }) : 'alt';
+      if (choice === 'cancel' || threadId !== origin || client !== store.client || scope) return;
+      if (!await store.updateTodo(threadId, todo.id, { status: 'open', goalThreadId: null }, { threadId: linked, stop: choice === 'confirm' })) return;
+    } else {
+      if (!await store.updateTodo(threadId, todo.id, { status: to === 'done' ? 'done' : to === 'review' ? 'claimed' : 'open' })) return;
+    }
+    if (narrow) goTo(COLUMNS.indexOf(to));
   }
 
   function actions(todo: Todo): MenuItem[] {
