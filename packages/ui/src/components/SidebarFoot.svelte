@@ -4,8 +4,8 @@
   import { Bot, Inbox, Settings, UsersRound } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { count } from '../lib/format';
-  import { workspace } from '../lib/workspace.svelte';
+  import { count, projectName } from '../lib/format';
+  import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { contactsShown } from '../lib/contacts-rail.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
@@ -13,7 +13,9 @@
   import { threadsNeedingYou } from '../lib/app-rail';
   import { feedThread, inbox } from '../lib/inbox.svelte';
   import { activityFeed, readableThreads } from '../lib/activity-feed';
-  import { subagentsAtWork, threadsAndMochisAtWork, workCountLabel } from '../lib/work-counts';
+  import { workCountLabel, workRows } from '../lib/work-counts';
+  import type { MenuItem } from '../lib/menu';
+  import Menu from './Menu.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import MachineStatus, { type MachineLine } from './MachineStatus.svelte';
   import { whipEntry } from '../lib/whip-entry.svelte';
@@ -23,7 +25,7 @@
 
   /**
    * The sidebar's compact desktop foot: Activity and Contacts on the left, then
-   * what runs on every machine (the conversations and mochis, then their subagents), then machines, updates, limits and Settings on the right. The mochis are
+   * what runs on every machine (the conversations and mochis, then their subagents; a click lists them), then machines, updates, limits and Settings on the right. The mochis are
    * at the list's head (SidebarMochis.svelte). Every button opens its own tooltip card above
    * it so nothing clips past the window's left edge, and every popover opens
    * beside the sidebar column.
@@ -36,12 +38,32 @@
 
   const waiting = $derived(threadsNeedingYou(stores) + inbox.contacts);
   const waitingLabel = $derived(waiting === 1 ? strings.app.rail.waitingOne : fill(strings.app.rail.waitingMany, { count: String(waiting) }));
-  /** The conversations at work, as the projects' Working counts read them, with the mochis at work, then their subagents. */
+  /**
+   * The conversations at work, as the projects' Working counts read them, with the mochis at work, then their
+   * subagents: one row per conversation (lib/work-counts.ts workRows), so the counts and the list they open agree.
+   */
   const mochisOn = $derived(experimentOn('resident-agents'));
-  const working = $derived(threadsAndMochisAtWork(stores, mochisOn));
-  const helpers = $derived(subagentsAtWork(stores));
+  const workList = $derived(workRows(machines.map(machine => ({ machine, store: machine.store })), mochisOn));
+  const working = $derived(workList.filter(row => row.working).length);
+  const helpers = $derived(workList.reduce((sum, row) => sum + row.helpers, 0));
   const busyLabel = $derived(workCountLabel(working, helpers, mochisOn ? 'mochis' : 'threads'));
   const tally = (value: number) => value > 99 ? '99+' : count(value);
+
+  /** The work count's list: each conversation with its project, its machine when there are several, and its subagents. */
+  const workKey = (machine: Machine, threadId: string) => `${machines.indexOf(machine)}:${threadId}`;
+  const workItems = $derived<MenuItem[]>(workList.length ? workList.map(({ machine, thread, helpers: under }) => {
+    const project = projectName(machine.store.projects.find(each => each.id === thread.projectId));
+    const place = machines.length > 1 ? [project, machineName(machine)].filter(Boolean).join(' · ') : project;
+    const subagents = under === 0 ? null : under === 1 ? strings.app.rail.subagentsOne : fill(strings.app.rail.subagentsMany, { count: count(under) });
+    return { id: workKey(machine, thread.id), label: thread.title, hint: [place, subagents].filter(Boolean).join(' · ') || undefined, clip: true };
+  }) : [{ id: 'none', label: strings.app.rail.atWorkNone, disabled: true }]);
+
+  function openWork(id: string) {
+    const row = workList.find(each => workKey(each.machine, each.thread.id) === id);
+    if (!row) return;
+    inbox.open = false;
+    void workspace.select(row.machine.store, row.thread.id);
+  }
 
   /**
    * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' countdown
@@ -157,11 +179,11 @@
       </div>
     {/if}
     {#if busyLabel}
-      <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. -->
+      <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. A click lists them. -->
       <div class="slot work-slot">
-        <span class="work" role="img" aria-label={busyLabel} data-testid="foot-work"
-          >{#if working}<span class="part"><span class="work-ring" aria-hidden="true"></span><span data-testid="foot-work-threads">{tally(working)}</span></span>{/if}{#if helpers}<span class="part helpers"><Bot size={14} strokeWidth={2} aria-hidden="true" /><span data-testid="foot-work-subagents">{tally(helpers)}</span></span>{/if}</span
-        >
+        <Menu items={workItems} onpick={openWork} label={busyLabel} variant="ghost" testid="foot-work" titled={false} heading={strings.app.rail.atWork} cap={420}>
+          {#if working}<span class="part"><span class="work-ring" aria-hidden="true"></span><span data-testid="foot-work-threads">{tally(working)}</span></span>{/if}{#if helpers}<span class="part helpers"><Bot size={14} strokeWidth={2} aria-hidden="true" /><span data-testid="foot-work-subagents">{tally(helpers)}</span></span>{/if}
+        </Menu>
         {@render railName(busyLabel)}
       </div>
     {/if}
@@ -251,7 +273,7 @@
      waiting count, the work at hand and the limits' countdown (LimitsButton.svelte) read as one row. */
   .sidebar-foot { --foot-figure: var(--text-xs); }
   .sidebar-foot .foot-btn.counted { width: auto; gap: 5px; padding: 0 7px 0 6px; }
-  .count, .work {
+  .count, .work-slot :global(button.trigger) {
     font-size: var(--foot-figure);
     font-weight: 600;
     line-height: 1;
@@ -259,15 +281,14 @@
   }
   .count { color: var(--color-live); }
 
-  /* The work at hand: the accent the working rows wear, the subagents a shade lighter as the row chip reads them. */
-  .work {
-    display: inline-flex;
-    align-items: center;
+  /* The work at hand: the accent the working rows wear, the subagents a shade lighter as the row chip reads them. As
+     wide as its numbers, a button since a click lists the conversations behind them; it keeps its accent on hover. */
+  .work-slot :global(button.trigger),
+  .work-slot :global(button.trigger:hover:not(:disabled)) {
+    width: auto;
     gap: 8px;
-    height: var(--foot-btn);
     padding: 0 5px;
     color: var(--color-accent);
-    cursor: default;
   }
   .part { display: inline-flex; align-items: center; gap: 5px; }
   .part.helpers { color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
@@ -329,7 +350,7 @@
   .t1 :global(.limits.counting .trigger) { width: var(--foot-btn); padding: 0; }
   .t2 .part.helpers:not(:only-child) { display: none; }
   .t3 .foot-btn.counted { gap: 4px; padding: 0 4px 0 3px; }
-  .t3 .work { gap: 6px; padding: 0 2px; }
+  .t3 .work-slot :global(button.trigger) { gap: 6px; padding: 0 2px; }
   .t4 .foot-btn.counted { width: var(--foot-btn); padding: 0; }
   .t4 .count {
     position: absolute;

@@ -29,6 +29,9 @@ export const strings = {
       threadsWorkingMany: '{count} threads at work',
       mochisWorkingOne: '1 thread or mochi at work',
       mochisWorkingMany: '{count} threads and mochis at work',
+      /** The list that count opens on a click: its heading, and the list when nothing works any more while it is open. */
+      atWork: 'At work',
+      atWorkNone: 'Nothing at work',
       /** The same states as the two words beside a mochi's name when the pointer is on its picture. */
       state: { waiting: 'needs you', failed: 'failed', working: 'at work', paused: 'paused' },
       /** A mochi or team with replies not read yet: its picture's badge, in words. */
