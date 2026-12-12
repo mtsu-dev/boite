@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ArrowUp, LoaderCircle, Mic, MicOff, Square } from '@lucide/svelte';
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
+  import { chipChoice } from '../lib/composer-choice';
   import { MediaQuery } from 'svelte/reactivity';
   import { effectiveCompaction, type AgentSelection, type PermissionMode, type PermissionRequest, type ProviderSummary, type QuestionRequest } from '@boite/contracts';
   import { formatTokens, providerName } from '../lib/format';
@@ -201,57 +202,91 @@
     };
   }
 
-  /** On a thread only the model and the effort change and they are saved at once; on a draft the whole choice is remembered. */
-  async function pick(patch: PickPatch) {
-    if (!choice || picking) return;
-    const thread = store.openThread;
+  // Preview only on the chip. Send keeps the confirmed choice and waits for
+  // the last save. While a write is in flight a newer model replaces the
+  // waiting one, but it still gets its own switch checks and version.
+  let pending = $state.raw<{ target: Choice; current: () => boolean } | null>(null);
+  const preview = $derived(pending?.current() ? pending.target : null);
+  let mounted = true;
+  onDestroy(() => { mounted = false; });
 
-    if (thread) {
-      const changedModel = patch.model !== undefined || patch.accountId !== undefined;
-      const target = { ...choice, ...patch, effort: patch.effort !== undefined ? patch.effort : changedModel ? null : choice.effort, speed: patch.speed !== undefined ? patch.speed : changedModel ? null : choice.speed ?? null };
-      const expectedSelectionVersion = thread.selectionVersion ?? 0;
+  function pickTarget(from: Choice, patch: PickPatch): Choice {
+    const changed = patch.model !== undefined || patch.accountId !== undefined;
+    return {
+      ...from, ...patch,
+      effort: patch.effort !== undefined ? patch.effort : changed ? null : from.effort,
+      speed: patch.speed !== undefined ? patch.speed : changed ? null : from.speed ?? null,
+    };
+  }
+
+  async function pick(patch: PickPatch) {
+    if (!choice) return;
+    if (picking) {
+      if (pending?.current() && patch.model !== undefined) pending = { ...pending, target: pickTarget(pending.target, patch) };
+      return;
+    }
+    const owner = store, threadId = owner.openThread?.id;
+    if (threadId) {
+      const generation = owner.clientGeneration, navigation = owner.navigationGeneration;
+      const current = () => mounted && store === owner && owner.clientGeneration === generation
+        && owner.navigationGeneration === navigation && owner.openThread?.id === threadId;
+      let from = choice;
+      let target = pickTarget(from, patch);
       picking = true;
       try {
-        const historyAtRisk = switchDropsHistory(thread, target.accountId);
-        const preview = historyAtRisk && !botRoute ? await store.previewAccountSwitch(thread.id, target.accountId) : null;
-        const resumes = preview?.session === 'resume';
-        if (historyAtRisk && !resumes) {
-          chip?.close();
-          slider?.close();
-          const from = providerName(store, thread.providerId);
-          const to = providerName(store, target.providerId);
-          const go = await confirm.ask({
-            title: fill(strings.composer.switchTitle, { provider: to }),
-            body: fill(strings.composer.switchBody, { tokens: formatTokens(thread.context?.tokens ?? 0), provider: to }),
-            confirmLabel: strings.composer.switchConfirm,
-            cancelLabel: fill(strings.composer.switchCancel, { provider: from }),
+        while (current() && owner.openThread) {
+          const thread = owner.openThread;
+          const expectedSelectionVersion = thread.selectionVersion ?? 0;
+          const historyAtRisk = switchDropsHistory(thread, target.accountId);
+          const accountSwitch = historyAtRisk && !botRoute ? await store.previewAccountSwitch(thread.id, target.accountId) : null;
+          const resumes = accountSwitch?.session === 'resume';
+          if (!current()) return;
+          if (historyAtRisk && !resumes) {
+            chip?.close();
+            slider?.close();
+            const from = providerName(store, thread.providerId);
+            const to = providerName(store, target.providerId);
+            const go = await confirm.ask({
+              title: fill(strings.composer.switchTitle, { provider: to }),
+              body: fill(strings.composer.switchBody, { tokens: formatTokens(thread.context?.tokens ?? 0), provider: to }),
+              confirmLabel: strings.composer.switchConfirm,
+              cancelLabel: fill(strings.composer.switchCancel, { provider: from }),
+            });
+            if (!go) return;
+          } else if (switchResetsCache(thread, cacheKey(from), cacheKey(target))) {
+            // A phone draws the slider as a sheet over everything: it leaves before the question.
+            slider?.close();
+            const go = await confirm.ask({
+              title: fill(strings.composer.cacheTitle, { tokens: formatTokens(thread.context?.tokens ?? 0) }),
+              body: strings.composer.cacheBody,
+              confirmLabel: strings.composer.cacheConfirm,
+              cancelLabel: strings.composer.cacheCancel,
+            });
+            if (!go) return;
+          }
+          if (!current()) return;
+          if (botRoute) {
+            // The bot's settings take the pick, as its page would: another model starts at its own default level.
+            const { speed: _speed, ...route } = patch;
+            const changedModel = patch.model !== undefined || patch.accountId !== undefined;
+            await saveBot(changedModel ? { effort: null, ...route } : route);
+            return;
+          }
+          pending = { target, current };
+          const accepted = await owner.update(threadId, {
+            accountId: target.accountId, model: target.model, effort: target.effort, speed: target.speed,
+            expectedSelectionVersion,
+            ...(resumes ? { requireSavedSession: true } : {}),
           });
-          if (!go) return;
-        } else if (switchResetsCache(thread, cacheKey(choice), cacheKey(target))) {
-          // A phone draws the slider as a sheet over everything: it leaves before the question.
-          slider?.close();
-          const go = await confirm.ask({
-            title: fill(strings.composer.cacheTitle, { tokens: formatTokens(thread.context?.tokens ?? 0) }),
-            body: strings.composer.cacheBody,
-            confirmLabel: strings.composer.cacheConfirm,
-            cancelLabel: strings.composer.cacheCancel,
-          });
-          if (!go) return;
+          if (!accepted || !current()) return;
+          owner.remember(target);
+          if (pending.target === target) return;
+          from = chipChoice(owner, owner.openThread) ?? target;
+          target = pending.target;
+          pending = null;
         }
-        if (botRoute) {
-          // The bot's settings take the pick, as its page would: another model starts at its own default level.
-          const { speed: _speed, ...route } = patch;
-          await saveBot(changedModel ? { effort: null, ...route } : route);
-          return;
-        }
-        const accepted = await store.update(thread.id, {
-          accountId: target.accountId, model: target.model, effort: target.effort, speed: target.speed,
-          expectedSelectionVersion,
-          ...(resumes ? { requireSavedSession: true } : {}),
-        });
-        if (accepted) store.remember(target);
-      } catch (error) { store.error = errorText(error); }
-      finally { picking = false; }
+      } catch (error) { if (current()) owner.error = errorText(error); }
+      finally { pending = null; picking = false; }
       return;
     }
 
@@ -320,10 +355,10 @@
   <div class="chips">
     <div class="line runs">
     <!-- A bot's model is its own setting: a pick saves it there, as its settings page does. -->
-    <ModelPicker bind:this={chip} {store} {choice} disabled={picking} readonly={botLocked} hint={botHint} onpick={pick} />
+    <ModelPicker bind:this={chip} {store} choice={preview ?? choice} disabled={picking && !preview} readonly={botLocked} hint={botHint} onpick={pick} />
     {#if choice && (effortLevels.length > 0 || speeds.length > 0)}
       <!-- The effort is a slider of its own, read at rest: its level, the bolt while fast is on. -->
-      <EffortSlider bind:this={slider} levels={effortLevels} active={activeEffort} onpick={pickEffort} ondefault={agentDefault ? () => pickEffort(null) : undefined} {speeds} speed={speedOptions.speed} onspeed={(id) => void pick(speedOptions.pick(id))} readonly={botLocked} disabled={waking} hint={botHint} />
+      <EffortSlider bind:this={slider} levels={effortLevels} active={activeEffort} onpick={pickEffort} ondefault={agentDefault ? () => pickEffort(null) : undefined} {speeds} speed={speedOptions.speed} onspeed={(id) => void pick(speedOptions.pick(id))} readonly={botLocked} disabled={waking || picking} hint={botHint} />
     {/if}
     </div>
     <div class="line how">
@@ -625,7 +660,10 @@
     .chips { gap: 8px 4px; }
     .bar .chips :global(:is(.picker, .effort, .permission) > .trigger) { padding: 0 7px; gap: 4px; }
     .bar :global(.options .opener) { margin-inline: -2px; }
-    /* The bolt says effort: its word goes so the model's name stays whole. */
+  }
+  /* Leave room for the context ring on the same row. Its arrival otherwise
+     lifts the composer and moves a newly sent prompt by a full line. */
+  @media (max-width: 409px) {
     .chips :global(.effort > .trigger .name) { display: none; }
   }
 </style>

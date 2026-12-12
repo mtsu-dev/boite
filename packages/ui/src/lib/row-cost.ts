@@ -1,5 +1,6 @@
 import { featureOn } from './features.svelte';
 import { prepareBlocks } from './markdown';
+import { strings } from './strings';
 import { ESTIMATE, estimateSlot, slotClasses } from './message-window';
 import { answerText, paragraphBlocks } from './message-display';
 import { rowEstimate, shownText, type TimelineRow } from './timeline-rows';
@@ -63,8 +64,8 @@ export class HistoryPrepare {
       }
     });
     if (chars < PREPARE_FROM) return 0;
-    if (near.length) void send(near, rich);
-    if (far.length) void send(far, rich);
+    if (near.length) void send(near, rich, strings.common.copy);
+    if (far.length) void send(far, rich, strings.common.copy);
     return chars;
   }
 }

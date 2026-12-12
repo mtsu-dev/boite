@@ -155,6 +155,15 @@ test('a kept block is the same markup, kept apart for plain and rich rendering',
   expect(renderBlock(block, false)).toBe(plain);
 });
 
+test('a cached fence keeps the right copy label and leaves live code and diagrams alone', () => {
+  const block = '~~~ts\nconst x = 1;\n~~~';
+  expect(renderBlock(block, true, 'Copy')).toContain('>Copy</button>');
+  expect(renderBlock(block, true)).toBe(renderMarkdown(block, true));
+  expect(renderBlock(block, true, 'Copier')).toContain('>Copier</button>');
+  expect(renderBlock(block, true, 'A "quote" <tag>')).toContain('title="A &quot;quote&quot; &lt;tag&gt;"');
+  expect(renderBlock('~~~mermaid\ngraph TD\n~~~', true, 'Copy')).not.toContain('code-copy');
+});
+
 test('links are found in linear time: a line of 32,000 brackets renders at once', () => {
   // Retrying a link regex from every `[` read to the end of the line each time: seconds per render.
   const lines = ['['.repeat(32_000), '[a'.repeat(16_000), '[a](<'.repeat(6_000), '[a](http://'.repeat(3_000)];
