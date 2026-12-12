@@ -21,7 +21,7 @@ import { takesSystemGuide } from '../drivers/index.ts';
 import { nativeMediaOf, piCatalogOf } from './selection.ts';
 import { catalogIdentity } from '../providers/catalog-identity.ts';
 import { boiteInstruction, effectiveCompaction, contextRulesBlock, featureRuns, type CompactionPolicy } from '@boite/contracts';
-import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
+import { mediaOnlyRequest, nativeImage, prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
 import { continuationInput, switchBackInput, tailInput, type HistoryInput, type PartPlace } from '../continuation.ts';
 import { recordHandover } from './switch-notice.ts';
 import type { Core } from '../core.ts';
@@ -463,7 +463,8 @@ export class TurnContexts {
     const bySummary = kind === 'compact' && resumePrompt === undefined && this.#threads.summaryCompaction.bySummary(thread);
     const input = resumePrompt !== undefined ? { prompt: resumePrompt, attachments: [] }
       : bySummary ? { prompt: this.#threads.summaryCompaction.prompt(effectiveCompaction(this.#core.settings.get(), thread).compactionSummary ?? null), attachments: [] }
-        : lastUserInput(this.#core, threadId, turn.id);
+        // A voice note sent alone is the request: said before any history or stopped prompt wraps it.
+        : mediaOnlyRequest(lastUserInput(this.#core, threadId, turn.id), nativeMediaOf(this.#core, provider, thread.accountId, turn.execution?.effectiveModel ?? thread.model));
     // A resume's attachments were copied from the interrupted turn. A fresh
     // session gets them from that history, including after a failed native load.
     const carryInput = kind === 'resume' ? { ...input, attachments: [] } : input;

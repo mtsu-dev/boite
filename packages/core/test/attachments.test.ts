@@ -7,7 +7,7 @@ import type { Attachment, FileAttachment } from '@boite/contracts';
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, RpcErrorCode } from '@boite/contracts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { checkAttachments } from '../src/threads/inputs.ts';
-import { FileReferences, fileReference, prepareAttachments } from '../src/attachments.ts';
+import { FileReferences, fileReference, mediaOnlyRequest, prepareAttachments } from '../src/attachments.ts';
 import { continuationInput } from '../src/continuation.ts';
 import { rejection } from './settle.ts';
 
@@ -106,12 +106,12 @@ test('only the media kinds and formats a turn carries go natively, each still na
   expect(plain.media).toEqual([]);
   expect(plain.prompt).not.toContain('sentAs');
   expect(plain.prompt.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line).path)).toContain(heard.media[0]!.path);
-  // A voice note sent without text is the request itself.
-  const spoken = prepareAttachments(harness.dataDir, { prompt: ' ', attachments: [sound] }, undefined, { audio: ['ogg'] });
-  expect(spoken.prompt.split('\n')[0]).toBe("The user's message is the attached voice note, sent without text. Listen to it, then answer what it says as their request, in the language they speak.");
-  expect(heard.prompt.startsWith('Listen\n')).toBe(true);
-  // Without native media the empty prompt stays empty: the agent reads the file as before.
-  expect(prepareAttachments(harness.dataDir, { prompt: '', attachments: [sound] }).prompt.startsWith('\n\nAttached files')).toBe(true);
+  // A voice note sent without text is the request itself, only when the model hears it.
+  const spoken = mediaOnlyRequest({ prompt: ' ', attachments: [sound] }, { audio: ['ogg'] });
+  expect(spoken.prompt).toBe("The user's message is the attached voice note, sent without text. Listen to it, then answer what it says as their request, in the language they speak.");
+  expect(mediaOnlyRequest({ prompt: 'Listen', attachments: [sound] }, { audio: ['ogg'] }).prompt).toBe('Listen');
+  expect(mediaOnlyRequest({ prompt: '', attachments: [sound] }, {}).prompt).toBe('');
+  expect(mediaOnlyRequest({ prompt: '', attachments: [lossless] }, { audio: ['ogg'] }).prompt).toBe('');
 });
 
 test('file names cannot escape storage or use Windows device names; empty files work', () => {

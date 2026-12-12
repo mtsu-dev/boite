@@ -203,6 +203,23 @@ test('a sound sent while a Codex turn runs steers it as localAudio when the mode
   await client.call('turns.stop', { threadId });
 });
 
+test('a voice note sent alone after a stopped Codex turn still reaches the model as the request', async () => {
+  const { client, threadId } = await hearingThread('fake-smart');
+  await client.call('turns.start', { threadId, prompt: '[slow] Keep listening' });
+  await waitFor(() => fakeLog().includes('waiting for interrupt'));
+  await client.call('turns.stop', { threadId });
+  await waitFor(() => harness!.core.journal.listTurns(threadId)[0]?.status === 'stopped');
+  expect(await soundTurn(client, threadId, '', { kind: 'file', mimeType: 'audio/wav', name: 'note.wav', data: WAV })).toBe('done');
+  expect(localAudioPaths()).toHaveLength(1);
+  const echoed = harness!.core.journal.listMessages(threadId).filter(m => m.role === 'assistant').at(-1)!.parts
+    .flatMap(part => part.type === 'text' ? [part.text] : []).join('');
+  expect(echoed).toContain('Keep listening');
+  expect(echoed).toContain("The user's message is the attached voice note, sent without text.");
+  // The thread shows what was sent: a note, no text.
+  const sent = harness!.core.journal.listMessages(threadId).filter(m => m.role === 'user').at(-1)!;
+  expect(sent.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('')).toBe('');
+});
+
 test('permission changes restart the active native turn immediately inside the same Boite turn', async () => {
   const { client, threadId } = await startThread(undefined, 'bypassPermissions');
   const turn = await client.call('turns.start', { threadId, prompt: '[slow] Keep working' });
