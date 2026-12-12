@@ -469,6 +469,17 @@ describe('the right panel', () => {
     expect(root.docked(1360, 312)).toBe(500);
   });
 
+  test('a second double click restores the previous width even after reloading the page', () => {
+    const { root } = panel();
+    root.setWidth(640);
+    root.toggleDefault();
+    const reloaded = new RightPanelStore();
+    expect(reloaded.width).toBe(PANEL_DEFAULT);
+    reloaded.toggleDefault();
+    expect(reloaded.width).toBe(640);
+    expect(new RightPanelStore().width).toBe(640);
+  });
+
   test('the width is remembered, and clamped to what the layout leaves', () => {
     const { root } = panel();
     expect(root.width).toBe(PANEL_DEFAULT);

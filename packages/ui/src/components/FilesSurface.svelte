@@ -484,10 +484,11 @@
       <!-- The filter reads the loaded rows only: a miss there offers the whole project, a walk that can be cancelled. -->
       <div class="project-search" data-testid="files-project-search">
         {#if searchLine !== null}<span class="search-state ui-label" role="status" data-testid="files-search-state">{searchLine}</span>{/if}
-        {#if search?.state === 'running'}
-          <button type="button" class="small" data-testid="files-search-cancel" onclick={cancelSearch}>{strings.common.cancel}</button>
-        {:else if search?.state === 'paused'}
+        {#if search?.state === 'paused'}
           <button type="button" class="small" data-testid="files-search-more" onclick={() => more?.()}>{strings.files.searchMore}</button>
+        {/if}
+        {#if search?.state === 'running' || search?.state === 'paused'}
+          <button type="button" class="small" data-testid="files-search-cancel" onclick={cancelSearch}>{strings.common.cancel}</button>
         {:else if offerSearch}
           <button type="button" class="small" data-testid="files-search" onclick={searchProject}>
             <FolderSearch size={13} strokeWidth={1.75} />

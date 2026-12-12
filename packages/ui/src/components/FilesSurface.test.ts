@@ -206,7 +206,7 @@ test('a failed directory makes a project search incomplete and retryable', async
   } finally { await unmount(app); }
 });
 
-test('Continue search resumes after the folder limit without revisiting the first batch', async () => {
+test.each(['Continue search', 'Cancel'])('%s at the folder limit does not revisit the first batch', async action => {
   const dirs = Array.from({ length: 400 }, (_, i) => String(i));
   const list = tree({ '': dirs, ...Object.fromEntries(dirs.map(dir => [dir, dir === '399' ? ['last.ts'] : []])) });
   const listFiles = vi.fn(async (_id: string, path?: string) => ({ ok: true, value: list(path) }));
@@ -220,6 +220,17 @@ test('Continue search resumes after the folder limit without revisiting the firs
     const more = () => document.querySelector<HTMLButtonElement>('[data-testid=files-search-more]');
     await vi.waitFor(() => expect(more()).not.toBeNull());
     expect(listFiles).toHaveBeenCalledTimes(400);
+    if (action === 'Cancel') {
+      const cancel = document.querySelector<HTMLButtonElement>('[data-testid=files-search-cancel]');
+      expect(cancel).not.toBeNull();
+      cancel!.click();
+      await tick();
+      expect(document.querySelector('[data-testid=files-search-state]')?.textContent).toBe('Search cancelled');
+      expect(more()).toBeNull();
+      expect(document.querySelector('[data-testid=files-search]')).not.toBeNull();
+      expect(listFiles).toHaveBeenCalledTimes(400);
+      return;
+    }
     more()!.click();
     await vi.waitFor(() => expect(document.querySelector('[data-path="399/last.ts"]')).not.toBeNull());
     expect(listFiles).toHaveBeenCalledTimes(401);

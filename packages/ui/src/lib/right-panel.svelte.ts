@@ -99,6 +99,7 @@ export interface PanelState {
 
 export const PANEL_STORAGE_KEY = 'boite:right-panel:v1';
 export const PANEL_WIDTH_KEY = 'boite:right-panel-width';
+const PREVIOUS_WIDTH_KEY = 'boite:right-panel-width:previous';
 export const PANEL_VERSION = 1;
 
 export const PANEL_DEFAULT = 420;
@@ -291,10 +292,15 @@ export class RightPanelStore {
     } catch {
       this.threads = {};
     }
+    this.#replaced = null;
     try {
       const raw = window.localStorage.getItem(PANEL_WIDTH_KEY);
       const width = raw === null ? Number.NaN : Number(raw);
       this.width = Number.isFinite(width) ? Math.max(PANEL_MIN, Math.round(width)) : PANEL_DEFAULT;
+      if (width === PANEL_DEFAULT) {
+        const previous = Number(window.localStorage.getItem(PREVIOUS_WIDTH_KEY));
+        if (Number.isSafeInteger(previous) && previous >= PANEL_MIN) this.#replaced = previous;
+      }
     } catch {
       this.width = PANEL_DEFAULT;
     }
@@ -347,10 +353,13 @@ export class RightPanelStore {
     this.saveWidth();
   }
 
-  /** Written on drag end only, never on every mouse move. */
+  /** Only a committed resize supersedes a pending restore. Escape cancels a drag. */
   saveWidth(): void {
+    if (this.width !== PANEL_DEFAULT) this.#replaced = null;
     try {
       window.localStorage.setItem(PANEL_WIDTH_KEY, String(Math.round(this.width)));
+      if (this.#replaced === null) window.localStorage.removeItem(PREVIOUS_WIDTH_KEY);
+      else window.localStorage.setItem(PREVIOUS_WIDTH_KEY, String(this.#replaced));
     } catch {
       /* same */
     }
