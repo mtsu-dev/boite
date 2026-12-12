@@ -18,6 +18,8 @@ vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 
 const input = () => query<HTMLTextAreaElement>('[data-testid=composer-input]');
 const ADD = '[data-testid=context-menu] [data-value=add-to-message]';
+/** A conversation as the box writes it: its address, then its title so the message reads. */
+const named = (id: string, title = store.threads.find(thread => thread.id === id)!.title) => `@${id} (${title})`;
 
 /** What the browser fires for a right click, a phone's long press (`long-press.ts`) or the menu key (at 0, 0). */
 function openMenuOn(element: Element, x = 0, y = 0): void {
@@ -142,7 +144,7 @@ test('a panel maximized over the chat steps back when it gives a mention, so the
     rightPanel.maximized = true;
     const other = [...document.querySelectorAll<HTMLElement>('[data-testid=thread-row]')].find(row => row.dataset.threadId !== 't-trace')!;
     await pickAdd(other.closest('.thread')!);
-    await waitFor(() => input().value === `@README.md @${other.dataset.threadId} `);
+    await waitFor(() => input().value === `@README.md ${named(other.dataset.threadId!)} `);
     expect(rightPanel.maximized).toBe(false);
   } finally { rightPanel.maximized = false; }
 });
@@ -316,7 +318,7 @@ test('a conversation of the list dragged past a maximized panel: the panel steps
     under(() => input());
     window.dispatchEvent(pointer('pointermove', 400, 500));
     window.dispatchEvent(pointer('pointerup', 400, 500));
-    await waitFor(() => input().value === `@${otherId} `);
+    await waitFor(() => input().value === `${named(otherId)} `);
     expect(rightPanel.maximized).toBe(false);
   } finally { rightPanel.maximized = false; }
 });
@@ -388,7 +390,7 @@ test('another conversation of the list joins the message as its thread address; 
   const otherId = other.dataset.threadId!;
   await write('see');
   await pickAdd(other.closest('.thread')!);
-  await waitFor(() => input().value === `see @${otherId} `);
+  await waitFor(() => input().value === `see ${named(otherId)} `);
   // The open conversation is what the box writes to: its menu has no such row.
   openMenuOn(query(`[data-testid=thread-row][data-thread-id="${open}"]`).closest('.thread')!);
   await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
@@ -397,13 +399,13 @@ test('another conversation of the list joins the message as its thread address; 
   // A drag of the row onto the box writes the same, and moves nothing.
   const project = store.threads.find(thread => thread.id === otherId)!.projectId;
   dragOntoComposer(other.closest('.thread')!);
-  await waitFor(() => input().value === `see @${otherId} @${otherId} `);
+  await waitFor(() => input().value === `see ${named(otherId)} ${named(otherId)} `);
   expect(store.threads.find(thread => thread.id === otherId)!.projectId).toBe(project);
   expect(workspace.active.openThread?.id).toBe(open);
   // A press on the row's menu button that drifts stays the button's: no mention.
   dragOntoComposer(other.closest('.thread')!.querySelector('[data-testid=thread-menu]')!);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(input().value).toBe(`see @${otherId} @${otherId} `);
+  expect(input().value).toBe(`see ${named(otherId)} ${named(otherId)} `);
 });
 
 test('a finished conversation of the list joins the message from its menu and by a drag, and stays put away', async () => {
@@ -421,10 +423,10 @@ test('a finished conversation of the list joins the message from its menu and by
   const row = () => query(`[data-testid=done-thread][data-thread-id="${done.id}"]`);
   await waitFor(() => document.querySelector(`[data-testid=done-thread][data-thread-id="${done.id}"]`) !== null);
   await pickAdd(row());
-  await waitFor(() => input().value === `@${done.id} `);
+  await waitFor(() => input().value === `${named(done.id, done.title)} `);
   // A drag of the row onto the box: the same, nothing opens and nothing is restored.
   dragOntoComposer(row());
-  await waitFor(() => input().value === `@${done.id} @${done.id} `);
+  await waitFor(() => input().value === `${named(done.id, done.title)} ${named(done.id, done.title)} `);
   expect(workspace.active.openThread?.id).toBe(open);
   expect(store.threads.find(thread => thread.id === done.id)?.archived ?? true).toBe(true);
 });
@@ -438,11 +440,12 @@ test('a subagent of the panel joins the message as its thread address', async ()
   await waitFor(() => document.querySelector('[data-testid=delegation-member]') !== null);
   const member = query('[data-testid=delegation-member]');
   const child = member.dataset.agentId!;
+  const title = store.delegation!.agents.find(agent => agent.thread.id === child)!.thread.title;
   await pickAdd(member);
-  await waitFor(() => input().value === `@${child} `);
+  await waitFor(() => input().value === `${named(child, title)} `);
   // Its click still opens it, and a drag does not.
   dragOntoComposer(query(`[data-testid=delegation-member][data-agent-id="${child}"]`));
-  await waitFor(() => input().value === `@${child} @${child} `);
+  await waitFor(() => input().value === `${named(child, title)} ${named(child, title)} `);
   expect(store.openThread?.id).toBe('t-trace');
 });
 
@@ -455,7 +458,7 @@ test('on a phone, a long press on a conversation adds it and brings the box back
   const other = [...document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].find(row => row.dataset.threadId !== open)!;
   const otherId = other.dataset.threadId!;
   await pickAdd(other.querySelector('.body')!, `[data-testid=mobile-thread-menu-${otherId}-menu] [data-value=add-to-message]`);
-  await waitFor(() => store.composerStates[open]?.text === `@${otherId} `);
+  await waitFor(() => store.composerStates[open]?.text === `${named(otherId)} `);
   flushSync();
   await waitFor(() => document.querySelector('[data-testid=mobile-list]') === null);
   expect(store.openThread?.id).toBe(open);

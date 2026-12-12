@@ -14,12 +14,14 @@ import './composer-mention.css';
  * thread's folder, or a conversation. The box writes the same plain text its
  * own flows write: `@path` for a file, as the `@` menu picks it, and `@` before
  * the thread's address for a conversation, the address `boite threads read`
- * takes (`thr_x` here, `<core-id>/thr_x` on another machine). The agent reads
- * the file or the conversation itself; nothing of either is copied in.
+ * takes (`thr_x` here, `<core-id>/thr_x` on another machine), its title after
+ * it in parentheses so the message reads. The agent reads the file or the
+ * conversation itself; nothing of either is copied in. `title` is for a
+ * conversation its machine's list does not hold (a done row, a subagent).
  */
 export type MentionSource =
   | { kind: 'file'; store: Store; path: string }
-  | { kind: 'thread'; store: Store; threadId: string; coreId?: string | null };
+  | { kind: 'thread'; store: Store; threadId: string; coreId?: string | null; title?: string };
 
 /** The id of the "Add to message" row every menu that offers it uses. */
 export const ADD_MENTION = 'add-to-message';
@@ -74,7 +76,9 @@ export function mentionText(source: MentionSource, target: Store): string | null
   const core = source.coreId ?? (here ? null : source.store.core?.coreId ?? null);
   if (!here && !core) return null;
   if (!core && source.threadId === key) return null;
-  return core ? `@${core}/${source.threadId}` : `@${source.threadId}`;
+  const address = core ? `@${core}/${source.threadId}` : `@${source.threadId}`;
+  const title = (source.title ?? source.store.threads.find(thread => thread.id === source.threadId)?.title)?.replace(/\s+/g, ' ').trim();
+  return title ? `${address} (${title})` : address;
 }
 
 /**

@@ -111,7 +111,7 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
   const kept = !thread.incognito;
   const own = options.tools ?? [];
   const locked = machineMoveLocks(thread.machineMove);
-  const mention = options.mention && !locked ? mentionItems(workspace.active, { kind: 'thread', store, threadId: thread.id }) : [];
+  const mention = options.mention && !locked ? mentionItems(workspace.active, { kind: 'thread', store, threadId: thread.id, title: thread.title }) : [];
   const tab = tabItems(store, thread, options);
   const opening: MenuItem[] = options.open === undefined && !mention.length && !tab.length ? [] : [
     ...(options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }]),
@@ -195,7 +195,7 @@ export function pickThreadAction(store: Store, thread: ThreadSummary, action: st
     case 'copy': void store.copy(thread.cwd); return true;
     case 'pr': view.refreshPr?.(); return true;
     case 'delete': void deleteThread(store, thread); return true;
-    case ADD_MENTION: addMention(workspace.active, { kind: 'thread', store, threadId: thread.id }); return true;
+    case ADD_MENTION: addMention(workspace.active, { kind: 'thread', store, threadId: thread.id, title: thread.title }); return true;
   }
   if (action.startsWith('snooze:')) {
     const until = pickedSnooze(action);

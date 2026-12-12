@@ -123,8 +123,8 @@ with references cannot be stashed or sent with /goal or /loop.
 
 Drag a file tab, a row of the Files tree, a subagent of the Agents panel or a
 conversation of the thread list onto the message box. It adds a mention at the
-cursor: `@docs/plan.md` for a file, `@` and the conversation's id for a
-conversation. The agent reads the file or the conversation itself; nothing is
+cursor: `@docs/plan.md` for a file, `@` and the conversation's id then its
+title in parentheses for a conversation. The agent reads the file or the conversation itself; nothing is
 copied into your message.
 
 Without a drag, open the row's or tab's menu and choose Add to message: a
