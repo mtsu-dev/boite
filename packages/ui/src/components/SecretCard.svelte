@@ -7,6 +7,7 @@
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { showDecision } from '../lib/decision-tail.svelte';
+  import { moreBelow } from '../lib/scroll-cue';
 
   /**
    * A key the agent asked for with `boite secret ask`. The value goes from this
@@ -167,7 +168,8 @@
     <span class="open-glyph" aria-hidden="true"><ChevronRight size={13} /></span>
   </button>
 {:else if open}
-  <div class="secret" data-testid="secret-card" data-state="pending" role="group" aria-label={s.cardLabel}>
+  <!-- Docked over a short chat (a terminal drawer open), the card scrolls inside its cap: the fold fades so the steps and Decline under it read as there. -->
+  <div class="secret" data-testid="secret-card" data-state="pending" role="group" aria-label={s.cardLabel} {@attach docked && moreBelow}>
     <p class="reason" data-testid="secret-reason">{part.reason}</p>
     <div class="field-row">
     <span class="field-glyph" aria-hidden="true"><LockKeyhole size={16} /></span>
