@@ -74,7 +74,8 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.
 - Slide a row left for Pin and Archive. In a conversation, tap the three dots
-  to pin, rename, find, archive or delete. Tap Panels to open the side panel.
+  to pin, rename, find, archive or delete; Search all there opens the search
+  over every conversation and command. Tap Panels to open the side panel.
   Archived, marked done or deleted, the conversation leaves you on the list,
   with its Undo. The app also opens on the list when it has no conversation
   to show you. Reloaded, the page reopens the conversation or the Settings

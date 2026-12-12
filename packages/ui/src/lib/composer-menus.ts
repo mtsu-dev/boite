@@ -102,7 +102,7 @@ export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestion
       id: name,
       kind: 'command' as const,
       label: `/${name}`,
-      ...(keyOf(name) ? { hint: keyOf(name)! } : {}),
+      ...(keyOf(name) ? { keys: keyOf(name)! } : {}),
       description: chip.description
     }))
   ];

@@ -15,6 +15,8 @@ export interface PaletteItem {
   label: string;
   /** The project name for a thread, the shortcut for a command. */
   hint?: string;
+  /** A slash row's shortcut, drawn as a key cap at the row's end; its `hint` stays the argument written after the name. */
+  keys?: string;
   /** Extra words a query may hit, never shown. */
   keywords?: string;
   /** The second line a list may draw under the label. The palette draws none; the slash menu does. */

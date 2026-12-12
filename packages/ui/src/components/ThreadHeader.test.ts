@@ -333,12 +333,12 @@ test("a phone's header is back, the title, one menu of the thread's actions and 
   const menu = document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu]')!;
   const values = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-value]')].map(node => node.dataset['value']);
   const rows = values(menu);
-  // Find first (a phone has no Ctrl+F), the thread actions, the named group, then Delete.
+  // Find and the palette first (a phone has no Ctrl+F or Ctrl+K), the thread actions, the named group, then Delete.
   expect(menu.querySelectorAll('.section')).toHaveLength(0);
-  expect(rows.slice(0, 2)).toEqual(['find', 'export-thread']);
+  expect(rows.slice(0, 3)).toEqual(['find', 'palette', 'export-thread']);
   // The made-again title beside Rename: both name the thread.
   expect(rows.indexOf('retitle')).toBe(rows.indexOf('rename') + 1);
-  expect(rows.length).toBeLessThanOrEqual(11);
+  expect(rows.length).toBeLessThanOrEqual(12);
   expect(rows.at(-1)).toBe('delete');
   // The phone offers the ID up front and leaves Copy path to the desktop.
   expect(rows).toContain('more');
@@ -351,6 +351,10 @@ test("a phone's header is back, the title, one menu of the thread's actions and 
   for (const panel of ['changes', 'phone-browser-toggle', 'agents', 'panel', 'board', 'coordination']) expect(rows).not.toContain(panel);
   const list = menu;
   expect(list.textContent).not.toMatch(/contact/i);
+  menu.querySelector<HTMLElement>('[data-value=back]')!.click(); await settle();
+  menu.querySelector<HTMLElement>('[data-value=palette]')!.click(); await settle();
+  expect(store.paletteOpen).toBe(true);
+  store.paletteOpen = false;
   // The phone's way to the panels is the header's panel button, as on a desktop.
   const was = store.panelOpen;
   document.querySelector<HTMLButtonElement>('[data-testid=panel-toggle]')!.click(); await settle();

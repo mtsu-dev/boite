@@ -66,9 +66,10 @@ const appKeyCommands = new Map<KeybindingCommand, AppKeyCommand>([
   ['files', panelKey('files')],
   ['tasks', panelKey('tasks')],
   ['close-surface', (event, store) => {
-    // Close the active surface only while its panel is showing and not typing.
+    // Close the active surface only while its panel is showing. A text field gives Ctrl+W no meaning of its own, and
+    // the keyboard stays in the message box when a panel key opens a surface, so only a field that took the key keeps it.
     const active = store.panel.activeSurfaceId;
-    if (!store.panelOpen || !active || typing(event)) return;
+    if (!store.panelOpen || !active || event.defaultPrevented) return;
     event.preventDefault();
     void closeTabs(store.panel, 'close', active);
   }],
