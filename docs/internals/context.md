@@ -794,7 +794,9 @@ answers against a temporary core on desktop and a paired phone.
 The core owns this work, so switching threads or closing a client does not
 cancel it. A goal continues through scheduled turns until the agent emits
 `[BOITE_GOAL_COMPLETE]` on its own line. The prompt requests that marker only
-after verification. `[BOITE_GOAL_BLOCKED]`, an error or Escape pauses it.
+after verification. `[BOITE_GOAL_BLOCKED]`, an error or Escape pauses it, and
+so do `GOAL_TURNS_WITHOUT_CLAIM` (20) goal turns in a row without either marker
+(`packages/core/src/activity.ts`); a resume or a new goal counts again from zero.
 `/goal2` turns that marker into a claim that a fresh reviewer conversation
 must pass, and keeps a checklist of the user's requests that each turn hears
 ([reviewed goals](goals.md#the-checklist)).

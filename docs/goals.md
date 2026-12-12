@@ -27,6 +27,10 @@ When the agent ends a turn while subagents or a workflow it started still run,
 the goal waits for them: the next turn comes after their results, not one
 turn after another that only says they still run.
 
+After 20 turns in a row that end without the agent claiming it is done or
+stopping on a blocker, the goal pauses itself and its bar says so. Resume gives
+it 20 more turns.
+
 ## How a reviewed goal is checked
 
 1. When the agent claims it is done, Boite starts a reviewer in a new
