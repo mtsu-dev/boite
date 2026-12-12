@@ -416,8 +416,13 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
 - `models` is a `ModelInfo` list: `id`, `name`, an optional `default`, `legacy`
   (still accepted, folded away in the picker), `badge: "new"`, and an `effort`
   block of named levels with a default. A probed model may have `images: false`
-  when it reads no images. Only pi reports this today, from the model's `input`
-  list; pi's `default` entry copies the flag of the model pi reports as current.
+  when it reads no images: pi reports this from the model's `input` list, and
+  Codex from a `model/list` row whose `inputModalities` leaves out `image`;
+  pi's `default` entry copies the flag of the model pi reports as current.
+  `media` lists the sounds and videos (`audio`, `video`) a model reads
+  natively, read from the same `inputModalities` (Codex) or a gateway row's
+  `input_modalities` (`drivers/model-capabilities.ts`); see
+  [native sound and video](#native-sound-and-video).
   A pi thread on `default` or on no model resumes its session on the model that
   session last used, so image admission and `threads.capabilities` read that
   model from the session file pi opens (the first `.jsonl` in the thread's
@@ -555,6 +560,42 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
   on a 200k-token model and 600 on a 1M one, and its body stops at 32 MB.
   What the Claude CLI does once a conversation holds more images than that is
   its own business and is not tested here.
+
+### Native sound and video
+
+Every file a prompt carries, a sound or a video too, is stored under the data
+directory and named in the prompt with its path, so any agent can open it with
+its own tools. A sound or a video also goes to the model as native input when
+both sides say they can (`nativeMediaOf` in `threads/selection.ts`):
+
+- the model's catalog row lists the kind in `ModelInfo.media`, and
+- the driver lists it in `DriverCapabilities.media` with the file extensions
+  its protocol takes, declared in `drivers/index.ts` so the core reads it
+  before the driver module loads. A file of another extension stays a path
+  only, since the agent would refuse it.
+
+`prepareAttachments` (`attachments.ts`) then adds a `MediaAttachment` (kind,
+MIME type, name, the stored copy's path and the base64 bytes) to
+`TurnContext.media`, and marks that file's line in the prompt with
+`"sentAs": "audio"` so the model knows it already has it. The same list rides
+on a steer (`TurnHandle.steer`'s fifth argument), on `prepareSessionPrompt` and
+on `continuation`. The agent's own model (`default`), a model no list knows
+yet and a driver that declares nothing leave the file a path only.
+
+| Driver | Carries | Shape |
+| --- | --- | --- |
+| Codex | `audio`: wav, mp3, m4a, webm, ogg (`CODEX_MEDIA`) | one `{ type: 'localAudio', path }` per sound in `turn/start` and `turn/steer` `input` (app-server 0.177, which refuses other extensions) |
+| Others | nothing | path only |
+
+Codex 0.177 lists `inputModalities: ["text", "image", "audio"]` for GPT 6.3
+Astra and `["text", "image"]` for GPT 6.2 Astra; its `UserInput` has no video
+variant. ACP has an `audio` content block behind
+`promptCapabilities.audio`, declared per agent rather than per model, and no
+video block. A driver gains a kind by mapping `TurnContext.media` and adding
+the kind to its declaration: the catalogs, admission, steering and history
+need no change. Uploads keep the 5 MB per file and 10 MB per message limits,
+so a long recording or a video needs a separate upload channel first
+(`ATTACHMENTS_TOTAL_MAX_BYTES` in `attachment-limits.ts`).
 
 A thread's `/commands` come from wherever the protocol says an agent lists its
 own, never from the descriptor: `commands(list)` on `TurnContext` carries the

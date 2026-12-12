@@ -16,6 +16,9 @@ const MAX_BACKGROUND_PER_CONNECTION = MAX_ACTIVE_PER_CONNECTION - 2;
  * often for one to five seconds. Everything else is interactive.
  */
 export const BACKGROUND_METHODS: ReadonlySet<string> = new Set([
+  'providers.probe', // May start an agent and wait for its model list.
+  'delegation.models', // Reads model lists locally or from another machine.
+  'quotas.list', // A refresh waits for the providers' usage reports.
   'threads.pullRequest', // The branch's pull request and its checks, read from the forge.
   'threads.pullRequests', // The linked pull requests; a refresh reads each from the forge.
   'threads.pullRequestFiles', // A page of a pull request's files and patches, from the forge.

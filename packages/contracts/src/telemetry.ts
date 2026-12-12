@@ -46,7 +46,7 @@ export interface EnhancedDetails {
 export function enhancedDetails(fields: Record<string, unknown>): EnhancedDetails {
   const result: EnhancedDetails = {
     model: publicModel(fields.model),
-    effort: fields.effort == null ? 'default' : choice(fields.effort, ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'ultrathink']),
+    effort: fields.effort == null ? 'default' : choice(fields.effort, ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'ultrathink']),
     speed: fields.speed == null ? 'default' : choice(fields.speed, ['default', 'standard', 'fast']),
     permission_mode: choice(fields.permission_mode ?? 'default', ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'yolo', 'dontAsk']),
     operation: choice(fields.operation, ['prompt', 'compact']),

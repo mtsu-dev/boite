@@ -87,6 +87,7 @@ export function catalog(core: Core, parent: Asker, withLegacy = false): Delegati
         providerId: summary.id, providerName: summary.name, accountId: account.id, model: model.id, name: model.name,
         efforts: model.effort?.levels.map(level => level.id) ?? [], defaultEffort: model.effort?.default ?? null,
         speeds: model.speeds?.map(speed => ({ ...speed })) ?? [],
+        ...(model.media?.length ? { media: [...model.media] } : {}),
         ...(model.aliases ? { aliases: model.aliases } : {}),
         current: parent.providerId === summary.id && current?.id === model.id,
       };

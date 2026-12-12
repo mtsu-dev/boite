@@ -507,6 +507,9 @@ affected. `delegate models` prints the tiers of each model that has some, joined
 by `|`, each as its id, with the label in front when the label says something
 else: `speed=fast` for Claude, `speed=Fast (priority)` for that Codex tier.
 `--speed` takes any one of those entries as it is.
+A model that reads sounds or videos natively (`ModelInfo.media`) adds
+`reads=audio`, or `reads=audio|video`, so an agent can route a recording to
+a model that hears it.
 `delegate list` and a spawn show the id the child stores, here
 `speed=priority`. The older `delegate spawn <profile> "<brief>"` form still
 works.

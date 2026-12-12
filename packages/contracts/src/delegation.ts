@@ -1,7 +1,7 @@
 import type { ContextPreset, ContextRequest } from './context-mode';
 import type { AgentLetter } from './coordination';
 import type { AccountId, ProviderId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
-import type { ModelAlias, SpeedTier } from './providers';
+import type { MediaInput, ModelAlias, SpeedTier } from './providers';
 import type { ThreadSummary } from './threads';
 import type { Turn } from './turns';
 import type { Usage } from './usage';
@@ -65,6 +65,8 @@ export interface DelegationModelChoice {
   defaultEffort: string | null;
   /** Native service tiers this model offers, such as `fast`. Empty: no speed control. Missing on older cores. */
   speeds?: SpeedTier[];
+  /** Sounds or videos this model reads natively (`ModelInfo.media`). Absent: none. */
+  media?: MediaInput[];
   /** The parent conversation's own model. */
   current: boolean;
 }

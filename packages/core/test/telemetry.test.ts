@@ -49,6 +49,8 @@ test('enhanced normalization preserves canonical defaults across host and relay'
   const event = enhancedDetails({});
   expect(event).toMatchObject({ effort: 'default', speed: 'default', permission_mode: 'default' });
   expect(enhancedDetails({ permission_mode: 'private' }).permission_mode).toBe('other');
+  // Codex's long-task level counts as itself, not as an unknown one.
+  expect(enhancedDetails({ effort: 'persistent' }).effort).toBe('persistent');
   expect(enhancedDetails(event as Record<string, unknown>)).toEqual(event);
   expect(publicModel('anthropic/claude-sonnet-4-5-20250929[1m]')).toBe('claude-sonnet-4-5');
 });
