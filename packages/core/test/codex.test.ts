@@ -208,8 +208,10 @@ test('a voice note sent alone after a stopped Codex turn still reaches the model
   const { client, threadId } = await hearingThread('fake-smart');
   await client.call('turns.start', { threadId, prompt: '[slow] Keep listening' });
   await waitFor(() => fakeLog().includes('waiting for interrupt'));
+  // Wait for the stopped turn's own event: the journal records it first, and soundTurn would take that late event for the note's.
+  const stopped = client.next('turn.finished', turn => turn.threadId === threadId, 20000);
   await client.call('turns.stop', { threadId });
-  await waitFor(() => harness!.core.journal.listTurns(threadId)[0]?.status === 'stopped');
+  expect((await stopped).status).toBe('stopped');
   expect(await soundTurn(client, threadId, '', { kind: 'file', mimeType: 'audio/wav', name: 'note.wav', data: WAV })).toBe('done');
   expect(localAudioPaths()).toHaveLength(1);
   const echoed = harness!.core.journal.listMessages(threadId).filter(m => m.role === 'assistant').at(-1)!.parts
