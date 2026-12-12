@@ -337,7 +337,7 @@ test('the loop bar keeps the keyboard on Pause while its iterations start and en
   expect(pause.getAttribute('aria-label')).toBe('Pause');
 });
 
-test('the button a click put under the pointer has no tooltip until the pointer leaves', async () => {
+test('the button a click put under the pointer has no tooltip until the pointer leaves it', async () => {
   const store = render({ goal: null, tasks: [], loop: { prompt: 'tick', intervalMs: 5000, maxIterations: null, status: 'active', iterations: 1, nextRunAt: null, error: null, history: [] } });
   const call = vi.fn().mockResolvedValue({ ...store.openThread!.activity, loop: { ...store.openThread!.activity!.loop, status: 'paused' } });
   vi.spyOn(store, 'client', 'get').mockReturnValue({ call } as unknown as Store['client']);
@@ -345,7 +345,7 @@ test('the button a click put under the pointer has no tooltip until the pointer 
   await vi.waitFor(() => expect(document.querySelector('[aria-label=Resume]')).not.toBeNull());
   // The webview would draw the words it read under the pointer at the next click: none, rather than the old ones.
   expect(document.querySelector('[aria-label=Resume]')!.hasAttribute('title')).toBe(false);
-  document.querySelector('[data-testid=activity-loop]')!.dispatchEvent(new PointerEvent('pointerleave'));
+  document.querySelector('[aria-label=Resume]')!.dispatchEvent(new PointerEvent('pointerleave'));
   flushSync();
   expect(document.querySelector('[aria-label=Resume]')!.getAttribute('title')).toBe('Resume');
 });

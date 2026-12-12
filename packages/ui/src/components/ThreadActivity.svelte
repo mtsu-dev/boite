@@ -96,10 +96,10 @@
 
   let bar = $state<HTMLElement | undefined>(undefined);
   /**
-   * The row whose Pause or Resume was clicked, until the pointer leaves it: the
-   * button that takes its place has no tooltip meanwhile, as WebKitGTK reads
-   * the title under a still pointer and shows it at the next click, the old
-   * action's word on the new button.
+   * The row whose Pause or Resume was clicked, until the pointer leaves the
+   * button: the one that takes its place has no tooltip meanwhile, as WebKitGTK
+   * reads the title under a still pointer and shows it at the next click, the
+   * old action's word on the new button.
    */
   let clicked = $state<string | null>(null);
   /** Pause or Resume, a new button once pressed: one that held the focus hands it to the button now there. */
@@ -158,7 +158,7 @@
       {@const waiting = kind === 'goal' && blocked}
       {#if entry}
         <div class="entry" class:blocked={waiting}>
-        <div class="activity-row" class:finished={entry.status === 'complete'} data-testid="activity-{kind}" data-blocked={waiting || undefined} onpointerleave={() => { if (clicked === kind) clicked = null; }}>
+        <div class="activity-row" class:finished={entry.status === 'complete'} data-testid="activity-{kind}" data-blocked={waiting || undefined}>
           {#if waiting}<Hand size={16} />{:else if kind === 'goal'}<Target size={16} />{:else}<Repeat size={16} />{/if}
           <!-- A phone keeps the short word: the review line under it already says the goal is reviewed. -->
           <span class="kind ui-label" data-auto={kind === 'goal' && goal?.auto ? '' : undefined}>{#if kind === 'goal' && review}<span class="wide">{goal?.auto ? strings.activity.autoGoal : strings.activity.goal2}</span><span class="narrow">{goal?.auto ? strings.activity.autoGoalShort : strings.activity.goal}</span>{:else}{kind === 'goal' ? strings.activity.goal : strings.activity.loop}{/if}</span>
@@ -175,7 +175,7 @@
             <button type="button" class="ghost small icon" disabled={Boolean(saving) || store.connection !== 'ready'} aria-busy={saving === `${kind}:${action}` || undefined}
               aria-label={stops ? strings.activity.stopLoop : entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
               title={clicked === kind ? undefined : stops ? strings.activity.stopLoop : entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
-              data-testid="activity-{kind}-{action}"
+              data-testid="activity-{kind}-{action}" onpointerleave={() => { if (clicked === kind) clicked = null; }}
               onclick={(event) => void press(event, kind as 'goal' | 'loop', action)}>
               {#if saving === `${kind}:${action}`}<Spinner size={14} />{:else if stops}<Square size={14} />{:else if entry.status === 'active'}<Pause size={16} />{:else}<Play size={16} />{/if}
             </button>
