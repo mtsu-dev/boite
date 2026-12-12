@@ -38,7 +38,7 @@
    * permission (an icon and a word), the same three on a thread, a bot and a
    * phone, the context's ring and "x% context left" once it matters, then dictation and one round
    * button that is Send, or Stop while a turn runs and nothing typed waits to go
-   * (not while it stands on a decision of the owner's); with words typed the
+   * (a decision of the owner's waiting too); with words typed the
    * turn's Stop waits in the foot's line. While the field
    * answers a question the button is the words "Answer", the one commit of
    * the card's picks with the text and files: the primary once something is
@@ -111,12 +111,13 @@
   let options = $state<ComposerOptions | undefined>(undefined);
   let slider = $state<EffortSlider | undefined>(undefined);
   let stopping = $derived(store.busy);
-  /** The turn stands still on the owner's answer (a permission, a question it stopped for): Deny or Skip is the way out, Escape still stops. */
-  let held = $derived(store.openThread?.status === 'waiting');
-  /** One round button at the row's end: Stop while a turn runs and nothing typed waits to go, Send otherwise. */
+  /**
+   * One round button at the row's end: Stop while a turn runs and nothing typed waits to go, Send otherwise.
+   * A turn standing on the owner's answer keeps it: Stop ends the turn and answers nothing (the card reads Not answered).
+   */
   /** Nothing reaches a machine out of reach: no Stop, and Send queues what is written for its return. */
   // A running loop's bar holds the one Stop, for the turn and the loop (`ThreadActivity`).
-  let stopShown = $derived(stopping && !held && store.openThread?.activity?.loop?.status !== 'active' && !answering && !waiting && !(canSend && typed) && !machineAway(store));
+  let stopShown = $derived(stopping && store.openThread?.activity?.loop?.status !== 'active' && !answering && !waiting && !(canSend && typed) && !machineAway(store));
   /** Send declines: a permission waits and the box holds something to send. */
   let declines = $derived(!answering && !waiting && canSend && declining ? declineHint(declining, store.pendingPermissions.filter((request) => request.threadId === key).length) : null);
   /** Why Answer cannot act yet: nothing picked or typed. */

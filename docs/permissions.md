@@ -76,9 +76,10 @@ very same input, for the same tool. A card already waiting for that same call
 is allowed with it. Each time it runs, its line still reads Allowed. It ends when you change the conversation's mode, archive it, or close
 Boite. A deny is never remembered.
 
-If you stop the turn, or Boite closes or restarts, while a card is still
-open, the agent is told no and the card reads Not answered, with a quiet
-shield: nobody denied it.
+While a card waits, the round Stop button stays at the end of the empty
+message box. If you stop the turn, or Boite closes or restarts, while a card
+is still open, the agent is told no and the card reads Not answered, with a
+quiet shield: nobody denied it.
 
 With Codex in its default mode, a command or file change outside what This
 folder allows, a wider sandbox (granted for the rest of the turn) and a tool
