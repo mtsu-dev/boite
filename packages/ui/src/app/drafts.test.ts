@@ -260,9 +260,12 @@ test('a draft names its project in the heading and the dropdown moves it to anot
   const rows = Array.from(
     document.querySelectorAll<HTMLButtonElement>('[data-testid=draft-project-menu] [data-row]')
   );
-  // The drafts lead, made or not, and opening a folder closes the list.
+  // The drafts lead, made or not, then the projects in the sidebar's order (`notes`, with its thread, first),
+  // and opening a folder closes the list.
   const places = rows.filter((row) => row.dataset['value']!.startsWith('['));
-  expect(places.map((row) => JSON.parse(row.dataset['value']!)[1])).toEqual([null, 'p-boite', 'p-notes']);
+  const sidebar = Array.from(document.querySelectorAll<HTMLElement>('[data-testid=project][data-project-id]')).map((card) => card.dataset['projectId']);
+  expect(sidebar.filter((id) => id === 'p-boite' || id === 'p-notes')).toEqual(['p-notes', 'p-boite']);
+  expect(places.map((row) => JSON.parse(row.dataset['value']!)[1])).toEqual([null, 'p-notes', 'p-boite']);
   expect(rows.at(-1)?.dataset['value']).toBe('open-folder');
 
   // The search narrows the list by name or path, says when nothing matches,
