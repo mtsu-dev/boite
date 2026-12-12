@@ -33,10 +33,11 @@ const NO_HANDLERS = new Map<string, Set<(payload: unknown) => void>>();
 const RESUMED = 'connection resumed; check the conversation before resending';
 
 export class WsClient implements ObservableClient {
-  #options: Required<Omit<WsClientOptions, 'clientName' | 'version' | 'device' | 'grant' | 'ticket' | 'acceptTicket' | 'paired' | 'relay' | 'signer' | 'onDevice' | 'onSession' | 'onRevoked' | 'onUnauthorized' | 'onUngrouped'>> & {
+  #options: Required<Omit<WsClientOptions, 'clientName' | 'version' | 'device' | 'deviceName' | 'grant' | 'ticket' | 'acceptTicket' | 'paired' | 'relay' | 'signer' | 'onDevice' | 'onSession' | 'onRevoked' | 'onUnauthorized' | 'onUngrouped'>> & {
     clientName: ClientName;
     version: string;
     device: () => string | null;
+    deviceName: () => string | null;
   };
   /** Spent on the first hello that answers; a refused grant is not retried. */
   #grant: string | null;
@@ -104,6 +105,7 @@ export class WsClient implements ObservableClient {
       clientName: options.clientName ?? 'shell',
       version: options.version ?? RELEASE_VERSION,
       device: options.device ?? (() => null),
+      deviceName: options.deviceName ?? (() => null),
       socketFactory: options.socketFactory ?? browserSocket,
       reconnect: options.reconnect ?? true,
       monitorLocal: options.monitorLocal ?? false,
@@ -715,7 +717,7 @@ export class WsClient implements ObservableClient {
     const signer = this.#signer;
     const key = signer?.key ?? null;
     const credential: Partial<RpcParams<'hello'>> = signer !== null && key !== null && this.#grant !== null
-      ? { grant: this.#grant, nonce: this.#nonce, device: key.admit(this.#grant, device ?? this.#options.clientName) }
+      ? { grant: this.#grant, nonce: this.#nonce, device: key.admit(this.#grant, this.#options.deviceName() ?? device ?? this.#options.clientName) }
       : signer !== null && key !== null && signer.coreId !== null ? { device: key.hello(signer.coreId) }
       : this.#ticket !== null ? { ticket: this.#ticket }
       : this.#grant === null ? { token: this.#options.token } : { grant: this.#grant, nonce: this.#nonce };

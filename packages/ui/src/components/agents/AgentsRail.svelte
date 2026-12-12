@@ -251,6 +251,8 @@
         </AgentRow>
       {/each}
     </section>
+    <!-- A paired device reads its mochis and makes or changes none: the line says where that is done. -->
+    {#if !view.store.owner && !needle}<p class="agents-teams-note" data-testid="agents-guest">{labels.onComputer}</p>{/if}
   {/if}
   {#if found.length}
     <section class="agents-card">
@@ -268,7 +270,8 @@
       <div class="agent-empty rail-empty" data-testid="agents-rail-empty">
         <p class="rail-empty-line">{labels.noAgents}</p>
         <p>{labels.welcomeHint}</p>
-        {#if view.store.owner}<button type="button" class="small" onclick={oncreate} data-testid="agents-rail-first"><Plus size={14} /><span class="ui-label">{labels.createAgent}</span></button>{/if}
+        {#if view.store.owner}<button type="button" class="small" onclick={oncreate} data-testid="agents-rail-first"><Plus size={14} /><span class="ui-label">{labels.createAgent}</span></button>
+        {:else}<p data-testid="agents-guest">{labels.onComputer}</p>{/if}
       </div>
     {:else if lists.some(list => !list.view.snapshot && list.view.loadError)}
       <p class="agent-empty" data-testid="agents-rail-offline">{labels.offline}</p>

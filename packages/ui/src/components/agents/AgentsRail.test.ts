@@ -6,6 +6,7 @@ import { AgentsView, agentRows, previewOf } from '../../lib/agents.svelte';
 import { workspace } from '../../lib/workspace.svelte';
 import { minuteClock } from '../../lib/clock.svelte';
 import { nextWakeLine } from '../../lib/schedule';
+import { strings } from '../../lib/strings';
 import AgentsRail from './AgentsRail.svelte';
 
 test("a mochi row's picture is grey at rest and lit while the mochi needs the owner", async ({ ready }) => {
@@ -91,6 +92,25 @@ test('a machine with no mochi says so on the phone list, with the way to make on
     expect(empty?.textContent).toContain('No mochis yet');
     document.querySelector<HTMLButtonElement>('[data-testid="agents-rail-first"]')!.click();
     expect(oncreate).toHaveBeenCalledOnce();
+  } finally {
+    if (rail) unmount(rail);
+    restore();
+  }
+});
+
+test('a paired phone reads its mochis and is told they are created and changed on the computer', async ({ ready }) => {
+  const restore = phoneWidth();
+  let rail: ReturnType<typeof mount> | null = null;
+  try {
+    const { store } = await ready({ delayMs: 0, agentsDemo: true, principal: 'session' });
+    const view = AgentsView.of(store);
+    await view.refresh();
+    const machine = workspace.machinesOr(store).find(m => m.store === store)!;
+    const noop = () => {};
+    rail = mount(AgentsRail, { target: document.body, props: { view, lists: [{ machine, view }], active: null, onopen: noop, onteam: noop, oncreate: noop, onengine: noop, onpane: noop } });
+    flushSync();
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid^="agent-entry-"]').length).toBeGreaterThan(0));
+    expect(document.querySelector('[data-testid="agents-guest"]')!.textContent).toBe(strings.agents.onComputer);
   } finally {
     if (rail) unmount(rail);
     restore();

@@ -142,7 +142,9 @@ worktree.
   "Started by the provider"; ask the main agent to steer or stop them.
 - Agents launched from a shell appear under "Started from a command". On Linux
   and macOS, one launched inside another shell can be missing.
-- A paired phone can follow the children and stop them.
+- A paired phone can follow the children and stop them. Resume subagents
+  stays on the computer running Boite: once stopped, the phone's Subagents
+  panel says so.
 - A mochi has its own Allow subagents switch, in its settings. Its children
   use only the accounts its [Account access](mochis.md) allows.
 - A child can run on another machine of your group only while that machine's

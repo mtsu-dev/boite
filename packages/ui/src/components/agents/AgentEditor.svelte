@@ -364,7 +364,8 @@
     {:else}
       <label class="agent-field"><span>{merged && !creating ? labels.commonRules : labels.whatItDoes}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{:else if merged}<small class="hint">{labels.commonRulesHint}</small>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin || locked} class:agent-locked-field={!!builtin || locked} data-testid="agent-instructions"></textarea></label>
     {/if}
-    {#if builtin}<p class="hint agent-locked" data-testid="agent-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.builtin.locked}</p>{/if}
+    {#if locked}<p class="hint agent-locked" data-testid="agent-guest-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.onComputer}</p>
+    {:else if builtin}<p class="hint agent-locked" data-testid="agent-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.builtin.locked}</p>{/if}
     <!-- The projects it looks after: it follows their threads, starts new ones and answers for them. -->
     <AgentProjectPicker machines={projectMachines} bind:projectIds onchange={() => edited()} />
     {#if !builtin}<AgentRights {view} agent={creating ? null : stored() ?? profile ?? null} bind:draft={rights} />{/if}

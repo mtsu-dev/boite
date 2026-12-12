@@ -325,6 +325,8 @@
           {/if}
         </div>
       {/if}
+      <!-- Resume subagents is the owner's, in the settings above: a paired device that stopped the team reads where to start it again. -->
+      {#if view && !child && config.enabled && config.paused && !store.owner}<p class="empty guest" data-testid="delegation-guest-paused">{strings.delegation.resumeOnComputer}</p>{/if}
       <!-- The settings sit above the list, never in its place: a child stays listed while the switch turns subagents off. -->
       {#if view}
         {#if filtering}<div class="filter"><SearchField bind:value={filter} placeholder={strings.delegation.filter} compact data-testid="delegation-filter" /></div>{/if}
@@ -390,6 +392,7 @@
   .switch-row small, .profiles-head small { display: block; margin-top: 2px; color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.4; font-weight: normal; }
   .filter { flex: none; padding: 8px 16px 0; }
   .empty { margin: 16px; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; }
+  .empty.guest { margin-bottom: 0; }
   .empty.council { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 0; }
   .profiles { margin-top: 7px; display: grid; gap: 5px; }
   .profile { display: grid; grid-template-columns: minmax(90px, .8fr) minmax(140px, 1fr) auto var(--control-sm); gap: 6px; align-items: center; }

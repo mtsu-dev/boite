@@ -392,7 +392,8 @@
       <EmptyState line={elsewhere && here ? fill(labels.noAgentsOn, { machine: here.label }) : labels.noAgents} testid="agents-empty">
         {#snippet action()}
           <p>{labels.welcomeHint}</p>
-          {#if store.owner}<button type="button" class="primary" onclick={() => { focus = { kind: 'new' }; }} data-testid="agents-first"><span class="ui-label">{labels.createAgent}</span></button>{/if}
+          {#if store.owner}<button type="button" class="primary" onclick={() => { focus = { kind: 'new' }; }} data-testid="agents-first"><span class="ui-label">{labels.createAgent}</span></button>
+          {:else}<p data-testid="agents-guest">{labels.onComputer}</p>{/if}
         {/snippet}
       </EmptyState>
     {:else if openFailed}
