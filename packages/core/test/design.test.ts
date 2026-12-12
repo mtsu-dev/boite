@@ -390,7 +390,7 @@ describe('design store, validation and fs.watch', () => {
   test('emits design.updated when a frame HTML file is edited directly on disk', async () => {
     const client = await harness.connect();
     const seen: string[] = [];
-    client.on('design.updated', (ev) => seen.push(ev.slug));
+    client.on('design.updated', (ev) => { if (ev.disk) seen.push(ev.slug); });
     await client.call('threads.subscribe', { threadId });
     const created = await client.call('design.create', { threadId, slug: 'live-watch', title: 'Live Watch' });
     // Calling design.get arms the watcher for this slug.
@@ -761,7 +761,7 @@ describe('boite design CLI and access boundaries', () => {
   test('re-arms watcher when .boite/designs is deleted and recreated', async () => {
     const client = await harness.connect();
     const seen: string[] = [];
-    client.on('design.updated', (ev) => seen.push(ev.slug));
+    client.on('design.updated', (ev) => { if (ev.disk) seen.push(ev.slug); });
     await client.call('threads.subscribe', { threadId });
     await client.call('design.create', { threadId, slug: 'watch-rearm', title: 'Rearm' });
     await client.call('design.get', { threadId, slug: 'watch-rearm' });

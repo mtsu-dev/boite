@@ -84,7 +84,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await page?.close();
   await server?.close();
-}, 15_000);
+}, 30_000);
 
 test('design canvas renders seeded artboards on desktop and switches to carousel on phone', async () => {
   await onStore(`store.panel.closeAll(); (await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = 880;`);

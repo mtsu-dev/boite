@@ -130,7 +130,7 @@ export function findOpenSpot(frames: readonly DesignFrame[], width: number, heig
 }
 
 interface WatchEntry {
-  ino: number;
+  identity: string;
   watcher: FSWatcher;
   threads: Set<ThreadId>;
   timers: Map<string, ReturnType<typeof setTimeout>>;
@@ -157,16 +157,17 @@ export class DesignStore {
 
   private watchDir(cwd: string, threadId: ThreadId): void {
     const root = resolveInside(cwd, DESIGN_ROOT, 'design root');
-    if (!existsSync(root.absolute)) return;
-    let ino = 0;
+    let identity: string;
     try {
-      ino = statSync(root.absolute).ino;
+      // A folder recreated in place can immediately reuse its predecessor's inode.
+      const stat = statSync(root.absolute, { bigint: true });
+      identity = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
     } catch {
       return;
     }
     const existing = this.watchers.get(root.absolute);
     if (existing) {
-      if (existing.ino === ino) {
+      if (existing.identity === identity) {
         existing.threads.add(threadId);
         return;
       }
@@ -174,20 +175,20 @@ export class DesignStore {
       const prevThreads = new Set(existing.threads);
       this.unwatch(root.absolute);
       prevThreads.add(threadId);
-      this.armWatcher(root.absolute, ino, prevThreads);
+      this.armWatcher(root.absolute, identity, prevThreads);
       return;
     }
-    this.armWatcher(root.absolute, ino, new Set([threadId]));
+    this.armWatcher(root.absolute, identity, new Set([threadId]));
   }
 
-  private armWatcher(rootAbs: string, ino: number, threads: Set<ThreadId>): void {
+  private armWatcher(rootAbs: string, identity: string, threads: Set<ThreadId>): void {
     try {
       const entry: WatchEntry = {
-        ino,
+        identity,
         threads,
         timers: new Map(),
         watcher: watch(rootAbs, { recursive: true }, (_event, filename) => {
-          if (typeof filename !== 'string') return;
+          if (this.watchers.get(rootAbs) !== entry || typeof filename !== 'string') return;
           const slug = filename.replace(/\\/g, '/').split('/')[0] ?? '';
           if (!validDesignSlug(slug)) return;
           const prev = entry.timers.get(slug);
@@ -204,7 +205,7 @@ export class DesignStore {
         }),
       };
       entry.watcher.on('error', () => {
-        this.unwatch(rootAbs);
+        if (this.watchers.get(rootAbs) === entry) this.unwatch(rootAbs);
       });
       this.watchers.set(rootAbs, entry);
     } catch {
