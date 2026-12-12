@@ -20,9 +20,9 @@ see the exact counts:
   you sent: not compactions, nor the repeats of a loop or a goal.
 
 The numbers come from the agent itself: Boite never estimates them. The ring
-stays empty until the agent sends a first measurement. After a compaction, on
+stays empty, a plain outline, until the agent sends a first measurement. After a compaction, on
 every agent, the ring drops at once to what the agent reports is left. An agent
-that reports nothing yet leaves the ring empty, its outline broken in four, saying the
+that reports nothing yet leaves the ring empty, its hover text saying the
 new size is not measured yet, until its next answer measures it. When Claude uses
 a server tool such as its advisor, the meter shows what the main model saw on
 its last pass. On a Claude thread, `/clear` empties it at once, and What the agent sees opens the system

@@ -62,6 +62,8 @@
   /** The meter's name with its number, said on hover and to screen readers: a bare percent names nothing. */
   /** Compacted, not measured since: the ring shows no fill rather than the old, too high count. */
   const pending = $derived(context?.pending === true);
+  /** Nothing filled, measured or not: the outline alone says the meter is there. */
+  const empty = $derived(pending || !percent);
   const named = $derived(pending ? strings.thread.contextPending : left === null ? strings.thread.contextDetails : strings.thread.contextLeftNamed(String(left)));
   function hideLater() { clearTimeout(leave); leave = setTimeout(() => { if (!root?.contains(document.activeElement)) popup.hide(); }, 180); }
   onDestroy(() => clearTimeout(leave));
@@ -81,7 +83,7 @@
 
 <svelte:window onpointerdown={event => { if (event.target instanceof Node && !root?.contains(event.target)) popup.hide(); }} onkeydowncapture={closeOnEscape} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="context" bind:this={root} data-testid="context-meter" data-percent={percent ?? ''} data-level={contextLevel(percent)} data-pending={pending || undefined} onmouseenter={show} onmouseleave={hideLater} onfocusout={hideLater}>
+<div class="context" bind:this={root} data-testid="context-meter" data-percent={percent ?? ''} data-level={contextLevel(percent)} data-pending={pending || undefined} data-empty={empty || undefined} onmouseenter={show} onmouseleave={hideLater} onfocusout={hideLater}>
   <button type="button" class="trigger ghost" data-testid="context-trigger" title={[named, cacheLabel].filter(Boolean).join(', ')} aria-label={[named, cacheLabel].filter(Boolean).join(', ')} aria-expanded={popup.open} aria-haspopup="dialog" onclick={show}>
     <!-- A still ring filled by the share used, grey like the words, never the accent of a spinner. -->
     <svg class="ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle class="track" cx="7" cy="7" r="5.25" /><circle class="used" cx="7" cy="7" r="5.25" pathLength="100" stroke-dasharray="{percent ?? 0} 100" /></svg>
@@ -111,11 +113,11 @@
   .ring { flex: none; transform: rotate(-90deg); }
   .ring circle { fill: none; stroke: currentColor; stroke-width: 2; }
   .ring .track { opacity: .28; }
-  /* Pending: the empty track broken in four still quarters, nothing filled, until the agent measures the compacted context.
-     Four long arcs read as a value missing; a ring of small dots read as a spinner. */
-  [data-pending] .ring .track { opacity: .45; stroke-dasharray: 5.75 2.5; stroke-dashoffset: -1.25; }
+  /* Empty, before a first measurement or a compacted size: a solid outline in the words' ink, nothing filled.
+     A faint or broken one read as no meter at all. */
+  [data-empty] .ring .track { opacity: .7; }
   /* A zero-length dash with round caps still paints a dot. */
-  [data-pending] .ring .used { display: none; }
+  [data-empty] .ring .used { display: none; }
   .ring .used { stroke-linecap: round; }
   .percent { font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   [data-level='full'] .trigger { color: var(--color-caution); }
