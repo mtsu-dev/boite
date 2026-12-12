@@ -703,6 +703,33 @@ test('a handoff older than an hour resumes nothing', async () => {
   } finally { await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
 
+test('a restart that cuts a loop turn pauses the loop and leaves the turn for its resume', async () => {
+  let stops = 0;
+  const h = await startTestCore({ onShutdown: () => { stops += 1; } });
+  let next: Next | undefined;
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client, 'loop');
+    await client.call('threads.subscribe', { threadId });
+    const running = client.next('message.part', event => event.threadId === threadId && event.part.type === 'tool');
+    await client.call('threads.activity.set', { threadId, loop: { prompt: 'tick [tool:20] [sleep:60000]', intervalMs: 1000, maxIterations: 40 } });
+    await running;
+    expect((await ask(h)).status).toBe(202);
+    await waitFor(() => stops === 1);
+    client.close();
+    await exit(h);
+
+    next = startNext(h);
+    const core = next.core;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(core.activity.get(threadId).loop).toMatchObject({ status: 'paused', iterations: 1, error: 'Core restarted. Resume to continue.' });
+    // No resume turn ends unread under a paused loop: the row does not read as done.
+    expect(core.journal.listTurns(threadId).map(turn => turn.status)).toEqual(['stopped']);
+    expect(core.journal.getThread(threadId)?.unread).toBe(false);
+    expect(core.journal.getSetting('restart-handoff')).toBeFalsy();
+  } finally { await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
+});
+
 test('with nothing running the stop is immediate, and a wrong pid is refused', async () => {
   let stops = 0;
   const h = await startTestCore({ onShutdown: () => { stops += 1; } });
