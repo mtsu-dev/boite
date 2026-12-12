@@ -29,6 +29,25 @@ test('the build and the updater share one validated note and keep commit links f
   expect(releaseNotes(commits, 'example/app', 'v2.0.0', 'v1', '', [], note)).not.toContain('### [ ACTIVITY ]');
 });
 
+test('one bounded request keeps recent unique subjects, including escaped and multibyte text', async () => {
+  const many = Array.from({ length: 1_000 }, (_, i) => `feat: ${i} ${'é"語'.repeat(65)}`);
+  const calls: { model: string; max_tokens: number; output_config: { effort: string }; messages: { content: string }[] }[] = [];
+  await draftNote(tag, [subjects[0]!, subjects[0]!, ...many], 'test', undefined, (async (_url, init) => {
+    calls.push(JSON.parse(String(init?.body)));
+    return response(text);
+  }) as typeof fetch);
+  expect(calls).toHaveLength(1);
+  const request = calls[0]!;
+  expect(request.model).toBe('claude-opus-5-5');
+  expect(request.max_tokens).toBe(8192);
+  expect(request.output_config.effort).toBe('high');
+  const content = request.messages[0]!.content;
+  expect(Buffer.byteLength(content)).toBeLessThanOrEqual(16_384);
+  const sent = JSON.parse(content);
+  expect(sent.slice(0, 3)).toEqual([subjects[0], many[0], many[1]]);
+  expect(sent).not.toContain(many.at(-1));
+});
+
 test('missing credentials, internal changes or no useful news produce no card', async () => {
   const never = (async () => { throw new Error('unexpected network call'); }) as typeof fetch;
   expect(await draftNote(tag, subjects, '', 'test', never)).toBeNull();
