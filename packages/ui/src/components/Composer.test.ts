@@ -2961,6 +2961,11 @@ test('a slash lists the agent commands first, filters, and completes the box', a
   expect(rows).not.toContain('settings');
   expect(slashMenu()?.textContent).toContain('The prompt back in capitals');
   expect(slashMenu()?.textContent).toContain('<text>');
+  // A command's chord is a key cap at the row's end, as in the palette, never grey text glued to its name.
+  const model = query('[data-testid=slash-row][data-name=model]');
+  expect(model.querySelector('.hint')).toBeNull();
+  expect(model.querySelector('[data-testid=slash-keys]')?.classList.contains('kbd')).toBe(true);
+  expect(model.querySelector('[data-testid=slash-keys]')?.textContent).toBe(store.keyLabel('composer-model'));
   expect(document.body.textContent).toContain('Agent');
   expect(document.body.textContent).toContain('Boite');
 
