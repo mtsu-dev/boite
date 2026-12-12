@@ -325,3 +325,17 @@ test('keys that come after Send stay out of every other field: the field keeps t
   expect(document.querySelector('[data-testid=secret-field]')).toBeNull();
   expect(document.activeElement).toBe(query('[data-testid=composer]'));
 });
+
+test('a docked card cut by a short chat fades at its fold until it is scrolled to Decline', async () => {
+  await asked();
+  const card = query<HTMLElement>('[data-testid=thread-decision] [data-testid=secret-card]');
+  let top = 0;
+  Object.defineProperty(card, 'scrollHeight', { configurable: true, get: () => 190 });
+  Object.defineProperty(card, 'clientHeight', { configurable: true, get: () => 100 });
+  Object.defineProperty(card, 'scrollTop', { configurable: true, get: () => top });
+  card.dispatchEvent(new Event('scroll'));
+  expect(card.hasAttribute('data-more-below')).toBe(true);
+  top = 90;
+  card.dispatchEvent(new Event('scroll'));
+  expect(card.hasAttribute('data-more-below')).toBe(false);
+});

@@ -195,6 +195,13 @@
   const current = $derived(status?.models.find((model) => model.id === config?.model));
   const mainModels = $derived(status?.models.filter((model) => !model.legacy) ?? []);
   const legacyModels = $derived(status?.models.filter((model) => model.legacy && (model.installed || model.id === config?.model || model.id === status?.downloading)) ?? []);
+  /**
+   * Advanced opens by itself when the model in use is listed there, and otherwise stays as the user left it:
+   * a status read every few seconds never closes it.
+   */
+  const legacyActive = $derived(legacyModels.some((model) => model.id === active));
+  let advancedOpen = $state(false);
+  $effect(() => { if (legacyActive) advancedOpen = true; });
   const fetching = $derived(status?.models.find((model) => model.id === status?.downloading));
   /** A model on its way is the one that will be in use: its radio shows the pick while it downloads. */
   const chosen = $derived(fetching ? fetching.id : active);
@@ -361,7 +368,7 @@
           {#if linkError}<p class="field-error" id="voice-link-error" role="alert" data-testid="voice-model-url-error">{linkError}</p>{/if}
         </form>
         {/if}
-        <details class="disclosure" open={legacyModels.some((model) => model.id === active)}>
+        <details class="disclosure" bind:open={advancedOpen}>
           <summary><span class="ui-label">{strings.speech.advanced}</span></summary>
           {#if legacyModels.length}
             <div class="models" role="radiogroup" aria-label={strings.speech.advanced}>
