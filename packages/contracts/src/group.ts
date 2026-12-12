@@ -260,6 +260,8 @@ export interface GroupRpcMethods {
    * A core in no group starts one named after itself first. Owner only.
    */
   'group.addDevice': { params: Record<string, never>; result: DeviceInvite };
+  /** Closing the "Add a device" card: its link, unused, lets nobody in from then on. A used one stays as it was. Owner only. */
+  'group.cancelDevice': { params: { url: string }; result: { ok: true } };
   /** Takes a device out of the group: every member refuses it from then on. Owner only. */
   'group.revokeDevice': { params: { id: string }; result: Group };
   /**

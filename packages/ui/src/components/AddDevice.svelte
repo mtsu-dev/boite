@@ -114,7 +114,7 @@
   /** The card shrinks under a page scrolled down to the link: its header comes back into view rather than stay cut at the top. */
   async function close(button: HTMLElement) {
     const card = button.closest('section');
-    store.closeDeviceInvite();
+    store.cancelDeviceInvite();
     await tick();
     if (!card) return;
     let pane = card.parentElement;

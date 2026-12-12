@@ -657,6 +657,14 @@ export class GroupStore {
     this.invites.set(inviteId(grant), { expiresAt, joined: null, psk: invitePsk(grant), seen: new Set() });
     return { invite: encodeInvite({ g: roster.id, n: roster.name, c: self.coreId, a: self.addresses, x: self.box, t: grant }), expiresAt };
   }
+  /** An invitation of this machine nobody joined with yet opens nothing from now on. Anything else is left as it is. */
+  withdrawInvite(text: string): void {
+    let invite;
+    try { invite = parseInvite(inviteOf(text)); } catch { return; }
+    if (invite.c !== this.selfId()) return;
+    const id = inviteId(invite.t);
+    if (this.invites.get(id)?.joined === null) this.invites.delete(id);
+  }
   rename(name: unknown): Group {
     const checked = groupName(name);
     const roster = this.require();
