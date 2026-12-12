@@ -565,7 +565,7 @@ describe('antigravity', () => {
     expect(log).toContain('client:zed');
     const metas = log.filter((line) => line.startsWith('meta:'));
     expect(metas.length).toBeGreaterThan(0);
-    for (const meta of metas) expect(meta).toBe('meta:{"antigravity":{"disabledTools":["run_workflow"]}}');
+    for (const meta of metas) expect(meta).toBe('meta:{"antigravity":{"disabledTools":["run_workflow","invoke_subagent"]}}');
   }, 30000);
 
   test('an agent that unpacks itself first gets longer to list its models than one that starts at once', async () => {

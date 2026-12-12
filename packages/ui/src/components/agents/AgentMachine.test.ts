@@ -4,6 +4,7 @@ import { RpcErrorCode } from '@boite/contracts';
 import { AgentsView } from '../../lib/agents.svelte';
 import { confirm } from '../../lib/confirm.svelte';
 import { FakeClient } from '../../lib/fake-client';
+import { bytes } from '../../lib/format';
 import { droppedFailure, RpcFailure } from '../../lib/rpc-error';
 import { Store, store as primary } from '../../lib/store.svelte';
 import { fill, strings } from '../../lib/strings';
@@ -72,13 +73,18 @@ test('the Machine row moves a mochi after the app asks, a refusal is told, and t
   expect(items.map(item => [item.dataset.value, item.disabled])).toEqual([['first', true], ['second', false]]);
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
-  // The app's dialog says what moves and what stays; Cancel sends nothing.
+  // The app's dialog says what moves, as its machine counted it, and what stays; Cancel sends nothing.
+  const names = { name: 'Operator', machine: 'Second', source: 'First' };
+  const counted = await first.client.call('agents.move.preview', { agentId: bot.id, machine: 'core-second' });
   const real = first.client.call.bind(first.client);
   const call = vi.spyOn(first.client, 'call');
   pick('second');
   await vi.waitFor(() => expect(confirm.current).not.toBeNull());
   expect(confirm.current!.title).toBe(fill(strings.agents.move.title, { name: 'Operator', machine: 'Second' }));
-  expect(confirm.current!.body).toBe(fill(strings.agents.move.body, { name: 'Operator', machine: 'Second', source: 'First' }));
+  expect(confirm.current!.body).toBe([
+    fill(strings.agents.move.whole, { ...names, brain: strings.agents.move.brain.memory, size: bytes(counted.brain.bytes) }),
+    fill(strings.agents.move.recall, names),
+  ].join('\n\n'));
   confirm.answer(false);
   await settle();
   expect(call.mock.calls.some(([method]) => method === 'agents.move')).toBe(false);
@@ -198,6 +204,7 @@ test('a mochi at work moves once its turn ends: the dialog names the projects th
   await settle();
 
   const call = vi.spyOn(first.client, 'call');
+  const counted = await first.client.call('agents.move.preview', { agentId: bot.id, machine: 'core-second' });
   pick('second');
   await vi.waitFor(() => expect(confirm.current).not.toBeNull());
   const labels = strings.agents.move;
@@ -205,11 +212,12 @@ test('a mochi at work moves once its turn ends: the dialog names the projects th
   expect(confirm.current!.confirmLabel).toBe(labels.confirmLater);
   expect(confirm.current!.body).toBe([
     fill(labels.later, names),
-    fill(labels.body, names),
+    fill(labels.whole, { ...names, brain: labels.brain.memory, size: bytes(counted.brain.bytes) }),
     fill(labels.projectsAbsent, { ...names, projects: 'site' }),
     fill(labels.projectsTwin, { ...names, projects: twin.name }),
     fill(labels.projectsReachOff, { ...names, setting: strings.machines.groupBots, page: strings.settings.tabs.machines }),
     fill(labels.projectsLost, { ...names, projects: 'p-gone' }),
+    fill(labels.recall, names),
   ].join('\n\n'));
   confirm.answer(true);
   // Its machine holds the move: the row says where the bot goes, and the picker waits.

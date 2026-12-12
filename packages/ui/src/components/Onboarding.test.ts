@@ -262,14 +262,14 @@ test('losing owner access on the last screen keeps the step and count valid', as
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe("Let's Boite");
 });
 
-test.each(['basic', 'enhanced', 'off'] as const)('the disclosed %s choice requests its anonymous count', async mode => {
+test.each(['basic', 'enhanced', 'off'] as const)('the disclosed %s choice asks for its anonymous count, except Off', async mode => {
   await open();
   await click('onboarding-dot-privacy');
   await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
   const call = vi.spyOn(store.client!, 'call');
-  expect(query('[data-testid=telemetry-choice-notice]').textContent).toContain('without an installation ID');
+  expect(query('[data-testid=telemetry-choice-notice]').textContent).toContain('counted anonymously (except turning analytics off)');
   await answer(`onboarding-telemetry-${mode}`);
-  expect(call).toHaveBeenCalledWith('telemetry.configure', { mode, countChoice: true });
+  expect(call).toHaveBeenCalledWith('telemetry.configure', { mode, countChoice: mode !== 'off' });
 });
 
 test('refusing the deal keeps basic counters, turns the row red and closes after the clip', async () => {
@@ -285,7 +285,7 @@ test('refusing the deal keeps basic counters, turns the row red and closes after
   expect(document.querySelector('[data-testid=onboarding]')).not.toBeNull();
 });
 
-test('the note under the rows turns everything off in one click and closes the tour', async () => {
+test('the small button under the rows turns everything off in one click and closes the tour', async () => {
   await open();
   await click('onboarding-dot-privacy');
   await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
@@ -310,6 +310,26 @@ test('under reduced motion refusing closes at once, and a replay keeps a saved o
     expect(document.querySelector('[data-testid=onboarding]')).toBeNull();
     expect(tourSeen()).toBe(true);
   } finally { delete document.documentElement.dataset.motion; }
+});
+
+test('a host that never chose reads off, and its NON row still picks the basic counters', async () => {
+  const client = store.client!;
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'telemetry.state') return { mode: 'off', configured: true, pendingDeletion: false, undecided: true };
+    return call(method as never, params);
+  }) as typeof client.call);
+  await open();
+  await click('onboarding-dot-privacy');
+  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
+  await answer('onboarding-telemetry-basic');
+  expect(client.call).toHaveBeenCalledWith('telemetry.configure', { mode: 'basic', countChoice: true });
+});
+
+test('the Off button starts with the anonymous mark', async () => {
+  await open();
+  await click('onboarding-dot-privacy');
+  expect(query('[data-testid=onboarding-telemetry-off] svg.lucide-hat-glasses')).not.toBeNull();
 });
 
 test('refusing waits for the saved mode, so an unread opt-out is never overwritten', async () => {

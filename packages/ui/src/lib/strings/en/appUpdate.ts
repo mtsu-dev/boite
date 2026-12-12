@@ -2,6 +2,7 @@ export const strings = {
   appUpdate: {
     released: 'Released {time}',
     changelog: 'Changelog on GitHub',
+    manualDownload: 'Download it manually',
     heading: 'App updates',
     intro: 'Choose the releases this desktop app follows. Stable and nightly share this installation, conversations and settings.',
     unsupported: 'Automatic app updates are available in installed builds: the Windows x64 installer, the macOS app, and the Linux .deb or AppImage.',

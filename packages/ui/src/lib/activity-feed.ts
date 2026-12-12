@@ -1,4 +1,4 @@
-import { activityEvents, activityKind, activityThreadState, feedThread, NEEDS_RANK, rowAsks, statusRank, unreadInterruptionAt, type ActivityKind, type Delegated, type PermissionRequest, type Project, type QuestionRequest, type RowSource, type RpcParams, type ThreadState, type ThreadSummary } from '@boite/contracts';
+import { activityEvents, activityKind, activityListedState, feedThread, NEEDS_RANK, rowAsks, statusRank, unreadInterruptionAt, type ActivityKind, type Delegated, type PermissionRequest, type Project, type QuestionRequest, type RowSource, type RpcParams, type ThreadState, type ThreadSummary } from '@boite/contracts';
 import { projectName } from './format';
 import { fill, strings } from './strings';
 import { describeTool, permissionSentence } from './tool-summary';
@@ -125,7 +125,8 @@ export function storeNeeds(store: RowSource<Delegated>, threads: readonly Thread
 }
 
 export function activityFeed<M extends { id: string; store: Owner }>(all: readonly FeedSource<M>[], place?: FeedPlace<M>): FeedRow<M>[] {
-  const stateOf = (entry: FeedSource<M>) => activityThreadState(entry.thread, rowAsks(entry.machine.store, entry.thread.id));
+  // The listed state: a parent brought in by its sub-agents shows their event, not a finish of its own.
+  const stateOf = (entry: FeedSource<M>) => activityListedState(entry.thread, rowAsks(entry.machine.store, entry.thread.id));
   return feedEvents(all).flatMap(({ lead, helpers, rank }) => {
     const section: FeedSection = rank <= NEEDS_RANK ? 'needs' : 'updates';
     const row = (entry: FeedSource<M>, nested: boolean): FeedRow<M> => {

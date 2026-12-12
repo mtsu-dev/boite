@@ -15,6 +15,9 @@ started it. Delegation is on by default, with nothing to set up.
    completed, failed and stopped counts and the elapsed time. Click it to see
    each child's model, task, status and result in the right panel.
 4. When a child finishes, its final answer reaches the parent on its own.
+   While the parent is idle and other children still work, the answers wait
+   and reach it together when the last one finishes, 5 minutes at most after
+   the first.
 
 Without a model choice, a child runs on the conversation's own agent, account,
 model and reasoning level. It never inherits a fast speed tier unless the agent
@@ -85,9 +88,17 @@ that must not know your house rules. Ask the agent for the mode you want.
 
 A child can also get rules of its own, up to 4,000 characters, that come
 before anything else it is told. A child with a mode shows a badge in its
-header and on its row; its tooltip lists what was left out. Only Claude can
-leave out instruction files, MCP servers, hooks or tools; other agents refuse
-such a mode rather than start with them anyway.
+header and on its row. Tap or focus its icon in the header to see what was
+left out and what the agent could only leave out in part.
+
+Claude leaves out everything a mode asks. OpenCode keeps your `AGENTS.md`
+files and the instructions its config names. pi keeps your
+`SYSTEM.md` and any extension its launch arguments name. Codex keeps your
+global `AGENTS.md` and, in Light, keeps its shell and file tools but drops its
+optional ones such as web search and image generation. OpenCode 2 keeps every
+tool. Antigravity keeps its workspace rules, its hooks and its own MCP servers,
+and in Light keeps only its file and shell tools. Asking an agent to leave out
+something it cannot is refused, naming what it keeps.
 
 ## Their own worktree
 

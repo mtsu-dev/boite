@@ -54,7 +54,9 @@
   <section class="card" id="settings-privacy" data-testid="telemetry-settings">
     <h2 class="ui-label-box"><span class="ui-label">{strings.telemetry.heading}</span><InfoTip topic={strings.telemetry.heading} text={`${strings.telemetry.description} ${strings.telemetry.choiceNotice}`} testid="telemetry-choice-notice" /></h2>
     {#if consent}
-      {#if !consent.configured}<p class="hint">{strings.telemetry.unconfigured}</p>{/if}
+      {#if !consent.configured}<p class="hint">{strings.telemetry.unconfigured}</p>
+      <!-- Only a core that knows the owner has not picked says so; an older one may already send. -->
+      {:else if consent.undecided}<p class="hint" data-testid="telemetry-undecided">{strings.telemetry.undecided}</p>{/if}
       <label for="{uid}-basic" class="switch-row">
         <span class="text"><span class="ui-label-box"><span class="ui-label" id="{uid}-basic-name">{strings.telemetry.basic}</span><InfoTip topic={strings.telemetry.basic} text={strings.telemetry.basicHint} />{#if ceiling === 'off'}<PolicyLock {store} keys={['analytics']} />{/if}</span><span class="hint" id="{uid}-basic-effect">{strings.settings.effects.telemetryBasic}</span></span>
         <input id="{uid}-basic" aria-labelledby="{uid}-basic-name" aria-describedby="{uid}-basic-effect" type="checkbox" role="switch" data-testid="telemetry-basic" checked={consent.mode !== 'off'} disabled={busy || ceiling === 'off'}

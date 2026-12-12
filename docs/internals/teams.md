@@ -242,6 +242,13 @@ Until the holder answers, the mochi is on its new machine without its teams: its
 returns. A mochi on its way joins no team, because neither machine would answer
 for it.
 
+A mochi made by a merge holds the team places of the mochis it was made of
+(`teams.mergeMembers`) and moves with them like any member. A merge itself only
+changes places in teams of its own machine: a mochi in a team another machine
+holds cannot join one (`team-elsewhere`). Take it out of that team on that
+machine, or merge on the machine that holds the team and move the merged mochi
+afterwards.
+
 An archived team may still hold a member that moved away before teams followed
 moves. When the owner restores that team, the member follows its mochi to the
 machine the move's receipt names. If no receipt says where the mochi went, the

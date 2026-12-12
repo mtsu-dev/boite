@@ -1,4 +1,4 @@
-import { contextTokens, effectiveCompaction } from '@boite/contracts';
+import { cacheExpiryMinTokens, compactionTarget, contextTokens, effectiveCompaction } from '@boite/contracts';
 import type { AutoCompact, AutoCompactMoment, ThreadId, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
@@ -24,15 +24,16 @@ export const CACHE_KEEPALIVE = { marginMs: 120_000, retryMs: 5_000 };
  * A mochi's cold wake (`docs/internals/context.md`, "A mochi's cold wake").
  * A mochi left idle until its prompt cache is about to lapse compacts at the
  * `cache-expiry` moment even when the owner did not pick it, so its next wake
- * writes the summary into the cache instead of the whole conversation.
- * `minTokens`: the context it takes, below which the summary saves too little.
+ * writes the summary into the cache instead of the whole conversation, from
+ * the same floor as that moment (`cacheExpiryMinTokens`, 100 000 tokens unless
+ * the mochis' rule names another).
  * `minCacheMs`: the shortest cache lifetime it waits for; a 5 minute cache
  * would compact after every short pause, which costs more than it saves.
  * Measured on 155 cold wakes of the real mochis, 2026-10-04 to 2026-11-15, and
  * one trial behind Douane (`test/cold-wake.live.test.ts`). Mutable so a test
  * can lower them.
  */
-export const COLD_WAKE = { minTokens: 60_000, minCacheMs: 3_600_000 };
+export const COLD_WAKE = { minCacheMs: 3_600_000 };
 /** What the opening message of an automatic compaction is labelled. */
 export const AUTO_COMPACT_LABEL = 'Automatic compaction';
 
@@ -160,6 +161,9 @@ export class AutoCompaction {
     if (near && rule.moments.includes(moment)) return { moment, delay: settled };
     const cache = thread.promptCache ?? null;
     if (cache === null) return null;
+    // Below the floor the summary saves less than it costs; an unknown size is not taken as a large one.
+    const floor = cacheExpiryMinTokens(rule, compactionTarget(thread));
+    if (floor !== null && (tokens ?? -1) < floor) return null;
     const expiry = rule.moments.includes('cache-expiry') ? 'cache-expiry' : coldWake(thread, cache) ? 'cold-wake' : null;
     if (expiry === null) return null;
     // Another model or account starts cold: there is no cached reading left to save.
@@ -230,10 +234,9 @@ export class AutoCompaction {
  * Whether a mochi's own thread compacts at its cache's last minute without the
  * `cache-expiry` moment (`COLD_WAKE`): a delegated child answers its parent and
  * an ordinary conversation is the user's, so only the mochi's thread, with a
- * context of `minTokens` or more and a cache that lives `minCacheMs` or longer.
+ * cache that lives `minCacheMs` or longer. The size floor is checked before.
  */
-function coldWake(thread: Pick<ThreadSummary, 'agentSessionId' | 'parentThreadId' | 'context'>, cache: { ttlSeconds: number }): boolean {
+function coldWake(thread: Pick<ThreadSummary, 'agentSessionId' | 'parentThreadId'>, cache: { ttlSeconds: number }): boolean {
   if (!thread.agentSessionId || thread.parentThreadId) return false;
-  if ((contextTokens(thread.context) ?? 0) < COLD_WAKE.minTokens) return false;
   return cache.ttlSeconds * 1000 >= COLD_WAKE.minCacheMs;
 }

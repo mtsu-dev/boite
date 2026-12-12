@@ -1,6 +1,8 @@
-import { savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
-import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED } from './fake-client/builtin-bots';
+import { savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture, AGENT_ROUTINE_CHECK_MAX, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINE_PROMPT_MAX, AGENT_ROUTINES_MAX, spentAgentRoutine } from '@boite/contracts';
+import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED, builtinName } from './fake-client/builtin-bots';
 import { FakeNotebooks, notedMemory } from './fake-client/notebooks';
+import { FakeDomains } from './fake-client/domains';
+import { FakeReceipts } from './fake-client/receipts';
 import { FakeOpenItems } from './fake-client/open-items';
 import type {
   AgentAccountGrant, AgentBuiltin, AgentSchedule, AgentBrain, AgentBrainRoot, AgentEntrustment, AgentProfile, AgentQueuedMove, AgentRecord, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentSession, AgentStatus, AgentWatch, AgentsRpcMethods, AgentsSnapshot, RpcParams, RpcResult, Thread, Turn
@@ -8,6 +10,8 @@ import type {
 import { RpcFailure } from './client';
 import { FakeAgentMailboxes } from './fake-agent-mail';
 import { FakeAgentMerges } from './fake-agent-merge';
+import { fakeMovePreview, fakeOlderTargetRefusal, FakeWorkFolders } from './fake-agent-move';
+import { FakeAgentPictures } from './fake-agent-pictures';
 import type { AgentRunner, BotParcel } from './fake-agent-runner';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
 
@@ -47,6 +51,8 @@ export class FakeAgents {
   private queued = new Map<string, AgentQueuedMove>();
   private sessions = new Map<string, AgentSession>();
   private routines = new Map<string, AgentRoutine>();
+  /** Each mochi's work folder, which a move or a merge leaves where it is (`fake-agent-move.ts`). */
+  readonly workFolders = new FakeWorkFolders();
   /** Each mochi's mailboxes (fake-agent-mail.ts); the cards that set one up are fake-client/agent-mail.ts's. */
   readonly mail = new FakeAgentMailboxes(() => this.bump());
   private triggers = new FakeAgentTriggers({
@@ -67,6 +73,8 @@ export class FakeAgents {
   /** Each mochi's open list, in its brain, and the tidy's notes (fake-client/open-items.ts). */
   private openItems = new FakeOpenItems(agentId => this.getBrain(agentId).path, message => this.refuse(message), threadId => this.ownerOf(threadId), agentId => { const c = this.runtime(agentId); return c.autoMemory !== false && c.nightlyTidy !== false; });
   private notebooks = new FakeNotebooks(agentId => `${this.getBrain(agentId).path}/notebooks`, message => this.refuse(message), threadId => this.ownerOf(threadId), agentId => this.openItems.archived(agentId));
+  /** A merged mochi's domains and its `domains.json` (fake-client/domains.ts). */
+  private domains = new FakeDomains({ profile: id => this.profile(id), find: id => this.profiles.get(id), routines: agentId => [...this.routines.values()].filter(routine => routine.agentId === agentId), merged: agentId => this.merges.info(agentId), notebooks: this.notebooks, bump: () => this.bump() });
   private grants: AgentAccountGrant[] = [];
   private entrusted: AgentEntrustment[] = [];
   private limits: AgentsSnapshot['limits'] = { paused: false };
@@ -83,7 +91,7 @@ export class FakeAgents {
   private brainFolder: string | null = null;
   /** Each agent's folder under a chosen root, named after it the first time it was placed there. */
   private placed = new Map<string, string>();
-  private receipts = new Map<string, { fingerprint: string; result: unknown }>();
+  private receipts = new FakeReceipts(message => this.refuse(message));
   private merges: FakeAgentMerges = this.mergeHost();
   private revision = 0;
   private sequence = 0;
@@ -343,7 +351,7 @@ export class FakeAgents {
   private readonly handlers: AgentHandlers = {
     'agents.snapshot': p => this.snapshot(p.threadId, p.desk),
     'agents.profile.save': p => this.saveProfile(p, true),
-    'agents.picture.put': p => this.putPicture(p.dataUrl),
+    'agents.picture.put': p => this.pictures.put(p.dataUrl),
     'agents.picture.get': p => {
       const dataUrl = typeof p.avatar === 'string' && AGENT_PICTURE_CODE.test(p.avatar) ? this.pictures.get(p.avatar) : undefined;
       if (dataUrl === undefined) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `avatar: no picture ${String(p.avatar)} on this machine`, data: { field: 'avatar' } });
@@ -360,6 +368,7 @@ export class FakeAgents {
     'agents.brain.root': p => this.moveBrains(p),
     'agents.memory.note': p => this.note(p),
     ...this.notebooks.handlers,
+    ...this.domains.handlers,
     ...this.openItems.handlers,
     'agents.routine.save': p => this.saveRoutine(p),
     'agents.routine.remove': p => this.removeRoutine(p),
@@ -374,6 +383,7 @@ export class FakeAgents {
     'agents.limits.set': p => { this.limits = { paused: p.paused === true }; this.bump(); return { ...this.limits }; },
     'agents.entrust': p => this.entrust(p),
     'agents.move': p => this.move(p),
+    'agents.move.preview': p => this.movePreview(p),
     'agents.move.queue': p => this.queueMove(p),
     'agents.move.cancel': p => {
       const cancelled = this.queued.delete(String(p.agentId));
@@ -381,8 +391,8 @@ export class FakeAgents {
       return { cancelled };
     },
     'agents.merge.preview': p => this.merges.preview(p),
-    'agents.merge': p => p.requestId === undefined ? this.merges.merge(p) : this.once(p.requestId, { agentIds: p.agentIds, into: p.into, name: p.name }, () => this.merges.merge(p)),
-    'agents.merge.undo': p => p.requestId === undefined ? this.merges.undo(p.agentId) : this.once(p.requestId, { agentId: p.agentId }, () => this.merges.undo(p.agentId)),
+    'agents.merge': p => p.requestId === undefined ? this.merges.merge(p) : this.receipts.once(p.requestId, { agentIds: p.agentIds, into: p.into, name: p.name }, () => this.merges.merge(p)),
+    'agents.merge.undo': p => p.requestId === undefined ? this.merges.undo(p.agentId) : this.receipts.once(p.requestId, { agentId: p.agentId }, () => this.merges.undo(p.agentId)),
   };
 
   /** The core's `agents.move.queue`: the same checks now, the move once the bot's threads are all idle, at once for an idle one. */
@@ -414,6 +424,7 @@ export class FakeAgents {
     if ('refused' in found) this.refuse(found.refused);
     if (agent.status === 'archived') this.refuse(`agents.move: ${agent.name} is archived; restore it before moving it`);
     if (!found.botMove || !found.agents) this.refuse(`agents.move: update Boite on ${found.name}; it cannot take a mochi from another machine yet`);
+    const older = found.botMoveBrain ? null : fakeOlderTargetRefusal(agent.name, this.getBrain(agent.id), this.notebooks.list(agent.id).notebooks.length, this.openItems.file(agent.id), found.name); if (older !== null) this.refuse(older);
     // Every thread the move archives must be idle, not only the first.
     const busy = this.busyThread(agent.id);
     if (busy) {
@@ -427,6 +438,9 @@ export class FakeAgents {
       from: this.runner?.selfName?.() ?? 'this machine',
       requestId,
       ...(this.pictures.has(agent.avatar.trim()) ? { picture: this.pictures.get(agent.avatar.trim())! } : {}),
+      notebooks: this.notebooks.list(agent.id).notebooks.map(book => ({ name: book.name, text: this.notebooks.get(agent.id, { name: book.name }).text })),
+      open: { file: this.openItems.file(agent.id), archived: this.openItems.archived(agent.id) },
+      ...(this.domains.file(agent.id) ? { domains: this.domains.file(agent.id)! } : {}),
     };
     const landed = found.agents.receive(parcel, found.name);
     for (const [id, session] of [...this.sessions]) {
@@ -435,9 +449,9 @@ export class FakeAgents {
       this.sessions.delete(id);
     }
     for (const [id, routine] of [...this.routines]) if (routine.agentId === agent.id) this.routines.delete(id);
-    this.triggers.removeForAgent(agent.id);
-    this.mail.removeForAgent(agent.id);
-    // As the core: nothing of the bot stays on the machine it left, its desk included.
+    for (const store of [this.triggers, this.mail]) store.removeForAgent(agent.id);
+    // As the core, which moves its brain folder out: nothing of the bot stays on the machine it left, its notebooks, open list and desk included.
+    for (const store of [this.notebooks, this.openItems, this.domains]) store.forget(agent.id);
     this.watches = this.watches.filter(watch => watch.agentId !== agent.id);
     this.entrusted = this.entrusted.filter(entry => entry.agentId !== agent.id);
     for (const map of [this.profiles, this.brains, this.configs, this.problems, this.unread, this.spend, this.passes, this.placed, this.queued]) map.delete(agent.id);
@@ -446,6 +460,25 @@ export class FakeAgents {
     this.movedOut.set(requestId, structuredClone(result));
     return result;
   }
+  /** The core's `agents.move.preview`, which writes nothing (`fake-agent-move.ts`). */
+  private movePreview(p: RpcParams<'agents.move.preview'>): RpcResult<'agents.move.preview'> {
+    const agent = this.profile(p.agentId);
+    if (typeof p.machine === 'string') {
+      const found = this.runner?.member?.(p.machine);
+      if (!found) this.refuse('agents.move.machine: this machine is in no group; --machine names another machine of its group');
+      if ('refused' in found) this.refuse(found.refused);
+    }
+    const open = this.openItems.file(agent.id);
+    return fakeMovePreview({
+      brain: this.getBrain(agent.id), open, archived: this.openItems.archived(agent.id), openItems: open === undefined ? 0 : this.openItems.list(agent.id).count,
+      books: this.notebooks.list(agent.id).notebooks.map(book => this.notebooks.get(agent.id, { name: book.name }).text),
+      triggers: this.triggers.list().filter(trigger => trigger.agentId === agent.id).length, mailboxes: this.mail.list(agent.id).length,
+      connectors: this.runner?.connectors?.([agent.id]).length ?? 0,
+      threads: new Set([...this.watches.filter(watch => watch.agentId === agent.id).map(watch => watch.threadId), ...this.entrusted.filter(entry => entry.agentId === agent.id).map(entry => entry.threadId)]).size,
+      grants: this.grants.filter(grant => grant.agentIds?.includes(agent.id) === true).length, merge: this.merges.info(agent.id), ...this.workFolders.left(agent.id, this.routines.values()), problem: agent.status === 'archived' ? `agents.move: ${agent.name} is archived; restore it before moving it` : null,
+    });
+  }
+
   /** The target's side of a move: refused before anything is written, then the bot and a new thread. */
   receive(parcel: BotParcel, here: string): string {
     const moved = parcel.profile;
@@ -462,11 +495,15 @@ export class FakeAgents {
     // Its picture is stored here first, else it wears its robot, as the core's move.ts #picture.
     let avatar = moved.avatar;
     if (isAgentPicture(avatar) && !this.pictures.has(avatar.trim())) {
-      try { avatar = parcel.picture === undefined ? '' : this.putPicture(parcel.picture).avatar; } catch { avatar = ''; }
+      try { avatar = parcel.picture === undefined ? '' : this.pictures.put(parcel.picture).avatar; } catch { avatar = ''; }
     }
     const agent: AgentProfile = { ...moved, avatar, selection, projectIds: [], revision: moved.revision + 1, updatedAt: Date.now() };
     this.profiles.set(agent.id, agent);
     if (parcel.brain) this.brains.set(agent.id, parcel.brain);
+    // Its whole brain folder, as a machine with `features.botMoveBrain` takes it.
+    for (const book of parcel.notebooks ?? []) this.notebooks.put(agent.id, book.name, book.text);
+    if (parcel.open) this.openItems.adopt(agent.id, parcel.open.file, parcel.open.archived);
+    if (parcel.domains) this.domains.put(agent.id, parcel.domains);
     if (parcel.config) this.configs.set(agent.id, parcel.config);
     for (const routine of parcel.routines) {
       const copy = { ...this.stamp(routine, undefined, 'routine'), lastTurnId: null };
@@ -480,32 +517,9 @@ export class FakeAgents {
   }
 
   /** Imported pictures by avatar, as the core keeps them in its data folder (agents/pictures.ts). */
-  private readonly pictures = new Map<string, string>();
+  private readonly pictures = new FakeAgentPictures();
   /** Whether an `img:` avatar names a picture held here, as the core's `AgentPictures.has`. */
   hasPicture(avatar: string): boolean { return this.pictures.has(avatar); }
-  /** The core's `agents.picture.put`: the same checks, and the same bytes give the same avatar. */
-  private putPicture(dataUrl: unknown): { avatar: string } {
-    const match = typeof dataUrl === 'string' ? /^data:(image\/[a-z]+);base64,([A-Za-z0-9+/]*={0,2})$/.exec(dataUrl) : null;
-    if (!match || !(AGENT_PICTURE_TYPES as readonly string[]).includes(match[1]!)) {
-      throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `dataUrl: expected data:<type>;base64,<bytes> with a type among ${AGENT_PICTURE_TYPES.join(', ')}`, data: { field: 'dataUrl' } });
-    }
-    const bytes = Math.floor(match[2]!.length * 3 / 4) - (match[2]!.match(/=+$/)?.[0].length ?? 0);
-    if (bytes === 0 || bytes > AGENT_PICTURE_MAX_BYTES) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `dataUrl: the picture is ${bytes} bytes; expected 1 to ${AGENT_PICTURE_MAX_BYTES}`, data: { field: 'dataUrl' } });
-    // The header must be the type it claims, as the core's fits() in agents/pictures.ts.
-    let head = '';
-    try { head = atob(match[2]!.slice(0, 16)); } catch { /* refused below */ }
-    const fits = match[1] === 'image/png' ? head.startsWith('\x89PNG')
-      : match[1] === 'image/jpeg' ? head.startsWith('\xff\xd8\xff')
-        : match[1] === 'image/webp' ? head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP'
-          : /^GIF8[79]a/.test(head);
-    if (!fits) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `dataUrl: the bytes are not a ${match[1]} image`, data: { field: 'dataUrl', expected: match[1] } });
-    // Two FNV-1a passes stand in for the core's SHA-256: only "same bytes, same name" matters here.
-    let a = 0x811c9dc5, b = 0x01000193;
-    for (let i = 0; i < match[2]!.length; i++) { const code = match[2]!.charCodeAt(i); a = Math.imul(a ^ code, 0x01000193) >>> 0; b = Math.imul(b ^ code, 0x811c9dc5) >>> 0; }
-    const avatar = `img:${a.toString(16).padStart(8, '0')}${b.toString(16).padStart(8, '0')}`;
-    this.pictures.set(avatar, dataUrl as string);
-    return { avatar };
-  }
 
   private saveProfile(p: RpcParams<'agents.profile.save'>, wakes: boolean, morning = true): AgentProfile {
     if (typeof p.value.name !== 'string' || !p.value.name.trim()) this.refuse('name: expected nonempty text');
@@ -560,7 +574,7 @@ export class FakeAgents {
     const shipped = Object.hasOwn(BUILTIN_BOTS, p.kind) ? BUILTIN_BOTS[p.kind] : undefined;
     if (!shipped) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `kind: expected one of ${Object.keys(BUILTIN_BOTS).join(', ')}`, data: { field: 'kind' } });
     if (p.kind === 'contacts') this.runner?.assertContacts?.();
-    const name = this.builtinName(p.name, shipped.name);
+    const name = builtinName(p.name, shipped.name);
     const live = this.builtin(p.kind);
     if (live) return live;
     // Archived before (it should not happen): it comes back as it was.
@@ -585,7 +599,7 @@ export class FakeAgents {
     if (!previous.builtin) this.refuse(`agentId: ${previous.name} is not a built-in mochi; only a built-in mochi is reset`);
     if (previous.builtin === 'contacts') this.runner?.assertContacts?.();
     const shipped = BUILTIN_BOTS[previous.builtin];
-    const name = this.builtinName(p.name, shipped.name);
+    const name = builtinName(p.name, shipped.name);
     // Its default settings come back too: the machine's default route, unless the client named one.
     const selection = p.selection ? this.builtinRoute(p.selection, previous.selection) : this.runner?.defaultRoute?.() ? this.builtinRoute(undefined) : previous.selection;
     const agent = this.stamp({ ...previous, name, avatar: '', domain: shipped.domain, instructions: shipped.instructions, selection, status: previous.status === 'archived' ? 'active' as const : previous.status }, previous, 'agent') as AgentProfile;
@@ -607,11 +621,6 @@ export class FakeAgents {
     this.wake(agent.id, `You were just reset. Introduce yourself in two sentences, read your instructions, create the routines they call for, then say what you will do and when.\n\nYour instructions:\n${agent.instructions}`, 'event', 'Just created');
     this.bump();
     return structuredClone(agent);
-  }
-  private builtinName(given: unknown, fallback: string): string {
-    if (given === undefined) return fallback;
-    if (typeof given !== 'string' || !given.trim() || given.trim().length > 100) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'name: expected 1 to 100 characters' });
-    return given.trim();
   }
   /** A route named for a built-in is checked like any bot's; none named takes the core's default for a new thread. */
   private builtinRoute(given: AgentSelection | undefined, previous?: AgentSelection): AgentSelection {
@@ -757,7 +766,7 @@ export class FakeAgents {
     return { removed: true };
   }
   private runRoutine(p: RpcParams<'agents.routine.run'>): RpcResult<'agents.routine.run'> {
-    return this.once(p.requestId, p, () => {
+    return this.receipts.once(p.requestId, p, () => {
       const routine = this.routines.get(p.routineId);
       if (!routine) this.refuse(`routineId: unknown routine ${p.routineId}`);
       if (this.profile(routine.agentId).status === 'archived') this.refuse('routine: its agent is archived');
@@ -842,7 +851,9 @@ export class FakeAgents {
       get profiles() { return agents.profiles; },
       get brains() { return agents.brains; },
       get notebooks() { return agents.notebooks; },
+      get domains() { return agents.domains; },
       get routines() { return agents.routines; },
+      workFolder: (agentId, budget) => this.workFolders.read(agentId, budget),
       get triggers() { return agents.triggers; },
       get mail() { return agents.mail; },
       get configs() { return agents.configs; },
@@ -881,15 +892,5 @@ export class FakeAgents {
     const reaches = projectId !== null && (this.profiles.get(agentId)?.projectIds ?? []).includes(projectId);
     this.watches = this.watches.flatMap(w => w.agentId !== agentId || w.threadId !== threadId || w.origin !== 'entrusted' ? [w]
       : reaches ? [{ ...w, origin: 'followed' as const }] : []);
-  }
-  private once<T>(requestId: string, value: unknown, run: () => T): T {
-    if (!/^[A-Za-z0-9_-]{8,128}$/.test(requestId)) this.refuse('requestId: expected 8 to 128 letters, numbers, underscores or hyphens');
-    const fingerprint = JSON.stringify(value);
-    const previous = this.receipts.get(requestId);
-    if (previous) {
-      if (previous.fingerprint !== fingerprint) this.refuse('requestId already used with different input');
-      return structuredClone(previous.result) as T;
-    }
-    const result = run(); this.receipts.set(requestId, { fingerprint, result: structuredClone(result) }); return result;
   }
 }

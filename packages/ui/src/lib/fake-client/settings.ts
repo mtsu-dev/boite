@@ -1,5 +1,5 @@
 /** Core settings, the scheduler they size, keybindings and telemetry. */
-import { KEYBINDING_COMMANDS, MACHINE_SETTINGS, parseChordFor, RpcErrorCode, checkSettingsPatch, experimentalSettingRefusal, followedPatch, keepLaterFavorites, keepStoredExperimentalSettings } from '@boite/contracts';
+import { KEYBINDING_COMMANDS, MACHINE_SETTINGS, parseChordFor, RpcErrorCode, checkSettingsPatch, experimentalSettingRefusal, followedPatch, keepLaterFavorites, keepStoredExperimentalSettings, withBoiteInstruction } from '@boite/contracts';
 import type { Settings } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
@@ -48,6 +48,7 @@ export function settingsMethods(ctx: FakeContext) {
       if (countChoice !== undefined && typeof countChoice !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'countChoice: expected a boolean' });
       if (ctx.telemetryMode === 'enhanced' && mode !== 'enhanced') ctx.telemetry.pendingDeletion = true;
       ctx.telemetryMode = mode;
+      delete ctx.telemetry.undecided;
       applyPolicy(ctx);
       return { ...ctx.telemetry };
     },
@@ -96,6 +97,12 @@ export function settingsMethods(ctx: FakeContext) {
       return Object.keys(followed).length === 0 ? ctx.settingsInForce() : save({ ...followed }, true);
     },
     'settings.set': async (params) => save(params, false),
+    // As the core: one block changed on the edits held now, so another window's block stays.
+    'settings.boiteInstruction': async (params) => {
+      const next = withBoiteInstruction(ctx.settings.boiteInstructions, params);
+      if (!next.ok) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: next.message, data: { field: next.field } });
+      return save({ boiteInstructions: next.value }, false);
+    },
   } satisfies Partial<FakeMethods>;
 
   async function save(params: Partial<Settings>, followed: boolean): Promise<Settings> {

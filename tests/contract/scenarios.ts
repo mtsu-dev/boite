@@ -16,6 +16,7 @@ import { COUNCIL_SCENARIOS } from './council.ts';
 import { MCP_SCENARIOS } from './mcp.ts';
 import { STATE_SCENARIOS } from './state.ts';
 import { PRESENCE_SCENARIOS } from './presence.ts';
+import { BOITE_INSTRUCTION_SCENARIOS } from './boite-instructions.ts';
 import { ANNOUNCEMENTS_SCENARIOS } from './announcements.ts';
 import { MESSAGE_SEARCH_SCENARIOS } from './message-search.ts';
 import { NOTEBOOK_SCENARIOS } from './notebooks.ts';
@@ -24,6 +25,8 @@ import { DECISION_SCENARIOS } from './decisions.ts';
 import { MOCHI_MEMORY_SCENARIOS } from './mochi-memory.ts';
 import { MOCHI_MAIL_SCENARIOS } from './mochi-mail.ts';
 import { MERGE_SCENARIOS } from './merge.ts';
+import { DOMAIN_SCENARIOS } from './domains.ts';
+import { MOVE_PREVIEW_SCENARIOS } from './move-preview.ts';
 import {
   GROUP_INVITE_PREFIX,
   PROJECT_NAME_MAX,
@@ -301,6 +304,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MCP_SCENARIOS,
   ...STATE_SCENARIOS,
   ...PRESENCE_SCENARIOS,
+  ...BOITE_INSTRUCTION_SCENARIOS,
   ...ANNOUNCEMENTS_SCENARIOS,
   ...MESSAGE_SEARCH_SCENARIOS,
   ...NOTEBOOK_SCENARIOS,
@@ -309,6 +313,8 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MOCHI_MEMORY_SCENARIOS,
   ...MOCHI_MAIL_SCENARIOS,
   ...MERGE_SCENARIOS,
+  ...DOMAIN_SCENARIOS,
+  ...MOVE_PREVIEW_SCENARIOS,
   'worktree recovery paths are visible to the owner only': async env => {
     same(await env.call('worktrees.recoveries', {}), [], 'the empty recovery inventory');
     const { id } = await thread(env, await echo(env), 'Worktree recovery access');
@@ -327,7 +333,11 @@ export const SCENARIOS: Record<string, Scenario> = {
     // An agent reaches only its own thread. The fake's peer holds a copy of the threads, so the owner's connection does the rest.
     const agent = await env.peer({ agentThreadId: own.id });
     await refusedWith(agent.call('agent.done', { threadId: other.id }), RpcErrorCode.Refused);
-    same(await env.call('agent.done', { threadId: own.id }), { threadId: own.id, when: 'done' }, 'an idle thread');
+    // The answer is not read yet: Done waits for the user to read it.
+    same(await env.call('agent.done', { threadId: own.id }), { threadId: own.id, when: 'read' }, 'an idle thread not read yet');
+    await until('the held Done', async () => typeof (await summary(env, own.id)).agentDoneAt === 'number');
+    same((await summary(env, own.id)).archived, false, 'a thread whose answer is not read');
+    await env.call('threads.markRead', { threadId: own.id });
     await until('the thread in Done', async () => { const row = await summary(env, own.id); return row.archived && typeof row.doneAt === 'number'; });
     same((await summary(env, other.id)).archived, false, 'the other thread');
     same((await refusedWith(env.call('agent.done', { threadId: own.id }), RpcErrorCode.Refused, ['field']))['field'], 'threadId', 'a thread already in Done');

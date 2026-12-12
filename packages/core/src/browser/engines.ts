@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { browserEngineOf, PRIVATE_BROWSER_PROFILE } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
-import { findChromium, profileIdentity, readSavedCookies } from './chromium.ts';
+import { browserBrand, findChromium, profileIdentity, readSavedCookies } from './chromium.ts';
 import { restoreMissingCookies, saveCookies } from './saved-cookies.ts';
 import { BrowserIdentities, startChromium, type Started } from './launch.ts';
 import type { BrowserHost } from './host.ts';
@@ -35,6 +35,12 @@ export class BrowserEngines {
   ) {}
 
   holdsIdentityDir(dir: string): boolean { return this.#identities.holds(dir); }
+
+  /** The browser at `path` as `browser status` names it: then its brand and full version, once a launch has read them. */
+  described(path: string): { path: string; name?: string; version?: string; vendor?: boolean } {
+    const identity = this.#identities.known(path);
+    return { path, ...(identity ? browserBrand(identity) : null) };
+  }
 
   profileDir(profile: string): string {
     return profile === PRIVATE_BROWSER_PROFILE
@@ -137,6 +143,10 @@ export class BrowserEngines {
         .catch(() => cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => {}));
       const engine: Engine = { key: profile, profile, hosted: false, dir, cdp, kill, exited: started.exited, tabs: new Set(), throwaway: profile === PRIVATE_BROWSER_PROFILE, identity };
       this.targets(engine);
+      // Every new page waits before its first request until the core lets it go: a window a page
+      // opens first gets what that page says it is (`browser/popups.ts`). Pages open before this
+      // call run on; a browser that refuses it lets every page go as before.
+      await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'page' }] }).catch(() => {});
       if (!engine.throwaway) engine.saveEvery = setInterval(() => { if (engine.tabs.size) void this.saveCookies(engine); }, COOKIE_SAVE_EVERY_MS);
       return engine;
     } catch (error) {

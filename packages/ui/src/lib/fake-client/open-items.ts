@@ -49,6 +49,15 @@ export class FakeOpenItems {
   /** The archive's lines, which `boite mochi recall` searches as older notes. */
   archived(agentId: string): readonly string[] { return this.#archives.get(agentId) ?? []; }
 
+  /** Its open list as the file holds it, or undefined while it has none: what a move counts and carries. */
+  file(agentId: string): string | undefined { return this.#files.get(agentId); }
+
+  /** A moved mochi's open list and archive, written whole on the machine it reaches. */
+  adopt(agentId: string, file: string | undefined, archived: readonly string[]): void {
+    if (file !== undefined) this.#files.set(agentId, file);
+    if (archived.length) this.#archives.set(agentId, [...archived]);
+  }
+
   #change(agentId: string, change: AgentOpenChange) {
     const changed = changeOpenItems(this.#files.get(agentId) ?? '', change, today(), this.#path(agentId));
     if ('refused' in changed) this.#refuse(changed.refused);

@@ -1,4 +1,4 @@
-import { agentDefaultsToWrite, browserUserAgentIsWhole, contactsDefaultToWrite, checkSettingsPatch, defaultSettings, experimentalSettingRefusal, followedPatch, holdExperimentalSettings, keepLaterFavorites, keepStoredExperimentalSettings, readSettings, MACHINE_SETTINGS, subscriptionProxyOf, type AdminPolicy, type ProviderDescriptor, type Settings, type SubscriptionProxy } from '@boite/contracts';
+import { agentDefaultsToWrite, browserUserAgentIsWhole, contactsDefaultToWrite, checkSettingsPatch, defaultSettings, experimentalSettingRefusal, followedPatch, holdExperimentalSettings, keepLaterFavorites, keepStoredExperimentalSettings, readSettings, withBoiteInstruction, MACHINE_SETTINGS, subscriptionProxyOf, type AdminPolicy, type ProviderDescriptor, type Settings, type SubscriptionProxy } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { writesTitles } from './drivers/index.ts';
 import { invalidParams, refused } from './errors.ts';
@@ -263,6 +263,13 @@ export function registerSettingsMethods(core: Core): void {
   core.router.register('settings.set', async (params) => {
     core.settings.set(params);
     if (params.subscriptionProxy !== undefined) await prepareLocalProxyKey(core);
+    return core.settings.get();
+  });
+  // One read and one write in the same turn of the event loop, like `settings.follow`: a block saved from another window stays.
+  core.router.register('settings.boiteInstruction', (params) => {
+    const next = withBoiteInstruction(core.settings.get().boiteInstructions, params);
+    if (!next.ok) throw invalidParams(next.message, { field: next.field });
+    core.settings.set({ boiteInstructions: next.value });
     return core.settings.get();
   });
   // One read and one write in the same turn of the event loop: no save from another window lands between them.

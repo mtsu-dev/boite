@@ -60,15 +60,19 @@ for (const width of [1280, 390]) {
       await page.waitFor(`document.querySelector('${live}')`);
       await page.screenshot(join(import.meta.dir, '.artifacts', `merged-pr-asked-${width}.png`));
       // The agent answers with `boite thread done`. Echo reads "question" in the prompt as its cue for a card; skipping it ends the turn.
-      await page.evaluate(`(async () => {
+      // Its answer is unread when the turn ends, so the Done waits for the user's read.
+      expect(await page.evaluate<boolean>(`(async () => {
         const client = globalThis.__boiteTest.workspace.active.client, threadId = ${JSON.stringify(threadId)};
         await client.call('agent.done', {threadId});
-        while (!(await client.call('threads.get', {threadId})).archived) {
+        let held = false;
+        for (let t; !(t = await client.call('threads.get', {threadId})).archived;) {
+          if (t.agentDoneAt != null && !held) { held = true; await client.call('threads.markRead', {threadId}); }
           const [question] = await client.call('questions.list', {threadId});
           if (question) await client.call('questions.skip', {threadId, questionId: question.id});
           await new Promise(r => setTimeout(r, 20));
         }
-      })()`);
+        return held;
+      })()`)).toBe(true);
       await page.waitFor(`document.querySelector('${project} [data-testid="group-label-done"] .count')?.textContent.trim() === '1'`);
       const done = `${root} [data-testid="done-thread"][data-thread-id="${threadId}"]`;
       await page.waitFor(`document.querySelector('${done} time') && !document.querySelector('${done} [data-testid="thread-state"]')`);

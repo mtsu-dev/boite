@@ -64,5 +64,7 @@ export function settleStatus(core: Core, threadId: ThreadId): void {
 function write(core: Core, threadId: ThreadId, status: ThreadStatus): void {
   const thread = core.journal.getThread(threadId);
   if (thread === null || thread.status === status) return;
-  saveThread(core, { ...thread, status }, 'thread.status');
+  // New work in the thread takes back the Done its agent asked for while the user had not read it.
+  const resumed = status !== 'idle' && thread.agentDoneAt != null;
+  saveThread(core, { ...thread, status, ...(resumed ? { agentDoneAt: null } : {}) }, 'thread.status');
 }

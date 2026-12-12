@@ -20,6 +20,7 @@ export * from './agents';
 export * from './agent-mail';
 export { nextAgentOccurrence } from './agent-schedule';
 export * from './agent-memory';
+export * from './agent-domains';
 export * from './agent-open';
 export * from './workflows';
 export * from './workflow-plan';
@@ -118,6 +119,7 @@ export * from './coordination';
 export * from './group';
 export * from './delegation';
 export * from './brain';
+export * from './boite-instructions';
 export * from './settings-sync';
 export * from './hooks';
 export * from './terminals';
@@ -290,6 +292,7 @@ export {
 } from './agent-create.ts';
 export { DECISION_HOLD_MS, DECISION_LINE_MAX, DECISION_LINES_MAX, DECISION_OPTIONS, DECISION_TITLE_MAX, checkDecisionAsk, decisionAnswerText, sameDecision, type DecisionAsk, type DecisionReview } from './decisions.ts';
 export { AGENT_RIGHT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_RIGHTS_PROPOSED, checkAgentRights, checkRightsList, mergedAgentRights, rightLine, sameRight, savedRights, type AgentRights, type AgentRightsList } from './agent-rights.ts';
+export { AGENT_BRAIN_RULES, domainRulesLines, mergedRules, mergedRulesFile, rulesTogether, type MergedRules, type RulesTogether } from './agent-merge-rules.ts';
 export {
   agentFaceAvatar, clampRobot, encodeRobot, parseRobot, ROBOT_FAMILIES, ROBOT_PARTS, ROBOT_PASTEL, ROBOT_ROWS, seededRobot, shuffledRobot,
   type Robot, type RobotFamily, type RobotNumberPart, type RobotPart,
@@ -307,7 +310,7 @@ export {
   clampViewHeight, viewFrameHeight, viewThemeFragment, readViewMessage, viewDocument, viewTitleOf,
   type InlineView, type ViewCheckCapture, type ViewTheme, type ViewHostMessage, } from './view.ts';
 
-export { effectiveCompaction, type CompactionTarget, type CompactionPolicy } from './settings';
+export { CACHE_EXPIRY_MIN_TOKENS, cacheExpiryMinTokens, compactionTarget, effectiveCompaction, type CompactionTarget, type CompactionPolicy } from './settings';
 
 export { composerBatch } from './composer-batch';
 export { composerActivity, isComposerActivity, stableComposerValue } from './composer-activity';

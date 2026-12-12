@@ -51,7 +51,7 @@ async function ask(ctx: TitleContext | SideQuestionContext, prompt: string, mode
     else if (!VALUE_FLAGS.has(arg) && !OWNED_SWITCHES.has(arg)) args.push(...words);
   }
   const context = contextArgs(TOOL_FREE_CONTEXT);
-  args.push('--mode', 'rpc', ...(sessionFile ? context.flatMap(arg => arg === '--no-tools' ? ['--tools', READ_ONLY_TOOLS] : [arg]) : context), '--no-mcp');
+  args.push('--mode', 'rpc', ...(sessionFile ? context.flatMap(arg => arg === '--no-tools' ? ['--tools', READ_ONLY_TOOLS] : [arg]) : context));
   args.push(...(sessionFile ? ['--session', sessionFile] : ['--no-session']));
   const effort = 'signal' in ctx ? ctx.thread.effort : 'low';
   args.push(...(own ? piModelArgs(model, effort, catalog) : effort === null ? [] : ['--thinking', effort]));

@@ -86,7 +86,7 @@ Add a project with Add a project at the bottom of the sidebar. The sidebar
 lists threads by project or by recent activity: on a desktop, switch between
 Projects and Recent under View in the Filter menu; on a phone, in the list's
 title. On a desktop, your mochis and teams head the sidebar, above the threads
-([mochis](mochis.md)), and Activity, Contacts, machines, updates, limits and
+([mochis](mochis.md)), and Activity, Contacts, the work at hand, machines, updates, limits and
 Settings sit in a compact bar at its foot. The two arrows at the start of the
 list's head go back and forward through the conversations and pages you opened,
 as a mouse's side buttons do.
@@ -112,17 +112,29 @@ A thread with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the thread is listed, and Boite
 updates it when it checks again.
 
-While something is at work, an At work button appears at the bottom of the
-list, beside Contacts: how many threads are at work across your machines, then
-a robot and the number of their subagents at work. Click it to see those
-threads, with their project, their machine and their subagents, and open one.
-The Threads tab on a phone shows the same two numbers.
+The Threads tab on a phone shows how many threads are at work across your
+machines. When subagents are at work too, a second, lighter number beside it
+counts them. On a desktop, the sidebar's foot shows them after Contacts: a ring
+for the threads at work, mochis at work included, then a bot for their
+subagents. They show only while something runs; point at them to read them in
+words, or click them to see those threads with their project, their machine and
+their subagents, and open one. When the sidebar is too narrow for them, the
+foot drops the limits' time left first, then the subagents' number; both stay
+in the cards you see on hover.
 
-A middle click on the Activity button takes the finished threads off Activity
-on every machine, without opening it. Failures, stops, questions and
+Activity lists four things: the questions and permissions that wait on you,
+failures you have not opened, the threads their agent put in Done before you
+read its last answer (Done by their agent), then News from Boite. Such a thread
+stays in your list until you read it, then goes to Done. A turn that only
+finished is not listed: its row in the thread list shows it. A helper's failure
+belongs to the thread that started it, and leaves Activity once that thread is
+in Done.
+
+A middle click on the Activity button sends the threads under Done by their
+agent to Done on every machine, without opening it. Failures, questions and
 permissions stay, and so does the button's number. On a phone, or without a
-middle button, Mark all as read at the top of Activity clears the finished
-threads along with failures and stops.
+middle button, Mark all as read at the top of Activity does the same and clears
+failures and News from Boite too.
 
 ## Find conversations and messages
 

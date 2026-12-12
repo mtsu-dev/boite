@@ -20,7 +20,7 @@ xattr -cr /Applications/Boite.app
 ```
 
 Linux packages need glibc 2.35 or newer and WebKitGTK 4.1. AppImages also need
-FUSE 2 (`libfuse2`) and must be made executable. The Debian package declares
+FUSE 3 (`fusermount3`; the runtime is static, so no `libfuse2`) and must be made executable. The Debian package declares
 its system dependencies.
 
 ## Installation and agent execution

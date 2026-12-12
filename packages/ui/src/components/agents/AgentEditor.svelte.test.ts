@@ -100,8 +100,19 @@ test('an agent is entrusted projects of its machine from its main options, the d
   const field = document.querySelector('[data-testid="agent-projects"]')!;
   // Main options: not folded under More options.
   expect(field.closest('details')).toBeNull();
-  expect(Array.from(field.querySelectorAll('.agent-chip-check')).map(c => c.textContent?.trim())).toEqual(['Game', 'Site']);
+  const chips = () => Array.from(field.querySelectorAll('[data-testid^="agent-project-chip-"]')).map(c => c.textContent?.trim());
+  // Folded, the list shows the checked project alone and the count.
+  expect(chips()).toEqual(['Site']);
+  expect(field.querySelector('.agent-chip-check')).toBeNull();
+  expect(field.querySelector('[data-testid="agent-projects-checked"]')!.textContent).toBe('1 project checked');
   expect(field.textContent).toContain('follows their threads');
+  const toggle = field.querySelector<HTMLButtonElement>('[data-testid="agent-projects-toggle"]')!;
+  expect([toggle.textContent, toggle.getAttribute('aria-expanded')]).toEqual([strings.agents.projectsAdd, 'false']);
+  toggle.click();
+  await settle();
+  expect([toggle.textContent, toggle.getAttribute('aria-expanded')]).toEqual([strings.agents.projectsClose, 'true']);
+  expect(Array.from(field.querySelectorAll('.agent-chip-check')).map(c => c.textContent?.trim())).toEqual(['Game', 'Site']);
+  expect(call).not.toHaveBeenCalled();
   expect(document.querySelector<HTMLInputElement>('[data-testid="agent-project-p-site"]')!.checked).toBe(true);
   document.querySelector<HTMLInputElement>('[data-testid="agent-project-p-game"]')!.click();
   document.querySelector<HTMLInputElement>('[data-testid="agent-project-p-site"]')!.click();
@@ -109,8 +120,60 @@ test('an agent is entrusted projects of its machine from its main options, the d
   await settle();
   expect(call).toHaveBeenCalledOnce();
   expect(call).toHaveBeenCalledWith('agents.profile.save', expect.objectContaining({ value: expect.objectContaining({ projectIds: ['p-game'] }) }));
+  expect(chips()).toEqual(['Game']);
+  // Folding saves nothing and keeps what was checked.
+  toggle.click();
+  await settle();
+  expect(field.querySelector('.agent-chip-check')).toBeNull();
+  expect(chips()).toEqual(['Game']);
+  expect(call).toHaveBeenCalledOnce();
 });
 
+test('folded projects read by machine, each with a cross that takes it off; a machine out of reach keeps its own, removable; a row folds', async () => {
+  const projects = [{ id: 'p-game', name: 'Game', kind: 'project' }, { id: 'p-site', name: 'Site', kind: 'project' }];
+  const { call, view } = viewOf(profile, { accounts: [], providerOf: () => undefined, projects, group: null });
+  mounted = mount(AgentEditor, { target: document.body, props: { view, record: { ...profile, projectIds: ['p-site', 'core-gone/p-old'] }, embedded: true, ondone() {}, oncancel() {} } });
+  await settle();
+  const field = document.querySelector('[data-testid="agent-projects"]')!;
+  const group = (id: string) => Array.from(field.querySelectorAll(`[data-testid="agent-projects-picked-${id}"] [data-testid^="agent-project-chip-"]`)).map(c => c.textContent?.trim());
+  // The machine left the group: its grant stays shown under its name and can be taken off.
+  expect([group('local'), group('core-gone')]).toEqual([['Site'], ['p-old']]);
+  expect(field.querySelector('[data-testid="agent-projects-picked-core-gone"]')!.textContent).toContain('core-gone');
+  expect(field.querySelector('[data-testid="agent-projects-checked"]')!.textContent).toBe('2 projects checked');
+
+  // Unfolded, each machine is a row that says how many of its projects are checked; those holding a checked project are open.
+  const toggle = field.querySelector<HTMLButtonElement>('[data-testid="agent-projects-toggle"]')!;
+  toggle.click();
+  await settle();
+  const row = field.querySelector<HTMLButtonElement>('[data-testid="agent-project-open-local"]')!;
+  expect([row.getAttribute('aria-expanded'), field.querySelector('[data-testid="agent-project-open-core-gone"]')!.getAttribute('aria-expanded')]).toEqual(['true', 'true']);
+  expect(field.querySelector('[data-testid="agent-project-count-local"]')!.textContent).toBe('1 / 2');
+  expect(field.querySelector('[data-testid="agent-project-machine-core-gone"]')!.textContent).toContain(strings.agents.projectsOutsideGroup);
+  expect(field.querySelector<HTMLInputElement>('[data-testid="agent-project-core-gone/p-old"]')!.disabled).toBe(false);
+  row.click();
+  await settle();
+  expect(row.getAttribute('aria-expanded')).toBe('false');
+  expect(field.querySelector('[data-testid="agent-project-p-game"]')).toBeNull();
+  expect(field.querySelector('[data-testid="agent-project-all-local"]')).toBeNull();
+  // A filter opens every row it finds a project in.
+  const filter = field.querySelector<HTMLInputElement>('[data-testid="agent-projects-filter"]')!;
+  filter.value = 'gam';
+  filter.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(Array.from(field.querySelectorAll('.agent-chip-check')).map(c => c.textContent?.trim())).toEqual(['Game']);
+  toggle.click();
+  await settle();
+  expect(call).not.toHaveBeenCalled();
+
+  const cross = field.querySelector<HTMLButtonElement>('[data-testid="agent-project-remove-core-gone/p-old"]')!;
+  expect(cross.getAttribute('aria-label')).toBe('Remove p-old');
+  cross.click();
+  await settle();
+  expect(call).toHaveBeenCalledOnce();
+  expect(call).toHaveBeenLastCalledWith('agents.profile.save', expect.objectContaining({ value: expect.objectContaining({ projectIds: ['p-site'] }) }));
+  expect(field.querySelector('[data-testid="agent-projects-picked-core-gone"]')).toBeNull();
+  expect(field.querySelector('[data-testid="agent-projects-checked"]')!.textContent).toBe('1 project checked');
+});
 test('a filter narrows the projects, Select all and None act only on the boxes it shows, and a project at a disk root reads its path', async () => {
   const projects = [
     { id: 'p-game', name: 'Game', path: '/home/u/game', kind: 'project' }, { id: 'p-site', name: 'Site', path: '/srv/site', kind: 'project' },
@@ -120,6 +183,8 @@ test('a filter narrows the projects, Select all and None act only on the boxes i
   mounted = mount(AgentEditor, { target: document.body, props: { view, record: { ...profile, projectIds: ['p-site'] }, embedded: true, ondone() {}, oncancel() {} } });
   await settle();
   const field = document.querySelector('[data-testid="agent-projects"]')!;
+  field.querySelector<HTMLButtonElement>('[data-testid="agent-projects-toggle"]')!.click();
+  await settle();
   const names = () => Array.from(field.querySelectorAll('.agent-chip-check')).map(c => c.textContent?.trim());
   const saved = () => (call.mock.lastCall![1] as { value: AgentProfile }).value.projectIds;
   const filter = field.querySelector<HTMLInputElement>('[data-testid="agent-projects-filter"]')!;
@@ -307,6 +372,11 @@ test('a new mochi is free to act: it is created with full access unless the owne
   cleanup = async () => { await unmount(editor); view.close(); store.detach(); client.close(); };
   await idle();
   expect(document.querySelector('[data-testid=agent-runtime]')?.textContent).toContain('Auto');
+  // Nothing checked yet: the projects start unfolded, every box at hand.
+  expect(document.querySelector('[data-testid=agent-projects-toggle]')?.getAttribute('aria-expanded')).toBe('true');
+  const first = store.projects.find(p => p.kind !== 'drafts')!;
+  expect(document.querySelector<HTMLInputElement>(`[data-testid="agent-project-${first.id}"]`)?.checked).toBe(false);
+  expect(document.querySelector('[data-testid=agent-projects-picked]')).toBeNull();
   const name = document.querySelector<HTMLInputElement>('[data-testid=agent-name]')!;
   name.value = 'Nova';
   name.dispatchEvent(new Event('input', { bubbles: true }));

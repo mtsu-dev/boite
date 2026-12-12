@@ -3,17 +3,19 @@ use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, Order
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
 use tauri_plugin_updater::UpdaterExt;
-use crate::update_throttle::{rate_limit, Admit, Throttle};
+use crate::update_throttle::{Admit, Throttle};
 
 mod cache;
 mod consent;
 mod pending;
+mod release;
 use pending::Pending;
+use release::{find_release, release_asset_url, FeedEntry, Lookup};
+#[cfg(test)]
+use release::{candidate, read_feed, tagged_release, Asset, Release};
 #[cfg(test)]
 mod feed_test;
 
-const RELEASES: &str = "https://api.github.com/repos/mtsu-dev/boite/releases";
-const DESKTOP_FEED: &str = "https://raw.githubusercontent.com/mtsu-dev/boite/refs/heads/desktop-feed-";
 /// Where a release's files may live. The repository moved from `beboite` to
 /// `mtsu-dev` on 2026-10-26; manifests published before the move name the old owner.
 const DOWNLOADS: [&str; 2] = ["https://github.com/mtsu-dev/boite/releases/download/", "https://github.com/beboite/boite/releases/download/"];
@@ -139,6 +141,22 @@ impl AppUpdater {
         self.pending.lock().unwrap().take();
         self.change(app, |s| { s.phase = "error".into(); s.error = Some(error); })
     }
+    /// The update downloaded and verified before this check (`restore_cached`).
+    async fn restore(&self, app: &AppHandle, channel: Track) -> Option<Pending> {
+        let (update, bytes) = restore_cached(bounded(app.updater_builder(), READ_TIMEOUT), &self.cache, channel).await?;
+        Pending::prepare(update, Some(bytes), &self.cache).await.ok()
+    }
+    /// A failed check that found the earlier download (`restore`): ready, as before the check.
+    fn restored(&self, app: &AppHandle, pending: Pending, reason: &str) -> Snapshot {
+        let version = pending.update.version.clone();
+        crate::shell_log::warn("updater", "shell.update.restored",
+            format!("the update check failed ({reason}); app update {version}, downloaded and verified before, stays ready"),
+            serde_json::json!({ "version": version }));
+        let (length, notes) = (pending.length(), pending.update.body.clone());
+        *self.pending.lock().unwrap() = Some(pending);
+        self.change(app, |s| { s.phase = "ready".into(); s.version = Some(version);
+            s.received = length.unwrap_or(0); s.total = length; s.notes = notes; })
+    }
     /// GitHub's rate limit: a warning, once per refusal, and a status that
     /// says when the next automatic check goes, instead of an error per retry.
     fn limited(&self, app: &AppHandle, wait: Duration) -> Snapshot {
@@ -190,18 +208,6 @@ pub fn replaceable_package() -> bool {
     cfg!(target_os = "linux") && matches!(bundle_type(), Some(BundleType::Deb | BundleType::AppImage))
 }
 
-#[derive(Deserialize)]
-struct Asset { name: String, browser_download_url: String }
-#[derive(Deserialize)]
-struct Release { tag_name: String, draft: bool, assets: Vec<Asset>, published_at: Option<String>, body: Option<String> }
-
-fn candidate(releases: &[Release], track: Track) -> Option<&Release> {
-    releases.iter().filter(|r| !r.draft && Track::of(&r.tag_name) == track
-        && r.assets.iter().any(|a| a.name == "latest.json"))
-        .filter_map(|r| semver::Version::parse(r.tag_name.trim_start_matches('v')).ok().map(|v| (v, r)))
-        .max_by(|a, b| a.0.cmp(&b.0)).map(|(_, r)| r)
-}
-
 /// How long a connection may take to open, and how long an open one may stay
 /// silent. Neither caps the whole transfer: a 35 MB installer on a slow link
 /// takes minutes and must be allowed to, while a link that stops sending must
@@ -225,102 +231,6 @@ fn release_client(read: Duration) -> Result<reqwest::Client, String> {
     }
     reqwest::Client::builder().user_agent("boite-desktop-updater")
         .connect_timeout(CONNECT_TIMEOUT).read_timeout(read).build().map_err(|e| e.to_string())
-}
-
-/// Why a check found nothing to offer.
-#[derive(Debug)]
-enum Lookup {
-    Failed(String),
-    /// GitHub's rate limit, with the wait it named if any.
-    Limited(Option<Duration>),
-}
-impl From<String> for Lookup { fn from(error: String) -> Self { Self::Failed(error) } }
-impl From<&str> for Lookup { fn from(error: &str) -> Self { Self::Failed(error.into()) } }
-
-fn unix_now() -> u64 { crate::shell_log::unix_ms() / 1000 }
-
-fn release_response(response: reqwest::Response) -> Result<reqwest::Response, Lookup> {
-    let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok());
-    if let Some(wait) = rate_limit(response.status().as_u16(), header("retry-after"),
-        header("x-ratelimit-remaining"), header("x-ratelimit-reset"), unix_now()) {
-        return Err(Lookup::Limited(wait));
-    }
-    response.error_for_status().map_err(|e| format!("Release lookup failed: {e}").into())
-}
-
-#[derive(Deserialize)]
-struct Feed { tag: String }
-
-#[derive(Clone)]
-struct FeedEntry { tag: String, etag: Option<reqwest::header::HeaderValue> }
-
-fn feed_version(track: Track, tag: &str) -> Result<semver::Version, String> {
-    let version = tag.strip_prefix('v').and_then(|value| semver::Version::parse(value).ok())
-        .ok_or_else(|| format!("Invalid desktop feed tag: {tag}"))?;
-    if Track::of(tag) != track { return Err(format!("Desktop feed tag {tag} is outside the {} channel", track.name())); }
-    Ok(version)
-}
-
-async fn read_feed(client: &reqwest::Client, url: &str, track: Track, feeds: &Mutex<HashMap<Track, FeedEntry>>) -> Result<Option<FeedEntry>, Lookup> {
-    let previous = feeds.lock().unwrap().get(&track).cloned();
-    let mut request = client.get(url);
-    if let Some(etag) = previous.as_ref().and_then(|entry| entry.etag.clone()) {
-        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
-    }
-    let response = request.send().await.map_err(|e| format!("Desktop feed lookup failed: {e}"))?;
-    match response.status() {
-        reqwest::StatusCode::NOT_MODIFIED => return previous.map(Some).ok_or_else(|| "Desktop feed returned 304 without a cached tag".into()),
-        // Releases published before the feed may still be the newest on a channel.
-        reqwest::StatusCode::NOT_FOUND => return Ok(None),
-        _ => {}
-    }
-    let response = release_response(response)?;
-    let etag = response.headers().get(reqwest::header::ETAG).cloned();
-    let Feed { tag } = response.json().await.map_err(|e| format!("Invalid desktop feed: {e}"))?;
-    feed_version(track, &tag)?;
-    let entry = FeedEntry { tag, etag };
-    feeds.lock().unwrap().insert(track, entry.clone());
-    Ok(Some(entry))
-}
-
-async fn find_release(track: Track, current: &str, feeds: &Mutex<HashMap<Track, FeedEntry>>) -> Result<Option<Release>, Lookup> {
-    let client = release_client(READ_TIMEOUT)?;
-    let url = format!("{DESKTOP_FEED}{}/latest.json", track.name());
-    if let Some(FeedEntry { tag, .. }) = read_feed(&client, &url, track, feeds).await? {
-        let next = feed_version(track, &tag)?;
-        let current = semver::Version::parse(current).map_err(|e| format!("Invalid installed Boite version: {e}"))?;
-        if !offer_version(&current, &next, track) { return Ok(None); }
-        let response = client.get(format!("{RELEASES}/tags/{tag}")).send().await
-            .map_err(|e| format!("Release lookup failed: {e}"))?;
-        let release: Release = release_response(response)?.json().await.map_err(|e| format!("Invalid release {tag}: {e}"))?;
-        if release.tag_name != tag || candidate(std::slice::from_ref(&release), track).is_none() {
-            return Err(format!("Desktop feed tag {tag} must name a published release with latest.json").into());
-        }
-        return Ok(Some(release));
-    }
-    // The listing arrives gzipped, a quarter of its size, and pages of release
-    // notes grow with every nightly: a total deadline would fail every check
-    // on a slow link once they are large enough.
-    for page in 1..=10 {
-        let response = client.get(format!("{RELEASES}?per_page=100&page={page}"))
-            .send().await.map_err(|e| format!("Release lookup failed: {e}"))?;
-        let releases: Vec<Release> = release_response(response)?
-            .json().await.map_err(|e| format!("Invalid release list: {e}"))?;
-        if let Some(selected) = candidate(&releases, track) {
-            let tag = selected.tag_name.clone();
-            return Ok(releases.into_iter().find(|r| r.tag_name == tag));
-        }
-        if releases.len() < 100 { break; }
-    }
-    Err(Lookup::Failed(format!("No signed {track:?} desktop release is published yet")))
-}
-
-fn release_asset_url(release: &Release) -> Result<&str, String> {
-    let asset = release.assets.iter().find(|a| a.name == "latest.json").ok_or("Release is missing latest.json")?;
-    if !DOWNLOADS.iter().any(|base| asset.browser_download_url == format!("{base}{}/latest.json", release.tag_name)) {
-        return Err(format!("latest.json URL must be {}{}/latest.json", DOWNLOADS[0], release.tag_name));
-    }
-    Ok(&asset.browser_download_url)
 }
 
 /// The journal schema of the core this build ships (build.rs reads it from
@@ -483,6 +393,8 @@ pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_,
                 Some(mut pending) => { pending.update = update; pending }
                 None => {
                     let bytes = cache::load(&state.cache, &update).await?;
+                    // A package cached by a build that kept no manifest beside it.
+                    if bytes.is_some() { cache::remember(&state.cache, &update).await?; }
                     Pending::prepare(update, bytes, &state.cache).await?
                 }
             };
@@ -494,11 +406,40 @@ pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_,
         } else { Ok(state.change(&app, |s| s.phase = "current".into())) }
     }).await;
     let now = Instant::now();
-    Ok(match result {
-        Ok(snapshot) => { state.throttle.lock().unwrap().answered(channel, now); snapshot }
-        Err(Lookup::Limited(named)) => { let wait = state.throttle.lock().unwrap().refused(named, now); state.limited(&app, wait) }
-        Err(Lookup::Failed(e)) => { state.throttle.lock().unwrap().failed(); state.fail(&app, e) }
+    let lookup = match result {
+        Ok(snapshot) => { state.throttle.lock().unwrap().answered(channel, now); return Ok(snapshot); }
+        Err(lookup) => lookup,
+    };
+    // The check failed, but a package downloaded and verified before is still
+    // newer than this app: it stays installable, as it was before the restart.
+    let restored = state.restore(&app, channel).await;
+    Ok(match lookup {
+        Lookup::Limited(named) => {
+            let wait = state.throttle.lock().unwrap().refused(named, now);
+            match restored { Some(pending) => state.restored(&app, pending, "GitHub's rate limit"), None => state.limited(&app, wait) }
+        }
+        Lookup::Failed(e) => {
+            state.throttle.lock().unwrap().failed();
+            match restored { Some(pending) => state.restored(&app, pending, &e), None => state.fail(&app, e) }
+        }
     })
+}
+
+/// The package `cache` holds and the manifest kept beside it, when that
+/// package is still an update of this app on `channel`. Nothing is fetched:
+/// `restore_update` requires the signature to name the manifest's version,
+/// and the bytes are verified against that signature again.
+async fn restore_cached(builder: tauri_plugin_updater::UpdaterBuilder, cache: &std::path::Path, channel: Track) -> Option<(tauri_plugin_updater::Update, Vec<u8>)> {
+    let manifest = cache::manifest(cache)?;
+    // `build` requires an endpoint; restoring never requests it.
+    let endpoint = format!("{}latest.json", DOWNLOADS[0]).parse().ok()?;
+    let update = builder.endpoints(vec![endpoint]).ok()?
+        .version_comparator(move |current, release| offer_version(&current, &release.version, channel))
+        .build().ok()?.restore_update(manifest).ok()??;
+    if !in_release(update.download_url.as_str(), &format!("v{}", update.version)) { return None; }
+    if reads_less_than(&update.raw_json, journal_schema()).is_some() { return None; }
+    let bytes = cache::load(cache, &update).await.ok()??;
+    Some((update, bytes))
 }
 
 /// The owner saw the notice of the move to Release, or acted on the card that

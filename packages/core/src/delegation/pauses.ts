@@ -1,4 +1,4 @@
-import type { PauseOrigin } from '@boite/contracts';
+import { defaultInstruction, type PauseOrigin } from '@boite/contracts';
 import type { Core } from '../core.ts';
 
 /** A pause as a team or a run records it. A pause saved before its origin was recorded reads as the owner's. */
@@ -38,9 +38,9 @@ export function pauseHold(core: Core, rootId: string, pause: Pause, kind: 'team'
 /** How the agent's guide names a pause. */
 export function pauseLine(pause: Pause): string {
   switch (pause.by) {
-    case 'agent': return 'Paused by you: boite delegate resume continues the team, its stopped children and paused workflows.';
-    case 'restart': return 'Paused by a Boite restart: boite delegate resume continues the team, its cut children and paused workflows.';
-    case 'stop': return 'Paused by the owner\'s Stop: once they write to you again, boite delegate resume continues the team if they want it to.';
-    default: return 'Paused by the owner: new children and steps wait until they resume it in Subagents > Settings.';
+    case 'agent': return defaultInstruction('delegation.pausedByAgent');
+    case 'restart': return defaultInstruction('delegation.pausedByRestart');
+    case 'stop': return defaultInstruction('delegation.pausedByStop');
+    default: return defaultInstruction('delegation.pausedByOwner');
   }
 }

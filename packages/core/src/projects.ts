@@ -663,7 +663,8 @@ export function registerProjectMethods(core: Core): void {
         parent: dirname(full) === full ? null : dirname(full),
         directories: entries.filter((entry) => entry.isDirectory())
           .map((entry) => ({ name: entry.name, path: join(full, entry.name) }))
-          .sort((a, b) => a.name.localeCompare(b.name)),
+          // Dot folders (.cache, .config) fill a Linux or macOS home: they follow the folders a person names.
+          .sort((a, b) => Number(a.name.startsWith('.')) - Number(b.name.startsWith('.')) || a.name.localeCompare(b.name)),
       };
     } catch (error) {
       throw refused(`projects.browse.path: cannot read directory "${full}": ${error instanceof Error ? error.message : String(error)}`);

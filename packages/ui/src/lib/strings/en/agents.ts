@@ -118,6 +118,12 @@ export const strings = {
       /** The name of the morning brief's routine when it is turned on here. */
       morningName: 'Morning brief',
     },
+    /** A mochi's work folder as the move window and the merge screen count it. */
+    workFolder: {
+      filesOne: '1 file', filesMany: '{count} files',
+      /** Past what one look reads: both counts are floors. */
+      more: 'more than {count} files and folders', atLeast: 'at least {size}',
+    },
     /** Moving a mochi to another machine of the group, from its settings or its row's menu. */
     move: {
       label: 'Machine',
@@ -148,7 +154,51 @@ export const strings = {
       projectsLost: 'No longer on {machine}: {projects}. {name} leaves them.',
       /** It holds triggers or mailboxes: none moves with it. */
       triggers: 'Its triggers and mailboxes do not move: Boite removes them here; the Gmail connector stays in MCP Servers. On {machine}, {name} sets up again those it still needs, a mailbox with your OK.',
-      cancelLate: '{name} is already on its way: the move can no longer be cancelled.'
+      cancelLate: '{name} is already on its way: the move can no longer be cancelled.',
+      /** In place of `body` once its machine counted what goes: `{brain}` lists its brain (`brain`), `{size}` its size. */
+      whole: 'Its whole brain goes to {machine}: {brain}, {size} in all. Its routines and the end of its conversation go too. The old conversation stays archived on {source}. With its next message, {name} reads a note about the move.',
+      /** The parts of its brain, each named only when it has one. */
+      brain: {
+        memory: 'memory and rules',
+        notebooksOne: '1 notebook', notebooksMany: '{count} notebooks',
+        skillsOne: '1 skill', skillsMany: '{count} skills',
+        openOne: 'its open list with 1 item', openMany: 'its open list with {count} items',
+        runsOne: '1 checkpoint of a routine run apart', runsMany: '{count} checkpoints of routines run apart',
+        othersOne: '1 other file', othersMany: '{count} other files',
+      },
+      /** In place of `triggers` once its machine counted what stays: `{items}` lists `left`'s parts. */
+      stays: 'Does not follow: {items}.',
+      /** What stays on the machine it leaves, each named only when it has one. */
+      left: {
+        /** Its triggers and mailboxes (`{items}`), which the machine it leaves removes. */
+        removed: '{items} (removed here)',
+        removedMail: '{items} (removed here, mail access revoked)',
+        triggersOne: '1 trigger', triggersMany: '{count} triggers',
+        mailboxesOne: '1 mailbox', mailboxesMany: '{count} mailboxes',
+        connectorsOne: '1 connector choice (those of {machine} apply there)', connectorsMany: '{count} connector choices (those of {machine} apply there)',
+        decisionsOne: '1 decision card', decisionsMany: '{count} decision cards',
+        threadsOne: '1 thread on its desk', threadsMany: '{count} threads on its desk',
+        grantsOne: '1 account grant', grantsMany: '{count} account grants',
+        picture: 'its picture (too large to travel)',
+        messagesOne: '1 message older than the excerpts', messagesMany: '{count} messages older than the excerpts',
+        /** The folder its thread ran in, which stays here: `{files}` and `{size}` from `workFolder`. */
+        workFolder: 'its work folder ({files}, {size})',
+      },
+      /** Its routines that run a command: they go, and the command runs there in a new work folder. */
+      checksOne: '1 routine runs a command: check it on {machine}.',
+      checksMany: '{count} routines run a command: check them on {machine}.',
+      /** After `checksOne` or `checksMany` when both machines' systems are known and differ. */
+      checksOs: '{source} runs {here}, {machine} runs {there}.',
+      /** The systems a machine runs, by `Os`. */
+      os: { windows: 'Windows', linux: 'Linux', macos: 'macOS' },
+      /** It was made by a merge that can still be undone on the machine it leaves. */
+      merged: 'Once moved, its merge of {names} can no longer be undone. They stay archived on {source}.',
+      /** Its conversations before the move stay on the machine it leaves. */
+      recall: 'Its earlier conversations stay archived on {source}: from {machine}, {name} cannot search them.',
+      /** Its brain cannot go as it is: `{problem}` is its machine's reason, naming the file. */
+      brainProblem: '{name} cannot move: {problem}',
+      /** The target takes only memory and rules, and its brain holds more. */
+      brainOlder: 'Update Boite on {machine} to move {name} there: its brain holds more than its memory and rules.'
     },
     /** Several mochis of this machine become one (`AgentMergeDialog`), and the merge undone. */
     merge: {
@@ -177,12 +227,22 @@ export const strings = {
       threadsOne: '1 thread moves to its desk', threadsMany: '{count} threads move to its desk',
       connectorsLabel: 'Connectors',
       budgetLabel: 'Budget',
+      /** Their brain rules together pass what a turn reads: each one's go to the notebook of its domain. */
+      rulesLabel: 'Rules',
+      rulesSplit: '{count} characters together, past the {max} a mochi reads: each one\'s rules go whole to the notebook of its domain, read before it acts there.',
+      /** Blocks and sections several of them held word for word. */
+      rulesSharedOne: '1 shared block kept once', rulesSharedMany: '{count} shared blocks kept once',
       /** Its daily budget for its own wakes: the sum of theirs, so each domain keeps what it could spend. */
       budget: '{amount} a day, the sum of theirs',
       budgetNone: 'no cap: one of them had none',
       none: 'none',
       oldLabel: 'The old ones',
       old: 'archived, not deleted: you can undo',
+      /** Their work folders, which stay where they are: `{files}` and `{size}` from `workFolder`. */
+      workLabel: 'Work folders',
+      work: '{files}, {size} stay in their folders; {name} starts in an empty one',
+      /** Its routines that run a command, which runs in its new folder from then on. */
+      checksOne: '1 routine runs a command: check it', checksMany: '{count} routines run a command: check them',
       submit: 'Merge',
       merging: 'Merging…',
       pickTwo: 'Check at least two mochis.',
@@ -203,7 +263,7 @@ export const strings = {
         busy: 'It is at work. Wait until its turn and the threads it started end.',
         waiting: 'A question, a decision or a permission waits for you on it. Answer it first.',
         moving: 'It is moving to another machine.',
-        'team-elsewhere': 'It is in a team another machine holds, which cannot change with the rest.',
+        'team-elsewhere': 'It is in a team another machine holds. Take it out of that team on that machine, or merge before moving: a merged mochi moves with its team places.',
       },
       problems: {
         rights: 'Their "{list}" rules would come to {count} lines, past the {max} a mochi keeps. Shorten them on one of them first.',
@@ -227,6 +287,48 @@ export const strings = {
         'team-full': 'One of its teams has no room left for the mochis it was made of.',
       },
     },
+    /** A merged mochi's settings (`AgentDomains`): a card per mochi it was made of, edited in place, and what holds for all of them. */
+    domains: {
+      heading: 'Domains',
+      countOne: '1 domain, from the merge of {date}', countMany: '{count} domains, from the merge of {date}',
+      countOneUndated: '1 domain, from a merge', countManyUndated: '{count} domains, from a merge',
+      formerly: 'formerly {name}',
+      edit: 'Edit', editLabel: 'Edit the {name} domain',
+      name: 'Domain name',
+      role: 'Role',
+      instructions: 'Rules of this domain',
+      rules: 'Its brain rules',
+      rulesHint: 'The AGENTS.md of {name}, whole, as the merge kept it.',
+      memory: 'Memory',
+      memoryChip: 'memory {size}',
+      notebook: 'notebook {name} · {size}',
+      notebookParts: 'notebook {name} in {count} parts · {size}',
+      openNotebook: 'Open the notebook',
+      routines: 'Routines',
+      routinesOne: '1 routine', routinesMany: '{count} routines', routinesNone: 'no routines',
+      showRoutine: 'Show the routine {name}',
+      reload: 'Reload',
+      /** On a closed card whose notebook the card cannot rewrite. */
+      problems: {
+        missing: 'notebook missing',
+        shape: 'notebook rewritten by hand',
+      },
+      /** Why a save wrote nothing. */
+      refused: {
+        changed: 'Its notebook changed since this card read it, so nothing was written. Reload to see it as it is now.',
+        busy: 'Its memory is being rewritten (a memory pass, a tidy or a move). Save again once that ends.',
+        full: 'Too long: {characters} characters for the {max} its notebook holds. Shorten a field.',
+        missing: 'Its notebook {name} is missing: this card cannot write it.',
+        shape: 'Its notebook no longer has the Role and Instructions sections a merge writes: this card cannot rewrite it.',
+        clash: 'A field holds a heading of the notebook ("{heading}"). Remove that line.',
+      },
+    },
+    roleHint: 'One sentence. Each domain\'s detail is on its card, no longer in this line.',
+    commonRules: 'Common rules',
+    commonRulesHint: 'What holds for every domain. The rules of one domain are on its card.',
+    mergeText: 'What Boite wrote at the merge (kept by Boite)',
+    notebooks: 'Notebooks',
+    notebooksHint: 'One per domain, in notebooks/ of the brain folder. It opens one when its subject comes up.',
     brain: "Brain",
     defaultModel: "Default model",
     allowedModels: "Allowed models for this mochi",
@@ -302,6 +404,8 @@ export const strings = {
     projectsCount: '{checked} / {total}', projectsCountLabel: '{checked} of {total} checked',
     projectsAll: 'Select all', projectsNone: 'None', projectsAllOn: 'Select all shown projects on {machine}', projectsNoneOn: 'Clear the shown projects on {machine}',
     projectsNoMatch: 'No project matches.',
+    /** Folded, the list shows the checked projects alone, each with its cross; this unfolds every machine's projects. */
+    projectsAdd: 'Add projects', projectsClose: 'Close the list', projectsRemove: 'Remove {name}',
     projectsBotsOff: 'Enable "{setting}" in {page} on this machine to add its projects.',
     projectsOutsideGroup: 'This machine is no longer in the group.',
     addProjects: 'Add projects', addProjectsHint: 'The mochi can add a folder of this machine as a project; it is entrusted to it at once.',

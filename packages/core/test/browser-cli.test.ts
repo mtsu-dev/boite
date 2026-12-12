@@ -218,6 +218,14 @@ test('browser output is agent-browser text: a check, the page reached and the di
     .toBe('running: open since 2026-10-30T10:00:00.000Z, at its start step since 2026-10-30T10:00:01.000Z; later commands except reads wait for it');
   expect(lines({ kind: 'status' }, { tabs: [{ tabId: 'browser:t', url: 'https://x.test/', title: 'X', active: true, stuck: { action: 'evaluate', since: Date.UTC(2026, 9, 30, 10) } }] })[1])
     .toBe('  still running the evaluate given up at 2026-10-30T10:00:00.000Z; only close works on this tab until it ends');
+  // The browser found, by name once a launch read it, and what to install when it names no vendor.
+  expect(lines({ kind: 'status' }, { tabs: [], browser: { path: '/opt/google/chrome/chrome' } }).slice(1)).toEqual(['browser: /opt/google/chrome/chrome']);
+  expect(lines({ kind: 'status' }, { tabs: [], browser: { path: '/opt/google/chrome/chrome', name: 'Google Chrome', version: '158.0.8127.107', vendor: true } }).slice(1))
+    .toEqual(['browser: Google Chrome 158.0.8127.107, /opt/google/chrome/chrome']);
+  expect(lines({ kind: 'status' }, { tabs: [], browser: { path: '/srv/chrome-linux64/chrome', name: 'Chromium', version: '156.0.8078.4', vendor: false } }).slice(1)).toEqual([
+    'browser: Chromium 156.0.8078.4, /srv/chrome-linux64/chrome',
+    "  this machine's browser is Chromium 156.0.8078.4, which names no vendor, as Chrome for Testing does, and some sites refuse it: once Google Chrome stable is installed there, Boite uses it unless BOITE_BROWSER names another",
+  ]);
 });
 
 test('browser run sends a script\'s steps in order in one call, prints what they did and what it returns, and stops at a failed step with the page it left', async () => {

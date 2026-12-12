@@ -172,16 +172,19 @@ test('a merged PR asks the agent, its answer puts the thread in Done, and projec
   // Asked, not put away: the row stays live while its agent answers.
   expect(await page.evaluate(`globalThis.__boiteTest.workspace.machines[0].store.client.call('threads.get', {threadId:${JSON.stringify(threadId)}}).then(t => ({archived:t.archived, asked:t.turns.filter(turn => turn.execution?.operation === 'pull-request').length}))`)).toEqual({archived:false, asked:1});
   await page.waitFor(`document.querySelector(${JSON.stringify(desktopRow(main, threadId))})`);
-  // The agent answers with `boite thread done`: Done once its turn ends. Echo reads "question" in the prompt as its cue for a card; skipping it ends the turn.
-  await page.evaluate(`(async () => {
+  // The agent answers with `boite thread done`: its turn ends on an unread answer, so Done waits for the read. Echo reads "question" in the prompt as its cue for a card; skipping it ends the turn.
+  expect(await page.evaluate<boolean>(`(async () => {
     const s = globalThis.__boiteTest.workspace.machines[0].store, threadId = ${JSON.stringify(threadId)};
     await s.client.call('agent.done', {threadId});
-    while (!(await s.client.call('threads.get', {threadId})).archived) {
+    let held = false;
+    for (let t; !(t = await s.client.call('threads.get', {threadId})).archived;) {
+      if (t.agentDoneAt != null && !held) { held = true; await s.client.call('threads.markRead', {threadId}); }
       const [question] = await s.client.call('questions.list', {threadId});
       if (question) await s.client.call('questions.skip', {threadId, questionId: question.id});
       await new Promise(r => setTimeout(r, 20));
     }
-  })()`);
+    return held;
+  })()`)).toBe(true);
   await page.waitFor(`!document.querySelector(${JSON.stringify(desktopRow(main, threadId))})`);
   await showDone(true);
   await page.waitFor(`document.querySelector(${JSON.stringify(inGroup('done', main, threadId))})`);

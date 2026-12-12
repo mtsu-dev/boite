@@ -19,6 +19,7 @@ import { strings as agents } from './strings/en/agents';
 import { strings as previewComments } from './strings/en/previewComments';
 import { strings as artifacts } from './strings/en/artifacts';
 import { strings as brain } from './strings/en/brain';
+import { strings as boiteInstructions } from './strings/en/boiteInstructions';
 import { strings as hooks } from './strings/en/hooks';
 import { strings as diagnostics } from './strings/en/diagnostics';
 import { strings as telemetry } from './strings/en/telemetry';
@@ -127,6 +128,7 @@ export const strings = {
   ...previewComments,
   ...artifacts,
   ...brain,
+  ...boiteInstructions,
   ...hooks,
   ...diagnostics,
   ...telemetry,

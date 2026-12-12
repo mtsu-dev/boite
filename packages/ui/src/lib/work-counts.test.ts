@@ -98,11 +98,11 @@ test("the foot's At work list keeps a subagent whose parent this machine does no
     ? { ...thread, ...rest, status: 'running' as const, parentThreadId: 't-missing' }
     : { ...thread, ...rest });
   expect(subagentsAtWork([store])).toBe(1);
-  const rows = workRows([{ machine: 'local', store }]);
+  const rows = workRows([{ machine: 'local', store }], false);
   expect(rows.map(row => [row.thread.id, row.helpers, row.working])).toEqual([['t-descriptors', 1, false]]);
   expect(rows.reduce((sum, row) => sum + row.helpers, 0)).toBe(subagentsAtWork([store]));
   // Below an incognito conversation it stays off both, its title included.
   store.threads = store.threads.map(thread => thread.id === 't-descriptors' ? { ...thread, incognitoParent: true } : thread);
   expect(subagentsAtWork([store])).toBe(0);
-  expect(workRows([{ machine: 'local', store }])).toEqual([]);
+  expect(workRows([{ machine: 'local', store }], false)).toEqual([]);
 });

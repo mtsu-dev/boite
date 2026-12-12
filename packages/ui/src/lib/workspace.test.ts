@@ -1,5 +1,5 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
-import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace } from './workspace.svelte';
+import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace, workspace as app } from './workspace.svelte';
 import { reveal } from './reveal';
 import { primaryMachine } from './workspace-boot';
 import { Store, store as primary } from './store.svelte';
@@ -12,6 +12,7 @@ import * as draftJournal from './draft-journal';
 import { PROTOCOL_VERSION, RpcErrorCode, type RpcMethodName } from '@boite/contracts';
 import { MemorySnapshotDb, setThreadSnapshots, ThreadSnapshots } from './thread-snapshots';
 import { GroupLinks } from './group-links.svelte';
+import { setLocaleSetting } from './i18n.svelte';
 
 let workspace: Workspace | undefined;
 afterEach(() => {
@@ -33,6 +34,49 @@ test('old local labels become This computer while custom names stay intact', asy
   machine.label = 'Studio';
   w.restoreProfile(machine);
   expect(machine.label).toBe('Studio');
+});
+
+test('this computer\'s default name follows a language picked while the app runs', async () => {
+  const { a, b } = await setup();
+  a.localCore = false;
+  a.endpointUrl = 'http://127.0.0.1:41000';
+  b.endpointUrl = 'https://studio.tail.test';
+  const before = app.machines, labels = () => app.machines.map((machine) => machine.label);
+  app.machines = [{ id: a.endpointUrl, label: 'This computer', store: a }, { id: b.endpointUrl, label: 'Studio', store: b }];
+  try {
+    await setLocaleSetting('fr');
+    expect(labels()).toEqual(['Cet ordinateur', 'Studio']);
+    await setLocaleSetting('en');
+    expect(labels()).toEqual(['This computer', 'Studio']);
+    // Another machine already under the default name: this one speaks the language too, its address beside the name, and comes back after.
+    app.machines = [app.machines[0]!, { id: b.endpointUrl, label: 'Cet ordinateur', store: b }];
+    await setLocaleSetting('fr');
+    expect(labels()).toEqual(['Cet ordinateur (127.0.0.1:41000)', 'Cet ordinateur']);
+    await setLocaleSetting('en');
+    expect(labels()).toEqual(['This computer', 'Cet ordinateur']);
+    // A machine added again at that address keeps the name it came with: what the app knew of the one before went with it.
+    app.machines = [{ id: a.endpointUrl, label: 'Replacement', store: a }];
+    await setLocaleSetting('fr');
+    expect(labels()).toEqual(['Replacement']);
+    await setLocaleSetting('en');
+    // A default name the owner typed is theirs.
+    upsertEnvironment({ url: a.endpointUrl, token: 'fake', paired: true, label: 'This computer', named: true });
+    app.machines = [{ id: a.endpointUrl, label: 'This computer', store: a }];
+    await setLocaleSetting('fr');
+    expect(labels()).toEqual(['This computer']);
+    // Also when the browser keeps no storage: the name typed this session stays.
+    localStorage.clear();
+    await setLocaleSetting('en');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    app.customize(a.endpointUrl, 'Cet ordinateur');
+    vi.restoreAllMocks();
+    await setLocaleSetting('fr');
+    await setLocaleSetting('en');
+    expect(labels()).toEqual(['Cet ordinateur']);
+  } finally {
+    await setLocaleSetting('en');
+    app.machines = before;
+  }
 });
 
 test('"This computer" is never what a device that reaches another machine calls it: the machine says its own name', () => {

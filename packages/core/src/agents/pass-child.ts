@@ -3,7 +3,7 @@
  * (`memory.ts`) and the nightly tidy (`tidy.ts`): the route it runs on, the
  * tool-free child it runs in, the answer it gives and how that child ends.
  */
-import { AGENT_MEMORY_MAX, CONTEXT_TRIMMABLE_PROTOCOLS, defaultTitleModel, TOOL_FREE_CONTEXT } from '@boite/contracts';
+import { AGENT_MEMORY_MAX, contextTrimsAll, defaultTitleModel, TOOL_FREE_CONTEXT } from '@boite/contracts';
 import type { AgentProfile, MessagePart, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { ChildRoute } from '../delegation/routes.ts';
@@ -59,7 +59,7 @@ export function passChild(core: Core, parent: ThreadSummary, route: ChildRoute, 
   return core.delegation.createChild(parent, route, title, id => {
     register(id);
     core.agents.seal(id);
-  }, undefined, false, { contextMode: TOOL_FREE_CONTEXT, permissionMode: CONTEXT_TRIMMABLE_PROTOCOLS.includes(provider.protocol) ? 'dontAsk' : 'plan' });
+  }, undefined, false, { contextMode: TOOL_FREE_CONTEXT, permissionMode: contextTrimsAll(provider) ? 'dontAsk' : 'plan' });
 }
 
 /** A finished pass is history: its thread leaves the agent's team view, archived. */

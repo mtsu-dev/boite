@@ -47,8 +47,12 @@ Edge, Chromium or Brave. Edge ships with Windows 10 and 11, so a Windows
 machine always has one. Boite installs nothing. A machine without any says so
 in the panel. Google Chrome comes first when it is installed: sites that check
 for bots trust a regular Chrome release more than Chromium or Chrome for
-Testing. The browser draws on the machine's graphics card when it can, as
-Chrome with a window does.
+Testing, the build Playwright installs, and some refuse those two outright.
+When a site refuses the page and the browser is one of them, the agent is told
+which browser it was and to install Google Chrome instead; to see which
+browser a machine uses, ask the agent. On a server, see
+[The agent's browser](server.md#the-agents-browser). The browser draws on the
+machine's graphics card when it can, as Chrome with a window does.
 
 To use a specific browser, set `BOITE_BROWSER` to its executable in the
 environment Boite starts with. On Windows it applies to the profiles whose
@@ -76,8 +80,10 @@ conversation and leaves the tabs open.
 - Press **+** to open a tab of your own, then enter an address. The agent sees
   it and can use it. A tab's close button closes it, the agent's tabs
   included.
-- The preview fits your screen. Use Display to change the shared page size
-  to Phone, Tablet or your own dimensions. The agent sees that page size too.
+- The page takes the size of the panel that shows it and follows it when you
+  resize the panel. Use Display to give the shared page a size of its own:
+  Phone, Tablet, PC or your own dimensions. That size stays until you press
+  Fit this screen. The agent sees that page size too.
 - On a machine without a graphics card, such as most servers, the agent's
   browser draws each page at its own size to stay light. On a dense screen,
   text can look a little softer than on a computer with a graphics card.

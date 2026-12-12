@@ -85,8 +85,8 @@ export function writeThread(db: Database, thread: ThreadSummary): void {
 function writeThreadRow(db: Database, thread: ThreadSummary): void {
   db.query(
     `INSERT OR REPLACE INTO threads
-     (id, project_id, title, title_source, provider_id, account_id, model, effort, cwd, branch, permission_mode, status, unread, archived, pinned, session_id, context, created_at, updated_at, session_generation, selection_version, speed, parent_thread_id, prompt_cache, agent_session_id, session_resume_at, title_state, branch_naming_pending, fork_origin, done_at, incognito, archived_at, context_mode, team_id, debate_id, interruption_read_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     (id, project_id, title, title_source, provider_id, account_id, model, effort, cwd, branch, permission_mode, status, unread, archived, pinned, session_id, context, created_at, updated_at, session_generation, selection_version, speed, parent_thread_id, prompt_cache, agent_session_id, session_resume_at, title_state, branch_naming_pending, fork_origin, done_at, incognito, archived_at, context_mode, team_id, debate_id, interruption_read_at, agent_done_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     thread.id,
     thread.projectId,
@@ -123,5 +123,6 @@ function writeThreadRow(db: Database, thread: ThreadSummary): void {
     thread.teamId ?? null,
     thread.councilId ?? null,
     thread.interruptionReadAt ?? null,
+    thread.archived ? null : thread.agentDoneAt ?? null,
   );
 }

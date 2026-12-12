@@ -5,10 +5,12 @@ import { join } from 'node:path';
 import { AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, type AgentProfile, type CoordinationPeer } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { MEMORY_ARCHIVE } from '../src/agents/context.ts';
+import { probedModelsOf } from '../src/drivers/index.ts';
+import { saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { TriggerSecrets } from '../src/agents/trigger-secrets.ts';
 import { makeAgent, scripted, settled, turnsOf } from './agent-fixture.ts';
 import { quietAgent, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
-import { thrown } from './settle.ts';
+import { rejection, thrown } from './settle.ts';
 
 /* A bot moves from one machine of a group to another: `agents.move` on the one it leaves, `bot.move` on the one it reaches. */
 
@@ -72,6 +74,67 @@ test.each([null, 'low'])('a moved mochi resolves a legacy model with stored effo
   });
   const moved = await owner.call('agents.move', { agentId: agent.id, machine: pcId, requestId: 'legacy-model' });
   expect(pc.core.workforce.records.get('profile', moved.agentId).selection).toMatchObject({ model, effort: effort ?? 'xhigh' });
+});
+
+/**
+ * Claude signed in on `h` and installed there, with no model read in memory, as
+ * right after a restart. Its login is a file in the test's data directory: with
+ * none, Linux reads a new account as signed out, where Windows and macOS, whose
+ * login may sit in the system keychain, cannot tell.
+ */
+async function claudeAfterRestart(h: TestCore, client: CoreClient) {
+  const providers = h.core.providers;
+  const available = providers.available.bind(providers);
+  spyOn(providers, 'available').mockImplementation(() => [
+    ...available().filter(summary => summary.id !== 'claude'),
+    { ...providers.list().loaded.find(summary => summary.id === 'claude')!, available: true },
+  ]);
+  expect(providers.require('claude').models).toEqual([]);
+  expect(probedModelsOf('claude-sdk', 'claude', 'any')).toBeNull();
+  const account = await client.call('accounts.add', { providerId: 'claude', label: 'Claude' });
+  if (account.isolationDir === null) throw new Error('the Claude account must be isolated in the test data directory');
+  writeFileSync(join(account.isolationDir, '.credentials.json'), '{}');
+  const checked = await client.call('accounts.check', { accountId: account.id });
+  expect(checked.status).toBe('ok');
+  return checked;
+}
+
+const claudeLevels = { levels: ['low', 'medium', 'high', 'xhigh'].map(id => ({ id, label: id })), default: 'high' };
+
+test('a target restarted since it last read Claude\'s models takes a mochi on the model and effort its saved list holds', async () => {
+  const { desk, pc, owner, pcOwner, pcId, deskProject } = await group();
+  const deskClaude = await claudeAfterRestart(desk, owner);
+  const pcClaude = await claudeAfterRestart(pc, pcOwner);
+  // The list that machine read before it restarted, kept in its journal.
+  saveCatalog(pc.core, 'claude', pcClaude.id, { probedAt: Date.now(), models: [
+    { id: 'claude-sonnet-5-5', name: 'Sonnet', default: true, effort: claudeLevels },
+    { id: 'claude-opus-5-5', name: 'Opus', effort: claudeLevels },
+  ] });
+  const { agent } = await makeAgent(desk, owner, { name: 'Ada', projectIds: [deskProject.id] });
+  desk.core.workforce.records.update('profile', agent.id, agent.revision, {
+    ...agent, selection: { ...agent.selection, providerId: 'claude', accountId: deskClaude.id, model: 'claude-opus-5-5', effort: 'xhigh' },
+  });
+  const moved = await owner.call('agents.move', { agentId: agent.id, machine: pcId, requestId: 'after-restart' });
+  expect(pc.core.workforce.records.get('profile', moved.agentId).selection).toMatchObject({ providerId: 'claude', accountId: pcClaude.id, model: 'claude-opus-5-5', effort: 'xhigh' });
+});
+
+test('a target that never read Claude\'s models says so, reads them, and is not told to sign in', async () => {
+  const { desk, pc, owner, pcOwner, pcId, deskProject } = await group();
+  const deskClaude = await claudeAfterRestart(desk, owner);
+  const pcClaude = await claudeAfterRestart(pc, pcOwner);
+  const probes: unknown[] = [];
+  pc.core.workforce.moves.useProbe(async params => { probes.push(params); return { models: [] } as never; });
+  const { agent } = await makeAgent(desk, owner, { name: 'Ada', projectIds: [deskProject.id] });
+  desk.core.workforce.records.update('profile', agent.id, agent.revision, {
+    ...agent, selection: { ...agent.selection, providerId: 'claude', accountId: deskClaude.id, model: 'claude-opus-5-5', effort: 'high' },
+  });
+  const { reason } = await rejection(owner.call('agents.move', { agentId: agent.id, machine: pcId, requestId: 'never-read' }));
+  const message = (reason as Error).message;
+  expect(message).toContain('has not read the models Claude offers there since it started');
+  expect(message).toContain('move Ada again in a moment');
+  expect(message).not.toContain('sign in');
+  expect(probes).toEqual([{ providerId: 'claude', accountId: pcClaude.id }]);
+  expect(held(desk, agent).profile).not.toBeNull();
 });
 
 test('a move carries the mochi, its memory, routines, projects and the end of its conversation; the next prompt there says so once', async () => {

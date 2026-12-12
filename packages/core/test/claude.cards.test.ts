@@ -5,6 +5,7 @@ import { waitFor } from './harness.ts';
 import {
   calls,
   claudeThread,
+  expectNativeTools,
   harness,
   init,
   queries,
@@ -141,11 +142,9 @@ describe('claude driver', () => {
     expect((await finished).status).toBe('done');
     expect(answers).toEqual([{ behavior: 'allow', updatedInput: { command: 'agent-browser --profile ./browser snapshot' } }]);
     expect(requested).toEqual([]);
-    expect(calls[0]?.options).toMatchObject({
-      permissionMode: 'bypassPermissions', allowDangerouslySkipPermissions: true,
-      // Subagents are Boite conversations in every mode.
-      disallowedTools: ['Agent', 'Task', 'Workflow'],
-    });
+    expect(calls[0]?.options).toMatchObject({ permissionMode: 'bypassPermissions', allowDangerouslySkipPermissions: true });
+    // Subagents are Boite conversations in every mode, YOLO included.
+    expectNativeTools(calls[0]!.options);
     // YOLO only skips approvals: the user's hooks still run, and still guard the turn.
     expect(calls[0]?.options.settings).not.toHaveProperty('disableAllHooks');
     expect((await client.call('threads.get', { threadId })).messages.flatMap(message => message.parts)

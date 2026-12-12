@@ -62,6 +62,8 @@ export interface CoreInfo {
     sharedProjects?: 1;
     /** contacts.sendHuman preserves a contact's human provenance without owner authority. */
     contactHumanLetters?: 1;
+    /** `Settings.boiteInstructions` and `settings.boiteInstruction`: the owner edits the instructions Boite adds to agents. */
+    boiteInstructions?: boolean;
     /** `group.settingsHome` and `Group.settingsHome`: one member's settings, chosen for the whole group, that the others follow. */
     settingsHome?: boolean;
     /** `group.botsHome` and `Group.botsHome`: the member that hosts the bots and the group's contacts. */
@@ -70,8 +72,18 @@ export interface CoreInfo {
     botMove?: boolean;
     /** `agents.move.queue|cancel` and `AgentStatus.leaving`: a move asked while the bot works waits for its turn to end. */
     botMoveQueue?: boolean;
+    /**
+     * `agents.move.preview` and the `bot.move.files` group operation: this machine
+     * takes a moved mochi's whole brain folder (notebooks, skills, open list,
+     * run checkpoints, any other file). A machine without it takes only
+     * `AGENTS.md`, `MEMORY.md` and `memories-archive.md`, so a mochi whose brain
+     * holds more is refused there rather than moved without it.
+     */
+    botMoveBrain?: boolean;
     /** `agents.merge`, `agents.merge.preview|undo` and `AgentStatus.merged`: several bots of this machine become one, and the merge can be undone. */
     botMerge?: boolean;
+    /** `agents.domains.list` and `agents.domain.save`: a merged bot's settings show and edit one card per domain. */
+    botDomains?: boolean;
     threadMachineMove?: boolean;
     /** `threads.listChanges`: a reconnect reads only the threads that changed while it was away. */
     listChanges?: boolean;

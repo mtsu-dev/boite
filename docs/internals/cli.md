@@ -210,8 +210,9 @@ and an existing file is never overwritten. Without `--output`, the command
 creates `boite-browser-<uuid>.png` in the working directory; the caller owns
 cleanup. Read it with the agent's image tool, or run `boite attach <path>` to
 display a capture inside the thread's working directory in chat.
-`resize 390 844` tests a narrow viewport and `reset-viewport` returns to the
-browser's window size.
+`resize 390 844` tests a narrow viewport and `reset-viewport` gives the page
+back to its viewers, who fit it to their panels; with none watching it keeps
+the size one last fitted it to, else the browser's window size.
 
 `preset iphone-15-pro landscape` selects a screen size and orientation.
 `appearance dark`, `light` or `system` changes the page's color scheme.
@@ -734,12 +735,19 @@ the panel opening on it.
 
 `thread done` without an id, or with the agent's own, calls `agent.done`: the
 thread goes to Done when the current turn ends, or at once when idle, through
-the same checks as the user's Mark done. A refusal that only appears at the end
-of the turn (the user wrote again, background work still runs) leaves a system
-line and the thread open. A sub-thread, a mochi's thread and an archived one are
-refused; a core restart drops a waiting request. Boite asks for it once a
-thread's pull requests are merged or closed
-([merged pull requests](development.md#merged-pull-requests)).
+the same checks as the user's Mark done. Done never hides an answer the user
+has not read: an unread thread keeps the request (`agentDoneAt`), Activity
+lists it under Done by their agent, and it goes to Done when the user reads it
+(`when: 'read'` for an idle request). A turn that starts first takes the
+request back. A refusal that only appears at the end of the turn or at the read
+(the user wrote again, background work still runs) leaves a system line and the
+thread open. A sub-thread, a mochi's thread and an archived one are refused; a
+core restart drops a request that still waits for its turn's end. Boite asks
+for it once a thread's pull requests are merged or closed
+([merged pull requests](development.md#merged-pull-requests)). The agent's
+guide (`OWN_DONE` in `packages/core/src/agent-guide.ts`) keeps it to a thread
+whose PR merged as the task's last step: a thread with no PR stays open for
+the user to close.
 
 `thread recover` takes a thread whose line shows `folder-gone=<path>` out of
 waiting with the same actions as its card

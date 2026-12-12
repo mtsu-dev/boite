@@ -414,8 +414,8 @@ export class Store {
   get keybindings() { return this.#ctx.settings.keybindings; }
   set keybindings(value) { this.#ctx.settings.keybindings = value; }
   get bindings() { return this.#ctx.settings.bindings; }
-
   saveSettings(...args: Parameters<CoreSettings['saveSettings']>) { return this.#ctx.settings.saveSettings(...args); }
+  saveBoiteInstruction(...args: Parameters<CoreSettings['saveBoiteInstruction']>) { return this.#ctx.settings.saveBoiteInstruction(...args); }
   get settingsHome() { return this.#ctx.settings.settingsHome; }
   kept(...args: Parameters<CoreSettings['kept']>) { return this.#ctx.settings.kept(...args); }
   keep(...args: Parameters<CoreSettings['keep']>) { return this.#ctx.settings.keep(...args); }

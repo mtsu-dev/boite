@@ -9,7 +9,12 @@
  * notebooks, skills, run checkpoints and other brain files are copied, a name
  * two of them share taken apart by the old mochi's name, never overwritten.
  * Their open items join one OPEN.md with their mochi's name in front; their
- * brain rules (AGENTS.md) and older notes join under one heading each.
+ * older notes join under one heading each. Their brain rules (AGENTS.md) join
+ * after Boite's start: a marked block (`<!-- name -->` … `<!-- /name -->`) or
+ * a section two of them hold the same is kept once, then each one's own under
+ * its name. Past what a turn reads of AGENTS.md, each one's own go whole to
+ * the notebook of its domain (section "Brain rules") and AGENTS.md keeps the
+ * shared parts and one line per domain: nothing is cut.
  *
  * Projects are their union; routines are copied (one morning brief stays on),
  * triggers change hands with their address and secret; the desk, entrusted
@@ -22,23 +27,25 @@
  * (`agents:merging:`); one write then creates the mochi, moves what moves and
  * archives the old ones. A failure before it commits removes the folder; a
  * crash leaves the setting, and the next start removes it. The old mochis keep
- * everything they held, so an undo puts them back as they were.
+ * everything they held, so an undo puts them back as they were. Their work
+ * folders stay where they are: the merged mochi works in a new one, and its
+ * map names each old folder and the routines whose command ran there.
  */
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  AGENT_DAILY_BUDGET, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOK_NAME_MAX, AGENT_NOTEBOOKS_MAX, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_ITEMS_MAX, AGENT_OPEN_MAX,
+  AGENT_DAILY_BUDGET, AGENT_DOMAINS_FILE, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOK_NAME_MAX, AGENT_NOTEBOOKS_MAX, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_ITEMS_MAX, AGENT_OPEN_MAX,
   AGENT_OPEN_TEXT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
-  mergedAgentRights, agentFaceAvatar, notebookName, openItemLine, parseOpenItem, spentAgentRoutine, strictestPermissionMode,
-  type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams, type AgentMergePlan, type AgentMergePreview, type AgentMergeProblem,
+  mergedAgentRights, mergedInstructions, mergedRole, agentFaceAvatar, notebookName, openItemLine, parseOpenItem, domainRulesLines, mergedRulesFile, rulesTogether, spentAgentRoutine, strictestPermissionMode,
+  type AgentDomainsFile, type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams, type AgentMergePlan, type AgentMergePreview, type AgentMergeProblem,
   type AgentMergeResult, type AgentMergeUndoBlock, type AgentOpenItem, type AgentProfile, type AgentRoutine, type AgentRuntimeConfig, type AgentSession,
-  type AgentTrigger, type RpcParams, type RpcResult,
+  type AgentTrigger, type RpcParams, type RpcResult, type WorkFolderCount,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { TeamMerge } from '../teams/store.ts';
-import { checkBrainPath, createBrainFile, readBrainFile } from './brain-files.ts';
+import { checkBrainPath, createBrainFile, readBrainFile, TEMPORARY_FILE } from './brain-files.ts';
 import { MEMORY_ARCHIVE } from './context.ts';
 import { NOTEBOOKS } from './notebooks.ts';
 import { ARCHIVE_HEADER } from './open-items.ts';
@@ -46,6 +53,7 @@ import { BRAIN_FILES } from './resident.ts';
 import { nextOccurrence, scheduleText } from './routines.ts';
 import type { AgentStore } from './store.ts';
 import { ids, object, text } from './validation.ts';
+import { countBudget, countWorkFolder, workFolderOf } from './work-folder.ts';
 
 /** A brain being written for a merge that has not committed: `{ path, workspace, at }`, by the new mochi's id. */
 const MERGING = 'agents:merging:';
@@ -56,28 +64,30 @@ const MERGED_INTO = 'agents:merged-into:';
 /** What a turn reads of AGENTS.md (`AGENTS_MD_MAX` in `context.ts`) and the skills its context lists (`SKILLS_MAX`). */
 const RULES_MAX = 32_000;
 const SKILLS_MAX = 50;
-/** The projects a profile holds (`saveProfile`), its name and domain. */
+/** The projects a profile holds (`saveProfile`) and its name. */
 const PROJECTS_MAX = 50;
 const NAME_MAX = 100;
-const DOMAIN_MAX = 500;
 /** An old mochi's notebook name, short enough for `-<part>` and for the names it prefixes. */
 const SLUG_MAX = 24;
 const ORDER: Record<AgentOpenItem['state'], number> = { 'waits user': 0, doing: 1, 'waits other': 2 };
 /** The brain entries the merge writes itself; any other is copied. */
-const OWN = new Set(['agents.md', 'memory.md', AGENT_OPEN_FILE.toLowerCase(), MEMORY_ARCHIVE.toLowerCase(), NOTEBOOKS, 'skills', 'runs']);
+const OWN = new Set(['agents.md', 'memory.md', AGENT_OPEN_FILE.toLowerCase(), MEMORY_ARCHIVE.toLowerCase(), AGENT_DOMAINS_FILE, NOTEBOOKS, 'skills', 'runs']);
 /** A temporary file `rewriteBrainFile` left behind. */
-const TEMPORARY = /^\..+\.[0-9a-f]{24}\.tmp$/;
+const TEMPORARY = TEMPORARY_FILE;
 
 export const MERGE_PROMPT = 'You were just made by merging other mochis, now archived. Your MEMORY.md is a short map: read it, then the notebook of each domain it lists. '
   + 'Introduce yourself to the user in two sentences: who you are now and which domains you follow. '
   + 'Then list your routines (`boite mochi routines`): those of the old mochis carry their names. Propose, one line each, which could be combined or removed, and change none until the user says which.';
+/** Added to `MERGE_PROMPT` when their rules went to the notebooks of their domains. */
+export const MERGE_RULES_PROMPT ='Their brain rules were too long together for your AGENTS.md, so each one\'s are whole in the notebook of its domain, section "Brain rules", and AGENTS.md lists where. '
+  + 'Read them, then propose to the user a few short rules common to all your domains that AGENTS.md could hold; write nothing until the user says which.';
 
 const BLOCKS: Record<AgentMergeBlock, string> = {
   builtin: 'Boite ships it, and a built-in mochi is never merged',
   busy: 'it is at work; wait until its turn and those below it end',
   waiting: 'a question, a decision card or a permission waits for the user on it, which archiving would drop; answer it first',
   moving: 'it is moving to another machine',
-  'team-elsewhere': 'it belongs to a team another machine holds, which this merge cannot change',
+  'team-elsewhere': 'it belongs to a team another machine holds, which this merge cannot change; take it out of that team on that machine, or merge before moving: a merged mochi moves with its team places',
 };
 const UNDO_BLOCKS: Record<AgentMergeUndoBlock, string> = {
   gone: 'one of the mochis it was made of, or the merged one, was deleted',
@@ -135,6 +145,9 @@ interface Source {
   others: string[];
   routines: AgentRoutine[];
   triggers: AgentTrigger[];
+  /** Its work folder, which stays where it is: its path, and what it holds, null when nothing. */
+  workFolder: string;
+  work: WorkFolderCount | null;
 }
 
 interface CopiedRoutine { from: AgentRoutine; agent: string; id: string; name: string; enabled: boolean; morning: boolean; off: 'paused' | 'morning' | null }
@@ -147,7 +160,10 @@ interface Layout {
   domains: Map<string, string[]>;
   routines: CopiedRoutine[];
   skills: number;
+  /** What the merged AGENTS.md holds, in characters. */
   rules: number;
+  /** Their rules together before any went to a notebook, the parts they share, and whether each one's went to its domain's notebook. */
+  rulesPlan: NonNullable<AgentMergePlan['rules']>;
 }
 
 const day = (at: number): string => new Date(at).toISOString().slice(0, 10);
@@ -240,6 +256,12 @@ export class BotMerges {
 
   // -- what may be merged -------------------------------------------------------
 
+  /** The names of the mochis this one was made of while its merge may still be undone here; none otherwise. A move ends that (`move.ts`). */
+  madeOf(agentId: string): string[] {
+    const record = this.#core.journal.getSetting(`${MERGE}${agentId}`) as MergeRecord | undefined;
+    return record === undefined || record.undoneAt !== undefined ? [] : record.from.map(from => from.name);
+  }
+
   /** The threads below each mochi thread that are not archived, by that thread. */
   #below(): Map<string, string[]> {
     const children = this.#core.journal.listChildThreads();
@@ -301,6 +323,8 @@ export class BotMerges {
     const routines = this.#store.records.list('routine');
     const triggers = this.#store.records.list('trigger');
     const slugs = new Names(SLUG_MAX);
+    // Their work folders, counted within one bound for the whole look.
+    const budget = countBudget();
     const entries = (folder: string): string[] => {
       try { checkBrainPath(root, folder, true); return readdirSync(folder).filter(entry => !TEMPORARY.test(entry)).sort(); } catch { return []; }
     };
@@ -316,6 +340,7 @@ export class BotMerges {
         const checked = notebookName(name);
         return !('refused' in checked) && checked.name === name;
       };
+      const workFolder = workFolderOf(this.#core.dataDir, id);
       return {
         agent, brain: brain.path, slug: slugs.take(slugOf(agent.name)), rules: brain.instructions, memory: brain.memory,
         open: this.#store.memory.open.read(brain.path), archive,
@@ -323,6 +348,7 @@ export class BotMerges {
         skills: entries(join(brain.path, 'skills')), runs: entries(join(brain.path, 'runs')),
         others: entries(brain.path).filter(entry => !OWN.has(entry.toLowerCase())),
         routines: routines.filter(routine => routine.agentId === id), triggers: triggers.filter(trigger => trigger.agentId === id),
+        workFolder, work: countWorkFolder(workFolder, budget),
       };
     });
   }
@@ -383,6 +409,12 @@ export class BotMerges {
     const open = this.#open(sources);
     if (open.file !== null) texts.set(AGENT_OPEN_FILE, open.file);
 
+    // Brain rules: Boite's start, the parts they share once, then each one's own under its name. Past what a turn
+    // reads, each one's own go whole to the notebook of its domain, and AGENTS.md says where: nothing is cut.
+    const base = BRAIN_FILES['AGENTS.md']!;
+    // Counted and written by the code the fake client counts and writes them with (`agent-merge-rules.ts` in contracts).
+    const merged = rulesTogether(sources, base, RULES_MAX);
+
     // One notebook per old mochi, split past what a notebook holds.
     const shelf = new Names();
     for (const source of sources) shelf.take(source.slug);
@@ -393,6 +425,7 @@ export class BotMerges {
         `${source.agent.name} was merged into ${name} on ${date}. This is what ${source.agent.name} was for, how it worked and what it knew: follow its instructions for this domain.`,
         '', '## Role', '', source.agent.domain.trim() || '(none written)',
         '', '## Instructions', '', source.agent.instructions.trim() || '(none written)',
+        ...domainRulesLines(merged, source),
         '', '## Memory', '', source.memory.trim() || '(empty)',
         ...(own.length ? ['', '## Routines', '', ...own.map(routine => `- "${routine.from.name}" is now "${routine.name}" (${scheduleText(routine.from.schedule)})${routine.off === 'paused' ? `, off: ${source.agent.name} was paused` : routine.off === 'morning' ? `, off: ${name} keeps one morning brief` : !routine.from.enabled ? ', off as it was' : ''}`)] : []),
         ...(open.overflow.get(source)!.length ? ['', '## Open items moved here', '', `${name}'s open list had no room for these; they are as ${source.agent.name} wrote them.`, '', ...open.overflow.get(source)!] : []),
@@ -406,6 +439,12 @@ export class BotMerges {
       });
       domainParts.set(source, partNames);
     }
+    // The list of its domains, a card each in its settings (`agents/domains.ts`).
+    const domainList: AgentDomainsFile = { v: 1, at, domains: sources.map(source => ({
+      notebook: source.slug, parts: domainParts.get(source)!.slice(1), name: source.agent.name, from: source.agent.name, agentId: source.agent.id,
+      avatar: agentFaceAvatar(source.agent.id, source.agent.avatar), routineIds: routines.filter(routine => source.routines.includes(routine.from)).map(routine => routine.id),
+    })) };
+    texts.set(AGENT_DOMAINS_FILE, `${JSON.stringify(domainList, null, 2)}\n`);
 
     // Their own notebooks, a name two of them share taken apart.
     const ownNotebooks = place(sources, source => source.notebooks, entry => entry, shelf);
@@ -455,12 +494,7 @@ export class BotMerges {
       for (const [from, to] of entries) copies.push({ from: join(source.brain, from), to });
     }
 
-    // Brain rules: Boite's start, then each one's own under its name.
-    const base = BRAIN_FILES['AGENTS.md']!;
-    const rules = base + sources.filter(source => source.rules.trim() && source.rules !== base).map(source => {
-      const own = (source.rules.startsWith(base) ? source.rules.slice(base.length) : source.rules).trim();
-      return `\n## Rules ${source.agent.name} kept (domain ${source.slug})\n\n${own}\n`;
-    }).join('');
+    const rules = mergedRulesFile(merged, base, RULES_MAX, source => domainParts.get(source)!);
     texts.set('AGENTS.md', rules);
 
     // Older notes: each one's under its name.
@@ -485,10 +519,17 @@ export class BotMerges {
       }),
       '', '## Before the merge', '',
       ...threads.map(({ source, threadId }) => `- ${source.agent.name}'s conversation is archived${threadId ? ` (thread ${threadId})` : ''}; \`boite mochi recall\` finds what it said.`),
+      // Their work folders stay where they are and nothing is copied: the commands their routines ran there now run in the merged mochi's own.
+      ...sources.flatMap(source => {
+        const checks = routines.filter(routine => source.routines.includes(routine.from) && routine.from.check?.trim() && !spentAgentRoutine(routine.from)).map(routine => `"${routine.name}"`);
+        const folder = source.work === null ? null : `${source.agent.name}'s work folder stays at ${source.workFolder}, and you work in a new one.`;
+        const commands = checks.length === 0 ? null : `${folder === null ? `${source.agent.name}'s` : 'Its'} routines that run a command: ${checks.join(', ')}; check that each works from your work folder before its next run.`;
+        return folder === null && commands === null ? [] : [`- ${[folder, commands].filter(Boolean).join(' ')}`];
+      }),
       '',
     ].join('\n'));
 
-    return { texts, copies, notebooks, domains, routines, skills, rules: rules.length };
+    return { texts, copies, notebooks, domains, routines, skills, rules: rules.length, rulesPlan: { characters: merged.together.length, max: RULES_MAX, shared: merged.shared.length, split: merged.split } };
   }
 
   #plan(sources: readonly Source[], layout: Layout): AgentMergePlan {
@@ -513,9 +554,15 @@ export class BotMerges {
     if (layout.rules > RULES_MAX) problems.push({ kind: 'rules', characters: layout.rules, max: RULES_MAX });
     const entrusted = this.#store.entrusted.list().filter(entry => agentIds.includes(entry.agentId)).map(entry => entry.threadId);
     const threads = new Set([...agentIds.flatMap(id => this.#store.projects.watchesOf(id).map(watch => watch.threadId)), ...entrusted]);
+    const held = sources.flatMap(source => source.work === null ? [] : [source.work]);
+    const workFolders = held.length === 0 ? {} : {
+      workFolders: { files: held.reduce((sum, work) => sum + work.files, 0), bytes: held.reduce((sum, work) => sum + work.bytes, 0), more: held.some(work => work.more), mochis: held.length },
+    };
+    const checks = layout.routines.filter(routine => !spentAgentRoutine(routine.from) && routine.from.check?.trim()).length;
     return {
       agentIds, into: agentIds[0]!, notebooks: layout.notebooks, projects: projects.length, routines, triggers, threads: threads.size,
-      connectors: this.#core.mcp.linkedTo(agentIds).map(server => server.name), budgetUsd: this.#budget(agentIds), problems,
+      connectors: this.#core.mcp.linkedTo(agentIds).map(server => server.name), budgetUsd: this.#budget(agentIds), problems, rules: layout.rulesPlan,
+      ...workFolders, ...(checks === 0 ? {} : { checks }),
     };
   }
 
@@ -617,7 +664,7 @@ export class BotMerges {
     // The same request answered meanwhile: its merge is that one, this folder is not needed.
     if (!write.ran) { this.#discard(agentId); return result; }
     this.#follow(`merge ${agentId}: watching its events`, () => this.#store.triggers.syncWatches());
-    this.#follow(`merge ${agentId}: its first turn`, () => this.#hooks.wakeSoon(this.#store.records.get('profile', agentId), 'merged', 'Just merged', MERGE_PROMPT));
+    this.#follow(`merge ${agentId}: its first turn`, () => this.#hooks.wakeSoon(this.#store.records.get('profile', agentId), 'merged', 'Just merged', layout.rulesPlan.split ? `${MERGE_PROMPT} ${MERGE_RULES_PROMPT}` : MERGE_PROMPT));
     this.#follow(`merge ${agentId}: telling the clients`, () => this.#store.changed());
     return result;
   }
@@ -636,15 +683,11 @@ export class BotMerges {
     const permissionMode = strictestPermissionMode(olds.map(agent => agent.selection.permissionMode));
     const selection = { ...into.selection, permissionMode };
     const rights = mergedAgentRights(olds.map(agent => agent.rights));
-    const domain = olds.map(agent => agent.domain.trim() ? `${agent.name}: ${agent.domain.trim().split('\n')[0]}` : agent.name).join('; ');
-    const instructions = [
-      `You are ${name}, made on ${day(at)} from ${names(olds.map(agent => agent.name))}, which are archived.`,
-      'Each one\'s role, instructions and memory are now its notebook:',
-      ...sources.map(source => `- ${source.agent.name}: notebook ${source.slug} (\`boite mochi memory --domain ${source.slug}\`)`),
-      'When a subject of one of those domains comes up, read its notebook first and follow the instructions there for that domain.',
-    ].join('\n');
+    // Its role starts as its domains' names; each one's role stays in its notebook. Its instructions start with where each notebook is.
+    const domain = mergedRole(olds.map(agent => agent.name));
+    const instructions = mergedInstructions(name, day(at), sources.map(source => ({ from: source.agent.name, notebook: source.slug })));
     const profile = records.adopt('profile', agentId, {
-      name, domain: domain.length > DOMAIN_MAX ? `${domain.slice(0, DOMAIN_MAX - 1)}…` : domain, instructions,
+      name, domain, instructions,
       avatar: agentFaceAvatar(into.id, into.avatar), selection, status: olds.every(agent => agent.status === 'paused') ? 'paused' : 'active',
       projectIds: this.#projects(olds),
       ...(into.pinned === true ? { pinned: true } : {}),

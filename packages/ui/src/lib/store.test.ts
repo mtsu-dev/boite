@@ -1123,7 +1123,7 @@ test('switching conversations clears the old team and refuses missing or mismatc
 test('telemetry actions route through the owning client and retain deletion state', async ({ store, client }) => {
   const other = new FakeClient({ delayMs: 0 });
   try {
-    expect(await store.telemetryState()).toMatchObject({ mode: 'basic', pendingDeletion: false });
+    expect(await store.telemetryState()).toMatchObject({ mode: 'off', undecided: true, pendingDeletion: false });
     await store.configureTelemetry('enhanced');
     expect(await store.exportTelemetry()).toEqual({ events: [], truncated: false });
     expect(await store.configureTelemetry('off')).toMatchObject({ mode: 'off', pendingDeletion: true });
@@ -1132,7 +1132,7 @@ test('telemetry actions route through the owning client and retain deletion stat
     await store.configureTelemetry('enhanced');
     store.attach(other);
     await store.connect();
-    expect(await store.telemetryState()).toMatchObject({ mode: 'basic' });
+    expect(await store.telemetryState()).toMatchObject({ mode: 'off', undecided: true });
     expect(await client.call('telemetry.state', {})).toMatchObject({ mode: 'enhanced' });
   } finally { store.detach(); client.close(); other.close(); }
 });

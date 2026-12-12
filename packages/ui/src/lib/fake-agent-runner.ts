@@ -1,4 +1,4 @@
-import type { AgentBrain, AgentProfile, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentWatch, Thread, Turn } from '@boite/contracts';
+import type { AgentBrain, AgentDomainsFile, AgentProfile, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentWatch, Thread, Turn } from '@boite/contracts';
 import type { FakeAgents } from './fake-agents';
 
 /** What the fake core around the agents does for them: their threads and the turns started there. */
@@ -45,7 +45,7 @@ export interface AgentRunner {
 }
 
 /** A member of the group as a move sees it: its name, whether it takes bots, and its agents. */
-export interface FakeMember { coreId: string; name: string; botMove: boolean; agents: FakeAgents | undefined }
+export interface FakeMember { coreId: string; name: string; botMove: boolean; botMoveBrain: boolean; agents: FakeAgents | undefined }
 
 /** What a move carries from one fake core to another. */
 export interface BotParcel {
@@ -58,4 +58,9 @@ export interface BotParcel {
   requestId: string;
   /** The imported picture the profile wears, as a `data:` URL, as the core's `bot.move` carries it. */
   picture?: string;
+  /** The rest of its brain folder, as a machine with `features.botMoveBrain` takes it: its notebooks, its open list and the archive of closed items. */
+  notebooks?: { name: string; text: string }[];
+  open?: { file: string | undefined; archived: readonly string[] };
+  /** Its `domains.json`, when it is a merged mochi that has one. */
+  domains?: AgentDomainsFile;
 }

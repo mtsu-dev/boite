@@ -53,6 +53,17 @@ export function selectionFor(provider: ProviderDescriptor, accountId: AccountId,
 }
 
 /**
+ * The models an account is known to list. An agent that owns its list has
+ * none read after a restart until something probes it: the list saved by the
+ * last read stands for it, as in the picker. Null when nothing is known yet.
+ */
+export function knownModels(core: Core, provider: ProviderDescriptor, accountId: AccountId): ModelInfo[] | null {
+  if (!PROBED_PROTOCOLS.includes(provider.protocol) || probedModelsOf(provider.protocol, provider.id, accountId) !== null) return modelsFor(provider, accountId);
+  const saved = readSavedCatalog(core, provider.id, accountId);
+  return saved === null ? null : [...saved.models, ...provider.models];
+}
+
+/**
  * The pair a pi launch may name, with the file the catalog was read from. A turn can hold this across preparation
  * or a reopen, so the driver checks the file again when it uses the list. Undefined for the other protocols.
  */

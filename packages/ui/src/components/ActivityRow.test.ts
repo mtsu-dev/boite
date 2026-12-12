@@ -134,7 +134,7 @@ test('an update leads with what happened in words, its time beside the word, and
   mounted = mount(ActivityRow, { target: document.body, props: { ...own, row: { ...own.row, section: 'updates', verb: null, kind: 'done', thread: { ...own.row.thread, status: 'idle' } }, helpers: [], now: Date.now() } });
   await settle();
   const kind = document.querySelector<HTMLElement>('[data-testid=activity-kind]')!;
-  expect([kind.dataset.kind, kind.classList.contains('news'), kind.querySelector('.ui-label')?.textContent]).toEqual(['done', true, 'Finished']);
+  expect([kind.dataset.kind, kind.classList.contains('news'), kind.querySelector('.ui-label')?.textContent]).toEqual(['done', true, 'Done']);
   expect(kind.querySelector('time')?.textContent).toBeTruthy();
   expect(document.querySelector('[data-testid=thread-where] > time')).toBeNull();
 });

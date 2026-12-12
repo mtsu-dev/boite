@@ -83,8 +83,8 @@ ones it started. Turn the switch off on the same page to stop it.
 
 - The package does not start: Boite needs glibc 2.35 or newer (Ubuntu 22.04
   or later) and WebKitGTK 4.1.
-- An AppImage does not start: install FUSE 2 (`libfuse2`) and make the file
-  executable.
+- An AppImage does not start: install FUSE 3 (the `fuse3` package) and make
+  the file executable.
 - An empty window on the NVIDIA proprietary driver: Boite already sets
   `WEBKIT_DISABLE_DMABUF_RENDERER=1` for you. A value you set yourself wins.
 - No built-in browser in the side panel: the Linux app offers your system

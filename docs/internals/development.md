@@ -20,10 +20,12 @@ answers. Storage-exhaustion tests drain that outstanding operation through a
 board read before asserting the local disk error and retained pending edit.
 The authority must still contain the accepted change.
 
-Two remote browser viewers share one page viewport. A lone viewer fits it to
-its available area; another viewer or an agent preset may change its dimensions.
-The real-core E2E test checks a decoded, usable frame without distortion on the
-second viewer and verifies its input still reaches the page.
+Two remote browser viewers share one page viewport. A viewer fits a page
+nobody sized to its available area, the last to act keeping it; an agent
+preset or a size chosen in Display pins its dimensions.
+The real-core E2E test checks that the first viewer fitted the page, a decoded,
+usable frame without distortion on the second viewer, and that its input still
+reaches the page.
 
 ## The core
 
@@ -104,6 +106,7 @@ client. Development fixtures spend no provider tokens:
 | `?fake=1&machines=1&spare=1` | A second machine, Builder, in the group Home; each runs its own Contacts mochi and this window's machine is the Mochis machine, so Builder's is a copy its menu archives ([mochis](mochis.md#built-in-mochis)) |
 | `?fake=1&folderGone=1&open=recent` | The opened thread's worktree folder and branch are gone: its turn failed and the recovery card replaces the composer ([a thread whose folder is gone](#a-thread-whose-folder-is-gone)) |
 | `?fake=1&pluginArchive=1` | "Finish the trace tab" is done, marked by the plugin Bureau through `threads.archive`, permission `threads.write` ([plugins](plugins.md#permissions)) |
+| `?fake=1&activity=1` | Activity holds a failure, "Review the descriptor loader" put toward Done by its agent and not read yet, a question and a permission |
 | `?fake=1&uninstalled=1` | No connected provider |
 | `?fake=1&policy=managed` | An admin policy that locks every key a control shows; `broken` adds problems, `closed` fails closed ([enterprise](enterprise.md)) |
 | `?fake=1&os=linux` | A Linux core: the Windows-only switches and the CPU cap are greyed out; `macos` also reads no agent CPU |
@@ -611,9 +614,12 @@ when this PC's own core has queued, running or waiting turns. The check reads a
 fresh thread list, including agent sessions and delegated children, and asks
 too when that core cannot answer. Another machine's agents keep working after
 the window closes, so its turns and its reachability never hold the app open
-(`closingStores` in `lib/shell-quit.ts`). Close to tray still hides the window without
-quitting. The warning distinguishes resident engines, which keep working, from
-engines configured to stop with the shell.
+(`closingStores` in `lib/shell-quit.ts`). Until the boot lists the machines
+(`workspace-boot.ts`), a frame drawn from the saved copy can already take a
+close: the machine the window opens on stands for this PC then, and a window
+that does not know it yet asks as if the core could not answer. Close to tray
+still hides the window without quitting. The warning distinguishes resident
+engines, which keep working, from engines configured to stop with the shell.
 
 ### Merged pull requests
 
@@ -623,7 +629,8 @@ versions, but the core no longer archives anything: once every pull request of
 a root conversation is merged or closed, `MergedPrAsk` (`merged-pr-ask.ts`)
 starts one turn that asks its agent whether the conversation is done. The
 agent answers with `boite thread done` (`agent.done`, which applies when that
-turn ends) or keeps it open. An agent often still has something to say after a
+turn ends, or once the user read the answer when they have not yet) or keeps it
+open. An agent often still has something to say after a
 merge, so the decision stays with it.
 
 The question needs a clean linked worktree and a uniquely identified, merged,
@@ -1342,6 +1349,10 @@ from `tests/e2e/lib/cdp.ts`, which leaves out animations inside a folded
 promise stays pending. It also leaves out scroll-linked animations
 (`animation-timeline: scroll()`), which never finish: a test that waits on
 `document.getAnimations()` itself keeps only `a.timeline === document.timeline`.
+A launched page that reads `hidden`, before the wait or during it, is brought
+to front and the wait resumes within the same deadline: Chrome on the Windows
+runner hides one after drag events at phone width, and a hidden page draws no
+frame.
 
 For text beside icons, put `ui-label` on the text leaf inside the flex or grid
 row. The shared rule in `app.css` centres the font's cap height and alphabetic

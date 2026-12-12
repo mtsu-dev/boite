@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { AGENT_ENV, AGENT_METHODS, DEVICE_METHODS, RpcErrorCode, type ComposerValue } from '@boite/contracts';
+import { AGENT_ENV, AGENT_METHODS, DEVICE_METHODS, RpcErrorCode, stateInbox, type ComposerValue } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { connect, type CoreClient } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
@@ -80,7 +80,7 @@ describe('agent.done', () => {
     expect(DEVICE_METHODS.has('agent.done')).toBe(false);
   });
 
-  test('during a turn it answers turn-end, and the thread goes to Done once that turn ends, with a line saying who put it there', async () => {
+  test('during a turn it answers turn-end; an answer nobody read holds Done, listed in Activity, until the user reads it', async () => {
     const { release } = holdingEcho();
     const { threadId } = await echoThread(h, client);
     const turnId = await holdTurn(threadId);
@@ -94,6 +94,12 @@ describe('agent.done', () => {
 
     release();
     await waitFor(() => h.core.journal.getTurn(turnId)?.finishedAt != null);
+    // Nobody watched the answer land: the thread stays, held for the user's read, and Activity lists it.
+    await waitFor(() => h.core.threads.require(threadId).agentDoneAt != null);
+    expect(h.core.threads.require(threadId)).toMatchObject({ archived: false, unread: true });
+    expect(stateInbox(h.core.threads.list({}), [], [], () => null).find(row => row.threadId === threadId)).toMatchObject({ kind: 'done', section: 'updates' });
+
+    await client.call('threads.markRead', { threadId });
     await waitFor(() => h.core.threads.require(threadId).archived);
     const done = h.core.threads.require(threadId);
     expect(done.doneAt).toBeNumber();
@@ -103,6 +109,48 @@ describe('agent.done', () => {
     // The agent's answer was written before the thread went.
     const answer = h.core.threads.get(threadId).messages.filter(message => message.role === 'assistant').at(-1)?.parts[0];
     expect(answer?.type === 'text' ? answer.text : '').toContain('answer the question');
+  });
+
+  test('a turn that starts before the user reads takes the held Done back', async () => {
+    holdingEcho();
+    const { threadId } = await echoThread(h, client);
+    await client.call('turns.start', { threadId, prompt: 'first answer' });
+    await waitFor(() => h.core.threads.require(threadId).status === 'idle' && h.core.threads.require(threadId).unread);
+    const agent = await connect(h.url, h.core.agents.tokenFor(threadId));
+    try {
+      expect(await agent.call('agent.done', { threadId })).toEqual({ threadId, when: 'read' });
+    } finally { agent.close(); }
+    await waitFor(() => h.core.threads.require(threadId).agentDoneAt != null);
+
+    await client.call('turns.start', { threadId, prompt: 'one more thing' });
+    await waitFor(() => h.core.threads.require(threadId).status === 'idle' && h.core.threads.require(threadId).agentDoneAt == null);
+    await client.call('threads.markRead', { threadId });
+    expect(h.core.threads.require(threadId)).toMatchObject({ archived: false, unread: false });
+    expect(stateInbox(h.core.threads.list({}), [], [], () => null).some(row => row.threadId === threadId)).toBe(false);
+  });
+
+  test('a restore asked on a thread still open drops the held Done, so the next read leaves it open', async () => {
+    holdingEcho();
+    const { threadId } = await echoThread(h, client);
+    await client.call('turns.start', { threadId, prompt: 'first answer' });
+    await waitFor(() => h.core.threads.require(threadId).status === 'idle' && h.core.threads.require(threadId).unread);
+    const agent = await connect(h.url, h.core.agents.tokenFor(threadId));
+    try {
+      expect(await agent.call('agent.done', { threadId })).toEqual({ threadId, when: 'read' });
+    } finally { agent.close(); }
+    await waitFor(() => h.core.threads.require(threadId).agentDoneAt != null);
+    await client.call('threads.archive', { threadId, archived: false });
+    expect(h.core.threads.require(threadId).agentDoneAt ?? null).toBeNull();
+    await client.call('threads.markRead', { threadId });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(h.core.threads.require(threadId)).toMatchObject({ archived: false, unread: false });
+  });
+
+  test('a held Done whose answer is already read, as after a crash between the read and the archive, lands on the next read', async () => {
+    const { threadId } = await echoThread(h, client);
+    h.core.journal.putThread({ ...h.core.journal.getThread(threadId)!, unread: false, agentDoneAt: Date.now() });
+    await client.call('threads.markRead', { threadId });
+    await waitFor(() => h.core.threads.require(threadId).archived);
   });
 
   test('on an idle thread it puts the thread in Done at once', async () => {
@@ -179,10 +227,12 @@ describe('boite thread done', () => {
     const busy = await boite(threadId, ['thread', 'done']);
     expect(busy.err).toBe('');
     expect(busy.code).toBe(0);
-    expect(busy.out.trim()).toBe('This thread goes to Done when this turn ends; the user can restore it.');
+    expect(busy.out.trim()).toBe('This thread goes to Done when this turn ends, or once the user has read your answer if they have not yet; the user can restore it.');
     expect(h.core.threads.agentDone.pending(threadId)).toBe(true);
     release();
     await waitFor(() => h.core.journal.getTurn(turnId)?.finishedAt != null);
+    await waitFor(() => h.core.threads.require(threadId).agentDoneAt != null);
+    await client.call('threads.markRead', { threadId });
     await waitFor(() => h.core.threads.require(threadId).archived);
     expect(systemLines(threadId).at(-1)).toBe('Put in Done by its agent.');
 

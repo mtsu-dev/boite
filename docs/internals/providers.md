@@ -1014,8 +1014,11 @@ agent on 2026-11-04:
   Claude Sonnet 4.6 (Thinking), Claude Opus 4.6 (Thinking) and GPT-OSS 120B
   (Medium).
 - From 1.4.2, every `session/new` and `session/load` carries
-  `_meta.antigravity.disabledTools: ["run_workflow"]`. Without it the agent
-  writes `skills/system/run-workflow/SKILL.md` into the project.
+  `_meta.antigravity.disabledTools: ["run_workflow", "invoke_subagent"]`.
+  Without the first the agent writes `skills/system/run-workflow/SKILL.md`
+  into the project; the second replaces its subagents with Boite's, and the
+  agent then registers no browser subagent and its swarm orchestrator has no
+  way to add workers. A release before 1.4.2 takes no `_meta` and keeps both.
 - The `model` option lists each family once (`gemini-3.8-flash`), and Gemini's
   thinking is a `thinking_level` option of category `thought_level` (low,
   medium, high), so Boite shows it as that model's effort; Claude and GPT have

@@ -4,7 +4,7 @@
  * login all use.
  */
 import type { Implementation } from '@agentclientprotocol/sdk/unstable';
-import type { ProviderDescriptor } from '@boite/contracts';
+import type { ProviderDescriptor, ThreadContextMode } from '@boite/contracts';
 import pkg from '../../../package.json';
 import { ANTIGRAVITY_CLIENT_INFO, antigravitySessionMeta, isAntigravity } from '../antigravity.ts';
 
@@ -20,14 +20,15 @@ export function acpClientInfo(provider: ProviderDescriptor | undefined): Impleme
   return provider !== undefined && isAntigravity(provider) ? { ...ANTIGRAVITY_CLIENT_INFO } : { name: CLIENT_NAME, version: pkg.version };
 }
 
-/** What a `session/new` or `session/load` adds for this agent, given its `initialize` answer: spread into the params. */
+/** What a `session/new` or `session/load` adds for this agent, given its `initialize` answer and the thread's context mode: spread into the params. */
 export function acpSessionMeta(
   provider: ProviderDescriptor | undefined,
   init: { agentInfo?: { version?: unknown } | null },
+  mode?: ThreadContextMode | null,
 ): { _meta?: Record<string, unknown> } {
   if (provider === undefined || !isAntigravity(provider)) return {};
   const version = init.agentInfo?.version;
-  const meta = antigravitySessionMeta(typeof version === 'string' ? version : null);
+  const meta = antigravitySessionMeta(typeof version === 'string' ? version : null, mode);
   return meta === undefined ? {} : { _meta: meta };
 }
 export const MINUTE_MS = 60_000;

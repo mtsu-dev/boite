@@ -8,7 +8,6 @@
 import {
   browserActionError,
   browserCookiesError,
-  browserProfileIdError,
   browserPresetSize,
   browserProfilesOf,
   DEFAULT_BROWSER_PROFILE,
@@ -43,19 +42,19 @@ import { TabRecorder } from './browser/recorder.ts';
 import { freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
 import { BrowserHost } from './browser/host.ts';
 import { BrowserEngines } from './browser/engines.ts';
-import { addProfile, profileName, pruneProfiles } from './browser/profiles.ts';
+import { addProfile, importedProfile, profileName, pruneProfiles } from './browser/profiles.ts';
 import { RemoteDrive, type StreamHandle, type StreamPeer } from './browser/remote-drive.ts';
 import { shrunkScreenshot } from './browser/shrink.ts';
 import type { Engine, Tab } from './browser/types.ts';
 import { SETTLED_VIEWPORT_SCRIPT } from './browser/scripts.ts';
 import { screenTurns, takeTurn } from './browser/frames.ts';
-import { setAppearance, setViewport } from './browser/view-settings.ts';
+import { givenBack, setAppearance, setViewport } from './browser/view-settings.ts';
 import { automate, awaitDocument, documentToken, PAGE_ACTIONS, settleLoaded } from './browser/automation.ts';
 import { pageFrames } from './browser/page-frames.ts';
 import { readsConsole } from './browser/page-runtime.ts';
 import { sleepState, TabSleep } from './browser/sleep.ts';
 import { TabsJoining } from './browser/joining.ts';
-import { BrowserPopups, type PopupTarget } from './browser/popups.ts';
+import { BrowserPopups } from './browser/popups.ts';
 import { BrowserDownloads } from './browser/downloads.ts';
 import { BrowserRecipes } from './browser/recipes.ts';
 import { historyChallenge, settleChallenge } from './browser/challenge.ts';
@@ -127,7 +126,7 @@ export class AgentBrowser {
   readonly #popups = new BrowserPopups(this.joining, {
     tabAt: (engine, targetId) => this.#tabAt(engine, targetId),
     full: threadId => this.#full(threadId) !== null,
-    attach: (engine, threadId, targetId, url) => this.#attach(engine, threadId, targetId, url),
+    attach: (engine, threadId, targetId, url, ready) => this.#attach(engine, threadId, targetId, url, null, undefined, ready),
   });
   #announce = new Map<ThreadId, ReturnType<typeof setTimeout>>();
   #closed = false;
@@ -158,7 +157,7 @@ export class AgentBrowser {
       evaluate: (tab, expression, timeoutMs) => this.#evaluate(tab, expression, timeoutMs),
       send: (tab, method, params) => this.#send(tab, method, params),
       screen: (tab, run, strict) => this.#screen(tab, run, strict),
-      resize: (tab, size) => this.#resize(tab, size),
+      resize: (tab, size, sizing, follow) => this.#resize(tab, size, sizing, follow),
       use: (tab, run) => this.#sleep.use(tab, run),
     });
   }
@@ -259,7 +258,7 @@ export class AgentBrowser {
 
   /** Pages that open a window (a sign-in popup) are adopted as tabs of the same conversation. */
   #targets(engine: Engine): void {
-    engine.cdp.on('Target.targetCreated', params => void this.#popups.adopt(engine, params.targetInfo as PopupTarget));
+    this.#popups.watch(engine);
     engine.cdp.on('Target.targetDestroyed', params => this.#gone(engine, String(params.targetId)));
     engine.cdp.on('Target.targetInfoChanged', params => this.#info(engine, params.targetInfo as { targetId: string; url: string; title: string }));
     engine.cdp.on('Target.targetCrashed', params => this.#crashed(this.#tabAt(engine, String(params.targetId)), String(params.status ?? 'unknown').slice(0, 40)));
@@ -269,11 +268,11 @@ export class AgentBrowser {
 
   // ---------- tabs ----------
 
-  async #attach(engine: Engine, threadId: ThreadId, targetId: string, url: string, running: Running | null = null, replacing?: Tab): Promise<Tab> {
+  async #attach(engine: Engine, threadId: ThreadId, targetId: string, url: string, running: Running | null = null, replacing?: Tab, ready?: () => void): Promise<Tab> {
     const { sessionId } = await engine.cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
     const tab: Tab = {
       id: replacing?.id ?? `browser:${crypto.randomUUID()}`, threadId, engine, targetId, sessionId, url, title: replacing?.title ?? '', titled: 0,
-      viewport: null, colorScheme: 'system', diagnostics: [], dropped: 0, history: [], requests: new Map(), loading: new Map(), network: null,
+      viewport: null, sizing: 'free', fitted: replacing?.fitted ?? null, colorScheme: 'system', diagnostics: [], dropped: 0, history: [], requests: new Map(), loading: new Map(), network: null,
       recorder: null, discarded: false, frame: null, screen: screenTurns(), off: [], frames: new Set(), acting: false, actor: null, stuck: null, sleep: sleepState(!engine.hosted),
       page: {
         session: sessionId,
@@ -298,6 +297,7 @@ export class AgentBrowser {
     on('Page.frameDetached', params => { if (params.reason !== 'swap') tab.frames.delete(String(params.frameId)); });
     // Before its first request: the page, its workers and its requests say what a browser with a window says.
     if (engine.identity) await engine.cdp.send('Emulation.setUserAgentOverride', { userAgent: engine.identity.userAgent, userAgentMetadata: engine.identity.metadata }, sessionId).catch(() => {});
+    ready?.();
     // Only `browser network` reads response bodies (`Network.getResponseBody`): until it starts, Chromium keeps none for this tab.
     await Promise.all([
       engine.cdp.send('Page.enable', {}, sessionId).then(() => engine.cdp.send('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId).catch(() => {})),
@@ -316,7 +316,7 @@ export class AgentBrowser {
     // Archived while it attached: the same, since the archive closed only the tabs it found.
     try {
       if (replacing) {
-        if (replacing.viewport) await this.#resize(tab, replacing.viewport);
+        if (replacing.viewport || replacing.sizing !== 'free') await this.#resize(tab, replacing.viewport, replacing.sizing);
         if (replacing.colorScheme !== 'system') await setAppearance(tab, replacing.colorScheme);
         await this.#navigate(tab, replacing.url || 'about:blank', true);
       }
@@ -565,7 +565,7 @@ export class AgentBrowser {
         const blocking: BrowserBlockingCommand | null = current
           ? { action: current.action, ...(current.tabId ? { tabId: current.tabId } : {}), step: current.step, startedAt: current.startedAt, stepStartedAt: current.stepStartedAt }
           : null;
-        return { value: { available, hosted: this.#host.attached, machine: this.#machine, ...(available ? {} : { reason: found.reason }), tabs: this.#list(threadId), ...(blocking ? { blocking } : {}) } };
+        return { value: { available, hosted: this.#host.attached, machine: this.#machine, ...(available ? {} : { reason: found.reason }), ...(found.path && !this.#host.attached ? { browser: this.#engines.described(found.path) } : {}), tabs: this.#list(threadId), ...(blocking ? { blocking } : {}) } };
       }
       case 'profiles': {
         const { profiles, defaultId } = browserProfilesOf(this.#core.settings.get());
@@ -680,8 +680,8 @@ export class AgentBrowser {
 
   #send(tab: Tab, method: string, params: Record<string, unknown> = {}) { return tab.engine.cdp.send(method, params, tab.sessionId); }
 
-  #resize(tab: Tab, size: Tab['viewport']): Promise<void> {
-    return this.#screen(tab, () => setViewport(tab, size), true);
+  #resize(tab: Tab, size: Tab['viewport'], sizing: Tab['sizing'], follow = false): Promise<void> {
+    return this.#screen(tab, () => setViewport(tab, size, sizing, follow), true);
   }
 
   /** Waits for the page's viewport to hold its size; a page that cannot answer is left as it is. */
@@ -709,14 +709,15 @@ export class AgentBrowser {
       case 'evaluate': return done(await this.#evaluate(tab, action.expression, 30_000));
       // The page takes a few frames to reach a new size: the next command meets it laid out.
       case 'resize':
-        await this.#resize(tab, { width: action.width, height: action.height });
+        await this.#resize(tab, { width: action.width, height: action.height }, 'pinned');
         this.#remote.stale(tab); await this.#settle(tab); return done();
+      // The agent gives the page back to its viewers, who fit it again: meanwhile the size one last fitted it to, else the window's.
       case 'reset-viewport':
-        await this.#resize(tab, null);
+        await this.#resize(tab, ...givenBack(tab));
         this.#remote.stale(tab); await this.#settle(tab); return done();
       case 'preset': {
         const size = browserPresetSize(action.preset, action.orientation);
-        await this.#resize(tab, size);
+        await this.#resize(tab, size, 'pinned');
         this.#remote.stale(tab);
         await this.#settle(tab);
         return done(size);
@@ -808,20 +809,7 @@ export class AgentBrowser {
     const problem = browserCookiesError(cookies);
     if (problem) throw refused(problem);
     if (this.#closed) throw refused('the core is shutting down');
-    const id = profile.id;
-    if (id === PRIVATE_BROWSER_PROFILE) throw refused('a private tab keeps nothing: copy sign-ins into a named profile or the default one');
-    if (id !== DEFAULT_BROWSER_PROFILE) {
-      const idProblem = browserProfileIdError(id);
-      if (idProblem) throw refused(idProblem);
-      const settings = this.#core.settings.get(), { profiles } = browserProfilesOf(settings);
-      if (!profiles.some(known => known.id === id)) {
-        const wanted = typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : id;
-        const taken = new Set(profiles.map(known => known.name.toLowerCase()));
-        let name = wanted;
-        for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${wanted} ${n}`;
-        this.#core.settings.set({ browserProfiles: [...profiles, { id, name }] });
-      }
-    }
+    const id = importedProfile(this.#core, profile);
     this.#watch();
     const engine = await this.#engines.get(id);
     clearTimeout(engine.idle);

@@ -6,11 +6,9 @@ export const fr: Translation = {
     heading: 'Nouvelles de Boite',
     unreadOne: 'Nouvelles de Boite, 1 non lue',
     unreadMany: 'Nouvelles de Boite, {count} non lues',
-    unread: 'non lue',
     blocked: 'Votre organisation a désactivé les vérifications de mises à jour, donc Boite ne récupère pas ces messages.',
     failed: 'Impossible de vérifier les nouveaux messages. Les derniers reçus sont affichés.',
     open: 'En savoir plus',
-    earlier: 'Nouvelles précédentes ({count})',
-    fewer: 'Afficher moins',
+    dismiss: 'Ignorer',
   },
 };

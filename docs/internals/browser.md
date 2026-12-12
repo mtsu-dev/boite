@@ -34,6 +34,19 @@ Chrome says "Google Chrome", and it never updates, so it falls behind the
 version every other visitor of a site runs. Both are things a bot check reads.
 A machine meant to browse the public web installs Chrome stable.
 
+`browser status` names the browser found (`browser`: its path, then the brand
+and full version its client hints give, once a launch has read them;
+`browserBrand` in `browser/chromium.ts`). One that names only "Chromium", as
+Chrome for Testing and Chromium builds do, gets a warning in the log when its
+identity is read, a second line in `browser status`, and the same sentence
+after the note of a Cloudflare or Akamai refusal page (`withBrowserAdvice` in
+`browser/challenge.ts`): some sites refuse it, and Chrome stable, once
+installed, is used unless `BOITE_BROWSER` names another.
+
+The core never passes `--no-sandbox`. Chrome refuses to start as root without
+it, so a browser that runs with it was given it by a wrapper on `PATH` or by
+the executable `BOITE_BROWSER` names.
+
 `BOITE_BROWSER` names the executable instead, and is then the only place
 looked at. It names the browser of the Chrome engine only: while the desktop
 app hosts a profile ([Engine of a profile](#engine-of-a-profile)) the core looks
@@ -117,9 +130,16 @@ throwaway browser started for it: the user agent without `Headless`, and the
 client hints (`navigator.userAgentData`, the `Sec-CH-UA-*` headers) from a
 `file:` page, the secure context they need. It took about 2 seconds on M2 and
 is read again when the executable changes. Every browser then starts with
-`--user-agent`, which covers its pages, workers, popups and every request, and
-each tab gets the same user agent and the high-entropy client hints through
-`Emulation.setUserAgentOverride`: the flag alone empties those. The browser
+`--user-agent`, which gives every request, workers' included, the windowed
+user agent, and each tab gets the same user agent and the high-entropy client
+hints through `Emulation.setUserAgentOverride`: the flag alone sends those as
+empty strings, `Sec-CH-UA-Platform-Version: ""` where Chrome with a window
+sends `"19.0.0"` (measured on 2026-12-09 with Chrome stable 158 and Chrome for
+Testing 156 and 158 on Windows). On Linux, Chrome with a window sends `""` for
+the platform version too (`GetPlatformVersion` in Chromium's
+`components/embedder_support/user_agent_utils.cc`), so a check that must tell
+the two apart on every system reads `Sec-CH-UA-Full-Version-List`, which the
+flag alone sends empty. The browser
 also runs with `--disable-blink-features=AutomationControlled`, which leaves
 `navigator.webdriver` false, `--test-type`, which hides the warning bar that
 flag adds and that took 56 pixels of the page, and `--screen-info`: a page
@@ -127,6 +147,40 @@ sees a screen of 1920 × 1080 CSS pixels, as Chrome 157 divides the flag's size
 by the forced scale twice (`{7680x4320}` at a scale of 2, `{1920x1080}` at 1).
 A browser whose identity cannot be read starts as it is, with a warning in the
 log. A page check of `boite view` skips the read.
+
+A window a page opens, which joins that page's conversation as a tab, is a
+target the core attaches to after
+Chrome announced it, and its first request used to leave before its override:
+on 2026-12-09, with Chrome for Testing 156 and 158 on Windows, a sign-in window
+a script opened sent the high-entropy hints as `""` to a site that had asked
+for them, or `HeadlessChrome` without `--user-agent`; Chrome stable 158 won
+that race in the same runs, but nothing made it win. The core's own browser
+now auto-attaches to every new page with `waitForDebuggerOnStart`
+(`Target.setAutoAttach` in `browser/engines.ts`), so Chrome holds the page
+before its first request. When a conversation's tab opened it,
+`browser/popups.ts` sends that profile's override on the session that holds
+it, then `Runtime.runIfWaitingForDebugger`, without waiting for either answer:
+Chrome applies a session's commands in the order they arrive. That session
+stays until the window's own tab has the same override, then detaches. Any
+other new page, the core's own tabs included, goes on at once. Nothing on that
+path may wait: the page that opened the window is stopped too, its
+`window.open` returning only once the window goes on, and a window that a link
+opens in a new process answers no command before it goes on. Such a window,
+`target=_blank` without an opener, began its navigation in the browser before
+the hold: its first request has the override's user agent but the client hints
+Chrome computed before it, empty high-entropy hints under `--user-agent`
+(measured the same day); its later requests have the override's.
+
+Measured the same day through the core against a header capture, the first
+request of a page sent by Chrome stable 158 matched Chrome 158 with a window
+header for header. Chrome for Testing 158 differed only in its brand list
+(`"Not.A/Brand";v="24", "Chromium";v="158"`, without `"Google Chrome"`), and
+Chrome for Testing 156 also in its version and in `Accept-Language`, which
+lists only the system's language (`fr-FR,fr;q=0.9`, no `en-US` and `en`) and,
+headless, comes earlier among the headers. A dedicated worker's script request
+sends `User-Agent` in another place among its headers than Chrome with a
+window, under every browser the core drives: an effect of the override, left
+as it is.
 
 Settings > Browser has a User-Agent editor on each custom profile whose engine
 is Chrome ([Engine of a profile](#engine-of-a-profile)). Leave it empty for the
@@ -912,9 +966,54 @@ The core invalidates old frame IDs during the switch. Document loading, main
 document HTTP errors and script failures are tracked by navigation separately
 from the stream.
 
-Each viewer fits the picture to the space available. **Display** sends
-`viewport` when the user selects a size, including **Fit this screen**. That
-size is shared with the agent and every viewer.
+Each viewer fits the picture to the space available. The page's size is shared
+with the agent and every viewer, and each frame says who holds it
+(`RemoteBrowserFrame.sizing`, also in the stream's `page` message): `free`
+while nobody does, `fit` once a viewer fitted it to its panel, `pinned` once
+someone chose a size. A viewer gives a page that is not `pinned` the size of
+its panel in CSS pixels, from 240 to 3840 (`viewport` with `fit: true` and
+`follow: true`): when its view opens, once its panel's size has held for 250 ms
+(never during a drag), and when the page becomes `free` again. The core drops
+such a follow when the page is `pinned` by the time it arrives or by the time
+its resize's turn comes (resizes take turns in the order they were asked), so
+a view that had not yet heard of the agent's or another viewer's chosen size
+does not undo it. It never answers a change of
+the page: when the page becomes `fit` through another viewer, it counts its own
+panel as followed, so two viewers do not resize the page back and forth and
+the last that acts keeps it. A panel not laid out yet sends nothing; an
+enlarged preview (`zoom > 0`) suspends following until **Fit** comes back. On
+a touch screen the keyboard and a folding address bar change the screen's
+height (`visualViewport`): a panel whose height alone changes with it is not
+followed, while a turn (a new width) or the app's own layout on an unchanged
+screen is. A closing view leaves the page at its size.
+
+A size, an address, history or a reload sent from a view retires on the
+agent's machine every frame of the tab that came before; the page comes again
+on the stream once it is drawn at its new size or address. Until then the view
+counts the frame it showed when the input left as retired (`RemoteBrowser.svelte`):
+its screen takes no tap and queued input aimed at it is dropped, where a tap on
+it would have been refused with "refresh the live browser". A follow sent as a
+view opens makes that gap right when a person may tap, which the desktop check
+in `tests/e2e/agent-browser-core.test.ts` first met on a Windows runner.
+
+**Display** sends `viewport` without `fit` when the user picks a size (a
+device, its width and height, or **Rotate**), and `reset-viewport` for
+**Restore the browser window’s size**: both pin the page, and viewers leave it
+alone. **Fit this screen** sends `viewport` with `fit: true` alone, which
+applies even to a pinned page, and is pressed
+while the page follows. The agent's `resize` and `preset` pin the page; its
+`reset-viewport` gives it back `free`, at the size a viewer last fitted it to
+(else the browser window's) until its viewers fit it again. The core keeps
+`sizing` and the last fitted size on the tab beside its viewport and
+appearance (`browser/view-settings.ts`), across a profile switch, until the
+tab closes: a view opened again finds the page as it was left. A core from
+before `sizing` sends no `sizing`, and its viewers leave its page's size alone.
+
+A resize while the agent acts holds nothing: it waits for a screen turn like a
+capture, so a capture in progress finishes at the old size and the next one
+has the new size. Element refs name DOM elements and survive it; a responsive
+page may lay itself out again, which the next snapshot shows, and a click
+checks that the native pointer reached its element before it presses.
 
 The core pushes the page to each viewer, the way T3 Code's server browser
 does ([pingdotgg/t3code](https://github.com/pingdotgg/t3code), MIT License;
@@ -1150,9 +1249,14 @@ and through the DOM when a button is drawn over the frame. The desktop app's
 relay of frames is not covered.
 `tests/e2e/agent-browser-core.test.ts` runs the whole path on a real core: the
 owner's desktop at 1280 × 900 and a paired phone at 390 × 844 reveal a
-background page and tap it. Both views get pictures over the stream without
-changing the page size when their own view opens. `browser-remote.test.ts`
-covers the same views on the fake client.
+background page and tap it. Both views get pictures over the stream; the
+desktop's view gives the page nobody sized the size of its panel, and the
+phone's follows the agent's preset. `browser-remote.test.ts`
+covers the same views on the fake client, and `RemoteBrowser.fit.test.ts` the
+rule for following a panel: once its size holds, not a size someone chose,
+two views that do not answer each other (another view's **Fit this screen**
+included), a phone keyboard, preview zoom, a
+panel not laid out or outside 240 to 3840, and a view that closes.
 `browser-push-stream.test.ts` plays Chromium's screencast against the stream:
 the still that opens it, acknowledgements held to the pace and let go at once
 by input, then held to the driven pace for a second, smaller pictures only
@@ -1168,7 +1272,14 @@ nothing yet takes input, a held acknowledgement holds the next pictures back,
 the stream ends with the tab, the subscription or the connection,
 `browser.remoteFrame` still answers a client from before the stream beside it,
 and a phone paired with another machine of the group is pushed the frames
-through that machine's relay. `ws-client.test.ts` checks the binary socket
+through that machine's relay. Its pages also say who holds the page's size,
+even when the size stays: a viewer's fit, the agent's `resize` and `preset`
+and a viewer's chosen size or reset, which pin it, a `fit` other than `true`
+and a `follow` without it refused, a view's follow that arrives once the agent
+pinned the page, or while the agent's preset is still resizing it, dropped, and
+the agent's `reset-viewport`, which gives the page
+back free at the size the viewer last fitted or followed. `browser-sharing.test.ts` checks that a chosen size stays pinned
+across a profile switch. `ws-client.test.ts` checks the binary socket
 that relay opens. In the UI, `RemoteBrowser.test.ts` and `client.test.ts`
 check the canvas, the decode of one picture at a time and the return to
 polling on a core that announces no stream.
@@ -1179,7 +1290,8 @@ step, pictures a second, bytes, processor and memory at each panel size and
 density, through the group's relay, and with `--shapes` the proportions of
 every picture painted across resizes, Display sizes, two viewers, zoom,
 density, scrolling, a new document, a woken tab and a reconnected stream.
-Results: `bench/results/2026-12-07-server-browser.md`.
+Results: `bench/results/2026-12-07-server-browser.md`; at the size of the
+panel instead of the window's, `bench/results/2026-12-09-server-browser-fit.md`.
 The same tests pass on the Linux, Windows and macOS CI jobs. Reading a
 WebView2 profile's cookies in the Windows shell is covered by unit tests of
 the bridge with the shell stubbed, not by a run on Windows.

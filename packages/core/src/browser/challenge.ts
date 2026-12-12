@@ -15,6 +15,7 @@ import type { BrowserReply } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { Tab } from './types.ts';
 import { retitle } from './page-events.ts';
+import { browserBrand, vendorlessAdvice, type BrowserIdentity } from './chromium.ts';
 
 /** What the wait needs of a tab: an evaluation in its top document and DevTools input. */
 export interface ChallengePage {
@@ -249,7 +250,13 @@ export async function settleChallenge(tab: Tab, evaluate: ChallengePage['evaluat
   // Viewers hear the page the check gave way to before the agent's answer.
   changed();
   logs.debug(`browser tab ${tab.id} met ${outcome.vendor}'s check: ${outcome.note}`, { source: 'browser', event: 'browser.challenge', threadId: tab.threadId, durationMs: outcome.ms, data: { vendor: outcome.vendor, kind: outcome.kind, passed: outcome.passed, clicked: outcome.clicked } });
-  return { note: outcome.note };
+  return { note: outcome.kind === 'blocked' ? withBrowserAdvice(outcome.note, tab.engine.identity) : outcome.note };
+}
+
+/** A refusal of a browser that names no vendor, as Chrome for Testing does, says so and what the owner can install. */
+export function withBrowserAdvice(note: string, identity: BrowserIdentity | null): string {
+  const brand = identity && browserBrand(identity);
+  return brand && !brand.vendor ? `${note}; ${vendorlessAdvice(brand)}` : note;
 }
 
 /** The reply of a back, forward or reload with the note of the check its page asked for, after the action's own. */

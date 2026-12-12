@@ -22,8 +22,8 @@ import type { Choice, Store } from './store.svelte';
 
 /**
  * From here a compaction pays for itself: it leaves about 21k tokens (the
- * 2026-11-15 trial behind the core's `COLD_WAKE`, which uses the same size),
- * so a smaller conversation has little left to cut.
+ * 2026-11-15 trial behind a mochi's cold wake), so a smaller conversation has
+ * little left to cut.
  */
 export const COLD_RESUME_TOKENS = 60_000;
 

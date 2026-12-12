@@ -3,7 +3,7 @@
   import { secureId } from '../../lib/secure-id';
   import { onMount, untrack } from 'svelte';
   import { Dices, ImagePlus, Lock, Palette, RotateCcw } from '@lucide/svelte';
-  import { AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, type AgentProfile, type AgentRights as Rights, type AgentSelection as ExecutionSelection, type RpcParams } from '@boite/contracts';
+  import { AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES, isAgentPicture, joinMergedInstructions, mergedInstructionsParts, type AgentProfile, type AgentRights as Rights, type AgentSelection as ExecutionSelection, type RpcParams } from '@boite/contracts';
   import { agentPictures, pictureDataUrl } from '../../lib/agent-pictures.svelte';
   import { Autosave, TYPING_MS } from '../../lib/autosave.svelte';
   import { fill, strings } from '../../lib/strings';
@@ -27,6 +27,7 @@
   import AgentWhenItWrites from './AgentWhenItWrites.svelte';
   import AgentRights from './AgentRights.svelte';
   import AgentProjectPicker from './AgentProjectPicker.svelte';
+  import AgentDomains from './AgentDomains.svelte';
   import type { PickerProject } from '../../lib/agent-project-picker';
 
   /**
@@ -34,12 +35,14 @@
    * every change saves by itself. An agent's model, effort and permissions are edited beside it in
    * `AgentRuntimeSettings`, which owns the allowed routes.
    */
-  let { view, record = null, embedded = false, ondone, oncancel }: {
+  let { view, record = null, embedded = false, ondone, oncancel, onnotebook }: {
     view: AgentsView;
     record?: AgentProfile | null;
     embedded?: boolean;
     ondone: (agent: AgentProfile) => void;
     oncancel: () => void;
+    /** A merged mochi's domain card leads to its notebook in the brain. */
+    onnotebook?: (names: string[]) => void;
   } = $props();
   const initial = untrack(() => ({ record }));
   const profile = initial.record;
@@ -59,6 +62,16 @@
   let name = $state(profile?.name ?? '');
   let domain = $state(profile?.domain ?? '');
   let instructions = $state(profile?.instructions ?? '');
+  /**
+   * A merged mochi's instructions start with what Boite wrote at the merge: who it is and each domain's notebook.
+   * The field holds what the owner writes for every domain after it, and Boite's start stays folded below, read
+   * only; the mochi still reads both, as one text. Instructions that no longer start that way show whole.
+   */
+  const mergeText = profile ? mergedInstructionsParts(profile.instructions) : null;
+  let ownRules = $state(mergeText?.own ?? '');
+  /** Its domains as `AgentDomains` read them: a mochi merged on another machine has them without Boite's start. */
+  let domainCount = $state(0);
+  const merged = $derived(mergeText !== null || domainCount > 0);
   /**
    * The machine a new agent lives on. Agents belong to one core: its accounts, memory and planned
    * tasks stay there. A new one starts on the group's Bots machine while it is connected, else on
@@ -331,8 +344,17 @@
       </div>
     {/if}
 
-    {#if embedded}<label class="agent-field">{labels.domain}<input bind:value={domain} maxlength="500" placeholder={labels.rolePlaceholder} readonly={!!builtin} class:agent-locked-field={!!builtin} data-testid="agent-domain" /></label>{/if}
-    <label class="agent-field"><span>{creating ? labels.whatItDoes : labels.instructions}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin} class:agent-locked-field={!!builtin} data-testid="agent-instructions"></textarea></label>
+    {#if embedded}<label class="agent-field">{#if merged}<span>{labels.domain}<small class="hint">{labels.roleHint}</small></span>{:else}{labels.domain}{/if}<input bind:value={domain} maxlength="500" placeholder={labels.rolePlaceholder} readonly={!!builtin} class:agent-locked-field={!!builtin} data-testid="agent-domain" /></label>{/if}
+    {#if embedded && profile}<AgentDomains {view} agentId={profile.id} onlist={list => { domainCount = list.domains.length; }} {onnotebook} />{/if}
+    {#if mergeText}
+      <label class="agent-field"><span>{labels.commonRules}<small class="hint">{labels.commonRulesHint}</small></span><textarea bind:value={() => ownRules, value => { ownRules = value; instructions = joinMergedInstructions(mergeText, value); }} rows="4" maxlength={32000 - mergeText.boite.length - 2} data-testid="agent-instructions"></textarea></label>
+      <details class="agent-merge-text" data-testid="agent-merge-text">
+        <summary class="hint">{labels.mergeText}</summary>
+        <pre>{mergeText.boite}</pre>
+      </details>
+    {:else}
+      <label class="agent-field"><span>{creating ? labels.whatItDoes : merged ? labels.commonRules : labels.instructions}{#if creating}<span class="hint">{labels.whatItDoesHint}</span>{:else if merged}<small class="hint">{labels.commonRulesHint}</small>{/if}</span><textarea bind:value={instructions} rows="4" maxlength="32000" placeholder={labels.instructionsPlaceholder} readonly={!!builtin} class:agent-locked-field={!!builtin} data-testid="agent-instructions"></textarea></label>
+    {/if}
     {#if builtin}<p class="hint agent-locked" data-testid="agent-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.builtin.locked}</p>{/if}
     <!-- The projects it looks after: it follows their threads, starts new ones and answers for them. -->
     <AgentProjectPicker machines={projectMachines} bind:projectIds onchange={() => edited()} />

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { DEFAULT_DELEGATION_CONFIG, LIGHT_TOOLS, TOOL_FREE_CONTEXT } from '@boite/contracts';
 import { waitFor } from './harness.ts';
-import { answerEach, calls, claudeThread, harness, runTurn, scripted, useClaudeHarness } from './fixtures/claude-query.ts';
+import { answerEach, calls, claudeThread, expectNativeTools, harness, runTurn, scripted, useClaudeHarness } from './fixtures/claude-query.ts';
 import { thrown } from './settle.ts';
 
 useClaudeHarness();
@@ -41,9 +41,13 @@ test('a light child starts with its brief, its hooks and a few tools; a plain on
     type: 'http', url: expect.stringContaining('/mcp/lazy/'), headers: { Authorization: 'Bearer ${BOITE_AGENT_TOKEN}' },
   });
 
+  // The same native tools stay off in the parent and in every kind of child.
+  expectNativeTools(calls[0]!.options);
+
   const { child, call } = await spawn('light', 'light');
   expect(child.contextMode).toMatchObject({ label: 'light', instructions: false, guides: false, mcp: false, hooks: true });
-  expect(call.options).toMatchObject({ tools: [...LIGHT_TOOLS], strictMcpConfig: true, mcpServers: {}, disallowedTools: ['Agent', 'Task', 'Workflow'] });
+  expect(call.options).toMatchObject({ tools: [...LIGHT_TOOLS], strictMcpConfig: true, mcpServers: {} });
+  expectNativeTools(call.options);
   expect(call.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', BOITE_CONTEXT: 'light', BOITE_GUIDES: '0', BOITE_TEST_CONTEXT_KEEP: 'kept' });
   // The user's settings stay: their hooks still guard the child and their compaction window applies.
   expect(call.options.settingSources).toEqual(['user', 'project', 'local']);
@@ -58,6 +62,7 @@ test('a light child starts with its brief, its hooks and a few tools; a plain on
   const plain = await spawn('plain');
   expect(plain.child.contextMode).toBeUndefined();
   expect(plain.call.options.tools).toBeUndefined();
+  expectNativeTools(plain.call.options);
   expect(plain.call.options.strictMcpConfig).toBeUndefined();
   expect(plain.call.options.mcpServers).toHaveProperty('boite-managed-managed-fixture');
   expect(plain.call.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '0', BOITE_GUIDES: '1', BOITE_CONTEXT: 'profile-context', BOITE_TEST_CONTEXT_KEEP: 'kept' });
@@ -85,6 +90,7 @@ test('a neutral child with rules runs no user hook, keeps every tool and reads t
   expect(child.contextMode).toEqual({ label: 'custom', instructions: false, guides: false, mcp: true, hooks: false, tools: null, rules });
   expect(call.options.settings).toMatchObject({ disableAllHooks: true });
   expect(call.options.tools).toBeUndefined();
+  expectNativeTools(call.options);
   expect(call.options.strictMcpConfig).toBeUndefined();
   expect(call.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', BOITE_GUIDES: '0', BOITE_CONTEXT: 'custom', BOITE_TEST_CONTEXT_KEEP: 'kept' });
   expect(call.prompts[0]!.startsWith('Rules for this conversation')).toBe(true);

@@ -229,7 +229,7 @@
     min-height: 0;
   }
 
-  .views { margin: 0 10px; border-bottom: 1px solid transparent; transition: border-color var(--motion-duration) var(--motion-curve); }
+  .views { margin: 0 8px; border-bottom: 1px solid transparent; transition: border-color var(--motion-duration) var(--motion-curve); }
   .scroll {
     flex: 1;
     min-height: 0;
@@ -246,8 +246,8 @@
     /* Shorter on top: the head's tools sit right above, and a deeper fade
        there opened a wider gap under them than between them and the switch. */
     --fade-top: 3px;
-    /* The last card ends on the list's own inset, the same 6 px as its sides: no dead room over the limits line. */
-    padding: var(--fade-top) 6px 6px;
+    /* Symmetric 8 px sides in the mobile drawer; on desktop the frame gap provides the right inset. */
+    padding: var(--fade-top) 8px 6px;
     /* A row the keyboard reaches scrolls clear of both fades, never read through one. */
     scroll-padding-block: calc(var(--fade-top) + 4px) calc(var(--row) + 4px);
     display: flex;
@@ -280,6 +280,12 @@
     /* Up to the window's top (App.svelte pulls it over the bar's band), its
        head in that band, level with the main column's title. */
     .rail { padding-top: 6px; }
+    /* The body's frame gap already separates the rail from the card beside it:
+       keep the same `--frame-gap` on the window's left edge and zero on the right. */
+    .views { margin: 0 0 0 var(--frame-gap); }
+    .scroll { padding: var(--fade-top) 0 6px var(--frame-gap); }
+    .scroll::-webkit-scrollbar { width: 6px; }
+    .scroll::-webkit-scrollbar-thumb { border-width: 1px; }
     .agents-rail .views.scrolled { border-bottom-color: var(--color-border); }
     .rail {
       --slide-room: calc(var(--sidebar-width) + var(--frame-gap));

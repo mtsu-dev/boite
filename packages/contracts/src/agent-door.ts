@@ -138,8 +138,12 @@ export interface AgentMove {
 /** What `agent.done` answers: when the thread goes to Done. */
 export interface AgentDone {
   threadId: ThreadId;
-  /** `turn-end`: a turn runs and Done waits for it to end. `done`: the thread is in Done now. */
-  when: 'turn-end' | 'done';
+  /**
+   * `turn-end`: a turn runs and Done waits for it to end, then for the user to
+   * read the answer when they have not yet. `read`: Done waits for the user to
+   * read the agent's last answer. `done`: the thread is in Done now.
+   */
+  when: 'turn-end' | 'read' | 'done';
 }
 
 export interface AgentDoorRpcMethods {

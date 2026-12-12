@@ -17,7 +17,9 @@ test('owner controls consent on desktop and phone; captures both layouts', async
   await page.waitFor(`document.querySelector('[data-testid="onboarding-next"]')`);
   await page.click('[data-testid="onboarding-dot-privacy"]');
   await page.waitFor(`document.querySelector('[data-testid="onboarding-telemetry-enhanced"]')`);
-  expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice"]').textContent`)).toContain('without an installation ID');
+  expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice"]').textContent`)).toContain('Your choice is counted anonymously (except turning analytics off).')
+  // Deal, then the basic counters, then the small Off button, then what the choice sends.
+  expect(await page.evaluate(`['enhanced', 'basic', 'off'].map(id => document.querySelector('[data-testid="onboarding-telemetry-' + id + '"]')).concat(document.querySelector('[data-testid="telemetry-choice-notice"]')).every((node, i, all) => i === 0 || all[i - 1].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)`)).toBe(true);;
   await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.timeline === document.timeline && a.effect?.getTiming().iterations !== Infinity).map(a => { a.finish(); return a.finished.catch(() => {}); })])`);
   await page.screenshot(join(import.meta.dir, '.artifacts/onboarding-telemetry-desktop.png'));
   // Consent sits in the middle of the panel's height: no blank strip under the last action that is not also above the first line.
@@ -32,8 +34,8 @@ test('owner controls consent on desktop and phone; captures both layouts', async
   await page.click('[data-testid="onboarding-locale-fr"]');
   await page.click('[data-testid="onboarding-dot-privacy"]');
   await page.waitFor(`document.querySelector('[data-testid="onboarding-telemetry-enhanced"]')`);
-  await page.waitFor(`document.querySelector('[data-testid="telemetry-choice-notice"]')?.textContent.includes("sans identifiant d'installation")`);
-  expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice"]').textContent`)).toContain("sans identifiant d'installation");
+  await page.waitFor(`document.querySelector('[data-testid="telemetry-choice-notice"]')?.textContent.includes('sauf pour le refus')`);
+  expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice"]').textContent`)).toContain('Votre choix est compté anonymement (sauf pour le refus).');
   await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.timeline === document.timeline && a.effect?.getTiming().iterations !== Infinity).map(a => { a.finish(); return a.finished.catch(() => {}); })])`);
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   expect(await page.evaluate(`(() => { const panel = document.querySelector('[data-testid="onboarding"] .panel').getBoundingClientRect(); const row = document.querySelector('[data-testid="onboarding-telemetry-enhanced"]').getBoundingClientRect(); return row.left >= panel.left && row.right <= panel.right; })()`)).toBe(true);
@@ -57,12 +59,18 @@ test('owner controls consent on desktop and phone; captures both layouts', async
   // The card's notice is the "i" beside its title: a click pins its text open.
   await page.click(`${card} [data-testid="telemetry-choice-notice"]`);
   await page.waitFor(`document.querySelector('[data-testid="telemetry-choice-notice-text"]')`);
-  expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice-text"]').textContent`)).toContain("sans identifiant d'installation");
+  expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice-text"]').textContent`)).toContain('sauf pour le refus');
   await page.click(`${card} [data-testid="telemetry-choice-notice"]`);
   await page.waitFor(`!document.querySelector('[data-testid="telemetry-choice-notice-text"]')`);
-  expect(await page.evaluate(`Array.from(document.querySelectorAll('${card} input')).map(x => x.checked)`)).toEqual([true, false]);
+  // Skipping the tour is not a pick: both switches stay off and the card says nothing is sent.
+  expect(await page.evaluate(`Array.from(document.querySelectorAll('${card} input')).map(x => x.checked)`)).toEqual([false, false]);
+  expect(await page.evaluate(`document.querySelector('${card} [data-testid="telemetry-undecided"]')?.textContent`)).toContain("Rien n'est envoyé tant que vous n'avez pas choisi");
+  await page.evaluate(`document.querySelector('${card}').scrollIntoView(); document.fonts.ready`);
+  await page.settleAnimations();
+  await page.screenshot(join(import.meta.dir, '.artifacts/telemetry-undecided-desktop.png'));
   await page.click(`${card} input`);
-  await page.waitFor(`!document.querySelector('${card} input').checked`);
+  await page.waitFor(`document.querySelector('${card} input').checked`);
+  expect(await page.evaluate(`!!document.querySelector('${card} [data-testid="telemetry-undecided"]')`)).toBe(false);
   await page.evaluate(`document.querySelectorAll('${card} input')[1].click()`);
   await page.waitFor(`document.querySelectorAll('${card} input')[1].checked`);
   await page.evaluate(`document.querySelector('${card}').scrollIntoView(); document.fonts.ready`);

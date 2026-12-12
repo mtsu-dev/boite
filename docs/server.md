@@ -136,6 +136,26 @@ The Boite Server app runs Boite and its agents on the phone itself, in
 `boite-server config name <text>` the name others see, from the next start.
 Follow the app's Keep it running section: many phones stop background apps.
 
+## The agent's browser
+
+The agent's [browser](browser.md) runs on the server, headless, with a browser
+installed there; the Docker image has none. Install Google Chrome. Chrome for
+Testing, the build Playwright installs, and Chromium present themselves as
+Chromium rather than Google Chrome, and some sites refuse them even where your
+own Chrome, at the same address, opens the page. On Debian or Ubuntu on x64:
+
+```sh
+wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+sudo apt-get install -y /tmp/chrome.deb
+```
+
+Boite uses it when the agent's browser next starts, a minute after its last
+tab closed, unless `BOITE_BROWSER` names another executable: remove that
+variable from the server's environment, or point it at
+`/opt/google/chrome/chrome`, then restart the server. To see which browser it
+found, ask the agent. Run the server under an ordinary account: under root,
+Chrome starts only without its sandbox, which Boite never turns off.
+
 ## What changes when Boite runs elsewhere
 
 - Paths are the server's: the project picker lists the server's folders, or

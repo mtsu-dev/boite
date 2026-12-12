@@ -36,8 +36,8 @@ test('a shell window narrower than a phone keeps Activity and its news one press
     expect(button.getAttribute('aria-current')).toBe('page');
     await waitFor(() => document.querySelector('.thread-chat [data-testid=activity-list] [data-testid=activity-news]') !== null);
     expect(query('[data-testid=titlebar] .name').textContent).toBe('Activity');
-    // A card opens there and is read like on a wide window.
-    query<HTMLButtonElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-open]').click();
+    // A card is dismissed there like on a wide window.
+    query<HTMLButtonElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-dismiss]').click();
     await waitFor(() => announcements.unread === 1);
 
     // Pressed again, the chat comes back.

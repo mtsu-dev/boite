@@ -183,6 +183,8 @@ export interface FakeClientOptions {
   folderGoneDemo?: boolean;
   /** The trace thread marked done an hour ago by a plugin granted `threads.write`, on `?fake=1&pluginArchive=1`. */
   pluginArchiveDemo?: boolean;
+  /** Activity's rows on `?fake=1&activity=1`: the trace thread failed, the descriptor thread was put toward Done by its agent and waits to be read. */
+  activityDemo?: boolean;
   /** Who this client is. `'session'` makes it a paired phone, refused like one. */
   principal?: Principal;
   /** The thread an agent's token names; with none, every agent call fails closed, as on the core. */
@@ -265,9 +267,10 @@ export class FakeContext {
   brain: BrainStatus = { config: { path: null, enabled: false }, entries: [], problems: [], git: null, lastSync: null };
   /** Each agent's own hooks and the runs that did not pass (`hooks.ts`). */
   hooks: HooksStatus = seedHooks();
-  telemetry: TelemetryState = { mode: 'basic', configured: true, pendingDeletion: false };
+  /** A fresh host: nothing is sent until the owner picks, as on the real core. */
+  telemetry: TelemetryState = { mode: 'off', configured: true, pendingDeletion: false, undecided: true };
   /** The user's analytics choice, before the policy's ceiling is applied. */
-  telemetryMode: TelemetryState['mode'] = 'basic';
+  telemetryMode: TelemetryState['mode'] = 'off';
   /** The admin policy, as `policy.get` answers it: none, as on most machines, unless `?policy=` names a fixture (`policy.ts`). */
   policy: PolicyState;
   projects: Project[] = [];
@@ -540,7 +543,7 @@ export class FakeContext {
           return { refused: `agents.move.machine: no machine ${machine} in this group; ${names.length === 0 ? 'it has no other machine' : `the others are ${names.join(', ')}`}` };
         }
         const member = fakeCore(core.coreId);
-        return { coreId: core.coreId, name: core.name, botMove: member?.core.features?.botMove === true, agents: member?.agents };
+        return { coreId: core.coreId, name: core.name, botMove: member?.core.features?.botMove === true, botMoveBrain: member?.core.features?.botMoveBrain === true, agents: member?.agents };
       },
       selfName: () => this.identity.name,
       // As the core's `ContactBotHome.retire`: the group's own Contacts bot stays; a copy beside it goes.
@@ -658,7 +661,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMerge: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,

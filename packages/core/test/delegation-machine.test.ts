@@ -1614,7 +1614,9 @@ test('a stop sent again because its answer was lost does not stop the instructio
   dropReply = false;
   await request(desk.core.group.peers().find(peer => peer.coreId === pcId)!, 'delegation.stop', lost);
   await desk.core.delegation.remote.flush(pcId);
-  expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(0);
+  // flush returns at once while the outbox's own send is on its way: on a slow runner the stop's first
+  // timer fires inside this window and that send takes the stop again. Wait for it to land before checking.
+  await waitFor(() => desk.core.delegation.remote.waiting(pcId).stops === 0);
   // Before, the same stop was applied again and cut the new instruction too.
   expect(held.has(child.thread.id)).toBe(true);
   expect(pc.core.journal.listTurns(child.thread.id)[1]?.status).toBe('running');

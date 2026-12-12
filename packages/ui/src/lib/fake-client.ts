@@ -173,6 +173,10 @@ export class FakeClient implements ObservableClient {
       const at = Date.now() - 3_600_000;
       Object.assign(ctx.thread('t-trace'), { unread: false, archived: true, doneAt: at, archivedAt: at, archiveReason: { type: 'plugin', pluginId: 'bureau', pluginName: 'Bureau', archivedAt: at } });
     }
+    if (options.activityDemo) {
+      Object.assign(ctx.thread('t-trace'), { status: 'error', unread: true });
+      Object.assign(ctx.thread('t-descriptors'), { agentDoneAt: Date.now() - 120_000 });
+    }
     if (options.uninstalled) {
       ctx.providers = ctx.providers.filter(provider => provider.id !== 'echo').map(provider => ({
         ...provider, available: false, executable: null,
@@ -251,6 +255,11 @@ export class FakeClient implements ObservableClient {
 
   setBrainLinkPermission(denied: boolean): void {
     this.#ctx.brainLinkPermission = denied;
+  }
+
+  /** Test fixture: files in a mochi's work folder, which the move window and the merge screen count. */
+  seedWorkFolder(agentId: string, folder: { files: number; bytes: number }): void {
+    this.#ctx.agents.workFolders.seed(agentId, folder);
   }
 
   /** Test fixture: no provider turn is started. */
