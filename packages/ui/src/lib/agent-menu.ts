@@ -11,6 +11,7 @@ import { separator, type MenuItem } from './menu';
 import { builtinSpare } from './operator';
 import type { Store } from './store.svelte';
 import { fill, strings } from './strings';
+import { undo } from './undo.svelte';
 import { workspace } from './workspace.svelte';
 
 interface AgentMenuOptions {
@@ -121,7 +122,7 @@ export function pickAgentLifecycle(owner: AgentsView, agent: AgentProfile, actio
     case 'new-session': void startNewConversation(owner, agent, report); return;
     case 'pause': void saveAgent(owner, agent.id, { status: 'paused' }, report); return;
     case 'resume': void saveAgent(owner, agent.id, { status: 'active' }, report); return;
-    case 'archive': void confirmArchive(agent.name, agent.builtin ? strings.agents.builtin.spareBody : undefined).then(sure => sure && saveAgent(owner, agent.id, { status: 'archived' }, report)); return;
+    case 'archive': void archiveAgent(owner, agent, report); return;
     case 'reset': void resetBuiltin(owner, agent); return;
   }
 }
@@ -157,6 +158,17 @@ export function takeNameAsk(agentId: string): boolean {
   if (nameAsked !== agentId) return false;
   nameAsked = null;
   return true;
+}
+
+/**
+ * Archived once its name is typed, then the Undo toast an archived thread gets brings it back as it was
+ * (a built-in copy goes for good: its group keeps the one it uses).
+ */
+async function archiveAgent(owner: AgentsView, agent: AgentProfile, report: Store): Promise<void> {
+  if (!await confirmArchive(agent.name, agent.builtin ? strings.agents.builtin.spareBody : undefined)) return;
+  const before = agent.status;
+  if (!await saveAgent(owner, agent.id, { status: 'archived' }, report) || agent.builtin) return;
+  undo.offer(fill(strings.sidebar.archivedToast, { title: agent.name }), () => saveAgent(owner, agent.id, { status: before }, report));
 }
 
 /** The bot's menu's and its row's one question before it is archived: its exact name, typed. `body` replaces the usual words. */

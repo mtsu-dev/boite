@@ -79,9 +79,9 @@ its next wake. The menu beside its name holds Settings, Brain, Pause or Resume
 and Archive. A right click on the mochi in the sidebar opens its list menu:
 Open, Rename, Pin, Edit, Move to a machine, Pause or Resume and Archive. Rename
 opens its settings with the name selected, ready to type over. Archive asks
-you to type the mochi's exact name; its conversation stays readable in
-Archived threads, in Settings, General, and Restore there brings the mochi
-back to the sidebar.
+you to type the mochi's exact name, then shows Undo for a few seconds; after
+that its conversation stays readable in Archived threads, in Settings,
+General, and Restore there brings the mochi back to the sidebar.
 
 ## Routines and wakes
 
