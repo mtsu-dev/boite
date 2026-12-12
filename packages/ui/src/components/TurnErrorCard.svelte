@@ -5,6 +5,7 @@
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
   import type { ThreadRetry } from '@boite/contracts';
+  import type { Snippet } from 'svelte';
 
   /**
    * The error card of the open thread's last failed turn (`cardResume`): its
@@ -13,9 +14,11 @@
    * down and the button sends it now; Do not resume gives it up and leaves
    * the button.
    */
-  let { store, message, call, reconnect, resume }: {
+  let { store, message, call, reconnect, resume, history }: {
     store: Store; message: string; call: FailedCall | null; reconnect?: () => void;
     resume: { turnId: string; planned: ThreadRetry | null } | null;
+    /** The earlier attempts a run of failures folds under its last one (`FailedAttempts`). */
+    history?: Snippet;
   } = $props();
   let pending = $state(false);
   let disabled = $derived(pending || store.connection !== 'ready');
@@ -38,4 +41,4 @@
 
 <ErrorCard {message} {call} {reconnect} retry={resume ? () => void resumeNow() : undefined} retryDisabled={disabled}
   retryLabel={resume?.planned ? strings.chat.resumeNow : strings.thread.resumeInterrupted}
-  planned={resume?.planned ? countdown : undefined} more={resume?.planned ? cancel : undefined} />
+  planned={resume?.planned ? countdown : undefined} more={resume?.planned ? cancel : undefined} {history} />
