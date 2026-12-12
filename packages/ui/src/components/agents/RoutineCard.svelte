@@ -21,7 +21,8 @@
   const labels = $derived(strings.agents);
   const t = $derived(strings.agents.when);
   const agent = $derived(view.snapshot?.profiles.find(a => a.id === routine.agentId) ?? null);
-  const standing = $derived(routineState(routine));
+  /** A paused or archived mochi runs none of its routines: the row says so rather than a next run that will not come. */
+  const standing = $derived(agent && agent.status !== 'active' ? { kind: 'paused' as const, text: labels.state[agent.status] } : routineState(routine));
   const title = $derived(routineTitle(routine.name));
   /** What it does in words: the morning brief Boite wrote says it for the user, its prompt is for the mochi. */
   const prompt = $derived(routine.builtin === 'morning' ? labels.writes.morningHint : routine.prompt);

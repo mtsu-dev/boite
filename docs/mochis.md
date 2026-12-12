@@ -251,7 +251,9 @@ on the right, each on its own tab; pressing the one that is lit closes it.
 - Its screen (the monitor): the browser it drives, live, or a short note when
   none is open. This tab takes the panel's full width.
 - Its info (the sliders): its model, machine and age; its routines and
-  triggers; and its memory, with the note count and the first three notes. A
+  triggers (a paused mochi says above them that none of them wakes it, and
+  each routine reads Paused or Archived instead of its next run); and its
+  memory, with the note count and the first three notes. A
   warning mark there means a memory update failed; its tooltip holds the
   error.
 

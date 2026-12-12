@@ -38,3 +38,18 @@ test('a routine named after its first words keeps its whole instruction a hover 
     void unmount(view); view = null; document.body.innerHTML = '';
   }
 });
+
+test('a paused or archived mochi\'s routine reads as stopped, not as its next run', () => {
+  const live = { ...morning, nextAt: Date.UTC(2030, 0, 2, 9) } as AgentRoutine;
+  for (const status of ['paused', 'archived'] as const) {
+    for (const compact of [false, true]) {
+      const paused = { ...stub, snapshot: { profiles: [{ id: 'agent-1', status }], status: [] } } as unknown as AgentsView;
+      view = mount(RoutineCard, { target: document.body, props: { view: paused, routine: live, compact } });
+      flushSync();
+      const state = document.querySelector<HTMLElement>(compact ? '.desk-routine-when' : '.routine-state')!;
+      expect(state.dataset.state).toBe('paused');
+      expect(state.textContent).toBe(strings.agents.state[status]);
+      void unmount(view); view = null; document.body.innerHTML = '';
+    }
+  }
+});
