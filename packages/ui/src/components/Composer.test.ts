@@ -1484,6 +1484,23 @@ function loaded(): boolean {
   return document.querySelector('[data-testid=composer-attachment][data-loading]') === null;
 }
 
+test('undo restores a completed upload that can still be sent', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const call = vi.spyOn(store.client!, 'call');
+  paste(new File([new Uint8Array(6 * 1024 * 1024)], 'archive.zip', { type: 'application/zip' }));
+  await waitFor(() => chips().length === 1 && loaded());
+  query<HTMLButtonElement>('[data-testid=composer-attachment-remove]').click();
+  await waitFor(() => chips().length === 0);
+  input().focus();
+  press('z', { ctrlKey: true });
+  await waitFor(() => chips().length === 1 && loaded());
+  expect(call.mock.calls.some(([method]) => method === 'attachments.cancel')).toBe(false);
+  press('Enter');
+  await waitFor(() => document.querySelector('[data-testid=file-part]') !== null);
+  const sent = store.openThread!.messages.filter(message => message.role === 'user').at(-1)!;
+  expect(sent.parts).toContainEqual(expect.objectContaining({ type: 'file', name: 'archive.zip', data: expect.stringMatching(/^upload:/) }));
+});
+
 test('a pasted image becomes a chip, comes off again, and rides the prompt', async ({ app: _app }) => {
   await store.open('t-trace');
   await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
