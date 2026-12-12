@@ -42,6 +42,18 @@ async function start(): Promise<ReturnType<typeof vi.spyOn>> {
   return vi.spyOn(store, 'rename').mockResolvedValue();
 }
 
+test('the rename field takes the keyboard as it opens, so keys typed right after the click land in it', async () => {
+  await start();
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-title]')!.click();
+  flushSync();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=thread-rename-input]')!;
+  // No frame has run: a slow one must not leave the first keys to the page.
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+  frame.mockRestore();
+});
+
 test('the open thread names the work it is waiting on and shows when the wait began', async () => {
   await start();
   const since = Date.now() - 60_000;
