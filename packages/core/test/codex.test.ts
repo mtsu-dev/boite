@@ -14,6 +14,7 @@ import { consumeCodexReset } from '../src/drivers/codex/models.ts';
 import { CodexRateLimits } from '../src/drivers/codex/rate-limits.ts';
 import { SpentWindows } from '../src/drivers/codex/availability.ts';
 import { CodexTurn } from '../src/drivers/codex/turn.ts';
+import { lastUserInput } from '../src/threads/inputs.ts';
 import { CodexUsageReports } from '../src/drivers/codex/usage-report.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
 import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
@@ -218,6 +219,18 @@ test('a voice note sent alone after a stopped Codex turn still reaches the model
   // The thread shows what was sent: a note, no text.
   const sent = harness!.core.journal.listMessages(threadId).filter(m => m.role === 'user').at(-1)!;
   expect(sent.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('')).toBe('');
+});
+
+test('a voice note sent alone after a thread move stays the request after the move note', async () => {
+  const { threadId } = await hearingThread('fake-smart');
+  harness!.core.journal.putMessage({ id: 'msg_moved_note', threadId, turnId: 'turn-moved', role: 'user', state: 'complete', createdAt: Date.now(), parts: [
+    { type: 'text', text: '', moved: { note: '[Moved to /tmp/elsewhere]\n' } } as MessagePart,
+    { type: 'file', name: 'note.wav', mimeType: 'audio/wav', data: WAV },
+  ] });
+  expect(lastUserInput(harness!.core, threadId, 'turn-moved', { audio: ['wav'] }).prompt)
+    .toBe("[Moved to /tmp/elsewhere]\nThe user's message is the attached voice note, sent without text. Listen to it, then answer what it says as their request, in the language they speak.");
+  // A model that does not hear it: the move note alone, the file line follows as before.
+  expect(lastUserInput(harness!.core, threadId, 'turn-moved').prompt).toBe('[Moved to /tmp/elsewhere]\n');
 });
 
 test('permission changes restart the active native turn immediately inside the same Boite turn', async () => {
