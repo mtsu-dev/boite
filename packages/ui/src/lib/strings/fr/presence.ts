@@ -9,7 +9,7 @@ export const fr: Translation = {
     effect: 'Votre profil Discord montre ce que font vos agents tant que l’application de bureau est ouverte',
     showProjects: 'Afficher le nom des projets',
     showProjectsHint: 'Vos amis voient sur quel projet travaillent les agents. Désactivé : seulement combien d’agents et de sous-agents travaillent',
-    preview: 'Ce que voient vos amis',
+    preview: 'Ce que voient vos amis, toujours en anglais',
     playing: 'Joue à',
     elapsed: '{time} écoulées',
     none: 'Aucune application de discussion n’écoute sur cet ordinateur. Ouvrez Discord, Vesktop ou un autre client qui affiche ce statut : il apparaît en moins de 15 secondes.',

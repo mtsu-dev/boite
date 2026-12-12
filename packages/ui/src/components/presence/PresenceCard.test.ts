@@ -3,6 +3,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { REQUESTABLE_SETTINGS, type Settings } from '@boite/contracts';
 import GeneralSettings from '../GeneralSettings.svelte';
 import { EXPERIMENTS_STORAGE_KEY } from '../../lib/experiments';
+import { setLocaleSetting } from '../../lib/i18n.svelte';
 import { FakeClient } from '../../lib/fake-client';
 import { presenceWanted } from '../../lib/presence-switch';
 import { movedTo, phonePage, settingsDestination } from '../../lib/settings-tabs';
@@ -110,6 +111,18 @@ test('General has the presence card, off by default, with its preview once it is
   await vi.waitFor(() => expect(store.settings?.discordPresence).toBe(false));
   flushSync();
   expect(document.querySelector('[data-testid=presence-settings]')).toBeNull();
+});
+
+test('in French the preview says its English lines stay English for your friends', async () => {
+  try {
+    await setLocaleSetting('fr');
+    const { store } = await localCore({ discordPresence: true });
+    view = mount(GeneralSettings, { target: document.body, props: { store } });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=presence-details]')?.textContent).toBe('Idle'));
+    expect(document.querySelector('[data-testid=presence-settings] figcaption')?.textContent).toBe('Ce que voient vos amis, toujours en anglais');
+  } finally {
+    await setLocaleSetting('en');
+  }
 });
 
 test('the card is reached from a card, a search and a phone, and an old route to the experiment lands on it', () => {

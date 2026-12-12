@@ -14,7 +14,8 @@ It is off until you turn it on, in every build.
    card. Searching Settings for "Discord" finds it too.
 2. Open Discord. The status appears within 15 seconds.
 
-Under the switch, a preview shows what your friends see, and a line says
+Under the switch, a preview shows what your friends see, in English like the
+status itself: in another language, its caption says so. A line says
 which apps show it now. Project names stay hidden unless you turn on Show
 project names. Private conversations are never counted. When you turn the
 switch off or close the app, the status goes away.
