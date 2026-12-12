@@ -102,10 +102,15 @@ export function stepsLabel(progress: { done: number; total: number }): string {
  * execution started. While one runs the union grows with the clock, so the shifted start stays put between renders.
  */
 export function runTiming(run: WorkflowRun, now = Date.now()): { startedAt: number | null; finishedAt: number | null; active: boolean } {
-  const executions = run.nodes.flatMap(node => [...node.instances, ...(node.previous ?? [])]);
-  const spans = executions.filter(inst => inst.startedAt !== null)
-    .map(inst => [inst.startedAt!, inst.finishedAt ?? (inst.status === 'running' ? Math.max(now, inst.startedAt!) : inst.startedAt!)] as const)
-    .sort((a, b) => a[0] - b[0]);
+  return workedTiming(run.nodes.flatMap(node => [...node.instances, ...(node.previous ?? [])]), now);
+}
+
+/** The time `executions` worked, their attempts replaced by a retry included, as their tokens count them. */
+export function workedTiming(executions: readonly WorkflowInstance[], now = Date.now()): { startedAt: number | null; finishedAt: number | null; active: boolean } {
+  const spans = executions.flatMap(inst => [
+    ...(inst.previousAttempts ?? []).flatMap(attempt => attempt.startedAt == null ? [] : [[attempt.startedAt, attempt.finishedAt ?? attempt.startedAt] as const]),
+    ...(inst.startedAt === null ? [] : [[inst.startedAt, inst.finishedAt ?? (inst.status === 'running' ? Math.max(now, inst.startedAt) : inst.startedAt)] as const]),
+  ]).sort((a, b) => a[0] - b[0]);
   if (!spans.length) return { startedAt: null, finishedAt: null, active: false };
   let worked = 0;
   let [start, end] = spans[0]!;
@@ -154,14 +159,10 @@ export function stepTitle(node: WorkflowNode): string {
   return words ? words[0]!.toUpperCase() + words.slice(1) : node.id;
 }
 
-/** When the step started and ended, across its executions: none started yet, it has no time of its own. */
-export function nodeTiming(node: WorkflowNode): { startedAt: number | null; finishedAt: number | null; active: boolean } {
-  const starts = node.instances.map(inst => inst.startedAt).filter((at): at is number => at !== null);
-  const active = node.instances.some(inst => inst.status === 'running');
-  const startedAt = starts.length ? Math.min(...starts) : node.instances.length ? null : node.startedAt;
-  const ends = node.instances.map(inst => inst.finishedAt).filter((at): at is number => at !== null);
-  const finishedAt = active ? null : ends.length ? Math.max(...ends) : node.finishedAt;
-  return { startedAt, finishedAt, active };
+/** The time the step worked, across its executions, their retries and its earlier rounds: none started yet, it has no time of its own. */
+export function nodeTiming(node: WorkflowNode, now = Date.now()): { startedAt: number | null; finishedAt: number | null; active: boolean } {
+  if (!node.instances.length && !node.previous?.length) return { startedAt: node.startedAt, finishedAt: node.finishedAt, active: false };
+  return workedTiming([...node.instances, ...(node.previous ?? [])], now);
 }
 
 export function isLive(run: WorkflowRun): boolean {
