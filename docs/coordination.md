@@ -75,6 +75,8 @@ Open the side panel's menu and choose Linked threads.
 | Pause coordination | Suspends automatic delivery until you press Resume coordination |
 | Resources and responsibilities | What this agent owns, can answer or should avoid, so other agents find the right contact |
 
+- While coordination is paused, a Paused chip sits in the conversation's
+  header. Click it to open Linked threads and resume.
 - Stop on a conversation also pauses its coordination until you write to it.
 - A pause Boite set by itself, after a restart or a failed turn, ends with
   your next message.

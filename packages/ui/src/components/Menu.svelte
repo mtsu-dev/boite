@@ -72,6 +72,8 @@
 
   /** The list was open since its last close: what puts the first level back waits for the exit to end. */
   let wasOpen = false;
+  /** Opened by a pointer, whose click lights no row: the list holds the keys, and the first ArrowDown reaches the first row. */
+  let byPointer = false;
   /** The keyboard lands on the first item the moment the list is there. A phone
       sheet holds the focus on itself instead: no row, Delete included, opens lit.
       The way out plays with the rows it closed on; only once gone does the list
@@ -85,13 +87,14 @@
     wasOpen = true;
     void popover.focusOnOpen(() => surface, (atSheet) => {
       sheet = atSheet;
-      return panel ? surface : menuRows(root)[0];
+      return panel || byPointer ? surface : menuRows(root)[0];
     });
   });
 
   function toggle(event: MouseEvent) {
     event.stopPropagation();
     if (disabled) return;
+    byPointer = event.detail > 0;
     if (popover.open || opening) close();
     else void show();
   }
@@ -151,6 +154,7 @@
     if (!popover.open) {
       if (event.key !== 'ArrowDown') return;
       event.preventDefault();
+      byPointer = false;
       if (!opening) void show();
       return;
     }

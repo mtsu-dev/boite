@@ -9,6 +9,7 @@ export const strings = {
     resources: 'Resources and responsibilities', resourcesPlaceholder: 'What this agent owns, can answer, or should avoid',
     remote: 'Across projects and machines', remoteHint: 'Let agents in other projects and on linked machines find this thread, read it and message it. Both threads must enable this. It only narrows Settings > General > Other conversations an agent reaches, never widens it.',
     pause: 'Pause coordination', resume: 'Resume coordination', paused: 'Paused',
+    headerPaused: 'Linked threads are paused. Open Linked threads to resume them.',
     pauseHint: 'Suspends the automatic delivery of messages until you resume coordination.',
     sends: '{used} of {limit} sends this hour', wakes: 'Other agents woke this thread {used} of {limit} times this hour', receives: 'Recipients accept up to {limit} letters each hour.',
     sent: '{used} messages sent this hour', woken: 'Other agents woke this thread {used} times this hour',

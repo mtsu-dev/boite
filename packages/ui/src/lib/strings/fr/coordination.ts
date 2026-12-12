@@ -11,6 +11,7 @@ export const fr: Translation = {
     resources: 'Ressources et responsabilités', resourcesPlaceholder: "Ce que cet agent gère, peut expliquer ou doit éviter",
     remote: 'Entre projets et machines', remoteHint: 'Permettre aux agents des autres projets et des machines liées de trouver ce fil, de le lire et de lui écrire. Les deux fils doivent activer ce choix. Il ne fait que restreindre Réglages > Général > Autres fils qu’un agent atteint, sans jamais l’élargir.',
     pause: 'Suspendre la coordination', resume: 'Reprendre la coordination', paused: 'Suspendue',
+    headerPaused: 'Les fils liés sont en pause. Ouvrez Fils liés pour les reprendre.',
     pauseHint: 'Suspend la remise automatique des messages jusqu’à ce que vous repreniez la coordination.',
     sends: '{used} envois sur {limit} cette heure', wakes: 'D’autres agents ont réveillé ce fil {used} fois sur {limit} cette heure', receives: "Les destinataires acceptent jusqu'à {limit} messages par heure.",
     sent: '{used} messages envoyés cette heure', woken: 'D’autres agents ont réveillé ce fil {used} fois cette heure',

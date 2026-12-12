@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { DEFAULT_DELEGATION_CONFIG } from '@boite/contracts';
+import { DEFAULT_DELEGATION_CONFIG, defaultCoordinationConfig } from '@boite/contracts';
+import { closeCoordination, coordinationRequest } from '../lib/coordination-request.svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import ThreadCard from './ThreadCard.svelte';
@@ -169,6 +170,26 @@ test('paused subagents put a Paused chip in the header that opens the Subagents 
   const showTeam = vi.spyOn(store, 'showTeam');
   chip()!.click();
   expect(showTeam).toHaveBeenCalledOnce();
+});
+
+test('paused coordination puts a Paused chip in the header that opens Linked threads', async () => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
+  await start();
+  await store.configureCoordination({ ...defaultCoordinationConfig(), mode: 'brief' });
+  await settle();
+  const chip = () => document.querySelector<HTMLButtonElement>('[data-testid=thread-header] [data-testid=thread-coordination-paused]');
+  expect(chip()).toBeNull();
+  await store.configureCoordination({ ...defaultCoordinationConfig(), mode: 'brief', paused: true });
+  await settle();
+  expect(chip()?.textContent?.trim()).toBe(strings.delegation.paused);
+  expect(chip()?.getAttribute('aria-label')).toBe(strings.coordination.headerPaused);
+  chip()!.click();
+  await settle();
+  expect(coordinationRequest.threadId).toBe('t-trace');
+  expect(document.querySelector('[data-testid=coordination-dialog]')).not.toBeNull();
+  closeCoordination();
+  await settle();
 });
 
 test('a header unmounted with its rename open, as a machine switch does, still writes the title typed so far', async () => {
