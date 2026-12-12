@@ -1,6 +1,6 @@
 import { messageSearchTerms, type Message } from '@boite/contracts';
 import { tick, untrack } from 'svelte';
-import { clearMessageSearch, messageSearchPosition, paintMessageSearch } from './find';
+import { clearMessageSearch, messageSearchPosition, paintMessageSearch, revealProof } from './find';
 import type { Store } from './store.svelte';
 
 /** Wait for the surrounding page and its virtual row before revealing a palette result. */
@@ -24,11 +24,16 @@ export function useMessageSearchJump(
       store.messageSearchJump = null;
       const row = targetRow();
       if (!row) return;
-      const paint = (retry: boolean): void => {
+      const paint = async (retry: boolean): Promise<void> => {
         if (targetRow() !== row) return;
         const node = nodeOf(row);
-        if (node?.isConnected) paintMessageSearch(node, terms);
-        else if (retry && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => paint(false));
+        if (!node?.isConnected) {
+          if (retry && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => void paint(false));
+          return;
+        }
+        const proof = hit?.command && node.querySelector<HTMLElement>('.proof');
+        if (proof) await revealProof.get(proof)?.();
+        if (node.isConnected && targetRow() === row) paintMessageSearch(node, terms);
       };
       void tick().then(() => paint(true));
     });

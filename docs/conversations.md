@@ -139,6 +139,10 @@ permissions stay, and so does the button's number. On a phone, or without a
 middle button, Mark all as read at the top of Activity does the same and clears
 failures and News from Boite too.
 
+When an agent shares a verification, the result and what remains unchecked
+appear together. Choose **Show command** to inspect or copy the exact command
+that produced the result. **Hide command** folds it back up.
+
 ## Find conversations and messages
 
 Press Ctrl+K (Cmd+K on Mac). On a phone, tap the magnifying glass in the

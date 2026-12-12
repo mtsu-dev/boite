@@ -2,6 +2,18 @@ import type { Message, MessagePart, MoveNotice, NewConversationNotice, ThreadLin
 import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, blockText, continuesOrderedList, listLine, trailingOrderedList, type ListMarker } from './markdown';
 import { FenceScan, fenceLanguage, openFence } from './fences';
 
+/** Undo proofPart's Markdown envelope only on a marked proof. Its last fenced line is the result. */
+export function readProof(text: string) {
+  const fence = /^`{3,}(?=\n)/.exec(text)?.[0];
+  if (!fence) return null;
+  const end = text.indexOf(`\n${fence}\n\n`, fence.length);
+  if (end < 0) return null;
+  const split = text.lastIndexOf('\n', end - 1);
+  const note = text.slice(end + fence.length + 3);
+  if (split <= fence.length + 1 || split + 1 === end || !note) return null;
+  return { command: text.slice(fence.length + 1, split), line: text.slice(split + 1, end), note };
+}
+
 /** Older cores journalled the whole goal instruction as a user message. */
 export function visibleUserText(text: string): string {
   const legacy = /^Work toward this goal: ([\s\S]*?)\r?\nContinue until the objective is achieved\./.exec(text);
