@@ -790,22 +790,37 @@ test('a provider turned off leaves the picker, its favorites and the draft that 
   await waitFor(() => tiles().includes(other));
 });
 
-test('a thread whose provider is turned off says so beside the picker, and the chip leads to Providers', async () => {
+test('a thread whose provider is turned off says so beside the picker, and the chip turns it back on', async () => {
   await mountAt('recent');
   await waitFor(() => store.openThread !== null);
-  const chip = () => document.querySelector<HTMLButtonElement>('[data-testid=composer-provider-off]');
+  const chip = () => document.querySelector<HTMLElement>('[data-testid=composer-provider-off]');
   expect(chip()).toBeNull();
   const provider = store.providerOf(store.openThread!.providerId)!;
   expect(await store.setProviderEnabled(provider.id, false)).toBe(true);
   await waitFor(() => chip() !== null);
-  expect(chip()!.textContent).toBe('Turned off');
+  expect(chip()!.textContent).toBe('Turn on');
   expect(chip()!.closest('.line')).toBe(document.querySelector('[data-testid=composer-picker]')!.closest('.line'));
-  expect(chip()!.title).toBe(`${provider.name} is turned off. Turn it on in Settings > Providers to continue this conversation.`);
+  expect(chip()!.title).toBe(`${provider.name} is turned off. Turn it on, or pick another model, to continue this conversation.`);
   chip()!.click();
-  await waitFor(() => store.page === 'settings' && store.settingsTab === 'accounts');
-  store.showChat();
-  expect(await store.setProviderEnabled(provider.id, true)).toBe(true);
   await waitFor(() => chip() === null);
+  expect(store.providerOn(provider.id)).toBe(true);
+  expect(store.page).toBe('chat');
+});
+
+test('a paired device sees a turned-off provider named, with another model as the way on', async () => {
+  await mountAt('recent');
+  await waitFor(() => store.openThread !== null);
+  const provider = store.providerOf(store.openThread!.providerId)!;
+  // The chip reads the role as it draws: it shows after the switch, which the core announces to every client.
+  vi.spyOn(store, 'owner', 'get').mockReturnValue(false);
+  await store.client!.call('providers.setEnabled', { providerId: provider.id, enabled: false });
+  const chip = () => document.querySelector<HTMLElement>('[data-testid=composer-provider-off]');
+  await waitFor(() => chip() !== null);
+  expect(chip()!.tagName).toBe('SPAN');
+  expect(chip()!.textContent).toBe('Turned off');
+  expect(chip()!.title).toBe(`${provider.name} is turned off on this machine. Pick another model to continue this conversation.`);
+  vi.restoreAllMocks();
+  expect(await store.setProviderEnabled(provider.id, true)).toBe(true);
 });
 
 test('a phone, which leaves provider administration to the desktop, offers no way to a Providers page it lacks', async () => {
