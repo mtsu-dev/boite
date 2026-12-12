@@ -54,3 +54,28 @@ test('Escape leaves Settings as its back chevron does, but not from a field or a
   expect(store.page).toBe('chat');
   expect(store.sidebarCollapsed).toBe(false);
 });
+
+test('Ctrl+W closes the surface Ctrl+Shift+F just opened, from the message box where the keyboard stays', async ({ ready }) => {
+  const { store } = await ready();
+  await store.open(store.threads.find(thread => !thread.archived)!.id);
+  const box = document.body.appendChild(document.createElement('textarea'));
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    const listener = (event: KeyboardEvent) => handleAppKey(event, { store, inShell: false, modal: false, quitHold: null });
+    window.addEventListener('keydown', listener);
+    const event = new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true, ...init });
+    box.dispatchEvent(event);
+    window.removeEventListener('keydown', listener);
+    return event;
+  };
+  for (let round = 0; round < 3; round++) {
+    press('F', { shiftKey: true });
+    expect(store.panel.active?.kind).toBe('files');
+    expect(press('w').defaultPrevented).toBe(true);
+    expect(store.panel.surfaces.some(surface => surface.kind === 'files')).toBe(false);
+  }
+  // A field that answers Ctrl+W itself keeps it.
+  press('F', { shiftKey: true });
+  box.addEventListener('keydown', event => event.preventDefault(), { once: true });
+  press('w');
+  expect(store.panel.active?.kind).toBe('files');
+});
