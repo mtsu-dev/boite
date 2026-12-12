@@ -24,6 +24,11 @@ export const strings = {
       /** The subagents at work beside it, the lighter number on the same button. */
       subagentsOne: '1 subagent',
       subagentsMany: '{count} subagents',
+      /** The sidebar foot's same count in its name card, naming what it counts: the conversations, and the mochis with Mochis on. */
+      threadsWorkingOne: '1 thread at work',
+      threadsWorkingMany: '{count} threads at work',
+      mochisWorkingOne: '1 thread or mochi at work',
+      mochisWorkingMany: '{count} threads and mochis at work',
       /** The same states as the two words beside a mochi's name when the pointer is on its picture. */
       state: { waiting: 'needs you', failed: 'failed', working: 'at work', paused: 'paused' },
       /** A mochi or team with replies not read yet: its picture's badge, in words. */

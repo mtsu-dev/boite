@@ -6,6 +6,7 @@ import { strings } from '../lib/strings';
 import { inbox } from '../lib/inbox.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import { announcements } from '../lib/announcements.svelte';
+import { agentDirectory } from '../lib/agent-directory.svelte';
 import SidebarFoot from './SidebarFoot.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -123,4 +124,47 @@ test("unread news puts a dot on the list foot's Activity, never a number, and on
   await announcements.markRead(announcements.items.filter(item => !item.read));
   await vi.waitFor(async () => { await settle(); expect(dot()).toBeNull(); });
   expect(document.getElementById('nav-activity-news')).toBeNull();
+});
+
+test("the list foot counts the conversations and mochis at work on every machine, then their subagents, and hides at rest", async () => {
+  const [local, remote] = [await machine('local'), await machine('home')];
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
+  workspace.active = local;
+  const rest = (store: Store) => store.threads.map(thread => ({ ...thread, status: 'idle' as const, openQuestions: 0, backgroundWork: null, backgroundWait: null, unread: false }));
+  for (const store of stores) store.threads = rest(store);
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await settle();
+  const chip = () => document.querySelector<HTMLElement>('[data-testid=foot-work]');
+  expect(chip()).toBeNull();
+
+  // One conversation at work on each machine, and a subagent under the local one.
+  for (const store of stores) store.threads = rest(store).map(thread => thread.id === 't-trace' ? { ...thread, status: 'running' as const } : thread);
+  const parent = local.threads.find(thread => thread.id === 't-trace')!;
+  local.threads = [...local.threads, { ...parent, id: 't-helper', title: 'Helper', parentThreadId: parent.id }];
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('2');
+  expect(chip()?.querySelector('[data-testid=foot-work-subagents]')?.textContent).toBe('1');
+  expect(chip()!.getAttribute('aria-label')).toBe('2 threads and mochis at work, 1 subagent');
+
+  // A mochi mid-turn in its own conversation joins them; waiting on the user, it is not at work.
+  agentDirectory(local).snapshot = { profiles: [{ id: 'agent-1', name: 'Mira', status: 'active' }], sessions: [{ id: 'session-1', agentId: 'agent-1' }],
+    work: [], runs: [], entrusted: [] } as never;
+  const mochi = (status: 'running' | 'waiting') => local.threads.map(thread => thread.id === 't-descriptors' ? { ...thread, agentSessionId: 'session-1', status } : thread);
+  local.threads = mochi('running');
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('3');
+  expect(chip()!.getAttribute('aria-label')).toBe('3 threads and mochis at work, 1 subagent');
+  local.threads = mochi('waiting');
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('2');
+
+  // The subagent done: no empty subagent number beside the conversations still at work.
+  local.threads = local.threads.map(thread => thread.id === 't-helper' ? { ...thread, status: 'idle' as const } : thread);
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-subagents]')).toBeNull();
+  expect(chip()!.getAttribute('aria-label')).toBe('2 threads and mochis at work');
+
+  for (const store of stores) store.threads = rest(store);
+  await settle();
+  expect(chip()).toBeNull();
 });
