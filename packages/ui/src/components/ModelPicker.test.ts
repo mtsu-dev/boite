@@ -597,6 +597,73 @@ test('a first probe shows a reading column, never the descriptor list it is abou
 
 });
 
+test.each(['accept', 'reject', 'navigate'])('a second pick shows immediately while Send waits for the first reply (%s)', async (result) => {
+  const client = await mountAt('landing');
+  await store.probeModels('claude', 'a-claude-main');
+  const thread = await client.call('threads.create', {
+    projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-sonnet-5-5', title: 'Two choices'
+  });
+  await store.open(thread.id);
+  const input = query<HTMLTextAreaElement>('[data-testid=composer-input]');
+  input.value = 'Use the last choice';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  const trigger = () => query<HTMLButtonElement>('[data-testid=composer-picker]');
+  const send = () => query<HTMLButtonElement>('[data-testid=composer-send]');
+  await waitFor(() => !send().disabled);
+  const gates = [deferred(), deferred()];
+  const save = store.update.bind(store);
+  const writes: (number | undefined)[] = [];
+  vi.spyOn(store, 'update').mockImplementation(async (id, patch) => {
+    const gate = gates[writes.length]!;
+    writes.push(patch.expectedSelectionVersion);
+    await gate.promise;
+    return result === 'reject' ? false : save(id, patch);
+  });
+  const pick = async (id: string) => {
+    trigger().click();
+    const selector = `[data-testid=composer-picker-menu] [data-model="${id}"]`;
+    await waitFor(() => document.querySelector(selector) !== null);
+    query<HTMLButtonElement>(selector).click();
+    flushSync();
+  };
+  try {
+    await pick('claude-opus-5-5');
+    expect(trigger().disabled).toBe(false);
+    expect(trigger().textContent).toContain('Opus');
+    expect(send().disabled).toBe(true);
+    await pick('claude-fable-5-1');
+    expect(trigger().textContent).toContain('Fable');
+    expect(writes).toEqual([0]);
+    if (result === 'navigate') {
+      const next = await client.call('threads.create', {
+        projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-sonnet-5-5', title: 'Destination'
+      });
+      await store.open(next.id);
+      const remembered = { ...store.prefs };
+      gates[0]!.resolve();
+      await waitFor(() => store.threads.some(row => row.id === thread.id && row.model === 'claude-opus-5-5'));
+      expect(writes).toEqual([0]);
+      expect(trigger().textContent).toContain('Sonnet');
+      expect(store.prefs).toEqual(remembered);
+      return;
+    }
+    gates[0]!.resolve();
+    if (result === 'reject') {
+      await waitFor(() => !send().disabled);
+      expect(trigger().textContent).toContain('Sonnet');
+      expect(writes).toEqual([0]);
+      return;
+    }
+    await waitFor(() => writes.length === 2);
+    expect(writes).toEqual([0, 1]);
+    expect(trigger().textContent).toContain('Fable');
+    expect(send().disabled).toBe(true);
+    gates[1]!.resolve();
+    await waitFor(() => !send().disabled);
+    expect((await client.call('threads.get', { threadId: thread.id })).model).toBe('claude-fable-5-1');
+  } finally { for (const gate of gates) gate.resolve(); }
+});
+
 test('a model probe that resolves after navigation cannot update the next thread or its remembered choice', async () => {
   const client = await mountAt('landing');
   await store.probeModels('claude', 'a-claude-main');
