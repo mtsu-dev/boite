@@ -11,7 +11,7 @@ import { threadCapabilities } from './capabilities.ts';
 import { agentShape } from './agent-shape.ts';
 import { steerUser } from './user-steering.ts';
 import { startsAutoGoal } from '../composer-activity.ts';
-import { readToolOutput, readToolPart } from './records.ts';
+import { readThinking, readToolOutput, readToolPart } from './records.ts';
 import { readMessageAttachment } from './attachment-read.ts';
 import { CreationRequests } from './creation-requests.ts';
 import { checkTurnRequest } from './inputs.ts';
@@ -239,6 +239,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   });
   core.router.register('messages.toolOutput', (params) => readToolOutput(core, params));
   core.router.register('messages.toolPart', (params) => readToolPart(core, params));
+  core.router.register('messages.thinking', (params) => readThinking(core, params));
   core.router.register('messages.attachment', params => readMessageAttachment(core, params));
   core.router.register('threads.update', async (params) => {
     const thread = requireAgent(core.threads, params.threadId);

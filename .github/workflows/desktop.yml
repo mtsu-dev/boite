@@ -117,6 +117,12 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.sign-updates
+        with:
+          pattern: version-note
+          merge-multiple: true
+          path: packages/core/src/announcements
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
           toolchain: stable
@@ -240,6 +246,12 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.sign-updates
+        with:
+          pattern: version-note
+          merge-multiple: true
+          path: packages/core/src/announcements
       - name: Install Linux shell dependencies
         if: runner.os == 'Linux'
         run: |

@@ -414,7 +414,7 @@ test("the team's news closes Activity, under Needs you, and marks its tab with a
   }
 });
 
-test('Mark all as read under a search clears the threads it lists and leaves the news the search hides', async () => {
+test('Move to Done under a search clears the finished threads it lists and leaves the news the search hides', async () => {
   history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
   try {
     await onPhone();
@@ -439,7 +439,7 @@ test('Mark all as read under a search clears the threads it lists and leaves the
   }
 });
 
-test('with nothing but the news in Activity, its heading carries Mark all as read, and the press dismisses every card', async () => {
+test('with nothing but the news in Activity, Mark news as read dismisses every card', async () => {
   history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
   try {
     await onPhone();

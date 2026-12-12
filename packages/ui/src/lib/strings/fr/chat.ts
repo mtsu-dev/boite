@@ -147,6 +147,7 @@ export const fr: Translation = {
     thinking: 'Réflexion',
     thinkingShow: 'Afficher le raisonnement',
     thinkingHide: 'Masquer le raisonnement',
+    thinkingLoading: 'Chargement de la suite du raisonnement',
     compaction: 'Anciens messages résumés pour faire de la place, de {pre} à {post} jetons',
     compactionNoPost: 'Anciens messages résumés pour faire de la place, depuis {pre} jetons',
     compactionUnknown: 'Anciens messages résumés pour faire de la place',

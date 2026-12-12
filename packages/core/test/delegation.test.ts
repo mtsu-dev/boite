@@ -1298,6 +1298,8 @@ test('the models list and a child row name a tier by the id a child stores, with
   expect(choiceRow({ ...choice, speeds: [] })).toBe('codex/gpt-6-luna "Luna" effort=low|max (default low)');
   // An older core sends no speeds at all.
   expect(choiceRow(choice)).toBe('codex/gpt-6-luna "Luna" effort=low|max (default low)');
+  // A model that hears sound says so, for an agent routing a recording.
+  expect(choiceRow({ ...choice, media: ['audio'] })).toBe('codex/gpt-6-luna "Luna" effort=low|max (default low) reads=audio');
   const child = (speed: string | null) => ({ thread: { providerId: 'codex', model: 'gpt-6-luna', effort: 'max', speed } } as DelegatedAgent);
   expect(routeOf(child('priority'))).toBe('codex/gpt-6-luna effort=max speed=priority');
   expect(routeOf(child(null))).toBe('codex/gpt-6-luna effort=max');

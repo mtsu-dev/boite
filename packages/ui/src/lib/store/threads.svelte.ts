@@ -617,6 +617,7 @@ export class Threads {
   loadToolOutput(threadId: ThreadId, messageId: MessageId, toolId: string): Promise<void> { return this.parts.toolOutput(threadId, messageId, toolId); }
   acquireToolOutput(threadId: ThreadId, messageId: MessageId, toolId: string, load = true) { return this.parts.acquireToolOutput(threadId, messageId, toolId, load); }
   loadMessageAttachment(threadId: ThreadId, messageId: string, partIndex: number): Promise<string | null> { return this.parts.attachment(threadId, messageId, partIndex); }
+  loadThinking(threadId: ThreadId, messageId: MessageId, partIndex: number): Promise<void> { return this.parts.thinking(threadId, messageId, partIndex); }
 
   async createThread(input: {
     projectId: ProjectId;

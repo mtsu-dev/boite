@@ -59,7 +59,7 @@ test('Filing finished threads leaves news, failures, permissions and questions t
   expect(marked).toEqual([done.id]);
 });
 
-test('with only questions waiting, Mark all as read still shows for the Boite team\'s news and dismisses every card, the move to Release included', async () => {
+test('with only questions waiting, Mark news as read dismisses every news card, the move to Release included', async () => {
   history.replaceState(null, '', '/?announcements=seed');
   const moved = { at: '2026-12-04T09:00:00Z', from: '2.0.0-nightly.20261203.1', seen: false };
   const before = appUpdater.snapshot;
@@ -91,7 +91,7 @@ test('with only questions waiting, Mark all as read still shows for the Boite te
   }
 });
 
-test('with nothing but the news in Activity, its heading carries Mark all as read, beside the empty state, and the press dismisses every card', async () => {
+test('with nothing but the news in Activity, Mark news as read dismisses every card beside the empty state', async () => {
   history.replaceState(null, '', '/?announcements=seed');
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();

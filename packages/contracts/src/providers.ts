@@ -337,6 +337,10 @@ export interface ModelAlias {
   effort?: string;
 }
 
+/** An input a model may read beyond text and images. */
+export type MediaInput = 'audio' | 'video';
+export const MEDIA_INPUTS: readonly MediaInput[] = ['audio', 'video'];
+
 export interface ModelInfo {
   aliases?: ModelAlias[];
   id: string;
@@ -348,6 +352,13 @@ export interface ModelInfo {
   badge?: 'new';
   /** False when this model reads no images although its agent does. Absent follows the agent. */
   images?: false;
+  /**
+   * The sounds or videos this model reads natively, as its agent's catalog
+   * says. A file of a listed kind goes to the model as that input when the
+   * agent's protocol carries it, and is named as a file in the prompt either
+   * way. Absent: none, every such file is a file only.
+   */
+  media?: MediaInput[];
   /** A pi router that answers through other models, which a session resumes on while it is registered. */
   virtual?: true;
   /**

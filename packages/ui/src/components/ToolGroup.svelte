@@ -38,6 +38,7 @@
     thinkingLive = false,
     isBackground,
     loadOutput,
+    loadThinking,
     acquireOutput,
     permissionRequest = () => null,
     answerPermission = () => false,
@@ -54,6 +55,8 @@
     /** Whether the work a call started still runs in the background. */
     isBackground: (toolId: string) => boolean;
     loadOutput?: (toolId: string) => Promise<void>;
+    /** Reads the rest of a reasoning step its page sent as a preview (`textDeferred`). */
+    loadThinking?: (part: ThinkingStep) => Promise<void>;
     acquireOutput?: (toolId: string) => ToolDisclosure;
     /** What a permission asked, for its card: null once the record is gone. */
     permissionRequest?: (requestId: RequestId) => PermissionRequest | null;
@@ -104,7 +107,7 @@
   let thought = $derived(thinking ? parts.at(-1) as ThinkingStep : parts.findLast((part): part is ThinkingStep => part.type === 'thinking' && part.text.trim() !== ''));
   // A text that does not extend the last one starts the scan over: another thought needs no reset.
   const titles = new ThoughtTitleScan();
-  let label = $derived(running ? liveLabel(running) : thinking || tools.length === 0 ? titles.title(thought?.text ?? '') ?? strings.chat.thinking : agentSummary(tools) ?? runSummary(tools));
+  let label = $derived(running ? liveLabel(running) : thinking || tools.length === 0 ? (thought?.textDeferred ? thought.title : titles.title(thought?.text ?? '')) ?? strings.chat.thinking : agentSummary(tools) ?? runSummary(tools));
   let Glyph = $derived(running ? ICONS[familyOf(running)] : thinking || tools.length === 0 ? Brain : ICONS[familyOf(tools.at(-1)!)]);
   let busy = $derived(tools.some((part) => isBackground(part.toolId)));
 
@@ -144,7 +147,7 @@
   {#if part.type === 'permission'}
     {@render ask(part)}
   {:else if part.type === 'thinking'}
-    <ThinkingPart bind:open={() => unfolded.get(`thinking-${index}`) ?? false, (value) => unfolded.set(`thinking-${index}`, value)} text={part.text} revision={textRevision(part)} live={isLive(index)} startedAt={part.startedAt ?? null} finishedAt={part.finishedAt ?? null} {store} {threadId} />
+    <ThinkingPart bind:open={() => unfolded.get(`thinking-${index}`) ?? false, (value) => unfolded.set(`thinking-${index}`, value)} text={part.text} revision={textRevision(part)} live={isLive(index)} startedAt={part.startedAt ?? null} finishedAt={part.finishedAt ?? null} deferred={part.textDeferred ?? false} title={part.title ?? null} load={loadThinking ? () => loadThinking!(part) : undefined} {store} {threadId} />
   {:else}
     <ToolCard
       bind:toggled={() => unfolded.get(part.toolId) ?? null, (value) => { if (value !== null) unfolded.set(part.toolId, value); }}

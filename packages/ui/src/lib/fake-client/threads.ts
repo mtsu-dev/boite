@@ -25,6 +25,7 @@ import { delegationConfig, stopDelegation } from './delegation';
 import { fakeCore } from './coordination';
 import type { FakeContext, FakeMethods } from './context';
 import { registerFakeWorktree, requireFakeCwd } from './worktrees';
+import { thinkingOf, toolOf } from './message-parts';
 import { boundedMessageWindow, pageBytes, pageBytesProblem, projectMessage, resumeAnchor, snapshotOptionsProblem, type TransportOptions } from '@boite/contracts';
 import { dropWaitingMove, fakeMoveNote, resolveProject } from './thread-move';
 import { threadListMethods } from './thread-list';
@@ -158,22 +159,13 @@ function tailOf(messages: Message[], from: number, limit = MESSAGE_PAGE, project
 
 /** Opaque fixture proofs. The real core uses native SHA-256 over the same complete message data. */
 function snapshotHash(messages: Message[], options: RpcParams<'threads.get'>): string {
-  const json = `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}` + JSON.stringify(messages);
+  const json = `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.compactThinking ? 'ct:' : ''}${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}` + JSON.stringify(messages);
   let a = 0x811c9dc5, b = 0x9e3779b9;
   for (let i = 0; i < json.length; i++) {
     a = Math.imul(a ^ json.charCodeAt(i), 0x01000193);
     b = Math.imul(b ^ json.charCodeAt(i), 0x85ebca6b);
   }
   return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
-}
-
-/** The tool call a client names, as `readToolPart` finds it in the core's journal. */
-function toolOf(thread: Thread, params: { threadId: string; messageId: string; toolId: string }): Extract<Message['parts'][number], { type: 'tool' }> {
-  const message = thread.messages.find(message => message.id === params.messageId);
-  if (!message) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `message ${params.messageId} is not a message of thread ${params.threadId}` });
-  const part = message.parts.find(part => part.type === 'tool' && part.toolId === params.toolId);
-  if (!part || part.type !== 'tool') throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `tool ${params.toolId} is not a tool of message ${params.messageId}` });
-  return part;
 }
 
 /** The fake has no wire; check the same reply envelope before copying a page. */
@@ -367,7 +359,7 @@ export function threadMethods(ctx: FakeContext) {
       // The core's rule: from the named message on, unless it is unknown or
       // the tail exceeds a page's count or bytes, and then a full page.
       const from = params.after === undefined ? -1 : thread.messages.findIndex((message) => message.id === params.after);
-      const project = projection({ compactTools: params.compactTools, compactFiles: params.compactFiles, compactImages: params.compactImages, compactToolParts: params.compactToolParts, omitThinking: params.omitThinking, omitTools: params.omitTools });
+      const project = projection({ compactTools: params.compactTools, compactFiles: params.compactFiles, compactImages: params.compactImages, compactToolParts: params.compactToolParts, compactThinking: params.compactThinking, omitThinking: params.omitThinking, omitTools: params.omitTools });
       const known = params.sync && params.sync !== true ? params.sync : undefined;
       const prefix = known?.prefix;
       const preceding = from < 0 || !prefix ? undefined : thread.messages.slice(Math.max(0, from - prefix.count), from);
@@ -455,6 +447,7 @@ export function threadMethods(ctx: FakeContext) {
       const part = toolOf(ctx.thread(params.threadId), params);
       return pagingReply({ part: params.diffsOnly === true ? projectToolDiffs(part) : part });
     },
+    'messages.thinking': async (params) => thinkingOf(ctx.thread(params.threadId), params),
     'messages.attachment': async (params): Promise<RpcResult<'messages.attachment'>> => {
       const thread = ctx.thread(params.threadId);
       if (!Number.isSafeInteger(params.partIndex) || params.partIndex < 0) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'messages.attachment.partIndex: expected a nonnegative integer', data: { field: 'partIndex', expected: 'a nonnegative integer' } });

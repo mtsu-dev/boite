@@ -80,6 +80,7 @@ describe('a drop from the system on the shell window', () => {
     expect(dropKind([IMAGE, FOLDER])).toBe('project');
     expect(dropKind([])).toBeNull();
     expect(mimeFor('A.JPG')).toBe('image/jpeg');
+    expect(mimeFor('memo.m4a')).toBe('audio/mp4');
     expect(mimeFor('notes')).toBe('');
   });
 });

@@ -111,6 +111,7 @@ client. Development fixtures spend no provider tokens:
 | `?fake=1&policy=managed` | An admin policy that locks every key a control shows; `broken` adds problems, `closed` fails closed ([enterprise](enterprise.md)) |
 | `?fake=1&os=linux` | A Linux core: the Windows-only switches and the CPU cap are greyed out; `macos` also reads no agent CPU |
 | `?fake=1&awake=missing` | A machine with no sleep inhibitor: Keep awake says so under its name |
+| `?fake=1&reasoning=1` | "Export loses its last line": a long finished reasoning step sent as its title and first words, loaded on open, and a short one sent whole ([performance](performance.md)) |
 
 Production bundles exclude the fake client and Svelte development runtime.
 Vite removes an orphan fake-client chunk and rejects shipped references to it.
@@ -1176,6 +1177,7 @@ Never terminate processes by executable name or a path pattern.
 | Import list naming each session's agent, desktop and phone | `tests/e2e/import-agents.test.ts` |
 | Scroll following and virtualized history | `tests/e2e/chat-scroll.test.ts` |
 | Context, compaction and turn receipts | `tests/e2e/chat-context.test.ts` |
+| Reasoning preview loaded on open, desktop and phone | `tests/e2e/reasoning-preview.test.ts` |
 | Readability, tools, answered questions, high contrast | `tests/e2e/readability.test.ts` |
 | Chatbar alerts and subagent answer routing | `tests/e2e/subagent-questions.test.ts` |
 | Draft durability, overlays and reduced motion | `tests/e2e/drafts-overlays.test.ts` |
