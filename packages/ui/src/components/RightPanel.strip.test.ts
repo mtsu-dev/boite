@@ -256,3 +256,28 @@ test('over the chat of a narrow window, the panel and its scrim stop above the c
     if (width) Object.defineProperty(window, 'innerWidth', width);
   }
 });
+
+test('a panel width dragged wide comes back after the window shrinks and grows again', async () => {
+  const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  const resize = (value: number) => { Object.defineProperty(window, 'innerWidth', { configurable: true, value }); window.dispatchEvent(new Event('resize')); };
+  resize(1440);
+  try {
+    client = new FakeClient({ delayMs: 0 });
+    store = new Store(); store.attach(client); await store.connect();
+    await store.open('t-trace');
+    store.panel.openFiles();
+    rightPanel.width = 532; rightPanel.saveWidth();
+    mountPanel(); await settle();
+    const panel = query('[data-testid=right-panel]')!;
+    expect(panel.style.getPropertyValue('--panel-width')).toBe('532px');
+    resize(900); await settle();
+    expect(panel.classList.contains('over')).toBe(true);
+    resize(1440); await settle();
+    expect(panel.classList.contains('over')).toBe(false);
+    expect(panel.style.getPropertyValue('--panel-width')).toBe('532px');
+    rightPanel.load();
+    expect(rightPanel.width).toBe(532);
+  } finally {
+    if (width) Object.defineProperty(window, 'innerWidth', width);
+  }
+});
