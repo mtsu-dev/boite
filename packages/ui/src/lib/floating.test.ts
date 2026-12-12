@@ -10,6 +10,29 @@ describe('floating', () => {
     document.body.innerHTML = '';
   });
 
+  it('ignores a scrolling menu and follows its moving anchor once per frame', async () => {
+    const scroller = document.createElement('div');
+    const anchor = document.createElement('button');
+    const node = document.createElement('div');
+    const list = document.createElement('div');
+    node.append(list);
+    scroller.append(anchor, node);
+    document.body.append(scroller);
+    const read = vi.spyOn(anchor, 'getBoundingClientRect');
+    const handle = floating(node, { anchor: () => anchor });
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    try {
+      read.mockClear();
+      list.dispatchEvent(new Event('scroll'));
+      await frame();
+      expect(read).not.toHaveBeenCalled();
+      scroller.dispatchEvent(new Event('scroll'));
+      scroller.dispatchEvent(new Event('scroll'));
+      await frame();
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally { handle.destroy(); }
+  });
+
   // A phone sheet once landed 28 px low under reduced motion: its padding came
   // in through a 0.01ms transition, the first measure read the desktop box, and
   // no observer fired when the padding alone grew.

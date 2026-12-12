@@ -87,12 +87,12 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
   node.showPopover?.();
   const gap = 6;
   const margin = 12;
+  let titlebar = document.querySelector('.titlebar');
   function place() {
     setSheet(window.matchMedia('(max-width: 720px)').matches && options.sheet !== false);
     placed = true;
     const anchor = options.anchor();
     if (!anchor) return;
-    const box = anchor.getBoundingClientRect();
     const width = window.innerWidth;
     const viewport = window.visualViewport;
     const height = viewport?.height ?? window.innerHeight;
@@ -108,32 +108,38 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
       node.style.transformOrigin = 'bottom center';
       return;
     }
+    const box = anchor.getBoundingClientRect();
     let top: number;
+    let panelWidth: number;
     let left: number;
     if (options.matchWidth) node.style.width = `${Math.min(options.cap ?? 420, box.width, width - margin * 2)}px`;
     if (options.side === 'right') {
       node.style.maxHeight = `${Math.max(0, Math.min(height - margin * 2, options.cap ?? Infinity))}px`;
       const edge = options.sideAnchor?.()?.getBoundingClientRect() ?? box;
+      panelWidth = node.offsetWidth;
       left = edge.right + gap;
-      if (left + node.offsetWidth > width - margin) left = edge.left - node.offsetWidth - gap;
+      if (left + panelWidth > width - margin) left = edge.left - panelWidth - gap;
       // `end`: the card's foot on its anchor's, growing upward, as a button low on a rail wants.
       top = options.align === 'end' ? Math.max(margin, box.bottom - node.offsetHeight) : Math.min(box.top, height - node.offsetHeight - margin);
     } else {
       const below = height - box.bottom - gap - margin;
-      const ceiling = Math.max(margin, document.querySelector('.titlebar')?.getBoundingClientRect().bottom ?? 0);
+      if (!titlebar?.isConnected) titlebar = document.querySelector('.titlebar');
+      const titleBottom = titlebar?.getBoundingClientRect().bottom ?? 0;
+      const ceiling = Math.max(margin, titleBottom);
       const above = box.top - gap - ceiling;
       const cap = options.cap ?? Math.min(360, height * .45);
-      const ideal = Math.min(node.scrollHeight, cap);
-      const fit = options.fit?.(box, height, document.querySelector('.titlebar')?.getBoundingClientRect().bottom ?? 0, cap);
+      const fit = options.fit?.(box, height, titleBottom, cap);
+      const ideal = fit ? 0 : Math.min(node.scrollHeight, cap);
       const up = fit ? !fit.below : options.placement === 'top' ? above >= ideal || above > below : below < ideal && above > below;
       node.style.maxHeight = `${fit?.maxHeight ?? Math.max(0, Math.min(cap, up ? above : below))}px`;
       top = up ? box.top - gap - usedHeight(node) : box.bottom + gap;
-      left = options.align === 'end' ? box.right - node.offsetWidth : box.left;
+      panelWidth = node.offsetWidth;
+      left = options.align === 'end' ? box.right - panelWidth : box.left;
       node.dataset.direction = up ? 'up' : 'down';
       node.style.transformOrigin = up ? 'bottom left' : 'top left';
     }
     node.style.top = `${Math.max(margin, top)}px`;
-    node.style.left = `${Math.max(margin, Math.min(left, width - node.offsetWidth - margin))}px`;
+    node.style.left = `${Math.max(margin, Math.min(left, width - panelWidth - margin))}px`;
   }
   const observer = new ResizeObserver(place);
   // The border box: a sheet's padding changes its height without touching its content box.
@@ -152,9 +158,26 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
   if (layoutAnchor) observer.observe(layoutAnchor);
   anchor?.addEventListener('animationend', place);
   place();
-  window.addEventListener('resize', place);
-  window.addEventListener('scroll', place, true);
-  window.visualViewport?.addEventListener('resize', place);
-  window.visualViewport?.addEventListener('scroll', place);
-  return { destroy() { setSheet(false); observer.disconnect(); content.disconnect(); anchor?.removeEventListener('animationend', place); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); window.visualViewport?.removeEventListener('resize', place); window.visualViewport?.removeEventListener('scroll', place); } };
+  let frame: number | undefined;
+  function schedule(event: Event) {
+    // Scrolling the menu itself never moves its anchor. An ancestor menu
+    // can still move a submenu's anchor.
+    if (event.type === 'scroll' && event.target instanceof Node && node.contains(event.target)) return;
+    frame ??= requestAnimationFrame(() => { frame = undefined; place(); });
+  }
+  window.addEventListener('resize', schedule);
+  window.addEventListener('scroll', schedule, true);
+  window.visualViewport?.addEventListener('resize', schedule);
+  window.visualViewport?.addEventListener('scroll', schedule);
+  return { destroy() {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    setSheet(false);
+    observer.disconnect();
+    content.disconnect();
+    anchor?.removeEventListener('animationend', place);
+    window.removeEventListener('resize', schedule);
+    window.removeEventListener('scroll', schedule, true);
+    window.visualViewport?.removeEventListener('resize', schedule);
+    window.visualViewport?.removeEventListener('scroll', schedule);
+  } };
 }

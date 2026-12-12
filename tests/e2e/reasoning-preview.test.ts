@@ -14,7 +14,8 @@ const LAST_LINE = 'An odd count means the closing one is gone.';
 beforeAll(async () => {
   const port = await freePort();
   server = await startDevUi(port);
-  page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&reasoning=1`, windowSize: { width: 1300, height: 850 } });
+  // The contact request loads independently and could arrive after the capture dismissed the other notices.
+  page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&reasoning=1&contactNotice=0`, windowSize: { width: 1300, height: 850 } });
   await page.waitFor(`globalThis.__boiteTest?.workspace?.active?.client`);
 }, 90000);
 afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
