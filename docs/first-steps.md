@@ -31,6 +31,10 @@ stays editable in Settings afterwards.
   palette. Asked for this way, the tour takes the keyboard on Next, so Return
   moves on.
 - A double click on Next or Back moves one screen, never two.
+- Keep Boite running when the window closes hides the window to the Boite
+  icon in the notification area. On a Linux desktop with no notification
+  area, closing the window quits Boite instead, since no icon could bring the
+  window back.
 
 ### Usage analytics
 

@@ -451,7 +451,10 @@ Core lookup order:
 ## Installed-shell diagnostics
 
 Close exits the shell by default; General settings can keep it in the tray.
-`<dataDir>/shell-settings.json` stores that choice. Tray Quit always exits; Show
+`<dataDir>/shell-settings.json` stores that choice. On Linux the tray icon
+counts only when something draws it: a StatusNotifier host registered with the
+session bus's watcher, or an XEmbed system tray (`src/platform/tray_host.rs`).
+With neither, Close quits and a login start shows the window. Tray Quit always exits; Show
 restores the main window. Hover/click opens a quota popup that polls only while
 visible and is destroyed 45 seconds after hiding. Hidden/minimized Windows
 pages and browser panels stop painting and see `document.hidden`.

@@ -72,6 +72,7 @@ pub(crate) mod browser_screencast;
 pub(crate) mod webview_profiles;
 pub(crate) mod login;
 pub(crate) mod region;
+pub(crate) mod tray_host;
 
 pub(crate) fn open_file(path: &std::path::Path) -> Result<(), String> {
     tauri_plugin_opener::open_path(path, None::<&str>)
