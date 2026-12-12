@@ -464,7 +464,7 @@ export class Core {
     this.threads.autoContinue.previousRunCut();
     this.wakes = new ScheduledWakes(this, this.threads);
     this.drafts = new DraftPreparations(this);
-    this.attachmentUploads = new AttachmentUploads(this.dataDir);
+    this.attachmentUploads = new AttachmentUploads(this.dataDir, { db: this.journal.db });
     this.quotas = new QuotaStore(this);
     this.plugins = new PluginStore(this);
     this.sessions = new SessionStore(this);

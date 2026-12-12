@@ -15,8 +15,12 @@ You can attach up to 50 files. Large files, including files over 1 GB, go
 straight to the computer running the conversation. The progress bar shows
 how much has arrived. Remove a file to cancel its transfer. If the connection
 drops, attach the file again. The receiving computer needs enough free space
-for the whole file. Once complete, the file stays on that computer and the
-agent gets its path. Removing the chip does not erase a completed copy.
+for the whole file. The agent gets the file's path. Boite cleans up unused
+uploads after ten minutes and keeps files used by a message, draft or queue.
+
+Moving a conversation leaves large files on the original computer. The
+history still shows their names and sizes. Attach a file again on the new
+computer if you need it there.
 
 Boite shrinks photos before sending them. Files sent inside the message
 are limited to 5 MB each and 10 MB together. These limits also apply on older

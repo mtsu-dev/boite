@@ -32,7 +32,13 @@ export class FakeAttachmentUploads {
         return { id };
       },
       'attachments.cancel': async ({ id }) => {
-        if (!this.#large.delete(id)) throw expired();
+        if (!this.#large.delete(id)) {
+          const file = this.#complete.get(id);
+          if (!file) throw expired();
+          const sent = [...this.ctx.threads.values()].some(thread => thread.messages.some(message =>
+            message.parts.some(part => part.type === 'file' && part.data === file.data)));
+          if (!sent && ![...this.ctx.composer.assets.values()].some(asset => asset.data === file.data)) this.#complete.delete(id);
+        }
         return { ok: true };
       },
       'attachments.append': async ({ id, offset, data }) => {

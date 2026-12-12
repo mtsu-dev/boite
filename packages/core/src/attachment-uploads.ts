@@ -1,3 +1,4 @@
+import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -27,6 +28,7 @@ type Lease = {
 type Upload = { connectionId: string; cancelled: boolean };
 
 type Options = {
+  db?: Database;
   ttlMs?: number;
   cleanupIntervalMs?: number;
   globalMaxBytes?: number;
@@ -62,7 +64,7 @@ export class AttachmentUploads {
     // A manager only removes its own instance, including when two cores share a parent directory.
     this.#instances = new AttachmentUploadInstances(dataDir);
     this.directory = this.#instances.directory;
-    this.large = new LargeUploads(dataDir, this.#instances, this.ttlMs);
+    this.large = new LargeUploads(dataDir, this.#instances, this.ttlMs, options.db);
     this.#timer = setInterval(() => {
       void this.large.cleanup().catch(error => console.error('partial upload cleanup failed', error));
       void this.#expire().catch(error => { console.error('attachment upload cleanup failed', error); });

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, renameSync } from 'node:fs';
-import { appendFile, mkdir, rm, statfs } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readdir, rm, statfs } from 'node:fs/promises';
+import type { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { answerAttachmentError, ATTACHMENTS_PER_TURN, uploadChunkBytes, uploadedFile, type RpcParams, type RpcResult } from '@boite/contracts';
 import type { AttachmentUploadInstances } from './attachment-upload-instances.ts';
@@ -19,20 +20,24 @@ function location(root: string, id: string, file: Metadata) {
   return { directory, path: join(directory, 'file-' + name) };
 }
 
-export function uploadedCopy(root: string, file: { name: string | null; mimeType: string; data: string }) {
+export function uploadedCopy(root: string, file: { name: string | null; mimeType: string; data: string }, required = true) {
   const ref = uploadedFile(file.data);
   if (!ref) return null;
   const { path } = location(root, ref.id, { name: file.name ?? '', mimeType: file.mimeType, bytes: ref.bytes });
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.size !== ref.bytes) throw refused(`${file.name}: missing or changed upload on this machine. Attach the file again.`);
+  if (!stat?.isFile() || stat.size !== ref.bytes) {
+    if (!required) return { path: null, bytes: ref.bytes };
+    throw refused(`${file.name}: missing or changed upload on this machine. Attach the file again.`);
+  }
   return { path, bytes: ref.bytes };
 }
 
 /** One bounded write in flight per file. Only a complete, atomically published file survives disconnect. */
 export class LargeUploads {
   readonly #files = new Map<string, Incoming>();
+  readonly #published = new Map<string, { owner: string; expires: number }>();
   #closed = false;
-  constructor(private readonly root: string, private readonly instance: AttachmentUploadInstances, private readonly ttl: number) {}
+  constructor(private readonly root: string, private readonly instance: AttachmentUploadInstances, private readonly ttl: number, private readonly db?: Database) {}
 
   async begin(owner: string, params: Metadata) {
     const { name, mimeType, bytes } = params;
@@ -86,6 +91,7 @@ export class LargeUploads {
       item.offset += bytes;
       if (!complete) return { offset: item.offset };
       this.#files.delete(id);
+      this.#published.set(id, { owner, expires: Date.now() + this.ttl });
       return { offset: item.offset, file: { kind: 'file', name, mimeType, data: `upload:${id}:${item.bytes}` } };
     } catch (error) {
       await this.#remove(item);
@@ -98,9 +104,76 @@ export class LargeUploads {
     await item.writing?.catch(() => undefined);
     await rm(item.temp, { force: true });
   }
-  cancel(owner: string, id: string) { return this.#remove(this.#require(owner, id)); }
+  async cancel(owner: string, id: string) {
+    if (this.#published.get(id)?.owner !== owner) return this.#remove(this.#require(owner, id));
+    this.#published.delete(id);
+    await this.#discard([id]);
+  }
+
+  async #discard(ids: string[]) {
+    if (!ids.length || this.#closed || !this.db) return;
+    // No await between checking the durable owners and moving orphans out of reach.
+    const retained = retainedUploads(this.db);
+    const removed: Promise<void>[] = [];
+    for (const id of ids) {
+      if (retained.has(id) || this.#files.has(id)) continue;
+      const path = join(this.root, 'attachments', 'large', id);
+      const trash = join(this.instance.directory, id + '.discard');
+      try { renameSync(path, trash); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw error;
+      }
+      removed.push(rm(trash, { recursive: true, force: true }));
+    }
+    await Promise.all(removed);
+  }
+
+  async #sweep() {
+    const directory = join(this.root, 'attachments', 'large');
+    const stale: string[] = [];
+    try {
+      if (!(await lstat(directory)).isDirectory()) return;
+      for (const item of await readdir(directory, { withFileTypes: true })) {
+        if (!item.isDirectory() || !uploadedFile('upload:' + item.name + ':1')) continue;
+        const stat = await lstat(join(directory, item.name)).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+          return null;
+        });
+        if (stat?.isDirectory() && stat.mtimeMs + this.ttl <= Date.now()) stale.push(item.name);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    if (stale.length && !this.#closed) { await this.instance.own(); await this.#discard(stale); }
+  }
   async cleanup(owner?: string) {
+    for (const [id, file] of this.#published) {
+      if (this.#closed || file.owner === owner || file.expires <= Date.now()) this.#published.delete(id);
+    }
+    if (owner === undefined && !this.#closed) await this.#sweep();
     await Promise.all([...this.#files.values()].filter(item => this.#closed || (owner === undefined ? item.expires <= Date.now() : item.owner === owner)).map(item => this.#remove(item)));
   }
   close() { this.#closed = true; return this.cleanup(); }
+}
+
+// A composer asset on its own may be an abandoned put. Only live drafts and queues keep it.
+function retainedUploads(db: Database): Set<string> {
+  const ids = new Set<string>();
+  const references = db.query<{ data: string }, []>(`
+    SELECT json_extract(p.value, '$.data') AS data
+    FROM messages m INDEXED BY messages_uploads, json_each(m.parts) p
+    WHERE instr(m.parts, '"upload:') > 0 AND json_extract(p.value, '$.type') = 'file'
+    UNION ALL SELECT json_extract(attachment, '$.data') FROM composer_assets WHERE bytes = 0 AND id IN (
+      SELECT json_extract(a.value, '$.assetId') FROM composer_records r, json_each(r.value, '$.input.attachments') a
+      UNION ALL SELECT json_extract(a.value, '$.assetId') FROM composer_records r, json_each(r.value, '$.input.queued') q, json_each(q.value, '$.attachments') a
+    )`);
+  for (const { data } of references.iterate()) {
+    const ref = uploadedFile(data);
+    if (ref) ids.add(ref.id);
+  }
+  for (const { id } of db.query<{ id: string }, []>(`
+    SELECT json_extract(a.value, '$.uploadId') AS id FROM events e INDEXED BY events_questions_answered,
+      json_each(e.payload, '$.answer.attachments') a WHERE e.type = 'question.answered'`).iterate()) ids.add(id);
+  return ids;
 }

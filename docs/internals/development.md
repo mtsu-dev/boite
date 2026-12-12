@@ -1513,7 +1513,10 @@ shutdown and `attachments.cancel` discard partial files. A final append
 publishes the copy on that machine and returns an opaque `upload:<uuid>:<bytes>`
 body, which the draft and journal retain. Only the core resolves it to a
 path, checking the original name, MIME type and size. Completed copies stay
-local like other prompt files. There is no cross-connection resume.
+local when a thread moves. History falls back to a file-unavailable line.
+Cancel can also remove an unreferenced completed file. The cleanup timer
+reclaims copies older than ten minutes unless a message, answer, draft or
+queue still references them. There is no cross-connection resume.
 
 A turn accepts fifty attachments. Inline files weigh at most 5 MB each and
 10 MB together. Incognito drafts and shared workers stay inline. Existing

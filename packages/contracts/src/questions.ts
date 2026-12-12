@@ -35,6 +35,8 @@ export interface QuestionAnswer {
 
 /** A file given with an answer: what the card shows once it is answered. */
 export interface AnswerAttachment {
+  /** Retains the local copy for as long as this answer is journalled. */
+  uploadId?: string;
   kind: Attachment['kind'];
   mimeType: string;
   name: string | null;

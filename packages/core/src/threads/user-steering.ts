@@ -1,3 +1,4 @@
+import { uploadedCopy } from '../large-uploads.ts';
 import { createHash } from 'node:crypto';
 import { previewPrompt, previewReferencesError, ranModel, type Message, type MessagePart, type PluginActor, type RpcParams, type SentFrom, type ThreadCapabilityReason, type Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -62,6 +63,7 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
   const handle = runner.handles.get(threadId);
   const submit = handle?.steerUser?.bind(handle) ?? handle?.steer?.bind(handle);
   if (userSteeringUnavailable(core, threads, threadId, turn) !== null || !handle || !submit) return { accepted: false };
+  for (const file of attachments) uploadedCopy(core.dataDir, file);
   core.sharedAccess.uploads(threadId, attachments);
   const expanded = expandSlashPrompt(core, prompt, threads.agentState.commands.get(threadId));
   const offset = expanded.length - prompt.length;

@@ -34,8 +34,8 @@ export async function uploadFile(client: Client, file: File, tile: DraftAttachme
       offset = end;
       tile.transfer.done = offset;
       if (result.file && offset === file.size) {
-        complete = true;
-        return selected() ? result.file : null;
+        complete = selected();
+        return complete ? result.file : null;
       }
     }
     if (selected()) throw new Error(fill(strings.composer.attachReadError, { name: file.name }));

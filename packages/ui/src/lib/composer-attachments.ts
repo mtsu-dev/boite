@@ -1,4 +1,4 @@
-import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, type Attachment } from '@boite/contracts';
+import { uploadedFile, ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, type Attachment } from '@boite/contracts';
 import { acceptAttachments, attachedBytes, decodedBytes, isImageMimeType, keepSource, readAttachmentFile } from './attachments';
 import { RpcFailure } from './rpc-error';
 import { uploadFile } from './large-file';
@@ -17,6 +17,11 @@ import type { Store } from './store.svelte';
 
 /** Files dropped on the shell window, wherever they land (`lib/native-drop.ts`). */
 export { receiveDroppedFiles } from './native-drop';
+
+export function cancelUploadedFile(store: Store, attachment: Attachment | undefined) {
+  const ref = attachment && uploadedFile(attachment.data);
+  if (ref) void store.client?.call('attachments.cancel', { id: ref.id }).catch(() => undefined);
+}
 
 /** Claim browser file drops and leave other drag payloads to their handlers. */
 export function allowFileDrop(event: DragEvent): void {
