@@ -55,6 +55,7 @@
   import { chipChoice, queuedChoice } from '../lib/composer-choice';
   import { coldAsks, coldBusy, coldSend } from '../lib/cold-resume';
   import { folderTrouble } from '../lib/folder-recovery.svelte';
+  import { latest } from '../lib/latest.svelte';
 
   /**
    * A centred draft drops the bottom padding so its heading and input form one block.
@@ -444,6 +445,8 @@
       // A prompt held behind a failed compaction goes only from its own retry button.
       if (state.queued[0]?.request?.failed !== undefined && state.queued[0].request.failed !== COMPACTION_FAILED) inputStore.retryQueued(inputKey, 0);
       if (!offline && inputStore === store && inputKey === key && permission) void redirect(inputStore, inputKey);
+      // The reader's own prompt takes the end of the conversation, queued or not, wherever the history was scrolled to.
+      if (inputStore === store && inputKey === key) latest.jump?.();
       state.editing = null;
       emptyBox(state);
       resetHistory(state);
