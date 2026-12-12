@@ -38,9 +38,9 @@ test('one bounded request keeps recent unique subjects, including escaped and mu
   }) as typeof fetch);
   expect(calls).toHaveLength(1);
   const request = calls[0]!;
-  expect(request.model).toBe('claude-haiku-5-5');
-  expect(request.max_tokens).toBe(1536);
-  expect(request.output_config.effort).toBe('low');
+  expect(request.model).toBe('claude-opus-5-5');
+  expect(request.max_tokens).toBe(8192);
+  expect(request.output_config.effort).toBe('high');
   const content = request.messages[0]!.content;
   expect(Buffer.byteLength(content)).toBeLessThanOrEqual(16_384);
   const sent = JSON.parse(content);
