@@ -554,7 +554,7 @@
   }
 
   /* A phone's buttons are finger squares that hold their own room: they sit edge to edge, the folder goes and the name gives way, so the last stays on screen. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     header { gap: 0; padding-left: 6px; }
     .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cwd { display: none; }

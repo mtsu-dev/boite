@@ -578,9 +578,9 @@ describe('round 20 roles', () => {
     expect(root).toMatch(/--text-min:\s*var\(--text-meta\);/);
   });
 
-  // The desktop's secondary tier half a step up and the instrument meta in the secondary ink; the phone keeps 13 px.
+  // The desktop's secondary tier half a step up and the instrument meta in the secondary ink; the phone, held sideways too, keeps 13 px.
   test('the desktop meta reads half a step larger and brighter, still under the body', () => {
-    const desktop = /@media \(min-width: 721px\) \{\s*:root \{ --text-meta: ([\d.]+)px; --instrument-meta: var\(--color-muted-foreground\); \}/.exec(css);
+    const desktop = /@media \(min-width: 961px\), \(min-width: 721px\) and \(min-height: 501px\), \(min-width: 721px\) and \(pointer: fine\) \{\s*:root \{ --text-meta: ([\d.]+)px; --instrument-meta: var\(--color-muted-foreground\); \}/.exec(css);
     expect(desktop, 'desktop meta rule').not.toBeNull();
     const [meta, body] = [Number(desktop![1]), parseInt(/--text-body:\s*(\d+)px/.exec(root)![1]!)];
     expect(meta).toBeGreaterThan(parseInt(/--text-meta:\s*(\d+)px/.exec(root)![1]!));
