@@ -333,6 +333,22 @@ describe('echo driver', () => {
     expect(assistant?.parts[1]).toEqual({ type: 'text', text: 'allowed' });
   });
 
+  test('the time a card waits on the user is kept apart from the turn\'s work, live and once it ends', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const requested = client.next('permission.requested', (request) => request.threadId === threadId, 10000);
+    const { finished } = await startTurn(client, threadId, '[permission]', 10000);
+    const request = await requested;
+    await Bun.sleep(300);
+    const working = client.next('thread.updated', (thread) => thread.id === threadId && thread.status === 'running', 10000);
+    await client.call('permissions.answer', { requestId: request.id, decision: 'allow' });
+    // Answered, the turn works again: its row says how long it stood on the user.
+    expect((await working).waited).toBeGreaterThanOrEqual(300);
+    const done = await finished;
+    expect(done.waited).toBeGreaterThanOrEqual(300);
+    expect(done.waited).toBeLessThanOrEqual(done.finishedAt! - done.startedAt!);
+    expect((await client.call('threads.get', { threadId })).turns.find(turn => turn.id === done.id)?.waited).toBe(done.waited);
+  });
+
   test('a pending permission is listed to a client that never subscribed, and gone once answered', async () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);

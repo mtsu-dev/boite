@@ -81,6 +81,10 @@ message box. If you stop the turn, or Boite closes or restarts, while a card
 is still open, the agent is told no and the card reads Not answered, with a
 quiet shield: nobody denied it.
 
+The time a card, a question or a secret waits on you is not the agent's work:
+the reply's Worked for leaves it out and the same line says, for example,
+waited 2m 30s for you. A reply Boite resumes after a restart counts none of it.
+
 With Codex in its default mode, a command or file change outside what This
 folder allows, a wider sandbox (granted for the rest of the turn) and a tool
 from an MCP server each draw a card. A request that needs a form, a link or a

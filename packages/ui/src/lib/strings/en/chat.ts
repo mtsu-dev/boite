@@ -61,6 +61,8 @@ export const strings = {
     workedFor: 'Worked for {time}',
     /** The footer of a turn the user stopped: it reads at rest, unlike a finished one. */
     stoppedAfter: 'Stopped after {time}',
+    /** Beside a turn's time: how long it stood on the user's answer, which that time leaves out. */
+    waitedForYou: 'waited {time} for you',
     /** A running turn whose machine is out of reach: how old the last word from it is (`{time}` is "28m ago"). */
     lastUpdate: 'Last update {time}',
     lastUpdateNow: 'Last update just now',

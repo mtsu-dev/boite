@@ -229,6 +229,12 @@ export interface ThreadSummary {
    * missing on older cores.
    */
   requestSince?: Timestamp | null;
+  /**
+   * How long, in ms, the turn now running already stood on the user's answer
+   * (`Turn.waited`), so its clock counts only the agent's work. Null when no
+   * turn runs; missing on older cores.
+   */
+  waited?: number | null;
   /** In memory only, cleared at turn end/restart. Missing on older cores. */
   progress?: ThreadProgress | null;
   /**

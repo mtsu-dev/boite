@@ -61,6 +61,7 @@ export const fr: Translation = {
     workingFor: 'Travaille depuis {time}',
     workedFor: 'A travaillé {time}',
     stoppedAfter: 'Arrêté après {time}',
+    waitedForYou: 'vous a attendu {time}',
     lastUpdate: 'Dernière mise à jour {time}',
     lastUpdateNow: 'Dernière mise à jour à l\'instant',
     compacting: 'Compaction en cours',

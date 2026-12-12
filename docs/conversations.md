@@ -34,6 +34,8 @@ tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
 A reply you stopped keeps its line at rest, with a square and Stopped after
 and the time, so a cut-short answer never reads as a finished one.
+Time a reply spent waiting on your answer to a card is left out of its time
+and shown apart on the same line, as waited 2m 30s for you.
 The conversation header names what it is waiting on and how long the wait has
 lasted when the start time is available. In the thread list, rows waiting on
 sub-agents (including ones on another machine), pull requests, monitors or
