@@ -93,9 +93,13 @@ test('a failed turn\'s card resumes it in its session, and holds its automatic r
     flushSync();
     expect(part.querySelector('[data-testid="retry-countdown"]')).toBeNull();
     expect(document.querySelector('[data-testid="thread-interrupted"]')).toBeNull();
+    // A cache ping leaves the failed turn as the last one the core can resume.
+    store.openThread!.turns.push({ ...failed, id: 'cache-ping', status: 'done', error: null,
+      execution: { ...failed.execution!, operation: 'keepalive', automatic: true } });
+    flushSync();
     const spy = vi.spyOn(client, 'call');
     const resume = part.querySelector<HTMLButtonElement>('[data-testid="error-retry"]')!;
-    expect(resume.textContent).toBe('Resume');
+    expect(resume?.textContent).toBe('Resume');
     resume.click();
     resume.click();
     await vi.waitFor(() => expect(store.openThread?.turns.at(-1)?.execution?.operation).toBe('resume'));

@@ -273,8 +273,8 @@ held prompts stay held for an owner decision. If the provider acknowledged the
 first prompt or emitted its first native response, the running turn and
 conversation already record the resumable session ID.
 
-Nothing resumes for a turn that answered, a turn the user stopped, a refusal
-at capacity or at a usage limit, which retries on its own
+Automatic recovery skips a turn that answered, a turn the user stopped,
+a refusal at capacity or at a usage limit, which retries on its own
 ([usage](usage.md#when-a-provider-refuses-a-turn)), a turn whose folder is gone
 (`cwdGone`), a Claude turn the CLI ended on "Autocompact is thrashing"
 (`contextFull`, `drivers/claude/context-full.ts`: its error names the

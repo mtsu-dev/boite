@@ -85,7 +85,7 @@ export function signedOutAccount(store: Store, threadId: string) {
  */
 export function cardResume(store: Store): { turnId: string; planned: ThreadRetry | null } | null {
   const thread = store.openThread;
-  const last = thread?.turns.at(-1);
+  const last = thread?.turns.findLast(turn => turn.execution?.operation !== 'keepalive');
   if (!thread || !last || thread.archived || store.busy || !failureCarded(last, thread.messages)) return null;
   const composer = store.composerStates[thread.id];
   if (composer?.sending || (composer?.queued.length ?? 0) > 0 || signedOutAccount(store, thread.id)) return null;
