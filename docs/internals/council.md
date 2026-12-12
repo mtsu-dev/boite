@@ -26,7 +26,7 @@ boite delegate council table <id>
 
 | Flag | Default | Limits |
 | --- | --- | --- |
-| `--models` | `claude/claude-opus-5-5`, `codex/gpt-6.2-sol`, `antigravity/gemini-4-argon` | 2 to 6 members; the same provider may sit several times, the same model twice only at two efforts |
+| `--models` | `claude/claude-opus-5-5`, `codex/gpt-6.3-astra:medium`, `antigravity/gemini-4-neon` | 2 to 6 members; the same provider may sit several times, the same model twice only at two efforts |
 | `<provider/model>:<effort>` | the level `--effort` gives | A level the model lacks refuses the council and lists the model's levels |
 | `--effort` | `xhigh` | For the members written without a level. A model without it runs at its strongest level below it, and a warning says so |
 | `--request-file` | none | The request, read from a UTF-8 file, relative to where the command runs. Refused with a request typed in the command, when empty, or past 12,000 characters, with the size it holds |
@@ -35,8 +35,8 @@ boite delegate council table <id>
 
 ```sh
 boite delegate council --request-file .boite-briefs/council/brief.md \
-  --models claude/claude-opus-5-5:max,codex/gpt-6.2-sol:max,claude/claude-fable-5-2:high \
-  --role "codex/gpt-6.2-sol:max=Look for races."
+  --models claude/claude-opus-5-5:max,codex/gpt-6.3-astra:max,claude/claude-fable-5-2:high \
+  --role "codex/gpt-6.3-astra:max=Look for races."
 ```
 
 A member's role follows the request in what that member reads, and no other
@@ -113,8 +113,8 @@ Rounds: 2
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
 | Opus 5.5 | 7/10 | 9/10 |
-| GPT-6.1 Sol | 6/10 | 9/10 |
-| Gemini 4 Argon | no score | 8/10 |
+| GPT-6.3 Astra | 6/10 | 9/10 |
+| Gemini 4 Neon | no score | 8/10 |
 ```
 
 `council table <id>` prints the table at any time. Boite runs no summarizer,

@@ -17,7 +17,7 @@ interface TitleModelRule {
 export const TITLE_MODEL_DEFAULTS: Readonly<Record<string, TitleModelRule>> = {
   claude: { families: [/(?:^|-)haiku(?:-|$)/i], fallback: 'haiku' },
   codex: { families: [/-luna$/i, /-mini$/i], fallback: 'gpt-6-luna' },
-  opencode: { families: [], fallback: 'openai/gpt-5' },
+  opencode: { families: [], fallback: 'opencode/gpt-6-luna' },
 };
 
 /** A provider of another id on the same agent takes that agent's defaults. */

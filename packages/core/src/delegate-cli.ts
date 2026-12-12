@@ -73,7 +73,7 @@ function stateOf(agent: DelegatedAgent): string {
 /** A child at work, a turn under way or a wait on its own background work. */
 const busy = (agent: DelegatedAgent) => threadActive(agent.thread.status) || agent.thread.backgroundWait?.state === 'waiting';
 
-/** `codex/gpt-5.5 effort=high speed=priority`: what a child runs on, the speed as its stored tier id. */
+/** `codex/gpt-6.3-astra effort=high speed=priority`: what a child runs on, the speed as its stored tier id. */
 export function routeOf(agent: DelegatedAgent): string {
   const { providerId, model, effort, speed, contextMode } = agent.thread;
   return `${providerId}/${model ?? 'default'}${effort ? ` effort=${effort}` : ''}${speed ? ` speed=${speed}` : ''}${contextMode ? ` context=${contextMode.label}${contextMode.rules ? '+rules' : ''}` : ''}`;
