@@ -1,7 +1,7 @@
 import { seedDesigns } from '../../lib/fake-client/design';
 import { buildFrameSrcdoc, restoreDesignAssets } from '../../lib/design/frame-doc';
 import { designPinsToReferences } from '../../lib/design/io';
-import { previewReferencesError } from '@boite/contracts';
+import { DESIGN_PIN_REFERENCES_PER_TURN, previewReferencesError } from '@boite/contracts';
 import { expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../../lib/fake-client';
@@ -97,6 +97,27 @@ test('desktop canvas loads seeded design with sandboxed iframes, minimap, tweaks
     expect(pins.every((p) => p.design?.slug === 'onboarding-flow' && typeof p.design?.pinId === 'string')).toBe(true);
     // Clicking send-pins twice deduplicates by slug/pinId instead of duplicating entries
     expect(new Set(pins.map((p) => p.id)).size).toBe(pins.length);
+
+    // Text undo must neither resurrect a removed card nor discard a newly attached one.
+    ctx.store.editComposerText('t-trace', 'review');
+    ctx.store.removePreviewReference('t-trace', pins[0]!.id);
+    ctx.store.editComposerText('t-trace', '', true);
+    expect(composerState?.previewReferences).toEqual(pins.slice(1));
+    sendBtn!.click();
+    const refreshed = composerState!.previewReferences!;
+    ctx.store.editComposerText('t-trace', 'review', true);
+    expect(composerState?.previewReferences).toEqual(refreshed);
+
+    // A full message must explain why another design's pins were not attached.
+    ctx.store.removePreviewReference('t-trace', refreshed[0]!.id);
+    const other = seedDesigns().get('onboarding-flow')!.document;
+    other.slug = 'other';
+    other.annotations = Array.from({ length: DESIGN_PIN_REFERENCES_PER_TURN }, (_, i) => ({ ...other.annotations[0]!, id: 'pin_' + i }));
+    ctx.store.attachDesignPins('t-trace', other.slug, designPinsToReferences(other));
+    sendBtn!.click();
+    flushSync();
+    expect(document.querySelector('[role=status].toast')?.textContent).toContain('0 of 1');
+    expect(composerState?.previewReferences?.every(ref => ref.design?.slug === 'other')).toBe(true);
   } finally {
     await ctx.cleanup();
   }

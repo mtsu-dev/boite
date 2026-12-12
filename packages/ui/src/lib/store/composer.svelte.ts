@@ -183,7 +183,11 @@ export class Composer {
     history.push({ text: draft.text, references: draft.previewReferences ?? [] });
     if (history.length > 50) history.shift();
     this.previewUndo.set(historyKey, history);
-    draft.previewReferences = restored?.references ?? editPreviewMentions(draft.text, value, draft.previewReferences ?? [], edit);
+    // Text undo restores inline mentions. Pin cards follow the current draft like file attachments.
+    const references = draft.previewReferences ?? [];
+    draft.previewReferences = restored
+      ? [...restored.references.filter(ref => !isDesignPinReference(ref)), ...references.filter(isDesignPinReference)]
+      : editPreviewMentions(draft.text, value, references, edit);
     draft.text = value;
     this.ctx.drafts.persist(key);
   }

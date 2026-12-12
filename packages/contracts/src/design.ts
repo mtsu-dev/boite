@@ -284,9 +284,11 @@ export function designDocumentError(doc: unknown): string | null {
   if (!Array.isArray(d.edges) || d.edges.length > DESIGN_EDGES_MAX) {
     return `design.edges must be an array of at most ${DESIGN_EDGES_MAX} edges`;
   }
+  const edgeIds = new Set<string>();
   for (const [i, edge] of d.edges.entries()) {
     if (!edge || typeof edge !== 'object') return `design.edges[${i}] must be an object`;
-    if (!validDesignId(edge.id)) return `design.edges[${i}].id is invalid`;
+    if (!validDesignId(edge.id) || edgeIds.has(edge.id)) return `design.edges[${i}].id must be a unique id`;
+    edgeIds.add(edge.id);
     if (!frameIds.has(edge.from) || !frameIds.has(edge.to)) return `design.edges[${i}] references an unknown frame`;
     if (edge.fromSide !== undefined && !SIDES.includes(edge.fromSide)) return `design.edges[${i}].fromSide is invalid`;
     if (edge.toSide !== undefined && !SIDES.includes(edge.toSide)) return `design.edges[${i}].toSide is invalid`;
@@ -294,9 +296,11 @@ export function designDocumentError(doc: unknown): string | null {
   if (!Array.isArray(d.tweaks) || d.tweaks.length > DESIGN_TWEAKS_MAX) {
     return `design.tweaks must be an array of at most ${DESIGN_TWEAKS_MAX} tweaks`;
   }
+  const tweakIds = new Set<string>();
   for (const [i, tweak] of d.tweaks.entries()) {
     if (!tweak || typeof tweak !== 'object') return `design.tweaks[${i}] must be an object`;
-    if (!validDesignId(tweak.id)) return `design.tweaks[${i}].id is invalid`;
+    if (!validDesignId(tweak.id) || tweakIds.has(tweak.id)) return `design.tweaks[${i}].id must be a unique id`;
+    tweakIds.add(tweak.id);
     if (typeof tweak.label !== 'string' || tweak.label.trim().length === 0 || tweak.label.length > 80) {
       return `design.tweaks[${i}].label must be 1 to 80 characters`;
     }
@@ -316,9 +320,11 @@ export function designDocumentError(doc: unknown): string | null {
   if (!Array.isArray(d.annotations) || d.annotations.length > DESIGN_ANNOTATIONS_MAX) {
     return `design.annotations must be an array of at most ${DESIGN_ANNOTATIONS_MAX} annotations`;
   }
+  const annotationIds = new Set<string>();
   for (const [i, ann] of d.annotations.entries()) {
     if (!ann || typeof ann !== 'object') return `design.annotations[${i}] must be an object`;
-    if (!validDesignId(ann.id)) return `design.annotations[${i}].id is invalid`;
+    if (!validDesignId(ann.id) || annotationIds.has(ann.id)) return `design.annotations[${i}].id must be a unique id`;
+    annotationIds.add(ann.id);
     if (!frameIds.has(ann.frameId)) return `design.annotations[${i}].frameId references an unknown frame`;
     if (typeof ann.x !== 'number' || !Number.isFinite(ann.x) || typeof ann.y !== 'number' || !Number.isFinite(ann.y)) {
       return `design.annotations[${i}] coordinates must be finite numbers`;

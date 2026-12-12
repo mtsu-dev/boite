@@ -51,6 +51,7 @@ export const fr: Translation = {
     sendPinsEmpty: 'Aucune épingle ouverte',
     pinAttached: 'Épingle jointe au message.',
     pinsSent: '{count} épingles jointes au message.',
+    pinsLimited: 'Épingles jointes au message : {count} sur {total}. Maximum de {limit} par message.',
     pickedAdded: '{label} ajouté au champ de message.',
     pinPrompt: 'Laisser une note pour l’agent',
     pinAdd: 'Ajouter',

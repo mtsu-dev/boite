@@ -412,12 +412,10 @@
   .pin-go {
     flex: none;
     color: var(--color-muted-foreground);
-    opacity: 0.65;
     margin-top: 2px;
   }
   .pin-chip:hover .pin-go {
     color: var(--color-accent);
-    opacity: 1;
   }
 
 </style>

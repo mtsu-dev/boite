@@ -134,11 +134,10 @@
     right: 12px;
     bottom: 12px;
     z-index: 6;
-    background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+    background: var(--color-surface);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
     padding: 4px;
-    backdrop-filter: blur(8px);
     box-shadow: 0 4px 16px color-mix(in srgb, var(--color-background) 45%, transparent);
     user-select: none;
   }

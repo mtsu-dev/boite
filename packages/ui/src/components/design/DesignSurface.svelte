@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import {
-    DESIGN_ROOT,
+    DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_ROOT,
     type DesignAnnotation,
     type DesignBundle,
     type DesignDocument,
@@ -603,7 +603,8 @@
     const pins = designPinsToReferences(doc);
     if (!pins.length) return;
     const count = store.attachDesignPins(threadId, doc.slug, pins);
-    if (count > 0) showNotice(fill(count === 1 ? strings.design.pinAttached : strings.design.pinsSent, { count: String(count) }));
+    const message = count < openPinCount ? strings.design.pinsLimited : count === 1 ? strings.design.pinAttached : strings.design.pinsSent;
+    showNotice(fill(message, { count: String(count), total: String(openPinCount), limit: String(DESIGN_PIN_REFERENCES_PER_TURN) }));
   }
 
   function onCanvasPointerDown(e: PointerEvent): void {

@@ -69,10 +69,9 @@
     align-items: center;
     gap: 2px;
     padding: 3px;
-    background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+    background: var(--color-surface);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
-    backdrop-filter: blur(8px);
     box-shadow: 0 4px 16px color-mix(in srgb, var(--color-background) 45%, transparent);
   }
 

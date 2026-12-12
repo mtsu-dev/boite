@@ -206,7 +206,7 @@
   }
   .pin-badge.active {
     background: var(--color-accent);
-    color: var(--color-on-accent);
+    color: var(--color-accent-ink);
   }
 
   .pin-info {

@@ -49,6 +49,7 @@ export const strings = {
     sendPinsEmpty: 'No open pins',
     pinAttached: 'Pin attached to your message.',
     pinsSent: 'Attached {count} pins to your message.',
+    pinsLimited: 'Attached {count} of {total}. Each message holds up to {limit} pins.',
     pickedAdded: 'Referenced {label} in chat composer.',
     pinPrompt: 'Leave a note for the agent',
     pinAdd: 'Add pin',

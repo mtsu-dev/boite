@@ -151,7 +151,6 @@
     inset: 0;
     z-index: 20;
     background: color-mix(in srgb, var(--color-background) 65%, transparent);
-    backdrop-filter: blur(4px);
     display: grid;
     place-items: center;
     padding: 16px;

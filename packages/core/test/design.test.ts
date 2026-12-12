@@ -313,6 +313,18 @@ describe('design store, validation and fs.watch', () => {
       annotation: { frameId: 'mobile', x: 40, y: 80, text: 'Tighten hero padding' },
     });
     expect(withPin.annotations).toHaveLength(1);
+    // The canvas keys each collection by id. Ambiguous pins cannot be resolved individually.
+    const edge = { id: 'next', from: withPin.frames[0]!.id, to: 'mobile' };
+    const tweak = { id: 'radius', label: 'Radius', variable: '--radius', kind: 'range' as const, value: '8px' };
+    for (const duplicate of [
+      { annotations: [...withPin.annotations, ...withPin.annotations] },
+      { edges: [edge, edge] },
+      { tweaks: [tweak, tweak] },
+    ]) {
+      expect(await thrown(client.call('design.save', {
+        threadId, slug: withPin.slug, document: { ...withPin, ...duplicate },
+      }))).toThrow(/unique id/);
+    }
     const pinId = withPin.annotations[0]!.id;
     const resolved = await client.call('design.annotate', {
       threadId,
