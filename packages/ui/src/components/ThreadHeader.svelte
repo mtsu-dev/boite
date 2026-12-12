@@ -3,7 +3,7 @@
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { Bot, ChevronDown, Ellipsis, FolderInput, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, MessagesSquare, Search, UsersRound, VenetianMask } from '@lucide/svelte';
+  import { Bot, ChevronDown, Ellipsis, FolderInput, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, MessagesSquare, Pause, Search, UsersRound, VenetianMask } from '@lucide/svelte';
   import { focusOnMount } from '../lib/actions';
   import { focusComposer } from '../lib/focus';
   import { needsAnAI } from '../lib/first-run';
@@ -156,6 +156,9 @@
     ];
   });
 
+  /** Its subagents paused (Subagents > Settings or Stop all): the header says so, and opens the tab that resumes them. */
+  let teamPaused = $derived(!!thread && store.delegation?.rootThreadId === thread.id && store.delegation.config.enabled && store.delegation.config.paused);
+
   /** The view's own tool, first on the menu. A phone has no Ctrl+F: this row is its way to the find bar. */
   /** A thread that handed work out also opens its Subagents tab from here, as from the button beside Stop. */
   let handedOut = $derived(!!thread && (store.threads.some(row => row.parentThreadId === thread.id) || store.workflowsOf(thread.id).length > 0));
@@ -304,6 +307,13 @@
         </span>
       {/if}
 
+      {#if teamPaused}
+        <button type="button" class="ui-chip paused" title={strings.delegation.headerPaused} aria-label={strings.delegation.headerPaused} data-testid="thread-paused" onclick={() => store.showTeam()}>
+          <Pause size={13} strokeWidth={1.75} />
+          <span class="label">{strings.delegation.paused}</span>
+        </button>
+      {/if}
+
       {#if thread?.contextMode}
         <span class="context-chip"><ContextModeBadge mode={thread.contextMode} testid="thread-context-mode" /></span>
       {/if}
@@ -395,7 +405,7 @@
   .crumb:hover { color: var(--color-foreground); }
   .crumb-sep { flex: none; margin: 0 -4px; color: var(--color-subtle); }
   .crumb-sep + .title { margin-left: 0; }
-  .incognito { gap: 4px; flex: none; }
+  .incognito, .paused { gap: 4px; flex: none; }
   .context-chip { display: contents; }
 
   .on {
@@ -427,7 +437,7 @@
     .pending { flex: none; min-width: var(--touch-target); justify-content: center; }
     .pending-text { display: none; }
     .trace { padding: 0; min-width: var(--touch-target); justify-content: center; }
-    .trace .label, .incognito .label, .context-chip :global(.label) { display: none; }
+    .trace .label, .incognito .label, .paused .label, .context-chip :global(.label) { display: none; }
     /* A draft's header has no title to make room for: Incognito keeps its word, which no finger can hover for. */
     .trace.worded { padding: 0 10px; gap: 6px; }
     .trace.worded .label { display: inline; }

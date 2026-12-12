@@ -89,6 +89,9 @@ archiving the parent does the same. The agent can lift a pause it set itself;
 after your Stop it can resume only once you write to it again, and it can never
 lift your Pause.
 
+While the team is paused, the conversation's header shows Paused; click it to
+open the Subagents tab and resume.
+
 ## Context modes
 
 A child can start without part of your setup, for a small chore or a review

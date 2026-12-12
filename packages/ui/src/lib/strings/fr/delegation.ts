@@ -28,6 +28,7 @@ export const fr: Translation = {
     councilElsewhere: 'Les membres du conseil de cette conversation répondent dans son salon.',
     filter: 'Filtrer par titre',
     noMatch: 'Aucun sous-agent ni aucune exécution ne correspond au filtre.',
+    headerPaused: 'Les sous-agents sont en pause. Ouvrez l’onglet Sous-agents pour les reprendre.',
     addProfile: 'Ajouter un modèle',
     profileName: 'Modèle {count}',
     profileLabel: 'Modèle du sous-agent',

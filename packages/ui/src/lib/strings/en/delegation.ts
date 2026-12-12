@@ -28,6 +28,8 @@ export const strings = {
     /** Over a long list: it keeps the subagents and runs whose title holds the words. */
     filter: 'Filter by title',
     noMatch: 'No subagent or run matches the filter.',
+    /** The header's chip while the subagents are paused: what it means and where it leads. */
+    headerPaused: 'Subagents are paused. Open the Subagents tab to resume them.',
     addProfile: 'Add a model',
     profileName: 'Model {count}',
     profileLabel: 'Model for the subagent',

@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import { DEFAULT_DELEGATION_CONFIG } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import ThreadCard from './ThreadCard.svelte';
@@ -151,6 +152,23 @@ test('Escape in the rename hands the keyboard to the message box, so a Space typ
   expect(document.activeElement).toBe(box);
   expect(document.querySelector('[data-testid=thread-rename-input]')).toBeNull();
   expect(rename).not.toHaveBeenCalled();
+});
+
+test('paused subagents put a Paused chip in the header that opens the Subagents tab', async () => {
+  await start();
+  await client.call('delegation.configure', { threadId: 't-trace', config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true, paused: false } });
+  await store.loadDelegation('t-trace');
+  await settle();
+  const chip = () => document.querySelector<HTMLButtonElement>('[data-testid=thread-header] [data-testid=thread-paused]');
+  expect(chip()).toBeNull();
+  await client.call('delegation.configure', { threadId: 't-trace', config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true, paused: true } });
+  await store.loadDelegation('t-trace');
+  await settle();
+  expect(chip()?.textContent?.trim()).toBe(strings.delegation.paused);
+  expect(chip()?.getAttribute('aria-label')).toBe(strings.delegation.headerPaused);
+  const showTeam = vi.spyOn(store, 'showTeam');
+  chip()!.click();
+  expect(showTeam).toHaveBeenCalledOnce();
 });
 
 test('a header unmounted with its rename open, as a machine switch does, still writes the title typed so far', async () => {
