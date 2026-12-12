@@ -319,3 +319,33 @@ test('French states agree with the goal and with the loop', async () => {
     expect(document.querySelector('[data-testid=activity-loop] .status')!.textContent).toBe('Terminée');
   } finally { await setLocaleSetting('en'); }
 });
+
+test('the loop bar keeps the keyboard on Pause while its iterations start and end', () => {
+  const loop = { prompt: 'kb2', intervalMs: 0, maxIterations: 400, status: 'active' as const, iterations: 3, nextRunAt: null, error: null, history: [] };
+  const store = new Store();
+  store.connection = 'ready';
+  store.openThread = { id: 'thread', status: 'idle', activity: { goal: null, tasks: [], loop } } as unknown as Thread;
+  view = mount(ThreadActivityView, { target: document.body, props: { store } });
+  flushSync();
+  const pause = document.querySelector<HTMLButtonElement>('[data-testid=activity-loop-pause]')!;
+  pause.focus();
+  flushSync(() => { store.openThread!.status = 'running'; });
+  expect(document.activeElement).toBe(pause);
+  expect(pause.getAttribute('aria-label')).toBe('Stop the turn and pause the loop');
+  flushSync(() => { store.openThread!.status = 'idle'; });
+  expect(document.activeElement).toBe(pause);
+  expect(pause.getAttribute('aria-label')).toBe('Pause');
+});
+
+test('the button a click put under the pointer has no tooltip until the pointer leaves it', async () => {
+  const store = render({ goal: null, tasks: [], loop: { prompt: 'tick', intervalMs: 5000, maxIterations: null, status: 'active', iterations: 1, nextRunAt: null, error: null, history: [] } });
+  const call = vi.fn().mockResolvedValue({ ...store.openThread!.activity, loop: { ...store.openThread!.activity!.loop, status: 'paused' } });
+  vi.spyOn(store, 'client', 'get').mockReturnValue({ call } as unknown as Store['client']);
+  document.querySelector('[aria-label=Pause]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  await vi.waitFor(() => expect(document.querySelector('[aria-label=Resume]')).not.toBeNull());
+  // The webview would draw the words it read under the pointer at the next click: none, rather than the old ones.
+  expect(document.querySelector('[aria-label=Resume]')!.hasAttribute('title')).toBe(false);
+  document.querySelector('[aria-label=Resume]')!.dispatchEvent(new PointerEvent('pointerleave'));
+  flushSync();
+  expect(document.querySelector('[aria-label=Resume]')!.getAttribute('title')).toBe('Resume');
+});

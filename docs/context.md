@@ -152,7 +152,8 @@ close the app. The bar above the box can pause, resume or remove them;
 removing one also stops the turn it is running.
 While a turn of a loop runs, the bar's Stop the turn and pause the loop
 button is its one stop; Escape does the same. After a
-restart of Boite, press resume to continue. Archiving the conversation pauses
+restart of Boite, press resume to continue: the turn the restart cut does not
+go on by itself. Archiving the conversation pauses
 them. Undoing a loop's turns takes them off its count: a finished loop waits
 paused, ready to resume, and putting the turns back returns them.
 

@@ -95,9 +95,17 @@
   }
 
   let bar = $state<HTMLElement | undefined>(undefined);
+  /**
+   * The row whose Pause or Resume was clicked, until the pointer leaves the
+   * button: the one that takes its place has no tooltip meanwhile, as WebKitGTK
+   * reads the title under a still pointer and shows it at the next click, the
+   * old action's word on the new button.
+   */
+  let clicked = $state<string | null>(null);
   /** Pause or Resume, a new button once pressed: one that held the focus hands it to the button now there. */
   async function press(event: MouseEvent, kind: 'goal' | 'loop', action: 'pause' | 'resume'): Promise<void> {
     const focused = document.activeElement === event.currentTarget;
+    if (event.detail > 0) clicked = kind;
     await (action === 'pause' ? pause(kind) : control(kind, action));
     if (!focused) return;
     await tick();
@@ -161,12 +169,13 @@
           {#if entry.status !== 'complete'}
             {@const action = entry.status === 'active' ? 'pause' : 'resume'}
             {@const stops = kind === 'loop' && loopTurn}
-            <!-- A new button for each action: WebKitGTK keeps showing the tooltip of a title changed in place. -->
-            {#key `${action}:${stops}`}
+            <!-- A new button for each action: WebKitGTK keeps showing the tooltip of a title changed in place.
+                 Not for each turn of a loop: the keyboard would lose the button at every iteration. -->
+            {#key action}
             <button type="button" class="ghost small icon" disabled={Boolean(saving) || store.connection !== 'ready'} aria-busy={saving === `${kind}:${action}` || undefined}
               aria-label={stops ? strings.activity.stopLoop : entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
-              title={stops ? strings.activity.stopLoop : entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
-              data-testid="activity-{kind}-{action}"
+              title={clicked === kind ? undefined : stops ? strings.activity.stopLoop : entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
+              data-testid="activity-{kind}-{action}" onpointerleave={() => { if (clicked === kind) clicked = null; }}
               onclick={(event) => void press(event, kind as 'goal' | 'loop', action)}>
               {#if saving === `${kind}:${action}`}<Spinner size={14} />{:else if stops}<Square size={14} />{:else if entry.status === 'active'}<Pause size={16} />{:else}<Play size={16} />{/if}
             </button>
