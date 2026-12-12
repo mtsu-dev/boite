@@ -745,6 +745,30 @@ test('a thread row menu closed with Escape hands the keyboard back to its button
   expect(stop).not.toHaveBeenCalled();
 });
 
+test('a visit to Settings keeps the live page of an inline view in the open conversation', async () => {
+  await mountOnFake();
+  const threadId = store.openThread!.id;
+  const path = 'choices.html';
+  const client = store.client!;
+  await client.call('files.write', { threadId, path, text: '<button>Choose</button>' });
+  vi.spyOn(store, 'readArtifact').mockResolvedValue({
+    ok: true, value: { url: 'http://core.test/view/choices', name: path, bytes: 23, mimeType: 'text/html' },
+  });
+  await client.call('artifacts.view', { threadId, path });
+  const frame = () => document.querySelector<HTMLIFrameElement>('[data-testid=inline-view-frame]');
+  await waitFor(() => frame() !== null);
+  const page = frame()!;
+  const session = page.contentWindow;
+  window.dispatchEvent(new MessageEvent('message', { source: session, data: { boiteView: 1, type: 'ready' } }));
+  store.showSettings('general');
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null, 10_000);
+  expect(page.isConnected).toBe(true);
+  store.showChat();
+  await waitFor(() => frame() !== null);
+  expect(frame()!.contentWindow).toBe(session);
+  expect(store.readArtifact).toHaveBeenCalledTimes(1);
+}, 20_000);
+
 test('an archived thread comes back from Settings > General', async () => {
   await mountOnFake();
   expect(await archiveThread(store, 't-trace')).toBe(true);

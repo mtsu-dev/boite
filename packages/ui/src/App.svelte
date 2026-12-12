@@ -179,17 +179,12 @@
     // Register the home before a settings detail mounts, including while the phone header loads.
     else if (!inShell && narrow.current && booted && !mobileRecovery) return mobileOverlay(leaveSettings);
   });
-  /**
-   * A phone's Settings opened from the chat is a layer over it, which stays built under it, hidden: leaving Settings
-   * shows the list and the conversation as they were instead of building them again. From another page, Settings
-   * replaces it as on a desktop, so no chat is built for nothing.
-   */
-  const phoneSettings = $derived(!inShell && narrow.current && store.page === 'settings' && settingsFrom === 'chat');
-  /**
-   * The chat is mounted but out of sight, under a phone's list, its recovery screen or its settings: the two
-   * covers of `.body` below, which only a narrow window applies. A phone turned wide shows the chat again.
-   */
-  const chatCovered = $derived(phoneSettings || (!inShell && narrow.current && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)));
+  // The phone keeps its conversation behind Settings. Do the same on desktop
+  // when leaving a live view: its opaque frame loses all state if detached.
+  // Sample the chat on entry, without keeping other threads or pages alive.
+  const settingsOverChat = $derived(store.page === 'settings' && settingsFrom === 'chat'
+    && ((!inShell && narrow.current) || !!appRoot?.querySelector('.thread-chat iframe[sandbox]')));
+  const chatCovered = $derived(settingsOverChat || (!inShell && narrow.current && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)));
   let documentVisible = $state(!document.hidden);
   // What the first screen does not draw stays out of the first chunk: the right
   // panel and its six surfaces, the palette and the two dialogs were a third of
@@ -591,14 +586,14 @@
   {/if}
   <TitleBar {store} edge={!desktopReady || listFolded} listless={listGone} desktop={desktopReady} />
 
-  <div class="body" class:under-settings={phoneSettings} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded} class:touring={tour && appViews.Onboarding.current !== undefined}>
+  <div class="body" class:under-settings={settingsOverChat} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded} class:touring={tour && appViews.Onboarding.current !== undefined}>
     {#if !frameReady}
       <p class="empty boot" class:long={compacting}>{compacting ? strings.app.compacting : strings.app.loading}</p>
     {:else if earlyPairing}
       <!-- Pairing uses the phone's header and list slots above. -->
     {:else if wideRecovery}
       <div class="wide-recovery" data-testid="wide-recovery"><MobileConnect {store} onpaired={() => {}} /></div>
-    {:else if store.page === 'settings' && !phoneSettings}
+    {:else if store.page === 'settings' && !settingsOverChat}
       <!-- Settings alone: its layer below takes the page. -->
     {:else if store.connection === 'closed' && !store.core}
       <Deferred part={sidebar}>{#snippet children(Sidebar)}<Sidebar {store} />{/snippet}</Deferred>
@@ -684,7 +679,7 @@
          built, so its screens keep their history entries in the order they were opened. Its pages' list takes the
          thread list's column, connected or not. -->
     {#if booted && store.page === 'settings'}
-      <div class="settings-layer" class:over={phoneSettings}>
+      <div class="settings-layer" class:over={settingsOverChat}>
         {#if SettingsShell}<SettingsShell {store} onopenthread={() => { mobileScreen = 'chat'; }} />{:else}<p class="empty">{settingsLoadError || strings.app.loading}</p>{/if}
       </div>
     {/if}
@@ -756,8 +751,11 @@
     animation: fade var(--dur-3) var(--ease-out-quint);
   }
 
-  /* Settings lays out as the body's own child, unless it is the phone's layer over the chat. */
+  /* Settings lays out as the body's own child, unless it covers a live chat. */
   .settings-layer { display: contents; }
+  /* Settings over the chat it keeps: the chat is skipped like under the list, the layer takes the body's box. */
+  .body.under-settings > :global(:not(.settings-layer)) { visibility: hidden; pointer-events: none; content-visibility: hidden; }
+  .settings-layer.over { position: absolute; inset: 0; display: flex; min-height: 0; padding: inherit; box-sizing: border-box; }
 
   .body {
     display: flex;
@@ -872,9 +870,6 @@
        Skipped content does not advance its animations, so the switch waits for the exits the cover started
        (a menu closing) to end, and lifts at once on return. */
     .body.mobile-covered { visibility: hidden; pointer-events: none; content-visibility: hidden; transition: content-visibility 0s var(--dur-whip) allow-discrete; }
-    /* Settings over the chat it keeps: the chat is skipped like under the list, the layer takes the body's box. */
-    .body.under-settings > :global(:not(.settings-layer)) { visibility: hidden; pointer-events: none; content-visibility: hidden; }
-    .settings-layer.over { position: absolute; inset: 0; display: flex; min-height: 0; padding: inherit; box-sizing: border-box; }
     .scrim {
       display: block;
       position: fixed;
