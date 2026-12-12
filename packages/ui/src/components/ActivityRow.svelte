@@ -34,7 +34,8 @@
   const target = $derived(feedTarget(row, helpers));
   const kind = $derived(target.kind);
   const verb = $derived<FeedVerb | null>(target.verb === 'allow' && long ? 'review' : target.verb ?? null);
-  const secondary = $derived(feedSecondary(target.machine.store, target.thread.id, verb));
+  // A parent shows only the helper's summary. Open the helper before deciding.
+  const secondary = $derived(target === row ? feedSecondary(row.machine.store, row.thread.id, verb) : null);
   let settling = $state(false);
   async function settle() {
     if (!secondary || settling) return;

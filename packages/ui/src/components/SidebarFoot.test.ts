@@ -15,6 +15,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolv
 afterEach(async () => {
   if (mounted) await unmount(mounted);
   mounted = undefined;
+  vi.restoreAllMocks();
   for (const store of stores) { store.client?.close(); store.detach(); }
   stores = [];
   workspace.machines = [];

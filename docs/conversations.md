@@ -134,6 +134,9 @@ finished is not listed: its row in the thread list shows it. A helper's failure
 belongs to the thread that started it, and leaves Activity once that thread is
 in Done.
 
+When a parent thread shows only a helper's summary, choose Answer or Allow
+once to open the helper's thread and read the full request before you decide.
+
 While two kinds of requests or more wait, buttons over the list show one kind
 at a time, each with its number: All, Questions, Permissions, Failures and
 Contacts. The choice holds when Activity comes back after you answered from a
