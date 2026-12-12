@@ -172,8 +172,9 @@
     void tabsWidth;
     if (!id || !tabs) return;
     const tab = tabs.querySelector<HTMLElement>(`[data-surface-id="${CSS.escape(id)}"]`);
-    // jsdom has no layout, so it has no `scrollIntoView` either.
-    tab?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+    // The chevrons can resize the strip again before a smooth scroll reaches the tab.
+    // Keep the selection in view immediately. The chevron buttons still scroll smoothly.
+    tab?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'instant' });
   });
 
   /** The X shuts the panel and hands the keys to the header's door that opens it again; clicked, it left them on the page. */
