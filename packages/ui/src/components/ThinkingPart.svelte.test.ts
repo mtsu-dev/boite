@@ -2,6 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import ThinkingPart from './ThinkingPart.svelte';
 import * as markdown from '../lib/markdown';
+import { droppedFailure } from '../lib/rpc-error';
+import type { Store } from '../lib/store.svelte';
 
 vi.mock('../lib/markdown', async (original) => {
   const actual = await original<typeof import('../lib/markdown')>();
@@ -142,5 +144,23 @@ test('a preview that fails to load says why and tries again on the next open', a
   expect(document.querySelector('[role=alert]')?.textContent).toContain('core unreachable');
   toggle.click(); flushSync();
   toggle.click(); flushSync();
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+test('a load the connection dropped keeps loading and reads again once the connection is back', async () => {
+  const load = vi.fn().mockRejectedValueOnce(droppedFailure('socket replaced')).mockResolvedValue(undefined);
+  const store = $state({ connection: 'connecting' });
+  const props = $state({ text: 'The first words', deferred: true, title: 'Weighing options' as string | null, load, store: store as unknown as Store });
+  running = mount(ThinkingPart, { target: document.body, props });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=thinking-toggle]')!.click();
+  flushSync();
+  await Promise.resolve(); await Promise.resolve();
+  flushSync();
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  expect(document.querySelector('[data-testid=thinking-loading]')).not.toBeNull();
+  expect(load).toHaveBeenCalledTimes(1);
+  store.connection = 'ready';
+  flushSync();
   expect(load).toHaveBeenCalledTimes(2);
 });

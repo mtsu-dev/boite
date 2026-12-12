@@ -699,7 +699,8 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveR
    * `THINKING_INLINE_CHARS` as its first words with `textDeferred` and its
    * `title`; it needs `features.deferredThinking`. A streaming message keeps
    * its reasoning whole, and live events always carry it whole; so does a
-   * step whose preview would weigh as much, and every step under `omitTools`.
+   * step whose preview would be blank or save under 200 JSON bytes, and every
+   * step under `omitTools`.
    *
    * `maxBytes` lowers the page's byte budget below `MESSAGE_PAGE_MAX_BYTES`,
    * counted as the client receives the messages: a first visit asks for what

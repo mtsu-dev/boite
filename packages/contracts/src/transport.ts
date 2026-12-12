@@ -3,8 +3,10 @@ import { IMAGE_INLINE_CHARS, previewFileData, previewFilePart, previewImageData,
 import { longerThan, previewToolPart } from './message-preview.ts';
 import { previewThinkingPart, THINKING_PREVIEW_CHARS } from './thought-title.ts';
 
-/** `,"textDeferred":true,"title":""` plus its escapes: what a preview adds besides its words. */
-const PREVIEW_FIELDS_BYTES = 40;
+/** `,"textDeferred":true,"title":`: what a preview adds besides its two strings. */
+const PREVIEW_FIELDS_BYTES = 30;
+/** A string's bytes in the page's JSON, quotes and escapes included. */
+const jsonBytes = (text: string | null | undefined) => text == null ? 4 : utf8Bytes(JSON.stringify(text));
 
 /** What a client asks a page, and its live events, to leave on the core until it is looked at. */
 export interface TransportOptions {
@@ -76,9 +78,11 @@ function previewThinking(message: Message): Message {
     if (part.type !== 'thinking') return part;
     const next = previewThinkingPart(part);
     if (next === part) return part;
-    // A preview saves at least a preview's worth of bytes, its two fields counted, or the step comes
-    // whole: a long title or wide characters would otherwise trade a few bytes for a round trip on open.
-    if (utf8Bytes(next.text) + utf8Bytes(next.title ?? '') + PREVIEW_FIELDS_BYTES > utf8Bytes(part.text) - THINKING_PREVIEW_CHARS) return part;
+    // A blank preview could never be opened.
+    if (next.text.trim() === '') return part;
+    // A preview saves at least a preview's worth of JSON bytes, its fields counted, or the step comes whole:
+    // a long title, wide characters or escapes would otherwise trade a few bytes for a round trip on open.
+    if (jsonBytes(next.text) + jsonBytes(next.title) + PREVIEW_FIELDS_BYTES > jsonBytes(part.text) - THINKING_PREVIEW_CHARS) return part;
     changed = true;
     return next;
   });

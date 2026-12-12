@@ -468,6 +468,12 @@ describe('deferred reasoning', () => {
     const close: MessagePart = { type: 'thinking', text: `${'Weigh each option. '.repeat(11)}\n\n${'The fence goes missing when the writer trims the last line '.repeat(4)}`, startedAt: 1_000, finishedAt: 2_000 };
     harness.core.journal.putMessage({ id: 'msg_close', threadId, turnId: 'trn_seed', role: 'assistant', parts: [close], state: 'complete', createdAt: 5_500 });
     expect((await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_close')!.parts[0]).toEqual(close);
+    // A preview that would be blank could never be opened; JSON escapes count in what a preview saves.
+    const blank: MessagePart = { type: 'thinking', text: `${' '.repeat(201)}${'Then the words come. '.repeat(20)}`, startedAt: 1_000, finishedAt: 2_000 };
+    const quotes: MessagePart = { type: 'thinking', text: `${'"'.repeat(200)}${'a'.repeat(440)}`, startedAt: 1_000, finishedAt: 2_000 };
+    const controls: MessagePart = { type: 'thinking', text: `${'\u0001'.repeat(200)}${'a'.repeat(440)}`, startedAt: 1_000, finishedAt: 2_000 };
+    harness.core.journal.putMessage({ id: 'msg_escaped', threadId, turnId: 'trn_seed', role: 'assistant', parts: [blank, quotes, controls], state: 'complete', createdAt: 5_600 });
+    expect((await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_escaped')!.parts).toEqual([blank, quotes, controls]);
     const dropped = (await client.call('threads.get', { threadId, compactThinking: true, omitTools: true })).messages.find((message) => message.id === 'msg_tools')!;
     expect(dropped.parts).toEqual([finished, short]);
   });

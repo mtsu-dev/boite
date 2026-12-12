@@ -185,7 +185,9 @@ export class DeferredParts {
   /**
    * The whole text of a reasoning step its page sent as a preview
    * (`compactThinking`), in every copy, shared by duplicate opens. It stays
-   * once read: unlike a tool's output, it is what the fold scrolls through.
+   * while the thread is open: unlike a tool's output, it is what the fold
+   * scrolls through. The page kept after leaving is cut back to its preview.
+   * A text that does not extend the preview is another step's: it is dropped.
    */
   thinking(threadId: ThreadId, messageId: MessageId, partIndex: number): Promise<void> {
     const client = this.ctx.client;
@@ -209,7 +211,7 @@ export class DeferredParts {
       if (!full || !this.ctx.currentClient(client, generation)) return this.thinking(threadId, messageId, partIndex);
       for (const message of this.threads.messages(threadId, messageId)) {
         const part = message.parts[partIndex];
-        if (part?.type === 'thinking' && part.textDeferred) { part.text = full.text; delete part.textDeferred; delete part.title; }
+        if (part?.type === 'thinking' && part.textDeferred && full.text.startsWith(part.text)) { part.text = full.text; delete part.textDeferred; delete part.title; }
       }
     }).finally(() => { if (this.#thoughts.get(key)?.promise === promise) this.#thoughts.delete(key); });
     this.#thoughts.set(key, { client, generation, visit, promise });

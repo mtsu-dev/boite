@@ -29,6 +29,10 @@ such as a compaction or a memory update; its time, tokens and buttons come when
 you point at the reply, move the keyboard into any part of it or, on a phone,
 tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
+A finished reasoning step in a reply shows as one folded line, its title.
+Opening a long one shows its first words and Loading the rest of the
+reasoning until the rest arrives, on desktop and phone. A step still being
+written shows whole as it arrives.
 The conversation header names what it is waiting on and how long the wait has
 lasted when the start time is available. In the thread list, rows waiting on
 sub-agents (including ones on another machine), pull requests, monitors or
@@ -36,10 +40,6 @@ background work show a pulsing icon and the elapsed time (with full details in
 the tooltip), while rows waiting on your answer keep the steady Needs you dot.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
-A finished reasoning step in a reply shows as one folded line, its title.
-Opening a long one shows its first words and Loading the rest of the
-reasoning until the rest arrives, on desktop and phone. A step still being
-written shows whole as it arrives.
 
 If an agent process exits unexpectedly, the conversation names the background
 jobs it last reported as unfinished. An idle conversation gives the agent one
