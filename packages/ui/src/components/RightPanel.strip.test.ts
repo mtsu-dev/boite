@@ -226,3 +226,58 @@ test('Customize in the panel menu lands on the side panel row of the buttons, li
   expect(store.settingsTab).toBe('appearance');
   expect(store.settingsSection).toMatchObject({ id: 'buttons-panel', flash: true });
 });
+
+test('over the chat of a narrow window, the panel and its scrim stop above the chat\'s composer', async () => {
+  const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 880 });
+  try {
+    client = new FakeClient({ delayMs: 0 });
+    store = new Store(); store.attach(client); await store.connect();
+    await store.open('t-trace');
+    store.panel.openFiles();
+    // The app's frame: the chat's card, its composer at the bottom, then the panel beside it.
+    const frame = document.createElement('div');
+    frame.innerHTML = '<main><div class="thread-chat"><div data-testid="composer"></div></div></main>';
+    document.body.append(frame);
+    const rect = (top: number, bottom: number) => () => ({ top, bottom, left: 0, right: 880, width: 880, height: bottom - top, x: 0, y: top, toJSON() {} }) as DOMRect;
+    frame.getBoundingClientRect = rect(44, 560);
+    frame.querySelector<HTMLElement>('[data-testid=composer]')!.getBoundingClientRect = rect(440, 548);
+    app = mount(RightPanel, { target: frame, props: { store, panel: store.panel, attach: () => ({ destroy() {} }), onexit() {} } });
+    await settle();
+    const panel = query('[data-testid=right-panel]')!;
+    expect(panel.classList.contains('over')).toBe(true);
+    expect(panel.style.getPropertyValue('--over-lift')).toBe('120px');
+    expect(query('.sheet-scrim')!.style.getPropertyValue('--over-lift')).toBe('120px');
+    // Maximized, it covers the chat whole, as asked.
+    rightPanel.maximized = true; await settle();
+    expect(panel.style.getPropertyValue('--over-lift')).toBe('');
+  } finally {
+    rightPanel.maximized = false;
+    if (width) Object.defineProperty(window, 'innerWidth', width);
+  }
+});
+
+test('a panel width dragged wide comes back after the window shrinks and grows again', async () => {
+  const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  const resize = (value: number) => { Object.defineProperty(window, 'innerWidth', { configurable: true, value }); window.dispatchEvent(new Event('resize')); };
+  resize(1440);
+  try {
+    client = new FakeClient({ delayMs: 0 });
+    store = new Store(); store.attach(client); await store.connect();
+    await store.open('t-trace');
+    store.panel.openFiles();
+    rightPanel.width = 532; rightPanel.saveWidth();
+    mountPanel(); await settle();
+    const panel = query('[data-testid=right-panel]')!;
+    expect(panel.style.getPropertyValue('--panel-width')).toBe('532px');
+    resize(900); await settle();
+    expect(panel.classList.contains('over')).toBe(true);
+    resize(1440); await settle();
+    expect(panel.classList.contains('over')).toBe(false);
+    expect(panel.style.getPropertyValue('--panel-width')).toBe('532px');
+    rightPanel.load();
+    expect(rightPanel.width).toBe(532);
+  } finally {
+    if (width) Object.defineProperty(window, 'innerWidth', width);
+  }
+});

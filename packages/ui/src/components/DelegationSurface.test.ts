@@ -67,7 +67,7 @@ test('a conversation that handed nothing out shows a title and one sentence on h
     expect(document.querySelectorAll('[data-testid=delegation-member], [data-testid=delegation-run]')).toHaveLength(0);
     expect(document.querySelectorAll('textarea, details')).toHaveLength(0);
     expect([...document.querySelectorAll('p')].map(p => p.dataset.testid)).toEqual(['delegation-empty']);
-    expect(document.querySelector('[data-testid=delegation-empty]')!.textContent).toContain('Ask the agent to split the work');
+    expect(document.querySelector('[data-testid=delegation-empty]')!.textContent).toContain('run a workflow');
     // One empty state: the head adds no "None yet" over the sentence, and no click a phone cannot make.
     expect(document.querySelector('[data-testid=delegation-head]')).toBeNull();
     expect(document.querySelector('[data-testid=delegation-empty]')!.textContent).not.toContain('click');
@@ -191,7 +191,7 @@ test('one list holds the workflow runs and the subagents, and a run opens its gr
   }
 });
 
-test('a subagent and a step run by one subagent open in the chat, not in the panel', async () => {
+test('a subagent opens in the chat, and a step run by one subagent shows its task and answer before its conversation', async () => {
   const shown = await show({ delayMs: 0, delegationDemo: true });
   const { store } = shown;
   try {
@@ -209,8 +209,15 @@ test('a subagent and a step run by one subagent open in the chat, not in the pan
     await render(shown);
     document.querySelector<HTMLButtonElement>(`[data-testid=workflow-node][data-node-id=${single.id}]`)!.click();
     await settle();
+    // The step's own detail first: what it was asked, what it answered, in plain words.
+    expect(store.openThread?.id).toBe('t-trace');
+    expect(document.querySelector('[data-testid=workflow-detail]')?.getAttribute('data-node-id')).toBe(single.id);
+    expect(document.querySelector('[data-testid=workflow-task]')?.textContent).toBe(single.instances[0]!.task ?? run.plan.steps.find(step => step.id === single.id)!.task);
+    expect(document.querySelector('[data-testid=workflow-result], [data-testid=workflow-output]')?.textContent).toBeTruthy();
+    // Its conversation is one click further.
+    document.querySelector<HTMLButtonElement>('[data-testid=workflow-open-thread]')!.click();
+    await settle();
     expect(store.openThread?.id).toBe(single.instances[0]!.threadId);
-    expect(document.querySelector('[data-testid=workflow-detail]')).toBeNull();
   } finally {
     await close(shown);
   }

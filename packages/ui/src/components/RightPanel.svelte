@@ -80,6 +80,29 @@
 
   let tabs = $state<HTMLDivElement | undefined>(undefined);
   let root = $state<HTMLElement | undefined>(undefined);
+  /**
+   * Over the chat, the panel and its scrim stop above the chat's composer: its
+   * text, its mode and its send stay in reach. The room under the composer's top,
+   * remeasured as the composer grows or the chat's card moves.
+   */
+  let lift = $state(0);
+  $effect(() => {
+    const frame = root?.parentElement;
+    const card = frame?.querySelector<HTMLElement>(':scope > main > .thread-chat');
+    if (!over || phone || rightPanel.floating || rightPanel.maximized || !frame || !card) { lift = 0; return; }
+    const observer = new ResizeObserver(() => measure());
+    let composer: HTMLElement | null = null;
+    function measure(): void {
+      const shown = card!.querySelector<HTMLElement>('[data-testid="composer"]:not([hidden])');
+      if (shown !== composer) { if (composer) observer.unobserve(composer); composer = shown; if (shown) observer.observe(shown); }
+      const top = composer?.getBoundingClientRect().top ?? 0;
+      lift = top > 0 ? Math.max(0, Math.round(frame!.getBoundingClientRect().bottom - top)) : 0;
+    }
+    observer.observe(card);
+    observer.observe(frame);
+    measure();
+    return () => observer.disconnect();
+  });
   let overflowing = $state(false);
   let dragging = $state(false);
   let near = $state(false);
@@ -357,6 +380,7 @@
   class:over
   class:floating={rightPanel.floating}
   class:closing
+  style:--over-lift={lift ? `${lift}px` : undefined}
   aria-label={strings.common.close}
   data-preload-view="panel" onclick={() => panel.toggle()}
 ></button>
@@ -370,6 +394,7 @@
   class:closing
   class:entered
   style="--panel-width: {deskOnly ? Math.min(docked, DESK_MAX) : docked}px"
+  style:--over-lift={lift ? `${lift}px` : undefined}
   data-testid="right-panel"
   bind:this={root}
   use:attach
@@ -767,7 +792,7 @@
     position: absolute;
     right: var(--frame-gap);
     top: 0;
-    bottom: var(--frame-gap);
+    bottom: calc(var(--over-lift, 0px) + var(--frame-gap));
     z-index: 30;
     width: min(42vw, 448px);
     min-width: 320px;
@@ -792,7 +817,7 @@
   .sheet-scrim:where(.over) {
     display: block;
     position: absolute;
-    inset: 0;
+    inset: 0 0 var(--over-lift, 0px);
     z-index: 29;
     height: auto;
     padding: 0;
