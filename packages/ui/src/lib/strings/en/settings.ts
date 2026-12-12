@@ -127,6 +127,11 @@ export const strings = {
     autoCompactFloor: 'Smallest context compacted before the cache expires',
     autoCompactFloorHint: 'Below this size, compacting before the prompt cache expires costs more than it saves, and a conversation you never reopen pays for a summary nobody reads. Default: 100k. A mochi\'s cold wake uses it even without the moment.',
     autoCompactFloorAny: 'Any size',
+    autoCompactMinCache: 'Shortest cache compacted before it expires',
+    autoCompactMinCacheHint: 'A shorter prompt cache expires minutes after an answer, often while you are still reading it, and the summary drops detail you may come back for. Claude keeps its cache 5 minutes or an hour, OpenAI 30 minutes. Default: 1 h. A mochi\'s cold wake uses it even without the moment.',
+    autoCompactMinCacheAny: 'Any lifetime',
+    autoCompactMinCacheMinutes: '{n} min',
+    autoCompactMinCacheHours: '{n} h',
     projects: 'Projects',
     /** The language the UI speaks, on this device. `system` follows the machine. */
     language: 'Language',

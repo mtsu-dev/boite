@@ -303,6 +303,66 @@ under Context size while the moment is on, and always on the mochis' card. The
 conversation of 100 000 that the user reopens still saves most of its prefix,
 and one of 30 000 that nobody reopens no longer pays a summary.
 
+It also leaves a short prompt cache alone,
+`AutoCompact.cacheExpiryMinCacheSeconds`: on a cache that lives less, the
+moment comes minutes after an answer, often while the user is still reading
+it, and the summary drops detail they may come back for. A rule that names
+none takes `CACHE_EXPIRY_MIN_CACHE_SECONDS` (`packages/contracts/src/settings.ts`),
+an hour, for every type and every agent: Claude's 5 minute cache and OpenAI's
+30 minute one (Codex, OpenCode 2 on `openai/`, pi) are left alone, Claude's
+hour is compacted. Null compacts before any cache lapses. The lifetime read is
+the one the turn left in `promptCache` ([prompt cache](prompt-cache.md)). The
+card shows it beside the floor, with chips for any lifetime, 30 minutes and an
+hour, and one of its own for a lifetime saved elsewhere.
+
+#### A short prompt cache
+
+Measured on 2026-12-11 over the owner's Claude transcripts and Codex rollouts
+from 2026-11-17 (one compaction counts when it opened between two and half a
+minute before its cache lapsed; a send is the owner's when Boite marked it as
+theirs or it reads as typed). The OpenCode 2, pi, Antigravity and Muse stores
+held no compaction in that period. Every Claude compaction was on a one-hour
+cache, and no Codex thread compacted at `cache-expiry`, so the shorter caches
+are counted on the real pauses instead: each prompt after a pause longer than
+the cache, on a context of at least 100 000 tokens with no compaction between,
+is a compaction the moment would have made with that lifetime.
+
+Compactions the moment made on one-hour caches above the floor:
+
+| Thread | Compactions | Next send: owner / automatic / none | Cost | Uncached re-read saved |
+|---|---|---|---|---|
+| Conversation | 291 | 100 / 140 / 51 | $33.57 | $326.67 |
+| Delegated child | 152 | 12 / 41 / 99 | $15.02 | $76.14 |
+| Mochi | 100 | 8 / 89 / 3 | $8.11 | $90.42 |
+
+The owner came back to a compacted conversation after 5 to 30 minutes 11
+times, 30 to 60 minutes 8 times and more than an hour 77 times (4 under 5
+minutes). The cost prices the compaction as one cache read of the context plus
+its summary as output; the saving is the context removed, written again at
+the one-hour rate, when anything was sent next. 153 compactions never followed
+by a send lost money, the rest paid for them.
+
+The same pauses with a shorter cache:
+
+| Cache | Thread | Compactions with a later owner send | Owner back within the cache's life | Median wait | Cost | Saved |
+|---|---|---|---|---|---|---|
+| 5 minutes | Conversation | 258 | 98 (38 %) | 8.4 min | $297.33 | $2 167.73 |
+| 5 minutes | Delegated child | 17 | 2 | | $86.22 | $640.68 |
+| 5 minutes | Mochi | 20 | 3 | | $39.43 | $247.49 |
+| 30 minutes | Conversation | 58 | 31 (53 %) | 26.7 min | $46.13 | $268.00 |
+| 30 minutes | Delegated child | 7 | 3 | | | |
+| 30 minutes | Mochi | 7 | 6 | 14.1 min | | |
+
+Cost and saving cover every compaction, automatic sends included, with the
+2026-11-15 trial's 3 250 token summary and 21 545 tokens left, and a cache
+written at 1.25 times the input rate. On the money alone a short cache still
+pays, since any resumption saves writing the whole context again. But on a
+5 minute cache 38 % of the conversations the owner came back to would have
+been summarized within 5 minutes of their return, and 53 % within 30 minutes
+on a 30 minute cache: the answer they were reading would have been replaced by
+a summary. An hour leaves both alone and keeps Claude's one-hour cache, where
+most returns came more than an hour later.
+
 A finished turn arms one timer for its thread, for the token limit or the first
 chosen moment that applies. Any turn that opens before it fires disarms it, and the 2 s leave a
 client's queued prompt, a wake and a held answer the time to open theirs. When
@@ -366,7 +426,7 @@ three conditions:
 | Condition | Value | Why |
 |---|---|---|
 | The `cache-expiry` floor (`cacheExpiryMinTokens`) | 100 000 unless the rule names another | below it the summary saves too little to pay for itself |
-| `COLD_WAKE.minCacheMs` (`threads/auto-compact.ts`, no setting) | 1 hour | a 5 minute cache would compact after every short pause |
+| The `cache-expiry` shortest cache (`cacheExpiryMinCacheSeconds`) | 1 hour unless the rule names another | a 5 minute cache would compact after every short pause |
 
 The thread's effective rule must exist: `autoCompact` set to off, for every
 thread or for `bot` in `compactionByType`, leaves a mochi alone. Everything else
@@ -423,7 +483,7 @@ The composer asks first (`packages/ui/src/lib/cold-resume.ts`, called from
 tokens when all of these hold:
 
 - the reading is not pending and holds at least `COLD_RESUME_TOKENS`, 60 000,
-  the size `COLD_WAKE` uses for the same reason;
+  the mochis' cold-wake floor until 2026-12-08, for the same reason;
 - the thread's `promptCache` reads `cold` and not `switched`
   (`lib/prompt-cache.ts`): a cache kept on a best-effort basis (`maybe`) is not
   cold, and one of another model or account belongs to the switch warnings
