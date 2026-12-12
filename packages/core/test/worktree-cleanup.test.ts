@@ -122,6 +122,17 @@ function mergedPullRequest(branch: string, sha: string, during?: () => void): { 
 }
 
 describe('settled worktree cleanup', () => {
+  test('a repository without a worktree folder needs no background git listing', async () => {
+    await repoProject();
+    const listed = spyOn(cleanup.sweep, 'listed');
+    try {
+      await cleanup.run();
+      expect(listed).not.toHaveBeenCalled();
+    } finally {
+      listed.mockRestore();
+    }
+  });
+
   test('keeps a Done conversation checkout until its prompt finishes, even with no tracked process', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Finishing in Done');

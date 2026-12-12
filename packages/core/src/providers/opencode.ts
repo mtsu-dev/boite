@@ -10,7 +10,8 @@ import type { McpRegistration } from '../mcp/lazy.ts';
 import { Database } from 'bun:sqlite';
 import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ProviderId } from '@boite/contracts';
+import { PROXY_PREFIX_ENV } from '../subscription-proxy/config.ts';
+import type { ProviderId, ThreadSummary } from '@boite/contracts';
 
 export const OPENCODE_V2: ProviderId = 'opencode-v2';
 
@@ -123,4 +124,21 @@ export function openCode2Key(dataHome: string, integration: string): string | nu
   } finally {
     db?.close();
   }
+}
+
+/**
+ * OpenCode 2 runs one SQLite writer per process. Concurrent delegated turns
+ * otherwise contend on the account database. Gateway credentials arrive in
+ * the environment, so these children can start in a database of their own.
+ * OpenCode resolves relative names inside XDG_DATA_HOME/opencode. A session
+ * created before this split stays in the account database on resume.
+ */
+export function openCodeChildEnv(env: Record<string, string>, thread: Pick<ThreadSummary, 'id' | 'parentThreadId' | 'model'>, sessionId: string | null, remoteChild = false): Record<string, string> {
+  const home = env['XDG_DATA_HOME'];
+  const prefix = env[PROXY_PREFIX_ENV];
+  if (!prefix || !thread.model?.startsWith(prefix) || (!thread.parentThreadId && !remoteChild)) return env;
+  if (!home || env['OPENCODE_DB'] !== undefined || process.env['OPENCODE_DB'] !== undefined || !/^thr_[a-zA-Z0-9_-]+$/.test(thread.id)) return env;
+  const file = `boite-${thread.id}.db`;
+  if (sessionId !== null && !existsSync(join(home, 'opencode', file))) return env;
+  return { ...env, OPENCODE_DB: file };
 }

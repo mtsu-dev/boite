@@ -133,6 +133,10 @@ function problemLines(summary: DiagnosticSummary): string[] {
     `since ${formatLogTime(summary.since)}: ${summary.counts.error} errors, ${summary.counts.warn} warnings, ${summary.counts.info} info, ${summary.counts.debug} debug`,
     `boite ${summary.environment.version} (${summary.environment.channel}) on ${summary.environment.platform} ${summary.environment.osRelease} ${summary.environment.arch}`,
   ];
+  if (summary.turnProblems?.length) {
+    out.push('cause             threads  recovered  failed  unknown');
+    for (const row of summary.turnProblems) out.push([row.cause.padEnd(17), String(row.threads).padStart(7), String(row.recovered).padStart(9), String(row.failed).padStart(6), String(row.unknown).padStart(7)].join('  '));
+  }
   if (summary.problems.length === 0) out.push('problems: none');
   for (const problem of summary.problems) out.push(`${problem.count}x ${problem.level} ${problem.origin}/${problem.source}/${problem.event} last ${formatLogTime(problem.lastAt)}${problem.threadIds.length ? ` threads ${problem.threadIds.join(' ')}` : ''}: ${problem.message.replace(/[\r\n]+/g, ' ')}`);
   const troubled = summary.threads.filter(thread => thread.errors > 0 || thread.warnings > 0);

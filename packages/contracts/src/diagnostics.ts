@@ -536,6 +536,55 @@ export interface DiagnosticProblem {
   threadIds: ThreadId[];
 }
 
+/** One turn counts once, by the last failed attempt visible in the window. */
+export interface TurnProblem {
+  cause: string;
+  threads: number;
+  recovered: number;
+  failed: number;
+  unknown: number;
+}
+
+function failureCause(message: string): string {
+  if (/database is locked|SQLITE_BUSY/i.test(message)) return 'sqlite-locked';
+  if (/no available subscription/i.test(message)) return 'no-subscription';
+  if (/\b429\b|rate limit|quota exceeded/i.test(message)) return 'rate-limit';
+  if (/delta\.content|invalid (?:stream|chunk)|AI_TypeValidationError/i.test(message)) return 'invalid-stream';
+  if (/\b50[234]\b|ECONNRESET|ECONNREFUSED/i.test(message)) return 'upstream';
+  if (/timed? ?out|ETIMEDOUT/i.test(message)) return 'timeout';
+  return 'other';
+}
+
+function turnProblems(records: readonly CoreLogRecord[]): TurnProblem[] {
+  // Newest first, including ties. An error alone says nothing about a later retry.
+  const turns = new Map<string, { threadId: string; cause?: string; terminal?: string; outcome: 'failed' | 'recovered' | 'unknown' }>();
+  for (const record of records) {
+    if ((record.origin ?? 'core') !== 'core' || !record.threadId || !record.turnId) continue;
+    if (record.event !== 'turn.failed' && record.event !== 'turn.attempt.finished') continue;
+    const turn = turns.get(record.turnId) ?? { threadId: record.threadId, outcome: 'unknown' as const };
+    if (record.event === 'turn.failed') {
+      turn.outcome = 'failed';
+      turn.terminal = failureCause(record.message);
+    } else if (record.data?.['status'] === 'error') {
+      turn.cause ??= failureCause(record.message);
+    } else if (record.data?.['status'] === 'done' && !turn.cause && turn.outcome !== 'failed') {
+      turn.outcome = 'recovered';
+    }
+    turns.set(record.turnId, turn);
+  }
+  const groups = new Map<string, { ids: Set<string>; row: TurnProblem }>();
+  for (const turn of turns.values()) {
+    const cause = turn.cause ?? turn.terminal;
+    if (!cause) continue;
+    const group = groups.get(cause) ?? { ids: new Set<string>(), row: { cause, threads: 0, recovered: 0, failed: 0, unknown: 0 } };
+    group.ids.add(turn.threadId);
+    group.row.threads = group.ids.size;
+    group.row[turn.outcome]++;
+    groups.set(cause, group);
+  }
+  return [...groups.values()].map(group => group.row).sort((a, b) => b.failed - a.failed || b.threads - a.threads);
+}
+
 /** Aggregate anonymized records in newest-first order for diagnostic summaries. */
 export function summarizeDiagnosticRecords(records: readonly CoreLogRecord[]) {
   const counts: Record<CoreLogLevel, number> = { debug: 0, info: 0, warn: 0, error: 0 };
@@ -566,7 +615,7 @@ export function summarizeDiagnosticRecords(records: readonly CoreLogRecord[]) {
     }
   }
   const mentioned = new Set(records.flatMap(record => [record.threadId, record.parentThreadId].filter((id): id is string => id !== undefined)));
-  return { counts, problems: [...problems.values()].sort((a, b) => (b.level === 'error' ? 1 : 0) - (a.level === 'error' ? 1 : 0) || b.lastAt - a.lastAt), perThread, mentioned };
+  return { counts, turnProblems: turnProblems(records), problems: [...problems.values()].sort((a, b) => (b.level === 'error' ? 1 : 0) - (a.level === 'error' ? 1 : 0) || b.lastAt - a.lastAt), perThread, mentioned };
 }
 
 /** One conversation as an export lists it, so each id in the timeline has a face. */
@@ -613,6 +662,7 @@ export interface DiagnosticSummary {
   generatedAt: Timestamp;
   environment: DiagnosticEnvironment;
   problems: DiagnosticProblem[];
+  turnProblems?: TurnProblem[];
   threads: DiagnosticThread[];
   logFiles: { name: string; bytes: number }[];
   /** Records counted in the summarized window, by level. */
