@@ -112,7 +112,7 @@
       <span class="label ui-label">{strings.connect.button}</span>
     </button>
   {:else if readonly && !loading}
-  <button type="button" class="ui-chip trigger readonly" data-testid="composer-picker" title={hint || label} aria-label={[label, hint].filter(Boolean).join(', ')} aria-expanded={note.open} bind:this={readonlyTrigger} onclick={() => note.toggle()}>
+  <button type="button" class="ui-chip trigger readonly" data-testid="composer-picker" title={note.open ? undefined : hint || label} aria-label={[label, hint].filter(Boolean).join(', ')} aria-expanded={note.open} bind:this={readonlyTrigger} onclick={() => note.toggle()}>
     {#if provider}<ProviderLogo providerId={provider.id} size={14} />{/if}
     <span class="label ui-label">{label}</span>
   </button>
@@ -124,7 +124,7 @@
     aria-haspopup="menu"
     aria-expanded={popover.open}
     aria-label={actionLabel ?? [label, accountLabel].filter(Boolean).join(', ')}
-    title={actionLabel ?? (hint || (locked ? strings.composer.lockedHint : strings.composer.picker))}
+    title={popover.open ? undefined : actionLabel ?? (hint || (locked ? strings.composer.lockedHint : strings.composer.picker))}
     data-testid={actionLabel ? 'recovery-model-picker' : 'composer-picker'}
     disabled={disabled || waiting}
     bind:this={trigger}

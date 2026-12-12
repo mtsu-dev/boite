@@ -61,7 +61,7 @@
 
 {#if !empty}
 <div class="options">
-  <button type="button" class="icon-button opener" bind:this={trigger} data-testid="composer-options" aria-label={strings.composer.options} title={strings.composer.options} aria-haspopup="menu" aria-expanded={panel.open} onclick={() => panel.open ? close() : void open()}><Plus size={16} strokeWidth={1.75} /></button>
+  <button type="button" class="icon-button opener" bind:this={trigger} data-testid="composer-options" aria-label={strings.composer.options} title={panel.open ? undefined : strings.composer.options} aria-haspopup="menu" aria-expanded={panel.open} onclick={() => panel.open ? close() : void open()}><Plus size={16} strokeWidth={1.75} /></button>
   {#if panel.shown}
     <div class="options-menu" class:closing={panel.closing} bind:this={content} role="menu" tabindex="-1" aria-label={strings.composer.options} data-testid="composer-options-sheet" onkeydown={keydown}
       use:panel.attach onanimationend={panel.end} use:floating={{ anchor: () => trigger ?? null, placement: 'top', dismiss: close }}>

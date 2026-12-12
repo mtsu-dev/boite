@@ -29,6 +29,25 @@ describe('floating', () => {
     handle.destroy();
   });
 
+  // After a window resize the + menu stood 400 px over its button: the message box under it changed height, and
+  // that moved the chip without resizing it.
+  it('re-places a menu over the message box when the box changes size', () => {
+    const watched: Element[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      observe(target: Element) { watched.push(target); }
+      unobserve() {}
+      disconnect() {}
+    });
+    const card = document.createElement('div');
+    card.dataset.testid = 'composer';
+    const anchor = card.appendChild(document.createElement('button'));
+    const node = document.createElement('div');
+    document.body.append(card, node);
+    const handle = floating(node, { anchor: () => anchor, placement: 'top' });
+    expect(watched).toContain(card);
+    handle.destroy();
+  });
+
   // A phone picked the agent browser from the panel switcher's sheet, then pressed Back: the sheet, still playing its
   // exit, held the history entry, so that Back closed it again instead of the panel under it.
   it('gives Back to what lies under a phone sheet as soon as its exit starts', async () => {
