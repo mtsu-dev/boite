@@ -26,7 +26,9 @@ On a phone the card opens only when you press the button, as a sheet.
 Settings, Machines and updates has the same controls: the installed version,
 the release found with its changelog, the channel, Check for updates and
 Update. Each machine's row there reads Up to date, Update available,
-Updating or Update failed.
+Updating or Update failed. In a browser, a paired phone included, the page
+shows the version of the machine it shows and Check for updates: the channel,
+Install updates by itself and the update itself stay in the desktop app.
 
 ### Install updates by itself
 

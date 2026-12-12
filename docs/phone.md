@@ -119,6 +119,7 @@ A paired phone is limited to this:
 | Click and type in the agent's browser, on sites signed in on that machine | Run scripts in it |
 | See the devices in Machines. When it reaches no machine of the group, pair itself again there with a new link | Add or remove other machines and devices |
 | Follow the mochis and teams, and stop subagents | Create or change a mochi or a team, or resume subagents: those stay on the computer running Boite, as the phone says |
+| See the version of the machine it shows and Check for updates | Pick the channel, turn on Install updates by itself or install an update |
 
 When an existing project includes the home folder, the phone's Files and
 Changes panels hide its login folders. A project kept inside a login folder,
