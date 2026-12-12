@@ -225,3 +225,40 @@ test('a schema whose required list alone passes the size keeps the required argu
   expect(compact.required).toEqual(names.slice(0, compact.required.length));
   expect(Object.keys(compact.properties)).toEqual(compact.required);
 });
+
+async function openSearch(servers: Map<string, StdioServer>): Promise<{ url: string; token: string; session: string }> {
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const token = harness.core.agents.tokenFor(threadId as never);
+  const cwd = join(harness.dataDir, 'work');
+  mkdirSync(cwd, { recursive: true });
+  const registration = harness.core.lazyMcp.register(threadId as never, cwd, { ...process.env }, servers, new Map(), true);
+  const url = registration.entries.mcp!.url;
+  const session = (await post(url, token, { jsonrpc: '2.0', id: 0, method: 'initialize', params: INIT })).session!;
+  await post(url, token, { jsonrpc: '2.0', method: 'notifications/initialized' }, session);
+  return { url, token, session };
+}
+
+test('calls that find their server session ended all go through one new session', async () => {
+  const { url, token, session } = await openSearch(new Map([['fixture', { command: process.execPath, args: [FIXTURE], env: {} }]]));
+  const echo = (id: number) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'call', arguments: { server: 'fixture', tool: 'echo', arguments: { id } } } });
+  expect(JSON.parse(textOf(await post(url, token, echo(1), session))).arguments).toEqual({ id: 1 });
+  // Another client opening the same server ends the session the search held.
+  expect((await post(`${url}/fixture`, token, { jsonrpc: '2.0', id: 0, method: 'initialize', params: INIT })).status).toBe(200);
+  // One batch: every call goes out on the ended session at once.
+  const answers = (await post(url, token, [2, 3, 4, 5].map(echo), session)).messages;
+  const results = answers.map(answer => answer.result.isError === true ? answer.result.content[0].text : JSON.parse(answer.result.content[0].text).arguments.id);
+  expect(results.sort()).toEqual([2, 3, 4, 5]);
+}, 30000);
+
+test('a server whose tool has a title or description that is not text does not stop the search of the others', async () => {
+  const { url, token, session } = await openSearch(new Map<string, StdioServer>([
+    ['broken', { command: process.execPath, args: [FIXTURE], env: { LAZY_MCP_BAD_TEXT: '1' } }],
+    ['notes', { command: process.execPath, args: [FIXTURE], env: { LAZY_MCP_TOOL: 'write_note' } }],
+  ]));
+  const answer = await post(url, token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search', arguments: { query: 'write a note' } } }, session);
+  expect(answer.messages[0]!.result.isError).toBeUndefined();
+  const found = JSON.parse(textOf(answer));
+  expect(found.tools[0]).toEqual({ server: 'notes', tool: 'write_note', inputSchema: { type: 'object' } });
+  expect(found.tools.some((tool: { server: string; tool: string }) => tool.server === 'broken' && tool.tool === 'echo')).toBe(false);
+}, 30000);

@@ -222,9 +222,13 @@ export class ToolSearch {
     const instructions: Record<string, string> = {};
     for (const server of new Set(found.map(tool => tool.server))) {
       if (gateway.told.has(server)) continue;
-      const text = (await gateway.inner.get(server)?.catch(() => undefined))?.instructions;
-      if (text === undefined || text.trim() === '') continue;
+      // Taken before the wait, so a search running beside this one does not give them too.
       gateway.told.add(server);
+      const text = (await gateway.inner.get(server)?.catch(() => undefined))?.instructions;
+      if (text === undefined || text.trim() === '') {
+        gateway.told.delete(server);
+        continue;
+      }
       instructions[server] = cut(text, INSTRUCTIONS_MAX);
     }
     if (Object.keys(instructions).length > 0) answer.instructions = instructions;
@@ -241,7 +245,15 @@ export class ToolSearch {
       if (answer.error !== undefined) throw new Error(answer.error.message);
       const result = isRecord(answer.result) ? answer.result : {};
       for (const tool of Array.isArray(result.tools) ? result.tools : []) {
-        if (isRecord(tool) && typeof tool.name === 'string') tools.push(tool as unknown as CatalogTool);
+        // A title or description that is not text is left out, so it cannot break the ranking of every server.
+        if (isRecord(tool) && typeof tool.name === 'string') {
+          tools.push({
+            name: tool.name,
+            ...(typeof tool.title === 'string' ? { title: tool.title } : {}),
+            ...(typeof tool.description === 'string' ? { description: tool.description } : {}),
+            ...('inputSchema' in tool ? { inputSchema: tool.inputSchema } : {}),
+          });
+        }
       }
       cursor = result.nextCursor;
       if (typeof cursor !== 'string' || cursor === '') break;
@@ -280,7 +292,8 @@ export class ToolSearch {
   /** One request to a server of the registration, opening its session first; a session the server ended opens again once. */
   async #request(gateway: Gateway, server: string, method: string, params: Record<string, unknown>, stream: EventStream | null = null, id = ++this.#ids, signal?: AbortSignal): Promise<McpMessage> {
     for (let attempt = 0; ; attempt += 1) {
-      const inner = await this.#open(gateway, server);
+      const opening = this.#open(gateway, server);
+      const inner = await opening;
       // A call cancelled while its server started never reaches it.
       signal?.throwIfAborted();
       try {
@@ -289,7 +302,8 @@ export class ToolSearch {
         return answer;
       } catch (error) {
         if (attempt > 0 || !(error instanceof InnerError) || error.status !== 404 || signal?.aborted) throw error;
-        if (gateway.inner.get(server) !== undefined) gateway.inner.delete(server);
+        // Calls that met the same ended session open one new session, not one each.
+        if (gateway.inner.get(server) === opening) gateway.inner.delete(server);
       }
     }
   }
