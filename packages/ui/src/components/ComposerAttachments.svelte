@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { noteLength } from '../lib/voice-note-length';
+  import VoiceNoteChip from './VoiceNoteChip.svelte';
   import { ChevronUp, FileText, LoaderCircle, X } from '@lucide/svelte';
   import type { Attachment } from '@boite/contracts';
   import { bytes } from '../lib/format';
@@ -123,6 +125,8 @@
           aria-expanded={visible === attachment && preview.shown} onmousedown={keepFocus} onclick={() => pick(attachment)}>
           {#if thumb}<img src={thumb} alt={label} />{/if}
         </button>
+      {:else if !loading && !pending && noteLength(attachment) !== null && attachment.data && !attachment.data.includes(':')}
+        <VoiceNoteChip {attachment} />
       {:else}
         {#if loading}<LoaderCircle size={20} strokeWidth={1.5} class="spinner" />{:else}<FileText size={20} strokeWidth={1.5} />{/if}
         <span class="file-info"><span>{label}</span><small>{loading ? strings.composer.attachLoading : pending ? strings.composer.attachPending : bytes(decodedBytes(attachment.data))}</small></span>

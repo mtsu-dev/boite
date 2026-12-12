@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
@@ -30,5 +30,32 @@ test('a prompt a plugin sent in the owner\'s name says which plugin, and the own
     expect(document.querySelector('[data-testid=by-plugin]')).toBeNull();
   } finally {
     client.close();
+  }
+});
+
+test('a sent voice note keeps its length after reload and fetches deferred audio only on play', async () => {
+  const store = new Store();
+  const read = vi.spyOn(store, 'loadMessageAttachment').mockResolvedValue('AQ==');
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.stubGlobal('URL', class extends URL { static override createObjectURL = () => 'blob:note'; static override revokeObjectURL = vi.fn(); });
+  try {
+    const message: Message = {
+      id: 'm-voice', threadId: 't-audio', turnId: 'turn-audio', role: 'user', state: 'complete', createdAt: Date.now(),
+      parts: [{ type: 'text', text: 'Listen' }, { type: 'file', name: 'voice-note-123-8700.m4a', mimeType: 'audio/mp4', data: '', dataDeferred: true }],
+    };
+    mounted = mount(UserMessage, { target: document.body, props: { store, message, turn: undefined, accepted: true, responded: true } });
+    flushSync();
+    const button = document.querySelector<HTMLButtonElement>('[data-testid=voice-note-play]');
+    expect(button?.textContent).toContain('0:09');
+    expect(read).not.toHaveBeenCalled();
+    button!.click();
+    await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
+    expect(read).toHaveBeenCalledWith('t-audio', 'm-voice', 1);
+    expect(document.querySelector('audio')!.src).toBe('blob:note');
+  } finally {
+    if (mounted) await unmount(mounted);
+    mounted = undefined;
+    play.mockRestore(); pause.mockRestore(); vi.unstubAllGlobals();
   }
 });

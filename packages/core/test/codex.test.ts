@@ -16,6 +16,7 @@ import { consumeCodexReset } from '../src/drivers/codex/models.ts';
 import { CodexRateLimits } from '../src/drivers/codex/rate-limits.ts';
 import { SpentWindows } from '../src/drivers/codex/availability.ts';
 import { CodexTurn } from '../src/drivers/codex/turn.ts';
+import { lastUserInput } from '../src/threads/inputs.ts';
 import { CodexUsageReports } from '../src/drivers/codex/usage-report.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
 import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
@@ -169,6 +170,9 @@ function localAudioPaths(): string[] {
 
 test('a sound goes to a Codex model that hears it as localAudio, beside its file line; a model that does not gets the file only', async () => {
   const { client, threadId } = await hearingThread('fake-smart');
+  const { providerId, accountId } = harness!.core.threads.require(threadId);
+  expect((await client.call('drafts.media', { providerId, accountId, model: 'fake-smart' })).audio).toContain('webm');
+  expect(await client.call('drafts.media', { providerId, accountId, model: 'fake-fast' })).toEqual({});
   const sound = { kind: 'file' as const, mimeType: 'audio/wav', name: 'note.wav', data: WAV };
   expect(await soundTurn(client, threadId, 'what do you hear', sound)).toBe('done');
   const [path] = localAudioPaths();
@@ -200,6 +204,35 @@ test('a sound sent while a Codex turn runs steers it as localAudio when the mode
   expect(localAudioPaths()).toHaveLength(1);
   expect(readFileSync(path!).toString('base64')).toBe(WAV);
   await client.call('turns.stop', { threadId });
+});
+
+test('a voice note sent alone after a stopped Codex turn still reaches the model as the request', async () => {
+  const { client, threadId } = await hearingThread('fake-smart');
+  await client.call('turns.start', { threadId, prompt: '[slow] Keep listening' });
+  await waitFor(() => fakeLog().includes('waiting for interrupt'));
+  await client.call('turns.stop', { threadId });
+  await waitFor(() => harness!.core.journal.listTurns(threadId)[0]?.status === 'stopped');
+  expect(await soundTurn(client, threadId, '', { kind: 'file', mimeType: 'audio/wav', name: 'note.wav', data: WAV })).toBe('done');
+  expect(localAudioPaths()).toHaveLength(1);
+  const echoed = harness!.core.journal.listMessages(threadId).filter(m => m.role === 'assistant').at(-1)!.parts
+    .flatMap(part => part.type === 'text' ? [part.text] : []).join('');
+  expect(echoed).toContain('Keep listening');
+  expect(echoed).toContain("The user's message is the attached voice note, sent without text.");
+  // The thread shows what was sent: a note, no text.
+  const sent = harness!.core.journal.listMessages(threadId).filter(m => m.role === 'user').at(-1)!;
+  expect(sent.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('')).toBe('');
+});
+
+test('a voice note sent alone after a thread move stays the request after the move note', async () => {
+  const { threadId } = await hearingThread('fake-smart');
+  harness!.core.journal.putMessage({ id: 'msg_moved_note', threadId, turnId: 'turn-moved', role: 'user', state: 'complete', createdAt: Date.now(), parts: [
+    { type: 'text', text: '', moved: { note: '[Moved to /tmp/elsewhere]\n' } } as MessagePart,
+    { type: 'file', name: 'note.wav', mimeType: 'audio/wav', data: WAV },
+  ] });
+  expect(lastUserInput(harness!.core, threadId, 'turn-moved', { audio: ['wav'] }).prompt)
+    .toBe("[Moved to /tmp/elsewhere]\nThe user's message is the attached voice note, sent without text. Listen to it, then answer what it says as their request, in the language they speak.");
+  // A model that does not hear it: the move note alone, the file line follows as before.
+  expect(lastUserInput(harness!.core, threadId, 'turn-moved').prompt).toBe('[Moved to /tmp/elsewhere]\n');
 });
 
 test('permission changes restart the active native turn immediately inside the same Boite turn', async () => {

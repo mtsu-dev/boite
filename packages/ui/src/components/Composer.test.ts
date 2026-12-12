@@ -2542,6 +2542,35 @@ test('a picture pasted while the core reads pi\'s own model is held, and Send wa
   await waitFor(() => prompts().length > 0);
 });
 
+test('switching from audio to a text model keeps the recorded note as a playable file through send', async ({ app: _app }) => {
+  await openDraft();
+  const account = store.accountsOf('codex')[0]!;
+  await store.probeModels('codex', account.id);
+  store.draftChoice = { ...store.defaultChoice()!, providerId: 'codex', accountId: account.id, model: 'codex-demo', effort: null };
+  await waitFor(() => document.querySelector('[data-mode=note]:enabled') !== null);
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  onTestFinished(() => pause.mockRestore());
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  onTestFinished(() => play.mockRestore());
+  const name = 'voice-note-123-4800.webm';
+  paste(new File(['voice'], name, { type: 'audio/webm' }));
+  await waitFor(() => document.querySelector('[data-testid=voice-note-play]') !== null);
+  const other = store.accountsOf('pi')[0]!;
+  await store.probeModels('pi', other.id);
+  store.draftChoice = { ...store.draftChoice!, providerId: 'pi', accountId: other.id, model: 'pi-demo', effort: null };
+  await waitFor(() => document.querySelector('[data-mode=dictation]:enabled') !== null);
+  expect(chips()[0]?.textContent).toContain('0:05');
+  await type('Keep the file');
+  query<HTMLButtonElement>('[data-testid=composer-send]').click();
+  await waitFor(() => document.querySelector('[data-testid=file-part] [data-testid=voice-note-play]') !== null);
+  const sent = store.openThread!.messages.find(message => message.role === 'user')!;
+  expect(sent.parts[1]).toMatchObject({ type: 'file', name, dataDeferred: true });
+  query<HTMLButtonElement>('[data-testid=file-part] [data-testid=voice-note-play]').click();
+  await waitFor(() => play.mock.calls.length === 1);
+  expect(sent.parts[1]).toMatchObject({ data: btoa('voice') });
+  expect(store.openThread!.model).toBe('pi-demo');
+});
+
 test('switching a draft to a text-only pi model blocks its image but keeps file attachments', async ({ app: _app }) => {
   await openDraft();
   const account = store.accounts.find(entry => entry.providerId === 'pi')!;

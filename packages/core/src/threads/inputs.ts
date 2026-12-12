@@ -7,6 +7,8 @@ import { messageOf, refused } from '../errors.ts';
 import type { Journal } from '../journal.ts';
 import type { Core } from '../core.ts';
 import { activityPrompt } from '../activity-prompt.ts';
+import { mediaOnlyRequest } from '../attachments.ts';
+import type { NativeMedia } from '../drivers/types.ts';
 import { systemOperation } from './operations.ts';
 
 export function turnInputFingerprint(prompt: string, attachments: Attachment[], previewReferences: PreviewReference[]): string {
@@ -147,8 +149,11 @@ export function checkAttachments(attachments: Attachment[], provider: ProviderDe
   if (error) throw refused(error.message, error.data);
 }
 
-/** The user message of the turn, read back from the journal: the text and the images it carried. */
-export function lastUserInput(core: Core, threadId: ThreadId, turnId: TurnId): { prompt: string; attachments: Attachment[]; moved?: true; sentFrom?: { from: SentFrom; messageId: MessageId } } {
+/**
+ * The user message of the turn, read back from the journal: the text and the images it carried.
+ * `media`, what the turn's model reads natively, makes a voice note sent alone the request (`mediaOnlyRequest`).
+ */
+export function lastUserInput(core: Core, threadId: ThreadId, turnId: TurnId, media: NativeMedia = {}): { prompt: string; attachments: Attachment[]; moved?: true; sentFrom?: { from: SentFrom; messageId: MessageId } } {
   const execution = core.journal.getTurn(turnId)?.execution;
   const message = systemOperation(execution?.operation) || execution?.automatic
     ? Array.from(core.journal.walkTurnMessages(threadId, turnId)).find(m => m.role === 'system') ?? null
@@ -166,9 +171,11 @@ export function lastUserInput(core: Core, threadId: ThreadId, turnId: TurnId): {
     const moved = message.parts.find((part) => part.type === 'text' && part.moved !== undefined);
     const note = moved?.type === 'text' ? moved.moved?.note ?? '' : '';
     const sent = message.role === 'user' ? message.parts.find((part) => part.type === 'text' && part.sentFrom !== undefined) : undefined;
+    // The user's turn an automatic goal adopted carries the goal's rules, its message left as typed.
+    const said = message.parts.map((part) => part.type === 'text' ? part.activity ? activityPrompt(part.activity.kind, part.text, part.activity.iteration, part.activity.review, part.activity.checklist) : message.role === 'user' && core.activity.autoGoalTurn(turnId) ? activityPrompt('goal', `/goal2 ${part.text}`, 1) : part.text : '').join('');
     return {
-      // The user's turn an automatic goal adopted carries the goal's rules, its message left as typed.
-      prompt: note + message.parts.map((part) => part.type === 'text' ? part.activity ? activityPrompt(part.activity.kind, part.text, part.activity.iteration, part.activity.review, part.activity.checklist) : message.role === 'user' && core.activity.autoGoalTurn(turnId) ? activityPrompt('goal', `/goal2 ${part.text}`, 1) : part.text : '').join(''),
+      // Said after the move note: a voice note sent alone stays the request when the thread moved.
+      prompt: note + (message.role === 'user' ? mediaOnlyRequest({ prompt: said, attachments }, media).prompt : said),
       attachments,
       ...(note ? { moved: true as const } : {}),
       ...(sent?.type === 'text' && sent.sentFrom ? { sentFrom: { from: sent.sentFrom, messageId: message.id } } : {}),
