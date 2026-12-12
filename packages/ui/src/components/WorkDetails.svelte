@@ -43,7 +43,7 @@
   let oldest = $state('');
   const shown = $derived(Math.max(6, calls.findIndex(entry => key(entry) === oldest) + 1));
   $effect.pre(() => {
-    if (calls.length >= 6 && shown === 6) oldest = key(calls[5]!);
+    if (calls.length && shown === 6) oldest = key(calls[Math.min(6, calls.length) - 1]!);
   });
   function more() {
     oldest = key(calls[Math.min(shown + 6, calls.length) - 1]!);

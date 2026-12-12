@@ -177,23 +177,23 @@ test('a later turn needs its own hover or focus', async () => {
   expect(button().hasAttribute('aria-describedby')).toBe(false);
 });
 
-test('incoming calls keep the open log and its keyboard focus', async () => {
+test.each([5, 6])('incoming calls keep the open log and its keyboard focus with %i calls', async initial => {
   const store = await start();
   const msg = store.openThread!.messages.at(-1)!;
   const call = msg.parts[0]!;
   if (call.type !== 'tool') throw new Error('expected a tool');
   const append = (i: number) => msg.parts.push({ ...call, toolId: 'call' + i, output: 'result ' + i });
-  for (let i = 1; i <= 5; i++) append(i);
+  for (let i = 1; i < initial; i++) append(i);
   mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
   flushSync();
   button().click();
-  await vi.waitFor(() => expect(details()?.querySelectorAll('[data-testid=tool-toggle]')).toHaveLength(6));
-  const oldest = details().querySelectorAll<HTMLButtonElement>('[data-testid=tool-toggle]')[5]!;
+  await vi.waitFor(() => expect(details()?.querySelectorAll('[data-testid=tool-toggle]')).toHaveLength(initial));
+  const oldest = details().querySelectorAll<HTMLButtonElement>('[data-testid=tool-toggle]')[initial - 1]!;
   oldest.focus();
   oldest.click();
   flushSync();
   expect(details().textContent).toContain('12 passed');
-  append(6);
+  for (let i = initial; i < 7; i++) append(i);
   flushSync();
   expect(details().textContent).toContain('12 passed');
   expect(document.activeElement).toBe(oldest);
