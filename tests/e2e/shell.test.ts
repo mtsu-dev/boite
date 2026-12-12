@@ -699,6 +699,22 @@ shellTest(
     }))()`);
     expect(inline).toBe('loaded');
 
+    // A stylesheet made at run time applies, as `style-src 'unsafe-inline'` says. xterm's DOM
+    // renderer (Draw terminals on the GPU off) sets the font, colours and cursor that way; a
+    // nonce added to style-src for index.html's own <style> turned 'unsafe-inline' off.
+    const sheet = await page?.evaluate<string>(`(() => {
+      const probe = document.createElement('div');
+      probe.id = 'csp-style-probe';
+      const style = document.createElement('style');
+      style.textContent = '#csp-style-probe { width: 7px; }';
+      document.body.append(probe, style);
+      const width = getComputedStyle(probe).width;
+      probe.remove();
+      style.remove();
+      return width;
+    })()`);
+    expect(sheet).toBe('7px');
+
     const fixture = Bun.serve({
       hostname: '127.0.0.1', port: 0,
       fetch: () => new Response(Bun.file(join(ROOT, 'packages/ui/public/icons/icon-192.png')), { headers: { 'content-type': 'image/png' } }),
