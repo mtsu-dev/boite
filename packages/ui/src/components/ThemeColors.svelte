@@ -10,6 +10,7 @@
   import { tenth } from '../lib/format';
   import ColorPicker from './ColorPicker.svelte';
   import InfoTip from './InfoTip.svelte';
+  import ThemePreview from './ThemePreview.svelte';
 
   /**
    * The palettes as their pictures under the row, on a phone as on a desktop:
@@ -58,7 +59,37 @@
     window.addEventListener(COLORS_EVENT, follow);
     return () => window.removeEventListener(COLORS_EVENT, follow);
   });
+  /**
+   * The palette the small thread shows before it is picked: the one under the
+   * mouse or the keyboard's focus, gone when they leave. A finger has no hover,
+   * so its first tap shows the palette and holds it (`pinned`) until "Use" or a
+   * second tap picks it, or the way back drops it. Nothing is saved meanwhile.
+   */
+  let trying = $state<PaletteId | null>(null);
+  let pinned = $state(false);
+  let touched = false;
+  let shown = $derived(trying === null ? null : presets.find((preset) => preset.id === trying) ?? null);
+  let currentName = $derived(matching ? strings.settings.colors.palettes[matching] : strings.settings.colors.custom);
+  function look(id: PaletteId | null) {
+    if (pinned) return;
+    trying = id === matching ? null : id;
+  }
+  function tap(id: PaletteId) {
+    const finger = touched;
+    touched = false;
+    if (finger && id !== matching && !(pinned && trying === id)) {
+      trying = id;
+      pinned = true;
+      return;
+    }
+    pick(id);
+  }
+  function drop() { trying = null; pinned = false; }
+  function useShown() { if (trying !== null) pick(trying); }
+
   function pick(id: PaletteId) {
+    trying = null;
+    pinned = false;
     if (id === 'oled') { setTheme('dark'); follow(); }
     editingRole = undefined;
     undo = { ...palette };
@@ -117,7 +148,12 @@
   <!-- Each palette by its picture, its name under it, the one in use checked; edited colours check none. -->
   <div class="palettes" role="group" aria-label={strings.settings.colors.palette} data-testid="palette-current" bind:this={grid}>
     {#each front as choice (choice.id)}
-      <button type="button" class="palette" aria-pressed={choice.id === matching} data-testid="palette-{choice.id}" onclick={() => pick(choice.id)}>
+      <button type="button" class="palette" aria-pressed={choice.id === matching} data-testid="palette-{choice.id}" data-trying={trying === choice.id || undefined}
+        onpointerdown={(event) => { touched = event.pointerType === 'touch' || event.pointerType === 'pen'; }}
+        onpointerenter={(event) => { if (event.pointerType === 'mouse') look(choice.id); }}
+        onpointerleave={(event) => { if (event.pointerType === 'mouse') look(null); }}
+        onfocus={() => look(choice.id)} onblur={() => look(null)}
+        onclick={() => tap(choice.id)}>
         {@render tile(choice.id)}
         {#if choice.id === matching}<span class="picked" aria-hidden="true"><Check size={12} strokeWidth={2.5} /></span>{/if}
         <span class="ui-label">{choice.name}</span>
@@ -129,6 +165,8 @@
       </button>
     {/if}
   </div>
+  <ThemePreview palette={shown?.palette ?? palette} name={shown ? strings.settings.colors.palettes[shown.id] : currentName} trying={shown !== null}
+    current={currentName} onuse={pinned ? useShown : undefined} oncancel={pinned ? drop : undefined} />
   <div class="editor" class:customizing id={editorId}>
     {#if customizing}
     <div class="role-list" role="group" aria-label={strings.settings.colors.edit}>
@@ -171,6 +209,8 @@
   @media (hover: hover) { .palette:hover { background: var(--color-hover); color: var(--color-foreground); transform: translateY(-1px); } }
   .palette .tile { transition: box-shadow var(--motion-duration) var(--motion-curve); }
   .palette[aria-pressed='true'] { color: var(--color-foreground); }
+  /* The palette the thread below shows, before it is picked: ringed in the edge, not the accent of the one in use. */
+  .palette[data-trying] .tile { box-shadow: inset 0 0 0 1px var(--color-edge), 0 0 0 2px var(--color-muted-foreground); }
   /* "All themes" stands as one more tile, an empty frame round its mark. */
   .tile.more { align-items: center; justify-content: center; background: transparent; color: var(--color-muted-foreground); box-shadow: inset 0 0 0 1px var(--color-border); }
   .palette[aria-pressed='true'] .tile { box-shadow: inset 0 0 0 1px var(--color-edge), 0 0 0 2px var(--color-accent); }

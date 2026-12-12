@@ -176,7 +176,20 @@ export const strings = {
       contrastLow: 'Low text contrast {ratio}:1',
       improveContrast: 'Improve contrast',
       /** The palette in use when it is none of the presets. */
-      custom: 'Custom'
+      custom: 'Custom',
+      /** A small thread in a palette's colours under the tiles: the one in use, or the one pointed at before it is picked. */
+      preview: {
+        label: 'Preview of a thread',
+        current: 'In use: {name}',
+        trying: 'Preview: {name}, not saved',
+        use: 'Use {name}',
+        cancel: 'Back to {name}',
+        thread: 'Fix the login form',
+        other: 'Update the docs',
+        alert: 'Needs you',
+        message: 'The login form drops the password on submit.',
+        reply: 'Found it: the form resets before it sends. Fixed, with a test.'
+      }
     },
     themeSystem: 'System',
     themeDark: 'Dark',
@@ -206,6 +219,16 @@ export const strings = {
     experiments: {
       intro: 'These are unfinished and can change or disappear.',
       follow: 'Same as the computer',
+      /** The follow switch once the machine it follows has a name: `Same as studio`. */
+      followMachine: 'Same as {machine}',
+      /** On a switch this device takes from that machine's desktop app. */
+      fromMachine: 'From {machine}',
+      fromMachineHint: 'As the Boite desktop app on {machine} has it. Flip it to keep a value of your own on this device.',
+      /** On a switch this device holds apart from that machine. */
+      local: 'Local',
+      localHint: 'Only on this device: {machine} has it {state}. Other devices keep their own.',
+      localState: { on: 'on', off: 'off' },
+      useMachine: 'Use {machine}\'s value',
       followHint: 'This device turns on what the Boite desktop app has on, and changes when it does. Flipping a switch below keeps the switches as this device\'s own.',
       followNone: 'No desktop app has told this computer its experiments yet: this device keeps its own until one does.',
       tags: { nightly: 'Nightly', dev: 'Dev only' },
