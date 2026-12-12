@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { ThreadSummary, Turn, Usage, WorkflowRun } from '@boite/contracts';
 import { echoThread, startTestCore } from './harness.ts';
 import type { TestCore } from './harness.ts';
-import { MAX_USAGE_EDGES, sessionUsage } from '../src/usage.ts';
+import { MAX_USAGE_EDGES, sessionUsage, usageHistory } from '../src/usage.ts';
 import { connect } from '../src/client.ts';
 import type { Connection } from '../src/router.ts';
 import { priceOf } from '../src/pricing/index.ts';
@@ -331,7 +331,19 @@ test('usage.history keeps the top threads of each ranking', async () => {
   for (let index = 0; index < 14; index++) {
     const thread: ThreadSummary = { ...echo, id: `thr_many_${index}`, title: `Thread ${index}` };
     journal.putThread(thread);
+    journal.putTurn(turn(thread, D0 - index - 1, usage(1, 0)));
     for (let count = 0; count <= index; count++) journal.putTurn(turn(thread, D0 + index * 100 + count, usage(100, 0)));
+  }
+  // The previous day's ties must select the same ten threads regardless of SQLite's scan order.
+  const tied = (projectId?: string | null) => usageHistory(harness.core, [D0 - DAY, D0], undefined, projectId)
+    .threads.map(thread => thread.threadId).sort();
+  journal.db.exec('PRAGMA reverse_unordered_selects = ON');
+  try {
+    const all = tied();
+    expect(all).toHaveLength(10);
+    expect(all).toEqual(tied(echo.projectId));
+  } finally {
+    journal.db.exec('PRAGMA reverse_unordered_selects = OFF');
   }
   // The cheapest in tokens, but the only one priced.
   const priced: ThreadSummary = { ...echo, id: 'thr_priced', title: 'Priced' };

@@ -173,8 +173,9 @@ export function turnRoute(execution: { providerId?: unknown; model?: unknown } |
  * `threadIds` keeps only those threads' turns.
  */
 export function usageByThread(db: Database, from: number, to: number, threadIds?: readonly string[]): UsageThreadRow[] {
+  // Match projectThreads so the earliest finished turn breaks ties at the ranking cutoff.
   const turns = (threadIds === undefined
-    ? db.query('SELECT finished_at, thread_id, usage, execution FROM turns WHERE finished_at >= ? AND finished_at < ?').values(from, to)
+    ? db.query('SELECT finished_at, thread_id, usage, execution FROM turns WHERE finished_at >= ? AND finished_at < ? ORDER BY finished_at, rowid').values(from, to)
     : db.query(`SELECT t.finished_at, t.thread_id, t.usage, t.execution FROM json_each(?) j CROSS JOIN turns t ON t.thread_id = j.value
         WHERE t.finished_at >= ? AND t.finished_at < ?`).values(JSON.stringify(threadIds), from, to)) as TurnValues[];
   return sumThreadTurns(db, turns);
