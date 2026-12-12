@@ -20,9 +20,8 @@ box, and the agent asks in the chat for anything the mode does not cover.
   itself, and a conversation set to Plan or Auto-deny by an older version
   shows it on its chip until you pick another mode. On Codex, Auto-deny gives
   full access and never asks.
-- Auto and No limits keep their chip in full ink rather than the
-  muted one, since they reach the whole computer. Boite asks for no
-  confirmation.
+- Every mode but Ask first keeps its chip in red, since the agent then acts
+  without asking. Boite asks for no confirmation.
 - Claude Code still raises its own safety checks in Auto, such as an `rm -rf`
   on a variable that may be empty. Auto does not show a card for them: the
   call is refused with Claude Code's reason, and the agent runs it in a safe
@@ -38,6 +37,9 @@ box, and the agent asks in the chat for anything the mode does not cover.
 1. Open the Permissions chip under the message box.
 2. Pick a mode. The chip shows it, with its own icon; on a phone, a new
    draft's welcome also says it, for example "with edits allowed".
+
+A new conversation starts in the last mode you picked on a draft, its chip
+in red when that mode is not Ask first.
 
 The new mode reaches the agent before its next prompt. Codex cannot change
 it during a turn, so a running Codex turn is interrupted and resumed with the

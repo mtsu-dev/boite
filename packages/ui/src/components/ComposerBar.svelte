@@ -489,9 +489,9 @@
     box-shadow: none;
     color: var(--color-muted-foreground);
   }
-  /* Auto and No limits reach the whole computer: their chip keeps the caution ink at rest (PermissionChip's
-     `.caution`), which the muted rule above, more specific than the chip's own, would otherwise paint over. */
-  .bar .chips :global(.trigger.caution) { color: var(--color-caution); }
+  /* Every mode but Ask wears the danger color at rest (PermissionChip's `.caution`), which the muted rule above,
+     more specific than the chip's own, would otherwise paint over. */
+  .bar .chips :global(.trigger.caution) { color: var(--color-danger); background: color-mix(in oklch, var(--color-danger) 14%, transparent); }
 
   .bar .chips :global(.trigger[aria-expanded='true']) {
     border-color: transparent;
