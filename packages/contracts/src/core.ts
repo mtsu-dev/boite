@@ -44,6 +44,8 @@ export interface CoreInfo {
     messagePositions?: boolean;
     /** `threads.get` and `messages.list` take `compactToolParts`; `messages.toolPart` exists. No message is refused for its size then. */
     deferredToolParts?: boolean;
+    /** `threads.get` and `messages.list` take `compactThinking`; `messages.thinking` exists. */
+    deferredThinking?: boolean;
     /** A device of its group says hello with a signature of its own device key (`hello` `device`). */
     deviceKeys?: boolean;
     /** Prompt-free draft reservations and create-time subscription. */

@@ -34,6 +34,10 @@ tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
 A reply you stopped keeps its line at rest, with a square and Stopped after
 and the time, so a cut-short answer never reads as a finished one.
+A finished reasoning step in a reply shows as one folded line, its title.
+Opening a long one shows its first words and Loading the rest of the
+reasoning until the rest arrives, on desktop and phone. A step still being
+written shows whole as it arrives.
 The conversation header names what it is waiting on and how long the wait has
 lasted when the start time is available. In the thread list, rows waiting on
 sub-agents (including ones on another machine), pull requests, monitors or
@@ -317,7 +321,8 @@ Command Palette. Pick Markdown (.md) or HTML (.html), then Download. On desktop,
 Download saves to your Downloads folder and shows the saved path. HTML opens
 offline in a browser. When Markdown is selected, Copy Markdown puts the text on
 the clipboard. Include tool calls, Include diffs and Include thinking are optional.
-The export covers the complete conversation and lists attachments by name. Council
+The export covers the complete conversation, every reasoning step whole, and
+lists attachments by name. Council
 conversations are not exported.
 
 ## Notifications

@@ -132,6 +132,8 @@ export function colorTools() {
         if (grounds.every(ground => contrast(candidate, ground) >= 4.5 && contrast(candidate, mixColor(ground, candidate, .14)) >= 4.5)) break;
       }
     }
+    const live = tokens['--color-live'];
+    if (live) tokens['--color-on-live'] = readable(p.background, [live]);
     if (tokens['--color-danger']) {
       const danger = tokens['--color-danger']!;
       const hover = mixColor(danger, p.foreground, .1);

@@ -77,7 +77,7 @@ signed-in accounts, such as 5 hours and Weekly, with their reset times.
 - The gauge stays grey while every account has room. When the best account
   runs low, it becomes a ring of what is left. When every account is out, the
   ring turns red, fills as the first reset comes near and shows the time left
-  under it. A red dot on the grey gauge means an account behind Douane was
+  beside it. A red dot on the gauge or the ring means an account behind Douane was
   used outside it; hover the gauge to see which.
 - A paired device reads the same bars, without the refresh button, the
   switches or the reset.

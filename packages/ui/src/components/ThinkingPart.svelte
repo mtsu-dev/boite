@@ -10,10 +10,14 @@
   import type { Store } from '../lib/store.svelte';
   import { richMarkdown } from '../lib/rich-markdown';
   import { viewerHost } from '../lib/media-gallery';
+  import { errorText } from '../lib/errors';
+  import { wasClosed, wasDropped } from '../lib/rpc-error';
+  import { untrack } from 'svelte';
 
   /** `store` and `threadId` say where a thread link in the reasoning starts from. */
   /** `open` is the fold, the part's alone: a long run binds it to keep it while the row is away. */
-  let { text, live = false, startedAt = null, finishedAt = null, store, threadId, revision, open = $bindable(false) }: { text: string; live?: boolean; startedAt?: number | null; finishedAt?: number | null; store?: Store; threadId?: string; revision?: object; open?: boolean } = $props();
+  /** A `deferred` step's `text` is its first words: `title` is its fold's line, and `load` reads the rest on open. */
+  let { text, live = false, startedAt = null, finishedAt = null, store, threadId, revision, open = $bindable(false), deferred = false, title = null, load }: { text: string; live?: boolean; startedAt?: number | null; finishedAt?: number | null; store?: Store; threadId?: string; revision?: object; open?: boolean; deferred?: boolean; title?: string | null; load?: () => Promise<void> } = $props();
 
   const took = $derived(startedAt === null || (!live && finishedAt === null) ? '' : elapsed((live ? secondClock.now : finishedAt!) - startedAt));
   // A diagram in the reasoning opens in the timeline's viewer.
@@ -23,8 +27,31 @@
   // What the step is about ("Inspecting the driver"), the plain word while it has none.
   // The scan resumes where the last delta left off.
   const titles = new ThoughtTitleScan();
-  const label = $derived(titles.title(text) ?? strings.chat.thinking);
+  const label = $derived((deferred ? title : titles.title(text)) ?? strings.chat.thinking);
   const shown = $derived(open && !empty);
+
+  // Each open of a preview reads the rest once; a failure says why and the next open tries again.
+  // A read the connection lost waits for it and asks again: it changes nothing on the core.
+  let loading = $state(false);
+  let loadError = $state<string | null>(null);
+  let offline = $state(false);
+  $effect(() => {
+    if (!shown || !deferred || !load || (offline && store!.connection !== 'ready')) return;
+    untrack(() => {
+      if (loading) return;
+      loading = true;
+      loadError = null;
+      offline = false;
+      // `loading` clears before `offline` sets: a reconnect can drop the call after
+      // the connection already reads ready, and the rerun must find it free.
+      load().then(() => { loading = false; }, reason => {
+        loading = false;
+        if (store && (wasDropped(reason) || wasClosed(reason))) offline = true;
+        else loadError = errorText(reason);
+      });
+    });
+  });
+  $effect(() => { if (!open) { loadError = null; offline = false; } });
 
   // Built on the first open, then folded rather than thrown away: that is what
   // gives the height something to animate on the way back.
@@ -69,6 +96,8 @@
           {#each content.blocks as block, index (index)}<div class="paragraph">{@html renderMarkdown(block)}</div>{/each}
           {#if content.pending.text}<div class="paragraph">{content.pending.text}</div>{/if}
           {#if content.pending.drawing}<div class="drawing-pending" role="status" aria-label={strings.chat.drawingPending}></div>{/if}
+          {#if deferred && (loading || offline)}<p class="note" role="status" data-testid="thinking-loading">{strings.chat.thinkingLoading}</p>{/if}
+          {#if deferred && loadError}<p class="note error" role="alert">{loadError}</p>{/if}
         </div>
       {/if}
     </div>
@@ -137,6 +166,9 @@
     white-space: pre-wrap;
     word-break: break-word;
   }
+
+  .note { margin: 4px 0 0; white-space: normal; }
+  .note.error { color: var(--color-danger); overflow-wrap: anywhere; }
 
   /* An endless loop stops under reduced motion; the static mark keeps its colour. */
   @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }

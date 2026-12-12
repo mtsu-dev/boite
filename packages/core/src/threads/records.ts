@@ -27,6 +27,16 @@ export function readToolPart(core: Core, params: RpcParams<'messages.toolPart'>)
   return { part: params.diffsOnly === true ? projectToolDiffs(part) : part };
 }
 
+/** The whole text of a reasoning step a page sent as its preview (`compactThinking`). */
+export function readThinking(core: Core, params: RpcParams<'messages.thinking'>): { text: string } {
+  core.threads.require(params.threadId);
+  const found = core.journal.messagePart(params.messageId, params.partIndex);
+  if (!found || found.message.threadId !== params.threadId) throw notFound(`message ${params.messageId} is not a message of thread ${params.threadId}`, params);
+  const part = found.part;
+  if (!part || part.type !== 'thinking') throw notFound(`part ${params.partIndex} of message ${params.messageId} is not reasoning`, params);
+  return { text: part.text };
+}
+
 // The thread row as every part of the store writes it: one event, the row, and the clients told.
 // Its status has one writer, `threads/lifecycle.ts`.
 

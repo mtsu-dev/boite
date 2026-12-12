@@ -595,6 +595,8 @@ export class Store {
   /** A card shows a running call of `threadId`: a phone streams its live output until the release (`store/stream-channels.ts`). */
   watchLiveOutput(threadId: ThreadId): () => void { return this.#ctx.streams.watch(threadId); }
   loadMessageAttachment(...args: Parameters<Threads['loadMessageAttachment']>) { return this.#ctx.threads.loadMessageAttachment(...args); }
+  /** The rest of a reasoning step its page sent as a preview (`textDeferred`). */
+  loadThinking(...args: Parameters<Threads['loadThinking']>) { return this.#ctx.threads.loadThinking(...args); }
   /** The light copy of a deferred picture the timeline draws (`store/display-images.ts`); the original stays with `loadMessageAttachment`. */
   loadDisplayImage(...args: Parameters<DisplayImages['load']>) { return this.#ctx.displayImages.load(...args); }
   /** A deferred video or audio attachment as a file URL, without putting its bytes in the message. */

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES } from '@boite/contracts';
+import { MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES, THINKING_PREVIEW_CHARS } from '@boite/contracts';
 import type { Message, MessagePart } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { noisyPng } from './fixtures/noisy-png.ts';
 import { echoThread, startTestCore } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 let harness: TestCore;
 
@@ -405,3 +406,75 @@ describe('opening where the reader was', () => {
   });
 });
 
+
+describe('deferred reasoning', () => {
+  // A heading first and another at the end: a 200-character preview alone would title the step "Reading the driver".
+  const reasoning = `**Reading the driver**\n\n${'The session reads its options from the descriptor, then the profile. '.repeat(12)}\n\n**Checking the tests**\n\nThere are three of them.`;
+  const finished: MessagePart = { type: 'thinking', text: reasoning, startedAt: 1_000, finishedAt: 9_000 };
+  const short: MessagePart = { type: 'thinking', text: 'A short thought.', startedAt: 1_000, finishedAt: 2_000 };
+
+  test('a light page sends finished reasoning as a preview with its title, and messages.thinking reads it whole', async () => {
+    const client = await harness.connect();
+    expect(client.core.features?.deferredThinking).toBe(true);
+    const { threadId } = await echoThread(harness, client);
+    harness.core.journal.putMessage({ id: 'msg_thought', threadId, turnId: 'trn_seed', role: 'assistant', parts: [finished, short, { type: 'text', text: 'Done.' }], state: 'complete', createdAt: 5_000 });
+
+    for (const page of [
+      (await client.call('threads.get', { threadId, compactThinking: true })).messages,
+      (await client.call('messages.list', { threadId, from: 0, compactThinking: true })).messages,
+    ]) {
+      const parts = page.find((message) => message.id === 'msg_thought')!.parts;
+      const preview = parts[0] as Extract<MessagePart, { type: 'thinking' }>;
+      expect(preview).toMatchObject({ type: 'thinking', textDeferred: true, title: 'Checking the tests', startedAt: 1_000, finishedAt: 9_000 });
+      expect(preview.text.length).toBeLessThanOrEqual(THINKING_PREVIEW_CHARS);
+      expect(reasoning.startsWith(preview.text)).toBe(true);
+      // A thought no longer than a preview, and the answer, come as they are.
+      expect(parts.slice(1)).toEqual([short, { type: 'text', text: 'Done.' }]);
+    }
+    expect(await client.call('messages.thinking', { threadId, messageId: 'msg_thought', partIndex: 0 })).toEqual({ text: reasoning });
+    // Without the flag the page is what it always was.
+    expect((await client.call('threads.get', { threadId })).messages.find((message) => message.id === 'msg_thought')!.parts[0]).toEqual(finished);
+  });
+
+  test('the running turn keeps its reasoning whole, and a part that is not reasoning is refused by name', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    harness.core.journal.putMessage({ id: 'msg_live', threadId, turnId: 'trn_seed', role: 'assistant', parts: [finished, { type: 'text', text: 'Writing' }], state: 'streaming', createdAt: 5_000 });
+    const live = (await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_live')!;
+    expect(live.parts[0]).toEqual(finished);
+    expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_live', partIndex: 1 }))).toThrow(/part 1 of message msg_live is not reasoning/);
+    expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_missing', partIndex: 0 }))).toThrow(/msg_missing/);
+    expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_live', partIndex: -1 }))).toThrow(/partIndex/);
+    expect(await thrown(client.call('threads.get', { threadId, compactThinking: 'yes' as never }))).toThrow(/compactThinking/);
+  });
+
+  test('a preview never outweighs its step, and a page that drops tools keeps reasoning whole so its part numbers hold', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    // One long sentence with no heading: its title is the whole step.
+    const sentence: MessagePart = { type: 'thinking', text: '\u601d'.repeat(700), startedAt: 1_000, finishedAt: 2_000 };
+    // Short enough that a 200-character title would make the preview heavier.
+    const tight: MessagePart = { type: 'thinking', text: `${'\u601d'.repeat(200)} ${'a'.repeat(250)}`, startedAt: 1_000, finishedAt: 2_000 };
+    const tool: MessagePart = { type: 'tool', toolId: 'tool_1', name: 'Read', input: {}, status: 'done', output: 'ok' } as MessagePart;
+    harness.core.journal.putMessage({ id: 'msg_long', threadId, turnId: 'trn_seed', role: 'assistant', parts: [sentence, tight], state: 'complete', createdAt: 5_000 });
+    harness.core.journal.putMessage({ id: 'msg_tools', threadId, turnId: 'trn_seed', role: 'assistant', parts: [tool, finished, short], state: 'complete', createdAt: 6_000 });
+    const page = (await client.call('threads.get', { threadId, compactThinking: true })).messages;
+    const [title, whole] = page.find((message) => message.id === 'msg_long')!.parts as Extract<MessagePart, { type: 'thinking' }>[];
+    expect(title!.textDeferred).toBe(true);
+    expect(title!.title!.length).toBeLessThanOrEqual(THINKING_PREVIEW_CHARS);
+    expect(Buffer.byteLength(title!.text) + Buffer.byteLength(title!.title!)).toBeLessThan(Buffer.byteLength((sentence as { text: string }).text));
+    expect(whole).toEqual(tight);
+    // A step just past the inline length whose long title leaves under a preview's worth of savings comes whole.
+    const close: MessagePart = { type: 'thinking', text: `${'Weigh each option. '.repeat(11)}\n\n${'The fence goes missing when the writer trims the last line '.repeat(4)}`, startedAt: 1_000, finishedAt: 2_000 };
+    harness.core.journal.putMessage({ id: 'msg_close', threadId, turnId: 'trn_seed', role: 'assistant', parts: [close], state: 'complete', createdAt: 5_500 });
+    expect((await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_close')!.parts[0]).toEqual(close);
+    // A preview that would be blank could never be opened; JSON escapes count in what a preview saves.
+    const blank: MessagePart = { type: 'thinking', text: `${' '.repeat(201)}${'Then the words come. '.repeat(20)}`, startedAt: 1_000, finishedAt: 2_000 };
+    const quotes: MessagePart = { type: 'thinking', text: `${'"'.repeat(200)}${'a'.repeat(440)}`, startedAt: 1_000, finishedAt: 2_000 };
+    const controls: MessagePart = { type: 'thinking', text: `${'\u0001'.repeat(200)}${'a'.repeat(440)}`, startedAt: 1_000, finishedAt: 2_000 };
+    harness.core.journal.putMessage({ id: 'msg_escaped', threadId, turnId: 'trn_seed', role: 'assistant', parts: [blank, quotes, controls], state: 'complete', createdAt: 5_600 });
+    expect((await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_escaped')!.parts).toEqual([blank, quotes, controls]);
+    const dropped = (await client.call('threads.get', { threadId, compactThinking: true, omitTools: true })).messages.find((message) => message.id === 'msg_tools')!;
+    expect(dropped.parts).toEqual([finished, short]);
+  });
+});

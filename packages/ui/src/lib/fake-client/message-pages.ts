@@ -1,5 +1,5 @@
 // The message pages the fake's thread reads answer with, cut by the core's count and byte rules.
-import { boundedMessageWindow, MESSAGE_PAGE, MESSAGE_PAGE_MAX_BYTES, projectMessage, RPC_MAX_FRAME_BYTES, RpcErrorCode, type Message, type MessageId, type RpcParams, type Thread, type TransportOptions } from '@boite/contracts';
+import { boundedMessageWindow, MESSAGE_PAGE, MESSAGE_PAGE_MAX_BYTES, projectMessage, RPC_MAX_FRAME_BYTES, RpcErrorCode, type Message, type MessageId, type RpcParams, type TransportOptions } from '@boite/contracts';
 import { RpcFailure } from '../client';
 
 /**
@@ -96,22 +96,13 @@ export function tailOf(messages: Message[], from: number, limit = MESSAGE_PAGE, 
 
 /** Opaque fixture proofs. The real core uses native SHA-256 over the same complete message data. */
 export function snapshotHash(messages: Message[], options: RpcParams<'threads.get'>): string {
-  const json = `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}` + JSON.stringify(messages);
+  const json = `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.compactThinking ? 'ct:' : ''}${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}` + JSON.stringify(messages);
   let a = 0x811c9dc5, b = 0x9e3779b9;
   for (let i = 0; i < json.length; i++) {
     a = Math.imul(a ^ json.charCodeAt(i), 0x01000193);
     b = Math.imul(b ^ json.charCodeAt(i), 0x85ebca6b);
   }
   return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
-}
-
-/** The tool call a client names, as `readToolPart` finds it in the core's journal. */
-export function toolOf(thread: Thread, params: { threadId: string; messageId: string; toolId: string }): Extract<Message['parts'][number], { type: 'tool' }> {
-  const message = thread.messages.find(message => message.id === params.messageId);
-  if (!message) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `message ${params.messageId} is not a message of thread ${params.threadId}` });
-  const part = message.parts.find(part => part.type === 'tool' && part.toolId === params.toolId);
-  if (!part || part.type !== 'tool') throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `tool ${params.toolId} is not a tool of message ${params.messageId}` });
-  return part;
 }
 
 /** The fake has no wire; check the same reply envelope before copying a page. */

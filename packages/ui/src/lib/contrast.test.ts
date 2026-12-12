@@ -70,6 +70,12 @@ describe.each([
 ] as const)('%s theme', (theme, selector) => {
   const scope = block(selector);
 
+  test('the Activity count clears 4.5:1 on its solid badge', () => {
+    const ink = /--color-on-live:\s*var\((--[\w-]+)\)/.exec(scope)?.[1];
+    expect(ink).toBeDefined();
+    expect(ratio(token(scope, ink!), token(scope, '--color-live'))).toBeGreaterThanOrEqual(4.5);
+  });
+
   test('secondary and tertiary text read at a glance on every ground', () => {
     for (const ground of GROUNDS) {
       expect(ratio(token(scope, '--color-muted-foreground'), token(scope, ground)), `muted on ${ground}`).toBeGreaterThanOrEqual(FLOORS[theme].muted);
@@ -353,7 +359,7 @@ describe('text in the components stays at or above the subtle tier', () => {
   /** The tokens text may wear: the three text tiers, the state inks and the inks of a filled chip. */
   const TEXT = new Set([
     '--color-foreground', '--color-muted-foreground', '--color-subtle', '--color-code-foreground',
-    '--color-danger', '--color-live', '--color-success', '--color-accent', '--color-resident',
+    '--color-danger', '--color-live', '--color-on-live', '--color-success', '--color-accent', '--color-resident',
     '--color-accent-ink', '--color-on-danger', '--color-on-foreground', '--primary-ink', '--color-background', '--color-surface',
     // Code's inks and the warning that asks nothing, each set in app.css at reading contrast.
     '--syntax-keyword', '--syntax-string', '--syntax-comment', '--color-caution',

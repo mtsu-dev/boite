@@ -161,6 +161,8 @@ export const strings = {
     thinking: 'Thinking',
     thinkingShow: 'Show the reasoning',
     thinkingHide: 'Hide the reasoning',
+    /** Under the first words of a finished reasoning step while the rest comes from the core. */
+    thinkingLoading: 'Loading the rest of the reasoning',
     /** The divider a compaction draws: `{pre}` and `{post}` formatted token counts. */
     compaction: 'Older messages summarized to make room, {pre} to {post} tokens',
     compactionNoPost: 'Older messages summarized to make room, from {pre} tokens',
