@@ -134,5 +134,5 @@
     .split.detail { grid-template-columns: minmax(0, 1fr); }
     .split.detail .discussions { display: none; }
   }
-  @media (max-width: 720px) { .row { min-height: var(--touch-target); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .row { min-height: var(--touch-target); } }
 </style>

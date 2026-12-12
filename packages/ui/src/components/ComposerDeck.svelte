@@ -36,7 +36,7 @@
   .deck { display: flex; flex-direction: column; min-height: 0; --dock-inset: 14px; }
   .deck > :global(*) { flex: none; }
   .deck > :global(:is(.activity, .thread-decision)) { flex: 0 1 auto; min-height: 0; }
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .deck > :global(.activity) { max-height: max(160px, calc(55dvh - 126px)); }
   }
   /* One inset hairline before the field, so drafting reads apart from what is asked or runs. */

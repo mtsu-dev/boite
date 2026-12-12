@@ -1,4 +1,5 @@
 import './notify-corner.css';
+import { phoneLayout } from './viewport';
 
 /**
  * One home for every notice: the undo and error toasts (`toastSlot`) and the
@@ -81,7 +82,7 @@ function holding(phone: boolean): boolean {
  * writing any style so an unchanged frame forces no layout.
  */
 function place(): void {
-  const phone = innerWidth <= 720;
+  const phone = phoneLayout();
   const held = holding(phone);
   isHeld = held;
   if (held) {

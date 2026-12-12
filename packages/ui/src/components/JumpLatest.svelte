@@ -35,6 +35,6 @@
   }
   /* A finger gets the platform's 44 px around it. */
   .jump::after { content: ''; position: absolute; inset: min(-1px, calc((100% - var(--touch-target)) / 2 - 1px)) -4px; border-radius: var(--radius-full); }
-  @media (max-width: 720px) { .jump { height: 36px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .jump { height: 36px; } }
   @media (hover: hover) { .jump:hover { background: var(--color-surface-3); } }
 </style>

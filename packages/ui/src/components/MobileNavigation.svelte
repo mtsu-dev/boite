@@ -85,7 +85,7 @@
     screen: 'chat' | 'threads' | 'activity';
     tabbed?: boolean;
   } = $props();
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   /**
    * A conversation slides in over the list it opens from, and back off it to
    * the list; between the bottom bar's places, or to a page, nothing slides.
@@ -602,7 +602,7 @@
   /* Typed, so the foot's fade eases to a row's top when the list settles instead of jumping. */
   @property --cut { syntax: '<length>'; inherits: false; initial-value: 0px; }
   .mobile-header, .mobile-list { display: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
 
     .mobile-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 60px; padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); background: var(--color-background); border-bottom: 1px solid var(--color-border); padding-top: max(8px, env(safe-area-inset-top)); }
     .mobile-header.detail-hidden { display: none; }

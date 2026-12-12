@@ -32,7 +32,7 @@
     opened = true;
     held = current;
     popover.show();
-    sheet = window.matchMedia?.('(max-width: 720px)').matches ?? false;
+    sheet = window.matchMedia?.('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches ?? false;
     // A sheet is docked from its first frame: placed at the finger first, it drew there once, labels cut by the edge.
     left = sheet ? 0 : current.x;
     top = current.y;

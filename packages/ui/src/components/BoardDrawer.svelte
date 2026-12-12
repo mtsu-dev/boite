@@ -22,7 +22,7 @@
   const HEIGHT_KEY = 'boite:terminal-height';
   const MIN_HEIGHT = 120;
   const DEFAULT_HEIGHT = 280;
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
 
   let drawer = $state<HTMLElement | undefined>(undefined);
   let height = $state(readHeight());
@@ -146,7 +146,7 @@
     border-top: 1px solid var(--color-border);
   }
 
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .drawer { --drawer-gap: var(--frame-gap); }
     .surface { border-color: var(--color-frame-edge); }
   }
@@ -160,7 +160,7 @@
     --resize-gap: var(--drawer-gap);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .edge { --resize-gap: -10px; }
   }
 

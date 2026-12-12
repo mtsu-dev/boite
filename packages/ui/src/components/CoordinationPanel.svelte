@@ -207,7 +207,7 @@
   .coordination.expanded { width: 100%; margin: 0; border: 0; background: transparent; }
   .coordination.expanded > summary { display: none; }
   .coordination.expanded .body { border: 0; max-height: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .coordination:not(.expanded) { width: calc(100% - 20px); margin-top: 6px; }
     .body { padding: 0 10px 12px; }
   }

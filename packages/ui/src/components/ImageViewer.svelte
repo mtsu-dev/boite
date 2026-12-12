@@ -393,7 +393,7 @@
   .next { right: 12px; }
   .notice { position: absolute; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); translate: -50% 0; max-width: calc(100% - 32px); }
   @keyframes appear { from { opacity: 0; } }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .toolbar { flex-wrap: wrap; padding: 8px; padding-top: max(8px, env(safe-area-inset-top)); }
     .name { flex-basis: 100%; margin: 0 0 4px; }
     .toolbar button { min-height: var(--control-touch); min-width: var(--control-touch); }
@@ -404,5 +404,5 @@
     .position { margin-right: auto; }
   }
   /* A phone swipes between pictures; a press on a video goes to its controls, so it keeps the arrows. */
-  @media (hover: none) and (max-width: 720px) { .stage:not(.video) .nav { display: none; } }
+  @media (hover: none) and (max-width: 720px), (hover: none) and (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .stage:not(.video) .nav { display: none; } }
 </style>

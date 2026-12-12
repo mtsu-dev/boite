@@ -119,7 +119,7 @@
   .open .body { white-space: pre-line; overflow-wrap: anywhere; overflow: visible; color: var(--color-foreground); }
   a { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--color-accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The phone's Activity (MobileNavigation.svelte): its sections 12 px in, the text at reading size. */
     .activity-news { margin-top: 12px; }
     .news-head { margin: 8px 6px 4px 12px; }

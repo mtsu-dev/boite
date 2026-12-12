@@ -131,7 +131,7 @@
   .fix button { justify-self: start; }
   @media (prefers-reduced-motion: reduce) { .more, .configure :global(svg) { animation: none; transition: none; } }
   :global(html[data-motion='reduced']) .more, :global(html[data-motion='reduced']) .configure :global(svg) { animation: none; transition: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     :global(.settings .page) .switch-row { flex-wrap: wrap; }
     .switch-row .text { flex-basis: 100%; }
     .key-form { flex: 1 1 100%; flex-wrap: wrap; max-width: none; }

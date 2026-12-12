@@ -48,7 +48,7 @@
    */
   let { store }: { store: Store } = $props();
   const view = AgentsView.of(untrack(() => store));
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   /** A phone held sideways, or any window too short to give the desk room beside the conversation. */
   const short = new MediaQuery('(max-height: 500px)');
   const labels = $derived(strings.agents);

@@ -55,7 +55,7 @@
   @media (prefers-reduced-motion: reduce) { .nav :global(.spin), .loading { animation: none; } }
   /* A finger gets a taller bar, and a field large enough that the phone does not zoom on it. */
   @media (max-width: 720px), (pointer: coarse) { .omnibox > :global(input) { font-size: var(--text-md); } }
-  @media (max-width: 720px) { .nav { height: auto; min-height: 48px; padding-block: 2px; } .loading { top: auto; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .nav { height: auto; min-height: 48px; padding-block: 2px; } .loading { top: auto; } }
   @media (pointer: coarse) { .nav :global(button.icon) { min-width: var(--touch-target); min-height: var(--touch-target); } }
   /* A finger's buttons leave a narrow viewer a few letters of address: the field takes a row of its own under them. */
   @media (max-width: 720px), (pointer: coarse) {

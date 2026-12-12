@@ -415,7 +415,7 @@
     font-size: var(--text-sm);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .scrim { padding-top: 12px; }
     .row { min-height: var(--touch-target); }
   }

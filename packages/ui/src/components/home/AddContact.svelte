@@ -216,7 +216,7 @@
   .done { justify-self: start; }
   @media (prefers-reduced-motion: reduce) { .under { animation: none; } }
   :global(html[data-motion='reduced']) .under { animation: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     :global(.settings .page) .switch-row { flex-direction: column; align-items: stretch; gap: 12px; }
     .join, .invite-actions { flex: none; flex-direction: column; max-width: none; }
     .invite-actions button, .join button, .join input, .line button, .waiting button { min-height: var(--touch-target); }

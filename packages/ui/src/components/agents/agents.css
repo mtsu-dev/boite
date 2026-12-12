@@ -231,7 +231,7 @@ fieldset.card { border: 0; padding: var(--settings-padding); }
 /* No agent yet: one icon, one line, one button. */
 
 /* A phone: the list is the screen, the conversation opens over it with a back arrow. */
-@media (max-width: 720px) {
+@media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .agents-rail { --ring: var(--color-background); background: var(--color-background); }
   .agents-main { display: none; }
   :root.agents-detail-open .agents-rail { display: none; }
@@ -396,7 +396,7 @@ fieldset.card { border: 0; padding: var(--settings-padding); }
 }
 html[data-motion='reduced'] .desk-progress > span { animation: none !important; }
 html[data-motion='reduced'] :is(.desk-now-line, .desk-steps li, .desk-row, .desk-chip) { animation: none; }
-@media (max-width: 720px) {
+@media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .desk-activity > summary { min-height: var(--control-touch); }
   .desk-card-drop, .desk-routine-actions { opacity: 1; }
   /* A finger's row: the name and its next run keep the first line, the four actions take their own under it. */

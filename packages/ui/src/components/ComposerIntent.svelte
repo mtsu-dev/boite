@@ -33,7 +33,7 @@
   .intent span { flex: 1; min-width: 0; }
   .narrow { display: none; }
   /* A phone keeps the short line, and the close is a whole finger wide. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .wide { display: none; }
     .narrow { display: inline; }
     .intent { padding-right: 0; }

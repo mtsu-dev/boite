@@ -203,7 +203,7 @@
   .set-aside summary { cursor: pointer; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .set-aside ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
   .set-aside li { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .set-aside { margin-left: 0; }
     .set-aside summary { min-height: var(--control-touch); display: flex; align-items: center; }
     .webhook-fields { margin-left: 0; }

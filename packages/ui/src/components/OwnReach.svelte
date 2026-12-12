@@ -122,7 +122,7 @@
   .warn { color: var(--color-caution); }
   .actions { display: flex; align-items: center; }
   .mobile button { min-height: var(--touch-target); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .reach.row { margin-left: 0; }
     button { min-height: var(--touch-target); }
   }

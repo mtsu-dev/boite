@@ -67,6 +67,7 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 - The bottom bar holds Threads, Activity, Contacts when it is on, and Mochis.
   The + for a new conversation sits in the thread list's header.
+- Turned sideways, the phone keeps this layout.
 - Mark all as read, above Activity's list, clears failures and News from
   Boite and sends the threads their agent finished to Done. Questions and
   permissions stay until you answer them.

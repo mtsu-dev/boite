@@ -49,7 +49,7 @@
   const bare = (address: string) => address.replace(/^https:\/\//, '');
   let busy = $state(false);
   /** The same test Settings makes to draw the phone's own page (`SettingsShell.svelte`). */
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const phone = $derived(!desktopSettings(narrow.current));
 
   const change = $derived(setting.kind === 'change' ? setting : null);

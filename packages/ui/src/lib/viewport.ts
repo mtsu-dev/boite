@@ -1,8 +1,19 @@
+/**
+ * The phone layout: a narrow window, or a phone held sideways (a touch screen too short and too narrow for a tablet).
+ * Style sheets spell the same query out, as a media query cannot name a constant.
+ */
+export const PHONE_LAYOUT = '(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
+
+/** Whether `win` lays the phone layout out. */
+export function phoneLayout(win: Window = window): boolean {
+  return win.innerWidth <= 720 || win.matchMedia?.(PHONE_LAYOUT).matches === true;
+}
+
 /** Keep the app and its overlays inside the part of the screen above the keyboard. */
 export function startViewport(): () => void {
   const root = document.documentElement;
   const viewport = window.visualViewport;
-  const mobile = window.matchMedia('(max-width: 720px)');
+  const mobile = window.matchMedia(PHONE_LAYOUT);
   let stopped = false;
   let frame = 0, settled = 0;
   const clearSize = () => {

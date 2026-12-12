@@ -181,5 +181,5 @@
   .folders p { padding: 12px; font-size: var(--text-sm); }
   .error { margin-top: 12px; }
   footer { justify-content: flex-end; border-top: 1px solid var(--color-border); }
-  @media (max-width: 720px) { .folders { height: 180px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .folders { height: 180px; } }
 </style>

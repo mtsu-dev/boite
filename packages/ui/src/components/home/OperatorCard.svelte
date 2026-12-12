@@ -107,7 +107,7 @@
   .reason { font-size: var(--text-sm); }
   .sub { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .count { margin-left: 4px; padding: 1px 8px; border-radius: var(--radius-full); background: color-mix(in oklch, var(--color-danger) 14%, transparent); color: var(--color-danger); text-transform: none; letter-spacing: 0; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .relation { flex-wrap: wrap; row-gap: 2px; padding: 6px 0; }
     .local { max-width: 100%; }
     .row > button:last-child { min-height: var(--touch-target); }

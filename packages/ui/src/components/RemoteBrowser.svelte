@@ -721,5 +721,5 @@
   .error { padding: 6px 12px; border-bottom: 1px solid var(--color-border); } .error p { margin: 0; font-size: var(--text-sm); color: var(--color-danger); max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
   .empty { margin: auto; padding: 24px; }
   @media (max-width: 720px), (pointer: coarse) { .display-settings input { font-size: var(--text-md); } .picker button { min-height: var(--control); font-size: var(--text-md); } }
-  @media (max-width: 720px) { footer .hint { display: none; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { footer .hint { display: none; } }
 </style>

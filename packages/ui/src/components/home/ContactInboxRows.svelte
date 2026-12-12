@@ -261,7 +261,7 @@
   .refusal input { width: 100%; min-width: 0; }
   .refusal .actions { justify-content: flex-end; }
   .failed { margin: 0; font-size: var(--text-xs); color: var(--color-danger); overflow-wrap: anywhere; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The phone card's form (MobileThreadRow.svelte): the menu always shows, a finger's width and 32 px tall on the
        kind line's end, clear of the title 8 px under that line. */
     .contact-row { --menu-w: var(--touch-target); --menu-h: 32px; }

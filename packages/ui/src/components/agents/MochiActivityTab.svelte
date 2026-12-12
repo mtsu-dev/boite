@@ -23,7 +23,7 @@
    * it is done with, which the desktop's sidebar no longer lists.
    */
   let { store, view, agent, status, thread }: { store: Store; view: AgentsView; agent: AgentProfile; status: AgentStatus | null; thread: Thread | null } = $props();
-  const phone = new MediaQuery('(max-width: 720px)');
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
 
   const t = $derived(strings.agents.deskPanel);
   const pending = $derived(waitingOn(store, thread?.id));

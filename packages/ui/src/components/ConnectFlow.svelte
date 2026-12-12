@@ -400,7 +400,7 @@
   .bar.indeterminate { width: 30% !important; animation: slide 1.2s var(--ease-out-quint) infinite var(--loops); }
   @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(330%); } }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .scrim { align-items: flex-end; padding: 0; }
     .dialog { width: 100%; max-height: calc(90dvh - env(safe-area-inset-top, 0px)); border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; }
     .body { padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }

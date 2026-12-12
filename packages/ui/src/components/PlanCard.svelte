@@ -30,7 +30,7 @@
   let saved = $state<string | null>(null);
   let reset = 0;
   $effect(() => () => clearTimeout(reset));
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const savedLabel = $derived(saved ? fill(strings.chat.planSaved, { name: saved }) : '');
   const saveBlocked = $derived(saving || saved !== null || store.connection !== 'ready');
   const items = $derived<MenuItem[]>([

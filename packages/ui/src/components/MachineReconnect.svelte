@@ -42,7 +42,7 @@
   .reconnect { display: flex; padding: 4px 8px 6px; }
   .reconnect button { gap: 6px; }
   .reconnect.inline { display: contents; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .reconnect:not(.inline) { padding: 4px 12px 12px; }
     .reconnect button { min-height: var(--touch-target); height: auto; padding: 0 14px; }
   }

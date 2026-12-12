@@ -102,7 +102,7 @@
   /* The shared switch (app.css), at the size of the row's text. */
   .switch { --switch-width: 28px; --switch-height: 16px; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .options-menu { padding: 8px; }
     .row { min-height: var(--touch-target); gap: 12px; font-size: var(--text-base); }
     .key { display: none; }

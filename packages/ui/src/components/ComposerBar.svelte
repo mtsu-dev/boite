@@ -166,7 +166,7 @@
    * (a phone-width window, a paired device) the chip is a label: it leads
    * nowhere, and the sentence behind it is the one a send would answer with.
    */
-  const phoneWidth = new MediaQuery('(max-width: 720px)');
+  const phoneWidth = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let providersReachable = $derived(settingsDestination('accounts', null, { owner: store.owner, phone: !desktopSettings(phoneWidth.current) }));
   // One word per mode, one plain line under it, the long sentence on hover.
   // A legacy mode still live (`plan`) keeps its own choice until another is picked.
@@ -556,7 +556,7 @@
      drops them to their icons and tooltips only once even that does not fit
      (tight): the words would wrap the row and drop send half a row below the
      chips. A phone's chips keep their words. */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     /* Snug, the effort says its level alone and the gaps and both chips' chevrons give their room to the words. */
     .chips:global(.snug) { gap: 2px; }
     .chips:global(.snug) :global(.effort > .trigger .name) { display: none; }
@@ -586,7 +586,7 @@
   }
 
   /* A desktop's round targets reach 32 px: send and stop ("+" and the microphone are app.css's icon button). */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .send, .stop { width: 32px; height: 32px; }
   }
 
@@ -601,7 +601,7 @@
     transition-duration: var(--dur-1);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .bar { position: relative; gap: 2px; padding: var(--composer-bar-padding, 0 8px 6px); }
     /* The microphone and send stand at the field's end, on its last line, so
        the row's whole width reads the chips' words: nothing ever slides under

@@ -177,7 +177,7 @@
   .actions { display: flex; align-items: center; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--color-border); }
   .push { margin-left: auto; }
   .danger-text { color: var(--color-danger); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .dialog { width: 100vw; max-height: 90dvh; border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; padding-bottom: env(safe-area-inset-bottom); }
     .authorizations { grid-template-columns: minmax(0, 1fr); }
     .reach, .chips { justify-content: flex-start; }

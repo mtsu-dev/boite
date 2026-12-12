@@ -46,7 +46,7 @@
   .words { flex: 1 1 10rem; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
   p { margin: 2px 0 0; color: var(--color-muted-foreground); font-weight: 400; }
   button { flex: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .move-slot { width: calc(100% - 20px); }
     .move-card { width: 100%; }
     button { min-height: 40px; }

@@ -91,10 +91,10 @@
   }
   /* Level with the main column's bar: the head's middle on the title band's (RailFrame.svelte pulls the column up
      over that band and pads it 6 px), so the arrows, Filter and search share one line with the bar's buttons. */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .list-head { margin-top: calc(var(--titlebar) / 2 - 18px - 6px); }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* `button.icon` grows to the touch target on a phone. */
     .list-head :global(button.icon) { width: var(--touch-target); height: var(--touch-target); }
   }

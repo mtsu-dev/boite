@@ -239,7 +239,7 @@
   .attachment.document .remove { background: transparent; }
   .attachment .remove:hover:not(:disabled) { background: var(--color-danger); color: var(--color-on-danger); }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .preview-image img { height: min(28dvh, 260px); }
   }
 </style>

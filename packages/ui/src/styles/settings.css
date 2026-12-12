@@ -24,7 +24,7 @@
    than against its left edge, whatever padding the page sets itself. The
    gutter is reserved on both sides, so a scrollbar does not push the column
    off centre. A narrow window keeps each page's own padding. */
-@media (min-width: 721px) {
+@media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
   .settings .framed > .page {
     padding-inline: max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2));
     scrollbar-gutter: stable both-edges;
@@ -325,7 +325,7 @@
 
 /* A window with room draws the settings a size up: a row a finger could take, its name in the
    head size, a switch and a button one step larger than the chat's chrome. A phone has its own sizes. */
-@media (min-width: 721px) {
+@media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
   .settings .framed { --control: 36px; --control-sm: 32px; --switch-width: 48px; --switch-height: 28px; --card-head: 40px; }
   .settings .framed .page .switch-row { min-height: 64px; padding: var(--space-3) 0; }
   .settings .framed .page .switch-row .text { font-size: var(--text-head); font-weight: 500; }

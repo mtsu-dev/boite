@@ -275,7 +275,7 @@
     .sidebar-foot { --foot-btn: 28px; margin: 0 8px; }
     .group { gap: 0; }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .sidebar-foot { display: none; }
   }
 </style>

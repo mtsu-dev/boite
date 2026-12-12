@@ -330,7 +330,7 @@ test('the second screen asks who is using Boite and writes the preset at once', 
 });
 
 test('at phone width the tour is two screens: no profile question, no host switch, no consent', async () => {
-  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query === '(max-width: 720px)', media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query.includes('max-width: 720px'), media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
   await open();
 
   expect([...document.querySelectorAll('.dot')].map(dot => dot.getAttribute('data-testid'))).toEqual(['onboarding-dot-welcome', 'onboarding-dot-reach']);

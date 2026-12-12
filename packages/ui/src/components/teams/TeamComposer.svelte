@@ -312,7 +312,7 @@
   .note { max-width: var(--content); margin: 6px auto 0; padding: 0 14px; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .note.error { color: var(--color-danger); }
   @media (prefers-reduced-motion: reduce) { .send :global(.spinner) { animation: none; } }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .composer-wrap { padding: 8px 12px max(10px, env(safe-area-inset-bottom)); }
     .composer { border-radius: var(--radius-xl); }
     textarea { font-size: var(--text-md); }

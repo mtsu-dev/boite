@@ -45,7 +45,7 @@
   let thread = $derived(store.openThread);
   /** A live thread without its folder: its card stands in the box's slot. */
   let trouble = $derived(folderTrouble(thread, store.openProject));
-  const phone = new MediaQuery('(max-width: 720px)');
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let dockAvailable = $derived(phone.current ? store.page === 'chat' && store.sidebarOpen : !store.sidebarCollapsed);
   let pinnedHere = $derived(pinnedQuotas.current.pinned
     && (!phone.current || !store.sidebarOpen)
@@ -394,7 +394,7 @@
   /* The folder in the path's own face, muted: read as where, not as words to act on. */
   .start-hint .path { padding: 0; background: none; color: var(--color-muted-foreground); font-family: var(--font-mono); font-size: var(--text-xs); }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .chat.drafting {
       --composer-input-height: 64px;
       --composer-input-padding: 16px 16px 0;

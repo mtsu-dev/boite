@@ -107,7 +107,7 @@
   .decided > summary { width: max-content; }
   @media (prefers-reduced-motion: reduce) { .contacts .page { animation: none; } }
   :global(html[data-motion='reduced']) .contacts .page { animation: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .contacts :global(.page) { padding: 20px 14px 40px; }
   }
 </style>

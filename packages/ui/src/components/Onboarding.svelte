@@ -294,8 +294,8 @@
    * half the screen, and the message box at the foot stays free to type in.
    */
   /* The workspace keeps the card's room at its right edge (App.svelte's `.body.touring`), so the message box reflows beside it. */
-  @media (min-width: 721px) { :global(.app > .body.touring) { padding-right: calc(var(--tour-width) + 2 * var(--frame-gap)); } }
-  @media (max-width: 720px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) { :global(.app > .body.touring) { padding-right: calc(var(--tour-width) + 2 * var(--frame-gap)); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .panel { top: calc(8px + env(safe-area-inset-top, 0px)); left: 8px; right: 8px; bottom: auto; width: auto; max-height: min(560px, 58dvh); animation-name: drop; }
     .panel.shell { top: calc(var(--titlebar) + 8px); }
     .panel.closing { animation-name: drop-out; }

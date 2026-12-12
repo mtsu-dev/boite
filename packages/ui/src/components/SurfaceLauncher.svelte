@@ -126,7 +126,7 @@
   .card:hover .kbd, .card:focus-visible .kbd { opacity: 1; }
 
   /* A phone has no keyboard to press the letter with, and three tiles share its width evenly. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .card .kbd { display: none; }
     .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .card { width: auto; }

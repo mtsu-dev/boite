@@ -91,7 +91,7 @@
   .title { flex: 1 1 9em; min-width: 0; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--color-foreground); font-weight: 550; text-align: left; }
   .decision > :global(.decision-actions) { flex: 0 0 auto; margin-left: auto; }
   /* A phone: 44 px targets, and the title on its own line above them when the row is short. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The foot's 2 px end suits a ghost Stop; a filled button keeps the frame's gap off its edge. */
     :global(.foot .foot-row).decision { padding-block: 4px; padding-right: 8px; row-gap: 4px; }
     .show { flex-basis: 14rem; min-height: 36px; margin-left: -6px; padding: 0 6px; }

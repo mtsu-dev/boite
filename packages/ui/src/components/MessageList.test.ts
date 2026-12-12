@@ -446,7 +446,7 @@ test.for([false, true])('the outline rail is left of the bubbles on a desktop an
   await owner.connect();
   stubLayout(400);
   const query = vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), {
-    media, matches: phone && media === '(max-width: 720px)', onchange: null, addListener() {}, removeListener() {}
+    media, matches: phone && media.includes('max-width: 720px'), onchange: null, addListener() {}, removeListener() {}
   }));
   onTestFinished(() => query.mockRestore());
   const messages: Message[] = ['first', 'second'].map((text, index) => ({

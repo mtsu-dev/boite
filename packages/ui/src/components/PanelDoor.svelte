@@ -17,7 +17,7 @@
    * `ontoggle` is what the door opens and closes (a bot's opens on its desk).
    */
   let { store, count = 0, ontoggle, testid, inPanel = false }: { store: Store; count?: number; ontoggle?: () => void; testid: string; inPanel?: boolean } = $props();
-  const mobile = new MediaQuery('(max-width: 720px)');
+  const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const named = $derived(inPanel && store.panelOpen && panelSwitch.store === store);
 </script>
 
@@ -62,7 +62,7 @@
   .on :global(.door-face), .door[aria-pressed='true'] :global(.door-face), .panel-door :global(.trigger[aria-expanded='true'] .door-face) { background: var(--color-active); color: var(--color-foreground); }
   .on :global(.door-face) { padding: 0 8px 0 10px; gap: 6px; }
   .door-count { flex: none; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; display: grid; place-items: center; border-radius: var(--radius-full); background: var(--color-surface-3); color: var(--color-foreground); font-variant-numeric: tabular-nums; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .door, .panel-door :global(.menu .trigger.ghost) { height: var(--touch-target); }
     /* In the phone panel's head: the panel's name at the head's reading size, beside the thread's title. */
     .in-panel { margin-right: 0; }

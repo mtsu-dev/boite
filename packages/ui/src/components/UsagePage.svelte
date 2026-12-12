@@ -285,7 +285,7 @@
   }
 
   /** Wider than a phone, the band carries the page's title, so the refresh stands in the band's actions. */
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const inBand = $derived(!narrow.current);
   $effect(() => {
     if (!inBand) return;
@@ -803,7 +803,7 @@
   .badge { justify-self: start; margin-bottom: 2px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .more { margin-top: 8px; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* Each group of options takes the row, its options sharing it evenly, as on Appearance. */
     .filters .segmented { flex: 1 1 100%; }
     .segmented button { flex: 1; min-width: 0; }

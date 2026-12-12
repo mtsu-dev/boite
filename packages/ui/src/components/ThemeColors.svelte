@@ -219,7 +219,7 @@
   .contrast > span:first-child { color: var(--color-danger); }
   .contrast > span:first-child { display: flex; align-items: center; }
   .heading .text { color: var(--color-foreground); font-size: var(--text-base); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The label and its edits on one line while they fit, the edits under it at 360 px in French. */
     .heading { flex-wrap: wrap; gap: 0 var(--space-3); }
     .palettes { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }

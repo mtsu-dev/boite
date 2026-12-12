@@ -231,7 +231,7 @@
   .agent-link:hover { text-decoration: underline; }
   .agent-project { overflow-wrap: anywhere; }
 
-  @media (max-width: 720px) { .bubble { max-width: 90%; padding: 10px 14px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .bubble { max-width: 90%; padding: 10px 14px; } }
 
   /* A prompt reads at the answer's size (Prose). */
   .user-text {

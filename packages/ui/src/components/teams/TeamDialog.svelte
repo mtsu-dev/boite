@@ -244,7 +244,7 @@
   .foot { padding: 10px 18px 14px; border-top: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 8px; }
   .problem { margin: 0; font-size: var(--text-xs); color: var(--color-danger); }
   .actions { display: flex; justify-content: flex-end; gap: 6px; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .scrim { padding-top: 0; align-items: flex-end; }
     .dialog { width: 100%; max-height: calc(100dvh - 24px); border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; border-bottom: none; }
     .head { padding: 14px 8px 10px 14px; }

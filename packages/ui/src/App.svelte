@@ -115,7 +115,7 @@
     const stops = threadId && store.client?.state === 'ready' ? [watchDevices(store, threadId), watchWindows(store, threadId)] : [];
     return () => stops.forEach((stop) => stop());
   });
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const desktopStartup = !MOBILE_BUILD && (inShell || !narrow.current);
   const sidebar = new LazyComponent(() => import('./components/Sidebar.svelte'));
   const chatView = new LazyComponent(() => import('./components/ChatView.svelte'));
@@ -775,7 +775,7 @@
   .cold-panel { flex: none; max-width: 45%; }
   .cold-drawer { min-height: 8rem; }
   .cold-overlay { position: fixed; inset: 0; display: grid; place-items: center; z-index: 50; background: var(--color-background); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .cold-panel { position: absolute; inset: 0; width: 100% !important; max-width: none; z-index: 5; }
   }
 
@@ -793,7 +793,7 @@
      edges and from each other. The list column on the left stands on the frame, so
      only a folded column (RailFrame) leaves the chat or Agents card a left gap
      to keep itself. */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .body {
       gap: var(--frame-gap);
       padding: 0 var(--frame-gap) var(--frame-gap) 0;
@@ -853,7 +853,7 @@
 
   .mobile-navigation-failed { display: none; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The navigation's place when its chunk did not load: it says so, with a retry. */
     .app:not(.shell) .mobile-navigation-failed { display: flex; grid-row: 1; grid-column: 1; align-items: center; gap: 10px; margin: 0; min-height: 60px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); border-bottom: 1px solid var(--color-border); color: var(--color-danger); }
     .mobile-navigation-failed button { flex: none; min-height: 44px; padding: 0 14px; border-radius: var(--radius-md); }

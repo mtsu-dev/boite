@@ -133,7 +133,7 @@
     padding: 0 6px 0 14px;
     white-space: nowrap;
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .strip-lines { --foot-row: 36px; }
     .foot { --foot-row: 40px; --foot-radius: var(--radius-xl); }
     :is(.strip-lines, .foot) :global(.foot-row) { padding: 0 2px 0 12px; }

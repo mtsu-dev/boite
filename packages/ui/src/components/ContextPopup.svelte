@@ -178,5 +178,5 @@
   .stats div { margin: 4px 0; }
   .compact, .shape { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 14px; font-size: var(--text-sm); }
   .shape { margin-top: 8px; }
-  @media (max-width: 720px) { .reading-info { width: 30px; height: 30px; margin: -6px -4px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .reading-info { width: 30px; height: 30px; margin: -6px -4px; } }
 </style>

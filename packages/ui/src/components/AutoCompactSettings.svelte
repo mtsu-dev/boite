@@ -303,7 +303,7 @@
   .unit { color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .field-error { color: var(--color-danger); font-size: var(--text-sm); }
   /* The threshold controls use the whole tile on a phone. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .size, .field-error { grid-column: 1 / -1; }
   }
 </style>

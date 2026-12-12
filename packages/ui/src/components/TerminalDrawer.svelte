@@ -31,7 +31,7 @@
   /** The least a stacked pane keeps, about three rows of a shell, and the drawer's header and edges above them. */
   const STACKED_PANE = 64;
   const CHROME = 40;
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
 
   let drawer = $state<HTMLElement | undefined>(undefined);
   let height = $state(readHeight());
@@ -489,7 +489,7 @@
     background: var(--color-terminal-background);
   }
 
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .drawer { --terminal-gap: var(--frame-gap); }
     .surface { border-color: var(--color-frame-edge); }
   }
@@ -508,7 +508,7 @@
     --resize-hit: calc(var(--terminal-gap) + 4px);
     --resize-gap: calc(var(--terminal-gap) - 4px);
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .edge { --resize-gap: -10px; --resize-hit: 10px; }
   }
 

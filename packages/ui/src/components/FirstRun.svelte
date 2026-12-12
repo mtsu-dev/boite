@@ -110,7 +110,7 @@
   .key { display: inline-flex; flex: none; align-items: center; gap: var(--space-3); min-width: 112px; color: var(--color-foreground); font-weight: 600; }
   .slot { display: grid; place-items: center; width: 24px; height: 18px; }
   .means { flex: 1 1 140px; min-width: 0; color: var(--color-muted-foreground); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .agent { min-height: var(--touch-target); }
   }
 </style>

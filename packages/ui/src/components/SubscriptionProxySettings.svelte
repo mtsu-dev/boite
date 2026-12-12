@@ -14,7 +14,7 @@
 
   let { store }: { store: Store } = $props();
   /** Plugins is a desktop settings page: a phone says the plugin is missing and offers no way there. */
-  const phoneWidth = new MediaQuery('(max-width: 720px)');
+  const phoneWidth = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let pluginsReachable = $derived(desktopSettings(phoneWidth.current));
   let config = $state<SubscriptionProxy>({ enabled: false, kind: 'douane', baseUrl: 'http://127.0.0.1:8787', dashboardUrl: 'http://127.0.0.1:8787/admin/#quotas' });
   let key = $state('');

@@ -29,7 +29,7 @@
   /** The rail's name card, drawn beside the button in place of the native tooltip, as every rail button's. */
   let { name }: { name?: Snippet<[string, string | null]> } = $props();
   const card = new Closing();
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   /** How long "Everything is up to date" stays before the card puts itself away. */
   const ALL_DONE_MS = 3500;
   let trigger = $state<HTMLButtonElement>();

@@ -86,7 +86,7 @@
   }
   .took { flex: none; font-variant-numeric: tabular-nums; }
   /* A phone has no room for one line: the command wraps rather than hiding its end. */
-  @media (max-width: 720px) { .command { white-space: normal; overflow-wrap: anywhere; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .command { white-space: normal; overflow-wrap: anywhere; } }
   .ending { display: inline-flex; align-items: center; gap: 5px; flex: none; }
   .ending .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .ending.failed { color: var(--color-danger); }

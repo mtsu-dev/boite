@@ -61,7 +61,7 @@
   import { firstAssistantByTurn, firstByTurn, publishedFile, quietKeepalives, readingOrder } from '../lib/message-order';
 
   /** A phone has no room left of the bubbles for the outline rail: it is not drawn there. */
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const reveal = new MessageReveal(() => messages, () => narrow.current, () => lastSummary, () => focused);
 
   /** `resting`: non-null when the thread is at rest (`lib/resting-turn.ts`); `lastLined` picks the drawn line it ends on. */
@@ -841,7 +841,7 @@
     /* Phone toasts reserve room above the composer (notify-corner.ts and .css). */
     transition: margin var(--dur-2) var(--ease-out-quint);
   }
-  @media (max-width: 720px) { .timeline { padding-inline: 16px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .timeline { padding-inline: 16px; } }
 
   /* The bottom edge fades on the list's own state, the one that brings "Latest"
      back: whatever lies below, the last line over the dock fades instead of

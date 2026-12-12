@@ -12,6 +12,8 @@
   import { separator, type MenuItem } from '../lib/menu';
   import { closeTabs } from '../lib/panel-close';
   import { innerWidth } from 'svelte/reactivity/window';
+  import { MediaQuery } from 'svelte/reactivity';
+  import { PHONE_LAYOUT } from '../lib/viewport';
   import { clampPanel, panelOverChat, panelSibling, rightPanel } from '../lib/right-panel.svelte';
   import type { BoundPanel, Surface, SurfaceKind } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
@@ -64,7 +66,8 @@
   const inShell = desktopShell();
   /** The showing surface's way back, which a phone's head arrow takes first (`lib/panel-tools.svelte.ts`). */
   const tools = providePanelTools();
-  const phone = $derived((innerWidth.current ?? window.innerWidth) <= 720);
+  const phoneQuery = new MediaQuery(PHONE_LAYOUT);
+  const phone = $derived(phoneQuery.current || (innerWidth.current ?? window.innerWidth) <= 720);
   /**
    * The docked width: the one asked for, within the room the chat keeps once
    * the thread list and the contacts column take theirs. The asked width stays
@@ -750,7 +753,7 @@
   @media (prefers-reduced-motion: reduce) { .surface:global([data-arriving]) { animation: none; } }
   :global(html[data-motion='reduced']) .surface:global([data-arriving]) { animation: none; }
 
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .body {
       overflow: clip;
       border-radius: 0 0 calc(var(--radius-frame) - 1px) calc(var(--radius-frame) - 1px);
@@ -807,7 +810,7 @@
     pointer-events: none;
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* One back arrow, the thread's title, then the door that names the panel and switches it. */
     /* A finger's target, as the chat header's back beside it. */
     .panel-close { order: -1; margin: 0; width: var(--touch-target); height: var(--touch-target); }
@@ -893,7 +896,7 @@
   }
   .float-resize:active { transform: none; }
   .float-resize:hover:not(:disabled), .float-resize:active { background: transparent; box-shadow: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .move-handle, .float-resize { display: none; }
   }
 </style>

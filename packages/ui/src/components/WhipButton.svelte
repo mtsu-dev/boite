@@ -51,7 +51,7 @@
   /* Disabled by the system, not the app: still hoverable, so its tooltip says why. */
   .whip[aria-disabled='true'] { opacity: 0.45; cursor: default; }
   .whip[aria-disabled='true']:is(:hover, :active) { background: transparent; color: var(--color-muted-foreground); transform: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .whip { width: var(--touch-target); height: var(--touch-target); }
   }
 </style>

@@ -99,5 +99,5 @@
   .note-inline { font-size: var(--text-sm); color: var(--color-muted-foreground); }
   /* Work under way, not a warning: the full ink, amber stays for what needs you. */
   .note-inline.live { color: var(--color-foreground); }
-  @media (max-width: 720px) { button { min-height: var(--touch-target); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { button { min-height: var(--touch-target); } }
 </style>

@@ -461,7 +461,7 @@
     .timeline { flex: none; min-height: auto; overflow: visible; }
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The phone's panel is a sheet on the surface ground (RightPanel.svelte). */
     .timeline { --scroll-edge-ground: var(--color-surface); }
     .members { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }

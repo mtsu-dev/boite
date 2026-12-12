@@ -133,7 +133,7 @@
   .count.in { color: var(--color-foreground); }
   .line { display: inline-flex; align-items: center; gap: 6px; height: auto; min-height: 0; padding: 4px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .line:hover { color: var(--color-foreground); background: var(--color-hover); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .discussion { max-width: 100%; min-height: var(--touch-target); }
     .line { min-height: var(--touch-target); }
   }

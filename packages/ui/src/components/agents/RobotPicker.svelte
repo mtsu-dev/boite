@@ -79,7 +79,7 @@
   .option.on, .swatch.on { border-color: var(--color-foreground); box-shadow: 0 0 0 2px var(--color-active); }
   .thumb { width: 34px; height: 34px; display: block; border-radius: 50%; overflow: hidden; flex: none; }
   .swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 2px solid var(--color-surface); background: var(--swatch); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .robot-picker { grid-template-columns: 1fr; justify-items: center; }
     .stage { position: static; }
     .parts { width: 100%; }

@@ -291,7 +291,7 @@
   .pr.closed { color: color-mix(in oklch, var(--color-danger) 60%, var(--color-muted-foreground)); }
   .pr:hover span, .pr:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
   .actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .archived li { grid-template-columns: minmax(0, 1fr); }
     .actions { justify-content: flex-start; }
     .actions button { min-height: var(--touch-target); }

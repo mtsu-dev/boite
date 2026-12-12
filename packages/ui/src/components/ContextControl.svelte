@@ -105,7 +105,7 @@
   .num { font-variant-numeric: tabular-nums; }
   .context { position: relative; flex: none; color: var(--color-muted-foreground); }
   .trigger { display: flex; align-items: center; gap: 5px; height: var(--control-sm); padding: 0 8px; border-radius: var(--radius-md); color: inherit; }
-  @media (max-width: 720px) { .trigger { min-width: var(--touch-target); min-height: var(--touch-target); justify-content: center; padding: 0 6px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .trigger { min-width: var(--touch-target); min-height: var(--touch-target); justify-content: center; padding: 0 6px; } }
   /* The ring and the words in neutral ink, grey however full until the window
      is nearly spent (90%), then the caution ink: never the accent, never a warning early. */
   .ring { flex: none; transform: rotate(-90deg); }

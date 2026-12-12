@@ -320,7 +320,7 @@
   .verdict-name { color: var(--verdict); font-weight: 600; }
   .open-review { margin-top: 4px; padding-inline: 6px; color: var(--color-accent); }
   .error { margin: 2px 8px 6px; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .activity-row { gap: 6px; }
     /* A finger's target, as the context meter's (`ContextControl`): the icons alone were 25 to 30 px to hit. */
     .activity-row button { min-width: var(--touch-target); min-height: var(--touch-target); }
