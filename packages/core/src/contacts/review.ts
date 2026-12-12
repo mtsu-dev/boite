@@ -8,7 +8,7 @@ import { redactSharedText } from './file-policy.ts';
 import { fingerprint } from './project-journal.ts';
 import { sameProject } from './project-policy.ts';
 import { SharedReviewJournal, type ReviewWork } from './review-journal.ts';
-import { toolFreeInference } from './side-inference.ts';
+import { toolFreeInference } from '../drivers/tool-free.ts';
 import { projectContact } from './project-relay.ts';
 
 const ACTIONS = new Set(['directory', 'read', 'letter', 'board', 'compute', 'file', 'tool', 'attachment', 'result']);
