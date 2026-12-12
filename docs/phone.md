@@ -77,7 +77,8 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
   to pin, rename, find, archive or delete. Tap Panels to open the side panel.
   Archived, marked done or deleted, the conversation leaves you on the list,
   with its Undo. The app also opens on the list when it has no conversation
-  to show you.
+  to show you. Reloaded, the page reopens the conversation or the Settings
+  page it showed.
 - Enter writes a new line and the send button sends. With a physical
   keyboard, Ctrl+Enter or Cmd+Enter sends. Back closes the open sheet first;
   so does pulling its grabber down, or a tap above it.

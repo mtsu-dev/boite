@@ -69,7 +69,7 @@
   import { holdPaletteKeys } from './lib/palette-typeahead';
   import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout } from './lib/navigation-views';
   import { mobileNavigation } from './lib/mobile-navigation';
-  import { startupFrame } from './lib/mobile-chrome.svelte';
+  import { keepPhonePlace, startupFrame } from './lib/mobile-chrome.svelte';
   import { voice } from './lib/voice-prefs.svelte';
   import { startTheme } from './lib/theme';
   import { appName, appUpdater } from './lib/app-update.svelte';
@@ -126,6 +126,8 @@
   let waitForMobileNavigation = $state(!inShell && narrow.current);
   const startup = startupFrame(workspace, mobileNavigation, inShell, () => narrow.current,
     () => desktopViewsSettled, () => waitForMobileNavigation, () => { mobileScreen = 'threads'; });
+  // A reload of a phone's tab reopens the conversation or the Settings page it showed.
+  if (!inShell) keepPhonePlace(workspace, () => narrow.current, () => mobileScreen, () => { mobileScreen = 'chat'; });
   const browserActivity = agentBrowserActivity(() => store, () => {
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });
