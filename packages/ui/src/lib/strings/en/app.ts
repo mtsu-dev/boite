@@ -24,11 +24,13 @@ export const strings = {
       /** The subagents at work beside it, the lighter number on the same button. */
       subagentsOne: '1 subagent',
       subagentsMany: '{count} subagents',
-      /** The foot's At work button (WorkStatus.svelte): its name card and the list it opens. */
+      /** The sidebar foot's same count in its name card, naming what it counts: the conversations, and the mochis with Mochis on. */
+      threadsWorkingOne: '1 thread at work',
+      threadsWorkingMany: '{count} threads at work',
+      mochisWorkingOne: '1 thread or mochi at work',
+      mochisWorkingMany: '{count} threads and mochis at work',
+      /** The list that count opens on a click: its heading, and the list when nothing works any more while it is open. */
       atWork: 'At work',
-      threadsOne: '1 thread',
-      threadsMany: '{count} threads',
-      /** Its list, when nothing works any more while it is open. */
       atWorkNone: 'Nothing at work',
       /** The same states as the two words beside a mochi's name when the pointer is on its picture. */
       state: { waiting: 'needs you', failed: 'failed', working: 'at work', paused: 'paused' },

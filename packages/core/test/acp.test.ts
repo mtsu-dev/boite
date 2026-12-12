@@ -340,6 +340,25 @@ test('ACP delivers queued input after two completed tools arrive in one write', 
   expect(core.composer.storage.get('inputs', threadId).value?.input.queued ?? []).toEqual([]);
 }, 20_000);
 
+test.each(['a stop', 'a queued message'] as const)("Antigravity's cancel notice after %s is not drawn as its answer", async (cause) => {
+  const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+  const core = harness!.core;
+  core.providers.require('acp-fake').quirks = ['antigravity'];
+  const { id: turnId } = await client.call('turns.start', { threadId, prompt: '[tool] [cancel-notice] working' });
+  await waitFor(() => fakeLog().includes('waiting for cancel'));
+  if (cause === 'a stop') expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });
+  else {
+    const { accepted } = await client.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0,
+      value: { input: { text: '', attachments: [], paused: false, queued: [{ id: 'notice-follow-up', text: 'Use the new instructions', attachments: [] }] } } });
+    expect(accepted).toBe(true);
+  }
+  await waitFor(() => core.journal.listTurns(threadId).at(-1)?.finishedAt != null && core.journal.listTurns(threadId).length === (cause === 'a stop' ? 1 : 2));
+  expect(core.journal.listTurns(threadId)[0]?.status).toBe('stopped');
+  const text = core.journal.listMessages(threadId).filter(message => message.turnId === turnId && message.role === 'assistant')
+    .flatMap(message => message.parts).map(part => part.type === 'text' ? part.text : '').join('');
+  expect(text.trim()).toBe('working');
+}, 20_000);
+
 test.each([
   ['text', '[answer-on-gate]'], ['image', '[answer-on-gate] [image-answer]'],
   ['foreign text', '[answer-on-gate] [foreign-answer]'],

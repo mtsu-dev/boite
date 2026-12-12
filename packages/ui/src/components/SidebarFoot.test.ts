@@ -6,6 +6,7 @@ import { strings } from '../lib/strings';
 import { inbox } from '../lib/inbox.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import { announcements } from '../lib/announcements.svelte';
+import { agentDirectory } from '../lib/agent-directory.svelte';
 import SidebarFoot from './SidebarFoot.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -125,7 +126,50 @@ test("unread news puts a dot on the list foot's Activity, never a number, and on
   expect(document.getElementById('nav-activity-news')).toBeNull();
 });
 
-test("the list foot's At work button counts threads and subagents on every machine and opens the one picked", async () => {
+test("the list foot counts the conversations and mochis at work on every machine, then their subagents, and hides at rest", async () => {
+  const [local, remote] = [await machine('local'), await machine('home')];
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
+  workspace.active = local;
+  const rest = (store: Store) => store.threads.map(thread => ({ ...thread, status: 'idle' as const, openQuestions: 0, backgroundWork: null, backgroundWait: null, unread: false }));
+  for (const store of stores) store.threads = rest(store);
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await settle();
+  const chip = () => document.querySelector<HTMLElement>('[data-testid=foot-work]');
+  expect(chip()).toBeNull();
+
+  // One conversation at work on each machine, and a subagent under the local one.
+  for (const store of stores) store.threads = rest(store).map(thread => thread.id === 't-trace' ? { ...thread, status: 'running' as const } : thread);
+  const parent = local.threads.find(thread => thread.id === 't-trace')!;
+  local.threads = [...local.threads, { ...parent, id: 't-helper', title: 'Helper', parentThreadId: parent.id }];
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('2');
+  expect(chip()?.querySelector('[data-testid=foot-work-subagents]')?.textContent).toBe('1');
+  expect(chip()!.getAttribute('aria-label')).toBe('2 threads and mochis at work, 1 subagent');
+
+  // A mochi mid-turn in its own conversation joins them; waiting on the user, it is not at work.
+  agentDirectory(local).snapshot = { profiles: [{ id: 'agent-1', name: 'Mira', status: 'active' }], sessions: [{ id: 'session-1', agentId: 'agent-1' }],
+    work: [], runs: [], entrusted: [] } as never;
+  const mochi = (status: 'running' | 'waiting') => local.threads.map(thread => thread.id === 't-descriptors' ? { ...thread, agentSessionId: 'session-1', status } : thread);
+  local.threads = mochi('running');
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('3');
+  expect(chip()!.getAttribute('aria-label')).toBe('3 threads and mochis at work, 1 subagent');
+  local.threads = mochi('waiting');
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('2');
+
+  // The subagent done: no empty subagent number beside the conversations still at work.
+  local.threads = local.threads.map(thread => thread.id === 't-helper' ? { ...thread, status: 'idle' as const } : thread);
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-subagents]')).toBeNull();
+  expect(chip()!.getAttribute('aria-label')).toBe('2 threads and mochis at work');
+
+  for (const store of stores) store.threads = rest(store);
+  await settle();
+  expect(chip()).toBeNull();
+});
+
+test("a click on the list foot's work count lists the conversations behind it on every machine and opens the one picked", async () => {
   const [local, remote] = [await machine('local'), await machine('home')];
   const rest = { status: 'idle' as const, openQuestions: 0, backgroundWork: null, backgroundWait: null, unread: false };
   local.threads = local.threads.map(thread => ({ ...thread, ...rest }));
@@ -136,15 +180,15 @@ test("the list foot's At work button counts threads and subagents on every machi
   // Nothing at work, nothing drawn.
   remote.threads = remote.threads.map(thread => ({ ...thread, ...rest }));
   await settle();
-  expect(document.querySelector('[data-testid=work-status]')).toBeNull();
+  expect(document.querySelector('[data-testid=foot-work]')).toBeNull();
   // On the other machine, t-trace works and t-descriptors becomes its subagent, mid-turn.
   remote.threads = remote.threads.map(thread => thread.id === 't-trace' ? { ...thread, status: 'running' as const }
     : thread.id === 't-descriptors' ? { ...thread, status: 'running' as const, parentThreadId: 't-trace', projectId: 'p-boite' } : thread);
   await settle();
-  expect(document.querySelector('[data-testid=work-threads]')?.textContent).toBe('1');
-  expect(document.querySelector('[data-testid=work-subagents]')?.textContent).toBe('1');
-  const button = document.querySelector<HTMLButtonElement>('[data-testid=work-status-button]')!;
-  expect(button.getAttribute('aria-label')).toBe(`${strings.app.rail.atWork} · ${strings.app.rail.threadsOne}, ${strings.app.rail.subagentsOne}`);
+  expect(document.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('1');
+  expect(document.querySelector('[data-testid=foot-work-subagents]')?.textContent).toBe('1');
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=foot-work]')!;
+  expect(button.getAttribute('aria-label')).toBe('1 thread or mochi at work, 1 subagent');
   // Its list names the conversation with its project, its machine and its subagent, and opens it on that machine.
   const select = vi.spyOn(workspace, 'select').mockResolvedValue();
   inbox.open = true;

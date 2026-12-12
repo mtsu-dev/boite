@@ -69,6 +69,22 @@ export function threadsWorkingIn(store: Pick<Store, 'projects' | 'threadsOf' | '
 }
 
 /**
+ * The conversations at work on one machine (`threadsWorkingIn`) and, with Mochis on, each mochi at work that is not
+ * one of them already (`agentsWorkingIn`): a thread entrusted to a mochi is one conversation, and a mochi waiting on
+ * the user is not at work, as a conversation asking is not. The sidebar's foot and the presence count these.
+ */
+export function threadsAndMochisWorkingIn(store: Store, mochis: boolean): ThreadSummary[] {
+  const found = new Map(threadsWorkingIn(store).map(thread => [thread.id, thread]));
+  if (mochis) for (const { thread, waiting } of agentsWorkingIn(store)) if (!waiting && !found.has(thread.id)) found.set(thread.id, thread);
+  return [...found.values()];
+}
+
+/** `threadsAndMochisWorkingIn` on every machine. */
+export function threadsAndMochisAtWork(stores: readonly Store[], mochis: boolean): number {
+  return stores.reduce((count, store) => count + threadsAndMochisWorkingIn(store, mochis).length, 0);
+}
+
+/**
  * The subagents at work on every machine: each delegated thread mid-turn or waiting on its own background work, as its
  * parent's row counts it (contracts workingChildren). Left out: a mochi's helper (its desk or the Threads count show
  * it), anything under an incognito conversation (it stays on its own screen), and an archived project's helpers.
@@ -101,10 +117,16 @@ export function subagentsWorkingIn(store: Pick<Store, 'projects' | 'threads'>): 
   return working;
 }
 
-export function workCountLabel(threads: number, helpers: number): string | null {
+/**
+ * The work count in words. `named` says what the first number counts, as the sidebar's foot does; without it, the
+ * phone's Threads tab, the tab already says.
+ */
+export function workCountLabel(threads: number, helpers: number, named?: 'threads' | 'mochis'): string | null {
   const t = strings.app.rail;
+  const [one, many] = named === 'threads' ? [t.threadsWorkingOne, t.threadsWorkingMany]
+    : named === 'mochis' ? [t.mochisWorkingOne, t.mochisWorkingMany] : [t.workingOne, t.workingMany];
   return [
-    threads ? threads === 1 ? t.workingOne : fill(t.workingMany, { count: String(threads) }) : null,
+    threads ? threads === 1 ? one : fill(many, { count: String(threads) }) : null,
     helpers ? helpers === 1 ? t.subagentsOne : fill(t.subagentsMany, { count: String(helpers) }) : null
   ].filter(Boolean).join(', ') || null;
 }
@@ -115,22 +137,22 @@ export interface WorkRow<M> {
   thread: ThreadSummary;
   /** Its subagents at work, nested ones counted under the conversation they serve. */
   helpers: number;
-  /** Whether the thread itself is mid-turn, not only waiting on its subagents. */
+  /** Whether the thread itself is at work (a mochi's included), not only waiting on its subagents. */
   working: boolean;
 }
 
 /**
- * The conversations behind threadsAtWork and subagentsAtWork, one row each: every thread at work, and the conversation
- * each subagent at work serves (its root ancestor, or the subagent itself when this machine does not hold its parent),
- * with how many of them it has. The
- * desktop list's foot lists them so its counts lead somewhere.
+ * The conversations behind threadsAndMochisAtWork and subagentsAtWork, one row each: every thread at work (each mochi
+ * at work too with `mochis`), and the conversation each subagent at work serves (its root ancestor, or the subagent
+ * itself when this machine does not hold its parent), with how many of them it has. The sidebar's foot lists them when
+ * its work count is clicked, so its numbers lead somewhere.
  */
-export function workRows<M>(machines: readonly { machine: M; store: Pick<Store, 'projects' | 'threads' | 'threadsOf' | 'subagents' | 'pendingQuestions' | 'pendingPermissions'> }[]): WorkRow<M>[] {
+export function workRows<M>(machines: readonly { machine: M; store: Store }[], mochis: boolean): WorkRow<M>[] {
   const rows: WorkRow<M>[] = [];
   for (const { machine, store } of machines) {
     const byId = new Map(store.threads.map(thread => [thread.id, thread]));
     const listed = new Map<string, WorkRow<M>>();
-    for (const thread of threadsWorkingIn(store)) {
+    for (const thread of threadsAndMochisWorkingIn(store, mochis)) {
       const row = { machine, thread, helpers: 0, working: true };
       listed.set(thread.id, row);
       rows.push(row);

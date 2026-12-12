@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { flushSync } from 'svelte';
   import PrivateText from './PrivateText.svelte';
-  import { Inbox, Settings, UsersRound } from '@lucide/svelte';
+  import { Bot, Inbox, Settings, UsersRound } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { count } from '../lib/format';
-  import { workspace } from '../lib/workspace.svelte';
+  import { count, projectName } from '../lib/format';
+  import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { contactsShown } from '../lib/contacts-rail.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
@@ -12,16 +13,19 @@
   import { threadsNeedingYou } from '../lib/app-rail';
   import { feedThread, inbox } from '../lib/inbox.svelte';
   import { activityFeed, readableThreads } from '../lib/activity-feed';
+  import { workCountLabel, workRows } from '../lib/work-counts';
+  import type { MenuItem } from '../lib/menu';
+  import Menu from './Menu.svelte';
+  import { experimentOn } from '../lib/experiments.svelte';
   import MachineStatus, { type MachineLine } from './MachineStatus.svelte';
   import { whipEntry } from '../lib/whip-entry.svelte';
   import Deferred from './Deferred.svelte';
   import LimitsButton from './LimitsButton.svelte';
-  import WorkStatus from './WorkStatus.svelte';
   import { parts } from '../lib/deferred-parts';
 
   /**
-   * The sidebar's compact desktop foot: Activity, Contacts and what is at work on the left,
-   * then machines, updates, limits and Settings on the right. The mochis are
+   * The sidebar's compact desktop foot: Activity and Contacts on the left, then
+   * what runs on every machine (the conversations and mochis, then their subagents; a click lists them), then machines, updates, limits and Settings on the right. The mochis are
    * at the list's head (SidebarMochis.svelte). Every button opens its own tooltip card above
    * it so nothing clips past the window's left edge, and every popover opens
    * beside the sidebar column.
@@ -34,7 +38,65 @@
 
   const waiting = $derived(threadsNeedingYou(stores) + inbox.contacts);
   const waitingLabel = $derived(waiting === 1 ? strings.app.rail.waitingOne : fill(strings.app.rail.waitingMany, { count: String(waiting) }));
+  /**
+   * The conversations at work, as the projects' Working counts read them, with the mochis at work, then their
+   * subagents: one row per conversation (lib/work-counts.ts workRows), so the counts and the list they open agree.
+   */
+  const mochisOn = $derived(experimentOn('resident-agents'));
+  const workList = $derived(workRows(machines.map(machine => ({ machine, store: machine.store })), mochisOn));
+  const working = $derived(workList.filter(row => row.working).length);
+  const helpers = $derived(workList.reduce((sum, row) => sum + row.helpers, 0));
+  const busyLabel = $derived(workCountLabel(working, helpers, mochisOn ? 'mochis' : 'threads'));
   const tally = (value: number) => value > 99 ? '99+' : count(value);
+
+  /** The work count's list: each conversation with its project, its machine when there are several, and its subagents. */
+  const workKey = (machine: Machine, threadId: string) => `${machines.indexOf(machine)}:${threadId}`;
+  const workItems = $derived<MenuItem[]>(workList.length ? workList.map(({ machine, thread, helpers: under }) => {
+    const project = projectName(machine.store.projects.find(each => each.id === thread.projectId));
+    const place = machines.length > 1 ? [project, machineName(machine)].filter(Boolean).join(' · ') : project;
+    const subagents = under === 0 ? null : under === 1 ? strings.app.rail.subagentsOne : fill(strings.app.rail.subagentsMany, { count: count(under) });
+    return { id: workKey(machine, thread.id), label: thread.title, hint: [place, subagents].filter(Boolean).join(' · ') || undefined, clip: true };
+  }) : [{ id: 'none', label: strings.app.rail.atWorkNone, disabled: true }]);
+
+  function openWork(id: string) {
+    const row = workList.find(each => workKey(each.machine, each.thread.id) === id);
+    if (!row) return;
+    inbox.open = false;
+    void workspace.select(row.machine.store, row.thread.id);
+  }
+
+  /**
+   * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' countdown
+   * (the ring's fill stays); 2, the subagents' number; 3, Activity's count moves onto the glyph's shoulder; 4, the work
+   * at hand. Each stays in its name card and label. Measured, since which buttons show varies by machine.
+   */
+  let tight = $state(0);
+  let foot = $state<HTMLElement>();
+  const TIGHTEST = 4;
+  function fit(nav: HTMLElement) {
+    // The last group's edge, not scrollWidth: the hidden name cards hang past the foot too.
+    const last = nav.lastElementChild;
+    const over = () => !!last && last.getBoundingClientRect().right > nav.getBoundingClientRect().right + 0.5;
+    flushSync(() => { tight = 0; });
+    while (tight < TIGHTEST && over()) flushSync(() => { tight++; });
+  }
+  $effect(() => {
+    const nav = foot;
+    if (!nav || typeof ResizeObserver === 'undefined') return;
+    // The groups take their content's width, so a figure that appears or grows resizes one of them.
+    const observer = new ResizeObserver(() => fit(nav));
+    observer.observe(nav);
+    for (const group of nav.querySelectorAll(':scope > .group')) observer.observe(group);
+    return () => observer.disconnect();
+  });
+  // A figure already given up has no width to change, so a count that moves measures again on its own.
+  $effect(() => {
+    const nav = foot;
+    void [working, helpers, waiting];
+    if (!nav || typeof requestAnimationFrame === 'undefined') return;
+    const frame = requestAnimationFrame(() => fit(nav));
+    return () => cancelAnimationFrame(frame);
+  });
 
   const onActivity = $derived(store.page === 'chat' && inbox.open);
   const onContacts = $derived(store.page === 'home');
@@ -93,10 +155,10 @@
   </span>
 {/snippet}
 
-<nav class="sidebar-foot" aria-label={strings.app.rail.label} data-testid="sidebar-foot">
+<nav class="sidebar-foot" class:t1={tight >= 1} class:t2={tight >= 2} class:t3={tight >= 3} class:t4={tight >= 4} bind:this={foot} aria-label={strings.app.rail.label} data-testid="sidebar-foot">
   <div class="group">
     <div class="slot" class:selected={onActivity}>
-      <button type="button" class="ghost icon foot-btn" class:on={onActivity} aria-current={onActivity ? 'page' : undefined}
+      <button type="button" class="ghost icon foot-btn" class:on={onActivity} class:counted={waiting > 0} aria-current={onActivity ? 'page' : undefined}
         aria-label={waiting ? `${strings.mobile.activity}, ${waitingLabel}` : strings.mobile.activity} aria-describedby="nav-activity-news"
         data-testid="nav-activity" onclick={toggleActivity} onmousedown={holdMiddle} onmouseup={holdMiddle} onauxclick={clearFinished}>
         <Inbox size={17} strokeWidth={1.75} />
@@ -115,9 +177,15 @@
         {@render railName(strings.contacts.heading)}
       </div>
     {/if}
-    <div class="slot status work-slot">
-      <WorkStatus {store} card={statusName} />
-    </div>
+    {#if busyLabel}
+      <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. A click lists them. -->
+      <div class="slot work-slot">
+        <Menu items={workItems} onpick={openWork} label={busyLabel} variant="ghost" testid="foot-work" titled={false} heading={strings.app.rail.atWork} cap={420}>
+          {#if working}<span class="part"><span class="work-ring" aria-hidden="true"></span><span data-testid="foot-work-threads">{tally(working)}</span></span>{/if}{#if helpers}<span class="part helpers"><Bot size={14} strokeWidth={2} aria-hidden="true" /><span data-testid="foot-work-subagents">{tally(helpers)}</span></span>{/if}
+        </Menu>
+        {@render railName(busyLabel)}
+      </div>
+    {/if}
   </div>
 
   <span class="grow"></span>
@@ -148,7 +216,6 @@
 <style>
   .sidebar-foot {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
     margin: 0 0 0 var(--frame-gap);
@@ -163,11 +230,8 @@
   /* Rows still below the fold: a quiet hairline mirrors the scrolled head above. */
   :global(.rail.more) .sidebar-foot { border-top-color: var(--color-border); }
 
-  .group { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  .group { display: flex; flex: none; align-items: center; gap: 2px; }
   .grow { flex: 1; min-width: 4px; }
-  /* A narrow list with the At work counts, machines and updates all shown: the right group takes a second line,
-     still against the right edge, rather than running under the left one or past the column. */
-  .group:last-child { margin-left: auto; }
   .slot { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 
   .sidebar-foot :global(button.icon) {
@@ -194,10 +258,6 @@
   .sidebar-foot :global(.limits .ring) { width: 19px; height: 19px; }
   .sidebar-foot :global(.machines:not(:has(.trigger))) { display: none; }
   .status:not(:has(:global(.trigger))) { display: none; }
-  /* The At work button: as wide as its numbers, on the same ground as the icons beside it. */
-  .sidebar-foot :global(.work button.trigger) { color: var(--color-muted-foreground); border-radius: var(--radius-md); }
-  .sidebar-foot :global(.work button.trigger:hover:not(:disabled)),
-  .sidebar-foot :global(.work button.trigger[aria-expanded='true']) { background: var(--color-hover); }
   .extra:not(:has(:global(button))) { display: none; }
   .sidebar-foot :global(.machines.filtered .trigger),
   .sidebar-foot :global(.machines .trigger[aria-expanded='true']) {
@@ -207,26 +267,30 @@
   }
   .sidebar-foot :global(.machines .name) { display: none; }
 
-  /* Activity's waiting count pill, cut out of the bar. */
-  .count {
-    position: absolute;
-    left: calc(50% + 2px);
-    top: calc(50% - 1px);
-    min-width: 16px;
-    height: 15px;
-    box-sizing: border-box;
-    padding: 0 4px;
-    display: grid;
-    place-items: center;
-    border-radius: var(--radius-full);
-    background: var(--segment-on);
-    box-shadow: 0 0 0 2px var(--foot-ring);
-    color: var(--color-live);
-    font-size: 10px;
-    font-weight: 700;
+  /* Every number in the foot sits beside its glyph on the glyph's centre line, in one face and size: Activity's
+     waiting count, the work at hand and the limits' countdown (LimitsButton.svelte) read as one row. */
+  .sidebar-foot { --foot-figure: var(--text-xs); }
+  .sidebar-foot .foot-btn.counted { width: auto; gap: 5px; padding: 0 7px 0 6px; }
+  .count, .work-slot :global(button.trigger) {
+    font-size: var(--foot-figure);
+    font-weight: 600;
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
+  .count { color: var(--color-live); }
+
+  /* The work at hand: the accent the working rows wear, the subagents a shade lighter as the row chip reads them. As
+     wide as its numbers, a button since a click lists the conversations behind them; it keeps its accent on hover. */
+  .work-slot :global(button.trigger),
+  .work-slot :global(button.trigger:hover:not(:disabled)) {
+    width: auto;
+    gap: 8px;
+    padding: 0 5px;
+    color: var(--color-accent);
+  }
+  .part { display: inline-flex; align-items: center; gap: 5px; }
+  .part.helpers { color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
+  .work-ring { box-sizing: border-box; width: 13px; height: 13px; border: 2px solid currentColor; border-top-color: transparent; border-radius: var(--radius-full); transform: rotate(45deg); }
 
   /* Tooltip cards open above the button, aligned to its left edge so nothing clips off the window's left edge. */
   .rail-name {
@@ -272,9 +336,31 @@
   .slot:has(:global([aria-expanded='true'])) .rail-name { opacity: 0; transition-delay: 0ms !important; }
 
   @container sidebar (max-width: 239px) {
-    .sidebar-foot { --foot-btn: 28px; margin: 0 8px; }
+    .sidebar-foot { --foot-btn: 28px; margin: 0 6px; gap: 0; }
     .group { gap: 0; }
   }
+  /* Too little room (`tight`): the narrowest list keeps 32 px buttons (controls.css). */
+  .t1 :global(.limits .countdown) { display: none; }
+  .t1 :global(.limits.counting .trigger) { width: var(--foot-btn); padding: 0; }
+  .t2 .part.helpers:not(:only-child) { display: none; }
+  .t2 .work-slot :global(button.trigger) { padding: 0 2px; }
+  .t3 .foot-btn.counted { width: var(--foot-btn); padding: 0; }
+  .t3 .count {
+    position: absolute;
+    left: calc(50% + 3px);
+    top: 2px;
+    min-width: 15px;
+    height: 14px;
+    box-sizing: border-box;
+    padding: 0 3px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-full);
+    background: var(--segment-on);
+    box-shadow: 0 0 0 2px var(--foot-ring);
+    font-size: 10px;
+  }
+  .t4 .work-slot { display: none; }
   @media (max-width: 720px) {
     .sidebar-foot { display: none; }
   }
