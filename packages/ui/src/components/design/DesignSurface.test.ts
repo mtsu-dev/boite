@@ -144,7 +144,7 @@ test('picked postMessage requires matching nonce AND iframe source window', asyn
     });
     const iframe = document.querySelector<HTMLIFrameElement>('[data-testid=design-artboard] iframe')!;
     const srcdoc = iframe.getAttribute('srcdoc') ?? '';
-    const match = /NONCE\s*=\s*"([^"]+)"/.exec(srcdoc);
+    const match = /"nonce":"([^"]+)"/.exec(srcdoc);
     expect(match?.[1]).toBeTruthy();
     const nonce = match![1]!;
 
@@ -233,7 +233,7 @@ test('tweak drag updates live without reloading srcdoc and commit persists clean
   }
 });
 
-test('live iframe edit persists without reloading srcdoc, while undo restores previous srcdoc', async () => {
+test('live iframe edit persists without reload, then undo and redo restore the saved HTML', async () => {
   const ctx = await setup(1200);
   try {
     await vi.waitFor(() => {
@@ -241,7 +241,7 @@ test('live iframe edit persists without reloading srcdoc, while undo restores pr
     });
     const iframe = document.querySelector<HTMLIFrameElement>('[data-testid=design-artboard] iframe')!;
     const beforeSrcdoc = iframe.getAttribute('srcdoc') ?? '';
-    const nonce = /NONCE\s*=\s*"([^"]+)"/.exec(beforeSrcdoc)![1]!;
+    const nonce = /"nonce":"([^"]+)"/.exec(beforeSrcdoc)![1]!;
 
     // Live edit emitted by bridge persists via RPC without rewriting srcdoc
     const editedHtml = '<!doctype html><html><body><h1>Edited Live</h1></body></html>';
@@ -274,6 +274,13 @@ test('live iframe edit persists without reloading srcdoc, while undo restores pr
       expect(bundle.frames.desktop).not.toBe(editedHtml);
     });
     expect(iframe.getAttribute('srcdoc')).not.toContain('Edited Live');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }));
+    await vi.waitFor(async () => {
+      const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
+      expect(bundle.frames.desktop).toBe(editedHtml);
+      expect(iframe.getAttribute('srcdoc')).toContain('Edited Live');
+    });
   } finally {
     await ctx.cleanup();
   }

@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import {
     DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_ROOT,
-    type DesignAnnotation,
+    type DesignRpcMethods,
     type DesignBundle,
     type DesignDocument,
     type DesignFrame,
@@ -390,14 +390,13 @@
     return () => window.removeEventListener('message', onMessage);
   });
 
-  async function saveDocument(nextDoc: DesignDocument, tokensCss?: string): Promise<void> {
+  async function saveDocument(nextDoc: DesignDocument): Promise<void> {
     if (!store.client || !threadId || !bundle) return;
     suppressUpdatedUntil = Date.now() + 800;
-    bundle = { ...bundle, document: nextDoc, ...(tokensCss !== undefined ? { tokensCss } : {}) };
+    bundle = { ...bundle, document: nextDoc };
     try {
       await store.client.call('design.save', {
-        threadId, slug: nextDoc.slug, document: nextDoc,
-        ...(tokensCss !== undefined ? { tokensCss } : {})
+        threadId, slug: nextDoc.slug, document: nextDoc
       });
     } catch (err) {
       showError(err);
@@ -423,24 +422,14 @@
     }
   }
 
-  async function undoEdit(): Promise<void> {
-    if (!bundle || htmlUndo.length === 0) return;
-    const slug = bundle.document.slug;
-    const last = htmlUndo[htmlUndo.length - 1]!;
-    htmlUndo = htmlUndo.slice(0, -1);
-    if (last.slug !== slug || !bundle.document.frames.some((f) => f.id === last.frameId)) return;
-    htmlRedo = [...htmlRedo, { slug, frameId: last.frameId, html: bundle.frames[last.frameId] ?? '' }];
-    await commitFrameHtml(last.frameId, last.html, false, true);
-  }
-
-  async function redoEdit(): Promise<void> {
-    if (!bundle || htmlRedo.length === 0) return;
-    const slug = bundle.document.slug;
-    const next = htmlRedo[htmlRedo.length - 1]!;
-    htmlRedo = htmlRedo.slice(0, -1);
-    if (next.slug !== slug || !bundle.document.frames.some((f) => f.id === next.frameId)) return;
-    htmlUndo = [...htmlUndo, { slug, frameId: next.frameId, html: bundle.frames[next.frameId] ?? '' }];
-    await commitFrameHtml(next.frameId, next.html, false, true);
+  async function stepHistory(redo: boolean): Promise<void> {
+    const source = redo ? htmlRedo : htmlUndo;
+    const target = redo ? htmlUndo : htmlRedo;
+    const entry = source.pop();
+    if (!bundle || !entry || entry.slug !== bundle.document.slug) return;
+    if (!bundle.document.frames.some(frame => frame.id === entry.frameId)) return;
+    target.push({ ...entry, html: bundle.frames[entry.frameId] ?? '' });
+    await commitFrameHtml(entry.frameId, entry.html, false, true);
   }
 
   function handleTweak(tweak: DesignTweak, value: string, commit: boolean): void {
@@ -562,40 +551,25 @@
     }
   }
 
-  async function submitPendingPin(text: string): Promise<void> {
-    if (!store.client || !threadId || !doc || !pendingPin || !text.trim()) return;
+  async function annotate(change: Omit<DesignRpcMethods['design.annotate']['params'], 'threadId' | 'slug'>): Promise<void> {
+    if (!store.client || !threadId || !doc) return;
+    const slug = doc.slug;
+    const tid = threadId;
     suppressUpdatedUntil = Date.now() + 800;
     try {
-      const nextDoc = await store.client.call('design.annotate', {
-        threadId, slug: doc.slug,
-        annotation: {
-          frameId: pendingPin.frameId, x: pendingPin.x, y: pendingPin.y, text: text.trim(),
-          ...(pendingPin.stroke ? { stroke: pendingPin.stroke } : {})
-        }
-      });
-      if (bundle) bundle = { ...bundle, document: nextDoc };
-      pendingPin = null;
-      inspectorOpen = true;
-      inspectorTab = 'pins';
+      const next = await store.client.call('design.annotate', { threadId: tid, slug, ...change });
+      if (threadId !== tid || bundle?.document.slug !== slug) return;
+      bundle = { ...bundle, document: next };
+      if (change.annotation) {
+        pendingPin = null;
+        inspectorOpen = true;
+        inspectorTab = 'pins';
+      }
     } catch (err) { showError(err); }
   }
 
-  async function toggleResolvePin(pin: DesignAnnotation): Promise<void> {
-    if (!store.client || !threadId || !doc) return;
-    suppressUpdatedUntil = Date.now() + 800;
-    try {
-      const nextDoc = await store.client.call('design.annotate', { threadId, slug: doc.slug, resolveId: pin.id, resolved: !pin.resolved });
-      if (bundle) bundle = { ...bundle, document: nextDoc };
-    } catch (err) { showError(err); }
-  }
-
-  async function deletePin(pin: DesignAnnotation): Promise<void> {
-    if (!store.client || !threadId || !doc) return;
-    suppressUpdatedUntil = Date.now() + 800;
-    try {
-      const nextDoc = await store.client.call('design.annotate', { threadId, slug: doc.slug, removeId: pin.id });
-      if (bundle) bundle = { ...bundle, document: nextDoc };
-    } catch (err) { showError(err); }
+  function submitPendingPin(text: string): void {
+    if (pendingPin && text.trim()) void annotate({ annotation: { ...pendingPin, text: text.trim() } });
   }
 
   function sendPinsToAgent(): void {
@@ -653,9 +627,7 @@
   function onCanvasPointerUp(e: PointerEvent): void {
     if (dragMode === 'none') return;
     const mode = dragMode;
-    dragMode = 'none';
-    cam.hold(false);
-    try { viewportEl?.releasePointerCapture(e.pointerId); } catch { /* lost capture */ }
+    cancelCanvasGesture(e);
     if (mode === 'pan') cam.fling();
     else if (bundle) void saveDocument(bundle.document);
   }
@@ -665,6 +637,10 @@
     dragMode = 'none';
     cam.hold(false);
     try { viewportEl?.releasePointerCapture(e.pointerId); } catch { /* lost capture */ }
+  }
+
+  function isTyping(target: EventTarget | null): boolean {
+    return target instanceof HTMLElement && (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
   }
 
   function onDropFile(e: DragEvent): void {
@@ -677,8 +653,7 @@
 
   function onPaste(e: ClipboardEvent): void {
     if (!store.owner) return;
-    const target = e.target as HTMLElement | null;
-    if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA'].includes(target.tagName))) return;
+    if (isTyping(e.target)) return;
     const html = e.clipboardData?.getData('text/html') ?? '';
     if (html.includes('<!--(figma)') || html.includes('data-buffer=') || html.includes('<svg')) {
       e.preventDefault();
@@ -687,10 +662,9 @@
   }
 
   function onKeyDown(e: KeyboardEvent): void {
-    const target = e.target as HTMLElement | null;
-    if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA'].includes(target.tagName))) return;
+    if (isTyping(e.target)) return;
     if (e.code === 'Space') {
-      if (!target || target === document.body || rootEl?.contains(target)) e.preventDefault();
+      if (!e.target || e.target === document.body || (e.target instanceof Node && rootEl?.contains(e.target))) e.preventDefault();
       spaceHeld = true;
       return;
     }
@@ -698,10 +672,10 @@
       const key = e.key.toLowerCase();
       if (store.owner && key === 'z' && !e.shiftKey && htmlUndo.length > 0) {
         e.preventDefault();
-        void undoEdit();
+        void stepHistory(false);
       } else if (store.owner && ((key === 'z' && e.shiftKey) || key === 'y') && htmlRedo.length > 0) {
         e.preventDefault();
-        void redoEdit();
+        void stepHistory(true);
       }
       return;
     }
@@ -761,7 +735,7 @@
     onconfirmdelete={() => void handleDeleteDesign()}
     oncancendelete={() => (deleteConfirmOpen = false)}
     ondismisserror={() => (error = null)}
-    onsubmitpin={(text) => void submitPendingPin(text)}
+    onsubmitpin={submitPendingPin}
     oncancelpin={() => (pendingPin = null)}
   />
 
@@ -869,16 +843,16 @@
         onpatchtext={(text) => { if (selectedElement) postToIframe(selectedElement.frameId, { type: 'patch-text', text }); }}
         onduplicateel={() => { if (selectedElement) postToIframe(selectedElement.frameId, { type: 'duplicate' }); }}
         ondeleteel={() => { if (selectedElement) { postToIframe(selectedElement.frameId, { type: 'delete' }); selectedElement = null; } }}
-        onundo={() => void undoEdit()}
-        onredo={() => void redoEdit()}
+        onundo={() => void stepHistory(false)}
+        onredo={() => void stepHistory(true)}
         onjumppin={(pin) => {
           userMovedCamera = true;
           focusFrame(pin.frameId);
           if (narrow || compactPanel) inspectorOpen = false;
           if (pin.selector) postToIframe(pin.frameId, { type: 'highlight', selector: pin.selector });
         }}
-        onresolvepin={(pin) => void toggleResolvePin(pin)}
-        ondeletepin={(pin) => void deletePin(pin)}
+        onresolvepin={(pin) => void annotate({ resolveId: pin.id, resolved: !pin.resolved })}
+        ondeletepin={(pin) => void annotate({ removeId: pin.id })}
         onsendpins={sendPinsToAgent}
         onclose={() => (inspectorOpen = false)}
       />

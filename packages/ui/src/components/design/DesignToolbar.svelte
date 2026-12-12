@@ -56,6 +56,19 @@
     ontoggleinspector: () => void;
   } = $props();
 
+  const tools = [
+    { id: 'select', label: 'toolSelect', icon: MousePointer2 },
+    { id: 'hand', label: 'toolHand', icon: Hand },
+    { id: 'pick', label: 'toolPick', icon: Crosshair },
+    { id: 'pin', label: 'toolPin', icon: MessageSquarePlus },
+    { id: 'draw', label: 'toolDraw', icon: Pencil },
+    { id: 'edit', label: 'toolEdit', icon: PenTool }
+  ] as const;
+
+  let visibleTools = $derived(tools.filter(({ id }) =>
+    narrow ? id === 'pick' || id === 'pin' : owner || id !== 'edit'
+  ));
+
   let designMenuItems = $derived(
     summaries.map((s) => ({
       id: s.slug,
@@ -154,30 +167,20 @@
 
   {#if doc}
     <div class="tb-group tools" role="toolbar" aria-label={strings.design.heading}>
-      {#if !narrow}
-        <button type="button" class="tb-btn icon" class:active={effectiveTool === 'select'} title={strings.design.toolSelect} aria-label={strings.design.toolSelect} onclick={() => onpicktool('select')}>
-          <MousePointer2 size={14} strokeWidth={1.8} />
+      {#each visibleTools as { id, label, icon: Icon } (id)}
+        <button
+          type="button"
+          class="tb-btn icon"
+          class:active={effectiveTool === id}
+          title={strings.design[label]}
+          aria-label={strings.design[label]}
+          aria-pressed={effectiveTool === id}
+          onclick={() => onpicktool(tool === id && id !== 'hand' ? 'select' : id)}
+          data-testid="design-tool-{id}"
+        >
+          <Icon size={14} strokeWidth={1.8} />
         </button>
-        <button type="button" class="tb-btn icon" class:active={effectiveTool === 'hand'} title={strings.design.toolHand} aria-label={strings.design.toolHand} onclick={() => onpicktool('hand')}>
-          <Hand size={14} strokeWidth={1.8} />
-        </button>
-      {/if}
-      <button type="button" class="tb-btn icon" class:active={effectiveTool === 'pick'} title={strings.design.toolPick} aria-label={strings.design.toolPick} onclick={() => onpicktool(tool === 'pick' ? 'select' : 'pick')}>
-        <Crosshair size={14} strokeWidth={1.8} />
-      </button>
-      <button type="button" class="tb-btn icon" class:active={effectiveTool === 'pin'} title={strings.design.toolPin} aria-label={strings.design.toolPin} onclick={() => onpicktool(tool === 'pin' ? 'select' : 'pin')} data-testid="design-tool-pin">
-        <MessageSquarePlus size={14} strokeWidth={1.8} />
-      </button>
-      {#if !narrow}
-        <button type="button" class="tb-btn icon" class:active={effectiveTool === 'draw'} title={strings.design.toolDraw} aria-label={strings.design.toolDraw} onclick={() => onpicktool(tool === 'draw' ? 'select' : 'draw')}>
-          <Pencil size={14} strokeWidth={1.8} />
-        </button>
-        {#if owner}
-          <button type="button" class="tb-btn icon" class:active={effectiveTool === 'edit'} title={strings.design.toolEdit} aria-label={strings.design.toolEdit} onclick={() => onpicktool(tool === 'edit' ? 'select' : 'edit')} data-testid="design-tool-edit">
-            <PenTool size={14} strokeWidth={1.8} />
-          </button>
-        {/if}
-      {/if}
+      {/each}
     </div>
 
     <div class="tb-group right">

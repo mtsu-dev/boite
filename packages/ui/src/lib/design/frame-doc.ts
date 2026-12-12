@@ -67,125 +67,153 @@ function sanitizeAccent(accent?: string): string {
   return clean || 'currentColor';
 }
 
-function bridgeScript(frameId: string, nonce: string, accentColor?: string): string {
-  const accent = sanitizeAccent(accentColor);
-  // Inline IIFE kept tiny and dependency-free inside the sandboxed artboard.
-  return `<script data-boite-bridge="1">(function(){
-var FID=${JSON.stringify(frameId)},NONCE=${JSON.stringify(nonce)},ACCENT=${JSON.stringify(accent)},mode='idle',sel=null,box=null;
-function ensureBox(){
-  if(box)return box;
-  box=document.createElement('div');
-  box.setAttribute('data-boite-overlay','1');
-  box.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;border:2px solid '+ACCENT+';background:color-mix(in srgb, '+ACCENT+' 14%, transparent);border-radius:3px;display:none;transition:all 40ms ease;';
-  document.documentElement.appendChild(box);
-  return box;
-}
-function cssPath(el){
-  if(!el||el.nodeType!==1)return'body';
-  if(el.id)return'#'+CSS.escape(el.id);
-  var parts=[],cur=el;
-  while(cur&&cur.nodeType===1&&cur!==document.documentElement&&parts.length<5){
-    var seg=cur.tagName.toLowerCase();
-    if(cur.classList&&cur.classList.length){
-      var cls=Array.from(cur.classList).filter(function(c){return!/^boite-/.test(c)}).slice(0,2);
-      if(cls.length)seg+='.'+cls.map(function(c){return CSS.escape(c)}).join('.');
-    }
-    var p=cur.parentElement;
-    if(p){
-      var same=Array.from(p.children).filter(function(c){return c.tagName===cur.tagName});
-      if(same.length>1)seg+=':nth-of-type('+(same.indexOf(cur)+1)+')';
-    }
-    parts.unshift(seg);
-    cur=p;
+// Serialized into srcdoc after bundling. Keep this function self-contained so
+// the iframe can run it without importing the host or sharing its origin.
+function artboardBridge({ frameId, nonce, accent }: { frameId: string; nonce: string; accent: string }) {
+  let mode: DesignBridgeMode = 'idle';
+  let selected: Element | null = null;
+  let box: HTMLDivElement | undefined;
+
+  function send(type: DesignBridgeMessage['type'], data: Partial<DesignBridgeMessage>) {
+    parent.postMessage({ channel: 'boite-design-bridge', nonce, frameId, type, ...data }, '*');
   }
-  return parts.join(' > ')||'body';
-}
-function showRect(el){
-  var b=ensureBox();
-  if(!el||el===document.documentElement){b.style.display='none';return;}
-  var r=el.getBoundingClientRect();
-  b.style.display='block';
-  b.style.left=r.left+'px';b.style.top=r.top+'px';b.style.width=r.width+'px';b.style.height=r.height+'px';
-}
-function describe(el){
-  var r=el.getBoundingClientRect(),cs=getComputedStyle(el);
-  return {
-    selector:cssPath(el),
-    tag:el.tagName.toLowerCase(),
-    text:(el.innerText||el.textContent||'').trim().slice(0,160),
-    bounds:{x:Math.round(r.left),y:Math.round(r.top),width:Math.round(r.width),height:Math.round(r.height)},
-    styles:{
-      color:cs.color,backgroundColor:cs.backgroundColor,fontSize:cs.fontSize,
-      fontWeight:cs.fontWeight,padding:cs.padding,gap:cs.gap,borderRadius:cs.borderRadius
+
+  function cssPath(el: Element) {
+    if (el.id) return '#' + CSS.escape(el.id);
+    const parts: string[] = [];
+    for (let node: Element | null = el; node && node !== document.documentElement && parts.length < 5; node = node.parentElement) {
+      const tag = node.tagName;
+      let segment = tag.toLowerCase();
+      const classes = [...node.classList].filter(c => !c.startsWith('boite-')).slice(0, 2);
+      for (const name of classes) segment += '.' + CSS.escape(name);
+      if (node.parentElement) {
+        const siblings = [...node.parentElement.children].filter(other => other.tagName === tag);
+        if (siblings.length > 1) segment += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
+      }
+      parts.unshift(segment);
     }
-  };
-}
-function emitSelected(el){
-  if(!el||el.nodeType!==1)return;
-  var info=describe(el);
-  parent.postMessage({channel:'boite-design-bridge',nonce:NONCE,frameId:FID,type:'selected',selector:info.selector,tag:info.tag,text:info.text,bounds:info.bounds,styles:info.styles},'*');
-}
-function emitHtml(){
-  var clone=document.documentElement.cloneNode(true);
-  clone.querySelectorAll('[data-boite-bridge],[data-boite-overlay],[data-boite-tokens]').forEach(function(n){n.remove()});
-  clone.querySelectorAll('[contenteditable]').forEach(function(n){n.removeAttribute('contenteditable')});
-  parent.postMessage({channel:'boite-design-bridge',nonce:NONCE,frameId:FID,type:'edited',html:'<!doctype html>\\n'+clone.outerHTML},'*');
-}
-document.addEventListener('wheel',function(e){
-  if(e.ctrlKey||e.metaKey||mode!=='idle'){
+    return parts.join(' > ') || 'body';
+  }
+
+  function showRect(el: Element) {
+    if (!box) {
+      box = document.createElement('div');
+      box.dataset.boiteOverlay = '1';
+      box.style.cssText = `position:fixed;pointer-events:none;z-index:2147483647;border:2px solid ${accent};background:color-mix(in srgb, ${accent} 14%, transparent);border-radius:3px;transition:all 40ms ease`;
+      document.documentElement.appendChild(box);
+    }
+    const { left, top, width, height } = el.getBoundingClientRect();
+    Object.assign(box.style, {
+      display: el === document.documentElement ? 'none' : 'block',
+      left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px'
+    });
+  }
+
+  function describe(el: Element, type: 'picked' | 'selected' = 'selected') {
+    showRect(el);
+    const { left, top, width, height } = el.getBoundingClientRect();
+    const { color, backgroundColor, fontSize, fontWeight, padding, gap, borderRadius } = getComputedStyle(el);
+    send(type, {
+      selector: cssPath(el),
+      tag: el.tagName.toLowerCase(),
+      text: ((el as HTMLElement).innerText || el.textContent || '').trim().slice(0, 160),
+      bounds: { x: Math.round(left), y: Math.round(top), width: Math.round(width), height: Math.round(height) },
+      styles: { color, backgroundColor, fontSize, fontWeight, padding, gap, borderRadius }
+    });
+  }
+
+  function emitHtml() {
+    const clone = document.documentElement.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('[data-boite-bridge],[data-boite-overlay],[data-boite-tokens]').forEach(n => n.remove());
+    clone.querySelectorAll('[contenteditable]').forEach(n => n.removeAttribute('contenteditable'));
+    send('edited', { html: '<!doctype html>\n' + clone.outerHTML });
+  }
+
+  document.addEventListener('wheel', e => {
+    const { ctrlKey, metaKey, shiftKey, deltaX, deltaY, deltaMode, clientX, clientY } = e;
+    if (ctrlKey || metaKey || mode !== 'idle') {
+      e.preventDefault();
+      send('wheel', { ctrlKey, metaKey, shiftKey, deltaX, deltaY, deltaMode, clientX, clientY });
+    }
+  }, { passive: false });
+
+  function target(e: Event) {
+    const el = e.target;
+    return mode !== 'idle' && el instanceof Element && el !== box ? el : null;
+  }
+  document.addEventListener('pointermove', e => {
+    const el = target(e);
+    if (el) showRect(el);
+  }, true);
+  document.addEventListener('click', e => {
+    const el = target(e);
+    if (!el) return;
     e.preventDefault();
-    parent.postMessage({channel:'boite-design-bridge',nonce:NONCE,frameId:FID,type:'wheel',deltaX:e.deltaX,deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY,ctrlKey:e.ctrlKey,metaKey:e.metaKey,shiftKey:e.shiftKey},'*');
-  }
-},{passive:false});
-document.addEventListener('pointermove',function(e){
-  if(mode!=='pick'&&mode!=='edit')return;
-  var t=e.target;
-  if(!t||t.nodeType!==1||t.hasAttribute('data-boite-overlay'))return;
-  showRect(t);
-},true);
-document.addEventListener('click',function(e){
-  if(mode!=='pick'&&mode!=='edit')return;
-  var t=e.target;
-  if(!t||t.nodeType!==1||t.hasAttribute('data-boite-overlay'))return;
-  e.preventDefault();e.stopPropagation();
-  sel=t;showRect(t);
-  var info=describe(t);
-  parent.postMessage({channel:'boite-design-bridge',nonce:NONCE,frameId:FID,type:mode==='pick'?'picked':'selected',selector:info.selector,tag:info.tag,text:info.text,bounds:info.bounds,styles:info.styles},'*');
-},true);
-document.addEventListener('dblclick',function(e){
-  if(mode!=='edit')return;
-  var t=e.target;
-  if(!t||t.nodeType!==1||t.hasAttribute('data-boite-overlay'))return;
-  e.preventDefault();e.stopPropagation();
-  sel=t;t.setAttribute('contenteditable','true');t.focus();
-  var done=function(){t.removeAttribute('contenteditable');t.removeEventListener('blur',done);emitSelected(t);emitHtml();};
-  t.addEventListener('blur',done);
-},true);
-window.addEventListener('message',function(e){
-  var m=e.data;if(!m||m.channel!=='boite-design-host'||m.nonce!==NONCE||m.frameId!==FID)return;
-  if(m.type==='mode'){mode=m.mode||'idle';if(mode==='idle'&&box)box.style.display='none';}
-  else if(m.type==='tweaks'&&m.vars){
-    var live=document.querySelector('style[data-boite-live]');
-    if(!live){
-      live=document.createElement('style');live.setAttribute('data-boite-live','1');
-      live.setAttribute('data-boite-tokens','1');document.head.appendChild(live);
-      live.sheet.insertRule(':root {}',0);
+    e.stopPropagation();
+    selected = el;
+    describe(el, mode === 'pick' ? 'picked' : 'selected');
+  }, true);
+  document.addEventListener('dblclick', e => {
+    const el = target(e);
+    if (mode !== 'edit' || !(el instanceof HTMLElement)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    selected = el;
+    el.contentEditable = 'true';
+    el.focus();
+    el.addEventListener('blur', () => {
+      el.removeAttribute('contenteditable');
+      describe(el);
+      emitHtml();
+    }, { once: true });
+  }, true);
+
+  window.addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || m?.channel !== 'boite-design-host' || m.nonce !== nonce || m.frameId !== frameId) return;
+    if (m.type === 'mode') {
+      mode = m.mode;
+      if (mode === 'idle' && box) box.style.display = 'none';
+    } else if (m.type === 'tweaks' && m.vars) {
+      let live = document.querySelector<HTMLStyleElement>('style[data-boite-live]');
+      if (!live) {
+        live = document.createElement('style');
+        live.dataset.boiteLive = live.dataset.boiteTokens = '1';
+        document.head.appendChild(live);
+        live.sheet!.insertRule(':root {}', 0);
+      }
+      const rule = live.sheet!.cssRules[0] as CSSStyleRule;
+      for (const key of Object.keys(m.vars)) rule.style.setProperty(key, m.vars[key]);
+    } else if (m.type === 'highlight' && m.selector) {
+      let el: Element | null;
+      try { el = document.querySelector(m.selector); } catch { return; }
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      showRect(el);
+      setTimeout(() => { if (mode === 'idle' && box) box.style.display = 'none'; }, 1600);
+    } else if (selected && mode === 'edit') {
+      if (m.type === 'patch-style' && m.prop) {
+        Object.assign((selected as HTMLElement).style, { [m.prop]: m.value || '' });
+      } else if (m.type === 'patch-text') {
+        selected.textContent = m.text || '';
+      } else if (m.type === 'duplicate' && selected.parentElement) {
+        const copy = selected.cloneNode(true) as Element;
+        selected.after(copy);
+        selected = copy;
+      } else if (m.type === 'delete' && selected.parentElement && selected !== document.body) {
+        const container = selected.parentElement;
+        selected.remove();
+        selected = container;
+      } else return;
+      describe(selected);
+      if (m.commit !== false) emitHtml();
     }
-    var rule=live.sheet.cssRules[0].style;
-    Object.keys(m.vars).forEach(function(k){rule.setProperty(k,m.vars[k]);});
-  }else if(m.type==='highlight'&&m.selector){
-    try{var el=document.querySelector(m.selector);if(el){el.scrollIntoView({block:'center',behavior:'smooth'});showRect(el);setTimeout(function(){if(mode==='idle'&&box)box.style.display='none';},1600);}}catch(err){}
-  }else if(m.type==='patch-style'&&sel&&m.prop){
-    sel.style[m.prop]=m.value||'';showRect(sel);emitSelected(sel);if(m.commit!==false)emitHtml();
-  }else if(m.type==='patch-text'&&sel){
-    sel.textContent=m.text||'';showRect(sel);emitSelected(sel);emitHtml();
-  }else if(m.type==='duplicate'&&sel&&sel.parentElement){
-    var copy=sel.cloneNode(true);sel.parentElement.insertBefore(copy,sel.nextSibling);sel=copy;showRect(sel);emitSelected(sel);emitHtml();
-  }else if(m.type==='delete'&&sel&&sel.parentElement&&sel!==document.body){
-    var prev=sel.parentElement;sel.remove();sel=prev;showRect(sel);emitHtml();
-  }
-});
-})();</script>`;
+  });
+}
+
+function bridgeScript(frameId: string, nonce: string, accentColor?: string): string {
+  const args = JSON.stringify({ frameId, nonce, accent: sanitizeAccent(accentColor) }).replaceAll('<', '\\u003c');
+  return `<script data-boite-bridge="1">(${artboardBridge})(${args});</script>`;
 }
 
 /** Finds the index of a closing tag outside `<script>...</script>` blocks. */

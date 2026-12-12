@@ -53,6 +53,14 @@
     onclose?: () => void;
   } = $props();
 
+  const textFields = [
+    ['fontSize', 'editFontSize'],
+    ['fontWeight', 'editFontWeight'],
+    ['padding', 'editPadding'],
+    ['gap', 'editGap'],
+    ['borderRadius', 'editRadius']
+  ] as const;
+
   let openPins = $derived(doc.annotations.filter((a) => !a.resolved));
   let frameTitles = $derived(new Map(doc.frames.map((f) => [f.id, f.title])));
 
@@ -253,56 +261,18 @@
         </div>
 
         <div class="two-col">
-          <label class="field">
-            <span>{strings.design.editFontSize}</span>
-            <input
-              type="text"
-              class="text-in"
-              value={selectedElement.styles.fontSize}
-              onchange={(e) => onpatchstyle('fontSize', (e.currentTarget as HTMLInputElement).value, true)}
-            />
-          </label>
-          <label class="field">
-            <span>{strings.design.editFontWeight}</span>
-            <input
-              type="text"
-              class="text-in"
-              value={selectedElement.styles.fontWeight}
-              onchange={(e) => onpatchstyle('fontWeight', (e.currentTarget as HTMLInputElement).value, true)}
-            />
-          </label>
+          {#each textFields as [property, label]}
+            <label class="field" class:wide={property === 'borderRadius'}>
+              <span>{strings.design[label]}</span>
+              <input
+                type="text"
+                class="text-in"
+                value={selectedElement.styles[property]}
+                onchange={(e) => onpatchstyle(property, e.currentTarget.value, true)}
+              />
+            </label>
+          {/each}
         </div>
-
-        <div class="two-col">
-          <label class="field">
-            <span>{strings.design.editPadding}</span>
-            <input
-              type="text"
-              class="text-in"
-              value={selectedElement.styles.padding}
-              onchange={(e) => onpatchstyle('padding', (e.currentTarget as HTMLInputElement).value, true)}
-            />
-          </label>
-          <label class="field">
-            <span>{strings.design.editGap}</span>
-            <input
-              type="text"
-              class="text-in"
-              value={selectedElement.styles.gap}
-              onchange={(e) => onpatchstyle('gap', (e.currentTarget as HTMLInputElement).value, true)}
-            />
-          </label>
-        </div>
-
-        <label class="field">
-          <span>{strings.design.editRadius}</span>
-          <input
-            type="text"
-            class="text-in"
-            value={selectedElement.styles.borderRadius}
-            onchange={(e) => onpatchstyle('borderRadius', (e.currentTarget as HTMLInputElement).value, true)}
-          />
-        </label>
 
         <div class="el-actions">
           <button type="button" class="mini-btn" onclick={onduplicateel}>
@@ -631,6 +601,8 @@
     grid-template-columns: 1fr 1fr;
     gap: 6px;
   }
+
+  .field.wide { grid-column: 1 / -1; }
 
   .field {
     display: flex;

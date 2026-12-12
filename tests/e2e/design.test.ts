@@ -66,7 +66,11 @@ async function exerciseCanvas() {
   await gesture(shield, 46, 22);
   await page.waitFor(`document.querySelector('.stroke-line.active') && document.querySelector('${form} input')`);
   await page.click(form + ' button[type=button]');
-  await page.click(tools + ':first-child');
+  await page.click(id('design-tool-edit'));
+  await page.waitFor(`!document.querySelector('${shield}')`);
+  await gesture('[data-frame-id="desktop"] iframe');
+  await page.waitFor(`document.querySelector('${id('design-inspector')} .el-sel')?.textContent`);
+  await page.click(id('design-tool-select'));
 }
 
 beforeAll(async () => {

@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { ChevronLeft, ChevronRight, MoreHorizontal, Plus } from '@lucide/svelte';
+  import { ChevronLeft, ChevronRight, MoreHorizontal } from '@lucide/svelte';
   import type { DesignAnnotation, DesignFrame } from '@boite/contracts';
   import { strings } from '../../lib/strings';
+  import DesignEmptyState from './DesignEmptyState.svelte';
   import Menu from '../Menu.svelte';
 
   let {
@@ -167,15 +168,7 @@
         {/each}
       </div>
     {:else}
-      <div class="empty-frames" data-testid="design-no-frames">
-        <h4>{strings.design.noFramesTitle}</h4>
-        <p>{strings.design.noFramesBody}</p>
-        {#if owner && onaddframe}
-          <button type="button" class="add-btn" onclick={() => onaddframe('mobile')}>
-            <Plus size={14} strokeWidth={1.8} /> {strings.design.addFrame}
-          </button>
-        {/if}
-      </div>
+      <DesignEmptyState mode="no-frames" owner={owner && !!onaddframe} onaddframe={() => onaddframe?.('mobile')} />
     {/if}
   </div>
 
@@ -258,50 +251,6 @@
     font-size: 12px;
     font-weight: 600;
     color: var(--color-foreground);
-  }
-
-  .empty-frames {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    gap: 8px;
-    padding: 24px;
-    color: var(--color-muted-foreground);
-  }
-
-  .empty-frames h4 {
-    margin: 0;
-    font-size: 14px;
-    color: var(--color-foreground);
-  }
-
-  .empty-frames p {
-    margin: 0;
-    font-size: 12px;
-    max-width: 280px;
-  }
-
-  .add-btn {
-    margin-top: 6px;
-    height: 30px;
-    padding: 0 12px;
-    border-radius: var(--radius-sm);
-    border: none;
-    background: var(--color-accent);
-    color: var(--color-accent-ink);
-    font-size: 12px;
-    font-weight: 500;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-  }
-
-  .add-btn:hover:not(:disabled) {
-    background: var(--color-control-primary-hover);
   }
 
   .dim {
