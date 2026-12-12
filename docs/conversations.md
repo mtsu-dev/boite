@@ -47,8 +47,8 @@ You can also open Work details from the conversation header.
 The details follow the agent's task list and background work when available.
 Under Steps and logs, open a tool call to see its input and output. Captures
 and results holds files the agent shared in that turn. These sections use the
-messages already loaded in the conversation. On the owner's device, Trace
-opens the process list. Press Escape, use Close or tap outside to dismiss
+messages already loaded in the conversation. The owner's preview and details
+show CPU and memory when the machine reports them. Trace opens the process list. Press Escape, use Close or tap outside to dismiss
 the details.
 
 ### Interrupted work

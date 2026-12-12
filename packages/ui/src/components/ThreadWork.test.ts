@@ -25,7 +25,7 @@ async function start() {
   const thread = store.openThread!;
   const turnId = thread.turns.at(-1)!.id;
   store.openThread = {
-    ...thread, status: 'running', runningSince: now - 65_000,
+    ...thread, load: { processes: 2, memoryBytes: 4194304, cpuPercent: 17 }, status: 'running', runningSince: now - 65_000,
     progress: { turnId, at: now, phase: 'tool', detail: 'bun test <img src=x>' },
     activity: { goal: null, loop: null, tasks: [{ id: 'step', status: 'in_progress', text: 'Verify the report' }] },
     messages: [
@@ -61,11 +61,13 @@ test('preview is local and escaped, details stay live and open the current log a
   expect(preview.textContent).toContain('bun test <img src=x>');
   expect(preview.querySelector('img')).toBeNull();
   expect(preview.textContent).toMatch(/1m 0[45]s/);
+  expect(preview.querySelector('[data-testid=work-load]')?.textContent).toContain('17%');
   expect(read).not.toHaveBeenCalled();
   button().click();
   flushSync();
   button().dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
   await vi.waitFor(() => expect(details()?.textContent).toContain('report.txt'));
+  expect(details().querySelector('[data-testid=work-load]')?.textContent).toMatch(/4(\.0)? M/);
   expect(details().textContent).not.toContain('old.txt');
   expect(details().textContent).toContain('Verify the report');
   expect(details().querySelector('[data-testid=tool-elapsed]')?.textContent).toBe('4s');

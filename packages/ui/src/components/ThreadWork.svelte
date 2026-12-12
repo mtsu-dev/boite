@@ -14,7 +14,7 @@
   import { threadWait } from '../lib/background';
   import { Closing } from '../lib/closing.svelte';
   import { secondClock } from '../lib/clock.svelte';
-  import { elapsed } from '../lib/format';
+  import { bytes, elapsed, percent } from '../lib/format';
   import { floating } from '../lib/floating';
   import { fill, strings } from '../lib/strings';
   import { ListViewer } from '../lib/list-viewer.svelte';
@@ -111,6 +111,12 @@
     <strong>{phase}</strong>
     {#if spent}<span class="time">{spent}</span>{/if}
   </div>
+  {#if live && ready && store.owner && thread.load}
+    <div class="resources" data-testid="work-load">
+      <span>{strings.trace.cpu} {store.core?.os === 'macos' ? strings.resources.unknown : percent(thread.load.cpuPercent)}</span>
+      <span>{strings.trace.currentMemory} {bytes(thread.load.memoryBytes)}</span>
+    </div>
+  {/if}
   {#if detail}<div class="detail">{detail}</div>{/if}
   {#if wait?.since != null && wait.since !== since}
     <div class="detail">{fill(strings.thread.workWait, { time: elapsed(secondClock.now - wait.since) })}</div>
@@ -179,6 +185,7 @@
     overflow-wrap: anywhere;
     animation: pop var(--dur-2) var(--ease-out-quint);
   }
+  .resources { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); font-variant-numeric: tabular-nums; font-size: var(--text-xs); }
   .peek { pointer-events: none; }
   .peek .detail, .peek strong { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .peek.closing, .work-panel.closing { animation-name: pop-out; pointer-events: none; }
