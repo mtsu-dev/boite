@@ -213,3 +213,83 @@ test('the desktop app follows no one', async () => {
   expect(document.querySelector('[data-testid=experiments-follow]')).toBeNull();
   expect(chosenExperiments()).toEqual([]);
 });
+
+test('a phone marks each switch it takes from the machine by its name, and a switch of its own as Local with the way back to that machine\'s value', async () => {
+  const client = new FakeClient({ delayMs: 0, version: NIGHTLY });
+  const store = new Store();
+  followDesktopOf(store);
+  onTestFinished(() => { followDesktopOf(null); store.detach(); client.close(); });
+  const [a, b] = listedExperiments(NIGHTLY).filter((id) => !isSettingExperiment(id));
+  // The machine's desktop app has one switch on; this phone has none of its own yet.
+  client.reportDesktopExperiments([a!]);
+  store.attach(client);
+  await store.connect();
+  running = mount(ExperimentsPage, { target: document.body, props: { store } });
+  const settle = async () => { for (let i = 0; i < 5; i++) { await Promise.resolve(); flushSync(); } };
+  await settle();
+  const get = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
+  const machine = store.core!.hostname;
+  const follow = get<HTMLInputElement>('experiments-follow')!;
+  expect(follow.closest('label')?.textContent).toContain(`Same as ${machine}`);
+  expect(follow.checked).toBe(true);
+  // Following, every switch says where its value comes from.
+  for (const id of [a!, b!]) {
+    expect(get(`experiment-origin-${id}`)?.textContent).toBe(`From ${machine}`);
+    expect(get(`experiment-use-machine-${id}`)).toBeNull();
+  }
+
+  // Two flips of its own: both are this device's exceptions, each with its way back.
+  get<HTMLInputElement>(`experiment-${b}`)!.click();
+  get<HTMLInputElement>(`experiment-${a}`)!.click();
+  await settle();
+  expect(follow.checked).toBe(false);
+  for (const id of [a!, b!]) {
+    expect(get(`experiment-origin-${id}`)?.dataset.origin).toBe('local');
+    expect(get(`experiment-origin-${id}`)?.textContent).toBe('Local');
+    expect(get(`experiment-use-machine-${id}`)?.textContent?.trim()).toBe(`Use ${machine}'s value`);
+  }
+  expect(get(`experiment-origin-${b}`)?.title).toBe(`Only on this device: ${machine} has it off. Other devices keep their own.`);
+
+  // A later desktop report changes which switches differ without changing this device's choices.
+  client.reportDesktopExperiments([a!, b!]);
+  await settle();
+  expect(get(`experiment-use-machine-${b}`)).toBeNull();
+  expect(get<HTMLInputElement>(`experiment-${b}`)!.checked).toBe(true);
+  expect(follow.checked).toBe(false);
+  client.reportDesktopExperiments([a!]);
+  await settle();
+
+  // Back to the machine's value for one: that switch alone changes, the other stays this device's own.
+  get<HTMLButtonElement>(`experiment-use-machine-${b}`)!.click();
+  await settle();
+  expect(get<HTMLInputElement>(`experiment-${b}`)!.checked).toBe(false);
+  expect(get(`experiment-origin-${b}`)).toBeNull();
+  expect(get(`experiment-origin-${a}`)?.dataset.origin).toBe('local');
+  expect(follow.checked).toBe(false);
+  // The last one back, the device follows the machine again; the machine's own list never moved.
+  get<HTMLButtonElement>(`experiment-use-machine-${a}`)!.click();
+  await settle();
+  expect(get<HTMLInputElement>(`experiment-${a}`)!.checked).toBe(true);
+  expect(follow.checked).toBe(true);
+  expect(get(`experiment-origin-${a}`)?.textContent).toBe(`From ${machine}`);
+  expect(JSON.parse(window.localStorage.getItem(DESKTOP_STORAGE_KEY)!).experiments).toEqual([a]);
+});
+
+test('the machine\'s first report, heard while the page is open, marks the switches it gives even when it changes none of them', async () => {
+  const client = new FakeClient({ delayMs: 0, version: NIGHTLY });
+  const store = new Store();
+  followDesktopOf(store);
+  onTestFinished(() => { followDesktopOf(null); store.detach(); client.close(); });
+  const [a] = listedExperiments(NIGHTLY).filter((id) => !isSettingExperiment(id));
+  store.attach(client);
+  await store.connect();
+  running = mount(ExperimentsPage, { target: document.body, props: { store } });
+  const settle = async () => { for (let i = 0; i < 5; i++) { await Promise.resolve(); flushSync(); } };
+  await settle();
+  const origin = () => document.querySelector(`[data-testid="experiment-origin-${a}"]`);
+  expect(origin()).toBeNull();
+  // The machine's desktop app reports the set this device already shows: nothing flips, yet now it is the machine's.
+  client.reportDesktopExperiments([]);
+  await settle();
+  expect(origin()?.textContent).toBe(`From ${store.core!.hostname}`);
+});

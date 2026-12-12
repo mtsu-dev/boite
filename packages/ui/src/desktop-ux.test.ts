@@ -1234,6 +1234,10 @@ test('a page says where it applies once: one line for most of its cards, a tag o
   expect(query('[data-testid=settings-scope]').textContent?.trim()).toBe(fill(strings.settings.scopeMachine, { machine: machineName(machine) }));
   expect(document.querySelector('[data-testid=settings-scope] [data-testid=settings-machine]')).toBeNull();
   expect(document.querySelectorAll('[data-testid=card-scope]')).toHaveLength(0);
+  // The scope sits on the title's own line, the header SettingsShell pins at the top while the page scrolls.
+  const titleRow = query('[data-testid=settings-title-row]');
+  expect(titleRow.querySelector('h1')?.textContent).toContain(strings.speech.heading);
+  expect(titleRow.contains(query('[data-testid=settings-scope]'))).toBe(true);
 });
 
 test("a mochi's conversation keeps the thread list at its own width: the title bar, the right panel and the list's handle agree on every page", async () => {

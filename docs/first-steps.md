@@ -54,6 +54,12 @@ button for Hide this button.
    your operating system, and any other language falls back to English.
 3. Pick the theme: System, Dark or Light. The same page has the Text font,
    the Code font, the Interface size and the Chat width.
+4. Point at a color palette or focus it to see a conversation in those
+   colors. Click to apply it. On a touchscreen, tap once to preview it,
+   then choose Use to apply it or Back to keep your current colors.
+
+The Settings header keeps the page name and its scope in view as you scroll.
+It shows whether a change affects this device or a machine.
 
 The language is saved on this device only, and changes everywhere at once,
 with no reload. Dates and numbers follow the language, in your machine's

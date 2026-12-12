@@ -30,8 +30,26 @@ export const strings = {
     id: 'Id',
     none: 'Not set',
     custom: 'changed',
-    problems: 'Refused',
-    problemsHint: 'These lines of the file were not applied. Fix them and save.',
+    problems: 'Shortcuts not applied',
+    problemsHint: 'Boite left these lines of the file out and did not change it. Record another shortcut for the command, or fix the file and save.',
+    /** A refused line: the command, then the keys the file asked for. */
+    refusedFor: 'Not applied to "{command}"',
+    refusedKeys: 'Keys in the file',
+    wholeFile: 'The shortcuts file',
+    recordOther: 'Record another shortcut',
+    /** Why the core left a line out, in the words of the page. */
+    refusals: {
+      keyOnly: 'This command runs on keys: give it a key with Ctrl, Alt or Win, not the wheel.',
+      twice: 'The same key is named twice.',
+      misplaced: 'Only Ctrl, Alt, Shift or Win can come before the last key.',
+      noKey: 'There is no key after the modifiers.',
+      unknownKey: 'Boite does not know this key.',
+      notChord: 'The value must be keys such as "mod+shift+k", or null to take the shortcut away.',
+      notJson: 'The file is not valid JSON, so none of its lines apply.',
+      notObject: 'The file must hold one object of command ids, so none of its lines apply.',
+      unreadable: 'Boite could not read the file, so the default shortcuts apply.',
+      unknownCommand: '"{id}" is not a Boite command.'
+    },
     commands: {
       palette: 'Open the command palette',
       browser: 'Open the browser surface',

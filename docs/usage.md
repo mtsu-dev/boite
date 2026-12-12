@@ -21,7 +21,10 @@ Open Settings, Usage.
    Press a project to narrow the page to it.
 
 - Tokens include cache reads and writes. A turn that reported no usage counts
-  as a turn only.
+  as a turn only. Partial beside a total shows how many turns supplied a
+  measurement out of all the turns in the selection. Missing reports do
+  not count as zero. The API estimate uses public rates and can differ
+  from what you pay.
 - The page counts only what Boite ran. The owner can still select a project
   tagged Removed and see its conversations in Usage. A paired device includes
   the same usage in the overall totals and lists the project and its

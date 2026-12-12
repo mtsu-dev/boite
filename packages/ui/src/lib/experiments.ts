@@ -246,9 +246,10 @@ export function heardDesktop(owner: object, experiments: readonly string[] | nul
   if (owner !== leader || !canFollowDesktop()) return;
   const last = heard();
   if (experiments === null && (last === null || core === null || last.core === null || last.core === core)) return;
-  const before = followsDesktop() ? readExperiments() : null;
-  store(DESKTOP_STORAGE_KEY, experiments === null ? null : JSON.stringify({ core, experiments: EXPERIMENT_IDS.filter((id) => experiments.includes(id)) }));
-  if (before !== null && before.join() !== readExperiments().join()) tell();
+  const next = experiments === null ? null : EXPERIMENT_IDS.filter((id) => experiments.includes(id));
+  store(DESKTOP_STORAGE_KEY, next === null ? null : JSON.stringify({ core, experiments: next }));
+  // A new desktop value also changes which local switches offer to use it.
+  if (last?.experiments.join() !== next?.join()) tell();
 }
 
 /**

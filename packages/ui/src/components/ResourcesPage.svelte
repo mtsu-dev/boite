@@ -3,8 +3,8 @@
   import InfoTip from './InfoTip.svelte';
   import { untrack } from 'svelte';
   import type { ThreadId } from '@boite/contracts';
-  import { bytes, duration } from '../lib/format';
-  import { strings } from '../lib/strings';
+  import { bytes, duration, gigabytes } from '../lib/format';
+  import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import StatusMark from './StatusMark.svelte';
   import SaveStatus from './SaveStatus.svelte';
@@ -23,6 +23,35 @@
   /** Only Windows caps the agents' CPU (a Job Object): elsewhere the field says so and stays put. */
   const offWindows = $derived(!!store.core && store.core.os !== 'windows');
   let confirming = $state<ThreadId | null>(null);
+
+  /** The machine's memory, read once: what the three fields resolve against. */
+  let totalBytes = $state<number | null>(null);
+  $effect(() => {
+    const client = store.client;
+    if (store.connection !== 'ready' || !client || untrack(() => totalBytes) !== null) return;
+    let stale = false;
+    client.call('resources.machine', {}).then((snapshot) => { if (!stale) totalBytes = snapshot.memory.totalBytes; }, () => {});
+    return () => { stale = true; };
+  });
+  const MB = 1024 * 1024;
+  /**
+   * The limits the fields give, as the core resolves them
+   * (`core/src/memory-limits.ts`), so each reads in gigabytes as it is typed.
+   * Nothing is saved from here: the fields' own save does that.
+   */
+  const live = $derived.by(() => {
+    if (!memoryEnabled || totalBytes === null || !whole(memoryBudget, 10, 90) || !whole(memoryCap, 0) || !whole(memoryReserve, 0)) return null;
+    const totalMb = totalBytes / MB;
+    const roundDown = (mb: number) => Math.floor(mb / 256) * 256;
+    const budgetMb = roundDown(totalMb * memoryBudget / 100);
+    return {
+      totalMb,
+      budgetMb,
+      capMb: Math.min(memoryCap || roundDown(budgetMb / 2), budgetMb),
+      reserveMb: memoryReserve || Math.max(totalMb * 0.1, Math.min(3072, totalMb / 4))
+    };
+  });
+  const share = (mb: number, totalMb: number) => `${Math.min(100, (mb / totalMb) * 100).toFixed(2)}%`;
   const limitsSave = new Autosave(async () => {
     if (!await store.saveSettings({ agentCpuCapPercent: cpuCap, ...(memoryEnabled ? { agentMemoryBudgetPercent: memoryBudget, threadMemoryCapMb: memoryCap, memoryReserveMb: memoryReserve } : {}) })) throw new Error('');
   }, () => whole(cpuCap, 0, 100) && (!memoryEnabled || whole(memoryBudget, 10, 90) && whole(memoryCap, 0) && whole(memoryReserve, 0)) ? null : strings.settings.autosave.invalid);
@@ -67,16 +96,32 @@
       <label><span class="name"><span class="ui-label">{strings.settings.agentCpuCapPercent}</span><InfoTip topic={strings.settings.agentCpuCapPercent} text={strings.settings.agentCpuCapHint} /></span><input disabled={offWindows} aria-label={strings.settings.agentCpuCapPercent} data-testid="cpu-cap" type="number" min="0" max="100" required bind:value={cpuCap} />
         {#if offWindows}<span class="hint" data-testid="cpu-cap-windows-only">{strings.protection.windowsOnly}</span>{/if}
       </label>
-      <label><span class="name"><span class="ui-label">{strings.settings.agentMemoryBudgetPercent}</span><InfoTip topic={strings.settings.agentMemoryBudgetPercent} text={strings.settings.agentMemoryBudgetHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.agentMemoryBudgetPercent} data-testid="memory-budget" type="number" min="10" max="90" step="1" required bind:value={memoryBudget} />
+      <label><span class="name"><span class="ui-label">{strings.settings.agentMemoryBudgetPercent}</span><InfoTip topic={strings.settings.agentMemoryBudgetPercent} text={strings.settings.agentMemoryBudgetHint} /></span><span class="field"><input disabled={!memoryEnabled} aria-label={strings.settings.agentMemoryBudgetPercent} data-testid="memory-budget" type="number" min="10" max="90" step="1" required bind:value={memoryBudget} />{#if live}<span class="gb" data-testid="memory-budget-gb">{gigabytes(live.budgetMb * MB)}</span>{/if}</span>
         {#if memoryEnabled && store.memory}<span class="hint" data-testid="memory-budget-resolved">{strings.resources.resolved(store.memory.limits.budgetMb)}</span>{/if}
       </label>
-      <label><span class="name"><span class="ui-label">{strings.settings.threadMemoryCapMb}</span><InfoTip topic={strings.settings.threadMemoryCapMb} text={strings.settings.threadMemoryCapHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.threadMemoryCapMb} data-testid="memory-cap" type="number" min="0" required bind:value={memoryCap} />
+      <label><span class="name"><span class="ui-label">{strings.settings.threadMemoryCapMb}</span><InfoTip topic={strings.settings.threadMemoryCapMb} text={strings.settings.threadMemoryCapHint} /></span><span class="field"><input disabled={!memoryEnabled} aria-label={strings.settings.threadMemoryCapMb} data-testid="memory-cap" type="number" min="0" required bind:value={memoryCap} />{#if live}<span class="gb" data-testid="memory-cap-gb">{gigabytes(live.capMb * MB)}</span>{/if}</span>
         {#if memoryEnabled && memoryCap === 0 && store.memory}<span class="hint" data-testid="memory-cap-auto">{strings.resources.auto(store.memory.limits.threadMemoryCapMb)}</span>{/if}
       </label>
-      <label><span class="name"><span class="ui-label">{strings.settings.memoryReserveMb}</span><InfoTip topic={strings.settings.memoryReserveMb} text={strings.settings.memoryReserveHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.memoryReserveMb} data-testid="memory-reserve" type="number" min="0" required bind:value={memoryReserve} />
+      <label><span class="name"><span class="ui-label">{strings.settings.memoryReserveMb}</span><InfoTip topic={strings.settings.memoryReserveMb} text={strings.settings.memoryReserveHint} /></span><span class="field"><input disabled={!memoryEnabled} aria-label={strings.settings.memoryReserveMb} data-testid="memory-reserve" type="number" min="0" required bind:value={memoryReserve} />{#if live}<span class="gb reserve" data-testid="memory-reserve-gb">{gigabytes(live.reserveMb * MB)}</span>{/if}</span>
         {#if memoryEnabled && memoryReserve === 0 && store.memory}<span class="hint" data-testid="memory-reserve-auto">{strings.resources.auto(store.memory.limits.memoryReserveMb)}</span>{/if}
       </label>
     </form>
+    {#if live}
+      <!-- One bar for the machine: the agents' ceiling from its start, a conversation's limit inside it, the reserve kept free from its end. -->
+      <div class="memory-map" data-testid="memory-bar">
+        <div class="bar" role="img" aria-label="{fill(strings.resources.bar, { total: gigabytes(live.totalMb * MB) })}. {strings.resources.barBudget} {gigabytes(live.budgetMb * MB)}, {strings.resources.barCap} {gigabytes(live.capMb * MB)}, {strings.resources.barReserve} {gigabytes(live.reserveMb * MB)}.">
+          <span class="budget" data-testid="memory-bar-budget" style:width={share(live.budgetMb, live.totalMb)}></span>
+          <span class="cap" data-testid="memory-bar-cap" style:left={share(live.capMb, live.totalMb)}></span>
+          <span class="reserve" data-testid="memory-bar-reserve" style:width={share(live.reserveMb, live.totalMb)}></span>
+        </div>
+        <div class="legend">
+          <span class="key budget-key"><span class="ui-label">{strings.resources.barBudget}</span> <strong>{gigabytes(live.budgetMb * MB)}</strong></span>
+          <span class="key cap-key"><span class="ui-label">{strings.resources.barCap}</span> <strong>{gigabytes(live.capMb * MB)}</strong></span>
+          <span class="key reserve-key"><span class="ui-label">{strings.resources.barReserve}</span> <strong>{gigabytes(live.reserveMb * MB)}</strong></span>
+          <span class="total"><span class="ui-label">{fill(strings.resources.bar, { total: gigabytes(live.totalMb * MB) })}</span><InfoTip topic={strings.resources.memory} text={strings.resources.barHint} /></span>
+        </div>
+      </div>
+    {/if}
   </section>
   <section class="card" data-testid="memory-status">
     <h2>{strings.resources.memory}</h2>
@@ -151,16 +196,34 @@
   dt { color: var(--color-muted-foreground); }
   dd { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
   dd[data-state="critical"] { color: var(--color-danger); }
-  form { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; padding: var(--space-3) 0; }
+  form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; padding: var(--space-3) 0; }
   form label { display: grid; gap: 6px; justify-items: start; }
   /* A field that cannot act here (memory guard off, a CPU cap off Windows) reads as such, like a disabled switch. */
   form input:disabled { opacity: .45; cursor: not-allowed; }
+  .field { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; }
+  .field input { min-width: 0; }
+  form label:has(> .field) { grid-template-columns: minmax(0, 100%); }
+  .gb { padding: 2px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-full); color: var(--color-muted-foreground); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .memory-map { display: grid; gap: var(--space-2); padding: 0 0 var(--space-3); }
+  .bar { position: relative; height: 10px; overflow: hidden; border-radius: var(--radius-full); background: var(--color-surface-3); }
+  .bar > span { position: absolute; top: 0; bottom: 0; }
+  .bar .budget { left: 0; background: var(--color-accent); }
+  .bar .reserve { right: 0; background: repeating-linear-gradient(135deg, var(--color-muted-foreground) 0 3px, transparent 3px 6px); }
+  /* A conversation's own limit: a mark inside the ceiling, never a share of its own. */
+  .bar .cap { width: 2px; margin-left: -1px; background: var(--color-background); }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  .legend strong { color: var(--color-foreground); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .key::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }
+  .budget-key::before { background: var(--color-accent); }
+  .cap-key::before { width: 2px; border-radius: 0; background: var(--color-foreground); }
+  .reserve-key::before { background: repeating-linear-gradient(135deg, var(--color-muted-foreground) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--color-muted-foreground); }
+  .legend .total { display: inline-flex; align-items: center; margin-left: auto; }
   form .name { display: inline-flex; align-items: center; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   /* A PID and a run time are figures, not code: the sans in tabular figures, at the size of the name beside them. */
   td { font-size: var(--text-sm); }
   td:not(:first-child), th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
   .process-table { overflow-x: auto; }
-  @media (max-width: 720px) { form { grid-template-columns: 1fr; } .head { flex-wrap: wrap; } .load { margin-left: 0; flex-basis: 100%; order: 3; } }
+  @media (max-width: 720px) { form { grid-template-columns: minmax(0, 1fr); } .head { flex-wrap: wrap; } .load { margin-left: 0; flex-basis: 100%; order: 3; } }
 
   /* A thread's processes: its table runs to the card's edges, its head filled. */
   .flush {

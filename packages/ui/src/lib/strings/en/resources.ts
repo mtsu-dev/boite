@@ -1,6 +1,12 @@
 export const strings = {
   resources: {
     memory: 'Memory',
+    /** The bar under the limits: the machine's memory, the agents' ceiling from its start, the reserve from its end. */
+    bar: 'Memory of this machine: {total}',
+    barBudget: 'Agent ceiling',
+    barCap: 'One conversation',
+    barReserve: 'Kept free',
+    barHint: 'The ceiling is the most memory all agents may hold together, one conversation at most its own limit. The reserve is memory left free for the rest of the machine: below it, Boite steps in.',
     resolved: (mb: number) => `${Math.round(mb)} MB`,
     auto: (mb: number) => `Auto: ${Math.round(mb)} MB`,
     agents: 'Agents / budget',
