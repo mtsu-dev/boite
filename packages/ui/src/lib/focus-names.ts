@@ -8,6 +8,8 @@
  * technology, which already reads the button's name, and gone on the next key, press or scroll.
  */
 
+import { isTab } from './focus';
+
 const HIDDEN = '.visually-hidden, .sr-only, svg, [hidden], [aria-hidden=true]';
 
 /** True when the button draws no words: its glyph alone says what it does. */
@@ -65,7 +67,7 @@ export function focusNames(root: Document = document): () => void {
     bubble.style.left = `${Math.max(margin, Math.min(left, view.innerWidth - bubble.offsetWidth - margin))}px`;
     bubble.style.top = `${below ? box.bottom + gap : Math.max(margin, box.top - gap - bubble.offsetHeight)}px`;
   };
-  const key = (event: KeyboardEvent) => { if (event.key === 'Tab' || event.key.startsWith('Arrow')) last = 'key'; else hide(); };
+  const key = (event: KeyboardEvent) => { if (isTab(event) || event.key.startsWith('Arrow')) last = 'key'; else hide(); };
   const press = () => { last = 'pointer'; hide(); };
   root.addEventListener('keydown', key, true);
   root.addEventListener('pointerdown', press, true);

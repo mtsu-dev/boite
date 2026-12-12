@@ -26,7 +26,7 @@
     MessageSquarePlus, MessagesSquare, Monitor, MousePointerClick, Paintbrush, ShieldCheck, SquareCheck, TriangleAlert
   } from '@lucide/svelte';
   import { Closing } from '../lib/closing.svelte';
-  import { focusInitial, focusedElement, restoreFocus } from '../lib/focus';
+  import { focusInitial, focusedElement, isTab, restoreFocus } from '../lib/focus';
   import { mobileOverlay } from '../lib/mobile-history';
   import { fill, strings } from '../lib/strings';
 
@@ -102,7 +102,7 @@
       event.preventDefault();
       event.stopPropagation();
       onanswer(null);
-    } else if (event.key === 'Tab') trap(event);
+    } else if (isTab(event)) trap(event);
   }
 
   /** While the dialog is up the keyboard cannot leave it. */

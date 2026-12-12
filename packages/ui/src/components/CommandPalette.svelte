@@ -10,7 +10,7 @@
   import { appCommands, runCommand } from '../lib/commands.svelte';
   import { archivedThreads } from '../lib/archive';
   import { pluginUi } from '../lib/plugin-ui.svelte';
-  import { focusComposer, focusedElement, restoreFocus } from '../lib/focus';
+  import { focusComposer, focusedElement, isTab, restoreFocus } from '../lib/focus';
   import { takePaletteKeys } from '../lib/palette-typeahead';
   import { projectName, relativeTime, threadTitle } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
@@ -405,7 +405,7 @@
 
   /** On the whole dialog, so a key pressed with a row focused never reaches the window's Escape. */
   function onkeydown(event: KeyboardEvent) {
-    if (event.key === 'Tab') {
+    if (isTab(event)) {
       // The field is the one stop: the rows are walked with the arrows.
       event.preventDefault();
       input?.focus({ preventScroll: true });

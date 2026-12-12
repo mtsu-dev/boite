@@ -6,6 +6,7 @@
   import { tick } from 'svelte';
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
+  import { isTab } from '../lib/focus';
   import { strings } from '../lib/strings';
   import SheetHead from './SheetHead.svelte';
 
@@ -43,7 +44,7 @@
       return;
     }
     // Tab moves the focus on: the menu closes behind it rather than stay open out of reach.
-    if (event.key === 'Tab') { panel.hide(); return; }
+    if (isTab(event)) { panel.hide(); return; }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     const rows = [...content.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];

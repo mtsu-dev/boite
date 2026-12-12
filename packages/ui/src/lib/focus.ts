@@ -38,9 +38,17 @@ export function focusWithin(root: Element | null | undefined): boolean {
   return !!root && document.activeElement instanceof Element && root.contains(document.activeElement);
 }
 
+/**
+ * Tab or Shift+Tab. Linux's WebKit does not call Shift+Tab's key 'Tab' (the
+ * system sends ISO_Left_Tab), so the physical key's code counts too.
+ */
+export function isTab(event: KeyboardEvent): boolean {
+  return event.key === 'Tab' || event.code === 'Tab';
+}
+
 /** Walk Tab round an application dialog, including from its frame. */
 export function trapModalTab(event: KeyboardEvent, dialog: HTMLElement | undefined): void {
-  if (event.key !== 'Tab' || event.defaultPrevented || !dialog) return;
+  if (!isTab(event) || event.defaultPrevented || !dialog) return;
   const active = document.activeElement;
   const other = active?.closest('[aria-modal=true], dialog[open]');
   if (other && other !== dialog) return;
@@ -54,7 +62,7 @@ export function trapModalTab(event: KeyboardEvent, dialog: HTMLElement | undefin
  * popover's controls its own way let Tab leave from a stop before the last.
  */
 export function wrapTab(event: KeyboardEvent, root: HTMLElement): void {
-  if (event.key !== 'Tab' || event.defaultPrevented) return;
+  if (!isTab(event) || event.defaultPrevented) return;
   event.preventDefault();
   const stops = [...root.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]:not([contenteditable=false])')].filter(element =>
     element.tabIndex >= 0 && !element.matches(':disabled, input[type=hidden]') && !element.closest('[hidden], [inert]') && element.checkVisibility?.() !== false);

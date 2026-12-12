@@ -1,7 +1,7 @@
 import type { Closing } from './closing.svelte';
 import type { AnchoredPopover } from './anchored-popover.svelte';
 import { menuRows, moveMenuFocus } from './menu';
-import { wrapTab } from './focus';
+import { isTab, wrapTab } from './focus';
 
 /**
  * What the model picker's keyboard reads and moves. The arrows cross the whole
@@ -115,7 +115,7 @@ export function pickerKeydown(picker: PickerKeyState): (event: KeyboardEvent) =>
     const active = document.activeElement as HTMLElement | null;
     if (event.key === 'Escape') return handleEscape(event);
     // Tab walks the open picker round, never out onto the effort and permission chips under it.
-    if (event.key === 'Tab') {
+    if (isTab(event)) {
       const menu = activeMenu();
       if (menu) wrapTab(event, menu);
       return;
