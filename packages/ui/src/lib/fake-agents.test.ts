@@ -297,6 +297,50 @@ test('a move counts each machine separately, skips removed local watches and cou
   });
 });
 
+test('local watches preserve stalls during questions and follow the core desk state order', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const thread = await client.call('threads.get', { threadId: 't-trace' });
+  const question = { id: 'choice', text: 'Which file?', options: ['A', 'B'] };
+  let asking = true;
+  const agents = new FakeAgents(() => {}, {
+    create: () => 't-mira', wake: () => { throw new Error('no wakes here'); },
+    thread: () => thread, waiting: () => asking, question: () => asking ? question : null,
+  });
+  const { agent } = agents.seedAgent({ name: 'Mira', domain: '', instructions: '', avatar: '', selection, status: 'active' }, 1);
+  agents.seedWatch({ agentId: agent.id, threadId: thread.id, origin: 'followed', since: 2, stalledSince: 3, pullRequest: null });
+  const watch = () => agents.snapshot().watches[0];
+  thread.status = 'running';
+  expect(watch()).toMatchObject({ state: 'needs-you', question, stalledSince: 3 });
+  thread.status = 'queued';
+  expect(watch()).toMatchObject({ state: 'needs-you', question, stalledSince: null });
+  asking = false;
+  thread.status = 'waiting';
+  expect(watch()).toMatchObject({ state: 'working', question: null, stalledSince: 3 });
+  thread.status = 'error';
+  expect(watch()).toMatchObject({ state: 'failed', stalledSince: null });
+  thread.archived = true;
+  thread.doneAt = 0;
+  expect(watch()).toMatchObject({ state: 'done' });
+});
+
+test('watching a remote thread twice keeps one distinct entry even when its id exists locally', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const thread = await client.call('threads.get', { threadId: 't-trace' });
+  const runner = { create: () => 't-mira', wake: () => { throw new Error('no wakes here'); }, thread: () => thread };
+  const peer = new FakeAgents(() => {}, { ...runner, thread: () => ({ ...thread, title: 'Remote' }) });
+  const agents = new FakeAgents(() => {}, { ...runner, member: () => ({ name: 'Studio', coreId: 'remote', agents: peer, botMove: true, botMoveBrain: true }) });
+  const { agent } = agents.seedAgent({ name: 'Mira', domain: '', instructions: '', avatar: '', selection, status: 'active' }, 1);
+  const watch = { agentId: agent.id, watchThreadId: thread.id, watched: true };
+  agents.call('agents.watch', watch);
+  agents.call('agents.watch', { ...watch, machine: 'Studio' });
+  agents.call('agents.watch', { ...watch, machine: 'remote' });
+  expect(agents.snapshot().watches).toHaveLength(2);
+  agents.call('agents.watch', { ...watch, watched: false });
+  expect(agents.snapshot().watches).toMatchObject([{ title: 'Remote', coreId: 'remote', machine: 'Studio' }]);
+  agents.call('agents.watch', { ...watch, machine: 'Studio', watched: false });
+  expect(agents.snapshot().watches).toHaveLength(0);
+});
+
 test('an agent\'s own thread reads only its own agent', () => {
   const agents = new FakeAgents(() => {}, { create: (agent: AgentProfile) => `t-${agent.name}`, wake: () => { throw new Error('no wakes here'); } });
   const one = agents.seedAgent({ name: 'One', domain: '', instructions: '', avatar: '', selection, status: 'active' }, 1);

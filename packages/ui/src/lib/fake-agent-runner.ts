@@ -49,13 +49,22 @@ export function fakeWatch(runner: AgentRunner | undefined, watch: AgentWatch): A
   if (watch.coreId !== undefined || !runner?.thread) return structuredClone(watch);
   const thread = runner.thread(watch.threadId);
   if (!thread) return null;
-  const waiting = thread.status === 'waiting' || (runner.waiting?.(watch.threadId) ?? false);
-  const state: AgentWatch['state'] = thread.archived ? 'archived' : thread.status === 'running' ? 'working' : thread.status === 'queued' ? 'queued'
-    : waiting ? 'needs-you' : thread.turns?.at(-1)?.status === 'error' ? 'failed' : thread.doneAt ? 'done' : 'idle';
-  const question = state === 'needs-you' ? runner.question?.(watch.threadId) ?? null : null;
+  const question = runner.question?.(watch.threadId) ?? null;
+  const working = thread.status === 'running' || thread.status === 'waiting';
+  const state: AgentWatch['state'] = thread.archived ? (thread.doneAt != null ? 'done' : 'archived')
+    : question || runner.waiting?.(watch.threadId) ? 'needs-you'
+    : working ? 'working' : thread.status === 'queued' ? 'queued' : thread.status === 'error' ? 'failed' : 'idle';
   // A stall holds while the turn runs; the core clears it when the turn speaks again or ends.
-  const stalledSince = state === 'working' ? watch.stalledSince : null;
+  const stalledSince = working ? watch.stalledSince : null;
   return { ...structuredClone(watch), title: thread.title, projectId: thread.projectId, createdAt: thread.createdAt, state, question, stalledSince, lastActivityAt: thread.updatedAt ?? watch.lastActivityAt };
+}
+
+/** Take the initial report from the owning runner before marking a remote watch as a snapshot. */
+export function followedWatch(runner: AgentRunner | undefined, agentId: string, threadId: string, peer?: FakeMember): AgentWatch | null {
+  if (!runner?.thread) return null;
+  const since = Date.now();
+  const report = fakeWatch(runner, { agentId, threadId, title: '', projectId: null, origin: 'followed', since, state: 'idle', stalledSince: null, lastActivityAt: since, pullRequest: null, question: null });
+  return report && peer ? { ...report, coreId: peer.coreId, machine: peer.name } : report;
 }
 
 /** A member of the group as a move sees it: its name, whether it takes bots, and its agents. */

@@ -73,6 +73,7 @@
   }
 
   async function resume(todo: Todo): Promise<void> {
+    error = '';
     if (scope && todo.shared?.card.assignment && localWorker(todo)) await store.shared.call('sharedBoard.start', {...scope, threadId: todo.shared.card.assignment.worker.threadId, cardId: todo.id, claimId: todo.shared.card.assignment.claimId});
     else if (!scope && await approveStart(todo)) await store.resumeCardGoal(threadId, todo);
   }
@@ -84,9 +85,10 @@
     const origin = threadId;
     if (!client) return false;
     const linked = todo.goalThreadId;
-    const from = linked
-      ? await client.call('threads.get', { threadId: linked, limit: 1, compactToolParts: true })
+    const readThread = () => linked
+      ? client.call('threads.get', { threadId: linked, limit: 1, compactToolParts: true })
       : store.openThread;
+    const from = await readThread();
     if (!from || from.id !== (linked ?? origin)) return false;
     const { providerId, accountId, model: selectedModel } = from;
     const models = store.providerOf(providerId)?.models ?? [];
@@ -95,9 +97,14 @@
     const profiles = linked ? (await client.call('delegation.get', { threadId: linked })).config.profiles : [];
     const reviewer = profiles.find(p => p.id.toLowerCase() === 'reviewer' || p.name.trim().toLowerCase() === 'reviewer')
       ?? profiles.find(p => p.id === CONVERSATION_PROFILE_ID);
-    const current = () => store.client === client && threadId === origin && !scope && todos.some(card =>
-      card.id === todo.id && card.goalThreadId === linked && card.text === todo.text && !card.goal);
-    if (!current()) return false;
+    const current = (hasGoal = false) => {
+      if (store.client !== client || threadId !== origin || scope) return false;
+      const card = todos.find(card => card.id === todo.id && card.goalThreadId === linked && card.text === todo.text);
+      if (!card) return false;
+      if (card.goal || (linked && hasGoal)) { error = strings.board.goalPresent; return false; }
+      return true;
+    };
+    if (!current(!!from.activity?.goal)) return false;
     const accepted = await confirm.ask({
       title: strings.board.startTitle,
       body: fill(strings.board.startBody, { card: titleFrom(todo.text, 100), model, reviewer: reviewer?.model ?? model }),
@@ -105,7 +112,9 @@
       cancelLabel: strings.common.cancel
     });
     if (!accepted || !current()) return false;
-    const latest = linked ? store.threads.find(thread => thread.id === linked) : store.openThread;
+    // Plain goals do not appear on cards. Recheck the thread even on older cores.
+    const latest = await readThread();
+    if (!current(!!latest?.activity?.goal)) return false;
     if (!latest || latest.id !== from.id || latest.model !== selectedModel || latest.accountId !== accountId || latest.providerId !== providerId) {
       error = strings.board.modelChanged;
       return false;

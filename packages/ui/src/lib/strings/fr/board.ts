@@ -13,6 +13,7 @@ export const fr: Translation = {
     actions: 'Actions de la carte',
     moveTo: 'Déplacer vers {column}',
     modelChanged: 'Le modèle ou le compte a changé. Déplacez à nouveau la carte pour confirmer.',
+    goalPresent: 'Cette conversation a déjà un objectif. Ouvrez-la pour le consulter.',
     startTitle: 'Lancer un agent pour cette carte ?',
     startBody: '{card}\n\n{model} travaillera sur cette carte. {reviewer} relira le résultat. Les deux utilisent votre quota.',
     defaultModel: 'Modèle par défaut de {provider}',

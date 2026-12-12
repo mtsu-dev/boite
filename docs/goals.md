@@ -101,7 +101,9 @@ review and Done. Every conversation of the project shows the same board.
 - Moving a card back to To do unlinks its conversation. If the agent is
   still working, choose whether to stop it or let it continue separately.
 - A card that reads Goal not running has lost its goal. Start its goal, in its
-  menu, starts it again.
+  menu, starts it again. If the conversation already has another goal,
+  open the conversation to review it. Starting from the card keeps that
+  goal intact, even when it is paused.
 - Only you confirm or remove a card. An agent can only claim one.
 
 ## Limits

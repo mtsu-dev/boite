@@ -13,6 +13,7 @@ export const strings = {
     actions: 'Card actions',
     moveTo: 'Move to {column}',
     modelChanged: 'The agent changed. Move the card again to confirm the new model.',
+    goalPresent: 'This conversation already has a goal. Open it to review the goal.',
     startTitle: 'Start an agent for this card?',
     startBody: '{card}\n\n{model} will work on this card. {reviewer} will review the result. Both use your quota.',
     defaultModel: 'Default model for {provider}',

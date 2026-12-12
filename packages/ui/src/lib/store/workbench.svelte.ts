@@ -378,7 +378,7 @@ export class Workbench {
     const clientGeneration = this.ctx.clientGeneration;
     if (!client || !todo.goalThreadId || !this.#mayTodos()) return false;
     try {
-      await client.call('threads.activity.set', { threadId: todo.goalThreadId, goal: { objective: todo.text, review: true } });
+      await client.call('threads.activity.set', { threadId: todo.goalThreadId, goal: { objective: todo.text, review: true, onlyIfMissing: true } });
       return true;
     } catch (error) {
       if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);

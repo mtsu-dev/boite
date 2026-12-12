@@ -160,13 +160,14 @@
   let placeShown = $derived((several && !gathered) || store.connection !== 'ready' || store.pairingRequired);
   let place = $derived(store.pairingRequired ? strings.mobile.pairingRequired : store.connection === 'ready' ? (machine ? machineName(machine) : strings.mobile.computer) : strings.connection[store.connection]);
   let project = $derived(store.openProject ?? store.projects.find(p => p.archived !== true));
-  let groups = $derived(projectView.sorted(machines.flatMap(machine => machine.store.projects.filter(project => !project.archived).map(project => ({ machine, project })))));
-  const homonyms = $derived(projectHomonyms(groups));
+  const allProjects = $derived(machines.flatMap(machine => machine.store.projects.map(project => ({ machine, project }))));
+  let groups = $derived(projectView.sorted(allProjects.filter(({ project }) => !project.archived)));
+  const homonyms = $derived(projectHomonyms(allProjects));
   /** The thread list on screen, with projects to show: its header names its two views. */
   let threadViews = $derived(headerList === 'threads' && store.page === 'chat' && !recover && groups.length > 0);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold, as on the desktop. */
   let sections = $derived(projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
-  let shelved = $derived(machines.flatMap(machine => machine.store.projects.filter(project => project.archived === true).map(project => ({ machine, project }))));
+  let shelved = $derived(allProjects.filter(({ project }) => project.archived === true));
   let selected = $derived(projectView.selected(groups));
   let draftOwner = $derived(listScreen === 'threads' && workspace.view === 'recent' && selected ? selected.machine.store : store);
   let entries = $derived(machines.flatMap(machine => {
@@ -493,8 +494,8 @@
         {@render projectRows(sections.open)}
         {#if groups.length > 0 && sections.working.length + sections.open.length === 0}<p class="empty">{strings.sidebar.noActiveProjects}</p>{/if}
         {#if sections.paused.length > 0}<ProjectCardsSection kind="paused" count={sections.paused.length}>{@render projectRows(sections.paused)}</ProjectCardsSection>{/if}
-        <ProjectShelf projects={sections.idle} multi={several} {now} {scrollRoot} onopen={() => show('chat')} />
-        <ProjectShelf kind="archived" projects={shelved} multi={several} {now} {scrollRoot} onopen={() => show('chat')} />
+        <ProjectShelf projects={sections.idle} {homonyms} multi={several} {now} {scrollRoot} onopen={() => show('chat')} />
+        <ProjectShelf kind="archived" projects={shelved} {homonyms} multi={several} {now} {scrollRoot} onopen={() => show('chat')} />
         {@render contacts()}
       {/if}
       <WindowList items={rows.filter(row => row.thread.projectId === null)} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('unassigned')}>

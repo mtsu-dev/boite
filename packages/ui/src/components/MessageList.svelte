@@ -183,7 +183,7 @@
     if (!viewport || !store.readingPositions) return;
     store.readingPositions.delete(threadId);
     const index = slots.save(READING_CACHE_MESSAGES);
-    store.readingPositions.set(threadId, { top: scrollTop, pinned, seenLast: unread.seenLast, firstUnreadMessageId: unread.replyId, heights: new Map(heights), anchor: anchors.saved(), height: viewHeight, reservePrompt, followPrompt: promptTarget, revision: indexedRevision, slots: index, rows: index && indexedRows ? new WeakRef(indexedRows) : undefined, order: indexedOrder });
+    store.readingPositions.set(threadId, { top: scrollTop, pinned, seenLast: unread.seenLast, firstUnreadMessageId: pinned && !cutBelow ? undefined : unread.replyId, heights: new Map(heights), anchor: anchors.saved(), height: viewHeight, reservePrompt, followPrompt: promptTarget, revision: indexedRevision, slots: index, rows: index && indexedRows ? new WeakRef(indexedRows) : undefined, order: indexedOrder });
     while (store.readingPositions.size > 32) store.readingPositions.delete(store.readingPositions.keys().next().value!);
   });
   let viewHeight = $state(savedReading?.height ?? 0);
@@ -295,6 +295,7 @@
       pinned = false;
       behind = false;
       // A prompt sent brings the reader back to the live end, whatever the wheel did before.
+      unread.replyId = undefined;
       leftBottom = false;
       reservePrompt = promptTarget = message.id;
       lifting = true;
@@ -559,7 +560,7 @@
   function press(event: PointerEvent | TouchEvent) { releaseNavigation(); hold.press(event); }
   function inspectFailures(opening: boolean) {
     if (opening) { releaseNavigation(); pinned = false; leftBottom = true; rememberAnchor(); }
-    else if (viewport && viewport.scrollHeight <= viewport.clientHeight + 1) { pinned = true; leftBottom = false; behind = false; }
+    else if (!cutBelow && viewport && viewport.scrollHeight <= viewport.clientHeight + 1) { pinned = true; leftBottom = false; behind = false; unread.replyId = undefined; markSeen(); }
   }
   /** The turns whose answer is under the pointer and holds the keyboard: the summary shows from any of its messages (`pointedTurn`). */
   let pointed = $state<string | null>(null);
@@ -651,6 +652,8 @@
         scrolledHeight = box.scrollHeight; edge.follow(box); scrollTop = box.scrollTop;
       }
       pinned = true; behind = false;
+      // Keep the opening divider through layout changes, until the live end advances.
+      if (!cutBelow && untrack(() => unread.seenLast && unread.seenLast !== timeline.at(-1)?.id)) unread.replyId = undefined;
       untrack(markSeen);
     } else if (!glide.active) {
       behind = true;

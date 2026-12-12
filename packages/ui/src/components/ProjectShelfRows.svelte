@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { projectHomonyms } from '../lib/machine-host';
   import { Archive, ArchiveRestore, CheckCheck, FolderX } from '@lucide/svelte';
   import type { Project, ThreadId } from '@boite/contracts';
   import { count as formatCount, projectName } from '../lib/format';
@@ -33,9 +32,10 @@
    * order, for Alt+digit, none while the fold is shut.
    */
   type Row = { store: Store; threadId: ThreadId };
-  let { kind, projects, open, multi, now, scrollRoot, onopen, onrows }: {
+  let { kind, projects, homonyms, open, multi, now, scrollRoot, onopen, onrows }: {
     kind: ProjectShelfKind;
     projects: ProjectEntry[];
+    homonyms?: ReadonlySet<string>;
     open: boolean;
     multi: boolean;
     now: number;
@@ -49,7 +49,6 @@
   let busy = $state<string | null>(null);
 
   /** One list by name, a machine's label settling a tie: the header's icon says where each lives. */
-  const homonyms = $derived(projectHomonyms(projects));
   let rows = $derived(projects.slice().sort((a, b) => projectName(a.project).localeCompare(projectName(b.project)) || a.machine.label.localeCompare(b.machine.label)));
 
   const key = (machine: Machine, project: Project) => dropKey(machine.id, project.id);
@@ -139,7 +138,7 @@
             <span class="tile" aria-hidden="true"><ProjectTile {project} store={machine.store} size={18} /></span>
             {#if multi}<span class="host" data-testid="project-host" class:away={machine.store.connection !== 'ready'} aria-label={machine.label}><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={14} /></span>{/if}
             <span class="name ui-label" class:gone={project.missing === true}>{projectName(project)}</span>
-            {#if multi && homonyms.has(projectName(project))}<span class="host-name" data-testid="project-host-name" aria-hidden="true">{machine.label}</span>{/if}
+            {#if multi && homonyms?.has(projectName(project))}<span class="host-name" data-testid="project-host-name" aria-hidden="true">{machine.label}</span>{/if}
             {#if project.missing === true}<span class="missing" title={strings.sidebar.projectMissing}><FolderX size={13} aria-label={strings.sidebar.projectMissing} /></span>{/if}
           </button>
           {#each kept as list (list)}

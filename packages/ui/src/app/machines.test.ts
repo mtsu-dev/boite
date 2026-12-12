@@ -318,6 +318,16 @@ test('a project card shows its machine\'s icon once two machines are listed', as
   if (firstRow) expect(line()!.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   reconnect()!.click();
   await waitFor(() => remote.store.connection === 'ready' && reconnect() === null);
+  // The other copy still needs a machine name after it moves under Archived.
+  const projectId = card(remote.id)!.dataset.projectId!;
+  remote.store.projects = remote.store.projects.map(project => project.id === projectId ? { ...project, archived: true } : project);
+  const toggle = () => document.querySelector<HTMLButtonElement>('[data-testid=archived-shelf-toggle]');
+  await waitFor(() => !!toggle());
+  if (toggle()!.getAttribute('aria-expanded') !== 'true') toggle()!.click();
+  const archived = () => document.querySelector(`[data-testid=archived-project][data-machine-id="${remote.id}"][data-project-id="${projectId}"]`);
+  await waitFor(() => !!archived());
+  expect(archived()!.querySelector('[data-testid=project-host-name]')?.textContent).toBe(remote.label);
+  toggle()!.click();
 });
 
 // Settings opened from a thread of another machine used to change that machine: they belong to the one the window runs on.

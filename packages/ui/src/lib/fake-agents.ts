@@ -12,7 +12,7 @@ import { FakeAgentMailboxes } from './fake-agent-mail';
 import { FakeAgentMerges } from './fake-agent-merge';
 import { fakeMovePreview, fakeOlderTargetRefusal, FakeWorkFolders } from './fake-agent-move';
 import { FakeAgentPictures } from './fake-agent-pictures';
-import { fakeWatch, type AgentRunner, type BotParcel } from './fake-agent-runner';
+import { fakeWatch, followedWatch, type AgentRunner, type BotParcel } from './fake-agent-runner';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
 
 export const nextOccurrence = nextAgentOccurrence;
@@ -805,15 +805,16 @@ export class FakeAgents {
     const agentId = p.agentId ?? (p.threadId ? this.ownerOf(p.threadId) : null);
     if (!agentId) this.refuse('agentId: expected an agent, or the thread of one');
     this.profile(agentId);
-    const sameMachine = (w: AgentWatch) => p.machine === undefined ? w.coreId === undefined : w.machine === p.machine || w.coreId === p.machine;
+    const peer = p.machine === undefined ? undefined : this.runner?.member?.(p.machine);
+    if (peer && 'refused' in peer) this.refuse(peer.refused);
+    const runner = p.machine === undefined ? this.runner : peer?.agents?.runner;
+    const watch = p.watched ? followedWatch(runner, agentId, p.watchThreadId, peer) : null;
+    if (p.watched && !watch) this.refuse(`watchThreadId: unknown thread ${p.watchThreadId}`);
+    const sameMachine = (w: AgentWatch) => peer ? w.coreId === peer.coreId : p.machine === undefined ? w.coreId === undefined : w.machine === p.machine || w.coreId === p.machine;
     this.watches = this.watches.filter(w => !(w.agentId === agentId && sameMachine(w) && w.threadId === p.watchThreadId));
-    if (!p.watched) { this.bump(); return null; }
-    const thread = this.runner?.thread?.(p.watchThreadId);
-    if (!thread) this.refuse(`watchThreadId: unknown thread ${p.watchThreadId}`);
-    const watch: AgentWatch = { agentId, threadId: p.watchThreadId, title: thread.title, projectId: thread.projectId, origin: 'followed', since: Date.now(), state: 'idle', stalledSince: null, lastActivityAt: Date.now(), pullRequest: null, question: null };
-    this.watches.push(watch);
+    if (watch) this.watches.push(watch);
     this.bump();
-    return fakeWatch(this.runner, watch);
+    return watch && structuredClone(watch);
   }
   private entrust(p: RpcParams<'agents.entrust'>): RpcResult<'agents.entrust'> {
     const thread = this.runner?.thread?.(p.threadId);

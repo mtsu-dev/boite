@@ -598,7 +598,7 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveR
    * Attachments accompany the first turn of a single new goal or loop, then remain in its conversation history.
    * `goal.review` starts a reviewed goal (`/goal2`, see `GoalReview`).
    */
-  'threads.activity.set': { params: { threadId: ThreadId; goal?: { objective: string; review?: boolean } | null; loop?: { prompt: string; intervalMs: number; maxIterations?: number | null } | null; attachments?: Attachment[] }; result: ThreadActivity };
+  'threads.activity.set': { params: { threadId: ThreadId; goal?: { objective: string; review?: boolean; onlyIfMissing?: boolean } | null; loop?: { prompt: string; intervalMs: number; maxIterations?: number | null } | null; attachments?: Attachment[] }; result: ThreadActivity };
   'threads.activity.control': { params: { threadId: ThreadId; kind: 'goal' | 'loop'; action: 'pause' | 'resume' | 'remove' | 'complete' }; result: ThreadActivity };
   /**
    * `boite goal track`: an automatic reviewed goal on the thread whose

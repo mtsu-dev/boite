@@ -153,6 +153,26 @@ test('a start that loses to another device leaves no stray conversation, and a c
   }
 });
 
+test.each([true, false])('a late confirmation cannot replace a goal another device restored and paused (review: %s)', async review => {
+  const { store, client } = await ready();
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  try {
+    await settle();
+    const threadId = 't-board-dark';
+    await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'remove' });
+    await settle();
+    await pick('Dark theme for the settings page', 'resume');
+    expect(confirm.current).not.toBeNull();
+    await client.call('threads.activity.set', { threadId, goal: { objective: 'Check the palette', review } });
+    await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'pause' });
+    await settle();
+    confirm.answer(true);
+    await settle();
+    expect((await client.call('threads.get', { threadId })).activity?.goal).toMatchObject({ objective: 'Check the palette', status: 'paused' });
+    expect(document.querySelector('[data-testid=board-error]')?.textContent).toContain('already has a goal');
+  } finally { unmount(component); }
+});
+
 test('dropping a card can be cancelled before creating a conversation', async () => {
   const { store, client } = await ready();
   const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });

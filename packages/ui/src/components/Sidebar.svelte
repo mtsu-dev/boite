@@ -424,8 +424,8 @@
             {#each sections.paused as entry (projectKey(entry))}{@render card(entry, sections.paused)}{/each}
           </ProjectCardsSection>
         {/if}
-        <ProjectShelf projects={sections.idle} {multi} {now} {scrollRoot} onrows={rows => idleRows = rows} />
-        <ProjectShelf kind="archived" projects={shelved} {multi} {now} {scrollRoot} />
+        <ProjectShelf projects={sections.idle} {homonyms} {multi} {now} {scrollRoot} onrows={rows => idleRows = rows} />
+        <ProjectShelf kind="archived" projects={shelved} {homonyms} {multi} {now} {scrollRoot} />
       </div>
     {/if}
     {/if}

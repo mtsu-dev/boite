@@ -99,8 +99,7 @@
   let mentionsQuery = $state('');
   let skipped = $state.raw<string[]>([]);
   let pending = $state(0);
-  let retryable = $state(false);
-  let retry = $state(0);
+  let retries = $state.raw<(() => void)[]>([]);
   let retryButton = $state<HTMLButtonElement>();
   const mentionQuery = $derived(query.slice(0, MESSAGE_SEARCH_QUERY_LIMIT));
   const searchTerms = $derived(messageSearchTerms(mentionQuery));
@@ -111,22 +110,23 @@
     mentions = [];
     skipped = [];
     pending = 0;
-    retryable = false;
+    retries = [];
     if (!searchTerms.some(term => term.words.some(word => word.length >= 2))) return;
     mentionsQuery = asked;
     const results = new Map<string, { machine: Machine; hit: ThreadMessageMatch }[]>();
     const missing = new Map<string, Machine>();
     const waiting = new Set<string>();
-    const failures = new Set<string>();
+    const failures = new Map<string, () => void>();
     const publish = () => {
       mentions = [...results.values()].flat().sort((a, b) =>
         orderMessageMatches(a.hit, b.hit) || a.machine.id.localeCompare(b.machine.id)).slice(0, 20);
       skipped = [...missing.values()].map(machine => machine.label);
       pending = waiting.size;
-      retryable = failures.size > 0;
+      retries = [...failures.values()];
     };
     for (const machine of machines) {
       // Each connection retries independently, leaving the other results usable.
+      let retry = $state(0);
       $effect(() => {
         const owner = machine.store;
         const client = owner.client;
@@ -151,7 +151,7 @@
           } catch (error) {
             if (!current || owner.client !== client) return;
             missing.set(machine.id, machine);
-            if (!(error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound)) failures.add(machine.id);
+            if (!(error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound)) failures.set(machine.id, () => { retry++; });
           }
           waiting.delete(machine.id);
           publish();
@@ -484,8 +484,8 @@
       {#if skipped.length}
         <div class="search-hint subtle" role="status" data-testid="palette-search-hint">
           <span>{fill(strings.palette.searchFailed, { machines: skipped.join(', ') })}</span>
-          {#if retryable}
-            <button type="button" class="ghost small" bind:this={retryButton} onclick={() => { input?.focus(); retry++; }}>{strings.common.retry}</button>
+          {#if retries.length}
+            <button type="button" class="ghost small" bind:this={retryButton} onclick={() => { input?.focus(); for (const retry of retries) retry(); }}>{strings.common.retry}</button>
           {/if}
         </div>
       {/if}

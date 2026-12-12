@@ -48,6 +48,9 @@ another project is dropped, so that project's agents never read its checklist;
 a removed conversation stops showing until a restore brings it back. A card in
 progress whose conversation has no goal, a start cut short or a goal removed
 there, reads "Goal not running" and its menu starts the goal again.
+Only reviewed goals appear on the board. The client checks the linked
+conversation again after confirmation, and card starts set `goal.onlyIfMissing`
+so a concurrent goal cannot be replaced between the check and the write.
 
 Moving a card to To do unlinks its conversation. If work is active, the user
 can keep it running or stop it first. A failed stop keeps the link. In

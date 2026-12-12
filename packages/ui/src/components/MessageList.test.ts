@@ -1025,6 +1025,32 @@ test('opening an unread thread marks the first reply, not the prompt or the last
   expect(document.querySelector('[data-testid=unread-divider]')).toBeNull();
 });
 
+test('a pinned visit does not restore an already visible unread reply or count it on a followed arrival', async ({ ready }) => {
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  await live.open('t-long');
+  live.openThread!.messages = thread(10);
+  live.openThread!.messagesBefore = null;
+  const messages = live.openThread!.messages;
+  stubLayout(messages.length * ESTIMATE);
+  const show = () => mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+  const divider = () => document.querySelector('[data-testid=unread-divider]');
+  for (const follow of [false, true]) {
+    live.readingPositions.set('t-long', { top: 0, pinned: true, heights: new Map(), firstUnreadMessageId: 'm-8' });
+    running = show(); await settle();
+    expect(divider()).not.toBeNull();
+    if (follow) {
+      messages.push({ ...thread(1)[0]!, id: 'm-next', turnId: 'next' });
+      scrollHeight += ESTIMATE; await settle();
+      expect(divider()).toBeNull();
+    }
+    await unmount(running); running = null;
+    expect(live.readingPositions.get('t-long')?.firstUnreadMessageId).toBeUndefined();
+    running = show(); await settle();
+    expect(divider()).toBeNull();
+    await unmount(running); running = null;
+  }
+});
+
 test('the first new message keeps one divider until the reader reaches the end, even after reopening', async ({ ready }) => {
   const { store: live } = await ready({ delayMs: 0, long: true });
   await live.open('t-long');

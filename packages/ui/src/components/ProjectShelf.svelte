@@ -16,9 +16,10 @@
    * entry chunk and a fold nobody opens loads no project icons.
    */
   type Row = { store: Store; threadId: ThreadId };
-  let { kind = 'idle', projects = [], multi, now, scrollRoot, onopen, onrows }: {
+  let { kind = 'idle', projects = [], homonyms, multi, now, scrollRoot, onopen, onrows }: {
     kind?: ProjectShelfKind;
     projects?: ProjectEntry[];
+    homonyms?: ReadonlySet<string>;
     multi: boolean;
     now: number;
     scrollRoot?: HTMLElement;
@@ -53,7 +54,7 @@
       {#snippet icon()}{#if kind === 'idle'}<MessageSquareDashed size={14} aria-hidden="true" />{:else}<FolderArchive size={14} aria-hidden="true" />{/if}{/snippet}
     </FoldHeader>
     <div id={uid} class="disclosure-fold" class:open inert={!open}><div>
-      {#if visited && Rows}<Rows {kind} {projects} {open} {multi} {now} {scrollRoot} {onopen} {onrows} />{/if}
+      {#if visited && Rows}<Rows {kind} {projects} {homonyms} {open} {multi} {now} {scrollRoot} {onopen} {onrows} />{/if}
     </div></div>
   </section>
 {/if}

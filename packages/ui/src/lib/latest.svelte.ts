@@ -30,20 +30,22 @@ export class UnreadMessages {
   count = $derived.by(() => this.behind() && this.index >= 0 ? this.timeline().length - this.index : 0);
 
   /** On reopening, reveal an offscreen reply once. An explicit jump or a saved anchor wins. */
-  reveal(viewport: () => HTMLElement | undefined, cutBelow: () => boolean, row: (id: string) => HTMLElement | undefined, jump: (id: string) => void) {
+  reveal(viewport: () => HTMLElement | undefined, cutBelow: () => boolean, row: (id: string) => HTMLElement | undefined, jump: (id: string) => boolean) {
     let positioned = false;
+    let offscreen = $state(false);
     $effect(() => {
       if (positioned || !this.replyId) return;
       const id = this.first, box = viewport();
       if (!id || !box) return;
       // A page cut around the reply must leave follow mode before its first
       // scroll event. Otherwise the list starts paging towards the end.
-      if (cutBelow()) { positioned = true; jump(id); return; }
+      // Jump inside the effect so a missing row subscribes to the next layout.
+      if (cutBelow() || offscreen) { positioned = jump(id); return; }
       const frame = requestAnimationFrame(() => {
         if (viewport() !== box || this.first !== id) return;
-        positioned = true;
         const node = row(id);
-        if (!node || node.getBoundingClientRect().top < box.getBoundingClientRect().top) jump(id);
+        if (!node || node.getBoundingClientRect().top < box.getBoundingClientRect().top) offscreen = true;
+        else positioned = true;
       });
       return () => cancelAnimationFrame(frame);
     });

@@ -276,6 +276,37 @@ test('the palette names unavailable machines and searches them on recovery witho
   }
 });
 
+test('retry keeps matches from healthy machines and only calls the failed machine', async () => {
+  const other = new Store();
+  other.machineId = 'two';
+  const remote = new FakeClient({ delayMs: 0 });
+  other.attach(remote);
+  await other.connect();
+  try {
+    await client.call('turns.start', { threadId: 't-trace', prompt: 'Check the Echo trace collector.' });
+    const healthy = vi.spyOn(client, 'call');
+    const call = remote.call.bind(remote);
+    let attempts = 0;
+    vi.spyOn(remote, 'call').mockImplementation(async (method, params) => {
+      if (method === 'threads.search' && ++attempts === 1) throw new Error('Try again');
+      return call(method, params);
+    });
+    vi.spyOn(workspace, 'machinesOr').mockReturnValue([{ id: 'one', label: 'Desk', store }, { id: 'two', label: 'Laptop', store: other }]);
+    store.paletteOpen = true;
+    flushSync();
+    await type('echo trace');
+    const button = () => document.querySelector<HTMLButtonElement>('[data-testid=palette-search-hint] button');
+    const match = () => rows().find(row => row.startsWith('mention:'));
+    await vi.waitFor(() => { expect(button()).not.toBeNull(); expect(match()).toBeDefined(); });
+    const before = match();
+    button()!.click();
+    flushSync();
+    expect(match()).toBe(before);
+    await vi.waitFor(() => expect(attempts).toBe(2));
+    expect(healthy.mock.calls.filter(([method]) => method === 'threads.search')).toHaveLength(1);
+  } finally { other.detach(); remote.close(); }
+});
+
 test('message search debounces typing, sends a newer query while an older one waits, and reports only current failures', async () => {
   vi.useFakeTimers();
   let rejectFirst!: (error: Error) => void;
