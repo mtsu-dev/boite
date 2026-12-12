@@ -75,11 +75,12 @@ export function restoreDeletedRows(db: Database, rootId: string, admit: (thread:
 
 /** The one write of a whole thread row. `Journal.putThread` admits it first. */
 export function writeThread(db: Database, thread: ThreadSummary): void {
-  // The usage page's slots follow a thread's project, provider and model, in one transaction (`usage-slots.ts`).
+  // Take the write lock before reading usage slots. SQLite skips the busy timeout
+  // when a read transaction tries to upgrade while another writer holds the lock.
   db.transaction(() => {
     writeThreadUsage(db, { id: thread.id, project_id: thread.projectId, provider_id: thread.providerId, model: thread.model });
     writeThreadRow(db, thread);
-  })();
+  }).immediate();
 }
 
 function writeThreadRow(db: Database, thread: ThreadSummary): void {

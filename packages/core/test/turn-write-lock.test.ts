@@ -17,9 +17,8 @@ afterEach(async () => {
 
 /**
  * Another process takes the journal's write lock and keeps it until `signal`
- * exists, then `ms` longer. `startTurn` runs on the core's thread without
- * yielding, so the release lands while SQLite waits on that thread, whatever
- * the time the core took before it admitted the prompt.
+ * exists, then `ms` longer. The journal write runs on the core's thread
+ * without yielding, so the release lands while SQLite waits on that thread.
  */
 async function holdWriteLockUntil(file: string, signal: string, ms: number): Promise<{ held: () => boolean; released: Promise<number> }> {
   const child = Bun.spawn([process.execPath, '-e', `
@@ -45,6 +44,21 @@ async function holdWriteLockUntil(file: string, signal: string, ms: number): Pro
   if (!new TextDecoder().decode(first.value).includes('locked')) throw new Error('the lock holder did not take the lock');
   return { held: () => child.exitCode === null, released: child.exited };
 }
+
+test('a standalone thread write waits for the journal lock before reading usage', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const thread = harness.core.threads.require(threadId);
+  const journal = harness.core.journal;
+  const signal = join(harness.dataDir, 'put-thread-entered');
+  const lock = await holdWriteLockUntil(journal.db.filename, signal, 300);
+  expect(lock.held()).toBe(true);
+  writeFileSync(signal, '');
+  journal.putThread({ ...thread, id: 'thr_new' });
+  expect(await lock.released).toBe(0);
+  expect(journal.getThread('thr_new')?.title).toBe(thread.title);
+});
 
 // The installed AppImage smoke answered turns.start with "database is locked"
 // in about a millisecond: the prompt's commit read before it wrote, and SQLite
