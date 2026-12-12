@@ -1,19 +1,9 @@
 import { OPENCODE_V2, openCodeChildEnv } from '../providers/opencode.ts';
 import { builtinSkills, COUNCIL_SKILL, mochiSkills, PROVE_IT_SKILL } from '../builtin-skills.ts';
 import type {
-  Account,
-  AgentCommand,
-  AgentTotals,
-  Message,
-  MessageId,
-  MessagePart,
-  MessageRole,
-  ProviderDescriptor,
-  SentFrom,
-  ThreadId,
-  ThreadSummary,
-  Turn,
-  TurnId,
+  Account, AgentCommand, AgentTotals,
+  Message, MessageId, MessagePart, MessageRole,
+  ProviderDescriptor, SentFrom, ThreadId, ThreadSummary, Turn, TurnId,
 } from '@boite/contracts';
 import { agentEnvOf } from '../agent.ts';
 import { agentGuide } from '../agent-guide.ts';
@@ -35,6 +25,7 @@ import { noteStderr } from '../drivers/stderr-tail.ts';
 import { watchProviderProcess } from './provider-process-log.ts';
 import type { ThreadStore } from '../threads.ts';
 import { BACKGROUND_COMPACT, compactionTail } from './background-compact.ts';
+import { noteOpenCodeDatabase } from './native-sessions.ts';
 import { nativeCommandPrompt } from './operations.ts';
 import { lastUserInput } from './inputs.ts';
 import { stoppedInput } from './stopped-input.ts';
@@ -168,7 +159,7 @@ export class TurnContexts {
     const env = this.#core.accounts.accountEnv(account, provider, thread);
     if (provider.id !== OPENCODE_V2) return env;
     const child = openCodeChildEnv(env, thread, thread.sessionId, this.#core.delegation.remote.parentOf(thread.id) !== undefined);
-    if (child !== env) this.#core.journal.noteOpenCodeDatabase(thread.id, account.id);
+    if (child !== env) noteOpenCodeDatabase(this.#core.journal, thread.id, account.id);
     return child;
   }
 

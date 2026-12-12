@@ -353,13 +353,6 @@ export class Journal {
     return ids;
   }
 
-  /** Remember only Boite-selected databases, across account changes and failed launches. */
-  noteOpenCodeDatabase(threadId: string, accountId: string): void {
-    const key = `opencode-db:${threadId}`;
-    const accounts = (this.getSetting(key) as string[] | undefined) ?? [];
-    if (!accounts.includes(accountId)) this.setSetting(key, [...accounts, accountId]);
-  }
-
   /** Erase conversation history and its dependent records in one transaction, before client notifications. */
   deleteThreads(threadIds: string[], options: { keepUsage?: boolean } = {}): void {
     if (threadIds.length === 0) return;
@@ -383,8 +376,7 @@ export class Journal {
         this.db.query('DELETE FROM workflow_requests WHERE run_id IN (SELECT id FROM workflow_runs WHERE root_id = ?)').run(id);
         this.db.query('DELETE FROM workflow_runs WHERE root_id = ?').run(id);
         deleteComposerInput(this.db, id, this.collectComposerAssets);
-        this.deleteSetting(`opencode-db:${id}`);
-        for (const prefix of ['merged-pr-archive:', 'linked-pull-requests:', 'pr-watches:', 'activity:', 'activity-input:', 'activity-choice:', 'move-note:', 'compaction-tail:', 'history-start:', 'agents:handoff:', 'agents:new-session:', 'session-totals:', 'brain-sent:', 'coordination-sent:', 'account-sessions:', 'memory-notices:', 'coordination:', 'coordination-autopause:', 'delegation:', 'delegation-turns:', 'delegation-episode:', 'delegation-follow-up-end:', 'delegation-worktree:', 'spawn-origin:', 'spawns:', 'worktree-removed:', 'folder-gone:', 'remote-parent:', 'created-by:', 'deferred-answers:', 'background-loss:', 'background-loss-hold:', 'thread-machine-out:']) this.deleteSetting(`${prefix}${id}`);
+        for (const prefix of ['merged-pr-archive:', 'linked-pull-requests:', 'pr-watches:', 'activity:', 'activity-input:', 'activity-choice:', 'move-note:', 'compaction-tail:', 'history-start:', 'agents:handoff:', 'agents:new-session:', 'session-totals:', 'brain-sent:', 'coordination-sent:', 'account-sessions:', 'opencode-db:', 'memory-notices:', 'coordination:', 'coordination-autopause:', 'delegation:', 'delegation-turns:', 'delegation-episode:', 'delegation-follow-up-end:', 'delegation-worktree:', 'spawn-origin:', 'spawns:', 'worktree-removed:', 'folder-gone:', 'remote-parent:', 'created-by:', 'deferred-answers:', 'background-loss:', 'background-loss-hold:', 'thread-machine-out:']) this.deleteSetting(`${prefix}${id}`);
         this.db.query('DELETE FROM threads WHERE id = ?').run(id);
         this.db.query('DELETE FROM thread_deletions WHERE thread_id = ?').run(id);
       }

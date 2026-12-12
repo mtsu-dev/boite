@@ -1,10 +1,11 @@
 /*
  * Which native sessions the journal names. Read by the journal itself before
  * it erases incognito conversations, and by the transcript purge, so this
- * module imports nothing of the core.
+ * module has no runtime imports from the core.
  */
 
 import type { Database } from 'bun:sqlite';
+import type { Journal } from '../journal.ts';
 
 /**
  * The provider session a turn ran in and the one its checkpoint names, as
@@ -26,6 +27,13 @@ export interface OpenCodeDatabase {
 }
 
 export type TranscriptTarget = NativeSession | OpenCodeDatabase;
+
+/** Remember only Boite-selected databases, across account changes and failed launches. */
+export function noteOpenCodeDatabase(journal: Journal, threadId: string, accountId: string): void {
+  const key = `opencode-db:${threadId}`;
+  const accounts = (journal.getSetting(key) as string[] | undefined) ?? [];
+  if (!accounts.includes(accountId)) journal.setSetting(key, [...accounts, accountId]);
+}
 
 /** A launch may have created SQLite files even if it never returned a session ID. */
 export function threadDatabases(db: Database, ids: readonly string[]): OpenCodeDatabase[] {
