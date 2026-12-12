@@ -331,7 +331,8 @@ export class Threads {
     } else if (held) held = this.#showHeld(held, navigate, row);
     else if (row) this.#showSummary(row, navigate);
     const local = !options.match && !ready && !held ? (preloaded?.snapshot?.read ?? (this.snapshots.mayHold(threadId) ? this.snapshots.read(threadId) : undefined)) : undefined;
-    this.loadingThreadId = ready || held || local ? null : threadId;
+    // The device's own copy is still being read: the chat shows the page on its way, not a blank one under the title.
+    this.loadingThreadId = ready || held ? null : threadId;
     this.loadingBytes = this.loadingThreadId ? preloaded?.progress ?? null : null;
     const deselected = deselect ? s.selectDelegatedAgent(null) : Promise.resolve();
     let loaded = false;
