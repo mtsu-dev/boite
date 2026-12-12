@@ -343,7 +343,7 @@
     place-items: center;
     border-radius: var(--radius-full);
     background: var(--color-live);
-    color: var(--color-frame);
+    color: var(--color-on-live);
     box-shadow: 0 0 0 2px var(--foot-ring);
     font-size: 10px;
   }
