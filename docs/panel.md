@@ -66,7 +66,9 @@ and message this conversation ([coordination](coordination.md)).
   panel it shows the list or one diff, with All changes, Previous file and
   Next file to move between them. A long diff shows its first 300 lines and
   a very long line its start, with a button under them to show the rest. A
-  diff over 1 MB is cut short, with a line saying so.
+  diff over 1 MB is cut short, with a line saying so. With more than 30
+  changed files, each diff starts folded under its file's name, except the
+  file you opened Changes on: click a name to open its diff.
 - Review, in the Changes tab's bar, writes a request in the message box for
   the agent to review the uncommitted changes and list the problems it finds,
   without editing files. Add to it or send it as it is; on a phone the panel

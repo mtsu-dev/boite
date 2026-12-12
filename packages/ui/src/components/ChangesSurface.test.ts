@@ -314,3 +314,52 @@ test('outside Git, a core without the conversation\'s list still says the folder
     store.detach(); client.close(); document.body.innerHTML = '';
   }
 });
+
+test('past thirty changed files each diff starts folded, the file asked for open, and a folded file is read once opened', async () => {
+  const native = globalThis.IntersectionObserver;
+  const observed: Element[] = [];
+  let fire: IntersectionObserverCallback | null = null;
+  globalThis.IntersectionObserver = class {
+    constructor(callback: IntersectionObserverCallback) { fire = callback; }
+    observe(node: Element) { observed.push(node); }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof IntersectionObserver;
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  let component;
+  try {
+    await store.connect();
+    await store.open('t-trace');
+    const reads = gate(store);
+    const many = Array.from({ length: 31 }, (_, index) => ({ path: `src/many/file-${index}.ts`, status: 'modified' as const, oldPath: null, staged: false, additions: 1, deletions: 0 }));
+    reads.editStatus((status) => ({ ...status, changes: [...status.changes, ...many] }));
+    const surface: Surface = { id: 'changes', kind: 'changes', path: PATH };
+    const panel = { update() {} } as unknown as BoundPanel;
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface, panel } });
+    flushSync();
+    await reads.releaseAll();
+    const header = (path: string) => document.querySelector<HTMLElement>(`[data-testid=changes-row][data-path="${path}"]`)!;
+    expect(header(PATH).getAttribute('aria-expanded')).toBe('true');
+    expect(header('src/many/file-3.ts').getAttribute('aria-expanded')).toBe('false');
+    // Every header near the screen: only the open file's diff is drawn, and the folded ones are not read.
+    fire!(observed.map((target) => ({ target, isIntersecting: true }) as IntersectionObserverEntry), {} as IntersectionObserver);
+    flushSync();
+    await reads.releaseAll();
+    expect([...document.querySelectorAll('[data-testid=diff-view]')].map((view) => view.getAttribute('data-path'))).toEqual([PATH]);
+    expect(reads.diffs.map((one) => one.path)).not.toContain('src/many/file-3.ts');
+    header('src/many/file-3.ts').click();
+    flushSync();
+    await reads.releaseAll();
+    expect(header('src/many/file-3.ts').getAttribute('aria-expanded')).toBe('true');
+    expect(reads.diffs.map((one) => one.path)).toContain('src/many/file-3.ts');
+    header('src/many/file-3.ts').click();
+    flushSync();
+    expect(header('src/many/file-3.ts').getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    if (component) await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = '';
+    globalThis.IntersectionObserver = native;
+  }
+});
