@@ -16,7 +16,9 @@ test('a held event loop is reported with the labelled work that held it, and a s
     watch.run('short pass', () => hold(60));
     await Bun.sleep(60);
     expect(stalls).toEqual([]);
+    const start = performance.now();
     watch.run('rpc delegation.get', () => hold(200));
+    const elapsed = performance.now() - start;
     // A handler that holds the loop then throws is named too.
     expect(() => watch.run('rpc threads.get', () => { hold(60); throw new Error('refused'); })).toThrow('refused');
     watch.note('rpc agents.snapshot', 10);
@@ -29,14 +31,23 @@ test('a held event loop is reported with the labelled work that held it, and a s
     expect(stall!.cpuMs).toBeGreaterThan(0);
     // Named work only: the 120 ms nobody labelled and the 10 ms read below the floor are left out.
     expect(stall!.held.map(entry => entry.label)).toEqual(['rpc delegation.get', 'rpc threads.get']);
-    expect(describeStall(stall!).message).toContain('it ran rpc delegation.get (0.2 s)');
+    // A busy runner can deschedule the process during hold(). Only count time inside this call.
+    expect(stall!.held[0]!.ms).toBeGreaterThanOrEqual(200);
+    expect(stall!.held[0]!.ms).toBeLessThanOrEqual(Math.round(elapsed));
+    expect(stall!.held[1]!.ms).toBeGreaterThanOrEqual(60);
   } finally { watch.stop(); }
 });
 
-test('a stall with no labelled work says so, and only a long one is a warning', () => {
+test('stall messages name timed work or its absence, and only a long stall is a warning', () => {
   expect(describeStall({ ms: 17_600, cpuMs: 900, held: [] })).toEqual({
     level: 'warn',
     message: "The core's event loop was held 17.6 s, 0.9 s of CPU; no request or labelled pass ran in it",
   });
-  expect(describeStall({ ms: 1_200, cpuMs: 1_100, held: [{ label: 'thread deletion retention', ms: 1_100 }] }).level).toBe('info');
+  expect(describeStall({
+    ms: 1_200, cpuMs: 1_100,
+    held: [{ label: 'rpc delegation.get', ms: 200 }, { label: 'rpc threads.get', ms: 60 }],
+  })).toEqual({
+    level: 'info',
+    message: "The core's event loop was held 1.2 s, 1.1 s of CPU; it ran rpc delegation.get (0.2 s), rpc threads.get (0.1 s)",
+  });
 });
