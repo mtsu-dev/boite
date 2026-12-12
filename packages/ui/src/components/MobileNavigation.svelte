@@ -641,7 +641,8 @@
       .new .short { display: none; }
     }
     .mobile-header:has(> .primary.new) > .gear { margin-left: -12px; }
-    .mobile-header > .primary.new::before { content: ''; position: absolute; inset: -2px 0; }
+    /* From inside its 1 px border: 2 px past the drawn 40 px on each side make the 44 px target. */
+    .mobile-header > .primary.new::before { content: ''; position: absolute; inset: -3px 0; }
     .new .long { display: none; }
     .mobile-header:has(> .primary.new) .brand strong :global(.view-switch .side) { padding-inline: 7px; }
     @media (min-width: 480px) { .new .long { display: block; } .new .short { display: none; } }
