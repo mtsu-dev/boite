@@ -553,6 +553,13 @@
     color: var(--color-muted-foreground);
   }
 
+  /* A phone's buttons are finger squares that hold their own room: they sit edge to edge, the folder goes and the name gives way, so the last stays on screen. */
+  @media (max-width: 720px) {
+    header { gap: 0; padding-left: 6px; }
+    .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cwd { display: none; }
+  }
+
   /* Only the tabs give way, never below one tab's name: a narrow window keeps them reachable. */
   .tabs {
     display: flex;
