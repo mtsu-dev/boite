@@ -61,8 +61,11 @@ export const strings = {
     enableHint: 'Off, Boite starts nothing of this provider and no list offers it. Its accounts and conversations are kept.',
     /** Beside the switch of an agent turned on but not installed yet. */
     offeredOnceInstalled: 'Offered once installed',
-    /** A thread whose provider is off: the composer's chip and the sentence behind it. */
-    threadOff: '{provider} is turned off. Turn it on in Settings > Providers to continue this conversation.',
+    /** A thread whose provider is off: the owner's composer chip and the sentence behind it. */
+    turnOn: 'Turn on',
+    threadOff: '{provider} is turned off. Turn it on, or pick another model, to continue this conversation.',
+    /** The same chip where nobody here may turn it on (a paired device, the admin policy). */
+    threadOffLocked: '{provider} is turned off on this machine. Pick another model to continue this conversation.',
     defaultModel: 'Default model',
     checkUpdates: 'Check for updates',
     updating: 'Updating'

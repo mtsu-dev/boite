@@ -62,8 +62,11 @@ export const fr: Translation = {
     enableHint: "Désactivé, Boite ne lance rien de ce fournisseur et aucune liste ne le propose. Ses comptes et ses fils sont conservés.",
     /** Beside the switch of an agent turned on but not installed yet. */
     offeredOnceInstalled: 'Proposé une fois installé',
-    /** A thread whose provider is off: the composer's chip and the sentence behind it. */
-    threadOff: '{provider} est désactivé. Activez-le dans Réglages > Fournisseurs pour continuer ce fil.',
+    /** A thread whose provider is off: the owner's composer chip and the sentence behind it. */
+    turnOn: 'Activer',
+    threadOff: '{provider} est désactivé. Activez-le, ou choisissez un autre modèle, pour continuer ce fil.',
+    /** The same chip where nobody here may turn it on (a paired device, the admin policy). */
+    threadOffLocked: '{provider} est désactivé sur cette machine. Choisissez un autre modèle pour continuer ce fil.',
     defaultModel: 'Modèle par défaut',
     checkUpdates: 'Rechercher des mises à jour',
     updating: 'Mise à jour en cours'

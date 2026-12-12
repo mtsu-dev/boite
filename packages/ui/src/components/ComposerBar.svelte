@@ -1,7 +1,6 @@
 <script lang="ts">
   import { ArrowUp, LoaderCircle, Mic, MicOff, Square } from '@lucide/svelte';
   import { tick } from 'svelte';
-  import { MediaQuery } from 'svelte/reactivity';
   import { effectiveCompaction, type AgentSelection, type PermissionMode, type PermissionRequest, type ProviderSummary, type QuestionRequest } from '@boite/contracts';
   import { formatTokens, providerName } from '../lib/format';
   import { confirm } from '../lib/confirm.svelte';
@@ -25,7 +24,6 @@
   import { linuxShell } from '../lib/shell-platform';
   import { contextLevel, contextPercent } from '../lib/tokens';
   import { speedControl } from '../lib/model-speeds';
-  import { desktopSettings, settingsDestination } from '../lib/settings-tabs';
   import { machineAway } from '../lib/machine-away';
   import { declineHint } from '../lib/composer-placeholder';
   import { repliesOf } from '../lib/question-reply.svelte';
@@ -161,13 +159,6 @@
     const entry = store.openThread ? store.providerOf(store.openThread.providerId) : null;
     return entry && !store.providerOn(entry.id) ? entry : null;
   });
-  /**
-   * Providers is a desktop settings page and the owner's alone. Anywhere else
-   * (a phone-width window, a paired device) the chip is a label: it leads
-   * nowhere, and the sentence behind it is the one a send would answer with.
-   */
-  const phoneWidth = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
-  let providersReachable = $derived(settingsDestination('accounts', null, { owner: store.owner, phone: !desktopSettings(phoneWidth.current) }));
   // One word per mode, one plain line under it, the long sentence on hover.
   // A legacy mode still live (`plan`) keeps its own choice until another is picked.
   let modeChoices = $derived<ModeChoice[]>([...modes, ...modes.includes(displayedMode) ? [] : [displayedMode]]
@@ -340,10 +331,11 @@
       <button type="button" class="ui-chip signed-out" data-testid="composer-reconnect" data-preload-view="connect" title={fill(strings.connect.signedOut, { provider: provider?.name ?? '' })} onclick={() => store.openConnect(signedOut.providerId, signedOut.id)}><span class="ui-label">{strings.connect.reconnect}</span></button>
     {/if}
     {#if providerOff}
-      {@const sentence = fill(strings.providerSettings.threadOff, { provider: providerOff.name })}
-      {#if providersReachable}
-        <button type="button" class="ui-chip signed-out" data-testid="composer-provider-off" title={sentence} aria-label={sentence} onclick={() => store.showSettings('accounts')}><span class="ui-label">{strings.providerSettings.off}</span></button>
+      <!-- The owner turns it back on from here; anyone else, or a provider the admin policy keeps off, picks another model in the chip. -->
+      {#if store.owner && !providerOff.policy}
+        <button type="button" class="ui-chip signed-out" data-testid="composer-provider-off" title={fill(strings.providerSettings.threadOff, { provider: providerOff.name })} onclick={() => void store.setProviderEnabled(providerOff.id, true)}><span class="ui-label">{strings.providerSettings.turnOn}</span></button>
       {:else}
+        {@const sentence = fill(strings.providerSettings.threadOffLocked, { provider: providerOff.name })}
         <span class="ui-chip signed-out" data-testid="composer-provider-off" title={sentence} aria-label={sentence}><span class="ui-label">{strings.providerSettings.off}</span></span>
       {/if}
     {/if}
