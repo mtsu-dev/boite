@@ -351,9 +351,13 @@ export async function workspaceRoot(cwd: string): Promise<string> { return realp
 
 export interface FileChange { name: string; before?: FileEntry; after?: FileEntry }
 
-/** The first file of `changes` that no longer holds its `after` state, or null when each still does. */
+/** The first file of `changes` that no longer holds its `after` state, or null when each still does. A file that can no longer be read (now a link, a pipe, refused) has changed too. */
 export async function firstChanged(root: string, changes: readonly FileChange[]): Promise<string | null> {
-  for (const change of changes) if (!same((await readEntry(await checkedPath(root, change.name)))?.entry, change.after)) return change.name;
+  for (const change of changes) {
+    let entry: FileEntry | undefined;
+    try { entry = (await readEntry(await checkedPath(root, change.name)))?.entry; } catch { return change.name; }
+    if (!same(entry, change.after)) return change.name;
+  }
   return null;
 }
 

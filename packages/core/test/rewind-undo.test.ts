@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { CoreClient } from '../src/client.ts';
@@ -110,6 +110,13 @@ test('the next send, a rewind without keep and a file changed since end the way 
   // Nothing was written: the file and the thread stay as they were.
   expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toBe('edited by hand');
   expect(texts().filter(text => text.startsWith('user:'))).toEqual(['user: first', 'user: other']);
+  if (process.platform !== 'win32') {
+    // A file that became something it cannot read (here a pipe) has changed too, and says so by name.
+    await rm(join(cwd, 'app.ts'));
+    Bun.spawnSync(['mkfifo', join(cwd, 'app.ts')]);
+    expect(await thrown(client.call('threads.unrewind', { threadId, messageId }))).toThrow('app.ts changed since the undo');
+    await rm(join(cwd, 'app.ts'));
+  }
   // Put back as the undo left it, the exchange comes back.
   await writeFile(join(cwd, 'app.ts'), 'other');
   await client.call('threads.unrewind', { threadId, messageId });
