@@ -452,3 +452,17 @@ test('Rename opens a mochi\'s settings with its name selected, ready to type ove
   expect(document.activeElement).toBe(name);
   expect([name.selectionStart, name.selectionEnd]).toEqual([0, 3]);
 });
+
+test('the New mochi form names this computer as the rest of the app does, not by its default label', async () => {
+  // An instance, as a real store: the form's state keeps it as it is, unproxied.
+  const store = Object.assign(new (class {})(), { accounts: [], providerOf: () => undefined, projects: [], connection: 'ready', localCore: true, core: { hostname: 'desk-pc' } });
+  const { view } = viewOf(profile, store);
+  workspace.machines = [{ id: 'local', label: strings.machines.local, store: store as unknown as Store }];
+  try {
+    mounted = mount(AgentEditor, { target: document.body, props: { view, record: null, embedded: true, ondone() {}, oncancel() {} } });
+    await settle();
+    const field = document.querySelector('[data-testid="agent-machine"]')!.textContent!;
+    expect(field).toContain('desk-pc');
+    expect(field).not.toContain(strings.machines.local);
+  } finally { workspace.machines = []; }
+});

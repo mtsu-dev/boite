@@ -12,7 +12,7 @@
   import { openAgent, resetBuiltin, type AgentsView } from '../../lib/agents.svelte';
   import type { Store } from '../../lib/store.svelte';
   import type { MenuItem } from '../../lib/menu';
-  import { machineName, workspace } from '../../lib/workspace.svelte';
+  import { listedName, machineName, workspace } from '../../lib/workspace.svelte';
   import { botsHost } from '../../lib/operator';
   import ModelPicker from '../ModelPicker.svelte';
   import EffortSlider from '../EffortSlider.svelte';
@@ -115,7 +115,7 @@
   const hostItems = $derived<MenuItem[]>(workspace.machines.map(m => {
     const offline = m.store.connection !== 'ready';
     const usable = !offline && m.store.owner;
-    return { id: m.id, label: m.label, checked: m.store === host, radio: true, disabled: !usable, ...(usable ? {} : { hint: offline ? labels.machineOffline : labels.machineNotOwner }) };
+    return { id: m.id, label: listedName(m), checked: m.store === host, radio: true, disabled: !usable, ...(usable ? {} : { hint: offline ? labels.machineOffline : labels.machineNotOwner }) };
   }));
   const busy = $derived(view.pending || moving || saving || importing);
   /** The avatar the form saves: the imported picture, the robot once touched, else what the agent wears. */
@@ -394,10 +394,10 @@
           <div class="agent-row-value">
             {#if workspace.machines.length > 1}
               <Menu placement="bottom" label={labels.machine} items={hostItems} onpick={pickHost} testid="agent-machine">
-                <span class="ui-label">{hostMachine?.label ?? strings.machines.local}</span>
+                <span class="ui-label">{hostMachine ? listedName(hostMachine) : strings.machines.local}</span>
               </Menu>
             {:else}
-              <span class="agent-machine" data-testid="agent-machine">{hostMachine?.label ?? strings.machines.local}</span>
+              <span class="agent-machine" data-testid="agent-machine">{hostMachine ? listedName(hostMachine) : strings.machines.local}</span>
             {/if}
           </div>
         </div>
