@@ -270,7 +270,7 @@ export class DesignStore {
     for (const key of [...this.watchers.keys()]) this.unwatch(key);
   }
 
-  private emitUpdated(cwd: string, threadId: ThreadId, slug: string): void {
+  private emitUpdated(cwd: string, threadId: ThreadId, slug: string, at = Date.now()): void {
     // Cancel only notifications already queued by this write. A subsequent
     // edit from an editor or agent must arrive even in the same millisecond.
     const root = resolveInside(cwd, DESIGN_ROOT, 'design root');
@@ -280,7 +280,6 @@ export class DesignStore {
       clearTimeout(pending);
       entry?.timers.delete(slug);
     }
-    const at = Date.now();
     const threads = new Set(entry?.threads);
     threads.add(threadId);
     for (const id of threads) this.core.bus.emit('design.updated', { threadId: id, slug, at });
@@ -457,7 +456,7 @@ export class DesignStore {
     await writeFile(framePath, STARTER_FRAME_HTML(title), 'utf8');
     const saved = await this.writeDocument(cwd, doc);
     this.watchDir(cwd, params.threadId);
-    this.emitUpdated(cwd, params.threadId, slug);
+    this.emitUpdated(cwd, params.threadId, slug, saved.updatedAt);
     return saved;
   }
 
@@ -489,7 +488,7 @@ export class DesignStore {
       await writeFile(tokPath, params.tokensCss, 'utf8');
     }
     const saved = await this.writeDocument(cwd, params.document);
-    this.emitUpdated(cwd, params.threadId, params.slug);
+    this.emitUpdated(cwd, params.threadId, params.slug, saved.updatedAt);
     return saved;
   }
 
@@ -544,7 +543,7 @@ export class DesignStore {
     }
 
     const saved = await this.writeDocument(cwd, candidateDoc);
-    this.emitUpdated(cwd, params.threadId, params.slug);
+    this.emitUpdated(cwd, params.threadId, params.slug, saved.updatedAt);
     return saved;
   }
 
@@ -573,7 +572,7 @@ export class DesignStore {
       const target = resolveInside(cwd, `${DESIGN_ROOT}/${params.slug}/${existing.file}`, 'frame file');
       if (existsSync(target.absolute)) await rm(target.absolute, { force: true });
     }
-    this.emitUpdated(cwd, params.threadId, params.slug);
+    this.emitUpdated(cwd, params.threadId, params.slug, saved.updatedAt);
     return saved;
   }
 
@@ -630,7 +629,7 @@ export class DesignStore {
     }
 
     const saved = await this.writeDocument(cwd, { ...doc, annotations });
-    this.emitUpdated(cwd, params.threadId, params.slug);
+    this.emitUpdated(cwd, params.threadId, params.slug, saved.updatedAt);
     return saved;
   }
 
@@ -697,7 +696,7 @@ export class DesignStore {
 
     const saved = await this.writeDocument(cwd, doc);
     this.watchDir(cwd, threadId);
-    this.emitUpdated(cwd, threadId, slug);
+    this.emitUpdated(cwd, threadId, slug, saved.updatedAt);
     return {
       document: saved,
       framesImported: saved.frames.length,
@@ -716,8 +715,8 @@ export class DesignStore {
       const doc = await this.readDocument(cwd, slug);
       const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/${doc.tokensFile}`);
       await writeFile(tokPath, result.tokensCss, 'utf8');
-      await this.writeDocument(cwd, doc);
-      this.emitUpdated(cwd, params.threadId, slug);
+      const saved = await this.writeDocument(cwd, doc);
+      this.emitUpdated(cwd, params.threadId, slug, saved.updatedAt);
     });
     return result;
   }

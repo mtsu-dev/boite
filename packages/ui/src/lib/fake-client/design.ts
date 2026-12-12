@@ -494,7 +494,7 @@ export function designMethods(ctx: FakeContext) {
         if (!found) throw ctx.notFound('design', params.slug);
         found.tokensCss = DEMO_TOKENS;
         found.document.updatedAt = Math.max(ctx.now(), found.document.updatedAt + 1);
-        ctx.emitToThread(params.threadId, 'design.updated', { threadId: params.threadId, slug: params.slug, at: ctx.now() });
+        ctx.emitToThread(params.threadId, 'design.updated', { threadId: params.threadId, slug: params.slug, at: found.document.updatedAt });
       }
       return {
         tokensCss: DEMO_TOKENS,

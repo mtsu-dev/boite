@@ -81,6 +81,8 @@ export const fr: Translation = {
     editPadding: 'Marges internes',
     editGap: 'Espacement',
     editRadius: 'Rayon',
+    editContrastLow: 'Faible',
+    editInterrupted: 'Le design a changé pendant la modification. Vérifiez la dernière version et réessayez.',
     editContrast: 'Contraste',
     editDuplicate: 'Dupliquer',
     editDelete: 'Supprimer',

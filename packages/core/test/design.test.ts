@@ -433,9 +433,14 @@ describe('design store, validation and fs.watch', () => {
   test('emits design.updated when a frame HTML file is edited directly on disk', async () => {
     const client = await harness.connect();
     const seen: string[] = [];
-    client.on('design.updated', (ev) => { if (ev.disk) seen.push(ev.slug); });
+    let revision: number | undefined;
+    client.on('design.updated', ev => {
+      if (ev.disk) seen.push(ev.slug);
+      else revision = ev.at;
+    });
     await client.call('threads.subscribe', { threadId });
     const created = await client.call('design.create', { threadId, slug: 'live-watch', title: 'Live Watch' });
+    expect(revision).toBe(created.updatedAt);
     // Calling design.get arms the watcher for this slug.
     await client.call('design.get', { threadId, slug: 'live-watch' });
     seen.length = 0; // Ignore the notification from create itself.

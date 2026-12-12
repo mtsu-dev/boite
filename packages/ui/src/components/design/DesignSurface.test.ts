@@ -253,6 +253,92 @@ test('tweak drag updates live without reloading srcdoc and commit persists clean
   }
 });
 
+test('a slow save keeps the next edit and still observes a peer update immediately afterward', async () => {
+  const ctx = await setup();
+  const target = { threadId: 't-trace', slug: 'onboarding-flow' };
+  const now = Date.now;
+  const clock = vi.spyOn(Date, 'now');
+  try {
+    await vi.waitFor(() => expect(document.querySelector('.range-row input')).not.toBeNull());
+    const slider = document.querySelector<HTMLInputElement>('.range-row input')!;
+    const change = (value: string) => {
+      slider.value = value;
+      slider.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    change('17');
+    await Promise.resolve(); // The first save has dispatched and is awaiting the response.
+    change('24');
+    clock.mockImplementation(() => now() + 2000);
+    await vi.waitFor(async () => {
+      const current = await ctx.client.call('design.get', target);
+      expect(current.document.tweaks.find(t => t.kind === 'range')?.value).toBe('24px');
+    });
+    const { document: saved } = await ctx.client.call('design.get', target);
+    await ctx.client.call('design.save', { ...target, document: { ...saved, tweaks: [] } });
+    await vi.waitFor(() => expect(document.querySelector('.range-row')).toBeNull());
+  } finally { clock.mockRestore(); await ctx.cleanup(); }
+});
+
+test('extraction announces the exact saved revision even when the clock stands still', async () => {
+  const ctx = await setup();
+  const target = { threadId: 't-trace', slug: 'onboarding-flow' };
+  let at: number | undefined;
+  const off = ctx.client.on('design.updated', ev => { at = ev.at; });
+  try {
+    await ctx.client.call('design.extractSystem', target);
+    await ctx.client.call('design.extractSystem', target);
+    const saved = await ctx.client.call('design.get', target);
+    expect(at).toBe(saved.document.updatedAt);
+  } finally { off(); await ctx.cleanup(); }
+});
+
+test('a toggle authored as true switches off on the first click', async () => {
+  const ctx = await setup();
+  const target = { threadId: 't-trace', slug: 'onboarding-flow' };
+  try {
+    const { document: doc } = await ctx.client.call('design.get', target);
+    doc.tweaks = [{ id: 'visible', label: 'Visible', kind: 'toggle', value: 'true', variable: '--visible' }];
+    await ctx.client.call('design.save', { ...target, document: doc });
+    await vi.waitFor(() => expect(document.querySelector('.choice.active')).not.toBeNull());
+    document.querySelector<HTMLButtonElement>('.choice.active')!.click();
+    await vi.waitFor(async () => {
+      const saved = await ctx.client.call('design.get', target);
+      expect(saved.document.tweaks[0]?.value).toBe('0');
+    });
+    expect(document.querySelector('.choice.active')).toBeNull();
+  } finally { await ctx.cleanup(); }
+});
+
+test.each([
+  ['rgba(0, 0, 0, 0)', null],
+  ['rgba(0, 0, 0, 0.5)', null],
+  ['rgb(20, 20, 20)', 'Faible'],
+  ['rgba(255, 255, 255, 1)', 'AA'],
+])('the French inspector only rates opaque backgrounds (%s)', async (backgroundColor, rating) => {
+  const ctx = await setup();
+  const locale = localeSetting();
+  try {
+    await setLocaleSetting('fr');
+    await vi.waitFor(() => expect(document.querySelector('.ab-stage iframe')).not.toBeNull());
+    const iframe = document.querySelector<HTMLIFrameElement>('.ab-stage iframe')!;
+    const nonce = /"nonce":"([^"]+)"/.exec(iframe.srcdoc)![1]!;
+    window.dispatchEvent(new MessageEvent('message', {
+      source: iframe.contentWindow, data: {
+        channel: 'boite-design-bridge', nonce, frameId: 'desktop', type: 'selected', selector: 'h1',
+        styles: { color: 'rgb(25, 25, 25)', backgroundColor }, bounds: { x: 0, y: 0, width: 10, height: 10 },
+      },
+    }));
+    flushSync();
+    expect(document.querySelector('.el-sel')?.textContent).toBe('h1');
+    const pill = document.querySelector('.contrast-pill');
+    if (rating) expect(pill?.textContent).toContain(rating);
+    else {
+      expect(pill).toBeNull();
+      expect(document.querySelector<HTMLElement>('.two-col label:last-child .swatch')?.style.backgroundColor).toBe(backgroundColor);
+    }
+  } finally { await setLocaleSetting(locale); await ctx.cleanup(); }
+});
+
 test('live iframe edit persists without reload, then undo and redo restore the saved HTML', async () => {
   const ctx = await setup(1200);
   try {

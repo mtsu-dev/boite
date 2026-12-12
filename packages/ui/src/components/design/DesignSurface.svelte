@@ -20,7 +20,7 @@
     type DesignBridgeMode,
     type SelectedElementInfo
   } from '../../lib/design/frame-doc';
-  import { buildPresetFrame, designPinsToReferences, fileToImportSource, nextDuplicateFrameId } from '../../lib/design/io';
+  import { buildPresetFrame, DesignEditQueue, designPinsToReferences, fileToImportSource, nextDuplicateFrameId } from '../../lib/design/io';
   import { framesBounds } from '../../lib/design/view';
   import { previewReferenceLabel } from '../../lib/preview-comments';
   import type { BoundPanel, Surface } from '../../lib/right-panel.svelte';
@@ -51,7 +51,7 @@
   const iframes = new Map<string, HTMLIFrameElement>();
   const iframeListeners = new Map<string, { el: HTMLIFrameElement; fn: () => void }>();
   const frameNonces = new Map<string, string>();
-  let suppressUpdatedUntil = 0;
+  let edits = new DesignEditQueue();
 
   function nonceFor(frameId: string): string {
     let n = frameNonces.get(frameId);
@@ -111,7 +111,6 @@
   let invK = $derived(Math.min(4.5, Math.max(0.75, 1 / Math.max(0.15, cam.view.k))));
 
   let httpOrigin = $derived(store.endpointUrl ?? '');
-  let loadId = 0;
 
   let srcdocs = $derived.by(() => {
     if (!bundle) return {} as Record<string, string>;
@@ -268,8 +267,9 @@
     const client = store.client;
     const tid = threadId;
     if (!client || !tid) { loading = false; return; }
-    const request = ++loadId;
-    const stale = () => request !== loadId || client !== store.client || tid !== threadId;
+    const request = new DesignEditQueue();
+    edits = request;
+    const stale = () => request !== edits || client !== store.client || tid !== threadId;
     loading = !bundle;
     error = null;
     try {
@@ -335,8 +335,9 @@
     const tid = threadId;
     if (!client || !tid) return;
     return client.on('design.updated', (ev) => {
-      if (ev.threadId !== tid || (!ev.disk && Date.now() < suppressUpdatedUntil)) return;
+      if (ev.threadId !== tid) return;
       const activeSlug = untrack(() => bundle?.document.slug);
+      if (activeSlug === ev.slug && !ev.disk && edits.defer(ev.at)) return;
       if (!activeSlug || activeSlug === ev.slug) void loadListAndOpen(ev.slug);
       else void client.call('design.list', { threadId: tid }).then((l) => (summaries = l)).catch(() => undefined);
     });
@@ -391,29 +392,27 @@
     return () => window.removeEventListener('message', onMessage);
   });
 
-  // Keep rapid edits in order so each save uses its predecessor's revision.
-  let pendingEdit = Promise.resolve();
-  function queueEdit(write: (current: DesignDocument) => Promise<DesignDocument>): Promise<void> {
-    const generation = loadId;
+  function queueEdit(write: (current: DesignDocument) => Promise<DesignDocument>, onSaved?: () => void): Promise<void> {
+    const queue = edits;
     const tid = threadId;
-    const active = () => generation === loadId && tid === threadId;
-    suppressUpdatedUntil = Date.now() + 800;
-    pendingEdit = pendingEdit.then(async () => {
-      if (!active() || !bundle) return;
+    const client = store.client;
+    const slug = bundle?.document.slug;
+    const active = () => queue === edits && tid === threadId && client === store.client && slug === bundle?.document.slug;
+    return queue.run(async () => {
+      if (!active() || !bundle) return showError(strings.design.editInterrupted);
       const before = bundle.document;
       try {
-        suppressUpdatedUntil = Date.now() + 800;
         const saved = await write(before);
-        if (!active() || !bundle || bundle.document.updatedAt !== before.updatedAt) return;
+        if (!active() || !bundle || bundle.document.updatedAt !== before.updatedAt) return showError(strings.design.editInterrupted);
         const { frames, tweaks } = bundle.document;
         bundle.document = { ...saved, ...(frames !== before.frames && { frames }), ...(tweaks !== before.tweaks && { tweaks }) };
+        onSaved?.();
+        return saved.updatedAt;
       } catch (err) {
-        if (!active()) return;
-        await loadListAndOpen(before.slug);
+        if (active()) await loadListAndOpen(before.slug);
         showError(err);
       }
-    });
-    return pendingEdit;
+    }, () => { if (active()) void loadListAndOpen(bundle?.document.slug); });
   }
 
   async function saveDocument(nextDoc: DesignDocument): Promise<void> {
@@ -575,20 +574,16 @@
   }
 
   async function annotate(change: Omit<DesignRpcMethods['design.annotate']['params'], 'threadId' | 'slug'>): Promise<void> {
-    if (!store.client || !threadId || !doc) return;
-    const slug = doc.slug;
+    const client = store.client;
     const tid = threadId;
-    suppressUpdatedUntil = Date.now() + 800;
-    try {
-      const next = await store.client.call('design.annotate', { threadId: tid, slug, ...change });
-      if (threadId !== tid || bundle?.document.slug !== slug) return;
-      bundle = { ...bundle, document: next };
+    if (!client || !tid || !doc) return;
+    await queueEdit(({ slug }) => client.call('design.annotate', { threadId: tid, slug, ...change }), () => {
       if (change.annotation) {
         pendingPin = null;
         inspectorOpen = true;
         inspectorTab = 'pins';
       }
-    } catch (err) { showError(err); }
+    });
   }
 
   function submitPendingPin(text: string): void {

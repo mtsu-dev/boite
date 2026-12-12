@@ -79,6 +79,8 @@ export const strings = {
     editPadding: 'Padding',
     editGap: 'Gap',
     editRadius: 'Corner radius',
+    editContrastLow: 'Low',
+    editInterrupted: 'The design changed before the edit finished. Check the latest version and retry.',
     editContrast: 'Contrast',
     editDuplicate: 'Duplicate',
     editDelete: 'Delete',

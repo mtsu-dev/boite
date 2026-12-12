@@ -19,6 +19,10 @@ the arrows at the bottom to switch screens.
 | Draw (D) | Draw a stroke and add a comment to it. |
 | Direct edit (E) | Select text or change the selected element in the inspector. |
 
+In Direct edit, the inspector shows a contrast ratio for opaque text on an
+opaque background. It leaves out the ratio when either color is transparent
+because the layers underneath affect the result.
+
 Open Pins in the inspector to review, resolve or reopen comments. Attach the
 open pins to your message to put cards above the text box. Click a card to
 preview the comment and its location, or use its close button to remove it.

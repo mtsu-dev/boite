@@ -53,6 +53,11 @@
     onclose?: () => void;
   } = $props();
 
+  const colorFields = [
+    ['color', 'editColor', '--color-foreground'],
+    ['backgroundColor', 'editBackground', '--color-background']
+  ] as const;
+
   const textFields = [
     ['fontSize', 'editFontSize'],
     ['fontWeight', 'editFontWeight'],
@@ -76,7 +81,7 @@
   function rgbToHex(cssColor: string): string | null {
     const hex = normalizeHex(cssColor);
     if (hex) return hex;
-    const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(cssColor);
+    const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*1(?:\.0+)?)?\s*\)$/.exec(cssColor);
     if (!m) return null;
     const toHex = (s: string) => Math.max(0, Math.min(255, Number(s))).toString(16).padStart(2, '0');
     return `#${toHex(m[1]!)}${toHex(m[2]!)}${toHex(m[3]!)}`;
@@ -188,12 +193,13 @@
                   {/each}
                 </div>
               {:else}
+                {@const enabled = currentVal === '1' || currentVal === 'true'}
                 <button
                   type="button"
                   class="choice"
-                  class:active={currentVal === '1' || currentVal === 'true'}
+                  class:active={enabled}
                   disabled={!owner}
-                  onclick={() => ontweak(tweak, currentVal === '1' ? '0' : '1', true)}
+                  onclick={() => ontweak(tweak, enabled ? '0' : '1', true)}
                 >
                   {currentVal}
                 </button>
@@ -225,7 +231,7 @@
         {#if contrastRatio !== null}
           <div class="contrast-pill" class:pass={contrastRatio >= 4.5} class:warn={contrastRatio < 4.5}>
             <span>{strings.design.editContrast}</span>
-            <strong>{contrastRatio.toFixed(1)}:1 {contrastRatio >= 4.5 ? 'AA' : 'Low'}</strong>
+            <strong>{contrastRatio.toFixed(1)}:1 {contrastRatio >= 4.5 ? 'AA' : strings.design.editContrastLow}</strong>
           </div>
         {/if}
 
@@ -240,24 +246,22 @@
         </label>
 
         <div class="two-col">
-          <label class="field">
-            <span>{strings.design.editColor}</span>
-            <input
-              type="color"
-              value={rgbToHex(selectedElement.styles.color) ?? resolveTokenHex('--color-foreground')}
-              oninput={(e) => onpatchstyle('color', (e.currentTarget as HTMLInputElement).value, false)}
-              onchange={(e) => onpatchstyle('color', (e.currentTarget as HTMLInputElement).value, true)}
-            />
-          </label>
-          <label class="field">
-            <span>{strings.design.editBackground}</span>
-            <input
-              type="color"
-              value={rgbToHex(selectedElement.styles.backgroundColor) ?? resolveTokenHex('--color-background')}
-              oninput={(e) => onpatchstyle('backgroundColor', (e.currentTarget as HTMLInputElement).value, false)}
-              onchange={(e) => onpatchstyle('backgroundColor', (e.currentTarget as HTMLInputElement).value, true)}
-            />
-          </label>
+          {#each colorFields as [property, label, fallback]}
+            {@const color = selectedElement.styles[property]}
+            <label class="field">
+              <span>{strings.design[label]}</span>
+              <span class="swatch-grid">
+                <span class="swatch" style:background-color={color}>
+                  <input
+                    type="color"
+                    value={rgbToHex(color) ?? resolveTokenHex(fallback)}
+                    oninput={(e) => onpatchstyle(property, e.currentTarget.value, false)}
+                    onchange={(e) => onpatchstyle(property, e.currentTarget.value, true)}
+                  />
+                </span>
+              </span>
+            </label>
+          {/each}
         </div>
 
         <div class="two-col">
@@ -531,6 +535,17 @@
     background: transparent;
     cursor: pointer;
   }
+
+  .swatch-grid {
+    width: fit-content;
+    overflow: hidden;
+    background: repeating-conic-gradient(var(--color-border) 0 25%, var(--color-background) 0 50%) 0 0 / 8px 8px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+  }
+  .swatch { display: block; }
+  .swatch-grid:focus-within { outline: 2px solid var(--color-accent); }
+  .swatch input { display: block; opacity: 0; }
 
   input[type='range'] {
     flex: 1;

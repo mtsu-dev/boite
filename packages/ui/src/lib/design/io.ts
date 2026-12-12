@@ -1,7 +1,37 @@
-/** Pure helpers for DesignSurface: dropped file parsing, starter frames, and pin feedback prompts. */
+/** Design canvas edits, dropped file parsing, starter frames and pin feedback. */
 import { DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_IMPORT_MAX_BYTES, type DesignDevice, type DesignDocument, type DesignFrame, type DesignImportSource, type PreviewReference } from '@boite/contracts';
 
 import { strings } from '../strings';
+
+// The core announces a revision before the RPC returns. Hold those events
+// until the queue drains, then reload only if another writer also saved.
+export class DesignEditQueue {
+  private tail = Promise.resolve();
+  private pending = 0;
+  private updates = new Set<number>();
+
+  defer(at: number): boolean {
+    if (!this.pending) return false;
+    this.updates.add(at);
+    return true;
+  }
+
+  run(write: () => Promise<number | void>, refresh: () => void): Promise<void> {
+    this.pending++;
+    this.tail = this.tail.then(async () => {
+      try {
+        const revision = await write();
+        if (revision !== undefined) this.updates.delete(revision);
+      } finally {
+        if (--this.pending === 0 && this.updates.size) {
+          this.updates.clear();
+          refresh();
+        }
+      }
+    });
+    return this.tail;
+  }
+}
 
 function bytesToBase64(bytes: Uint8Array): string {
   let bin = '';

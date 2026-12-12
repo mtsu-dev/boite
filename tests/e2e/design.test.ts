@@ -70,6 +70,7 @@ async function exerciseCanvas() {
   await page.waitFor(`!document.querySelector('${shield}')`);
   await gesture('[data-frame-id="desktop"] iframe');
   await page.waitFor(`document.querySelector('${id('design-inspector')} .el-sel')?.textContent`);
+  await capture('design-inspector-desktop.png');
   await page.click(id('design-tool-select'));
 }
 
