@@ -159,8 +159,8 @@ failures and News from Boite too.
 
 Press Ctrl+K (Cmd+K on Mac). On a phone, tap the magnifying glass in the
 thread list or Activity and choose Search all: what you typed there is the
-first search. Search by thread title, project, model,
-branch or pull request number. For example,
+first search, or tap the three dots in a conversation, then Search all.
+Search by thread title, project, model, branch or pull request number. For example,
 type `opus orchard` to find Orchard conversations that used Opus.
 You can type right after the shortcut: the keys go to the search, not to
 the message box, even while it opens.

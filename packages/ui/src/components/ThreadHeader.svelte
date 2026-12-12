@@ -3,7 +3,7 @@
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { Bot, ChevronDown, Ellipsis, FolderInput, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, MessagesSquare, Search, UsersRound, VenetianMask } from '@lucide/svelte';
+  import { Bot, ChevronDown, Ellipsis, FolderInput, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, MessagesSquare, Search, TextSearch, UsersRound, VenetianMask } from '@lucide/svelte';
   import { focusOnMount } from '../lib/actions';
   import { needsAnAI } from '../lib/first-run';
   import { contextMenu } from '../lib/context-menu.svelte';
@@ -150,11 +150,12 @@
     ];
   });
 
-  /** The view's own tool, first on the menu. A phone has no Ctrl+F: this row is its way to the find bar. */
+  /** The view's own tool, first on the menu. A phone has no Ctrl+F or Ctrl+K: these rows are its way to the find bar and the palette. */
   /** A thread that handed work out also opens its Subagents tab from here, as from the button beside Stop. */
   let handedOut = $derived(!!thread && (store.threads.some(row => row.parentThreadId === thread.id) || store.workflowsOf(thread.id).length > 0));
   let tools = $derived.by((): MenuItem[] => thread ? [
     { id: 'find', preload: 'find', label: strings.palette.find, glyph: Search },
+    ...(mobile.current ? [{ id: 'palette', preload: 'palette', label: strings.palette.searchAll, glyph: TextSearch }] : []),
     ...(handedOut ? [{ id: 'subagents', label: strings.delegation.showTeam, glyph: UsersRound }] : [])
   ] : []);
   /**
@@ -177,6 +178,7 @@
     else if (action === 'thread-pr' && pullRequest) void openExternal(pullRequest.url);
     else if (action.startsWith('watch:')) void store.unwatchPullRequest(open.id, action.slice('watch:'.length));
     else if (action === 'subagents') store.showTeam();
+    else if (action === 'palette') store.paletteOpen = true;
     else if (action === 'find') {
       store.findOpen = true;
       store.findRequest += 1;
