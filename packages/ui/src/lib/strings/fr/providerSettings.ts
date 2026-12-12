@@ -3,7 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
   providerSettings: {
     heading: 'Fournisseurs',
-    intro: 'Un agent déjà connecté sur cet ordinateur est repris tout seul.',
+    intro: "Un agent est le programme d'IA qui travaille dans vos conversations, comme Claude Code ou Codex ; chaque fournisseur ici en apporte un. Un agent déjà connecté sur cet ordinateur est repris tout seul.",
     step: {
       installing: 'Installation',
       install: 'Pas installé',
@@ -51,7 +51,7 @@ export const fr: Translation = {
     accounts: 'Comptes',
     installation: 'Installation',
     managedCopy: 'Copie de Boite',
-    addHeading: 'Ajouter un fournisseur',
+    addHeading: 'Ajouter un agent',
     offHeading: 'Désactivés',
     off: 'Désactivé',
     experimental: 'Expérimental',

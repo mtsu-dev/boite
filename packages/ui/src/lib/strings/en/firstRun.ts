@@ -15,7 +15,7 @@ export const strings = {
     agents: 'Agents',
     /** The three steps a first run shows, the first one to take now. */
     steps: 'Getting started',
-    stepConnect: 'Connect an AI you already use',
+    stepConnect: 'Connect an agent you already use',
     stepProject: 'Open a project folder',
     stepTask: 'Describe a task, the agent does it',
     /** An agent whose program is already on this machine. */

@@ -1,7 +1,7 @@
 # First steps
 
 The first time Boite opens, a short tour sets it up with you. This page walks
-through the tour, the language and appearance settings, connecting an AI,
+through the tour, the language and appearance settings, connecting an agent,
 opening a project and sending your first message.
 
 ## The tour
@@ -96,13 +96,14 @@ turned on in your system settings, the button is greyed and does nothing.
 To hide the button, turn off Whip in Settings, Appearance. The switch belongs
 to this device.
 
-## Connect an AI
+## Connect an agent
 
-Boite runs an agent you already pay for. An agent already signed in on this
-computer is picked up on its own.
+An agent is the AI program that works in your conversations, such as Claude
+Code or Codex. Boite runs one you already pay for. An agent already signed in
+on this computer is picked up on its own.
 
 1. With nothing connected, the model chip under the message box reads Connect
-   an AI. Press it.
+   an agent. Press it.
 2. Pick your agent. Claude and Codex come first; the rest are under Other
    agents.
 3. When Boite can download the agent, press Install followed by its name. It
@@ -118,7 +119,7 @@ OpenCode skips the sign-in: once installed it reads ready on its free models,
 and a new conversation opens on it. Sign in for more models lets you add your
 own plan or key later.
 
-A device not connected as the owner shows No AI connected instead: connect
+A device not connected as the owner shows No agent connected instead: connect
 the agent from the computer that runs Boite. [Supported agents](supported-agents.md) lists every
 agent and [accounts](accounts.md) covers several accounts.
 

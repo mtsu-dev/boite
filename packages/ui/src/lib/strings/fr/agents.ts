@@ -338,7 +338,7 @@ export const fr: Translation = {
     list: 'Tous les mochis', edit: 'Modifier', remove: 'Supprimer',
     search: 'Rechercher',
     name: 'Nom', domain: 'Rôle', identityHint: 'Changer de modèle conserve son identité et sa mémoire.',
-    model: 'Modèle et compte', noAccount: 'Ajoutez un compte fournisseur dans les réglages avant de créer un mochi.', permissions: 'Permissions',
+    model: 'Modèle et compte', noAccount: 'Connectez un agent dans Réglages, Fournisseurs avant de créer un mochi.', permissions: 'Permissions',
     noApprovals: 'Ce fournisseur ne permet pas de valider les outils en direct. Ses permissions de lancement s’appliquent.',
     paused: 'En pause', pause: 'Mettre en pause', resume: 'Reprendre', archive: 'Archiver', active: 'Actif', archived: 'Archivé',
     archiveTitle: 'Archiver "{name}" ?', archiveBody: 'L’archivage arrête ce mochi et le retire de la liste. Sa conversation reste lisible dans Conversations archivées, dans Réglages, Général, où Restaurer le ramène. Saisissez son nom actuel exactement pour confirmer.', archiveName: 'Nom du mochi',

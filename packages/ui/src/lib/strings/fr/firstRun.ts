@@ -13,7 +13,7 @@ export const fr: Translation = {
     wideConfirm: 'Ajouter quand même',
     agents: 'Agents',
     steps: 'Pour commencer',
-    stepConnect: 'Connectez une IA que vous utilisez déjà',
+    stepConnect: 'Connectez un agent que vous utilisez déjà',
     stepProject: 'Ouvrez un dossier de projet',
     stepTask: 'Décrivez une tâche, l\'agent s\'en charge',
     installed: 'Installé',

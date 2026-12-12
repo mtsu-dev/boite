@@ -184,7 +184,7 @@ export const strings = {
     model: 'Model',
     unavailable: 'not installed',
     noAccount: 'no account',
-    noProvider: 'No AI connected',
+    noProvider: 'No agent connected',
     /** The draft's worktree switch, off and on. */
     worktree: 'Worktree',
     worktreeOff: 'Start in a git worktree on its own branch',

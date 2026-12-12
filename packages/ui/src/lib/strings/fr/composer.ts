@@ -146,7 +146,7 @@ export const fr: Translation = {
     model: 'Modèle',
     unavailable: 'pas installé',
     noAccount: 'aucun compte',
-    noProvider: 'Aucune IA connectée',
+    noProvider: 'Aucun agent connecté',
     worktree: 'Worktree',
     worktreeOff: 'Démarrer dans un worktree git sur sa propre branche',
     worktreeOn: 'Démarre dans un worktree git sur sa propre branche',

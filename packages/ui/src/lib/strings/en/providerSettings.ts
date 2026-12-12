@@ -1,7 +1,7 @@
 export const strings = {
   providerSettings: {
     heading: 'Providers',
-    intro: 'An agent already signed in on this computer is picked up on its own.',
+    intro: 'An agent is the AI program that works in your conversations, such as Claude Code or Codex; each provider here brings one. An agent already signed in on this computer is picked up on its own.',
     step: {
       installing: 'Installing',
       install: 'Not installed',
@@ -50,7 +50,7 @@ export const strings = {
     accounts: 'Accounts',
     installation: 'Installation',
     managedCopy: "Boite's copy",
-    addHeading: 'Add a provider',
+    addHeading: 'Add an agent',
     offHeading: 'Turned off',
     off: 'Turned off',
     experimental: 'Experimental',

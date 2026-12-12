@@ -147,7 +147,7 @@ test('a machine with no AI shows one action, Connect an AI, and the draft opens 
   await waitFor(() => document.querySelector('[data-testid=connect-dialog]') === null);
   await waitFor(() => document.querySelector('[data-testid=first-run]') === null && document.querySelector('[data-testid=composer-input]') !== null);
   expect(document.querySelector('[data-testid=composer-connect]')).toBeNull();
-  expect(query('[data-testid=composer-picker]').textContent).not.toContain('No AI connected');
+  expect(query('[data-testid=composer-picker]').textContent).not.toContain('No agent connected');
   expect(document.querySelector('[data-testid=draft-project]')).not.toBeNull();
 });
 

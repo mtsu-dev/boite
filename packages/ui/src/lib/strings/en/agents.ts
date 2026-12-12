@@ -378,7 +378,7 @@ export const strings = {
     list: 'All mochis', edit: 'Edit', remove: 'Remove',
     search: 'Search',
     name: 'Name', domain: 'Role', identityHint: 'The identity and memory stay when you change its model.',
-    model: 'Model and account', noAccount: 'Add a provider account in Settings before creating a mochi.', permissions: 'Permissions',
+    model: 'Model and account', noAccount: 'Connect an agent in Settings, Providers before creating a mochi.', permissions: 'Permissions',
     noApprovals: 'This provider has no interactive tool approval channel. Its launch permissions apply.',
     paused: 'Paused', pause: 'Pause', resume: 'Resume', archive: 'Archive', active: 'Active', archived: 'Archived',
     archiveTitle: 'Archive "{name}"?', archiveBody: 'Archiving stops this mochi and removes it from the list. Its conversation stays readable in Archived conversations, in Settings, General, where Restore brings it back. Type its current name exactly to confirm.', archiveName: 'Mochi name',
