@@ -644,3 +644,35 @@ test('Local clicked while the switch to API is still saving wins: its choice sho
   expect(document.querySelector('[data-testid="voice-local"]')?.getAttribute('aria-checked')).toBe('true');
   expect(document.querySelector('[data-testid="voice-provider-groq"]')).toBeNull();
 });
+
+test('Advanced stays as the user left it when the status is read again', async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  try {
+    show(async (method: string) => {
+      if (method === 'speech.status') return status({ ready: true, localReady: true, models: models(['nemotron-streaming']) });
+      if (method === 'speech.config') return { ...config, model: 'nemotron-streaming' };
+      throw new Error(method);
+    });
+    await settle();
+    const advanced = document.querySelector<HTMLDetailsElement>('details.disclosure')!;
+    expect(advanced.open).toBe(false);
+    advanced.open = true;
+    await vi.advanceTimersByTimeAsync(5000);
+    await settle();
+    expect(advanced.open).toBe(true);
+  } finally {
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test('Advanced opens by itself on a model listed there', async () => {
+  show(async (method: string) => {
+    if (method === 'speech.status') return status({ ready: true, localReady: true, models: models(['small-q5_1']) });
+    if (method === 'speech.config') return config;
+    throw new Error(method);
+  });
+  await settle();
+  expect(document.querySelector<HTMLDetailsElement>('details.disclosure')!.open).toBe(true);
+});
