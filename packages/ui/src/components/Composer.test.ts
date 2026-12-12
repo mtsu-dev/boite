@@ -145,7 +145,9 @@ test('preview references remain after refused activity commands and return with 
   await waitFor(() => input().value.endsWith('@Save'));
   input().focus(); press('Enter');
   await waitFor(() => !!store.error?.includes('references cannot be used'));
-  expect(store.composerStates['t-trace']!.previewReferences).toHaveLength(1);
+  // The command left the box as it went; refused, it comes back with its reference.
+  await waitFor(() => store.composerStates['t-trace']!.previewReferences?.length === 1);
+  expect(input().value).toBe('/goal Change the control @Save');
   await send('Change the control @Save');
   expect(store.composerStates['t-trace']!.previewReferences).toEqual([]);
   expect(query('[data-role="user"] [data-testid="preview-reference"]').textContent).toBe('@Save');
@@ -1441,6 +1443,40 @@ test('goal and loop coexist above the composer with expandable agent tasks', asy
   expect(query('[data-testid=thread-activity]').textContent).toContain('Finish the release');
   expect(query('[data-testid=activity-loop]').textContent).toContain('Iteration');
   expect(query('[data-testid=activity-loop] .objective').getAttribute('title')).toBe('Check CI');
+});
+
+test('a /loop leaves the box as it goes: what is typed meanwhile is its own message, and a refused one comes back', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => !store.busy);
+  const client = store.client!;
+  const original = client.call.bind(client);
+  let release: (() => void) | null = null;
+  let refuse = false;
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) => {
+    if (method !== 'threads.activity.set') return original(method as never, params as never);
+    if (refuse) return Promise.reject(new RpcFailure({ code: RpcErrorCode.Refused, message: 'no loop now' }));
+    return new Promise(resolve => { release = () => resolve(original(method as never, params as never)); });
+  }) as typeof client.call);
+  await type('/loop 3 first_loop');
+  press('Enter');
+  await waitFor(() => release !== null);
+  expect(input().value).toBe('');
+  await type('/loop 3 second_loop');
+  press('Enter');
+  await waitFor(() => (store.composerStates['t-trace']?.queued.length ?? 0) === 1);
+  expect(store.composerStates['t-trace']!.queued.map(entry => entry.text)).toEqual(['/loop 3 second_loop']);
+  expect(input().value).toBe('');
+  release!();
+  // Each command is its own loop: the second, queued, never joins the first one's prompt.
+  await waitFor(() => ['first_loop', 'second_loop'].includes(store.openThread?.activity?.loop?.prompt ?? ''));
+  expect(input().value).toBe('');
+  await store.stop();
+  await waitFor(() => !store.busy);
+  store.composerStates['t-trace']!.queued = [];
+  refuse = true;
+  await type('/loop 2 refused');
+  press('Enter');
+  await waitFor(() => input().value === '/loop 2 refused');
 });
 
 test('all queued prompts run together on their thread without reopening it', async ({ app: _app }) => {

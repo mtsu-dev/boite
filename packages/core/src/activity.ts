@@ -308,7 +308,15 @@ export class ActivityStore {
     else { item.status = params.action === 'resume' ? 'active' : 'paused'; item.error = null; if (params.kind === 'goal' && state.goal) { state.goal.dismissed = false; delete state.goal.blocked; } }
     if (params.action === 'remove' || params.action === 'complete') {
       const key = `${params.threadId}:${params.kind}`;
-      this.#generations.set(key, (this.#generations.get(key) ?? 0) + 1);
+      // Removed, a goal or loop also stops the turn it started that still runs or waits: no iteration lands after it.
+      const generation = this.#generations.get(key) ?? 0;
+      const target = this.#core.scheduler.stopTarget(params.threadId);
+      const own = target === undefined ? undefined : this.#ownTurns.get(target);
+      if (params.action === 'remove' && own?.kind === params.kind && own.generation === generation) {
+        this.#core.threads.handoff.recordUserStop(target!);
+        this.#core.scheduler.stop(params.threadId);
+      }
+      this.#generations.set(key, generation + 1);
       const pending = this.#pendingAttachments(params.threadId);
       delete pending[params.kind];
       this.#saveAttachments(params.threadId, pending);

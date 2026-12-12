@@ -108,6 +108,24 @@ test('while a loop turn runs, the bar holds the one Stop: the loop pauses and th
   expect(call).toHaveBeenCalledWith('threads.activity.control', { threadId: 'thread', kind: 'loop', action: 'pause' });
 });
 
+test('the X on a loop whose turn runs stops that turn as it takes the loop off the bar', async () => {
+  const loop = { prompt: 'tick', intervalMs: 5000, maxIterations: null, status: 'active' as const, iterations: 8, nextRunAt: null, error: null, history: [] };
+  const store = new Store();
+  store.connection = 'ready';
+  vi.spyOn(store, 'busy', 'get').mockReturnValue(true);
+  store.openThread = { id: 'thread', activity: { goal: null, tasks: [], loop } } as unknown as Thread;
+  view = mount(ThreadActivityView, { target: document.body, props: { store } });
+  flushSync();
+  const call = vi.fn().mockResolvedValue({ goal: null, tasks: [], loop: { ...loop, status: 'paused' } });
+  vi.spyOn(store, 'client', 'get').mockReturnValue({ call } as unknown as Store['client']);
+  const stop = vi.spyOn(store, 'stop').mockResolvedValue(undefined);
+  onTestFinished(() => undo.dismiss());
+  document.querySelector<HTMLButtonElement>('[data-testid=activity-loop] [aria-label=Remove]')!.click();
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  expect(call).toHaveBeenCalledWith('threads.activity.control', { threadId: 'thread', kind: 'loop', action: 'pause' });
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=activity-loop]')).toBeNull());
+});
+
 test('a blocked goal asks for an answer and its reply button focuses the composer', () => {
   const box = document.createElement('textarea');
   box.dataset.testid = 'composer-input';

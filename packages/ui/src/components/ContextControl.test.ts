@@ -171,3 +171,19 @@ test('Tab passes the ring by; Enter opens the details, one Escape shuts them and
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); flushSync();
   expect(trigger.getAttribute('aria-expanded')).toBe('false');
 });
+
+test('an empty meter, unmeasured or compacted, keeps a plain outline and no fill', async ({ ready }) => {
+  const { store } = await ready();
+  await store.open('t-trace');
+  store.openThread!.context = null as never;
+  view = mount(ContextControl, { target: document.body, props: { store } });
+  flushSync();
+  const meter = () => document.querySelector<HTMLElement>('[data-testid="context-meter"]')!;
+  expect(meter().dataset.empty).toBe('true');
+  store.openThread!.context = { tokens: 120_000, window: 200_000, at: 0 };
+  flushSync();
+  expect(meter().dataset.empty).toBeUndefined();
+  store.openThread!.context = { tokens: 120_000, window: 200_000, at: 0, pending: true };
+  flushSync();
+  expect(meter().dataset.empty).toBe('true');
+});

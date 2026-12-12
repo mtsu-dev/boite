@@ -106,22 +106,25 @@
 
   /** A running loop's one Stop: the loop pauses, then its turn stops. The composer shows no Stop of its own meanwhile. */
   let loopTurn = $derived(store.busy && loop?.status === 'active');
-  async function pause(kind: 'goal' | 'loop'): Promise<void> {
+  async function pause(kind: 'goal' | 'loop'): Promise<boolean> {
     const turn = kind === 'loop' && loopTurn;
-    if (await control(kind, 'pause') && turn) await store.stop();
+    if (!await control(kind, 'pause')) return false;
+    if (turn) await store.stop();
+    return true;
   }
 
   /*
-   * Remove waits out its Undo: the goal or loop pauses at once, leaves the bar,
-   * and goes from the machine when the offer expires. Undo brings it back as
-   * it was, running again if it ran.
+   * Remove waits out its Undo: the goal or loop pauses at once, as its pause
+   * button does, stopping a loop's running turn; it leaves the bar and goes
+   * from the machine when the offer expires, which stops a goal's own turn
+   * still running. Undo brings it back as it was, running again if it ran.
    */
   async function remove(kind: 'goal' | 'loop') {
     const thread = store.openThread;
     const entry = thread?.activity?.[kind];
     if (!thread || !entry) return;
     const running = entry.status === 'active';
-    if (running && !await control(kind, 'pause')) return;
+    if (running && !await pause(kind)) return;
     const key = `${thread.id}:${kind}`;
     const shown = () => { removing = removing.filter((item) => item !== key); };
     removing = [...removing, key];

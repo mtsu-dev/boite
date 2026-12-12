@@ -459,8 +459,9 @@
     const finishImageSend = trackImageSend(state, typed, images);
     // The box empties and the prompt joins the timeline now; the core's answer only ticks its receipts. A `/goal` writes no message.
     const local = edited ? edited.local : inputStore.stageSend(inputKey, prompt, images, references);
-    // Undo never brings back a prompt that left.
-    if (local) { emptyBox(state); resetHistory(state); recall = null; requestAnimationFrame(grow); }
+    // Undo never brings back a prompt that left. A `/goal` or `/loop` leaves the box too: what is typed meanwhile is a new message.
+    const command = !edited && !local;
+    if (local || command) { emptyBox(state); resetHistory(state); recall = null; requestAnimationFrame(grow); }
     // A rewind's replacement belongs to the captured thread and machine, even after navigation.
     const accepted = await (editedThread
       ? inputStore.send(prompt, inputKey, images, references)
@@ -474,7 +475,7 @@
       if (state.attachments === images) state.attachments = [];
       if (state.text === '') resetHistory(state);
       state.paused = false;
-    } else if (!accepted && local) { inputStore.unstageSend(local); returnPrompt(state, typed, images, references); }
+    } else if (!accepted && (local || command)) { if (local) inputStore.unstageSend(local); returnPrompt(state, typed, images, references); }
     if (accepted) recall = null;
     requestAnimationFrame(grow);
     state.sending = false;
