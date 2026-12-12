@@ -115,7 +115,14 @@ function createHub(initialSource: PresenceSource | null, onEmpty: () => void): A
     }
   };
   const used = () => use(Date.now());
-  const moved = () => {
+  // WebKit sends a pointermove to a resting pointer whenever the page moves under it (a clock's tick, a
+  // scroll): only a pointer that left its place is use, or a PC left alone over the window never rests.
+  let pointer = '';
+  const moved = (event: Event) => {
+    const { screenX, screenY } = event as MouseEvent;
+    const at = `${screenX},${screenY}`;
+    if (at === pointer) return;
+    pointer = at;
     const now = Date.now();
     if (now - usedAt < POINTER_THROTTLE_MS && allAttentive()) return;
     use(now);
