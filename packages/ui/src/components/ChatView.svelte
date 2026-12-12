@@ -51,6 +51,15 @@
     && (!phone.current || !store.sidebarOpen)
     && !(pinnedQuotas.wantsDock(store) && dockAvailable));
   let discussion = $state<HTMLElement>();
+  /** Ctrl+A with the caret in the conversation takes the conversation alone, not the sidebar and the composer's chips around it. */
+  function selectConversation(event: KeyboardEvent): void {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'a' || event.defaultPrevented) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const selection = getSelection(), anchor = selection?.anchorNode;
+    if (!discussion || !selection || !anchor || !discussion.contains(anchor) || target?.isContentEditable || target?.closest('input, textarea')) return;
+    event.preventDefault();
+    selection.selectAllChildren(discussion);
+  }
   let quotaRoom = $state<HTMLElement>();
   $effect(() => {
     const box = discussion, column = quotaRoom, owner = store;
@@ -126,6 +135,8 @@
     leftFrom = null;
   });
 </script>
+
+<svelte:window onkeydown={selectConversation} />
 
 {#if !thread && !store.draft && store.connection !== 'ready' && store.projects.length === 0}
   <!-- Nothing read yet: the pane waits with the sidebar's list (Sidebar.svelte `loading`) rather than ask to pick from it. -->
