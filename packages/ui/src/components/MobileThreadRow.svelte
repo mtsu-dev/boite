@@ -68,6 +68,8 @@
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
   const place = $derived(placeName(where, bot, thread.projectId !== null));
+  /** The mochi under the title, unless the title already names it, as its own conversation's does. */
+  const named = $derived(bot && bot.name !== thread.title ? bot : null);
   /** A dot when the user must act or a turn failed, the arc for work, each with its word; "Done" for news; the time alone otherwise (ThreadState draws it then). */
   const form = $derived(stateForm(kind));
   const away = $derived(owner.connection !== 'ready');
@@ -82,7 +84,7 @@
   const chip = $derived(out && !placed && !where?.host?.away && form !== 'work');
   /** Under Hidden until later: when the row comes back. */
   const snoozed = $derived(reason === undefined && !thread.archived && thread.snoozedUntil != null ? snoozeBack(thread.snoozedUntil, now) : null);
-  const listLine = $derived(reason === undefined && (!!bot || !!where || chip || !!branch || pullRequest !== null || snoozed !== null));
+  const listLine = $derived(reason === undefined && (!!named || !!where || chip || !!branch || pullRequest !== null || snoozed !== null));
   /** Activity: what the thread asks, in words, a question whole; nothing when its reason only names the place line's project. */
   const ask = $derived(reason === undefined ? null : feedQuestion(owner, thread.id) ?? feedAsk(owner, thread.id, { reason, place: where?.project }));
   /** Activity: the whole command the thread asks to run, read before Allow. */
@@ -112,7 +114,7 @@
 {#snippet placeLine(since?: number)}
   <span class="meta" data-testid="mobile-row-meta">
     <span class="where" data-testid="mobile-row-where" title={where?.text}>
-      {#if bot}<ThreadBot {bot} attention={kind === 'waiting'} />{/if}
+      {#if named}<ThreadBot bot={named} attention={kind === 'waiting'} />{/if}
       {#if place}<span class="ui-label" use:wordFit={place}></span>{/if}
       {#if where?.host}<MachinePlace host={where.host} />{/if}
       <ThreadRowDetails offline={chip} {snoozed} {pullRequest} {branch} />
