@@ -115,6 +115,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    /* A right-to-left title reads from its own first letter, cut at its own end. dir="auto" alone stayed left to
+       right on a row whose text word-fit writes after it mounts; the layout reads the direction from the text. */
+    unicode-bidi: plaintext;
     /* The row's primary line at full ink on every row; time and place are its secondary, a size down in the subtle
        ink. The body's weight: bold is for the card's title above it. */
     color: var(--color-foreground);
