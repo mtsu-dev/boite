@@ -52,16 +52,17 @@ const CHORD_REASONS: [RegExp, KeybindingProblemKind][] = [
 ];
 
 /** The file's words for a chord's keys as the page draws them: `mod+shift+k` is Ctrl, Shift, K. */
-export function refusedKeys(text: string, mac: boolean = isMac()): string[] {
+export function refusedKeys(text: string, mac: boolean = isMac()): string[] | null {
   const parts = text.split('+').map((part) => part.trim().toLowerCase());
-  if (parts.length > 2 && parts.at(-1) === '' && parts.at(-2) === '') parts.splice(-2, 2, '+');
+  if (parts.at(-1) === '' && parts.at(-2) === '') parts.splice(-2, 2, '+');
   const names: Record<string, string> = {
     mod: mac ? 'Cmd' : 'Ctrl', ctrl: 'Ctrl', control: 'Ctrl',
     alt: mac ? 'Option' : 'Alt', option: mac ? 'Option' : 'Alt',
     shift: 'Shift', meta: mac ? 'Cmd' : 'Win', cmd: mac ? 'Cmd' : 'Win', command: mac ? 'Cmd' : 'Win', win: mac ? 'Cmd' : 'Win',
     up: keyCap('arrowup'), down: keyCap('arrowdown'), left: keyCap('arrowleft'), right: keyCap('arrowright'), space: keyCap(' '), esc: keyCap('escape')
   };
-  return parts.filter((part) => part !== '').map((part) => names[part] ?? keyCap(part));
+  const keys = parts.filter((part) => part !== '').map((part) => names[part] ?? keyCap(part));
+  return keys.length ? keys : null;
 }
 
 function reasonOf(kind: KeybindingProblemKind, raw: string, id: string): string {

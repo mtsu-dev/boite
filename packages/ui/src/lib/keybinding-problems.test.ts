@@ -20,7 +20,9 @@ test('each line the core refuses names its command, the keys the file asked for 
     refusal('zoom-wheel', 'mod+k'),
     refusal('stash', 'mod+wheel'),
     'keybindings.json: "copy" is not a command Boite has (the Keyboard settings list them)',
-    'keybindings.json: "copy-answer" must be a chord string like mod+shift+k, or null to unbind it'
+    'keybindings.json: "copy-answer" must be a chord string like mod+shift+k, or null to unbind it',
+    refusal('trace', ''),
+    refusal('palette', '+')
   ];
   const told = lines.map((line) => explainKeybindingError(line, false));
   expect(told.map(({ kind, command, keys }) => [kind, command, keys])).toEqual([
@@ -32,7 +34,9 @@ test('each line the core refuses names its command, the keys the file asked for 
     ['wheel-only', 'zoom-wheel', ['Ctrl', 'K']],
     ['key-only', 'stash', ['Ctrl', 'Wheel']],
     ['unknown-command', null, null],
-    ['not-chord', 'copy-answer', null]
+    ['not-chord', 'copy-answer', null],
+    ['no-key', 'trace', null],
+    ['misplaced', 'palette', ['+']]
   ]);
   // Every reason is the page's, none is the core's English line.
   for (const line of told) expect(line.reason).not.toContain('keybindings.json');
