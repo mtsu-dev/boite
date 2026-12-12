@@ -2124,6 +2124,18 @@ test('a failed turn whose card holds Retry keeps its line\'s copy and fork, with
   expect(line.textContent).toContain(strings.chat.failedAt.split('{')[0]!.trim());
 });
 
+test('a palette match inside a proof reveals the recorded command', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  await store.open('t-trace');
+  const messages = store.openThread!.messages;
+  const proof = messages.at(-1)!;
+  proof.parts = [{ type: 'text', proof: true, text: '```\necho samplecommand\nok\n```\n\nWindows pending.' }];
+  store.messageSearchJump = { threadId: 't-trace', messageId: proof.id, query: 'samplecommand' };
+  stubLayout(messages.length * ESTIMATE);
+  running = mount(MessageList, { target: document.body, props: { store, threadId: 't-trace', messages } });
+  await vi.waitFor(() => expect(document.querySelector('.proof pre')?.textContent).toBe('echo samplecommand'));
+});
+
 test('mounting a thread with a pending messageSearchJump lands on the target message and highlights it without snapping to bottom', async ({ ready }) => {
   window.localStorage.clear();
   const { store: live } = await ready({ delayMs: 0, long: true });

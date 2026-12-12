@@ -111,6 +111,8 @@ export const strings = {
     toolIssueMany: '{count} unsuccessful calls',
     system: 'System',
     toolInput: 'Input',
+    showCommand: 'Show command',
+    hideCommand: 'Hide command',
     toolOutput: 'Output',
     toolDocuments: 'Documents',
     /** Under a text the core cut because its message was too heavy to send whole. */

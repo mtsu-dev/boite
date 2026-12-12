@@ -55,7 +55,7 @@ export class HistoryPrepare {
       const blocks = edges.has(message) ? near : far;
       for (let at = row.from; at < row.to; at += 1) {
         const part = message.parts[at];
-        if (part?.type !== 'text') continue;
+        if (part?.type !== 'text' || part.proof) continue;
         const shown = shownText(message, part);
         const text = row.text && at === row.from ? shown.slice(row.text.start, row.text.end) : shown;
         chars += text.length;
