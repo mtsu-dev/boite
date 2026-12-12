@@ -25,6 +25,12 @@ shared jobs where Boite checks file contents for secrets.
 Some agents take no images: the
 composer says so, and [supported agents](supported-agents.md) lists them.
 
+Sounds and videos reach every agent as files it can open with its tools. A
+model that hears sound, GPT 6.3 Astra in Codex for instance, also receives an
+attached sound directly and can answer about what it hears without converting
+it first, for WAV, MP3, M4A, WebM and Ogg recordings. This works for a message
+sent while the agent is working too.
+
 ## Files the agent sends
 
 Ask the agent to attach a file, a report or a video for instance, and it

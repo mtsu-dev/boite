@@ -6,6 +6,7 @@ import type {
   AgentCommand,
   Attachment,
   ImageAttachment,
+  MediaInput,
   Message,
   MessageId,
   MessagePart,
@@ -139,8 +140,42 @@ export interface StepDecision {
   };
 }
 
+/**
+ * A sound or a video the turn's model reads natively, beside its file line in
+ * the prompt: the core stored the upload at `path` and checked it as any file.
+ */
+export interface MediaAttachment {
+  kind: MediaInput;
+  mimeType: string;
+  name: string | null;
+  /** The upload's copy in the data directory, for an agent that reads the input from disk. */
+  path: string;
+  /** The same bytes in base64, for an agent that takes the input inline. */
+  data: string;
+}
+
+/** A prompt as a driver sends it: its text, its images and its native media. */
+export interface PreparedPrompt {
+  prompt: string;
+  attachments: ImageAttachment[];
+  /** Absent or empty: no native media. */
+  media?: MediaAttachment[];
+}
+
+/**
+ * Per media kind, the file extensions (lowercase, no dot) a protocol takes as
+ * that input: the agent refuses other formats, so those stay files only.
+ */
+export type NativeMedia = Partial<Record<MediaInput, readonly string[]>>;
+
 /** What a driver can do beyond the `Driver` methods it defines. */
 export interface DriverCapabilities {
+  /**
+   * The media its protocol carries to a model: a turn gets an upload of one of
+   * these kinds and extensions in `TurnContext.media` when the model's catalog
+   * lists the kind (`ModelInfo.media`). Absent: every sound or video is a file only.
+   */
+  media?: NativeMedia;
   /**
    * The driver calls `TurnContext.step` at each step boundary and applies a
    * swap in the same turn. Without it, a background copy is taken only at a
@@ -217,10 +252,16 @@ export interface TurnContext {
    */
   ownImages?: number;
   /**
+   * The sounds and videos sent with the prompt that this turn's model reads
+   * natively and the driver declared it carries (`DriverCapabilities.media`).
+   * Each one is also named in the prompt as a file. Absent or empty: none.
+   */
+  media?: MediaAttachment[];
+  /**
    * Prepares interrupted user input once ACP knows which process will receive it.
    * A freshly loaded process cannot confirm receipt, even on the same session ID.
    */
-  prepareSessionPrompt?(receivedTurns?: ReadonlySet<TurnId>): Promise<{ prompt: string; attachments: ImageAttachment[] }>;
+  prepareSessionPrompt?(receivedTurns?: ReadonlySet<TurnId>): Promise<PreparedPrompt>;
   /** Effort admissible for this turn's model and account before dispatch. */
   promptEffort?: {
     read(): { effort: string | null; superseded: AbortSignal };
@@ -242,7 +283,7 @@ export interface TurnContext {
    * a new session instead. Built on demand; it throws what the core's own
    * continuation throws (historical images for an agent that takes none).
    */
-  continuation?(): { prompt: string; attachments: ImageAttachment[] } | Promise<{ prompt: string; attachments: ImageAttachment[] }>;
+  continuation?(): PreparedPrompt | Promise<PreparedPrompt>;
   /**
    * What this agent session already used, for an agent whose running totals
    * survive a resume: the last `Turn.agentTotals` the session recorded, else
@@ -530,10 +571,11 @@ export interface TurnHandle {
   /**
    * False means not ready, rejection means uncertain dispatch and must not be replayed.
    * A transport may call `onAccepted` at acknowledgement, before dispatching following output.
+   * `media` holds what `TurnContext.media` would for this input; a driver that carries none ignores it.
    */
-  steer?(message: string, attachments?: ImageAttachment[], onAccepted?: () => void, signal?: AbortSignal): Promise<boolean>;
+  steer?(message: string, attachments?: ImageAttachment[], onAccepted?: () => void, signal?: AbortSignal, media?: MediaAttachment[]): Promise<boolean>;
   /** Native user input, when system coordination uses a separate tool-boundary hook. */
-  steerUser?(message: string, attachments?: ImageAttachment[], onAccepted?: () => void, signal?: AbortSignal): Promise<boolean>;
+  steerUser?(message: string, attachments?: ImageAttachment[], onAccepted?: () => void, signal?: AbortSignal, media?: MediaAttachment[]): Promise<boolean>;
   /** Advances when the agent streams more text or reasoning after a tool boundary. */
   readonly outputRevision?: number;
   /** Ask the agent to finish its prompt at a tool boundary, keeping its session alive. */

@@ -18,6 +18,10 @@ middle of a conversation without losing it.
   browser shows them but cannot change them.
 - The effort scale has one notch per level the model reports. Default lets
   the agent pick its own level for that model.
+- Some Codex models, GPT 6.3 Astra for instance, offer Persistent, a level
+  that keeps working on a long task instead of stopping early. Boite puts no
+  time limit on a turn; an agent update or a restart pauses it and resumes it
+  ([updates](updates.md)).
 - The lightning button goes through the speeds the model offers, such as Fast
   and Ultrafast, then back to Standard speed.
 - With Douane, Codex offers the speeds supported by every subscription that

@@ -9,7 +9,7 @@ import { readNativeList, saveCatalog } from '../src/providers/saved-catalogs.ts'
 import { childEnv } from '../src/drivers/claude/query.ts';
 import { agentEnv } from '../src/providers/resolve.ts';
 import { mergeProxyModels, proxyKeyRevision, readSubscriptionProxyModels, subscriptionProxyCodexArgs, subscriptionProxyEnv } from '../src/subscription-proxy.ts';
-import { modelCapabilities } from '../src/drivers/model-capabilities.ts';
+import { fillModelCapabilities, modelCapabilities } from '../src/drivers/model-capabilities.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 import { countEvents } from './event-count.ts';
@@ -586,6 +586,17 @@ test('native discovery describes the models and the gateway adds only what it ro
   const proxy = [{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5', default: true }, { id: 'antigravity/claude-sonnet-5', name: 'Sonnet', default: false }];
   expect(mergeProxyModels(native, proxy)).toEqual([native[0]!, proxy[1]!]);
   expect(mergeProxyModels([], proxy)).toBe(proxy);
+});
+
+test('the sounds and videos a catalog row lists become the model\'s media; a native row without them takes the gateway\'s', () => {
+  expect(modelCapabilities({ inputModalities: ['text', 'image', 'AUDIO'] }).media).toEqual(['audio']);
+  expect(modelCapabilities({ input_modalities: ['video', 'text', 'audio', 7] }).media).toEqual(['audio', 'video']);
+  expect(modelCapabilities({ inputModalities: ['text', 'image'] }).media).toBeUndefined();
+  expect(modelCapabilities({}).media).toBeUndefined();
+  const native = { id: 'gpt-6.3-astra', name: 'GPT 6.3 Astra' };
+  expect(fillModelCapabilities(native, { ...native, media: ['audio'] }).media).toEqual(['audio']);
+  expect(fillModelCapabilities({ ...native, media: ['video'] }, { ...native, media: ['audio'] }).media).toEqual(['video']);
+  expect(fillModelCapabilities(native, native)).not.toHaveProperty('media');
 });
 
 test('a model the gateway names after its subscription is the native one, not a second entry', () => {

@@ -339,6 +339,21 @@ describe('the access gate', () => {
     }
   });
 
+  test('a paired device opens a reasoning step its page sent as a preview', async () => {
+    const owner = await harness.connect();
+    const { threadId } = await echoThread(harness, owner);
+    const text = 'The phone reads the rest of this step when it opens. '.repeat(12);
+    harness.core.journal.putMessage({ id: 'msg_thought', threadId, turnId: 'trn_seed', role: 'assistant', parts: [{ type: 'thinking', text, startedAt: 1, finishedAt: 2 }], state: 'complete', createdAt: 5_000 });
+    const phone = await pairedDevice();
+    try {
+      const page = await phone.call('threads.get', { threadId, compactThinking: true });
+      expect(page.messages.find((message) => message.id === 'msg_thought')!.parts[0]).toMatchObject({ type: 'thinking', textDeferred: true });
+      expect(await phone.call('messages.thinking', { threadId, messageId: 'msg_thought', partIndex: 0 })).toEqual({ text });
+    } finally {
+      phone.close();
+    }
+  });
+
   test('a thread the phone creates reaches the computer at once, without a subscription', async () => {
     const owner = await harness.connect();
     const project = await testProject(harness, owner);

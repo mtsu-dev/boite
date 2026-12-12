@@ -1,6 +1,12 @@
 import type { Message, MessagePart } from './index';
 import { IMAGE_INLINE_CHARS, previewFileData, previewFilePart, previewImageData, previewImagePart, type ImagePreviews } from './file-preview.ts';
 import { longerThan, previewToolPart } from './message-preview.ts';
+import { previewThinkingPart, THINKING_PREVIEW_CHARS } from './thought-title.ts';
+
+/** `,"textDeferred":true,"title":`: what a preview adds besides its two strings. */
+const PREVIEW_FIELDS_BYTES = 30;
+/** A string's bytes in the page's JSON, quotes and escapes included. */
+const jsonBytes = (text: string | null | undefined) => text == null ? 4 : utf8Bytes(JSON.stringify(text));
 
 /** What a client asks a page, and its live events, to leave on the core until it is looked at. */
 export interface TransportOptions {
@@ -25,6 +31,12 @@ export interface TransportOptions {
    * frame limit (`RPC_MAX_FRAME_BYTES`) still applies.
    */
   fullText?: boolean;
+  /**
+   * Finished reasoning past `THINKING_INLINE_CHARS` as its first words, read
+   * with `messages.thinking`. A streaming message keeps its reasoning whole:
+   * its deltas append to it. Ignored with `omitTools`, which renumbers parts.
+   */
+  compactThinking?: boolean;
   /** Strip thinking text so unchecked reasoning does not consume the frame budget. */
   omitThinking?: boolean;
   /**
@@ -46,7 +58,7 @@ export const MESSAGE_SENT_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Whether the options defer anything at all. */
 function compacts(options: TransportOptions): boolean {
-  return !!(options.compactTools || options.compactFiles || options.compactImages || options.compactToolParts || options.omitThinking || options.omitTools);
+  return !!(options.compactTools || options.compactFiles || options.compactImages || options.compactToolParts || options.compactThinking || options.omitThinking || options.omitTools);
 }
 
 function omitThinkingParts(message: Message): Message {
@@ -55,6 +67,24 @@ function omitThinkingParts(message: Message): Message {
     if (part.type !== 'thinking' || !part.text) return part;
     changed = true;
     return { ...part, text: '', omitted: (part.omitted ?? 0) + part.text.length };
+  });
+  return changed ? { ...message, parts } : message;
+}
+
+function previewThinking(message: Message): Message {
+  if (message.state === 'streaming') return message;
+  let changed = false;
+  const parts = message.parts.map(part => {
+    if (part.type !== 'thinking') return part;
+    const next = previewThinkingPart(part);
+    if (next === part) return part;
+    // A blank preview could never be opened.
+    if (next.text.trim() === '') return part;
+    // A preview saves at least a preview's worth of JSON bytes, its fields counted, or the step comes whole:
+    // a long title, wide characters or escapes would otherwise trade a few bytes for a round trip on open.
+    if (jsonBytes(next.text) + jsonBytes(next.title) + PREVIEW_FIELDS_BYTES > jsonBytes(part.text) - THINKING_PREVIEW_CHARS) return part;
+    changed = true;
+    return next;
   });
   return changed ? { ...message, parts } : message;
 }
@@ -76,7 +106,9 @@ function toolParts(message: Message, options: { inputs: boolean; strict: boolean
 }
 
 function project(message: Message, options: TransportOptions, strict: boolean, previews?: ImagePreviews): Message {
-  const withoutThinking = options.omitThinking ? omitThinkingParts(message) : message;
+  const withoutThinking = options.omitThinking ? omitThinkingParts(message)
+    // Dropping tools renumbers parts, and `messages.thinking` reads a stored part by its number: reasoning then comes whole.
+    : options.compactThinking && !options.omitTools ? previewThinking(message) : message;
   const base = options.omitTools ? omitToolParts(withoutThinking, options.omitTools) : withoutThinking;
   // A page is history: its cards are drawn folded.
   const tools = options.compactTools || options.compactToolParts

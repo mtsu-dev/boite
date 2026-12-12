@@ -10,7 +10,7 @@ import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import type { LiveTurnSettings, ProbeContext, QuestionAsk, SessionContext, TurnContext } from '../types.ts';
 import { noteOpening, preparedModels } from './models.ts';
 import { afterProcessExit, afterReport, type ExitReport, exitSentence, exitWithin, settleWithin } from '../exit.ts';
-import { answerTextOf, imageInputsOf, modelOf, optionsOf, planTasksOf, questionTextOf, servedOf, textOf, toolViewOf } from './mapping.ts';
+import { answerTextOf, imageInputsOf, mediaInputsOf, modelOf, optionsOf, planTasksOf, questionTextOf, servedOf, textOf, toolViewOf } from './mapping.ts';
 import type { CodexHookRun, CodexHooksListed, CodexItem, CodexQuestion, CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
 import {
   CLIENT_NAME,
@@ -204,9 +204,9 @@ export class CodexSession {
     void rpc.request('turn/interrupt', { threadId, turnId: turn.turnId }, { writeKind: 'stop' }).catch(() => undefined);
   }
 
-  async steer(turn: CodexTurn, text: string, attachments: TurnContext['attachments'] = [], onAccepted?: () => void, signal?: AbortSignal): Promise<boolean> {
+  async steer(turn: CodexTurn, text: string, attachments: TurnContext['attachments'] = [], onAccepted?: () => void, signal?: AbortSignal, media?: TurnContext['media']): Promise<boolean> {
     if (this.#current !== turn || turn.settled || turn.isStopped || !this.#rpc || !this.#threadId || !turn.turnId) return false;
-    await this.#rpc.request('turn/steer', { threadId: this.#threadId, expectedTurnId: turn.turnId, input: [...this.skills.steer(text), ...imageInputsOf(attachments)] }, { onAccepted, signal, writeKind: 'steer' });
+    await this.#rpc.request('turn/steer', { threadId: this.#threadId, expectedTurnId: turn.turnId, input: [...this.skills.steer(text), ...imageInputsOf(attachments), ...mediaInputsOf(media)] }, { onAccepted, signal, writeKind: 'steer' });
     return true;
   }
 
@@ -286,7 +286,7 @@ export class CodexSession {
       } else {
         const started = await rpc.request<{ turn: CodexTurnRecord }>('turn/start', {
           threadId,
-          input: [...input, ...imageInputsOf(ctx.attachments)],
+          input: [...input, ...imageInputsOf(ctx.attachments), ...mediaInputsOf(ctx.media)],
           ...(model === null ? {} : { model }),
           ...(ctx.thread.effort === null ? {} : { effort: ctx.thread.effort }),
           serviceTier: ctx.thread.speed ?? "default",

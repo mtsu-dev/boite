@@ -205,6 +205,7 @@
       <div class="part" data-kind={activity.every((part) => part.type === 'thinking') ? 'thinking' : 'tool'}>
         <ToolGroup parts={activity} {compactions} {thinkingLive} {isBackground} {store} {threadId} {carded} changes={hosted}
           loadOutput={toolId => store.loadToolOutput(threadId, message.id, toolId)}
+          loadThinking={part => store.loadThinking(threadId, message.id, message.parts.indexOf(part))}
           acquireOutput={toolId => store.acquireToolOutput(threadId, message.id, toolId)}
           permissionRequest={requestId => store.permissionRequests[requestId] ?? null}
           answerPermission={(requestId, decision) => store.answer(requestId, decision)} />

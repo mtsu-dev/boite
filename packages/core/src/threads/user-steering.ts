@@ -7,7 +7,7 @@ import { requireAgent } from './agentless.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
 import { checkAttachmentArray, checkAttachments } from './inputs.ts';
-import { imageInputModel } from './selection.ts';
+import { imageInputModel, nativeMediaOf } from './selection.ts';
 import { saveThread } from './records.ts';
 import { expandSlashPrompt } from '../plugins/extensions.ts';
 
@@ -69,7 +69,8 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
     ...reference, mention: { start: reference.mention.start + offset, end: reference.mention.end + offset },
   } : reference);
   const text = previewPrompt(expanded, expandedReferences);
-  const prepared = prepareAttachments(core.dataDir, { prompt: text, attachments });
+  // Its sounds go to the active turn's model as the turn's own do, when that model hears them.
+  const prepared = prepareAttachments(core.dataDir, { prompt: text, attachments }, provider, nativeMediaOf(core, provider, runs.accountId, runs.model));
   const message: Message = { id: newId('msg_'), threadId, turnId, role: 'user', state: 'complete', createdAt: Date.now(), parts: [
     { type: 'text', text, ...(sentFrom ? { sentFrom } : {}), ...(plugin ? { byPlugin: plugin } : {}), ...(references.length ? { displayText: expanded, previewReferences: structuredClone(expandedReferences) } : {}) },
     ...attachments.map((attachment): MessagePart => attachment.kind === 'file'
@@ -99,7 +100,7 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
   try {
     // Reserve before crossing the native boundary. A lost acknowledgement or crash cannot cause duplicate work.
     core.journal.putTurnRequest(threadId, clientRequestId, `steer:pending:${fingerprint}`, turnId);
-    if (!await steering.send(submit, prepared.prompt, prepared.attachments, publish) && !published) {
+    if (!await steering.send(submit, prepared.prompt, prepared.attachments, publish, prepared.media) && !published) {
       core.journal.db.query('DELETE FROM turn_requests WHERE thread_id = ? AND request_id = ?').run(threadId, clientRequestId);
       return { accepted: false };
     }
