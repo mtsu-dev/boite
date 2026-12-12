@@ -224,6 +224,23 @@ export const fr: Translation = {
       afterCount: '{count} mochis',
       insteadOf: 'au lieu de {count}',
       why: 'Pourquoi {name} ne peut pas être regroupé maintenant',
+      cause: {
+        builtin: 'Intégré : jamais regroupé',
+        busy: 'Au travail en ce moment',
+        waiting: 'Attend votre réponse',
+        moving: 'Part sur une autre machine',
+        'team-elsewhere': 'Dans une équipe d\'une autre machine',
+      },
+      fix: {
+        busy: 'Ouvrir',
+        waiting: 'Répondre',
+        moving: 'Revérifier',
+        'team-elsewhere': 'Revérifier',
+      },
+      unreadTitle: 'À lire avant fusion',
+      unreadOne: '{name} : 1 réponse non lue',
+      unreadMany: '{name} : {count} réponses non lues',
+      back: 'Revenir au regroupement',
       blocked: {
         builtin: 'Boite le fournit : un mochi intégré ne se regroupe jamais.',
         busy: 'Il travaille. Attendez que son tour et les fils qu\'il a lancés soient finis.',

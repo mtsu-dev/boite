@@ -248,6 +248,8 @@ export class AgentsView {
   snapshot = $state.raw<AgentsSnapshot | null>(null);
   error = $state('');
   loadError = $state('');
+  /** While this is true, the snapshot on screen can still carry old unread counts. */
+  refreshing = $state(false);
   pending = $state(false);
   private disposed = false;
   private dirty = false;
@@ -319,7 +321,10 @@ export class AgentsView {
       this.listen();
     }
     this.dirty = true;
-    if (!this.loading) this.loading = this.load().finally(() => { this.loading = null; });
+    if (!this.loading) {
+      this.refreshing = true;
+      this.loading = this.load().finally(() => { this.loading = null; this.refreshing = false; });
+    }
     return this.loading;
   }
   private async load(): Promise<void> {

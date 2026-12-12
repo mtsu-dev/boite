@@ -18,6 +18,7 @@
   import ThreadHeadline, { pullRequestLabel } from './ThreadHeadline.svelte';
   import ThreadBot from './ThreadBot.svelte';
   import ThreadState from './ThreadState.svelte';
+  import { sidebarRows } from '../lib/sidebar-rows.svelte';
   import { threadState } from '../lib/thread-state';
   import { rowAsks, stateForm } from '../lib/status-order';
   import { wordFit } from '../lib/word-fit';
@@ -70,6 +71,7 @@
     placed?: boolean;
   } = $props();
   let owner = $derived(machine.store);
+  const digit = $derived(sidebarRows.numberOf(owner, thread.id));
   const away = $derived(owner.connection !== 'ready');
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
@@ -171,9 +173,9 @@
     {#if detail}
       <span class="title-line">{#if !lead && stateForm(kind) !== null}<span class="lone-mark"><ThreadState {thread} {now} subagents={rowAsks(owner, thread.id)} {away} mark /></span>{/if}<ThreadHeadline {owner} {thread} {open} pullRequest={placePr ? null : pullRequest} offline={away} /></span>
     {:else if classic}
-      <ThreadHeadline {owner} {thread} {now} {open} fit offline={away} />
+      <ThreadHeadline {owner} {thread} {now} {open} {digit} fit offline={away} />
     {:else}
-      <ThreadHeadline {owner} {thread} {now} {open} tile={compact && !where ? project : undefined} showProvider={bot !== null} pullRequest={placePr ? null : pullRequest} fit offline={away} at={thread.lastUserMessageAt ?? thread.createdAt} />
+      <ThreadHeadline {owner} {thread} {now} {open} {digit} tile={compact && !where ? project : undefined} showProvider={bot !== null} pullRequest={placePr ? null : pullRequest} fit offline={away} at={thread.lastUserMessageAt ?? thread.createdAt} />
     {/if}
     {#if showPlace && !placePr}{@render placeLine()}{/if}
     {#if pending && !placePr}{@render pendingMove(pending)}{/if}

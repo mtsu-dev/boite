@@ -18,7 +18,7 @@
   import { needsYou, rowAsks } from '../lib/status-order';
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { dropKey as threadDropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
-  import { sidebarRows } from '../lib/sidebar-rows.svelte';
+  import { altAlone, sidebarRows } from '../lib/sidebar-rows.svelte';
   import { projectMenu } from '../lib/project-menu';
   import { work } from '../lib/work-prefs.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
@@ -178,10 +178,10 @@
   /** Each listed project's sorted rows, shared by its section and by Alt+digit. */
   let projectLists = $derived(workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
   /** The rows of the listed projects in drawn order, read only as far as the ninth: projects below it cost nothing. */
-  function projectRows(): { store: Store; threadId: ThreadId }[] {
+  function projectRows(limit: number): { store: Store; threadId: ThreadId }[] {
     const rows: { store: Store; threadId: ThreadId }[] = [];
     for (const entry of activeGroups) {
-      if (rows.length >= 9) break;
+      if (rows.length >= limit) break;
       if (entry.machine.store.isCollapsed(entry.project.id)) continue;
       const fold = sections.working.includes(entry) ? 'working' : sections.paused.includes(entry) ? 'paused' : null;
       if (fold && !projectThreadView.foldOpen(fold)) continue;
@@ -194,13 +194,21 @@
     }
     return rows;
   }
-  // Alt+1 to Alt+9 count the rows as drawn: this view, open projects, then unfolded idle history.
+  // Alt+1 to Alt+9 count the rows as drawn: this view, open projects, then unfolded idle history. While Alt is held
+  // the nine are frozen (lib/sidebar-rows.svelte.ts) and every drawn row is read, so a frozen row that left the list loses its key.
   $effect(() => {
-    sidebarRows.list = (workspace.view === 'recent'
+    const limit = sidebarRows.held ? Infinity : 9;
+    sidebarRows.update(workspace.view === 'recent'
       ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
-      : projectRows().concat(idleRows)
-    ).slice(0, 9);
+      : projectRows(limit).concat(idleRows));
   });
+  /** Alt down shows the rows' numbers and freezes where they lead; up, a lost focus or a hidden window lets them go. */
+  function altDown(event: KeyboardEvent) {
+    if (altAlone(event)) { if (!event.repeat) sidebarRows.hold(); }
+    else if (!event.altKey && sidebarRows.held) sidebarRows.release();
+  }
+  function altUp(event: KeyboardEvent) { if (event.key === 'Alt' || !event.altKey) sidebarRows.release(); }
+  $effect(() => () => sidebarRows.release());
   /** The threads of a project that need the user, its header's count, and how many of them failed; a sub-agent's question counts for its parent. */
   function needsCount(entry: ProjectEntry): { count: number; failed: number } {
     const owner = entry.machine.store;
@@ -234,6 +242,9 @@
     });
   }
 </script>
+
+<svelte:window onkeydown={altDown} onkeyup={altUp} onblur={() => sidebarRows.release()} />
+<svelte:document onvisibilitychange={() => { if (document.hidden) sidebarRows.release(); }} />
 
 <RailFrame {store} kind="sidebar" label={strings.sidebar.threads} testid="sidebar" drawer absent={listAbsent(workspace.machinesOr(store).map(machine => machine.store), mobile.current) && !mochisListed(workspace.machinesOr(store).map(machine => machine.store))} bind:scroller={scrollRoot} onscroll={() => { if (showRows && scrollRoot) savedScroll = scrollRoot.scrollTop; }}>
   {#snippet head()}

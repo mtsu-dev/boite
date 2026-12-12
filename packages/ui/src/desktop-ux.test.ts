@@ -300,9 +300,10 @@ test('the Mochis category lists what needs you first, then what works, then the 
     const card = (name: string) => cards().find(item => item.querySelector('.name')?.textContent === name)!;
     expect(card('Nova').querySelector('[data-testid=sidebar-mochi-live]')?.textContent).toContain('Run the UI tests');
     expect(card('Nova').querySelector('[data-testid=sidebar-mochi-live]')?.getAttribute('data-tone')).toBe('working');
-    expect(card('Nova').querySelector('[data-testid=sidebar-mochi-chip]')?.textContent?.trim()).toBe(strings.sidebar.state.working);
+    // The state's mark sits on the picture's corner, so the line keeps the card's width for what it says.
+    expect(card('Nova').querySelector('.face [data-testid=sidebar-mochi-mark]')?.getAttribute('data-state')).toBe('working');
     expect(card('Iris').querySelector('[data-testid=sidebar-mochi-live]')?.getAttribute('data-tone')).toBe('waiting');
-    expect(card('Iris').querySelector('[data-testid=sidebar-mochi-chip]')?.textContent?.trim()).toBe(strings.sidebar.mochis.yourTurn);
+    expect(card('Iris').querySelector('.face [data-testid=sidebar-mochi-mark]')?.getAttribute('data-state')).toBe('waiting');
     // Folded, the category keeps its count and what needs you; the layout remembers it.
     const asks = cards().filter(item => rank(stateOf(item)) === 0).length;
     const toggle = query<HTMLButtonElement>('[data-testid=sidebar-mochis-toggle]');
@@ -312,7 +313,9 @@ test('the Mochis category lists what needs you first, then what works, then the 
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.inert).toBe(true);
     expect(projectThreadView.foldOpen('mochis')).toBe(false);
-    const chip = query('[data-testid=sidebar-mochis-toggle] [data-testid=sidebar-mochis-asks]');
+    // Its two ways in stay beside the folded header, out of the fold button: To do and To read.
+    expect(document.querySelector('[data-testid=sidebar-mochis-toggle] [data-testid=sidebar-mochis-asks]')).toBeNull();
+    const chip = query('[data-testid=sidebar-mochis-category] .category-head [data-testid=sidebar-mochis-asks]');
     expect(chip.dataset['count']).toBe(String(asks));
     expect(chip.getAttribute('aria-label')).toBe(fill(strings.sidebar.mochis.yourTurnMany, { count: String(asks) }));
     toggle.click();
