@@ -140,6 +140,11 @@ export const strings = {
     diffAdded: '+{count}',
     diffRemoved: '−{count}',
     noOutput: 'No output',
+    proofDone: 'Command completed',
+    proofError: 'Command failed',
+    proofUnknown: 'Command status unavailable',
+    proofUnavailable: 'Could not load the recorded output.',
+    unreadDivider: 'New messages',
     toolExitCode: 'Exit code {code}',
     /** A failed step's mark when no exit code says more. */
     toolFailed: 'Failed',

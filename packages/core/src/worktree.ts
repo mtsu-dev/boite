@@ -1,6 +1,6 @@
 import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { BRANCH_NAME_MAX, type Project, type ThreadId, type WorktreeStorage } from '@boite/contracts';
+import { BRANCH_NAME_MAX, type Project, type ThreadId, type ThreadSummary, type WorktreeStorage } from '@boite/contracts';
 import { CheckoutReservations, keyOf } from './checkouts.ts';
 import { removeCleanCheckout, restoreInterruptedCheckout, withVacantCheckout, type CheckoutPreparation } from './checkout-removal.ts';
 import type { Core } from './core.ts';
@@ -124,6 +124,12 @@ export interface PlacedWorktree {
   path: string;
   base?: string;
   namingPending?: boolean;
+  fallback?: { ref: string; diverged: boolean };
+}
+
+export function worktreeStart(placed?: PlacedWorktree | null): ThreadSummary['worktreeStart'] {
+  if (!placed?.base) return undefined;
+  return { commit: placed.base, fallback: placed.fallback?.ref, diverged: placed.fallback?.diverged };
 }
 
 interface WorktreePreparation {
@@ -326,6 +332,7 @@ export class Worktrees {
 
     const root = worktreeRoot(project.path, this.#core.settings.get().worktreeStorage, project.id);
     const slug = wanted === undefined ? `wt-${newId('').slice(0, 8)}` : slugOf(wanted.startsWith(BRANCH_PREFIX) ? wanted.slice(BRANCH_PREFIX.length) : wanted);
+    let fallback: PlacedWorktree['fallback'];
     const tries = wanted === undefined ? SUFFIX_MAX : 1;
     for (let n = 1; n <= tries; n += 1) {
       const suffix = n === 1 ? '' : `-${n}`;
@@ -342,10 +349,10 @@ export class Worktrees {
         if (wanted !== undefined) throw refused(`${path} already exists: pick another branch name`, { path, branch });
         continue;
       }
-      base ??= await this.defaultBase(threadId, project.path);
+      base ??= await this.defaultBase(threadId, project.path, value => { fallback = value; });
       const parallel = await this.#checkoutWorkers(threadId, project.path, preparation?.timeoutMs);
       preparation?.assertActive();
-      const placed = { branch, path, base, namingPending: wanted === undefined };
+      const placed = { branch, path, base, ...(fallback ? { fallback } : {}), namingPending: wanted === undefined };
       const abandon = preparation?.beforeMutation(placed);
       await this.#exclude(threadId, project, path, preparation);
       // Exclusion lookup awaits git. A cancelled reservation must not start a late add.
@@ -520,14 +527,13 @@ export class Worktrees {
     return { ...placed, namingPending: false };
   }
 
-  /** Refresh the remote's advertised default; offline, use the corresponding local branch. */
-  async defaultBase(threadId: ThreadId, cwd: string): Promise<string> {
+  /** Refresh the remote's advertised default. Offline, compare the tips without updating either ref. */
+  async defaultBase(threadId: ThreadId, cwd: string, onFallback?: (value: NonNullable<PlacedWorktree['fallback']>) => void): Promise<string> {
     const remote = await this.#remote(threadId, cwd);
     let branch: string | undefined;
-    let remotePrefix: string | undefined;
+    let reason = 'unavailable';
     if (remote !== null) {
       const prefix = `refs/remotes/${remote}/`;
-      remotePrefix = prefix;
       const known = (await this.git(threadId, cwd, ['symbolic-ref', '-q', `${prefix}HEAD`])).stdout.trim();
       if (known.startsWith(prefix)) branch = known.slice(prefix.length);
       // A timeout may stop its own Git and transport without stopping the moving thread.
@@ -547,24 +553,47 @@ export class Worktrees {
           }
         }
       } catch (error) {
-        this.#core.log('info', `could not refresh the default branch in ${cwd}: ${messageOf(error)}`, { threadId });
+        if (messageOf(error).includes('did not finish within')) reason = 'timeout';
       }
     }
     const configured = (await this.git(threadId, cwd, ['config', '--get', 'init.defaultBranch'])).stdout.trim();
     const locals = await this.git(threadId, cwd, ['for-each-ref', '--format=%(refname:strip=2)%09%(objectname)', 'refs/heads']);
+    if (locals.code !== 0) throw refused(`cannot read local branches in ${cwd}: ${locals.stderr.trim()}`, { cwd });
     const commits = new Map(locals.stdout.trim().split('\n').filter(Boolean).map(row => row.split('\t') as [string, string]));
-    if (branch && remotePrefix) {
-      const local = commits.get(branch);
-      if (local) return local;
-      const cached = await this.git(threadId, cwd, ['rev-parse', '--verify', '--quiet', `${remotePrefix}${branch}^{commit}`]);
-      if (cached.code === 0) return cached.stdout.trim();
-    }
-    for (const name of [configured, 'main', 'master']) {
-      const commit = commits.get(name);
-      if (commit) return commit;
-    }
     const localBranches = [...commits].filter(([name]) => !name.startsWith(BRANCH_PREFIX));
-    if (localBranches.length === 1) return localBranches[0]![1];
+    const candidates = new Set([branch, configured, 'main', 'master', localBranches.length === 1 ? localBranches[0]![0] : undefined]);
+    for (const name of candidates) {
+      if (!name) continue;
+      const local = commits.get(name);
+      if (remote === null) {
+        if (local) return local;
+        continue;
+      }
+      const tracking = `${remote}/${name}`;
+      const cached = await this.git(threadId, cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/${tracking}^{commit}`]);
+      const tip = cached.code === 0 ? cached.stdout.trim() : undefined;
+      if (!local && !tip) continue;
+      let relation = local ? 'local-only' : 'remote-only';
+      if (local && tip) {
+        if (local === tip) relation = 'equal';
+        else {
+          const ancestor = await this.git(threadId, cwd, ['merge-base', local, tip]);
+          const common = ancestor.stdout.trim();
+          if (ancestor.code > 1 || ancestor.code < 0) throw refused(`cannot compare ${name} with ${tracking}: ${ancestor.stderr.trim()}`, { cwd });
+          relation = common === local ? 'remote-ahead' : common === tip ? 'local-ahead' : 'diverged';
+        }
+      }
+      // Divergence (including unrelated or shallow histories) has no newer tip. Keep the person's work.
+      const useRemote = !local || relation === 'remote-ahead';
+      const ref = useRemote ? tracking : name;
+      const base = (useRemote ? tip : local)!;
+      const detail = relation === 'diverged' ? `; ${name} and ${tracking} diverged, keeping local commits` : '';
+      onFallback?.({ ref, diverged: relation === 'diverged' });
+      this.#core.logs.warn(`Default branch refresh failed (${reason}). Falling back to ${ref} at ${base}${detail}`, {
+        source: 'git', event: 'worktree.baseFallback', threadId, data: { ref, base, reason, relation },
+      });
+      return base;
+    }
     throw refused(`cannot identify a default branch in ${cwd}: configure a Git remote with a default branch or set init.defaultBranch to an existing local branch`, { cwd });
   }
 

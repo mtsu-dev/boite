@@ -4,7 +4,7 @@ import type { Project, ProjectId, RpcParams, ThreadFolderAction, ThreadSummary, 
 import type { Core } from '../core.ts';
 import { messageOf, refused } from '../errors.ts';
 import { worktreeRemovalKey } from '../worktree-cleanup-state.ts';
-import type { PlacedWorktree } from '../worktree.ts';
+import { worktreeStart, type PlacedWorktree } from '../worktree.ts';
 import { ensureThreadCwd, folderPresent, ThreadCwdGone } from './cwd.ts';
 import { clearFolderGone, folderGoneKey, folderGoneOf } from './folder-gone-state.ts';
 import { draftFolderName, makeDraftFolder } from './inputs.ts';
@@ -102,7 +102,7 @@ async function intoWorktree(core: Core, thread: ThreadSummary): Promise<ThreadSu
   }
   const { placed, made } = await freshWorktree(core, thread, project);
   try {
-    return relocate(core, thread, project, placed.path, placed.branch, placed.namingPending ?? false);
+    return relocate(core, thread, project, placed.path, placed.branch, placed.namingPending ?? false, made ? worktreeStart(placed) : thread.worktreeStart);
   } catch (error) {
     // A branch made here goes with its checkout. One that existed stays, checked out in the
     // thread's own folder as the silent restore leaves it, archived or not.
@@ -135,14 +135,14 @@ async function requireProjectFolder(thread: ThreadSummary, project: Project): Pr
  * and every client must hear the row without them; they come back when the
  * row cannot be written.
  */
-function relocate(core: Core, thread: ThreadSummary, project: Project, cwd: string, branch: string | null, namingPending: boolean): ThreadSummary {
+function relocate(core: Core, thread: ThreadSummary, project: Project, cwd: string, branch: string | null, namingPending: boolean, start?: ThreadSummary['worktreeStart']): ThreadSummary {
   stillWaiting(core, thread);
   const kept = [folderGoneKey(thread.id), worktreeRemovalKey(thread.id)].map(key => [key, core.journal.getSetting(key)] as const);
   const failed = folderGoneOf(core.journal, thread)?.turnId ?? null;
   clearRecords(core, thread);
   let moved: ThreadSummary;
   try {
-    moved = core.threads.moves.relocate(thread.id, project, cwd, branch, namingPending);
+    moved = core.threads.moves.relocate(thread.id, project, cwd, branch, namingPending, start);
   } catch (error) {
     for (const [key, value] of kept) if (value !== undefined) core.journal.setSetting(key, value);
     throw error;

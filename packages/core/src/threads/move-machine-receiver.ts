@@ -4,6 +4,7 @@ import type { CoordinationPeer, MoveNotice, Project, ThreadLink, ThreadSummary }
 import { integer, object, oneOf, text } from '../agents/validation.ts';
 import { gitRemoteOf } from '../contacts/git-remote.ts';
 import type { Core } from '../core.ts';
+import { worktreeStart } from '../worktree.ts';
 import { messageOf, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { loggedInAccount } from '../delegation/routes.ts';
@@ -193,7 +194,7 @@ export class ThreadMoveReceiver {
       active();
       const thread = this.core.threads.creation.create(
         { projectId: project.id, title: offer.from.title, ...route, cwd: moved?.cwd ?? project.path },
-        { id, branch: moved?.placed.branch ?? null }, false,
+        { id, branch: moved?.placed.branch ?? null, worktreeStart: worktreeStart(moved?.placed) }, false,
       );
       const directory = statSync(thread.cwd, { bigint: true });
       incoming.prepared = { project, ownership, thread: { ...thread, titleSource: 'user', sessionGeneration: 1 }, directory, files: moved?.files, offer, machine: peer.name };

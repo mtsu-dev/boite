@@ -143,9 +143,14 @@
     if (!thread) return [];
     const watches = thread.pullRequestWatches ?? [];
     const pr = pullRequest;
+    const start = thread.worktreeStart;
     return [
       ...(pr ? [{ id: 'thread-pr', label: pullRequestLabel(pr), title: pr.url, glyph: pr.state === 'MERGED' ? GitMerge : pr.state === 'CLOSED' ? GitPullRequestClosed : GitPullRequest }] : []),
       ...(mobile.current ? watches.map((watch): MenuItem => ({ id: `watch:${watch.url}`, label: fill(strings.tasks.stopWatchOf, { number: String(watch.number) }), hint: watchStatus(watch), title: watch.url, glyph: GitPullRequest })) : []),
+      ...(start ? [{
+        id: 'thread-base', glyph: GitBranch, label: fill(strings.thread.copyBase, { commit: start.commit.slice(0, 8) }), title: start.commit,
+        hint: start.fallback ? fill(start.diverged ? strings.thread.divergedBase : strings.thread.offlineBase, { ref: start.fallback }) : undefined
+      }] : []),
       ...(thread.branch && work.shows('header.branch') && !mobile.current ? [{ id: 'thread-branch', label: thread.branch, title: `${thread.branch}: ${strings.thread.branchHint}: ${thread.cwd}`, glyph: GitBranch, clip: true }] : [])
     ];
   });
@@ -168,6 +173,7 @@
     if (!open) return;
     if (action === 'thread-entrusted-chip' && carrier) store.showAgents(carrier.agent.id);
     else if (action === 'thread-resident-chip' && resident) openResident(store, resident.id);
+    else if (action === 'thread-base' && open.worktreeStart) void store.copy(open.worktreeStart.commit);
     else if (action === 'thread-branch' && open.branch) void store.copy(open.branch);
     else if (action === 'thread-pr' && pullRequest) void openExternal(pullRequest.url);
     else if (action.startsWith('watch:')) void store.unwatchPullRequest(open.id, action.slice('watch:'.length));

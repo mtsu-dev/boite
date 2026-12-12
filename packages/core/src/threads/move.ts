@@ -7,7 +7,7 @@ import { messageOf, refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
-import type { PlacedWorktree } from '../worktree.ts';
+import { worktreeStart, type PlacedWorktree } from '../worktree.ts';
 import { draftFolderName, makeDraftFolder } from './inputs.ts';
 import { MOVE_NOTE_PREFIX, saveThread, withLoad } from './records.ts';
 
@@ -145,7 +145,7 @@ export class ThreadMove {
       }
       const cwd = placed?.path
         ?? (again.kind === 'drafts' ? makeDraftFolder(again.path, draftFolderName(now.title, new Date())) : again.path);
-      return this.#write(now, again, cwd, placed?.branch ?? null, stopBackground === true, by, placed?.namingPending ?? false);
+      return this.#write(now, again, cwd, placed?.branch ?? null, stopBackground === true, by, placed?.namingPending ?? false, worktreeStart(placed));
     } catch (error) {
       if (placed !== null) await this.#core.worktrees.remove(threadId, target, placed);
       throw error;
@@ -209,10 +209,10 @@ export class ThreadMove {
    * and its next message says where it is. Background work left in the gone
    * folder stops. The caller checked the thread may move and made `cwd`.
    */
-  relocate(threadId: ThreadId, target: Project, cwd: string, branch: string | null, branchNamingPending: boolean): ThreadSummary {
+  relocate(threadId: ThreadId, target: Project, cwd: string, branch: string | null, branchNamingPending: boolean, start?: ThreadSummary['worktreeStart']): ThreadSummary {
     const thread = this.threads.require(threadId);
     this.#requireIdle(thread, 'now');
-    return this.#write(thread, target, cwd, branch, true, 'user', branchNamingPending);
+    return this.#write(thread, target, cwd, branch, true, 'user', branchNamingPending, start);
   }
 
   /** A waiting move goes with an archived or removed thread. */
@@ -291,7 +291,7 @@ export class ThreadMove {
     return this.#core.journal.listChildren(thread.id, thread.projectId);
   }
 
-  #write(thread: ThreadSummary, target: Project, cwd: string, branch: string | null, stopBackground: boolean, by: 'user' | 'agent', branchNamingPending: boolean): ThreadSummary {
+  #write(thread: ThreadSummary, target: Project, cwd: string, branch: string | null, stopBackground: boolean, by: 'user' | 'agent', branchNamingPending: boolean, start?: ThreadSummary['worktreeStart']): ThreadSummary {
     // The journal refuses each moved row in a checkout being removed; asked once up front too,
     // since the loop releases agents and leaves notes before each row it writes.
     this.#core.worktrees.reservations.assertFree(cwd, 'a moved conversation', { threadId: thread.id });
@@ -313,6 +313,7 @@ export class ThreadMove {
       }
       const next = this.#moved(one, target.id, cwd, branch);
       next.branchNamingPending = branchNamingPending;
+      next.worktreeStart = start ?? null;
       if (by === 'user') this.#noteMove(one.id, { ...from, cwd: one.cwd }, to, branch);
       // The agent asked and knows where it goes: nothing waits for its next message.
       else this.#core.journal.deleteSetting(`${MOVE_NOTE_PREFIX}${one.id}`);

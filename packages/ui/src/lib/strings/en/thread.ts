@@ -101,6 +101,9 @@ export const strings = {
     searchProjects: 'Search projects',
     noProjectMatch: 'No project matches "{query}"',
     /** The header badge of a thread working in its own worktree; the title says where. */
+    copyBase: 'Copy starting commit · {commit}',
+    offlineBase: 'Remote unavailable at creation. Started from {ref}.',
+    divergedBase: 'Branches diverged. Kept local {ref}.',
     branchHint: 'Working on this branch in its own folder',
   }
 } as const;

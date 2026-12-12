@@ -344,6 +344,7 @@ describe('threads.fork', () => {
     expect(fork.branch).toBeTruthy();
     expect(existsSync(fork.cwd)).toBe(true);
     expect(gitAt(fork.cwd, 'rev-parse', 'HEAD')).toBe(tip);
+    expect(fork.worktreeStart?.commit).toBe(tip);
     expect(h.core.threads.get(fork.id).messages.map((message) => message.role)).toEqual(['user']);
     expect(h.core.threads.require(source.id).cwd).toBe(source.cwd);
   });

@@ -90,6 +90,9 @@ export const fr: Translation = {
     changeProject: 'Changer de projet',
     searchProjects: 'Rechercher un projet',
     noProjectMatch: 'Aucun projet ne correspond à « {query} »',
+    copyBase: 'Copier le commit de départ · {commit}',
+    offlineBase: 'Dépôt distant indisponible à la création. Départ depuis {ref}.',
+    divergedBase: 'Branches divergentes. Départ sur {ref} en local.',
     branchHint: 'Travaille sur cette branche dans son propre dossier',
   }
 };

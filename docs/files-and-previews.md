@@ -40,7 +40,9 @@ agent wrote once the turn ends.
 
 Ask the agent to show a check it ran. It can publish the recorded command,
 the line that shows its result, what still needs checking and a capture.
-That evidence appears under the answer when the turn ends.
+That evidence appears under the answer when the turn ends. Check the
+command's final status beside the selected line. Expand Output to read the
+recorded output. Older checks without a recorded status show it as unknown.
 
 An image the agent only opens to look at, a screenshot it checks for
 instance, stays in the line that sums up its steps. Click that line to see the

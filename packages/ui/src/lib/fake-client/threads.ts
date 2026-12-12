@@ -405,6 +405,7 @@ export function threadMethods(ctx: FakeContext) {
       const interruptionAt = unreadInterruptionAt(summary);
       if (params.open.markRead && (thread.unread || interruptionAt !== undefined)) {
         thread.unread = snapshot.unread = false;
+        for (const row of [thread, snapshot]) delete row.firstUnreadMessageId;
         if (interruptionAt !== undefined) thread.interruptionReadAt = snapshot.interruptionReadAt = interruptionAt;
         ctx.touch(thread);
         readAgentDone(ctx, thread);
@@ -883,8 +884,8 @@ export function threadMethods(ctx: FakeContext) {
         projectPath: project?.path ?? null,
         cwd: thread.cwd,
         branch: thread.branch,
-        // A thread of its own worktree does not sit in the project directory.
         worktree: thread.branch !== null,
+        ...(thread.worktreeStart ? { worktreeStart: thread.worktreeStart } : {}),
         providerId: thread.providerId,
         // A thread on no model of its own runs the provider's default.
         model: thread.model ?? 'default'

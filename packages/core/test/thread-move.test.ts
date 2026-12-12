@@ -515,6 +515,7 @@ describe('threads.move', () => {
     const beta = await repoProject('beta');
     git(beta.path, 'branch', '-m', 'main');
     git(beta.path, 'config', 'init.defaultBranch', 'main');
+    git(beta.path, 'commit', '-q', '--allow-empty', '-m', 'new starting point');
     const defaultTip = git(beta.path, 'rev-parse', 'HEAD').trim();
     git(beta.path, 'checkout', '-b', 'unrelated');
     git(beta.path, 'commit', '-q', '--allow-empty', '-m', 'unrelated work');
@@ -526,6 +527,7 @@ describe('threads.move', () => {
     expect(moved.branch).toMatch(/^boite\/wt-[a-z0-9]{8}$/);
     expect(moved.branch).not.toBe(moving.branch);
     expect(moved.branchNamingPending).toBe(true);
+    expect(moved.worktreeStart?.commit).toBe(defaultTip);
     expect(moved.cwd).not.toBe(oldCwd);
     expect(moved.cwd).toContain(join('beta', '.boite', 'worktrees'));
     expect(git(moved.cwd, 'rev-parse', 'HEAD').trim()).toBe(defaultTip);
@@ -536,6 +538,8 @@ describe('threads.move', () => {
     // A folder target that is no repository gives the project folder.
     const plain = await folderProject('plain');
     const again = await client.call('threads.move', { threadId: moving.id, projectId: plain.id });
+    // An open view overlays changed fields. A missing key would leave the old commit in its menu.
+    expect(again.worktreeStart).toBeNull();
     expect(again).toMatchObject({ cwd: plain.path, branch: null, branchNamingPending: false });
   });
 

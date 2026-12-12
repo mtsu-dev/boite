@@ -479,7 +479,10 @@ function finishTurn(ctx: FakeContext, thread: Thread, turn: Turn, message: Messa
   thread.status = 'idle';
   thread.progress = null;
   // As the core's settlement: a compaction or a stop leaves the thread as read as it was.
-  if (turnIsNews(turn)) thread.unread = !ctx.bus.subscribed.has(thread.id);
+  if (!thread.unread && turnIsNews(turn) && !ctx.bus.subscribed.has(thread.id)) {
+    thread.unread = true;
+    thread.firstUnreadMessageId = thread.messages.find(message => message.turnId === turn.id && message.role === 'assistant')?.id;
+  }
   // The context meter grows with every turn, the way a real session's does.
   thread.context = compacted && !measured ? { tokens: 0, window: FAKE_CONTEXT_WINDOW, pending: true, at: ctx.now() } : {
     tokens: compacted ? compactAfter : (contextTokens(thread.context) ?? FAKE_CONTEXT_FLOOR) + FAKE_CONTEXT_PER_TURN + modelPrompt.length * 4,

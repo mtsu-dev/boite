@@ -71,7 +71,10 @@ export function finishProviderTurn(core: Core, finished: Turn, cause: 'settled' 
   finished.quiet = quietTurn(core, finished) || undefined;
   const done = finishTurn(core, finished, cause, current => ({
     ...(patch ? patch(current) : current),
-    unread: current.unread || (turnIsNews(finished) && !core.subscribers.hasSubscribers(finished.threadId)),
+    ...(!current.unread && turnIsNews(finished) && !core.subscribers.hasSubscribers(finished.threadId)
+      ? { unread: true, firstUnreadMessageId: core.journal.db.query<{ id: string }, [string, string]>(
+        "SELECT id FROM messages WHERE thread_id = ? AND turn_id = ? AND role = 'assistant' ORDER BY rowid LIMIT 1",
+      ).get(finished.threadId, finished.id)?.id } : {}),
   }));
   core.delegation.submitted(finished.threadId, finished.id, finished.status === 'done');
   core.threads.spawns.stageResult(finished);
