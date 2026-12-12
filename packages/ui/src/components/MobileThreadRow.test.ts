@@ -133,3 +133,25 @@ test('an Activity row keeps the title on the row\'s width: the ask is whole unde
   expect(css).toMatch(/\.why \.text \{[^}]*text-overflow: ellipsis/);
   expect(headline).toMatch(/\.lead \{[^}]*flex-direction: column/);
 });
+
+test('a mochi\'s own conversation is not named twice: its title says the mochi, a thread it started names it below', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  const [own, started] = store.threads.filter(row => !row.parentThreadId && row.projectId);
+  const { agentDirectory } = await import('../lib/agent-directory.svelte');
+  own!.title = 'Nova'; own!.agentSessionId = 's-nova';
+  agentDirectory(store).snapshot = {
+    profiles: [{ id: 'a-nova', name: 'Nova', avatar: '', status: 'active' }], sessions: [{ id: 's-nova', agentId: 'a-nova', threadId: own!.id }],
+    watches: [{ agentId: 'a-nova', threadId: started!.id, title: started!.title, projectId: started!.projectId, origin: 'started', since: 0, state: 'idle', stalledSince: null, pullRequest: null }],
+  } as never;
+  const machine = { id: 'local', label: 'Local', store };
+  try {
+    for (const [thread, named] of [[own!, false], [started!, true]] as const) {
+      mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, project: store.projects.find(row => row.id === thread.projectId), now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
+      flushSync();
+      expect(document.querySelector('[data-testid=thread-bot]') !== null).toBe(named);
+      await unmount(mounted);
+      mounted = undefined;
+    }
+  } finally { agentDirectory(store).snapshot = null; }
+});

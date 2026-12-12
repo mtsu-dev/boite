@@ -79,9 +79,9 @@ its next wake. The menu beside its name holds Settings, Brain, Pause or Resume
 and Archive. A right click on the mochi in the sidebar opens its list menu:
 Open, Rename, Pin, Edit, Move to a machine, Pause or Resume and Archive. Rename
 opens its settings with the name selected, ready to type over. Archive asks
-you to type the mochi's exact name; its conversation stays readable in
-Archived threads, in Settings, General, and Restore there brings the mochi
-back to the sidebar.
+you to type the mochi's exact name, then shows Undo for a few seconds; after
+that its conversation stays readable in Archived threads, in Settings,
+General, and Restore there brings the mochi back to the sidebar.
 
 ## Routines and wakes
 
@@ -219,7 +219,8 @@ the event that should wake it and say what to do when it wakes.
 
 Use **Test** to send a sample event without affecting real events or cooldowns.
 The trigger shows when it received an event and whether the mochi woke, waited
-or skipped it. A cooldown limits how often a trigger wakes it: project file
+or skipped it. **Wakes at most every** (the cooldown, in seconds) limits how
+often a trigger wakes it: project file
 and pull request changes that arrive during cooldown wait and combine until it
 ends, while webhooks receive a retry delay (a webhook received while the mochi
 is paused or over budget still starts its cooldown). A busy mochi takes the waiting
@@ -251,7 +252,9 @@ on the right, each on its own tab; pressing the one that is lit closes it.
 - Its screen (the monitor): the browser it drives, live, or a short note when
   none is open. This tab takes the panel's full width.
 - Its info (the sliders): its model, machine and age; its routines and
-  triggers; and its memory, with the note count and the first three notes. A
+  triggers (a paused mochi says above them that none of them wakes it, and
+  each routine reads Paused or Archived instead of its next run); and its
+  memory, with the note count and the first three notes. A
   warning mark there means a memory update failed; its tooltip holds the
   error.
 

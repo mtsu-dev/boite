@@ -113,7 +113,7 @@
   <button type="button" class="ghost agent-head-identity" onclick={() => onpane('settings')} aria-label={fill(labels.settingsOf, { name: agent.name })}>
     <span class="agent-head-robot"><AgentAvatar kind="profile" id={agent.id} name={agent.name} avatar={agent.avatar} mood={moodOf(state)} size={onback ? 32 : 26} ring={!onback} lit={avatarLit({ open: true })} /></span>
     <span class="agent-head-text">
-      <span class="agent-head-name"><strong>{agent.name}</strong>{#if agent.builtin}<BuiltinBadge word />{/if}</span>
+      <span class="agent-head-name"><strong title={agent.name}>{agent.name}</strong>{#if agent.builtin}<BuiltinBadge word />{/if}</span>
       <span class="agent-live" data-state={state} aria-live="polite" data-testid="agent-live">
         <!-- One signal per state: the mark carries the hue, the words stay neutral (AgentRow.svelte). -->
         {#if state === 'working' || state === 'waiting' || state === 'error'}<StatusMark tone={state === 'working' ? 'running' : state} label={labels.state[state]} />{/if}

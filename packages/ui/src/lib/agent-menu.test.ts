@@ -11,6 +11,7 @@ import { RpcFailure } from './rpc-error';
 import { Store, store as primary } from './store.svelte';
 import { fill, strings } from './strings';
 import { threadMenuItems, threadToolItems } from './thread-menu';
+import { undo } from './undo.svelte';
 import { workspace } from './workspace.svelte';
 
 const opened: { store: Store; client: FakeClient }[] = [];
@@ -110,6 +111,11 @@ test('archive asks for the mochi\'s exact name first, and a refused save says wh
   pickAgentAction(view, profile, 'archive', actions);
   await flush();
   expect((sent[0] as [string, { value: AgentProfile }])[1].value.status).toBe('archived');
+  // Archived, the Undo toast threads get brings it back as it was.
+  expect(undo.current?.message).toBe(fill(strings.sidebar.archivedToast, { title: 'Mira' }));
+  await undo.current!.run();
+  expect((sent[1] as [string, { value: AgentProfile }])[1].value.status).toBe('active');
+  undo.dismiss();
   vi.mocked(view.save).mockRejectedValueOnce(new Error('profile revision changed'));
   pickAgentAction(view, profile, 'pin', actions);
   await flush();

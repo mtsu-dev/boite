@@ -325,7 +325,7 @@
   {@const rollup = threadsShown ? null : deskRollup(desk)}
   {@const rollupWords = rollup ? fill(rollup.count === 1 ? strings.sidebar.rollupOne : strings.sidebar.rollupMany, { count: String(rollup.count), state: strings.sidebar.state[rollup.kind] }) : null}
   <MochiCard {entry} selected={selectedOf(entry)} {unread} {line} label={partsOf(entry, unread, rollupWords ? `${line.text}, ${rollupWords}` : line.text).join(', ')}
-    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : undefined} {desk} unfolded={threadsShown} {rollup}
+    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : nameOf(entry)} {desk} unfolded={threadsShown} {rollup}
     dragging={reorder.dragging === entry.key} onopen={() => openEntry(entry)} onmenu={(event) => menu(event, entry)}
     onkeydown={(event) => keys(event, entry)} onpointerdown={(event) => reorder.start(event, entry.key)} />
 {/snippet}
