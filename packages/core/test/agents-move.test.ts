@@ -146,6 +146,13 @@ test('the owner can see which watched threads a move will leave behind', async (
   const preview = await owner.call('agents.move.preview', { agentId: agent.id, machine: pcId });
   expect(preview.threadTitles).toEqual([thread.title]);
   expect(preview.left.threads).toBe(1);
+  for (const title of ['Schedule', 'Invoices', 'Launch']) {
+    const next = await owner.call('threads.create', { projectId: deskProject.id, providerId: 'echo', accountId, title });
+    await owner.call('agents.watch', { agentId: agent.id, watchThreadId: next.id, watched: true });
+  }
+  const many = await owner.call('agents.move.preview', { agentId: agent.id, machine: pcId });
+  expect(many.left.threads).toBe(4);
+  expect(many.threadTitles).toHaveLength(3);
 });
 
 test('a move carries the mochi, its memory, routines, projects and the end of its conversation; the next prompt there says so once', async () => {

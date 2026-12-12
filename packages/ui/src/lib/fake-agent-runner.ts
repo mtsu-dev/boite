@@ -44,6 +44,20 @@ export interface AgentRunner {
   project?: (projectId: string) => boolean;
 }
 
+/** Read local watches from this runner and leave another machine's last report intact. */
+export function fakeWatch(runner: AgentRunner | undefined, watch: AgentWatch): AgentWatch | null {
+  if (watch.coreId !== undefined || !runner?.thread) return structuredClone(watch);
+  const thread = runner.thread(watch.threadId);
+  if (!thread) return null;
+  const waiting = thread.status === 'waiting' || (runner.waiting?.(watch.threadId) ?? false);
+  const state: AgentWatch['state'] = thread.archived ? 'archived' : thread.status === 'running' ? 'working' : thread.status === 'queued' ? 'queued'
+    : waiting ? 'needs-you' : thread.turns?.at(-1)?.status === 'error' ? 'failed' : thread.doneAt ? 'done' : 'idle';
+  const question = state === 'needs-you' ? runner.question?.(watch.threadId) ?? null : null;
+  // A stall holds while the turn runs; the core clears it when the turn speaks again or ends.
+  const stalledSince = state === 'working' ? watch.stalledSince : null;
+  return { ...structuredClone(watch), title: thread.title, projectId: thread.projectId, createdAt: thread.createdAt, state, question, stalledSince, lastActivityAt: thread.updatedAt ?? watch.lastActivityAt };
+}
+
 /** A member of the group as a move sees it: its name, whether it takes bots, and its agents. */
 export interface FakeMember { coreId: string; name: string; botMove: boolean; botMoveBrain: boolean; agents: FakeAgents | undefined }
 

@@ -270,6 +270,33 @@ test('the demo has an agent at work on a live step, one waiting on a login and o
   await vi.waitFor(async () => expect((await client.call('agents.snapshot', {})).status.find(s => s.agentId === nova.id)!.state).toBe('idle'));
 });
 
+test('a move counts each machine separately, skips removed local watches and counts unnamed threads without listing them', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const thread = await client.call('threads.get', { threadId: 't-trace' });
+  const agents = new FakeAgents(() => {}, {
+    create: () => 't-mira', wake: () => { throw new Error('no wakes here'); },
+    thread: id => id === thread.id ? thread : undefined,
+  });
+  const { agent } = agents.seedAgent({ name: 'Mira', domain: '', instructions: '', avatar: '', selection, status: 'active' }, 1);
+  const watch = { agentId: agent.id, origin: 'followed', since: 2, stalledSince: null, pullRequest: null } as const;
+  agents.seedWatch({ ...watch, threadId: 'removed', title: 'Gone' });
+  agents.seedWatch({ ...watch, threadId: thread.id, coreId: 'remote', machine: 'Studio', title: 'Remote' });
+  agents.seedWatch({ ...watch, threadId: 'unnamed', coreId: 'remote' });
+  agents.call('agents.entrust', { agentId: agent.id, threadId: thread.id });
+  expect(agents.call('agents.move.preview', { agentId: agent.id })).toMatchObject({
+    left: { threads: 3 }, threadTitles: ['Remote', thread.title],
+  });
+  expect(agents.snapshot().watches.map(w => w.title).sort()).toEqual(['', 'Remote', thread.title].sort());
+  agents.call('agents.watch', { agentId: agent.id, watchThreadId: thread.id, watched: false });
+  expect(agents.call('agents.move.preview', { agentId: agent.id })).toMatchObject({
+    left: { threads: 3 }, threadTitles: ['Remote', thread.title],
+  });
+  agents.call('agents.watch', { agentId: agent.id, watchThreadId: thread.id, machine: 'Studio', watched: false });
+  expect(agents.call('agents.move.preview', { agentId: agent.id })).toMatchObject({
+    left: { threads: 2 }, threadTitles: [thread.title],
+  });
+});
+
 test('an agent\'s own thread reads only its own agent', () => {
   const agents = new FakeAgents(() => {}, { create: (agent: AgentProfile) => `t-${agent.name}`, wake: () => { throw new Error('no wakes here'); } });
   const one = agents.seedAgent({ name: 'One', domain: '', instructions: '', avatar: '', selection, status: 'active' }, 1);

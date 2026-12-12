@@ -1,5 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
-import type { AgentMovePreview, AgentProfile, AgentQueuedMove, Os, Project } from '@boite/contracts';
+import { moveThreadTitles, type AgentMovePreview, type AgentProfile, type AgentQueuedMove, type Os, type Project } from '@boite/contracts';
 import { moveEnded, moveRefusedForGood, moveRequestId, moveResumable } from './agent-move';
 import { openAgent, statusOf, type AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
@@ -183,12 +183,16 @@ function countedReport(preview: AgentMovePreview, names: { name: string; machine
     ...counted(brain.others, parts.othersOne, parts.othersMany),
   ];
   const stays = labels.left;
+  // Older machines can send the whole desk or just the count.
+  const titles = moveThreadTitles(preview.threadTitles ?? []);
+  const remaining = left.threads - titles.length;
+  const sample = titles.length ? ` (${listNames(titles)}${remaining > 0 ? ` +${count(remaining)}` : ''})` : '';
   const removed = [...counted(left.triggers, stays.triggersOne, stays.triggersMany), ...counted(left.mailboxes, stays.mailboxesOne, stays.mailboxesMany)];
   const items = [
     ...(removed.length ? [fill(left.mailboxes > 0 ? stays.removedMail : stays.removed, { items: listNames(removed) })] : []),
     ...counted(left.connectors, stays.connectorsOne, stays.connectorsMany, names),
     ...counted(left.decisions, stays.decisionsOne, stays.decisionsMany),
-    ...counted(left.threads, stays.threadsOne, stays.threadsMany).map(line => preview.threadTitles?.length ? `${line} (${listNames(preview.threadTitles)})` : line),
+    ...counted(left.threads, stays.threadsOne, stays.threadsMany).map(line => line + sample),
     ...counted(left.grants, stays.grantsOne, stays.grantsMany),
     ...(left.picture ? [stays.picture] : []),
     ...counted(left.messages, stays.messagesOne, stays.messagesMany),

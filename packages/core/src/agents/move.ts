@@ -43,7 +43,7 @@
 import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AGENT_OPEN_FILE, MOVE_BRAIN_MAX, type AgentMovePreview, type AgentMoveResult, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSession,
+  AGENT_OPEN_FILE, MOVE_BRAIN_MAX, moveThreadTitles, type AgentMovePreview, type AgentMoveResult, type AgentProfile, type AgentQueuedMove, type AgentRuntimeConfig, type AgentSession,
   type CoordinationPeer, type Os, type RpcParams, type ThreadSummary, type WorkFolderCount,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -215,7 +215,7 @@ export class BotMoves {
       // What else refuses the move before it starts: too many facts, a payload past its bound.
       left = this.#payload(agent, history, peer, 'preview', false, work).payload.left ?? left;
     } catch (error) { problem = messageOf(error); }
-    return { brain, plain, left, problem, threadTitles: [...desk.values()] };
+    return { brain, plain, left, problem, threadTitles: moveThreadTitles(desk.values()) };
   }
 
   /** The system of the machine a move goes to, whose names the brain must suit; unknown or none, the strictest. */

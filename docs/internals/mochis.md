@@ -2207,6 +2207,8 @@ command included), and `problem`, the reason the brain cannot go as
 it is, naming the file, with the name rules of `machine`'s system (Windows when
 the group view does not say). The window refuses an older target ("update
 Boite on <machine>") from that machine's `features` before any request.
+Only the source owner's preview includes `threadTitles`, up to three nonempty
+titles. The window uses `left.threads` for the total, including unnamed threads.
 
 From the snapshot to the end of the move, the source holds the mochi's wakes
 (`BotMoves.moving`): a due routine, an event or a waking fact waits as it

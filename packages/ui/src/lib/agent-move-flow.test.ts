@@ -107,6 +107,11 @@ test('the move dialog counts the whole brain that goes, and says in one line wha
     fill(move.recall, names),
   ]);
   await run;
+  // An older machine may send the whole desk, including an unnamed thread.
+  preview = { ...preview, left: { ...nothingLeft, threads: 6 }, threadTitles: [' ', 'Budget', 'Dates', 'Notes', 'Invoices', 'Launch'] };
+  run = moveBot(view, mochi, 'second');
+  expect((await paragraphs())[1]).toBe(fill(move.stays, { items: fill(left.threadsMany, { count: '6' }) + ' (' + listNames(['Budget', 'Dates', 'Notes']) + ' +3)' }));
+  await run;
   preview = { ...preview, left: nothingLeft };
   run = moveBot(view, mochi, 'second');
   expect(await paragraphs()).toEqual([fill(move.whole, { ...names, brain: [parts.memory, parts.notebooksOne].join(', '), size: bytes(900) }), fill(move.recall, names)]);

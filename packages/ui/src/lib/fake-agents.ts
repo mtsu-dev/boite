@@ -12,7 +12,7 @@ import { FakeAgentMailboxes } from './fake-agent-mail';
 import { FakeAgentMerges } from './fake-agent-merge';
 import { fakeMovePreview, fakeOlderTargetRefusal, FakeWorkFolders } from './fake-agent-move';
 import { FakeAgentPictures } from './fake-agent-pictures';
-import type { AgentRunner, BotParcel } from './fake-agent-runner';
+import { fakeWatch, type AgentRunner, type BotParcel } from './fake-agent-runner';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
 
 export const nextOccurrence = nextAgentOccurrence;
@@ -302,17 +302,6 @@ export class FakeAgents {
       ...(merged ? { merged } : {}),
     };
   }
-  private watchOf(watch: AgentWatch): AgentWatch {
-    const thread = this.runner?.thread?.(watch.threadId);
-    if (!thread) return structuredClone(watch);
-    const waiting = thread.status === 'waiting' || (this.runner?.waiting?.(watch.threadId) ?? false);
-    const state: AgentWatch['state'] = thread.archived ? 'archived' : thread.status === 'running' ? 'working' : thread.status === 'queued' ? 'queued'
-      : waiting ? 'needs-you' : thread.turns?.at(-1)?.status === 'error' ? 'failed' : thread.doneAt ? 'done' : 'idle';
-    const question = state === 'needs-you' ? this.runner?.question?.(watch.threadId) ?? null : null;
-    // A stall holds while the turn runs; the core clears it when the turn speaks again or ends.
-    const stalledSince = state === 'working' ? watch.stalledSince : null;
-    return { ...structuredClone(watch), title: thread.title, projectId: thread.projectId, createdAt: thread.createdAt, state, question, stalledSince, lastActivityAt: thread.updatedAt ?? watch.lastActivityAt };
-  }
   /** `desk` narrows the watches as the core does: one agent's, none with null, all when absent; an agent's own thread reads its own. */
   snapshot(threadId?: string, desk?: string | null): AgentsSnapshot {
     // An agent's own thread reads its own agent only.
@@ -328,7 +317,7 @@ export class FakeAgents {
       mailboxes: mine(this.mail.list()).sort(byCreation),
       status: profiles.map(agent => this.statusOf(agent)),
       // A removed thread leaves every desk, as the core reads none it cannot find.
-      watches: mine(this.watches).filter(w => (own !== null || desk === undefined || w.agentId === desk) && (w.coreId !== undefined || !this.runner?.thread || this.runner.thread(w.threadId) !== undefined)).map(watch => this.watchOf(watch)).sort((a, b) => Number(['done', 'archived'].includes(a.state)) - Number(['done', 'archived'].includes(b.state)) || b.lastActivityAt - a.lastActivityAt),
+      watches: mine(this.watches).filter(w => own !== null || desk === undefined || w.agentId === desk).map(watch => fakeWatch(this.runner, watch)).filter(w => w !== null).sort((a, b) => Number(['done', 'archived'].includes(a.state)) - Number(['done', 'archived'].includes(b.state)) || b.lastActivityAt - a.lastActivityAt),
       accountGrants: this.grants,
       limits: this.limits,
       entrusted: mine(this.entrusted),
@@ -469,14 +458,23 @@ export class FakeAgents {
       if ('refused' in found) this.refuse(found.refused);
     }
     const open = this.openItems.file(agent.id);
-    const desk = new Map(this.watches.filter(w => w.agentId === agent.id).map(w => [w.coreId ? `${w.coreId}/${w.threadId}` : w.threadId, this.watchOf(w).title]));
-    for (const entry of this.entrusted) if (entry.agentId === agent.id && !desk.has(entry.threadId)) desk.set(entry.threadId, this.runner?.thread?.(entry.threadId)?.title || entry.threadId);
+    const desk = new Map<string, string>();
+    for (const watch of this.watches) {
+      if (watch.agentId !== agent.id) continue;
+      const current = fakeWatch(this.runner, watch);
+      if (current) desk.set(watch.coreId === undefined ? watch.threadId : `${watch.coreId}/${watch.threadId}`, current.title);
+    }
+    for (const entry of this.entrusted) {
+      if (entry.agentId !== agent.id || desk.has(entry.threadId)) continue;
+      const thread = this.runner?.thread?.(entry.threadId);
+      if (thread) desk.set(entry.threadId, thread.title);
+    }
     return fakeMovePreview({
       brain: this.getBrain(agent.id), open, archived: this.openItems.archived(agent.id), openItems: open === undefined ? 0 : this.openItems.list(agent.id).count,
       books: this.notebooks.list(agent.id).notebooks.map(book => this.notebooks.get(agent.id, { name: book.name }).text),
       triggers: this.triggers.list().filter(trigger => trigger.agentId === agent.id).length, mailboxes: this.mail.list(agent.id).length,
       connectors: this.runner?.connectors?.([agent.id]).length ?? 0,
-      threadTitles: [...desk.values()],
+      desk,
       grants: this.grants.filter(grant => grant.agentIds?.includes(agent.id) === true).length, merge: this.merges.info(agent.id), ...this.workFolders.left(agent.id, this.routines.values()), problem: agent.status === 'archived' ? `agents.move: ${agent.name} is archived; restore it before moving it` : null,
     });
   }
@@ -807,14 +805,15 @@ export class FakeAgents {
     const agentId = p.agentId ?? (p.threadId ? this.ownerOf(p.threadId) : null);
     if (!agentId) this.refuse('agentId: expected an agent, or the thread of one');
     this.profile(agentId);
-    this.watches = this.watches.filter(w => !(w.agentId === agentId && w.threadId === p.watchThreadId));
+    const sameMachine = (w: AgentWatch) => p.machine === undefined ? w.coreId === undefined : w.machine === p.machine || w.coreId === p.machine;
+    this.watches = this.watches.filter(w => !(w.agentId === agentId && sameMachine(w) && w.threadId === p.watchThreadId));
     if (!p.watched) { this.bump(); return null; }
     const thread = this.runner?.thread?.(p.watchThreadId);
     if (!thread) this.refuse(`watchThreadId: unknown thread ${p.watchThreadId}`);
     const watch: AgentWatch = { agentId, threadId: p.watchThreadId, title: thread.title, projectId: thread.projectId, origin: 'followed', since: Date.now(), state: 'idle', stalledSince: null, lastActivityAt: Date.now(), pullRequest: null, question: null };
     this.watches.push(watch);
     this.bump();
-    return this.watchOf(watch);
+    return fakeWatch(this.runner, watch);
   }
   private entrust(p: RpcParams<'agents.entrust'>): RpcResult<'agents.entrust'> {
     const thread = this.runner?.thread?.(p.threadId);
@@ -841,7 +840,7 @@ export class FakeAgents {
     // Entrusted to another bot: the one before loses the grant, as on a take-back.
     if (before && before.agentId !== agent.id) this.release(before.agentId, p.threadId);
     // It joins the agent's desk, as the core puts an entrusted thread there: the first origin stays, and other bots' desks keep it.
-    if (!this.watches.some(w => w.agentId === agent.id && w.threadId === p.threadId)) this.watches.push({ agentId: agent.id, threadId: p.threadId, title: thread.title, projectId: thread.projectId, origin: 'entrusted', since: entry.at, state: 'idle', stalledSince: null, lastActivityAt: entry.at, pullRequest: null, question: null });
+    if (!this.watches.some(w => w.agentId === agent.id && w.coreId === undefined && w.threadId === p.threadId)) this.watches.push({ agentId: agent.id, threadId: p.threadId, title: thread.title, projectId: thread.projectId, origin: 'entrusted', since: entry.at, state: 'idle', stalledSince: null, lastActivityAt: entry.at, pullRequest: null, question: null });
     this.bump();
     return { ...entry };
   }
@@ -892,7 +891,7 @@ export class FakeAgents {
   private release(agentId: string, threadId: string): void {
     const projectId = this.runner?.thread?.(threadId)?.projectId ?? null;
     const reaches = projectId !== null && (this.profiles.get(agentId)?.projectIds ?? []).includes(projectId);
-    this.watches = this.watches.flatMap(w => w.agentId !== agentId || w.threadId !== threadId || w.origin !== 'entrusted' ? [w]
+    this.watches = this.watches.flatMap(w => w.agentId !== agentId || w.coreId !== undefined || w.threadId !== threadId || w.origin !== 'entrusted' ? [w]
       : reaches ? [{ ...w, origin: 'followed' as const }] : []);
   }
 }

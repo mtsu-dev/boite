@@ -350,12 +350,13 @@ export const WORK_FOLDER_COUNT_MAX = 20_000;
  * `WORK_FOLDER_COUNT_MAX` entries with more to read, so both are floors.
  */
 export interface WorkFolderCount { files: number; bytes: number; more: boolean }
+
 /**
  * What a move of a mochi would take and leave (`agents.move.preview`), for the
  * confirmation the owner reads before the click. Nothing is written.
  */
 export interface AgentMovePreview {
-  /** The source owner's list only. The destination receives a count in left. */
+  /** Up to three titles for the source owner. The destination receives only the count in left. */
   threadTitles?: string[];
   /**
    * Its brain folder, which goes whole and byte for byte to a machine with
