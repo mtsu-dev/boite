@@ -16,6 +16,7 @@ export class Camera {
   restK = $state(0.75);
   speed = $state(1);
   inset = $state<Insets>({ top: 56, right: 24, bottom: 68, left: 24 });
+  userMoved = false;
   left = 0;
   top = 0;
 
@@ -107,6 +108,7 @@ export class Camera {
   }
 
   zoomAt(px: number, py: number, factor: number, smooth = true): void {
+    this.userMoved = true;
     const base = this.#zoomTo ?? this.view;
     const k = clampK(base.k * factor);
     const to = { k, x: px - ((px - base.x) / base.k) * k, y: py - ((py - base.y) / base.k) * k };
@@ -168,6 +170,7 @@ export class Camera {
   }
 
   panTo(v: View): void {
+    this.userMoved = true;
     const waiting = !!this.#panTo;
     this.#panTo = v;
     this.#wake();

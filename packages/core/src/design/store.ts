@@ -38,6 +38,7 @@ import type { RpcContext } from '../router.ts';
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
 import { assertDeviceReadable, assertDeviceFile, existingInside, mediaOf, resolveInside, threadCwd, writeLandsInside } from '../workdir.ts';
+import type { ImportedDesignData } from './importers.ts';
 import { extractProjectDesignSystem } from './extract-system.ts';
 
 const FRAME_GAP = 64;
@@ -144,6 +145,39 @@ export class DesignStore {
   private designDir(cwd: string, slug: string): { absolute: string; relative: string } {
     if (!validDesignSlug(slug)) throw refused(`invalid design slug: ${String(slug)}`, { slug });
     return resolveInside(cwd, `${DESIGN_ROOT}/${slug}`, 'design directory');
+  }
+
+  // Multiple threads and devices can share one design on disk. Reserve the
+  // directory before yielding and release the next writer even after failure.
+  private readonly writes = new Map<string, Promise<void>>();
+
+  private async mutate<T>(cwd: string, slug: string, write: () => Promise<T>): Promise<T> {
+    const key = this.designDir(cwd, slug).absolute;
+    const previous = this.writes.get(key);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.writes.set(key, promise);
+    try {
+      await previous;
+      return await write();
+    } finally {
+      if (this.writes.get(key) === promise) this.writes.delete(key);
+      resolve();
+    }
+  }
+
+  private insert<T>(cwd: string, base: string, explicit: boolean, write: (slug: string) => Promise<T>): Promise<T> {
+    let slug = base;
+    let suffix = 2;
+    const exists = () => existsSync(resolveInside(cwd, `${DESIGN_ROOT}/${slug}/design.json`, 'design').absolute);
+    if (!explicit) {
+      while (this.writes.has(this.designDir(cwd, slug).absolute) || exists()) {
+        slug = `${base.slice(0, 40)}-${suffix++}`;
+      }
+    }
+    return this.mutate(cwd, slug, async () => {
+      if (exists()) throw refused(`design "${slug}" already exists`, { slug });
+      return write(slug);
+    });
   }
 
   private async ensureWritePath(cwd: string, relPath: string): Promise<string> {
@@ -272,7 +306,7 @@ export class DesignStore {
   }
 
   private async writeDocument(cwd: string, doc: DesignDocument): Promise<DesignDocument> {
-    const stamped: DesignDocument = { ...doc, updatedAt: Date.now() };
+    const stamped: DesignDocument = { ...doc, updatedAt: Math.max(Date.now(), (doc.updatedAt ?? 0) + 1) };
     const err = designDocumentError(stamped);
     if (err !== null) throw refused(`invalid design document: ${err}`, { slug: doc.slug });
     const serialized = `${JSON.stringify(stamped, null, 2)}\n`;
@@ -371,18 +405,11 @@ export class DesignStore {
     const title = typeof params.title === 'string' ? params.title.trim() : '';
     if (!title || title.length > 160) throw refused('design.create title must be 1 to 160 characters', {});
 
-    let slug = params.slug ? params.slug.trim() : slugifyDesignTitle(title);
-    if (!validDesignSlug(slug)) throw refused(`invalid design slug: ${slug}`, { slug });
-    // Avoid clobbering an existing slug when caller omitted explicit slug.
-    if (!params.slug) {
-      let suffix = 2;
-      while (existsSync(resolveInside(cwd, `${DESIGN_ROOT}/${slug}/design.json`, 'design').absolute)) {
-        slug = `${slugifyDesignTitle(title).slice(0, 40)}-${suffix++}`;
-      }
-    } else if (existsSync(resolveInside(cwd, `${DESIGN_ROOT}/${slug}/design.json`, 'design').absolute)) {
-      throw refused(`design "${slug}" already exists`, { slug });
-    }
+    const base = params.slug?.trim() ?? slugifyDesignTitle(title);
+    return this.insert(cwd, base, params.slug !== undefined, slug => this.createDesign(cwd, slug, title, params));
+  }
 
+  private async createDesign(cwd: string, slug: string, title: string, params: RpcParams<'design.create'>): Promise<DesignDocument> {
     let tokensCss = params.tokensCss ?? DEFAULT_TOKENS_CSS;
     if (typeof tokensCss !== 'string' || Buffer.byteLength(tokensCss, 'utf8') > DESIGN_HTML_MAX_BYTES) {
       throw refused('design.create tokensCss is too large or invalid', { slug });
@@ -436,13 +463,20 @@ export class DesignStore {
 
   async save(params: RpcParams<'design.save'>): Promise<DesignDocument> {
     const cwd = threadCwd(this.core, params.threadId);
-    if (!validDesignSlug(params.slug)) throw refused(`invalid design slug: ${params.slug}`, { slug: params.slug });
+    return this.mutate(cwd, params.slug, () => this.saveLocked(cwd, params));
+  }
+
+  private async saveLocked(cwd: string, params: RpcParams<'design.save'>): Promise<DesignDocument> {
     if (params.document.slug !== params.slug) {
       throw refused(`design.save slug mismatch: ${params.slug} vs ${params.document.slug}`, { slug: params.slug });
     }
     const err = designDocumentError({ ...params.document, updatedAt: Date.now() });
     if (err !== null) throw refused(`invalid design document: ${err}`, { slug: params.slug });
 
+    const current = await this.readDocument(cwd, params.slug);
+    if (params.document.updatedAt !== current.updatedAt) {
+      throw refused('design changed since it was opened. Reload and retry the edit.', { slug: params.slug });
+    }
     if (params.tokensCss !== undefined) {
       if (typeof params.tokensCss !== 'string' || Buffer.byteLength(params.tokensCss, 'utf8') > DESIGN_HTML_MAX_BYTES) {
         throw refused('design.save tokensCss is too large or invalid', { slug: params.slug });
@@ -461,6 +495,10 @@ export class DesignStore {
 
   async writeFrame(params: RpcParams<'design.frame.write'>): Promise<DesignDocument> {
     const cwd = threadCwd(this.core, params.threadId);
+    return this.mutate(cwd, params.slug, () => this.writeFrameLocked(cwd, params));
+  }
+
+  private async writeFrameLocked(cwd: string, params: RpcParams<'design.frame.write'>): Promise<DesignDocument> {
     const doc = await this.readDocument(cwd, params.slug);
     const incoming = params.frame;
     if (!validDesignId(incoming.id)) throw refused(`invalid frame id: ${String(incoming.id)}`, { id: incoming.id });
@@ -496,7 +534,7 @@ export class DesignStore {
     const frames = idx >= 0
       ? doc.frames.map((f, i) => (i === idx ? nextFrame : f))
       : [...doc.frames, nextFrame];
-    const candidateDoc: DesignDocument = { ...doc, frames, updatedAt: Date.now() };
+    const candidateDoc: DesignDocument = { ...doc, frames };
     const err = designDocumentError(candidateDoc);
     if (err !== null) throw refused(`invalid design document: ${err}`, { slug: params.slug });
 
@@ -512,6 +550,10 @@ export class DesignStore {
 
   async removeFrame(params: RpcParams<'design.frame.remove'>): Promise<DesignDocument> {
     const cwd = threadCwd(this.core, params.threadId);
+    return this.mutate(cwd, params.slug, () => this.removeFrameLocked(cwd, params));
+  }
+
+  private async removeFrameLocked(cwd: string, params: RpcParams<'design.frame.remove'>): Promise<DesignDocument> {
     const doc = await this.readDocument(cwd, params.slug);
     const existing = doc.frames.find((f) => f.id === params.frameId);
     if (!existing) throw refused(`frame "${params.frameId}" not found in "${params.slug}"`, { frameId: params.frameId });
@@ -537,6 +579,10 @@ export class DesignStore {
 
   async annotate(params: RpcParams<'design.annotate'>): Promise<DesignDocument> {
     const cwd = threadCwd(this.core, params.threadId);
+    return this.mutate(cwd, params.slug, () => this.annotateLocked(cwd, params));
+  }
+
+  private async annotateLocked(cwd: string, params: RpcParams<'design.annotate'>): Promise<DesignDocument> {
     const doc = await this.readDocument(cwd, params.slug);
     let annotations = [...doc.annotations];
 
@@ -606,17 +652,11 @@ export class DesignStore {
     const { importDesignSource } = await import('./importers.ts');
     const imported = await importDesignSource(cwd, params.source as DesignImportSource, explicitSlug, params.title);
 
-    let slug = explicitSlug ?? imported.document.slug;
-    if (!validDesignSlug(slug)) {
-      throw refused(`invalid design slug: ${slug}`, { slug });
-    }
-    if (!explicitSlug) {
-      let suffix = 2;
-      const baseSlug = slug;
-      while (existsSync(resolveInside(cwd, `${DESIGN_ROOT}/${slug}/design.json`, 'design').absolute)) {
-        slug = `${baseSlug.slice(0, 40)}-${suffix++}`;
-      }
-    }
+    return this.insert(cwd, explicitSlug ?? imported.document.slug, explicitSlug !== undefined,
+      slug => this.writeImport(cwd, slug, params.threadId, imported));
+  }
+
+  private async writeImport(cwd: string, slug: string, threadId: ThreadId, imported: ImportedDesignData): Promise<DesignImportResult> {
     const doc: DesignDocument = { ...imported.document, slug };
 
     // Validate the entire document and all output paths/sizes BEFORE touching disk.
@@ -656,8 +696,8 @@ export class DesignStore {
     }
 
     const saved = await this.writeDocument(cwd, doc);
-    this.watchDir(cwd, params.threadId);
-    this.emitUpdated(cwd, params.threadId, slug);
+    this.watchDir(cwd, threadId);
+    this.emitUpdated(cwd, threadId, slug);
     return {
       document: saved,
       framesImported: saved.frames.length,
@@ -670,18 +710,24 @@ export class DesignStore {
   async extractSystem(params: RpcParams<'design.extractSystem'>): Promise<DesignSystemExtraction> {
     const cwd = threadCwd(this.core, params.threadId);
     const result = await extractProjectDesignSystem(cwd);
-    if (params.slug) {
-      const doc = await this.readDocument(cwd, params.slug);
-      const tokRel = safeDesignRelativePath(doc.tokensFile) && doc.tokensFile !== 'design.json' ? doc.tokensFile : 'tokens.css';
-      const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${params.slug}/${tokRel}`);
+    const slug = params.slug;
+    if (!slug || !result.tokenCount) return result;
+    await this.mutate(cwd, slug, async () => {
+      const doc = await this.readDocument(cwd, slug);
+      const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/${doc.tokensFile}`);
       await writeFile(tokPath, result.tokensCss, 'utf8');
-      this.emitUpdated(cwd, params.threadId, params.slug);
-    }
+      await this.writeDocument(cwd, doc);
+      this.emitUpdated(cwd, params.threadId, slug);
+    });
     return result;
   }
 
   async delete(params: RpcParams<'design.delete'>): Promise<{ deleted: boolean }> {
     const cwd = threadCwd(this.core, params.threadId);
+    return this.mutate(cwd, params.slug, () => this.deleteLocked(cwd, params));
+  }
+
+  private async deleteLocked(cwd: string, params: RpcParams<'design.delete'>): Promise<{ deleted: boolean }> {
     const dir = this.designDir(cwd, params.slug);
     if (!existsSync(dir.absolute)) return { deleted: false };
     existingInside(cwd, dir.relative, 'dir', 'design directory');

@@ -322,10 +322,13 @@ export function designMethods(ctx: FakeContext) {
       }
       const found = designs.get(params.slug);
       if (!found) throw ctx.notFound('design', params.slug);
-      const now = ctx.now();
+      const now = Math.max(ctx.now(), found.document.updatedAt + 1);
       const nextDoc: DesignDocument = { ...params.document, updatedAt: now };
       const err = designDocumentError(nextDoc);
       if (err !== null) throw refusal(`invalid design document: ${err}`);
+      if (params.document.updatedAt !== found.document.updatedAt) {
+        throw refusal('design changed since it was opened. Reload and retry the edit.');
+      }
       if (params.tokensCss !== undefined) {
         if (typeof params.tokensCss !== 'string' || utf8Bytes(params.tokensCss) > DESIGN_HTML_MAX_BYTES) {
           throw refusal('design.save tokensCss is too large or invalid');
@@ -345,7 +348,7 @@ export function designMethods(ctx: FakeContext) {
       if (!safeDesignFramePath(params.frame.file) || params.frame.file === found.document.tokensFile) {
         throw refusal(`invalid frame file path: ${params.frame.file}`);
       }
-      const now = ctx.now();
+      const now = Math.max(ctx.now(), found.document.updatedAt + 1);
       const idx = found.document.frames.findIndex((f) => f.id === params.frame.id);
       if (idx < 0 && found.document.frames.length >= DESIGN_FRAMES_MAX) {
         throw refusal(`design "${params.slug}" already has the maximum of ${DESIGN_FRAMES_MAX} frames`);
@@ -381,7 +384,7 @@ export function designMethods(ctx: FakeContext) {
       if (!found.document.frames.some((f) => f.id === params.frameId)) {
         throw refusal(`frame "${params.frameId}" not found in "${params.slug}"`);
       }
-      const now = ctx.now();
+      const now = Math.max(ctx.now(), found.document.updatedAt + 1);
       found.document = {
         ...found.document,
         frames: found.document.frames.filter((f) => f.id !== params.frameId),
@@ -398,7 +401,7 @@ export function designMethods(ctx: FakeContext) {
       const designs = forThread(params.threadId);
       const found = designs.get(params.slug);
       if (!found) throw ctx.notFound('design', params.slug);
-      const now = ctx.now();
+      const now = Math.max(ctx.now(), found.document.updatedAt + 1);
       let annotations = [...found.document.annotations];
       if (params.removeId) annotations = annotations.filter((a) => a.id !== params.removeId);
       if (params.resolveId) {
@@ -490,6 +493,7 @@ export function designMethods(ctx: FakeContext) {
         const found = designs.get(params.slug);
         if (!found) throw ctx.notFound('design', params.slug);
         found.tokensCss = DEMO_TOKENS;
+        found.document.updatedAt = Math.max(ctx.now(), found.document.updatedAt + 1);
         ctx.emitToThread(params.threadId, 'design.updated', { threadId: params.threadId, slug: params.slug, at: ctx.now() });
       }
       return {

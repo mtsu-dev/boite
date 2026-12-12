@@ -155,6 +155,7 @@ export interface DesignRpcMethods {
     };
     result: DesignDocument;
   };
+  /** Pass back the document's updatedAt unchanged. Stale snapshots are refused. */
   'design.save': {
     params: { threadId: ThreadId; slug: string; document: DesignDocument; tokensCss?: string };
     result: DesignDocument;
@@ -306,6 +307,21 @@ export function designDocumentError(doc: unknown): string | null {
     }
     if (typeof tweak.variable !== 'string' || !VAR_RE.test(tweak.variable)) {
       return `design.tweaks[${i}].variable must be a CSS custom property like --radius`;
+    }
+    for (const key of ['min', 'max', 'step'] as const) {
+      if (tweak[key] !== undefined && !Number.isFinite(tweak[key])) return `design.tweaks[${i}].${key} must be finite`;
+    }
+    if (tweak.step !== undefined && tweak.step <= 0) return `design.tweaks[${i}].step must be positive`;
+    if (tweak.min !== undefined && tweak.max !== undefined && tweak.min > tweak.max) {
+      return `design.tweaks[${i}].min cannot exceed max`;
+    }
+    if (tweak.unit !== undefined && (typeof tweak.unit !== 'string' || tweak.unit.length > 16 || /[;{}<>]/.test(tweak.unit))) {
+      return `design.tweaks[${i}].unit must be a CSS unit of at most 16 characters`;
+    }
+    const options = tweak.options;
+    if (options !== undefined && (!Array.isArray(options) || options.length > 100 || new Set(options).size !== options.length ||
+      options.some((v: unknown) => typeof v !== 'string' || v.length > 200 || /[;{}]|<\/style/i.test(v)))) {
+      return `design.tweaks[${i}].options must contain at most 100 unique CSS values of at most 200 characters`;
     }
     if (!TWEAK_KINDS.includes(tweak.kind)) return `design.tweaks[${i}].kind is invalid`;
     if (

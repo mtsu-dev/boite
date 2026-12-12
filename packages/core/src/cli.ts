@@ -232,7 +232,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     },
     design: async () => {
       const { designCommand } = await import('./design/cli.ts');
-      await designCommand(client, threadId, io.cwd, rest, print);
+      await designCommand(client, threadId, io.cwd, rest, print, io.env.FIGMA_TOKEN);
     },
     browser: async () => {
       const { BROWSER_HELP, browserCommand, browserRecipe, browserRun } = await families();

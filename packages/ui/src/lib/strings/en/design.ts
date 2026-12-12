@@ -68,6 +68,7 @@ export const strings = {
     shortcutPaste: 'Ctrl+V to paste directly from Figma',
     frameOpenSource: 'Open HTML file',
     frameBezel: 'Toggle device frame',
+    frameCopySuffix: 'Copy',
     frameDuplicate: 'Duplicate artboard',
     frameDelete: 'Delete artboard',
     editText: 'Text',

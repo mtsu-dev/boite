@@ -7,6 +7,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { FakeClient } from '../../lib/fake-client';
 import { RightPanelStore } from '../../lib/right-panel.svelte';
 import { Store } from '../../lib/store.svelte';
+import { localeSetting, setLocaleSetting } from '../../lib/i18n.svelte';
 import { Camera } from '../../lib/design/camera.svelte';
 import DesignMinimap from './DesignMinimap.svelte';
 import DesignImportDialog from './DesignImportDialog.svelte';
@@ -26,6 +27,7 @@ async function setup(width = 1200) {
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
 
   // Provide predictable container width to ResizeObserver in jsdom
+  let resizeCanvas = () => {};
   const OriginalRO = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class MockRO {
     private cb: ResizeObserverCallback;
@@ -33,6 +35,12 @@ async function setup(width = 1200) {
       this.cb = cb;
     }
     observe(target: Element) {
+      if (target.matches('[data-testid=design-canvas]')) {
+        resizeCanvas = () => {
+          target.getBoundingClientRect = () => new DOMRect(0, 0, 1030, 670);
+          this.cb([], this as unknown as ResizeObserver);
+        };
+      }
       this.cb(
         [{ target, contentRect: { width, height: 760 } as DOMRectReadOnly } as ResizeObserverEntry],
         this as unknown as ResizeObserver,
@@ -50,6 +58,7 @@ async function setup(width = 1200) {
     panel,
     surface,
     component,
+    resizeCanvas: () => resizeCanvas(),
     async cleanup() {
       await unmount(component);
       store.detach();
@@ -229,6 +238,14 @@ test('tweak drag updates live without reloading srcdoc and commit persists clean
       const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
       expect(bundle.document.tweaks.some((t) => t.value === '20px')).toBe(true);
     });
+    for (const value of ['21', '22']) {
+      slider!.value = value;
+      slider!.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    await vi.waitFor(async () => {
+      const result = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
+      expect(result.document.tweaks.some(t => t.value === '22px')).toBe(true);
+    });
     expect(iframe.getAttribute('srcdoc')).toBe(beforeSrcdoc);
     expect(document.querySelector('.toast.error')).toBeNull();
   } finally {
@@ -316,6 +333,65 @@ test('narrow phone width opens inspector as an overlay sheet with close control'
   } finally {
     await ctx.cleanup();
   }
+});
+
+test('a press released outside the shield cannot turn a hover into a drag', async () => {
+  const ctx = await setup();
+  try {
+    await vi.waitFor(() => expect(document.querySelector('.shield')).not.toBeNull());
+    const viewport = document.querySelector<HTMLElement>('[data-testid=design-canvas]')!;
+    viewport.setPointerCapture = vi.fn();
+    const shield = document.querySelector('.shield')!;
+    shield.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, buttons: 1 }));
+    shield.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, buttons: 0, clientX: 20 }));
+    expect(viewport.setPointerCapture).not.toHaveBeenCalled();
+  } finally { await ctx.cleanup(); }
+});
+
+test('removing the targeted frame closes its unfinished pin', async () => {
+  const ctx = await setup();
+  try {
+    await vi.waitFor(() => expect(document.querySelector('.shield')).not.toBeNull());
+    document.querySelector<HTMLButtonElement>('[data-testid=design-tool-pin]')!.click();
+    flushSync();
+    document.querySelector('.shield')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    flushSync();
+    expect(document.querySelector('[data-testid=design-pin-form]')).not.toBeNull();
+    document.querySelector<HTMLButtonElement>('.ab-actions .danger')!.click();
+    await vi.waitFor(() => expect(document.querySelectorAll('.ab-title')).toHaveLength(1));
+    expect(document.querySelector('[data-testid=design-pin-form]')).toBeNull();
+  } finally { await ctx.cleanup(); }
+});
+
+test('duplicating an artboard uses the current locale in the saved title', async () => {
+  const ctx = await setup();
+  const locale = localeSetting();
+  try {
+    await setLocaleSetting('fr');
+    await vi.waitFor(() => expect(document.querySelector('.ab-title')).not.toBeNull());
+    const name = document.querySelector('.ab-title')!.textContent;
+    document.querySelector<HTMLButtonElement>('.ab-actions [title="Dupliquer l’écran"]')!.click();
+    await vi.waitFor(() => expect(document.querySelectorAll('.ab-title')).toHaveLength(3));
+    expect(document.querySelectorAll('.ab-title')[2]!.textContent).toBe(name + ' copie');
+  } finally { await setLocaleSetting(locale); await ctx.cleanup(); }
+});
+
+test.each(['zoom', 'minimap'])('resizing after a %s gesture does not auto-fit', async action => {
+  const ctx = await setup();
+  const fit = vi.spyOn(Camera.prototype, 'frame');
+  try {
+    await vi.waitFor(() => expect(fit).toHaveBeenCalled());
+    fit.mockClear();
+    if (action === 'zoom') {
+      document.querySelector<HTMLButtonElement>('.zoom-bar .zpct + button')!.click();
+    } else {
+      const map = document.querySelector<SVGSVGElement>('[data-testid=design-minimap] svg')!;
+      map.setPointerCapture = vi.fn();
+      map.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    }
+    ctx.resizeCanvas();
+    expect(fit).not.toHaveBeenCalled();
+  } finally { fit.mockRestore(); await ctx.cleanup(); }
 });
 
 test('a zoom interrupting a pending pan does not swallow the next pan', () => {

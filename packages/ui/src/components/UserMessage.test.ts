@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
@@ -29,6 +29,32 @@ test('a prompt a plugin sent in the owner\'s name says which plugin, and the own
     flushSync();
     expect(document.querySelector('[data-testid=by-plugin]')).toBeNull();
   } finally {
+    client.close();
+  }
+});
+
+test('copy keeps both the typed prompt and its design feedback', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store(); store.attach(client);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    await store.connect(); await store.open('t-trace');
+    const message: Message = {
+      id: 'm-pin', threadId: 't-trace', turnId: 'turn-pin', role: 'user', state: 'complete', createdAt: Date.now(),
+      parts: [{ type: 'text', text: 'Review this with context', displayText: 'Review this', previewReferences: [{
+        id: 'pin', url: 'about:srcdoc', selector: '', text: 'Move up', bounds: { x: 2, y: 1, width: 0, height: 0 },
+        design: { slug: 'site', frameId: 'home', frameTitle: 'Home', pinId: 'pin' },
+      }] }],
+    };
+    mounted = mount(UserMessage, { target: document.body, props: { store, message, turn: undefined, accepted: true, responded: true } });
+    flushSync();
+    document.querySelector<HTMLButtonElement>('[data-testid=message-copy]')!.click();
+    expect(writeText).toHaveBeenCalledWith('Review this\n\n#1 Home: Move up');
+  } finally {
+    if (original) Object.defineProperty(navigator, 'clipboard', original);
+    else Reflect.deleteProperty(navigator, 'clipboard');
     client.close();
   }
 });

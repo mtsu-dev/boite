@@ -96,6 +96,7 @@ export async function designCommand(
   cwd: string,
   rest: string[],
   print: Printer,
+  figmaToken?: string,
 ): Promise<void> {
   const { positional, flags } = parseDesignArgs(rest);
   const action = positional[0] ?? 'help';
@@ -216,6 +217,7 @@ export async function designCommand(
         : existing?.device;
 
       const frame: DesignFrame = {
+        ...existing,
         id,
         title,
         file: existing?.file ?? `frames/${id}.html`,
@@ -226,6 +228,7 @@ export async function designCommand(
         ...(device ? { device } : {}),
       };
 
+      if (sourceFile) delete frame.url;
       const htmlFile = sourceFile ? absPath(cwd, sourceFile) : undefined;
       const html = !htmlFile && !existing
         ? `<!doctype html>\n<html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens.css"></head><body><h1>${title.replace(/[<>&]/g, '')}</h1></body></html>\n`
@@ -289,14 +292,15 @@ export async function designCommand(
     }
     const slug = strFlag(flags, 'slug');
     const title = strFlag(flags, 'title');
-    const token = strFlag(flags, 'token');
+    const tokenFlag = strFlag(flags, 'token');
     const cliWarnings: string[] = [];
-    if (token) {
+    if (tokenFlag) {
       cliWarnings.push('Passing --token on the command line may expose it in process listings; prefer the FIGMA_TOKEN environment variable.');
     }
 
     let source: DesignImportSource;
     if (explicitKind === 'figma-api' || /^https?:\/\/([^/]*\.)?figma\.com\//i.test(target)) {
+      const token = tokenFlag ?? figmaToken;
       source = { kind: 'figma-api', url: target, ...(token ? { token } : {}) };
     } else {
       const path = absPath(cwd, target);

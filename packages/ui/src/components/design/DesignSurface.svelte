@@ -51,7 +51,6 @@
   const iframes = new Map<string, HTMLIFrameElement>();
   const iframeListeners = new Map<string, { el: HTMLIFrameElement; fn: () => void }>();
   const frameNonces = new Map<string, string>();
-  let userMovedCamera = false;
   let suppressUpdatedUntil = 0;
 
   function nonceFor(frameId: string): string {
@@ -238,8 +237,8 @@
       cam.h = nextH;
       cam.left = r.left;
       cam.top = r.top;
-      if (resized && userMovedCamera && !prevMeasured && surface.frameId) focusFrame(surface.frameId, true);
-      if (resized && !userMovedCamera && untrack(() => bundle?.document.frames.length ?? 0) > 0) fitAll(true);
+      if (resized && cam.userMoved && !prevMeasured && surface.frameId) focusFrame(surface.frameId, true);
+      if (resized && !cam.userMoved && untrack(() => bundle?.document.frames.length ?? 0) > 0) fitAll(true);
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -281,6 +280,7 @@
       if (!slug || !list.some((s) => s.slug === slug)) {
         const fallback = list[0]?.slug;
         if (!fallback) {
+          pendingPin = null; activeStroke = null;
           bundle = null; srcdocHtml = {}; srcdocTweaks = [];
           selectedFrameId = null; selectedElement = null;
           htmlUndo = []; htmlRedo = []; tweakPreview = {};
@@ -298,19 +298,21 @@
       if (surface.slug !== slug) panel.update(surface.id, { slug });
       if (switched) {
         htmlUndo = []; htmlRedo = []; tweakPreview = {};
-        selectedElement = null; deleteConfirmOpen = false; userMovedCamera = false;
+        selectedElement = null; deleteConfirmOpen = false; cam.userMoved = false;
       }
       const validIds = new Set(next.document.frames.map((f) => f.id));
+      if (switched || (pendingPin && !validIds.has(pendingPin.frameId))) pendingPin = null;
+      if (switched || (activeStroke && !validIds.has(activeStroke.frameId))) activeStroke = null;
       if (selectedElement && !validIds.has(selectedElement.frameId)) selectedElement = null;
       if (selectedFrameId && !validIds.has(selectedFrameId)) selectedFrameId = next.document.frames[0]?.id ?? null;
       if (carouselIndex >= next.document.frames.length) carouselIndex = Math.max(0, next.document.frames.length - 1);
       if (preferFrameId && validIds.has(preferFrameId)) {
-        userMovedCamera = true;
+        cam.userMoved = true;
         focusFrame(preferFrameId, true);
       } else if (switched) {
         selectedFrameId = next.document.frames[0]?.id ?? null;
         carouselIndex = 0;
-        setTimeout(() => fitAll(true), 0);
+        setTimeout(() => { if (!cam.userMoved && !stale()) fitAll(true); }, 0);
       }
       for (const f of next.document.frames) applyLiveTweaksToFrame(f.id);
     } catch (err) {
@@ -353,7 +355,6 @@
       if (!activeDoc || !tid || !activeDoc.frames.some(frame => frame.id === msg.frameId)) return;
       if (msg.type === 'wheel') {
         const rect = sourceIframe.getBoundingClientRect();
-        userMovedCamera = true;
         cam.wheel({
           preventDefault() {},
           clientX: rect.left + (msg.clientX ?? 0) * cam.view.k,
@@ -390,17 +391,37 @@
     return () => window.removeEventListener('message', onMessage);
   });
 
-  async function saveDocument(nextDoc: DesignDocument): Promise<void> {
-    if (!store.client || !threadId || !bundle) return;
+  // Keep rapid edits in order so each save uses its predecessor's revision.
+  let pendingEdit = Promise.resolve();
+  function queueEdit(write: (current: DesignDocument) => Promise<DesignDocument>): Promise<void> {
+    const generation = loadId;
+    const tid = threadId;
+    const active = () => generation === loadId && tid === threadId;
     suppressUpdatedUntil = Date.now() + 800;
+    pendingEdit = pendingEdit.then(async () => {
+      if (!active() || !bundle) return;
+      const before = bundle.document;
+      try {
+        suppressUpdatedUntil = Date.now() + 800;
+        const saved = await write(before);
+        if (!active() || !bundle || bundle.document.updatedAt !== before.updatedAt) return;
+        const { frames, tweaks } = bundle.document;
+        bundle.document = { ...saved, ...(frames !== before.frames && { frames }), ...(tweaks !== before.tweaks && { tweaks }) };
+      } catch (err) {
+        if (!active()) return;
+        await loadListAndOpen(before.slug);
+        showError(err);
+      }
+    });
+    return pendingEdit;
+  }
+
+  async function saveDocument(nextDoc: DesignDocument): Promise<void> {
+    const client = store.client;
+    const tid = threadId;
+    if (!client || !tid || !bundle) return;
     bundle = { ...bundle, document: nextDoc };
-    try {
-      await store.client.call('design.save', {
-        threadId, slug: nextDoc.slug, document: nextDoc
-      });
-    } catch (err) {
-      showError(err);
-    }
+    await queueEdit(document => client.call('design.save', { threadId: tid, slug: document.slug, document }));
   }
 
   async function commitFrameHtml(frameId: string, html: string, pushUndo: boolean, reloadIframe: boolean): Promise<void> {
@@ -412,14 +433,13 @@
       htmlUndo = [...htmlUndo.slice(-24), { slug, frameId, html: bundle.frames[frameId] ?? '' }];
       htmlRedo = [];
     }
-    suppressUpdatedUntil = Date.now() + 800;
+    const client = store.client;
+    const tid = threadId;
     bundle = { ...bundle, frames: { ...bundle.frames, [frameId]: html } };
     if (reloadIframe) srcdocHtml = { ...srcdocHtml, [frameId]: html };
-    try {
-      await store.client.call('design.frame.write', { threadId, slug, frame, html });
-    } catch (err) {
-      showError(err);
-    }
+    await queueEdit(current => client.call('design.frame.write', {
+      threadId: tid, slug, frame: current.frames.find(f => f.id === frameId) ?? frame, html
+    }));
   }
 
   async function stepHistory(redo: boolean): Promise<void> {
@@ -516,10 +536,11 @@
     if (!store.client || !threadId || !bundle) return;
     const existingIds = new Set(bundle.document.frames.map((f) => f.id));
     const id = nextDuplicateFrameId(frame.id, existingIds);
+    const suffix = strings.design.frameCopySuffix;
     const copy: DesignFrame = {
       ...frame,
       id,
-      title: `${frame.title} Copy`,
+      title: `${frame.title.slice(0, 119 - suffix.length)} ${suffix}`,
       file: `frames/${id}.html`,
       x: frame.x + frame.width + 64,
       y: frame.y
@@ -543,6 +564,8 @@
       await store.client.call('design.frame.remove', { threadId, slug: doc.slug, frameId });
       htmlUndo = htmlUndo.filter((u) => u.frameId !== frameId);
       htmlRedo = htmlRedo.filter((u) => u.frameId !== frameId);
+      if (pendingPin?.frameId === frameId) pendingPin = null;
+      if (activeStroke?.frameId === frameId) activeStroke = null;
       if (selectedElement?.frameId === frameId) selectedElement = null;
       if (selectedFrameId === frameId) selectedFrameId = null;
       await loadListAndOpen(doc.slug);
@@ -583,7 +606,7 @@
 
   function onCanvasPointerDown(e: PointerEvent): void {
     if (e.button === 1 || (e.button === 0 && (effectiveTool === 'hand' || e.target === viewportEl || (e.target as HTMLElement)?.classList?.contains('canvas-world')))) {
-      userMovedCamera = true;
+      cam.userMoved = true;
       dragMode = 'pan';
       cam.hold(true);
       cam.track(e.clientX, e.clientY, true);
@@ -687,10 +710,10 @@
     else if (k === 'p') tool = 'pin';
     else if (k === 'd') tool = 'draw';
     else if (k === 'e' && store.owner) tool = 'edit';
-    else if (k === '1') { userMovedCamera = false; fitAll(); }
-    else if (k === '0') { userMovedCamera = true; cam.flyTo({ ...cam.view, k: 1 }); }
-    else if (k === '=' || k === '+') { userMovedCamera = true; cam.zoomAt(cam.w / 2, cam.h / 2, 1.25); }
-    else if (k === '-') { userMovedCamera = true; cam.zoomAt(cam.w / 2, cam.h / 2, 1 / 1.25); }
+    else if (k === '1') { cam.userMoved = false; fitAll(); }
+    else if (k === '0') { cam.userMoved = true; cam.flyTo({ ...cam.view, k: 1 }); }
+    else if (k === '=' || k === '+') { cam.zoomAt(cam.w / 2, cam.h / 2, 1.25); }
+    else if (k === '-') { cam.zoomAt(cam.w / 2, cam.h / 2, 1 / 1.25); }
   }
 </script>
 
@@ -769,7 +792,7 @@
         aria-label={doc.title}
         data-testid="design-canvas"
         style="--dot-x: {cam.view.x}px; --dot-y: {cam.view.y}px; --dot-step: {Math.max(12, 24 * cam.view.k)}px;"
-        onwheel={(e) => { userMovedCamera = true; cam.wheel(e); }}
+        onwheel={(e) => cam.wheel(e)}
         onpointerdown={onCanvasPointerDown}
         onpointermove={onCanvasPointerMove}
         onpointerup={onCanvasPointerUp}
@@ -821,8 +844,8 @@
             {/each}
           </div>
 
-          <DesignZoom {cam} onfit={() => { userMovedCamera = false; fitAll(); }} onreset={() => { userMovedCamera = true; cam.flyTo({ ...cam.view, k: 1 }); }} />
-          <DesignMinimap frames={doc.frames} annotations={doc.annotations} {selectedFrameId} {cam} onfit={() => { userMovedCamera = false; fitAll(); }} />
+          <DesignZoom {cam} onfit={() => { cam.userMoved = false; fitAll(); }} onreset={() => { cam.userMoved = true; cam.flyTo({ ...cam.view, k: 1 }); }} />
+          <DesignMinimap frames={doc.frames} annotations={doc.annotations} {selectedFrameId} {cam} onfit={() => { cam.userMoved = false; fitAll(); }} />
         {/if}
       </div>
     {/if}
@@ -846,7 +869,7 @@
         onundo={() => void stepHistory(false)}
         onredo={() => void stepHistory(true)}
         onjumppin={(pin) => {
-          userMovedCamera = true;
+          cam.userMoved = true;
           focusFrame(pin.frameId);
           if (narrow || compactPanel) inspectorOpen = false;
           if (pin.selector) postToIframe(pin.frameId, { type: 'highlight', selector: pin.selector });

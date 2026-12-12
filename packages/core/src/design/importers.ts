@@ -178,26 +178,39 @@ function splitArtboardsFromHtml(html: string, fallbackTitle: string): RawFrame[]
   while ((sm = styleRe.exec(html)) !== null) headStyles.push(sm[0]);
   const sharedHead = headStyles.join('\n');
 
-  // Detect explicit artboards exported by Claude Design or multi-frame HTML.
-  const artboardRe = /<(section|article|div)\b([^>]*?(?:data-artboard|data-frame|class="[^"]*\b(?:artboard|slide|design-frame)\b[^"]*")[^>]*)>([\s\S]*?)<\/\1>/gi;
+  // Mark the inner boundaries of each outermost artboard. The parser pairs
+  // tags even when the frame contains nested sections or script text.
+  const marker = crypto.randomUUID();
   const found: RawFrame[] = [];
-  let m: RegExpExecArray | null;
-  let index = 0;
-  while ((m = artboardRe.exec(html)) !== null && found.length < DESIGN_FRAMES_MAX) {
-    index += 1;
-    const attrs = m[2] ?? '';
-    const inner = m[3] ?? '';
-    const titleMatch = /(?:data-title|data-artboard|data-name|aria-label)="([^"]+)"/i.exec(attrs);
-    const widthMatch = /data-width="(\d+)"/i.exec(attrs) ?? /width:\s*(\d+)px/i.exec(attrs);
-    const heightMatch = /data-height="(\d+)"/i.exec(attrs) ?? /height:\s*(\d+)px/i.exec(attrs);
-    const title = (titleMatch?.[1]?.trim() || `${fallbackTitle} ${index}`).slice(0, 120);
-    const dims = clampDims(
-      widthMatch ? Number(widthMatch[1]) : 1280,
-      heightMatch ? Number(heightMatch[1]) : 800,
-    );
-    const id = `${slugifyDesignTitle(title).slice(0, 40)}-${index}`;
-    const body = `<!doctype html>\n<html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens.css">${sharedHead}</head><body>${inner}</body></html>`;
-    found.push({ id, title, width: dims.width, height: dims.height, html: body, device: guessDevice(dims.width) });
+  let inside = false;
+  const marked = new HTMLRewriter().on('section, article, div', {
+    element(el) {
+      if (inside || found.length >= DESIGN_FRAMES_MAX) return;
+      const classes = el.getAttribute('class') ?? '';
+      if (!el.hasAttribute('data-artboard') && !el.hasAttribute('data-frame') &&
+          !/(?:^|\s)(?:artboard|slide|design-frame)(?:\s|$)/i.test(classes)) return;
+      const index = found.length + 1;
+      const name = ['data-title', 'data-artboard', 'data-name', 'aria-label']
+        .map(key => el.getAttribute(key)?.trim()).find(Boolean);
+      const title = (name || `${fallbackTitle} ${index}`).slice(0, 120);
+      const style = el.getAttribute('style') ?? '';
+      const { width, height } = clampDims(
+        Number(el.getAttribute('data-width') ?? /\bwidth:\s*(\d+)px/i.exec(style)?.[1] ?? 1280),
+        Number(el.getAttribute('data-height') ?? /\bheight:\s*(\d+)px/i.exec(style)?.[1] ?? 800),
+      );
+      const id = `${slugifyDesignTitle(title).slice(0, 40)}-${index}`;
+      inside = true;
+      el.prepend(marker);
+      el.onEndTag(tag => {
+        tag.before(marker);
+        inside = false;
+        found.push({ id, title, width, height, html: '', device: guessDevice(width) });
+      });
+    },
+  }).transform(html);
+  const parts = marked.split(marker);
+  for (const [i, frame] of found.entries()) {
+    frame.html = `<!doctype html>\n<html><head><meta charset="utf-8"><link rel="stylesheet" href="../tokens.css">${sharedHead}</head><body>${parts[2 * i + 1]}</body></html>`;
   }
   if (found.length > 0) return found;
 

@@ -98,6 +98,10 @@
 
   function onShieldMove(e: PointerEvent): void {
     if (selectDragOrigin) {
+      if (!(e.buttons & 1) || e.pointerId !== selectDragOrigin.event.pointerId || tool !== 'select') {
+        selectDragOrigin = null;
+        return;
+      }
       if (Math.hypot(e.clientX - selectDragOrigin.x, e.clientY - selectDragOrigin.y) >= 4) {
         const startEvent = selectDragOrigin.event;
         selectDragOrigin = null;

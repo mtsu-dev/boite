@@ -1,9 +1,9 @@
 import { thrown } from './settle.ts';
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateRawSync, zstdCompressSync } from 'node:zlib';
-import { AGENT_ENV } from '@boite/contracts';
+import { AGENT_ENV, designDocumentError } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import type { CliIo } from '../src/cli.ts';
 import { connect } from '../src/client.ts';
@@ -275,6 +275,43 @@ afterEach(async () => {
 });
 
 describe('design store, validation and fs.watch', () => {
+  test('concurrent writes keep every pin and frame and reject stale saves', async () => {
+    const client = await harness.connect();
+    const peer = await harness.connect();
+    const target = { threadId, slug: 'shared' };
+    const doc = await client.call('design.create', { ...target, title: 'Shared' });
+    const frame = { ...doc.frames[0]!, id: 'two', file: 'frames/two.html' };
+    await Promise.all([
+      ...[1, 2, 3].map(x => peer.call('design.annotate', {
+        ...target, annotation: { frameId: 'home', x, y: 1, text: String(x) },
+      })),
+      client.call('design.frame.write', { ...target, frame }),
+    ]);
+    const current = (await client.call('design.get', target)).document;
+    expect(current.annotations.map(pin => pin.text).sort()).toEqual(['1', '2', '3']);
+    expect(current.frames).toHaveLength(2);
+    expect(await thrown(client.call('design.save', { ...target, document: doc }))).toThrow(/changed/);
+  });
+
+  test('concurrent imports cannot claim the same explicit slug or collide on generated names', async () => {
+    const client = await harness.connect();
+    const source = { kind: 'claude-design' as const, fileName: 'site.html', html: '<main>Join</main>' };
+    const run = (slug?: string) => client.call('design.import', { threadId, source, title: 'Site', ...(slug && { slug }) });
+    const attempts = await Promise.allSettled([run('fixed'), run('fixed')]);
+    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const imports = await Promise.all([run(), run()]);
+    expect(imports[0].document.slug).not.toBe(imports[1].document.slug);
+  });
+
+  test('empty extraction leaves the existing stylesheet intact', async () => {
+    const client = await harness.connect();
+    const target = { threadId, slug: 'styles' };
+    const tokensCss = ':root { --gap: 42px; }';
+    await client.call('design.create', { ...target, title: 'Styles', tokensCss });
+    expect((await client.call('design.extractSystem', target)).tokenCount).toBe(0);
+    expect((await client.call('design.get', target)).tokensCss).toBe(tokensCss);
+  });
+
   test('CRUD lifecycle, shelf auto-placement, pins and deletion', async () => {
     const client = await harness.connect();
     const created = await client.call('design.create', { threadId, title: 'Landing Page' });
@@ -324,6 +361,12 @@ describe('design store, validation and fs.watch', () => {
       expect(await thrown(client.call('design.save', {
         threadId, slug: withPin.slug, document: { ...withPin, ...duplicate },
       }))).toThrow(/unique id/);
+    }
+    for (const invalid of [
+      { min: '0' }, { max: Infinity }, { step: 0 }, { min: 4, max: 1 },
+      { unit: 'px;' }, { options: 'small' }, { options: [42] }, { options: ['s', 's'] },
+    ]) {
+      expect(designDocumentError({ ...withPin, tweaks: [{ ...tweak, ...invalid }] })).toContain(Object.keys(invalid)[0]!);
     }
     const pinId = withPin.annotations[0]!.id;
     const resolved = await client.call('design.annotate', {
@@ -497,7 +540,7 @@ describe('design importers and system extractor', () => {
     const client = await harness.connect();
     const multiHtml = [
       '<!doctype html><html><head><style>:root { --brand: #3b82f6; --radius: 12px; }</style></head><body>',
-      '<section data-artboard="Home" data-width="1280" data-height="800"><h1>Home Screen</h1></section>',
+      '<section data-artboard="Home" data-width="1280" data-height="800"><section><h1>Home Screen</h1></section><footer>End</footer></section>',
       '<section data-artboard="Settings" data-width="390" data-height="844"><h1>Settings</h1></section>',
       '</body></html>',
     ].join('');
@@ -509,6 +552,8 @@ describe('design importers and system extractor', () => {
     expect(htmlRes.document.frames).toHaveLength(2);
     expect(htmlRes.document.tweaks.some((t) => t.variable === '--brand')).toBe(true);
     const htmlBundle = await client.call('design.get', { threadId, slug: 'claude-multi' });
+    expect(htmlBundle.frames[htmlRes.document.frames[0]!.id]).toContain('</section><footer>End</footer>');
+    expect(htmlBundle.frames[htmlRes.document.frames[1]!.id]).toContain('<h1>Settings</h1>');
     expect(htmlBundle.tokensCss).toContain('--brand: #3b82f6');
 
     const zipBytes = buildZip([
@@ -570,6 +615,19 @@ describe('design importers and system extractor', () => {
 });
 
 describe('boite design CLI and access boundaries', () => {
+  test('only Figma URL imports receive the CLI environment token and the flag takes precedence', async () => {
+    const request = spyOn(harness.core.designs, 'importDesign').mockRejectedValue(new Error('offline'));
+    try {
+      const url = 'https://www.figma.com/design/example';
+      for (const args of [[url], [url, '--token', 'explicit'], ['site.html']]) {
+        const result = await boite(['design', 'import', ...args], { FIGMA_TOKEN: 'from-cli' });
+        expect(result.out + result.err).not.toContain('from-cli');
+      }
+      expect(request.mock.calls.map(([{ source }]) => 'token' in source ? source.token : undefined))
+        .toEqual(['from-cli', 'explicit', undefined]);
+    } finally { request.mockRestore(); }
+  });
+
   test('agent drives designs via boite design CLI end-to-end', async () => {
     expect((await boite(['design', 'help'])).code).toBe(0);
     const created = await boite(['design', 'create', 'Checkout Flow', '--json']);
@@ -755,11 +813,17 @@ describe('boite design CLI and access boundaries', () => {
 
     writeFileSync(join(cwd, 'hero.html'), '<main><h1>Original Hero</h1></main>', 'utf8');
     expect((await boite(['design', 'frame', 'add', 'taken', 'hero', '--file', 'hero.html'])).code).toBe(0);
+    const hero = (await client.call('design.get', { threadId, slug: 'taken' })).document.frames.find(f => f.id === 'hero')!;
+    const extra = { variant: 'wide', locked: true, url: 'http://localhost:3000' };
+    await client.call('design.frame.write', { threadId, slug: 'taken', frame: { ...hero, ...extra } });
     // Updating title without --file must keep the original HTML intact
     expect((await boite(['design', 'frame', 'add', 'taken', 'hero', '--title', 'Renamed Hero'])).code).toBe(0);
     const refreshed = await client.call('design.get', { threadId, slug: 'taken' });
     expect(refreshed.frames.hero).toContain('Original Hero');
-    expect(refreshed.document.frames.find((f) => f.id === 'hero')?.title).toBe('Renamed Hero');
+    expect(refreshed.document.frames.find(f => f.id === 'hero')).toMatchObject({ ...extra, title: 'Renamed Hero' });
+    expect((await boite(['design', 'frame', 'add', 'taken', 'hero', '--file', 'hero.html'])).code).toBe(0);
+    const replaced = await client.call('design.get', { threadId, slug: 'taken' });
+    expect(replaced.document.frames.find(f => f.id === 'hero')?.url).toBeUndefined();
 
     // CLI resolve --reopen toggles resolved back to false
     const withPin = await client.call('design.annotate', {

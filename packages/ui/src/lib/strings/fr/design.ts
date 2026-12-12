@@ -70,6 +70,7 @@ export const fr: Translation = {
     shortcutPaste: 'Ctrl+V pour coller directement depuis Figma',
     frameOpenSource: 'Ouvrir le fichier HTML',
     frameBezel: 'Afficher le cadre appareil',
+    frameCopySuffix: 'copie',
     frameDuplicate: 'Dupliquer l’écran',
     frameDelete: 'Supprimer l’écran',
     editText: 'Texte',

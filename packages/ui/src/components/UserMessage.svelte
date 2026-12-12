@@ -127,8 +127,8 @@
   const designPins = $derived(message.parts.flatMap((part) => (part.type === 'text' ? (part.previewReferences ?? []).filter(isDesignPinReference) : [])));
   const copyText = $derived.by(() => {
     const text = message.parts.flatMap((part) => part.type === 'text' ? [promptText(part)] : []).filter(Boolean).join('\n\n');
-    if (text) return text;
-    return designPins.map((pin, idx) => `#${idx + 1} ${pin.design?.frameTitle ?? pin.design?.frameId ?? ''}: ${pin.text}`).join('\n');
+    const pins = designPins.map((pin, idx) => `#${idx + 1} ${pin.design?.frameTitle ?? pin.design?.frameId ?? ''}: ${pin.text}`).join('\n');
+    return [text, pins].filter(Boolean).join('\n\n');
   });
 
   /** The move this prompt told the agent about, first thing the core put before its words. */

@@ -23,10 +23,12 @@ Open Pins in the inspector to review, resolve or reopen comments. Attach the
 open pins to your message to put cards above the text box. Click a card to
 preview the comment and its location, or use its close button to remove it.
 Attaching the same pins again refreshes the cards. Send the message with or
-without extra text. Click a sent card to return to the artboard.
+without extra text. Click a sent card to return to the artboard. Copying the
+message includes your text and the numbered pin comments.
 
 Paired devices can read designs and annotate them. Use the owning machine to
-import designs, change artboards or delete a design.
+import designs, change artboards or delete a design. If someone else saves
+first, the canvas reloads their changes and asks you to retry your edit.
 
 ## Import artboards
 
@@ -51,5 +53,6 @@ files reload the open canvas.
 
 Use Tweaks in the inspector to adjust shared CSS variables across artboards.
 Extract from repo reads CSS variables and component names from the project.
+If it finds no variables, your current styles stay in place.
 The [design commands](internals/cli.md#design-canvas) let an agent open a
 specific frame, add screens, connect them with arrows and resolve pins.
