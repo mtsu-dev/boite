@@ -1003,8 +1003,8 @@ the turn's other events, which no channel holds back.
   `omitTools` ignores it, since it renumbers the parts `messages.thinking`
   addresses. A step comes whole when its preview would be blank or, with its
   title, save under 200 JSON bytes (`contracts/src/transport.ts`), so a plain
-  ASCII step needs about 430 characters plus its title's length; the title stops at 200
-  characters.
+  ASCII step needs about 430 characters plus its title's length; the title
+  stops at 200 characters.
   Measured with `bench/transfer/reasoning.ts` on 40 long local sessions per
   agent (2026-12-12), the first phone page of the same messages lost 3.5 %
   decoded and 4.7 % wire bytes for Claude, whose steps are short (median 305

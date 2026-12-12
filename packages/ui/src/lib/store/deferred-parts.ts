@@ -209,10 +209,15 @@ export class DeferredParts {
       if (this.#visit !== visit) return;
       // A reconnect dropped this answer while the step stays open: read it from the new client.
       if (!full || !this.ctx.currentClient(client, generation)) return this.thinking(threadId, messageId, partIndex);
+      let drifted = false;
       for (const message of this.threads.messages(threadId, messageId)) {
         const part = message.parts[partIndex];
-        if (part?.type === 'thinking' && part.textDeferred && full.text.startsWith(part.text)) { part.text = full.text; delete part.textDeferred; delete part.title; }
+        if (part?.type !== 'thinking' || !part.textDeferred) continue;
+        if (!full.text.startsWith(part.text)) { drifted = true; continue; }
+        part.text = full.text; delete part.textDeferred; delete part.title;
       }
+      // The core's text no longer continues the preview: say so rather than show it as whole.
+      if (drifted) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `part ${partIndex} of message ${messageId} no longer matches its preview` });
     }).finally(() => { if (this.#thoughts.get(key)?.promise === promise) this.#thoughts.delete(key); });
     this.#thoughts.set(key, { client, generation, visit, promise });
     return promise;

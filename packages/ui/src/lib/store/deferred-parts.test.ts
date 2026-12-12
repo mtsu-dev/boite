@@ -164,3 +164,15 @@ test('a reconnect while reasoning loads reads it again from the new client inste
   expect(fresh.call).toHaveBeenCalledWith('messages.thinking', { threadId: 'thread', messageId: 'message', partIndex: 0 });
   expect(preview).toEqual({ type: 'thinking', text: 'The first words and the rest.' });
 });
+
+test('a whole text that does not continue the preview fails instead of leaving the preview silently', async () => {
+  const preview = { type: 'thinking', text: 'The first words', textDeferred: true, title: null } as Extract<Message['parts'][number], { type: 'thinking' }>;
+  const message = { id: 'message', parts: [preview] } as Message;
+  const call = vi.fn(async (): Promise<unknown> => ({ text: 'Another step entirely.' }));
+  const ctx = { client: { call }, clientGeneration: 0, currentClient: () => true, store: { core: { features: { deferredThinking: true } } } } as unknown as StoreContext;
+  const parts = new DeferredParts(ctx, { messages: () => [message], threadSnapshots: () => [{ messages: [message] } as Thread] });
+  const failure = await parts.thinking('thread', 'message', 0).then(() => null, (error: unknown) => error);
+  expect(failure).toBeInstanceOf(RpcFailure);
+  expect((failure as RpcFailure).code).toBe(RpcErrorCode.NotFound);
+  expect(preview.textDeferred).toBe(true);
+});

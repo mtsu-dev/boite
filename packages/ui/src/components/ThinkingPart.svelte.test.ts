@@ -164,3 +164,18 @@ test('a load the connection dropped keeps loading and reads again once the conne
   flushSync();
   expect(load).toHaveBeenCalledTimes(2);
 });
+
+test('a load dropped by a reconnect that is already ready reads again instead of loading forever', async () => {
+  // A phone coming back replaces its socket: pending calls fail after the state reads ready.
+  const load = vi.fn().mockRejectedValueOnce(droppedFailure('socket replaced')).mockResolvedValue(undefined);
+  const store = $state({ connection: 'ready' });
+  const props = $state({ text: 'The first words', deferred: true, title: 'Weighing options' as string | null, load, store: store as unknown as Store });
+  running = mount(ThinkingPart, { target: document.body, props });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=thinking-toggle]')!.click();
+  flushSync();
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  flushSync();
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  expect(load).toHaveBeenCalledTimes(2);
+});

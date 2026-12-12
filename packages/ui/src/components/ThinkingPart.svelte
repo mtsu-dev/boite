@@ -42,10 +42,13 @@
       loading = true;
       loadError = null;
       offline = false;
-      load().catch(reason => {
+      // `loading` clears before `offline` sets: a reconnect can drop the call after
+      // the connection already reads ready, and the rerun must find it free.
+      load().then(() => { loading = false; }, reason => {
+        loading = false;
         if (store && (wasDropped(reason) || wasClosed(reason))) offline = true;
         else loadError = errorText(reason);
-      }).finally(() => { loading = false; });
+      });
     });
   });
   $effect(() => { if (!open) { loadError = null; offline = false; } });
