@@ -242,8 +242,8 @@ checks the remote for its latest commit and uses the local default branch when
 offline. Boite renames the temporary branch after the conversation's title
 while the first turn runs. A branch you named yourself, or one with a remote,
 keeps its name. With Branch on in Settings, Appearance, Buttons (Every button
-turns it on), the menu under the conversation's title shows the branch; pick it
-to copy the name. The thread's row in the sidebar shows it on hover.
+turns it on), the menu under the conversation's title shows the branch in its
+group whose name starts with Branch; pick it to copy the name. The thread's row in the sidebar shows it on hover.
 
 - Worktree by default, in a project's Manage project menu, turns the switch on
   for every new thread there.

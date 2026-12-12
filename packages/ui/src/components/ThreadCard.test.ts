@@ -434,6 +434,28 @@ test('a double click opens the row without starting a rename, so the next keys n
   expect(document.activeElement).toBe(box);
 });
 
+test('a double click on the thread on screen gives its box the keyboard before the open answers', async () => {
+  await connect();
+  const thread = store.threads.find(row => !row.archived && row.projectId)!;
+  const project = store.projects.find(row => row.id === thread.projectId)!;
+  await store.open(thread.id);
+  const active = workspace.active;
+  workspace.active = store;
+  try {
+    // The open of the thread already shown reads it again: a round trip that a slow link stretches to seconds.
+    vi.spyOn(workspace, 'select').mockReturnValue(new Promise<void>(() => {}));
+    await show(project, thread);
+    const box = document.createElement('textarea');
+    box.dataset.testid = 'composer-input';
+    document.body.append(box);
+    document.querySelector<HTMLElement>('[data-testid=thread-row]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(box);
+  } finally {
+    workspace.active = active;
+  }
+});
+
 test('a list row ends its title line with its mark, then its one time, the way a phone row does', async () => {
   await connect();
   vi.spyOn(client, 'call').mockResolvedValue(null);

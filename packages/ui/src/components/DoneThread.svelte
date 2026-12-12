@@ -51,7 +51,7 @@
   const meta = $derived(project || pr || plugin);
   const offline = $derived(owner.connection !== 'ready');
   /** Put away, it still has its address: the box on screen can name it for the agent to read. */
-  const mention = $derived<MentionSource>({ kind: 'thread', store: owner, threadId: thread.id });
+  const mention = $derived<MentionSource>({ kind: 'thread', store: owner, threadId: thread.id, title: thread.title });
   const items = $derived<MenuItem[]>([
     { id: 'open', label: strings.common.open, disabled: deleting },
     ...mentionItems(workspace.active, mention),

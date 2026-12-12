@@ -42,6 +42,18 @@ async function start(): Promise<ReturnType<typeof vi.spyOn>> {
   return vi.spyOn(store, 'rename').mockResolvedValue();
 }
 
+test('the rename field takes the keyboard as it opens, so keys typed right after the click land in it', async () => {
+  await start();
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-title]')!.click();
+  flushSync();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=thread-rename-input]')!;
+  // No frame has run: a slow one must not leave the first keys to the page.
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+  frame.mockRestore();
+});
+
 test('the open thread names the work it is waiting on and shows when the wait began', async () => {
   await start();
   const since = Date.now() - 60_000;
@@ -328,13 +340,14 @@ test("a desktop header's menu starts with find and export, has eleven rows at mo
   for (const id of ['rename', 'retitle', 'pin', 'copy-thread-id', 'snooze', 'done', 'archive']) expect(menu.querySelector(`[data-value="${id}"]`)).not.toBeNull();
   expect(actions.indexOf('retitle')).toBe(actions.indexOf('rename') + 1);
   const group = menu.querySelector<HTMLButtonElement>('[data-value="more"]');
-  // Named for what it holds: no bot here, so the move and the folder.
-  expect(group?.textContent?.trim()).toBe(strings.thread.manageNoBot);
+  // Named for what it holds: no bot here, so the branch first, then the move.
+  // Named after the move alone, nobody opened it to find the branch.
+  expect(group?.textContent?.trim()).toBe(strings.thread.manageBranchNoBot);
   group!.click(); await settle();
   // The group swaps in place under a back row that keeps its name: the folder's rows, no title.
   const list = document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu]')!;
-  expect(list.querySelector('[data-value="back"]')?.textContent).toContain(strings.thread.manageNoBot);
-  for (const id of ['back', 'move', 'copy']) expect(list.querySelector(`[data-value="${id}"]`)).not.toBeNull();
+  expect(list.querySelector('[data-value="back"]')?.textContent).toContain(strings.thread.manageBranchNoBot);
+  for (const id of ['back', 'thread-branch', 'move', 'copy']) expect(list.querySelector(`[data-value="${id}"]`)).not.toBeNull();
   for (const id of ['rename', 'retitle']) expect(list.querySelector(`[data-value="${id}"]`)).toBeNull();
   for (const id of ['kind:changes', 'agents', 'terminal-toggle', 'coordination']) expect(list.querySelector(`[data-value="${id}"]`)).toBeNull();
 });

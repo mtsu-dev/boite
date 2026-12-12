@@ -292,7 +292,7 @@
   function rowAction(owner: Store, thread: ThreadSummary, action: string, machineId: string) {
     // The conversation named in the message: the phone goes back to the box it was written in.
     if (action === ADD_MENTION) {
-      if (addMention(workspace.active, { kind: 'thread', store: owner, threadId: thread.id })) show('chat');
+      if (addMention(workspace.active, { kind: 'thread', store: owner, threadId: thread.id, title: thread.title })) show('chat');
       return;
     }
     // With no conversation on screen, a new tab is the thread itself: the phone shows it.

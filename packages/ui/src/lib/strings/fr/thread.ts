@@ -73,6 +73,9 @@ export const fr: Translation = {
     manageNoBot: 'Déplacer vers un projet',
     manageNoFolder: 'Confier à un mochi',
     manageTitle: 'Dossier et branche',
+    manageBranch: 'Branche, ou déplacer vers un projet ou un mochi',
+    manageBranchNoBot: 'Branche, ou déplacer vers un projet',
+    manageBranchNoFolder: 'Branche, ou confier à un mochi',
     /** A desktop header's project crumb: back to the thread list, at this thread. */
     backToList: 'Revenir aux fils de {project}',
     terminalHint: 'Terminal dans le dossier de ce fil',

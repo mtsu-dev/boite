@@ -191,7 +191,7 @@
 
   /** A subagent named in the message box as its conversation, on the machine that runs it. */
   function mentionOf(agent: Agent): MentionSource {
-    return { kind: 'thread', store, threadId: agent.thread.id, coreId: agent.machine?.coreId ?? null };
+    return { kind: 'thread', store, threadId: agent.thread.id, coreId: agent.machine?.coreId ?? null, title: agent.thread.title };
   }
 
   /** A row's menu, from a right click, a long press or the menu key: open it, or name it in the message. */
