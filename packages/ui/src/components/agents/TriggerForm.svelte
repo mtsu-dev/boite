@@ -243,6 +243,7 @@
         </button>
       {/each}
     </div>
+    <p class="hint" data-testid="trigger-kind-hint">{t.kindHints[kind]}</p>
   </fieldset>
   <label class="agent-field">{t.name}
     <input type="text" bind:value={name} required maxlength={80} data-testid="trigger-name" />

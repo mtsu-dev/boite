@@ -219,7 +219,8 @@ the event that should wake it and say what to do when it wakes.
 
 Use **Test** to send a sample event without affecting real events or cooldowns.
 The trigger shows when it received an event and whether the mochi woke, waited
-or skipped it. A cooldown limits how often a trigger wakes it: project file
+or skipped it. **Wakes at most every** (the cooldown, in seconds) limits how
+often a trigger wakes it: project file
 and pull request changes that arrive during cooldown wait and combine until it
 ends, while webhooks receive a retry delay (a webhook received while the mochi
 is paused or over budget still starts its cooldown). A busy mochi takes the waiting

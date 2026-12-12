@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { expect, vi } from 'vitest';
 import { triggerWebhookUrl } from '../../lib/agent-trigger';
 import { AgentsView } from '../../lib/agents.svelte';
+import { strings } from '../../lib/strings';
 import { test } from '../../test/fake-client';
 import AgentSheet from './AgentSheet.svelte';
 import AgentTriggers from './AgentTriggers.svelte';
@@ -450,6 +451,11 @@ test('Save waits until the trigger form holds what the core accepts, instead of 
     flushSync(() => element('trigger-edit').click());
     const save = element<HTMLButtonElement>('trigger-save');
     expect(save.disabled).toBe(false);
+    // Each source says in one plain line what wakes the mochi.
+    expect(element('trigger-kind-hint').textContent).toBe(strings.agents.triggers.kindHints.webhook);
+    flushSync(() => element('trigger-kind-pr').click());
+    expect(element('trigger-kind-hint').textContent).toBe(strings.agents.triggers.kindHints.pr);
+    flushSync(() => element('trigger-kind-webhook').click());
     // "60e" reaches the page as an empty number field.
     set('trigger-cooldown', '');
     expect(save.disabled).toBe(true);
@@ -518,7 +524,7 @@ test('a saved trigger stays in view where its form was, and the cooldown says wh
   };
   try {
     flushSync(() => element('trigger-add').click());
-    expect(element('trigger-form').textContent).toContain('The least time between two wakes from this trigger.');
+    expect(element('trigger-form').textContent).toContain(strings.agents.triggers.cooldownHint);
     set('trigger-name', 'Deploys');
     set('trigger-prompt', 'Check the deploy.');
     flushSync(() => element('trigger-save').click());

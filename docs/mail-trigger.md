@@ -56,8 +56,8 @@ In the mochi's settings, open **Triggers**, then **Add trigger** and **Mail**:
 4. Under **Sorting**, keep **Each mail wakes the mochi**, or choose **A small
    model sorts first** and pick the **Sorting model**
    ([below](#let-a-small-model-sort-first)).
-5. Fill in **What should the mochi do?** and the **Cooldown (seconds)**, the
-   least time between two wakes, then **Save**. Save waits until a mailbox
+5. Fill in **What should the mochi do?** and **Wakes at most every
+   (seconds)**, the least time between two wakes, then **Save**. Save waits until a mailbox
    is connected or waiting for its sign-in; **Escape** or **Cancel** drops
    the form, asking first if you typed in it.
 
