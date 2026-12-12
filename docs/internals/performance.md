@@ -260,10 +260,18 @@ Authenticated RPC requests rotate between connections in four-millisecond
 slices. At most eight handlers per connection and 64 overall can wait on
 asynchronous work. Each connection has two lanes: background, the slow reads
 listed in `BACKGROUND_METHODS` next to the queue (pull requests, their files
-and reviews, `git.status`, `git.diff`, `worktrees.list`), and interactive,
+and reviews, `git.status`, `git.diff`, `worktrees.list`, `providers.probe`,
+`delegation.models` and `quotas.list`), and interactive,
 everything else. Frames start in arrival order, but background requests hold
 at most six of a connection's eight slots: once six run, the connection's
 first queued interactive frame goes ahead of the background ones that wait.
+`bun bench/saturated-ui.ts --throttle=6 --probe-delay=800 --runs=5` measures
+a thread read behind eight model refreshes over one connection, then drives
+the production UI in headless Chrome with a sixfold CPU slowdown. It checks
+the chosen model against the core, waits for each conversation's last answer
+and reports the first frame with that answer and the last change of scroll
+position or height before three stable frames. Add `--capture` for desktop
+and phone screenshots in `tests/e2e/.artifacts/saturated`.
 Each lane keeps its own order. With eight 300 ms pull request reads queued, a
 `settings.get` behind them started after 302.7 ms before the lanes and 1.4 ms
 after (`bun test test/frame-queue.test.ts` in `packages/core`, 2026-11-15). Authenticated agents can occupy at most 48 of those slots,
