@@ -79,7 +79,8 @@ function projectSection(entry: ProjectEntry): ProjectSection {
 
 /**
  * The listed projects split by section, each in the order it came in. Without working grouping, projects at work stay
- * open cards; without inactive grouping, paused and idle projects do too.
+ * open cards; without inactive grouping, paused and idle projects do too. With no project at work or waiting, paused
+ * projects stay open cards: Inactive folding all of them would leave the list looking empty.
  */
 export function projectSections(entries: readonly ProjectEntry[], groupInactive: boolean, groupWorking: boolean): Record<ProjectSection, ProjectEntry[]> {
   const sections: Record<ProjectSection, ProjectEntry[]> = { working: [], open: [], paused: [], idle: [] };
@@ -88,6 +89,7 @@ export function projectSections(entries: readonly ProjectEntry[], groupInactive:
     const grouped = section === 'open' || (section === 'working' ? groupWorking : groupInactive);
     sections[grouped ? section : 'open'].push(entry);
   }
+  if (sections.working.length + sections.open.length === 0) [sections.open, sections.paused] = [sections.paused, []];
   return sections;
 }
 

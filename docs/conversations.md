@@ -114,7 +114,8 @@ how many threads it holds, just after the project name, on desktop and phone.
 
 In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no thread runs and nothing
-waits on you; fold it to hide them. No threads, closed at launch, lists the
+waits on you; fold it to hide them. When no project has anything running or
+waiting, they stay at the top instead. No threads, closed at launch, lists the
 projects without a single thread: choose one to start a thread there. Archived
 projects come last, closed too: choosing one restores it and starts a thread
 there, and a toast says it was restored, with Undo. A project in either list keeps its menu (Rename,

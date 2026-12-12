@@ -199,4 +199,8 @@ test('an unsent new draft keeps its project among the open ones; without a group
   expect(ids(projectSections(entries, true, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news'], paused: ['resting'], idle: ['archived', 'quiet'] });
   expect(ids(projectSections(entries, false, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news', 'resting', 'archived', 'quiet'], paused: [], idle: [] });
   expect(ids(projectSections(entries, true, false))).toEqual({ working: [], open: ['busy', 'drafting', 'opened', 'news'], paused: ['resting'], idle: ['archived', 'quiet'] });
+  // With no project at work or waiting, as after a first conversation, the list keeps its cards on top instead of
+  // folding every one under Inactive.
+  const resting = [entry('first', [{}]), entry('second', [{}]), entry('quiet', [], { archivedThreads: 1 })];
+  expect(ids(projectSections(resting, true, true))).toEqual({ working: [], open: ['first', 'second'], paused: [], idle: ['quiet'] });
 });
