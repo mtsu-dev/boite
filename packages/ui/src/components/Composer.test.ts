@@ -412,6 +412,43 @@ test('Ctrl+Enter sends without leaving an existing thread, and opens the next dr
   expect(store.defaultChoice()).toEqual(choice);
 });
 
+test('keys typed while Ctrl+Enter sends a draft go to the next draft, not into the sent thread', async () => {
+  await mountOnFake(40);
+  query<HTMLButtonElement>('[data-testid=new-thread]').click();
+  await waitFor(() => store.draft !== null && store.openThread === null);
+  const before = store.threads.length;
+  await type('MARKONE');
+  input().focus();
+  press('Enter', { ctrlKey: true });
+  // Typed at once: these land while the thread is still being created.
+  await type('ZEBRA after send');
+  await waitFor(() => store.threads.length === before + 1);
+  await waitFor(() => store.draft !== null && store.openThread === null && !Object.values(store.composerStates).some(state => state.sending));
+  const sent = store.threads.find(thread => thread.title === 'MARKONE');
+  expect(sent).toBeDefined();
+  expect(input().value).toBe('ZEBRA after send');
+  expect(store.composerStates[sent!.id]?.text ?? '').toBe('');
+});
+
+test('Ctrl+N pressed while a draft is still being sent opens the next draft, and the keys typed go there', async () => {
+  await mountOnFake(40);
+  query<HTMLButtonElement>('[data-testid=new-thread]').click();
+  await waitFor(() => store.draft !== null && store.openThread === null);
+  const before = store.threads.length;
+  await type('load 1');
+  input().focus();
+  press('Enter');
+  press('n', { ctrlKey: true });
+  await type('b');
+  await type('burst 2');
+  await waitFor(() => store.threads.length === before + 1 && !Object.values(store.composerStates).some(state => state.sending));
+  const sent = store.threads.find(thread => thread.title === 'load 1');
+  expect(sent).toBeDefined();
+  expect(store.openThread).toBeNull();
+  expect(input().value).toBe('burst 2');
+  expect(store.composerStates[sent!.id]?.text ?? '').toBe('');
+});
+
 test('a click on Send while typed keys are still landing sends the whole message, not its start', async ({ app: _app }) => {
   await openIdle('t-trace');
   const send = vi.spyOn(store, 'send');
