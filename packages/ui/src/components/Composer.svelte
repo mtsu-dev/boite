@@ -398,13 +398,7 @@
    * instead of inside it, so nothing would redraw.
    */
   function stateForInput() {
-    store.composerStates[key] ??= {
-      text: '',
-      attachments: [],
-      queued: [],
-      sending: false,
-      paused: false
-    };
+    store.composerStates[key] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
     return store.composerStates[key]!;
   }
 

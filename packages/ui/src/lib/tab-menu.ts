@@ -55,3 +55,15 @@ export function openTabMenu(event: MouseEvent, store: Store, panel: BoundPanel, 
     }
   );
 }
+
+/** The arrows walk a panel's tab strip, the way a tablist is expected to answer them (RightPanel.svelte). */
+export function walkTabs(event: KeyboardEvent, strip: HTMLElement | undefined): void {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  if (!strip) return;
+  const list = Array.from(strip.querySelectorAll<HTMLElement>('[role="tab"]'));
+  const index = list.indexOf(document.activeElement as HTMLElement);
+  if (list.length === 0 || index < 0) return;
+  event.preventDefault();
+  const step = event.key === 'ArrowRight' ? 1 : -1;
+  list[(index + step + list.length) % list.length]?.focus();
+}

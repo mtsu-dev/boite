@@ -6,13 +6,14 @@
   import { browserBridge } from '../lib/browser-bridge';
   import { stripOverflows } from '../lib/strip-overflow';
   import { longPress } from '../lib/long-press';
-  import { dragTab, openTabMenu, tabMentions } from '../lib/tab-menu';
+  import { dragTab, openTabMenu, tabMentions, walkTabs } from '../lib/tab-menu';
   import { controlMenu, CONTROLS_SECTION } from '../lib/controls';
   import type { ControlId } from '../lib/work-prefs.svelte';
   import { separator, type MenuItem } from '../lib/menu';
   import { closeTabs } from '../lib/panel-close';
   import { innerWidth } from 'svelte/reactivity/window';
   import { phoneMedia } from '../lib/viewport';
+  import { composerLift } from '../lib/panel-lift.svelte';
   import { clampPanel, panelOverChat, panelSibling, rightPanel, type BoundPanel, type Surface, type SurfaceKind } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -81,29 +82,8 @@
 
   let tabs = $state<HTMLDivElement | undefined>(undefined);
   let root = $state<HTMLElement | undefined>(undefined);
-  /**
-   * Over the chat, the panel and its scrim stop above the chat's composer: its
-   * text, its mode and its send stay in reach. The room under the composer's top,
-   * remeasured as the composer grows or the chat's card moves.
-   */
-  let lift = $state(0);
-  $effect(() => {
-    const frame = root?.parentElement;
-    const card = frame?.querySelector<HTMLElement>(':scope > main > .thread-chat');
-    if (!over || phone || rightPanel.floating || rightPanel.maximized || !frame || !card) { lift = 0; return; }
-    const observer = new ResizeObserver(() => measure());
-    let composer: HTMLElement | null = null;
-    function measure(): void {
-      const shown = card!.querySelector<HTMLElement>('[data-testid="composer"]:not([hidden])');
-      if (shown !== composer) { if (composer) observer.unobserve(composer); composer = shown; if (shown) observer.observe(shown); }
-      const top = composer?.getBoundingClientRect().top ?? 0;
-      lift = top > 0 ? Math.max(0, Math.round(frame!.getBoundingClientRect().bottom - top)) : 0;
-    }
-    observer.observe(card);
-    observer.observe(frame);
-    measure();
-    return () => observer.disconnect();
-  });
+  /** Over the chat, the panel stops above the composer (`lib/panel-lift.svelte.ts`). */
+  const lift = composerLift(() => ({ frame: root?.parentElement, over: over && !phone && !rightPanel.floating && !rightPanel.maximized }));
   let overflowing = $state(false);
   let dragging = $state(false);
   let near = $state(false);
@@ -260,19 +240,6 @@
     }
   }
 
-  /** The arrows walk the strip, the way a tablist is expected to answer them. */
-  function onTabsKey(event: KeyboardEvent): void {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    const node = tabs;
-    if (!node) return;
-    const list = Array.from(node.querySelectorAll<HTMLElement>('[role="tab"]'));
-    const index = list.indexOf(document.activeElement as HTMLElement);
-    if (list.length === 0 || index < 0) return;
-    event.preventDefault();
-    const step = event.key === 'ArrowRight' ? 1 : -1;
-    list[(index + step + list.length) % list.length]?.focus();
-  }
-
   function launch(kind: SurfaceKind): void {
     // A key reaches this with no card to disable, and a surface a paired device
     // may not read would open empty.
@@ -381,7 +348,7 @@
   class:over
   class:floating={rightPanel.floating}
   class:closing
-  style:--over-lift={lift ? `${lift}px` : undefined}
+  style:--over-lift={lift.current ? `${lift.current}px` : undefined}
   aria-label={strings.common.close}
   data-preload-view="panel" onclick={() => panel.toggle()}
 ></button>
@@ -395,7 +362,7 @@
   class:closing
   class:entered
   style="--panel-width: {deskOnly ? Math.min(docked, DESK_MAX) : docked}px"
-  style:--over-lift={lift ? `${lift}px` : undefined}
+  style:--over-lift={lift.current ? `${lift.current}px` : undefined}
   data-testid="right-panel"
   bind:this={root}
   use:attach
@@ -439,7 +406,7 @@
       bind:this={tabs}
       {onwheel}
       onscroll={readEdges}
-      onkeydown={onTabsKey}
+      onkeydown={(event) => walkTabs(event, tabs)}
       data-testid="panel-tabs"
     >
       {#each surfaces as surface (surface.id)}
