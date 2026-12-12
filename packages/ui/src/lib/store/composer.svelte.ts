@@ -416,7 +416,9 @@ export class Composer {
       this.ctx.fail(new LocalizedError(() => fill(strings.errors.signedOut, { name })));
       return null;
     }
-    s.remember(choice);
+    // A draft left while it was made into a conversation keeps the next draft's choice; a reply keeps the mode a draft last picked.
+    if (!draft) s.remember({ ...choice, permissionMode: s.prefs.permissionMode });
+    else if (s.draft === draft) s.remember(choice);
     if (!draft) {
       if (!s.openThread) return null;
       const threadId = s.openThread.id;
@@ -478,7 +480,7 @@ export class Composer {
       speed: choice.speed ?? null,
       ...(choice.model ? { model: choice.model } : {}),
       ...(draft.worktree ? { worktree: {} } : {}),
-      ...(draft.incognito && s.draftInDrafts ? { incognito: true } : {})
+      ...(draft.incognito && this.ctx.projects.inDrafts(draft) ? { incognito: true } : {})
     }, { navigate: false });
   }
 

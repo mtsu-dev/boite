@@ -43,8 +43,11 @@ export class Projects {
 
   /** The drafts, whether the core has made them yet or not: where a draft with no project goes. */
   get draftInDrafts(): boolean {
-    const draft = this.draft;
-    if (!draft) return false;
+    return this.draft ? this.inDrafts(this.draft) : false;
+  }
+
+  /** Whether this draft, open or not, goes to the drafts. */
+  inDrafts(draft: Draft): boolean {
     return draft.projectId === null || this.projects.find((p) => p.id === draft.projectId)?.kind === 'drafts';
   }
 
