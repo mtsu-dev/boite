@@ -1,4 +1,4 @@
-import type { AgentResourceSnapshot, ResourceByteUsage, ThreadId, ThreadLoad, ThreadSummary } from '@boite/contracts';
+import type { Account, AgentResourceSnapshot, ResourceByteUsage, ThreadId, ThreadLoad, ThreadSummary } from '@boite/contracts';
 import type { ProcessPlatform, ProcessSample } from './platform/types.ts';
 
 export const RESOURCE_WATCH_MS = 6000;
@@ -62,11 +62,34 @@ export function unavailableResourceBytes(note = 'No supported per-agent counter'
     sampledAt: null, since: null, coverage: 'unavailable', source: 'unavailable', note };
 }
 
+/** What a row of the snapshot names: a thread, or a sign-in (`resourceOwners`). */
+type ResourceOwner = Pick<ThreadSummary, 'id' | 'title' | 'providerId' | 'model' | 'status' | 'projectId' | 'parentThreadId'>;
+
+/**
+ * The thread each live id belongs to. A sign-in runs under `login:<accountId>`
+ * (accounts.ts, `loginThreadId`) and has no thread: its row is named after its
+ * provider, `login:<providerId>`, so the account's id stays out of the
+ * snapshot; a second sign-in of the same provider takes `:2`.
+ */
+export function resourceOwners(journal: { getThread(id: ThreadId): ThreadSummary | null; getAccount(id: string): Account | null }): (threadId: ThreadId) => ResourceOwner | null {
+  const signIns = new Map<string, number>();
+  return threadId => {
+    const thread = journal.getThread(threadId);
+    if (thread !== null || !threadId.startsWith('login:')) return thread;
+    const account = journal.getAccount(threadId.slice('login:'.length));
+    if (account === null) return null;
+    const count = (signIns.get(account.providerId) ?? 0) + 1;
+    signIns.set(account.providerId, count);
+    return { id: count === 1 ? `login:${account.providerId}` : `login:${account.providerId}:${count}`, title: 'Sign-in',
+      providerId: account.providerId, model: null, status: 'running', projectId: null, parentThreadId: null };
+  };
+}
+
 /** A safe projection of thread identity and current measurements for phones. */
 function resourceSnapshot(
   sampledAt: number,
   live: ThreadId[],
-  threadOf: (threadId: ThreadId) => ThreadSummary | null,
+  threadOf: (threadId: ThreadId) => ResourceOwner | null,
   loadOf: (threadId: ThreadId) => ThreadLoad | null,
   details: ReadonlyMap<ThreadId, { disk: ResourceByteUsage; network: ResourceByteUsage }>,
   availability: ReadonlyMap<ThreadId, { cpu: boolean; memory: boolean }>,
@@ -76,7 +99,7 @@ function resourceSnapshot(
     if (thread === null) return [];
     const load = loadOf(threadId) ?? { processes: 0, cpuPercent: 0, memoryBytes: 0 };
     const measured = details.get(threadId);
-    return [{ threadId, title: thread.title, providerId: thread.providerId, model: thread.model,
+    return [{ threadId: thread.id, title: thread.title, providerId: thread.providerId, model: thread.model,
       status: thread.status, projectId: thread.projectId, parentThreadId: thread.parentThreadId ?? null,
       load, loadAvailable: availability.get(threadId) ?? { cpu: false, memory: false },
       disk: measured?.disk ?? unavailableResourceBytes('No current per-agent storage sample'),
@@ -117,7 +140,7 @@ export class ResourceCollection {
     else this.#details.delete(threadId);
   }
 
-  snapshot(live: ThreadId[], threadOf: (threadId: ThreadId) => ThreadSummary | null, loadOf: (threadId: ThreadId) => ThreadLoad | null): AgentResourceSnapshot {
+  snapshot(live: ThreadId[], threadOf: (threadId: ThreadId) => ResourceOwner | null, loadOf: (threadId: ThreadId) => ThreadLoad | null): AgentResourceSnapshot {
     return resourceSnapshot(this.sampledAt, live, threadOf, loadOf, this.#details, this.#availability);
   }
 

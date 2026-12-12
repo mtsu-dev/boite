@@ -13,7 +13,9 @@ speakers.
    free. The line under the machine's name gives its system, processor and GPU
    names.
 2. The list below shows the live processes of a machine, grouped by agent.
-   With several machines, pick a machine's card to list its own.
+   With several machines, pick a machine's card to list its own. A sign-in
+   Boite runs for a provider is listed as Sign-in under the provider's name;
+   it ends with its sign-in, not from here.
 3. Use Find an agent to search (its X clears the search), and Sort by usage to order them by Most
    memory, Most CPU, Most disk activity or Most network activity. Most GPU
    is added on a machine that measures each agent's GPU share.
