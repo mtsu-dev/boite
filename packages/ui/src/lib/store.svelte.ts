@@ -266,6 +266,7 @@ export class Store {
 
   addDevice() { return this.#ctx.pairing.addDevice(); }
   closeDeviceInvite() { return this.#ctx.pairing.closeDeviceInvite(); }
+  cancelDeviceInvite() { return this.#ctx.pairing.cancelDeviceInvite(); }
   revokeDevice(id: string) { return this.#ctx.pairing.revokeDevice(id); }
   loadSessions(...args: Parameters<Pairing['loadSessions']>) { return this.#ctx.pairing.loadSessions(...args); }
   revokeSession(...args: Parameters<Pairing['revokeSession']>) { return this.#ctx.pairing.revokeSession(...args); }

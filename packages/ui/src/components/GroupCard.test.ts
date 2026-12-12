@@ -522,3 +522,21 @@ test('closing the link brings back a group header the page had scrolled past, an
   }
   expect(scrolled.mock.calls).toEqual([[{ block: 'start' }]]);
 });
+
+test('closing the link of Add a device cancels it: a machine pasting it afterwards is refused', async () => {
+  const first = await grouped();
+  one<HTMLButtonElement>('group-add-device')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('add-device')).not.toBeNull(); });
+  const url = first.deviceInvite!.url;
+  const call = vi.spyOn(first.client!, 'call');
+  one<HTMLButtonElement>('add-device-close')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('add-device')).toBeNull(); });
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('group.cancelDevice', { url }));
+  await settle();
+  const second = await machine('second', 'Second');
+  const refusals: unknown[] = [];
+  expect(await second.joinGroup(url, (error) => refusals.push(error))).toBe(false);
+  expect(String(refusals[0])).toContain('already used');
+  expect(first.error).toBeNull();
+  expect(members()).toEqual(['core-first']);
+});

@@ -342,6 +342,10 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...THREAD_SNOOZE_SCENARIOS,
   ...REWIND_SCENARIOS,
   ...AGENT_CHANGES_SCENARIOS,
+  'group.cancelDevice answers a link nobody issued and refuses what is no Add a device link by its field': async env => {
+    same(await env.call('group.cancelDevice', { url: 'http://127.0.0.1:1/?grant=never-issued#join=boite-invite-none' }), { ok: true }, 'a link this core never issued');
+    same((await refusedWith(env.call('group.cancelDevice', { url: 'not a link' }), RpcErrorCode.InvalidParams))['field'], 'url', 'the refused field');
+  },
   'worktree recovery paths are visible to the owner only': async env => {
     same(await env.call('worktrees.recoveries', {}), [], 'the empty recovery inventory');
     const { id } = await thread(env, await echo(env), 'Worktree recovery access');

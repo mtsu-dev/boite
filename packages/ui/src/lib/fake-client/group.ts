@@ -215,6 +215,15 @@ export function groupMethods(ctx: FakeContext) {
         expiresAt
       };
     },
+    'group.cancelDevice': async (params) => {
+      const url = typeof params?.url === 'string' ? params.url : '';
+      if (!/[?&]grant=/.test(url) || !url.includes(`#${DEVICE_LINK_JOIN}=`)) throw invalid(`url: expected the link Add a device gave, with ?grant= and #${DEVICE_LINK_JOIN}=`, 'url');
+      try {
+        const invite = JSON.parse(atob(inviteOf(url).slice(GROUP_INVITE_PREFIX.length))) as { c?: unknown; t?: unknown };
+        if (invite.c === ctx.identity.coreId && typeof invite.t === 'string') ctx.roster?.invites.delete(invite.t);
+      } catch { /* Not an invitation of this machine: nothing of it to close. */ }
+      return { ok: true as const };
+    },
     'group.revokeDevice': async (params) => {
       const roster = required(ctx);
       if (!roster.devices.some((device) => device.id === params?.id)) throw refuse(`${String(params?.id)} is not a device of this group`, 'id');

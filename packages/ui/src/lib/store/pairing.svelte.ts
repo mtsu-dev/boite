@@ -48,6 +48,17 @@ export class Pairing {
     this.deviceInvite = null;
   }
 
+  /** Closing the card: the link it showed, unused, lets nobody in from then on. A core from before that keeps it until it expires. */
+  cancelDeviceInvite(): void {
+    const invite = this.deviceInvite;
+    const client = this.ctx.client;
+    this.closeDeviceInvite();
+    if (!invite || !client) return;
+    client.call('group.cancelDevice', { url: invite.url }).catch((error: unknown) => {
+      if (client === this.ctx.client && !(error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound)) this.ctx.fail(error);
+    });
+  }
+
   /** Takes a phone or a browser out of the group, on every machine. */
   revokeDevice(id: string): Promise<boolean> {
     return this.#change((client) => client.call('group.revokeDevice', { id }));
