@@ -13,7 +13,7 @@
    */
   import { onMount } from 'svelte';
   import { ChevronLeft, ChevronRight, Download, Maximize2, Minus, Plus, Share, X, Info } from '@lucide/svelte';
-  import { focusedElement, restoreFocus } from '../lib/focus';
+  import { focusedElement, isTab, restoreFocus } from '../lib/focus';
   import { chatCovers } from '../lib/keep-screen-on.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { canShareFiles, mediaFile, saveMedia, type MediaItem } from '../lib/media-gallery';
@@ -300,7 +300,7 @@
   });
 
   function onkeydown(event: KeyboardEvent): void {
-    if (event.key === 'Tab') {
+    if (isTab(event)) {
       const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), video')];
       const at = controls.indexOf(document.activeElement as HTMLElement);
       event.preventDefault();

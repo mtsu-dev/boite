@@ -8,7 +8,7 @@
   import { avatarLit } from '../../lib/avatar-lit';
   import { Closing } from '../../lib/closing.svelte';
   import { errorText } from '../../lib/errors';
-  import { focusedElement, restoreFocus } from '../../lib/focus';
+  import { focusedElement, isTab, restoreFocus } from '../../lib/focus';
   import { count } from '../../lib/format';
   import { coverChat } from '../../lib/keep-screen-on.svelte';
   import { mobileOverlay } from '../../lib/mobile-history';
@@ -170,7 +170,7 @@
       close();
       return;
     }
-    if (event.key === 'Tab') trap(event);
+    if (isTab(event)) trap(event);
     if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement && event.target.type === 'text' && dialog?.contains(event.target)) {
       event.preventDefault();
       event.stopPropagation();

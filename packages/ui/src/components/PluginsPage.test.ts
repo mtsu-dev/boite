@@ -56,6 +56,18 @@ test('closing plugin details returns keyboard focus to the card that opened them
   await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
+test('Shift+Tab stays inside the gear dialog when the engine names only the Tab key\'s code', async () => {
+  await open();
+  const details = await gear('bots');
+  await vi.waitFor(() => expect(document.activeElement).toBe(details));
+  const stops = [...details.querySelectorAll<HTMLElement>('button, a[href], input')].filter(element => element.tabIndex >= 0 && !element.matches(':disabled'));
+  // Linux's WebKit reports Shift+Tab as the Tab key's code with no key name.
+  const back = new KeyboardEvent('keydown', { key: 'Unidentified', code: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+  details.dispatchEvent(back);
+  expect(back.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(stops.at(-1));
+});
+
 /** The URL form sits behind its button. */
 function openAdd(): void {
   q('[data-testid="plugins-from-url"]')!.click();

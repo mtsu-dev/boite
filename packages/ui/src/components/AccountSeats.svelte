@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { Check, ChevronDown } from '@lucide/svelte';
   import type { Account, ProviderSummary } from '@boite/contracts';
+  import { isTab } from '../lib/focus';
   import { strings } from '../lib/strings';
   import type { Choice } from '../lib/store.svelte';
 
@@ -122,7 +123,7 @@
       hide(true);
       return;
     }
-    if (event.key === 'Tab') { open = false; return; }
+    if (isTab(event)) { open = false; return; }
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
     if (!keys.includes(event.key)) {
       // Enter and Space are the focused account's own keys.
