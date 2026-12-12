@@ -161,7 +161,7 @@ export function receiveFiles(
     { name: file.name, max: bytes(ATTACHMENT_MAX_BYTES), total: bytes(ATTACHMENTS_TOTAL_MAX_BYTES) }
   );
   const stream = (file: File) => {
-    if (!client || !store.core?.features?.chunkedUploads) return false;
+    if (!file.size || !client || !store.core?.features?.chunkedUploads) return false;
     if (isNativeFile(file)) return true;
     if (images && isReducible(file) && file.size <= IMAGE_SOURCE_MAX_BYTES) return false;
     return file.size > ATTACHMENT_MAX_BYTES ||

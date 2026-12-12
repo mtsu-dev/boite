@@ -92,6 +92,13 @@ export async function reviveWithEnqueue(env: ComposerTarget): Promise<string> {
 }
 
 export const COMPOSER_SCENARIOS: Record<string, Scenario> = {
+  'an incognito turn refuses a completed upload from another draft': async env => {
+    const { thread } = await target(env, true);
+    const { id } = await env.call('attachments.begin', { name: 'sample.txt', mimeType: 'text/plain', bytes: 1 });
+    const { file } = await env.call('attachments.append', { id, offset: 0, data: 'YQ==' });
+    check(file, 'missing file reference');
+    await refused(env.call('turns.start', { threadId: thread.id, prompt: 'Check', attachments: [file] }), RpcErrorCode.Refused);
+  },
   'chunked attachments publish only the final slice and refuse writes after cancellation': async env => {
     const meta = { name: 'sample.bin', mimeType: 'application/octet-stream', bytes: 2 };
     const { id } = await env.call('attachments.begin', meta);

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, type Attachment } from '@boite/contracts';
 import { RpcFailure } from './rpc-error';
 import { receiveFiles } from './composer-attachments';
+import * as nativeDrop from './native-drop';
 import type { Store } from './store.svelte';
 import { WORKER_IDLE_MS } from './worker-idle';
 import {
@@ -163,6 +164,18 @@ describe('receiveFiles', () => {
     return { store, box };
   }
   const noImages = 'Antigravity takes no images: send the prompt without them.';
+
+  test('an empty file stays inline even if marked for native range reads', async () => {
+    const { store, box } = inbox();
+    const call = vi.fn();
+    Object.assign(store, { client: { call }, core: { features: { chunkedUploads: true } } });
+    const native = vi.spyOn(nativeDrop, 'isNativeFile').mockReturnValue(true);
+    try {
+      await receiveFiles(store, [file('empty.txt', 'text/plain', 0)], box, null);
+      expect(call).not.toHaveBeenCalled();
+      expect(box.attachments).toEqual([{ name: 'empty.txt', mimeType: 'text/plain', kind: 'file', data: '' }]);
+    } finally { native.mockRestore(); }
+  });
 
   test('incognito drafts refuse large files before any bytes can reach disk', async () => {
     const { store, box } = inbox();

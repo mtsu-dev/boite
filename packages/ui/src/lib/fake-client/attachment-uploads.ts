@@ -2,6 +2,8 @@ import { uploadChunkBytes, uploadedFile, answerAttachmentError, ATTACHMENTS_PER_
 import { RpcFailure } from '../client';
 import { decodedBytes } from '../attachments';
 import type { FakeContext, FakeMethods } from './context';
+import { contactHistory, contactToolsHeld } from './contact-hold';
+import { sharedState } from './shared-state';
 
 type Upload = { attachment: Attachment; bytes: number; expires: number };
 const refuse = (message: string, data?: Record<string, unknown>) => new RpcFailure({ code: RpcErrorCode.Refused, message, data });
@@ -17,11 +19,21 @@ export class FakeAttachmentUploads {
   #expire(): void { for (const [id, entry] of this.#entries) if (entry.expires <= Date.now()) this.#entries.delete(id); }
   #require(id: string): Upload { const entry = this.#entries.get(id); if (!entry) throw expired(); return entry; }
 
+  #checkDestination(threadId: string): void {
+    const thread = this.ctx.thread(threadId);
+    if (thread.incognito || (thread.parentThreadId && this.ctx.threads.get(thread.parentThreadId)?.incognito)) {
+      throw refuse('incognito conversations require inline files', { inlineOnly: 'incognito' });
+    }
+    const { workerScopes } = sharedState(this.ctx);
+    if (contactHistory(this.ctx, threadId).some(id => workerScopes.has(id) || contactToolsHeld(this.ctx, id))) {
+      throw refuse('shared file policy requires inline files for inspection', { inlineOnly: 'shared' });
+    }
+  }
+
   methods(): Pick<FakeMethods, 'attachments.begin' | 'attachments.append' | 'attachments.cancel' | 'attachments.upload' | 'attachments.release'> {
     return {
       'attachments.begin': async ({ name, mimeType, bytes, threadId }) => {
-        const thread = threadId ? this.ctx.threads.get(threadId) : undefined;
-        if (thread?.incognito || (thread?.parentThreadId && this.ctx.threads.get(thread.parentThreadId)?.incognito)) throw refuse('incognito conversations require inline files', { inlineOnly: 'incognito' });
+        if (threadId !== undefined) this.#checkDestination(threadId);
         for (const [id, file] of this.#large) if (file.expires <= Date.now()) this.#large.delete(id);
         const error = answerAttachmentError([{ name, mimeType, kind: 'file', data: '' }]);
         if (error || !name) throw refuse(error?.message ?? 'name: expected a file name');
@@ -82,6 +94,7 @@ export class FakeAttachmentUploads {
     if (Array.isArray(params.attachments)) for (const attachment of params.attachments) {
       const ref = uploadedFile(attachment?.data);
       if (!ref) continue;
+      this.#checkDestination(params.threadId);
       const file = this.#complete.get(ref.id);
       if (!file || file.name !== attachment.name || file.data !== attachment.data || file.mimeType !== attachment.mimeType) throw expired();
     }

@@ -127,7 +127,7 @@
       {:else}
         {#if loading}<LoaderCircle size={20} strokeWidth={1.5} class="spinner" />{:else}<FileText size={20} strokeWidth={1.5} />{/if}
         <span class="file-info"><span>{label}</span>
-          {#if transfer}
+          {#if transfer && transfer.total > 0}
             <small>{Math.floor(transfer.done * 100 / transfer.total)}% · {bytes(transfer.total)}</small>
             <progress aria-label={label} value={transfer.done} max={transfer.total}></progress>
           {:else}
