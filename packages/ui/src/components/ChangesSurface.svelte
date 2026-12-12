@@ -125,15 +125,25 @@
   /** A pick in the chip's menu: the tab remembers it, and the document scrolls to its header. */
   function pickPath(path: string): void {
     folded = { ...folded, [path]: false };
+    wanted[path] = true;
     jumped = path;
     panel.update(surface.id, { path });
     void tick().then(() => scrollTo(path));
   }
 
+  /**
+   * Past this many files each diff starts folded, its header alone drawn, the
+   * file asked for excepted: 125 diffs drawn at once made the list slow to scroll.
+   */
+  const FOLD_PAST = 30;
   /** A header folds its file away or opens it again; either way it becomes the file the tab remembers. */
   let folded = $state<Record<string, boolean>>({});
+  const isOpen = (path: string) => !(folded[path] ?? (entries.length > FOLD_PAST && path !== selected));
   function toggle(path: string): void {
-    folded = { ...folded, [path]: !folded[path] };
+    const opening = !isOpen(path);
+    folded = { ...folded, [path]: !opening };
+    // A folded file was never read: it is once opened.
+    if (opening) wanted[path] = true;
     jumped = path;
     if (path !== selected) panel.update(surface.id, { path });
     // A file folded from its stuck header keeps its header in view, not the middle of the next file.
@@ -246,7 +256,7 @@
   /** Near the screen, a file's diff is read. Without an observer only the file asked for is. */
   function near(node: HTMLElement, path: string) {
     if (typeof IntersectionObserver === 'undefined') return {};
-    return onView(node, () => { if (!wanted[path]) wanted[path] = true; }, '600px');
+    return onView(node, () => { if (!wanted[path] && isOpen(path)) wanted[path] = true; }, '600px');
   }
 
   /** The document's scroll; the file asked for is brought to its top once, when it is asked for or first drawn. */
@@ -341,7 +351,7 @@
     {/if}
     {#each entries as { path, change } (path)}
       {@const read = diffs[path]}
-      {@const open = !folded[path]}
+      {@const open = isOpen(path)}
       <section class="file" data-file={path} use:near={path}>
         <PanelListRow
           kind="change"

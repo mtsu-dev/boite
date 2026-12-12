@@ -66,7 +66,9 @@ and message this conversation ([coordination](coordination.md)).
   panel it shows the list or one diff, with All changes, Previous file and
   Next file to move between them. A long diff shows its first 300 lines and
   a very long line its start, with a button under them to show the rest. A
-  diff over 1 MB is cut short, with a line saying so.
+  diff over 1 MB is cut short, with a line saying so. With more than 30
+  changed files, each diff starts folded under its file's name, except the
+  file you opened Changes on: click a name to open its diff.
 - Review, in the Changes tab's bar, writes a request in the message box for
   the agent to review the uncommitted changes and list the problems it finds,
   without editing files. Add to it or send it as it is; on a phone the panel
@@ -78,8 +80,8 @@ and message this conversation ([coordination](coordination.md)).
   file type hides and Save shows its icon only. Saving a file your account may
   not change, such as a system file, says so. A file cut short at its size
   limit opens read only. An
-  unsaved edit stays with its tab when you switch tabs or conversations, and
-  closing the tab asks first.
+  unsaved edit stays with its tab when you switch tabs or conversations, close
+  the panel or restart the app, and closing the tab asks first.
 - An image opens fitted to the panel; one smaller than the panel opens at its
   own size. The wheel zooms, a drag pans, and the
   bar has Fit and 1:1. A PDF up to 8 MB shows its pages, with a download link
