@@ -200,7 +200,9 @@
   function stopLift() { cancelAnimationFrame(liftFrame); liftFrame = 0; lifting = false; }
   function releaseNavigation(event?: KeyboardEvent) {
     clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null; navigationWords = null;
-    if (promptTarget) pinned = false;
+    // A sent prompt held at the top lets go where the list stands: at its bottom (the answer took it, or the room under
+    // the prompt reaches it) the list follows what comes next, so a press there (a card's Allow once) never leaves it.
+    if (promptTarget) pinned = !!viewport && atBottom(viewport);
     promptTarget = null;
     stopLift();
     endGlide(false);
