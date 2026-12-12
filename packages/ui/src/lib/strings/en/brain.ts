@@ -35,6 +35,7 @@ export const strings = {
     noUpstream: 'Set an upstream branch in Git to enable sync.', dirty: 'Commit your changes in Git before syncing.',
     counts: '{ahead} to send, {behind} to receive', lastSync: 'Last synchronized', never: 'Not synchronized yet',
     upToDate: 'Up to date', noEntries: 'Nothing detected in this category.',
+    filter: 'Filter by name, path or description', noMatch: 'Nothing here matches the filter.',
     noInstructions: 'No AGENTS.md, CLAUDE.md or GEMINI.md at the top of this folder.',
     noSkills: 'No skills/<name>/SKILL.md in this folder.',
     entryNoHeader: 'This SKILL.md needs a header with a name and a description, between two --- lines at its top:',

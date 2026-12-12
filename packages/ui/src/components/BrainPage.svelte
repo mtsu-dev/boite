@@ -2,6 +2,7 @@
   import SettingsSection from './SettingsSection.svelte';
   import SettingField from './SettingField.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
+  import SearchField from './SearchField.svelte';
   import Notice from './Notice.svelte';
   import { errorText } from '../lib/errors';
   import { exactTime } from '../lib/format';
@@ -33,7 +34,14 @@
   const t = strings.brain;
   const kinds = ['instructions', 'skill', 'plugin'] as const;
   const icons = { instructions: FileText, skill: Sparkles, plugin: Puzzle };
-  let entries = $derived(status?.entries.filter(entry => entry.kind === selected) ?? []);
+  /** Contents filtered by words of a name, a path or a description: a brain can hold hundreds of skills. */
+  let filter = $state('');
+  let words = $derived(filter.trim().toLowerCase().split(/\s+/).filter(Boolean));
+  let inKind = $derived(status?.entries.filter(entry => entry.kind === selected) ?? []);
+  let entries = $derived(words.length ? inKind.filter(entry => {
+    const text = `${entry.name} ${entry.path} ${entry.description}`.toLowerCase();
+    return words.every(word => text.includes(word));
+  }) : inKind);
   let folderName = $derived(status?.config.path?.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '');
   let autoPull = $derived(status?.config.autoPull ?? { onStartup: false, intervalMinutes: 0 });
   /** The brain has no AGENTS.md to share: said once, with what to do, since trying again cannot help. */
@@ -334,6 +342,7 @@
         </div>
         <button class="ghost icon" disabled={busy} onclick={() => void run('refresh')} aria-label={strings.common.refresh} title={strings.common.refresh} data-testid="brain-refresh"><RefreshCw size={15} /></button>
       </div>
+      {#if status.entries.length}<div class="filter"><SearchField bind:value={filter} placeholder={t.filter} compact data-testid="brain-filter" /></div>{/if}
       {#each status.problems as problem, index (`${index}:${problem}`)}<p class="error">{problemText(problem)}</p>{/each}
       {#each entries as entry (entry.path)}
         {@const Icon = icons[entry.kind]}
@@ -342,7 +351,8 @@
           <div class="entry-details">{#if entry.description}<p>{entry.description}</p>{/if}<code>{entry.path}</code>{#if entry.error}<p class="error" data-testid="brain-entry-error">{entryError(entry.error)}</p>{#if entryError(entry.error) === t.entryNoHeader}<pre class="example">{t.entryHeaderExample}</pre>{/if}{/if}</div>
         </details>
       {/each}
-      {#if !entries.length}<p class="empty-category" data-testid="brain-empty-category">{selected === 'instructions' ? t.noInstructions : selected === 'skill' ? t.noSkills : t.noEntries}</p>{/if}
+      {#if inKind.length && !entries.length}<p class="empty-category" data-testid="brain-empty-category">{t.noMatch}</p>
+      {:else if !entries.length}<p class="empty-category" data-testid="brain-empty-category">{selected === 'instructions' ? t.noInstructions : selected === 'skill' ? t.noSkills : t.noEntries}</p>{/if}
       {#if selected === 'plugin'}<p class="catalog-hint">{t.pluginHint}</p>{/if}
     </SettingsSection>
     {#if status.git}<details class="git-details"><summary><GitBranch size={14} /><span class="ui-label">{t.details}</span></summary><div><code>{status.git.branch}{#if status.git.upstream} → {status.git.upstream}{/if}</code><p>{t.counts.replace('{ahead}', String(status.git.ahead)).replace('{behind}', String(status.git.behind))}</p></div></details>{/if}
@@ -391,6 +401,7 @@
   .form-actions { display: flex; gap: 8px; }
   .catalog-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--color-border); padding-bottom: 10px; }
   .categories { display: flex; gap: 4px; min-width: 0; }
+  .filter { padding-top: 10px; }
   .category { gap: 8px; font-size: var(--text-sm); }
   .category span { font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .category.active { color: var(--color-foreground); background: var(--color-active); }
