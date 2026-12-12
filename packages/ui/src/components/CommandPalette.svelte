@@ -17,7 +17,8 @@
   import type { FieldName } from '../lib/palette-search';
   import { projectThread } from '../lib/thread-rows';
   import { threadState } from '../lib/thread-state';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
+  import { feedOperation, feedQuestion } from '../lib/activity-feed';
   import type { Store } from '../lib/store.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { desktopSettings } from '../lib/settings-tabs';
@@ -345,6 +346,22 @@
     return strings.palette.groups[section.id as keyof typeof strings.palette.groups] ?? section.id;
   }
 
+  /** What a Needs you row waits for, in the list's words, with its question or command when the machine holds it. */
+  function askOf(place: Place | null): string | null {
+    if (!place?.thread) return null;
+    const owner = place.machine.store, id = place.thread.id;
+    const firstLine = (text: string | null) => text?.split('\n').find(line => line.trim())?.trim() ?? null;
+    if (owner.pendingQuestions.some(question => question.threadId === id)) {
+      const what = firstLine(feedQuestion(owner, id));
+      return what ? fill(strings.palette.asks.questionWhat, { what }) : strings.palette.asks.question;
+    }
+    if (owner.pendingPermissions.some(permission => permission.threadId === id)) {
+      const what = firstLine(feedOperation(owner, id));
+      return what ? fill(strings.palette.asks.permissionWhat, { what }) : strings.palette.asks.permission;
+    }
+    return null;
+  }
+
   function placeOf(id: string): Place | null {
     return threadData.places.get(id) ?? projectData.places.get(id) ?? null;
   }
@@ -400,13 +417,14 @@
               {@const index = first + n}
               {@const mention = mentionRows.get(item.id)}
               {@const place = mention?.place ?? placeOf(item.id)}
+              {@const ask = section.id === 'needs' && !mention && !item.matchHint ? askOf(place) : null}
               <button
                 type="button"
                 class="row"
                 class:selected={index === selected}
                 class:keyed={keyed && index === selected}
                 class:sub={!!place?.parent}
-                class:two-lines={!!mention || !!item.matchHint}
+                class:two-lines={!!mention || !!item.matchHint || !!ask}
                 role="option"
                 tabindex="-1"
                 aria-selected={index === selected}
@@ -438,6 +456,8 @@
                     <span class="detail mention-snippet"><span class="speaker">{strings.palette.speakers[mention.hit.role]}</span> {@render highlighted(mention.hit.snippet, messageMatchRanges(mention.hit.snippet, mentionTerms))}</span>
                   {:else if item.matchHint}
                     <span class="detail" data-testid="palette-match-hint">{strings.palette.matchFields[item.matchHint.field]} {@render highlighted(item.matchHint.text, item.matchHint.ranges)}</span>
+                  {:else if ask}
+                    <span class="detail" data-testid="palette-ask">{ask}</span>
                   {/if}
                 </span>
                 {#if place?.parent && !mention}{@const [before, after = ''] = strings.palette.subagentOf.split('{parent}')}<span class="parent ui-label" data-testid="palette-parent"><span class="joint">{before}</span><span class="parent-title">{place.parent}</span>{#if after}<span class="joint">{after}</span>{/if}</span>{/if}

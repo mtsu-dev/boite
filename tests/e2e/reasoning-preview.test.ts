@@ -55,6 +55,9 @@ async function walk(width: 'desktop' | 'phone') {
   // The long step is labelled from its whole text; the short one came whole.
   expect(await page.evaluate(labels)).toEqual(['Checking the fence', 'Only the HTML path needs the trim']);
   expect(await page.evaluate(deferredParts)).toBe(1);
+  // The seeded request loads separately from the thread on each page load.
+  // Let it arrive before capture dismisses the notices.
+  await page.waitFor(`document.querySelector('[data-testid="contact-request-dismiss"]')`);
   await capture(`reasoning-folded-${width}`);
   await page.click('[data-testid="thinking-toggle"]');
   await page.waitFor(`document.querySelector('[data-testid="thinking-loading"]')`);

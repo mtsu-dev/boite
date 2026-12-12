@@ -94,10 +94,10 @@ test('closed until asked, then the recents come first and the commands after the
   expect(ids.some((id) => id.startsWith('project:'))).toBe(false);
   expect(ids.at(-1)).toBe('archive');
   expect(selectedId()).toBe(ids[0]);
-  // Threads stand under their state, the ones at work first (a thread that waits for the user is at work), the commands last.
+  // Threads stand under their state, the ones waiting for the user first, apart from the work agents do alone, the commands last.
   const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-testid=palette-section]'));
   const of = (section: HTMLElement) => Array.from(section.querySelectorAll('[data-testid=palette-row]')).map((row) => row.getAttribute('data-palette-id'));
-  expect(sections.map((section) => section.querySelector('[data-testid=palette-heading]')?.textContent)).toEqual(['Running', 'Finished', 'Commands']);
+  expect(sections.map((section) => section.querySelector('[data-testid=palette-heading]')?.textContent)).toEqual(['Needs you', 'Finished', 'Commands']);
   expect(of(sections[0]!).sort()).toEqual(['thread:t-bench', 'thread:t-scheduler']);
   expect(of(sections[1]!).sort()).toEqual(['thread:t-descriptors', 'thread:t-trace']);
   // A row names its project at its end, since the heading no longer does.
@@ -422,9 +422,9 @@ test('done threads follow the finished ones, archived ones answer only to a quer
   await vi.waitFor(() => { flushSync(); expect(shape().map(([id]) => id)).toContain('done'); });
   expect(shape().map(([id]) => id)).not.toContain('archived');
   const order = shape().map(([id]) => id);
-  // Done closes the list: after what runs and what finished.
+  // Done closes the list: after what waits for the user, what runs and what finished.
   expect(order.at(-1)).toBe('done');
-  expect(order[0]).toBe('running');
+  expect(order.slice(0, 2)).toEqual(['needs', 'running']);
   expect(shape().find(([id]) => id === 'done')![1]).toEqual(['t-trace']);
   expect(shape().find(([id]) => id === 'running')![1]).toContain('t-helper');
   expect(document.querySelector('[data-palette-id="thread:t-helper"]')?.classList.contains('sub')).toBe(true);
@@ -486,4 +486,21 @@ test('a failed follow-up message search clears stale mentions above the error hi
     expect(document.querySelector('[data-testid=palette-search-hint]')).not.toBeNull();
     expect(document.querySelectorAll('[data-section=mentions] [data-testid=palette-row]').length).toBe(0);
   });
+});
+
+test('what waits for the user stands apart from the work agents do alone, each request saying the action it expects', async () => {
+  store.threads = store.threads.map((thread) => thread.id === 't-trace' ? { ...thread, status: 'running', lastUserMessageAt: Date.now() } : thread);
+  store.paletteOpen = true;
+  flushSync(); await tick();
+  const section = (id: string) => document.querySelector<HTMLElement>(`[data-testid=palette-section][data-section="${id}"]`);
+  const of = (element: HTMLElement | null) => Array.from(element?.querySelectorAll('[data-testid=palette-row]') ?? []).map((row) => row.getAttribute('data-palette-id'));
+  // The list's words: "Needs you" first, then "Running".
+  expect(Array.from(document.querySelectorAll('[data-testid=palette-heading]')).map((heading) => heading.textContent).slice(0, 2)).toEqual(['Needs you', 'Running']);
+  expect(of(section('needs')).sort()).toEqual(['thread:t-bench', 'thread:t-scheduler']);
+  expect(of(section('running'))).toEqual(['thread:t-trace']);
+  const ask = (id: string) => document.querySelector(`[data-palette-id="thread:${id}"] [data-testid=palette-ask]`)?.textContent ?? null;
+  expect(ask('t-scheduler')).toMatch(/^Answer/);
+  expect(ask('t-bench')).toMatch(/^Allow or deny/);
+  // Work under way asks nothing.
+  expect(ask('t-trace')).toBeNull();
 });

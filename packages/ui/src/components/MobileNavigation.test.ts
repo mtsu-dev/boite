@@ -659,3 +659,35 @@ test('the Mochis search lent to the header carries no thread display options, th
     expect(document.querySelector('[data-testid=mobile-grouping-options]')).toBeNull();
   } finally { release(); store.page = 'chat'; }
 });
+
+test('Activity on a phone filters requests and offers to read just the finished threads', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  store.threads = store.threads.map(thread => thread.id === 't-descriptors'
+    ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null } : thread);
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  await settle();
+  const pick = (kind: string) => document.querySelector<HTMLButtonElement>(`[data-testid=activity-filter][data-kind=${kind}]`)!.click();
+  const finished = () => document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-finished]');
+  pick('question');
+  await settle();
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].map(row => row.dataset.threadId)).toEqual(['t-scheduler']);
+  expect(finished()).toBeNull();
+  pick('all');
+  await settle();
+  expect(finished()?.textContent).toBe('Mark 1 as read');
+});
+
+test('the phone failure filter includes an idle parent with a failed sub-agent', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  const parent = { ...store.threads.find(t => t.id === 't-trace')!, id: 'idle-parent', status: 'idle' as const, unread: false };
+  store.threads = [...store.threads, parent, { ...parent, id: 'failed-child', status: 'error', unread: true, parentThreadId: parent.id }];
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  await settle();
+  const failed = document.querySelector<HTMLButtonElement>('[data-testid=activity-filter][data-kind=failed]');
+  expect(failed?.querySelector('.n')?.textContent).toBe('1');
+  failed!.click();
+  await settle();
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].map(row => row.dataset.threadId)).toEqual([parent.id]);
+});

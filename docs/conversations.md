@@ -123,7 +123,8 @@ for the threads at work, mochis at work included, then a bot for their
 subagents. They show only while something runs; point at them to read them in
 words. When the sidebar is too narrow for them, the foot drops the limits' time
 left first, then the subagents' number; both stay in the cards you see on
-hover.
+hover. The foot shows one card at a time: the button you last pointed at, or
+the one the keyboard reached. Escape closes it.
 
 Activity lists four things: the questions and permissions that wait on you,
 failures you have not opened, the threads their agent put in Done before you
@@ -133,9 +134,19 @@ finished is not listed: its row in the thread list shows it. A helper's failure
 belongs to the thread that started it, and leaves Activity once that thread is
 in Done.
 
-A middle click on the Activity button sends the threads under Done by their
-agent to Done on every machine, without opening it. Failures, questions and
-permissions stay, and so does the button's number. On a phone, or without a
+While two kinds of requests or more wait, buttons over the list show one kind
+at a time, each with its number: All, Questions, Permissions, Failures and
+Contacts. The choice holds when Activity comes back after you answered from a
+thread, and goes back to All once its last request is answered or when you
+open Activity again yourself.
+
+A contact request that Activity shows has no bubble in the corner: its row
+there lights up instead. On any other screen the bubble still alerts you.
+
+Mark N as read, beside Done by their agent, sends those threads to Done on
+every machine. It archives nothing. A middle click on the Activity button
+does the same without opening it. Failures, questions and permissions stay,
+and so does the button's number. On a phone, or without a
 middle button, Mark all as read at the top of Activity does the same and clears
 failures and News from Boite too.
 

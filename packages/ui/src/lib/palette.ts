@@ -147,29 +147,31 @@ export function rankItems(query: string, items: PaletteItem[], limit = PALETTE_L
   return scored.slice(0, limit).map((entry) => entry.item);
 }
 
-/** Where a thread stands, in the order the palette lists them: at work, finished its turn, marked done, archived. */
-export type ThreadGroup = 'running' | 'finished' | 'done' | 'archived';
+/** Where a thread stands, in the order the palette lists them: asking the user, at work, finished its turn, marked done, archived. */
+export type ThreadGroup = 'needs' | 'running' | 'finished' | 'done' | 'archived';
 /** Bots and team chats have no project and keep a heading of their own, after the projects. */
 export const BOTS_SECTION = 'bots';
 /** Every heading the palette draws, in its one order, typed or not. */
-export const SECTION_ORDER: readonly string[] = ['running', 'finished', 'done', 'archived', 'project', BOTS_SECTION, 'command'];
+export const SECTION_ORDER: readonly string[] = ['needs', 'running', 'finished', 'done', 'archived', 'project', BOTS_SECTION, 'command'];
 
 /**
  * A thread's group. Done wins over archived, since the core keeps a thread marked done among its archived ones with
  * the date it was done; archived wins over what it is doing. `state` is the row's state as every list
- * reads it (lib/thread-state.ts): at work covers a turn under way, a queued one, one that waits for the user and work
- * left in the background; a failure and a turn that ended are finished.
+ * reads it (lib/thread-state.ts): one that waits for the user's answer or approval needs them, as the list's
+ * "Needs you" says; at work covers a turn under way, a queued one and work left in the background; a failure and a
+ * turn that ended are finished.
  */
 export function threadGroup(thread: { archived?: boolean; doneAt?: number | null }, state: string | null): ThreadGroup {
   if (thread.doneAt != null) return 'done';
   if (thread.archived) return 'archived';
+  if (state === 'waiting') return 'needs';
   return state === null || state === 'done' || state === 'error' || state === 'interrupted' ? 'finished' : 'running';
 }
 
 /** The most rows a heading holds with nothing typed: the list opens short. Archived threads and projects wait for a query. */
-export const RESTING_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 6, done: 3, archived: 0, project: 0, [BOTS_SECTION]: 3 };
+export const RESTING_ROWS: Readonly<Record<string, number>> = { needs: 8, running: 8, finished: 6, done: 3, archived: 0, project: 0, [BOTS_SECTION]: 3 };
 /** The most rows a heading holds under a query, so no group pushes the ones after it out of reach. */
-export const MATCHED_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 8, done: 6, archived: 6, project: 6, [BOTS_SECTION]: 6 };
+export const MATCHED_ROWS: Readonly<Record<string, number>> = { needs: 8, running: 8, finished: 8, done: 6, archived: 6, project: 6, [BOTS_SECTION]: 6 };
 
 /**
  * The palette's list: threads at work, then finished, done and archived ones, then the projects, the bots and the

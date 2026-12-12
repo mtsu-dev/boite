@@ -209,7 +209,6 @@
         {:else}{group.name}{/if}
         <InfoTip topic={strings.group.heading} text={strings.group.intro} />
       </h2>
-      {#if owner}{@render addButton()}{/if}
     </header>
     {@render children?.()}
     {#if children}<OwnReach {store} self={members[0]} {mobile} />{/if}
@@ -273,7 +272,7 @@
       </ul>
     {/if}
     {#if owner}
-      {@render invite()}
+      {@render connect()}
       {#if members.length > 1 || !alone}
         <footer>
           {#if members.length > 1}
@@ -301,11 +300,10 @@
   <section class="card group" class:mobile data-testid="group-card" id="settings-group">
     <header>
       <h2>{strings.group.heading}<InfoTip topic={strings.group.heading} text={strings.group.intro} /></h2>
-      {@render addButton()}
     </header>
     {@render children?.()}
     {@render progress()}
-    {@render invite()}
+    {@render connect()}
   </section>
 {:else if children}
   <section class="card group" class:mobile data-testid="group-card" id="settings-group">
@@ -324,27 +322,35 @@
   </div>
 {/snippet}
 
-<!-- The one way in: a device for this group, and for a machine alone, the link of another group to join. -->
-{#snippet addButton()}
-  <button type="button" class="primary small add" data-testid="group-add-device" disabled={busy !== null || older} onclick={() => void add()}>
-    <Plus size={14} /><span class="ui-label">{busy === 'add' ? strings.group.adding : strings.group.addDevice}</span>
-  </button>
-{/snippet}
-
-{#snippet invite()}
-  {#if older}<p class="hint" data-testid="group-add-older">{fill(strings.group.addOlder, { machine: store.core?.hostname ?? strings.machines.local })}</p>{/if}
-  <AddDevice {store} />
-  {#if alone}
-    <form class="join" onsubmit={(event) => { event.preventDefault(); join(); }}>
-      <span class="labelled"><label for="{uid}-join">{strings.group.joinLabel}</label><InfoTip topic={strings.group.join} text={strings.group.joinHint} /><PolicyLock {store} keys={['network.groups']} /></span>
-      <div class="field">
-        <input id="{uid}-join" bind:value={invitation} data-testid="group-join-input" type="password" autocomplete="off" spellcheck="false" disabled={joinLocked} />
-        <button type="submit" data-testid="group-join" disabled={busy !== null || !invitation.trim() || joinLocked}>
-          {busy === 'join' ? strings.group.joining : strings.group.join}
-        </button>
-      </div>
-    </form>
-  {/if}
+<!--
+  The two ways in, under one title after the list: a device added to this
+  group, and for a machine alone, the link of another group to join.
+-->
+{#snippet connect()}
+  <div class="connect" role="group" aria-labelledby="{uid}-connect" data-testid="group-connect">
+    <div class="connect-head">
+      <span class="connect-text">
+        <h3 id="{uid}-connect">{strings.group.connect}</h3>
+        <span class="connect-hint">{alone ? strings.group.connectAlone : strings.group.connectGroup}</span>
+      </span>
+      <button type="button" class="primary small add" data-testid="group-add-device" disabled={busy !== null || older} onclick={() => void add()}>
+        <Plus size={14} /><span class="ui-label">{busy === 'add' ? strings.group.adding : strings.group.addDevice}</span>
+      </button>
+    </div>
+    {#if older}<p class="hint" data-testid="group-add-older">{fill(strings.group.addOlder, { machine: store.core?.hostname ?? strings.machines.local })}</p>{/if}
+    <AddDevice {store} />
+    {#if alone}
+      <form class="join" onsubmit={(event) => { event.preventDefault(); join(); }}>
+        <span class="labelled"><label for="{uid}-join">{strings.group.joinLabel}</label><InfoTip topic={strings.group.join} text={strings.group.joinHint} /><PolicyLock {store} keys={['network.groups']} /></span>
+        <div class="field">
+          <input id="{uid}-join" bind:value={invitation} data-testid="group-join-input" type="password" autocomplete="off" spellcheck="false" disabled={joinLocked} />
+          <button type="submit" data-testid="group-join" disabled={busy !== null || !invitation.trim() || joinLocked}>
+            {busy === 'join' ? strings.group.joining : strings.group.join}
+          </button>
+        </div>
+      </form>
+    {/if}
+  </div>
 {/snippet}
 
 {#snippet progress()}
@@ -381,6 +387,26 @@
     color: var(--color-foreground);
   }
   .add { flex: none; }
+  /* Connect: its own block under the list, its title and what it does beside the button that starts it. */
+  .connect {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-border);
+  }
+  .connect-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .connect-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .connect h3 {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--color-foreground);
+  }
+  .connect-hint { font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .group-name { font: inherit; font-weight: 600; color: inherit; height: auto; min-height: var(--control); padding: 0 6px; margin-left: -6px; min-width: 0; overflow-wrap: anywhere; text-align: left; }
   form.rename { margin: 0; flex: 1; min-width: 0; }
   .rename input { width: 100%; font-weight: 600; }

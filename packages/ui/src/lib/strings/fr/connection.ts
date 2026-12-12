@@ -7,6 +7,7 @@ export const fr: Translation = {
     local: 'Cet ordinateur',
     current: 'Machine actuelle',
     machines: 'machines connectées',
+    issue: 'à vérifier',
     issues: 'à vérifier',
     manage: 'Gérer les machines',
     folder: 'Dossier',
@@ -20,6 +21,7 @@ export const fr: Translation = {
     ready: 'Connecté',
     closed: 'Déconnecté',
     offline: 'Hors ligne',
+    lost: 'Connexion perdue',
     /** The remedy beside an offline machine (MachinesPage.svelte): it tries now. */
     reconnect: 'Reconnecter',
     /** A machine named as a place, after a project or a thread (MachinePlace.svelte). */

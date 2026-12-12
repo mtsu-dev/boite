@@ -5,6 +5,7 @@ export const strings = {
     local: 'This computer',
     current: 'Current machine',
     machines: 'machines connected',
+    issue: 'needs attention',
     issues: 'need attention',
     manage: 'Manage machines',
     folder: 'Folder',
@@ -18,6 +19,8 @@ export const strings = {
     ready: 'Connected',
     closed: 'Disconnected',
     offline: 'Offline',
+    /** A machine the user depends on that stopped answering (MachineStatus.svelte): worth a Reconnect, unlike Offline. */
+    lost: 'Connection lost',
     /** The remedy beside an offline machine (MachinesPage.svelte): it tries now. */
     reconnect: 'Reconnect',
     /** A machine named as a place, after a project or a thread (MachinePlace.svelte). */

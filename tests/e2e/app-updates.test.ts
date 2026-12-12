@@ -23,7 +23,13 @@ async function machines() {
   const entry = phone ? 'mobile-settings-connection' : 'settings-tab-machines';
   await page.waitFor(`document.querySelector('${id(entry)}')`);
   await page.click(id(entry));
-  await page.waitFor(`document.querySelector('${id('machines-page')}')`);
+  await updatesTab();
+}
+/** Machines opens on the machine list; the updates stand in the tab beside it. */
+async function updatesTab() {
+  await page.waitFor(`document.querySelector('${id('machines-tab-updates')}')`);
+  await page.click(id('machines-tab-updates'));
+  await page.waitFor(`document.querySelector('${id('machines-panel-updates')}')`);
 }
 async function updates(phase: string, nightly = false) {
   await page.navigate(`${base}/?fake=1&appUpdate=${phase}${nightly ? '&appUpdateChannel=nightly&appUpdateCurrentChannel=nightly' : ''}`);
@@ -37,6 +43,7 @@ async function pickLocale(locale: 'en' | 'fr') {
   await page.click(id(`locale-${locale}`));
   await page.waitFor(`document.documentElement.lang === '${locale}'`);
   await page.click(id('settings-tab-machines'));
+  await updatesTab();
   await page.waitFor(`document.querySelector('${id('app-updates-card')}')`);
 }
 const disabled = (name: string) => page.evaluate<boolean>(`document.querySelector('${id(name)}').disabled`);
@@ -70,6 +77,7 @@ test('the list foot\'s button and Machines both reach updates, and the foot fits
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await page.waitFor(`document.querySelector('${id('settings-tab-machines')}')`);
   await page.click(id('settings-tab-machines'));
+  await updatesTab();
   await page.waitFor(`document.querySelector('${id('machines-page')}') && document.querySelector('${id('app-updates-card')}')`);
   expect(await page.evaluate('window.__boiteTest.workspace.active.machineId')).toBe(active);
   // The card opens on the installed version and the release found, nothing folded.
@@ -115,6 +123,7 @@ test('General has no update controls or shortcut and the Machines tab opens upda
   await page.waitFor(`document.querySelector('${id('settings-page')}') && document.querySelector('${id('machines-page')}') === null`);
   for (const name of ['app-updates-card', 'updates-run-all', 'updates-check-all', 'app-update-status']) expect(await absent(name)).toBe(true);
   await page.click(id('settings-tab-machines'));
+  await updatesTab();
   await page.waitFor(`document.querySelector('${id('machines-page')}') && document.querySelector('${id('app-updates-card')} ${id('updates-run-all')}')`);
   expect(await disabled('updates-run-all')).toBe(false);
 }, 30_000);

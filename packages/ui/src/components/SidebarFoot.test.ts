@@ -168,3 +168,83 @@ test("the list foot counts the conversations and mochis at work on every machine
   await settle();
   expect(chip()).toBeNull();
 });
+
+/** A pointer as the browser sends it, a mouse unless told; jsdom has no PointerEvent of its own. */
+function pointer(target: Element, type: string, pointerType = 'mouse') {
+  const event = new MouseEvent(type, { bubbles: type !== 'pointerleave' });
+  Object.defineProperty(event, 'pointerType', { value: pointerType });
+  target.dispatchEvent(event);
+}
+/** jsdom matches no `:focus-visible`: here the focused element is the keyboard's, as after Tab. */
+function keyboardFocus() {
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+    return selector === ':focus-visible' ? this === document.activeElement : matches.call(this, selector);
+  });
+}
+
+test('one name card at a time: the last gesture picks it, Escape closes it alone, a finger opens none', async () => {
+  const [local, remote] = [await machine('local'), await machine('home')];
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
+  workspace.active = local;
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await settle();
+  keyboardFocus();
+  const shown = () => [...document.querySelectorAll<HTMLElement>('[data-slot][data-tip]')].map(slot => `${slot.dataset.slot}:${slot.dataset.tip}`);
+  const settings = document.querySelector<HTMLButtonElement>('[data-testid=nav-settings]')!;
+  const activity = document.querySelector<HTMLButtonElement>('[data-testid=nav-activity]')!;
+  settings.focus();
+  await settle();
+  expect(shown()).toEqual(['settings:key']);
+  // The pointer over another button takes the card: never two at once, whatever kept the focus.
+  pointer(activity, 'pointerover');
+  await settle();
+  expect(shown()).toEqual(['activity:pointer']);
+  expect(document.activeElement).toBe(settings);
+  pointer(document.querySelector('[data-testid=sidebar-foot]')!, 'pointerleave');
+  await settle();
+  expect(shown()).toEqual([]);
+  // Back to the keyboard: the focused button's card again, and Escape closes it, alone, without going further.
+  activity.focus();
+  await settle();
+  expect(shown()).toEqual(['activity:key']);
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  const outside = vi.fn();
+  window.addEventListener('keydown', outside);
+  activity.dispatchEvent(escape);
+  window.removeEventListener('keydown', outside);
+  await settle();
+  expect([shown(), escape.defaultPrevented, outside.mock.calls.length, document.activeElement === activity]).toEqual([[], true, 0, true]);
+  // With no card left, Escape is not taken: the app's own Escape still runs.
+  const again = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  activity.dispatchEvent(again);
+  expect(again.defaultPrevented).toBe(false);
+  // A finger has no hover: touching a button opens its own surface, never its card.
+  pointer(settings, 'pointerover', 'touch');
+  await settle();
+  expect(shown()).toEqual([]);
+});
+
+test("the machines' name card is the menu's own surface: the same rows inert on hover, live on a click", async () => {
+  const [local, remote] = [await machine('local'), await machine('home')];
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
+  workspace.active = local;
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await settle();
+  const card = document.querySelector<HTMLElement>('[data-testid=machine-status-card]')!;
+  const lines = (root: Element) => [...root.querySelectorAll('[data-testid=machine-line], [data-testid=machine-filter-all]')].map(line => line.textContent?.replace(/\s+/g, ' ').trim());
+  const hovered = lines(card);
+  expect(hovered).toHaveLength(3);
+  // Inert: seen, never focused or pressed.
+  expect([card.querySelector<HTMLElement>('.sheet')!.inert, card.querySelector('[data-row]')]).toEqual([true, null]);
+  pointer(document.querySelector('[data-testid=machine-status]')!, 'pointerover');
+  await settle();
+  expect(document.querySelector('[data-slot=machines]')!.getAttribute('data-tip')).toBe('pointer');
+  document.querySelector<HTMLButtonElement>('[data-testid=machine-status]')!.click();
+  await settle();
+  const live = document.querySelector<HTMLElement>('[data-testid=machine-status-sheet]')!;
+  expect([Boolean(live.inert), live.querySelectorAll('[data-row]').length > 0]).toEqual([false, true]);
+  expect(lines(live)).toEqual(hovered);
+  // Open, the menu is the one surface: the card steps aside.
+  expect(document.querySelector('[data-testid=machine-status]')!.getAttribute('aria-expanded')).toBe('true');
+});

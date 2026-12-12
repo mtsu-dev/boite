@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Machine } from '../lib/workspace.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import { feedOperation, feedQuestion, feedSecondary, feedVerbLabel, type FeedRow, type FeedVerb } from '../lib/activity-feed';
+  import { feedOperation, feedQuestion, feedSecondary, feedTarget, feedVerbLabel, type FeedRow, type FeedVerb } from '../lib/activity-feed';
   import { feedAsk, feedWhere } from '../lib/feed-row';
   import { leaveForAct } from '../lib/activity-return.svelte';
   import { ago, exactTime } from '../lib/format';
@@ -31,10 +31,10 @@
   const where = $derived(feedWhere(row, workspace.machines.length > 1));
   const long = $derived(!!operation && (operation.split('\n').length > 6 || operation.length > 480));
   /** The row's action is its own, else the first sub-agent's that asks, which opens that sub-agent. */
-  const target = $derived(row.verb ? row : helpers.find(helper => helper.verb) ?? null);
-  const kind = $derived((target ?? row).kind);
-  const verb = $derived<FeedVerb | null>(target?.verb === 'allow' && long ? 'review' : target?.verb ?? null);
-  const secondary = $derived(target ? feedSecondary(target.machine.store, target.thread.id, verb) : null);
+  const target = $derived(feedTarget(row, helpers));
+  const kind = $derived(target.kind);
+  const verb = $derived<FeedVerb | null>(target.verb === 'allow' && long ? 'review' : target.verb ?? null);
+  const secondary = $derived(feedSecondary(target.machine.store, target.thread.id, verb));
   let settling = $state(false);
   async function settle() {
     if (!secondary || settling) return;
@@ -55,7 +55,7 @@
     {/each}
   {/snippet}
   {#snippet action()}
-    {#if target && verb}
+    {#if verb}
       <DecisionActions>
         {#if secondary}<button type="button" class="secondary" data-testid="thread-verb-secondary" data-verb={secondary.kind} disabled={settling} onclick={() => void settle()}>{feedVerbLabel(secondary.kind)}</button>{/if}
         <button type="button" class={verb === 'review' ? 'secondary' : 'primary'} data-testid="thread-verb" data-verb={verb} onclick={(event) => { leaveForAct(target.machine.store, target.thread.id, event.currentTarget); void workspace.select(target.machine.store, target.thread.id); }}>{feedVerbLabel(verb)}</button>

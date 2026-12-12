@@ -19,6 +19,7 @@
     cap,
     panel,
     panelLabel,
+    anchored = false,
     popupTestid,
     beforeopen,
     oncontextmenu,
@@ -46,6 +47,9 @@
     /** The rail's side-aligned dialog can render the menu items in its body. */
     panel?: Snippet<[(restoreFocus?: boolean) => void, Snippet, boolean]>;
     panelLabel?: string;
+    /** With `panel`: the panel opens on its trigger, above it from its left edge, where the trigger's own name card
+        shows (the rail's machines, MachineStatus.svelte), as wide as its content, rather than beside the rail. */
+    anchored?: boolean;
     popupTestid?: string;
     /** Return a callback for an alternate action that should only run while opening is still current. */
     beforeopen?: () => boolean | (() => void) | Promise<boolean | (() => void)>;
@@ -206,6 +210,7 @@
       class="popover"
       class:switches
       class:panel={panel !== undefined}
+      class:anchored={panel !== undefined && anchored}
       class:end={align === 'end'}
       class:below={placement === 'bottom'}
       class:closing={popover.closing}
@@ -215,8 +220,8 @@
       bind:this={surface}
       {onkeydown}
       use:popover.attach
-      use:floating={{ anchor: () => trigger ?? null, placement, align: panel ? 'end' : align,
-        side: panel ? 'right' : undefined, sideAnchor: panel ? () => trigger?.closest<HTMLElement>('.rail') ?? null : undefined,
+      use:floating={{ anchor: () => trigger ?? null, placement, align: panel && !anchored ? 'end' : align,
+        side: panel && !anchored ? 'right' : undefined, sideAnchor: panel ? () => trigger?.closest<HTMLElement>('.rail') ?? null : undefined,
         layoutAnchor: panel ? () => trigger?.closest<HTMLElement>('.sidebar-foot') ?? null : undefined,
         cap: panel ? 460 : cap, dismiss: () => close(false) }}
       onanimationend={popover.end}
@@ -287,6 +292,7 @@
   .popover > * { flex: none; }
   .popover.panel { width: min(360px, calc(100vw - 24px)); max-width: none; padding: 0; color: var(--color-foreground); overflow: hidden; transform-origin: bottom left; }
   .popover.panel > :global(.popover-frame) { flex: 1; }
+  .popover.panel.anchored { width: max-content; max-width: calc(100vw - 24px); }
 
   .popover.closing {
     animation: pop-out var(--motion-duration) var(--motion-curve);

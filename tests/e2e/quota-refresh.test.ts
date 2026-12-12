@@ -51,7 +51,8 @@ test('limits identify the owning machine in the desktop glance and desktop and p
       const setWhip = (enabled: boolean) => page.evaluate(`import('/src/lib/features.ts').then(({ setFeature }) => setFeature('whip', ${enabled}))`);
       await setWhip(false);
       await page.waitFor(`!document.querySelector('${whip}')`);
-      const railPanel = async (button: string, panel: string, footerLabel: string, afterOpen?: () => Promise<void>) => {
+      // Limits opens beside the rail; Machines opens on its own button, where its hover card shows (MachineStatus.svelte).
+      const railPanel = async (button: string, panel: string, footerLabel: string, afterOpen?: () => Promise<void>, anchored = false) => {
         await page.evaluate(`document.querySelector('${button}').focus()`);
         await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
         await page.waitFor(`document.activeElement.closest('${panel}')`);
@@ -59,19 +60,25 @@ test('limits identify the owning machine in the desktop glance and desktop and p
         await page.waitFor(`document.querySelector('${panel} footer button')`);
         expect(await page.text(`${panel} footer button`)).toBe(footerLabel);
         await afterOpen?.();
-        const appearance = await page.evaluate<{ positiveGap: boolean; style: string[]; left: number; width: number; aligned: boolean }>(`(() => {
+        const appearance = await page.evaluate<{ positiveGap: boolean; onButton: boolean; style: string[]; left: number; width: number; aligned: boolean }>(`(() => {
           const trigger = document.querySelector('${button}');
+          const box = trigger.getBoundingClientRect();
           const panel = document.querySelector('${panel}');
           const css = getComputedStyle(panel);
           const left = parseFloat(panel.style.left);
           const bottom = parseFloat(panel.style.top) + panel.offsetHeight;
           return { positiveGap: left > trigger.closest('.rail').getBoundingClientRect().right,
+            onButton: Math.abs(left - box.left) < 1 && bottom <= box.top,
             style: [css.borderRadius, css.boxShadow, css.padding], left, width: panel.offsetWidth,
-            aligned: Math.abs(bottom - trigger.getBoundingClientRect().bottom) < 1 };
+            aligned: Math.abs(bottom - box.bottom) < 1 };
         })()`);
-        expect(appearance.positiveGap && appearance.aligned).toBe(true);
-        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-        await page.waitFor(`document.activeElement.matches('${panel} header button')`);
+        if (anchored) expect(appearance.onButton).toBe(true);
+        else expect(appearance.positiveGap && appearance.aligned).toBe(true);
+        // The side panel's frame has a close button in its head; the anchored sheet closes on Escape alone.
+        if (!anchored) {
+          await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+          await page.waitFor(`document.activeElement.matches('${panel} header button')`);
+        }
         await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
         await page.waitFor(`document.activeElement.matches('${button}') && document.activeElement.getAttribute('aria-expanded') === 'false'`);
         return appearance;
@@ -86,9 +93,10 @@ test('limits identify the owning machine in the desktop glance and desktop and p
         // Let resize observers deliver the new layout before checking the panel.
         await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
         expect(await left()).toBeLessThan(before);
-      });
+      }, true);
       const limitsPanel = await railPanel(trigger, '[data-testid=limits-glance]', 'Limits page');
-      expect(machinesPanel).toEqual(limitsPanel);
+      // One overlay look for both.
+      expect(machinesPanel.style).toEqual(limitsPanel.style);
       await page.click(trigger);
       await page.waitFor(`document.querySelector('[data-testid=limits-glance]')`);
       expect(await page.evaluate(`document.querySelector('${trigger}').getAttribute('aria-expanded')`)).toBe('true');
