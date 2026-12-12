@@ -260,10 +260,18 @@ Authenticated RPC requests rotate between connections in four-millisecond
 slices. At most eight handlers per connection and 64 overall can wait on
 asynchronous work. Each connection has two lanes: background, the slow reads
 listed in `BACKGROUND_METHODS` next to the queue (pull requests, their files
-and reviews, `git.status`, `git.diff`, `worktrees.list`), and interactive,
+and reviews, `git.status`, `git.diff`, `worktrees.list`, `providers.probe`,
+`delegation.models` and `quotas.list`), and interactive,
 everything else. Frames start in arrival order, but background requests hold
 at most six of a connection's eight slots: once six run, the connection's
 first queued interactive frame goes ahead of the background ones that wait.
+`bun bench/saturated-ui.ts --throttle=6 --probe-delay=800 --runs=5` measures
+a thread read behind eight model refreshes over one connection, then drives
+the production UI in headless Chrome with a sixfold CPU slowdown. It checks
+the chosen model against the core, waits for each conversation's last answer
+and reports the first frame with that answer and the last change of scroll
+position or height before three stable frames. Add `--capture` for desktop
+and phone screenshots in `tests/e2e/.artifacts/saturated`.
 Each lane keeps its own order. With eight 300 ms pull request reads queued, a
 `settings.get` behind them started after 302.7 ms before the lanes and 1.4 ms
 after (`bun test test/frame-queue.test.ts` in `packages/core`, 2026-11-15). Authenticated agents can occupy at most 48 of those slots,
@@ -989,6 +997,28 @@ the turn's other events, which no channel holds back.
   history methods if needed. An expanded output refreshes after compact
   revalidation: matching preview prefixes cannot prove that the omitted text
   stayed unchanged.
+- On a core advertising `deferredThinking`, pages ask for `compactThinking`:
+  a finished reasoning step above 400 characters (`THINKING_INLINE_CHARS`)
+  arrives as its first 200 (`THINKING_PREVIEW_CHARS`, cut at a space in the
+  last fifth) with `textDeferred` and `title`, the folded line the core reads
+  from the whole text with the timeline's own `ThoughtTitleScan`
+  (`contracts/src/thought-title.ts`), so the fold reads as before. Opening the
+  step shows the preview and fetches the rest with `messages.thinking`
+  (`store/deferred-parts.ts`), shared by duplicate opens and kept while the
+  thread stays open; a read the connection drops asks again once it is back.
+  A streaming message keeps its reasoning whole, since its deltas append to
+  it, and live events never cut it. The export asks without the flag, and
+  `omitTools` ignores it, since it renumbers the parts `messages.thinking`
+  addresses. A step comes whole when its preview would be blank or, with its
+  title, save under 200 JSON bytes (`contracts/src/transport.ts`), so a plain
+  ASCII step needs about 430 characters plus its title's length; the title
+  stops at 200 characters.
+  Measured with `bench/transfer/reasoning.ts` on 40 long local sessions per
+  agent (2026-12-12), the first phone page of the same messages lost 3.5 %
+  decoded and 4.7 % wire bytes for Claude, whose steps are short (median 305
+  characters), and 57.4 % decoded and 66.3 % wire for OpenCode, where
+  reasoning was 65.6 % of the page; Codex rollouts carry only encrypted
+  reasoning, so none reached the page.
 - File links arrive with their name, MIME type and decoded byte count. Their
   base64 data loads through `messages.attachment` when opened or downloaded.
   Video and audio players ask for a file ticket within 400 px of the screen;
@@ -2363,6 +2393,15 @@ carries. Sent as WebCodecs video instead, the same pages would take 4 to
 a GPU ([prototype results](../../bench/results/2026-12-07-server-browser-video.md));
 nothing of it is wired.
 
+Since 2026-12-09 a viewer gives the page the size of its panel instead of the
+window's 1264×705. Measured that day with `bun bench/server-browser.ts --cores 4
+--dpr 1 --pages anim,text` and `--fit off`, `on` and `1900x1000`
+([results](../../bench/results/2026-12-09-server-browser-fit.md)), Chromium
+watching the animated page takes 37 % of a core in the default panel
+(418×904) against 51 % at the window's size, 79 % against 67 % in a maximized
+one (1590×904, 19 pictures a second against 25), and 100 % at 1900×1000. A
+page at rest costs 2 to 4 % at every size.
+
 ## Browser tabs nobody uses
 
 The agent browser runs every tab as shown, focused and unthrottled, so a page
@@ -2788,6 +2827,7 @@ Results: [bench/results/2026-10-15-perf-runtime.md](../../bench/results/2026-10-
 [bench/results/2026-11-14-ademark.md](../../bench/results/2026-11-14-ademark.md),
 [bench/results/2026-12-07-server-browser.md](../../bench/results/2026-12-07-server-browser.md),
 [bench/results/2026-12-07-server-browser-video.md](../../bench/results/2026-12-07-server-browser-video.md),
+[bench/results/2026-12-09-server-browser-fit.md](../../bench/results/2026-12-09-server-browser-fit.md),
 [bench/results/2026-11-11-remote-browser-stream.md](../../bench/results/2026-11-11-remote-browser-stream.md),
 [bench/results/2026-10-05-remote-browser-frames.md](../../bench/results/2026-10-05-remote-browser-frames.md),
 [bench/results/2026-10-03-remote-browser-frames.md](../../bench/results/2026-10-03-remote-browser-frames.md),

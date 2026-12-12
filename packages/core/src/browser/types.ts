@@ -1,5 +1,5 @@
 // Shared state of Chromium engines and the tabs attached to them.
-import type { BrowserAction, BrowserDiagnostic, BrowserHistoryEntry, BrowserPageHealth, RemoteBrowserFrame, ThreadId } from '@boite/contracts';
+import type { BrowserAction, BrowserDiagnostic, BrowserHistoryEntry, BrowserPageHealth, RemoteBrowserFrame, RemoteBrowserSizing, ThreadId } from '@boite/contracts';
 import type { Cdp } from './cdp.ts';
 import type { BrowserIdentity } from './chromium.ts';
 import type { TabRecorder } from './recorder.ts';
@@ -46,6 +46,10 @@ export interface Tab {
   /** Reads the current document's own title into `title` (`page-events.ts`). */
   readTitle?: () => void;
   viewport: { width: number; height: number } | null;
+  /** Where `viewport` comes from (`RemoteBrowserSizing`): a viewer gives a page that is not `pinned` the size of its panel. */
+  sizing: RemoteBrowserSizing;
+  /** The size a viewer last fitted the page to: the agent's `reset-viewport` gives the page back there. */
+  fitted: { width: number; height: number } | null;
   colorScheme: 'system' | 'light' | 'dark';
   diagnostics: BrowserDiagnostic[];
   dropped: number;

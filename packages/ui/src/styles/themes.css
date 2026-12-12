@@ -391,6 +391,7 @@ html[data-chat-width='full'] {
   --ansi-bright-cyan: #0598bc;
   --ansi-bright-white: #a5a5a5;
   --color-live: #b97806;
+  --color-on-live: var(--color-foreground);
   --color-live-soft: rgba(185, 120, 6, 0.12);
   --tile-default-success: #16a34a;
   --tile-default-live: #b97806;

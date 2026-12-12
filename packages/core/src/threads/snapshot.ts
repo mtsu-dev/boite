@@ -10,10 +10,10 @@ import { pageTransport } from './transport';
 import { contactHistoryHold } from '../contacts/letter-scopes';
 
 type PageTransport = ReturnType<typeof pageTransport>;
-type Options = Pick<RpcParams<'threads.get'>, 'limit' | 'maxBytes' | 'compactTools' | 'compactFiles' | 'compactImages' | 'compactToolParts' | 'omitThinking' | 'omitTools' | 'around' | 'sync' | 'open'>;
+type Options = Pick<RpcParams<'threads.get'>, 'limit' | 'maxBytes' | 'compactTools' | 'compactFiles' | 'compactImages' | 'compactToolParts' | 'compactThinking' | 'omitThinking' | 'omitTools' | 'around' | 'sync' | 'open'>;
 
 const optionsKey = (options: Options) =>
-  `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}`;
+  `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.compactThinking ? 'ct:' : ''}${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}`;
 
 // A deferred part hashes its stored digest, so a hidden change still invalidates a proof.
 // Only message parts carry preview digests, so rewrite only affected parts and keep JSON.stringify on its fast path.
@@ -125,7 +125,7 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   const transport = pageTransport({
     compactTools: options.compactTools, compactFiles: options.compactFiles,
     compactImages: options.compactImages, compactToolParts: options.compactToolParts,
-    omitThinking: options.omitThinking, omitTools: options.omitTools,
+    compactThinking: options.compactThinking, omitThinking: options.omitThinking, omitTools: options.omitTools,
   }, options.compactImages ? core.media.lookup(thread.id) : undefined);
   const prefix = known?.prefix;
   const precedingPage = from === null || !prefix ? undefined : prefix.count === 0 ? { messages: [], sent: [] } :

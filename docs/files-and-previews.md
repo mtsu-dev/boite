@@ -15,6 +15,12 @@ A file you upload weighs at most 5 MB once Boite has shrunk any image, and one
 message holds at most 50 files and 10 MB in all. Some agents take no images: the
 composer says so, and [supported agents](supported-agents.md) lists them.
 
+Sounds and videos reach every agent as files it can open with its tools. A
+model that hears sound, GPT 6.3 Astra in Codex for instance, also receives an
+attached sound directly and can answer about what it hears without converting
+it first, for WAV, MP3, M4A, WebM and Ogg recordings. This works for a message
+sent while the agent is working too.
+
 ## Files the agent sends
 
 Ask the agent to attach a file, a report or a video for instance, and it
@@ -96,8 +102,11 @@ than text. The page takes the app's theme and colors, and nothing turns it off.
 
 - Pointing at a page shows Play again, View full size and Download over its
   corner. On a phone the same actions sit in a row under it.
-- The page runs offline in a sandbox: it reaches no site, keeps nothing and
-  cannot touch the app. A link in it opens in your system browser.
+- You can open Settings and return to the same conversation without losing
+  your answers or slider positions. The page starts over if you select
+  Play again or restart Boite.
+- The page runs offline in a sandbox. It cannot reach websites or access
+  the app's data. A link in it opens in your system browser.
 - A page that fails to load shows as a plain file card.
 
 ## Diagrams and formulas

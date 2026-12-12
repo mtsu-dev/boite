@@ -326,3 +326,36 @@ test('a limit and a floor picked while a save is pending both stay', async () =>
   await settle();
   expect(store.settings.autoCompact).toEqual({ tokens: 400_000, moments: ['turn-end', 'cache-expiry'], cacheExpiryMinTokens: 200_000 });
 });
+
+test('the shortest cache sits beside the floor: an hour by default, any lifetime or another chip saved at once, the other fields kept', async () => {
+  const store = render({ tokens: 200_000, moments: ['cache-expiry'], cacheExpiryMinTokens: 80_000 });
+  const pressed = () => [...document.querySelectorAll('[data-testid^="auto-compact-min-cache-preset-"][aria-pressed="true"]')].map(chip => chip.textContent);
+  expect(pressed()).toEqual(['1 h']);
+  input('auto-compact-min-cache-preset-any').click();
+  await settle();
+  expect(store.saveSettings).toHaveBeenLastCalledWith({ autoCompact: { tokens: 200_000, moments: ['cache-expiry'], cacheExpiryMinTokens: 80_000, cacheExpiryMinCacheSeconds: null } });
+  expect(pressed()).toEqual(['Any lifetime']);
+  input('auto-compact-min-cache-preset-1800').click();
+  await settle();
+  expect(store.settings.autoCompact).toEqual({ tokens: 200_000, moments: ['cache-expiry'], cacheExpiryMinTokens: 80_000, cacheExpiryMinCacheSeconds: 1800 });
+  expect(pressed()).toEqual(['30 min']);
+  // The chip already in force sends nothing.
+  const calls = store.saveSettings.mock.calls.length;
+  input('auto-compact-min-cache-preset-1800').click();
+  await settle();
+  expect(store.saveSettings.mock.calls).toHaveLength(calls);
+  // Like the floor, it hides with the moment and keeps its value for when it comes back.
+  await flip('auto-compact-cache-expiry', false);
+  expect(document.querySelector('[data-testid="auto-compact-min-cache"]')).toBeNull();
+  expect(store.settings.autoCompact?.cacheExpiryMinCacheSeconds).toBe(1800);
+});
+
+test('a lifetime saved outside the chips gets its own, and the mochis\' card shows the hour their cold wake waits for', async () => {
+  render({ tokens: null, moments: ['cache-expiry'], cacheExpiryMinCacheSeconds: 300 });
+  expect(input('auto-compact-min-cache-preset-300').getAttribute('aria-pressed')).toBe('true');
+  expect(input('auto-compact-min-cache-preset-300').textContent).toBe('5 min');
+  await unmount(mounted!);
+  mounted = undefined;
+  render({ tokens: null, moments: ['cache-expiry'] }, 'bot', { bot: { autoCompact: { tokens: 160_000, moments: [] }, backgroundCompaction: true } });
+  expect(input('auto-compact-min-cache-preset-3600').getAttribute('aria-pressed')).toBe('true');
+});

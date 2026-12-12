@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { flushSync } from 'svelte';
   import PrivateText from './PrivateText.svelte';
-  import { Inbox, Settings, UsersRound } from '@lucide/svelte';
+  import { Bot, Inbox, Settings, UsersRound } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { count } from '../lib/format';
@@ -12,6 +13,8 @@
   import { threadsNeedingYou } from '../lib/app-rail';
   import { feedThread, inbox } from '../lib/inbox.svelte';
   import { activityFeed, readableThreads } from '../lib/activity-feed';
+  import { subagentsAtWork, threadsAndMochisAtWork, workCountLabel } from '../lib/work-counts';
+  import { experimentOn } from '../lib/experiments.svelte';
   import MachineStatus, { type MachineLine } from './MachineStatus.svelte';
   import { whipEntry } from '../lib/whip-entry.svelte';
   import Deferred from './Deferred.svelte';
@@ -19,8 +22,8 @@
   import { parts } from '../lib/deferred-parts';
 
   /**
-   * The sidebar's compact desktop foot: Activity and Contacts on the left,
-   * then machines, updates, limits and Settings on the right. The mochis are
+   * The sidebar's compact desktop foot: Activity and Contacts on the left, then
+   * what runs on every machine (the conversations and mochis, then their subagents), then machines, updates, limits and Settings on the right. The mochis are
    * at the list's head (SidebarMochis.svelte). Every button opens its own tooltip card above
    * it so nothing clips past the window's left edge, and every popover opens
    * beside the sidebar column.
@@ -33,7 +36,48 @@
 
   const waiting = $derived(threadsNeedingYou(stores) + inbox.contacts);
   const waitingLabel = $derived(waiting === 1 ? strings.app.rail.waitingOne : fill(strings.app.rail.waitingMany, { count: String(waiting) }));
+  /** The conversations at work, as the projects' Working counts read them, with the mochis at work, then their subagents. */
+  const mochisOn = $derived(experimentOn('resident-agents'));
+  const working = $derived(threadsAndMochisAtWork(stores, mochisOn));
+  const helpers = $derived(subagentsAtWork(stores));
+  const busyLabel = $derived(workCountLabel(working, helpers, mochisOn ? 'mochis' : 'threads'));
   const tally = (value: number) => value > 99 ? '99+' : count(value);
+
+  /**
+   * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' countdown
+   * (the ring's fill stays); 2, the subagents' number; 3, the figures' padding; 4, Activity's count moves onto the
+   * glyph's shoulder; 5, the work at hand. Each stays in its name card and label. Measured, since which buttons show
+   * varies by machine.
+   */
+  let tight = $state(0);
+  let foot = $state<HTMLElement>();
+  const TIGHTEST = 5;
+  const whipOn = $derived(featureOn('whip') && !!whipEntry.feature);
+  function fit(nav: HTMLElement) {
+    // Settings' edge, not scrollWidth: the hidden name cards hang past the foot too.
+    const last = nav.lastElementChild?.lastElementChild;
+    const over = () => !!last && last.getBoundingClientRect().right > nav.getBoundingClientRect().right + 0.5;
+    flushSync(() => { tight = 0; });
+    while (tight < TIGHTEST && over()) flushSync(() => { tight++; });
+  }
+  $effect(() => {
+    const nav = foot;
+    // The slots that come and go: each one shown is watched, since a figure that appears or grows resizes its slot.
+    void [contactsOn, busyLabel, whipOn];
+    if (!nav || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => fit(nav));
+    observer.observe(nav);
+    for (const slot of nav.querySelectorAll('.slot')) observer.observe(slot);
+    return () => observer.disconnect();
+  });
+  // A figure already given up has no width to change, so a count that moves measures again on its own.
+  $effect(() => {
+    const nav = foot;
+    void [working, helpers, waiting];
+    if (!nav || typeof requestAnimationFrame === 'undefined') return;
+    const frame = requestAnimationFrame(() => fit(nav));
+    return () => cancelAnimationFrame(frame);
+  });
 
   const onActivity = $derived(store.page === 'chat' && inbox.open);
   const onContacts = $derived(store.page === 'home');
@@ -90,10 +134,10 @@
   </span>
 {/snippet}
 
-<nav class="sidebar-foot" aria-label={strings.app.rail.label} data-testid="sidebar-foot">
+<nav class="sidebar-foot" class:t1={tight >= 1} class:t2={tight >= 2} class:t3={tight >= 3} class:t4={tight >= 4} class:t5={tight >= 5} bind:this={foot} aria-label={strings.app.rail.label} data-testid="sidebar-foot">
   <div class="group">
     <div class="slot" class:selected={onActivity}>
-      <button type="button" class="ghost icon foot-btn" class:on={onActivity} aria-current={onActivity ? 'page' : undefined}
+      <button type="button" class="ghost icon foot-btn" class:on={onActivity} class:counted={waiting > 0} aria-current={onActivity ? 'page' : undefined}
         aria-label={waiting ? `${strings.mobile.activity}, ${waitingLabel}` : strings.mobile.activity} aria-describedby="nav-activity-news"
         data-testid="nav-activity" onclick={toggleActivity} onmousedown={holdMiddle} onauxclick={clearFinished}>
         <Inbox size={17} strokeWidth={1.75} />
@@ -112,6 +156,15 @@
         {@render railName(strings.contacts.heading)}
       </div>
     {/if}
+    {#if busyLabel}
+      <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. -->
+      <div class="slot work-slot">
+        <span class="work" role="img" aria-label={busyLabel} data-testid="foot-work"
+          >{#if working}<span class="part"><span class="work-ring" aria-hidden="true"></span><span data-testid="foot-work-threads">{tally(working)}</span></span>{/if}{#if helpers}<span class="part helpers"><Bot size={14} strokeWidth={2} aria-hidden="true" /><span data-testid="foot-work-subagents">{tally(helpers)}</span></span>{/if}</span
+        >
+        {@render railName(busyLabel)}
+      </div>
+    {/if}
   </div>
 
   <span class="grow"></span>
@@ -123,7 +176,7 @@
     <div class="slot extra">
       <Deferred part={parts.UpdatesNotice} quiet>{#snippet children(UpdatesNotice)}<UpdatesNotice name={statusName} />{/snippet}</Deferred>
     </div>
-    {#if featureOn('whip') && whipEntry.feature}
+    {#if whipOn && whipEntry.feature}
       {@const WhipButton = whipEntry.feature.WhipButton}
       <div class="slot extra"><WhipButton name={statusName} /></div>
     {/if}
@@ -156,7 +209,8 @@
   /* Rows still below the fold: a quiet hairline mirrors the scrolled head above. */
   :global(.rail.more) .sidebar-foot { border-top-color: var(--color-border); }
 
-  .group { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  /* The groups only name the two ends: every slot is the foot's own flex item, so a narrow foot can space them evenly. */
+  .group { display: contents; }
   .grow { flex: 1; min-width: 4px; }
   .slot { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 
@@ -193,26 +247,31 @@
   }
   .sidebar-foot :global(.machines .name) { display: none; }
 
-  /* Activity's waiting count pill, cut out of the bar. */
-  .count {
-    position: absolute;
-    left: calc(50% + 2px);
-    top: calc(50% - 1px);
-    min-width: 16px;
-    height: 15px;
-    box-sizing: border-box;
-    padding: 0 4px;
-    display: grid;
-    place-items: center;
-    border-radius: var(--radius-full);
-    background: var(--segment-on);
-    box-shadow: 0 0 0 2px var(--foot-ring);
-    color: var(--color-live);
-    font-size: 10px;
-    font-weight: 700;
+  /* Every number in the foot sits beside its glyph on the glyph's centre line, in one face and size: Activity's
+     waiting count, the work at hand and the limits' countdown (LimitsButton.svelte) read as one row. */
+  .sidebar-foot { --foot-figure: var(--text-xs); }
+  .sidebar-foot .foot-btn.counted { width: auto; gap: 5px; padding: 0 7px 0 6px; }
+  .count, .work {
+    font-size: var(--foot-figure);
+    font-weight: 600;
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
+  .count { color: var(--color-live); }
+
+  /* The work at hand: the accent the working rows wear, the subagents a shade lighter as the row chip reads them. */
+  .work {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: var(--foot-btn);
+    padding: 0 5px;
+    color: var(--color-accent);
+    cursor: default;
+  }
+  .part { display: inline-flex; align-items: center; gap: 5px; }
+  .part.helpers { color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
+  .work-ring { box-sizing: border-box; width: 13px; height: 13px; border: 2px solid currentColor; border-top-color: transparent; border-radius: var(--radius-full); transform: rotate(45deg); }
 
   /* Tooltip cards open above the button, aligned to its left edge so nothing clips off the window's left edge. */
   .rail-name {
@@ -257,10 +316,38 @@
   .slot:has(:global(:focus-visible)) .rail-name { opacity: 1; transform: translateY(0); }
   .slot:has(:global([aria-expanded='true'])) .rail-name { opacity: 0; transition-delay: 0ms !important; }
 
-  @container sidebar (max-width: 239px) {
-    .sidebar-foot { --foot-btn: 28px; margin: 0 8px; }
-    .group { gap: 0; }
+  /* Narrow, the gap between the two ends would read as a stray hole: every button gets the same share of the room. */
+  @container sidebar (max-width: 279px) {
+    .sidebar-foot { justify-content: space-between; gap: 0; }
+    .grow { display: none; }
   }
+  @container sidebar (max-width: 239px) {
+    .sidebar-foot { --foot-btn: 28px; margin: 0 6px; }
+  }
+  /* Too little room (`tight`): the narrowest list keeps 32 px buttons (controls.css). */
+  .t1 :global(.limits .countdown) { display: none; }
+  .t1 :global(.limits.counting .trigger) { width: var(--foot-btn); padding: 0; }
+  .t2 .part.helpers:not(:only-child) { display: none; }
+  .t3 .foot-btn.counted { gap: 4px; padding: 0 4px 0 3px; }
+  .t3 .work { gap: 6px; padding: 0 2px; }
+  .t4 .foot-btn.counted { width: var(--foot-btn); padding: 0; }
+  .t4 .count {
+    position: absolute;
+    left: calc(50% + 3px);
+    top: 2px;
+    min-width: 15px;
+    height: 14px;
+    box-sizing: border-box;
+    padding: 0 3px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-full);
+    background: var(--color-live);
+    color: var(--color-on-live);
+    box-shadow: 0 0 0 2px var(--foot-ring);
+    font-size: 10px;
+  }
+  .t5 .work-slot { display: none; }
   @media (max-width: 720px) {
     .sidebar-foot { display: none; }
   }

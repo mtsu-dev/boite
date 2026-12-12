@@ -1,5 +1,5 @@
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, IMAGE_MIME_TYPES } from './attachment-limits.ts';
-import type { ModelInfo, ProviderDescriptor } from './index.ts';
+import type { MediaInput, ModelInfo, ProviderDescriptor } from './index.ts';
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 type Refusal = { message: string; data?: Record<string, unknown> };
@@ -8,6 +8,12 @@ function refused(message: string, data?: Record<string, unknown>): Refusal { ret
 export function decodedBytes(data: string): number {
   const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
   return Math.floor(data.length * 3 / 4) - padding;
+}
+
+/** The media input a file of this MIME type is, or null for any other file. */
+export function mediaInputOf(mimeType: string): MediaInput | null {
+  const type = mimeType.trim().toLowerCase();
+  return type.startsWith('audio/') ? 'audio' : type.startsWith('video/') ? 'video' : null;
 }
 
 type AttachmentProvider = Pick<ProviderDescriptor, 'id' | 'name' | 'capabilities'>;

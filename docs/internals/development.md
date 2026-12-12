@@ -20,10 +20,12 @@ answers. Storage-exhaustion tests drain that outstanding operation through a
 board read before asserting the local disk error and retained pending edit.
 The authority must still contain the accepted change.
 
-Two remote browser viewers share one page viewport. A lone viewer fits it to
-its available area; another viewer or an agent preset may change its dimensions.
-The real-core E2E test checks a decoded, usable frame without distortion on the
-second viewer and verifies its input still reaches the page.
+Two remote browser viewers share one page viewport. A viewer fits a page
+nobody sized to its available area, the last to act keeping it; an agent
+preset or a size chosen in Display pins its dimensions.
+The real-core E2E test checks that the first viewer fitted the page, a decoded,
+usable frame without distortion on the second viewer, and that its input still
+reaches the page.
 
 ## The core
 
@@ -109,6 +111,7 @@ client. Development fixtures spend no provider tokens:
 | `?fake=1&policy=managed` | An admin policy that locks every key a control shows; `broken` adds problems, `closed` fails closed ([enterprise](enterprise.md)) |
 | `?fake=1&os=linux` | A Linux core: the Windows-only switches and the CPU cap are greyed out; `macos` also reads no agent CPU |
 | `?fake=1&awake=missing` | A machine with no sleep inhibitor: Keep awake says so under its name |
+| `?fake=1&reasoning=1` | "Export loses its last line": a long finished reasoning step sent as its title and first words, loaded on open, and a short one sent whole ([performance](performance.md)) |
 
 Production bundles exclude the fake client and Svelte development runtime.
 Vite removes an orphan fake-client chunk and rejects shipped references to it.
@@ -1171,6 +1174,7 @@ Never terminate processes by executable name or a path pattern.
 | Import list naming each session's agent, desktop and phone | `tests/e2e/import-agents.test.ts` |
 | Scroll following and virtualized history | `tests/e2e/chat-scroll.test.ts` |
 | Context, compaction and turn receipts | `tests/e2e/chat-context.test.ts` |
+| Reasoning preview loaded on open, desktop and phone | `tests/e2e/reasoning-preview.test.ts` |
 | Readability, tools, answered questions, high contrast | `tests/e2e/readability.test.ts` |
 | Chatbar alerts and subagent answer routing | `tests/e2e/subagent-questions.test.ts` |
 | Draft durability, overlays and reduced motion | `tests/e2e/drafts-overlays.test.ts` |

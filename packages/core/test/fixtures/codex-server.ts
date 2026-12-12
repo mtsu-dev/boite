@@ -18,6 +18,9 @@
  * ending the turn.
  * `CODEX_FAKE_NO_LIVE_SETTINGS=1` is a server with no `turn/settings/update`.
  * `CODEX_FAKE_SLOW_MODELS=<ms>` delays the answer to `model/list`.
+ * `CODEX_FAKE_MODALITIES=<json>` replaces the `inputModalities` of the models it
+ * names (`{"fake-smart":["text","image","audio"]}`); each `localAudio` item of
+ * `turn/start` and `turn/steer` is logged as `localAudio <path>`.
  * `CODEX_FAKE_SKILLS=<json>` is what `skills/list` lists for the folder, and
  * each skill item of `turn/start` is logged as `skill <name> <path> text=<text>`.
  * `CODEX_FAKE_SLOW_SKILLS=<ms>` delays that answer.
@@ -211,6 +214,15 @@ function imageUrlsOf(params: Record<string, unknown>): string[] {
     .map((entry) => textOf((entry as Record<string, unknown>)['url']));
 }
 
+/** Every `{ type: 'localAudio', path }` entry of an `input`, as the server would read the file. */
+function localAudioOf(params: Record<string, unknown>): string[] {
+  const input = params['input'];
+  if (!Array.isArray(input)) return [];
+  return input
+    .filter((entry) => (entry as Record<string, unknown>)['type'] === 'localAudio')
+    .map((entry) => textOf((entry as Record<string, unknown>)['path']));
+}
+
 function directivesOf(text: string): Directive[] {
   DIRECTIVE.lastIndex = 0;
   const found: Directive[] = [];
@@ -264,7 +276,7 @@ const MODELS = [
       { reasoningEffort: 'medium', description: 'balanced' },
     ],
     defaultReasoningEffort: 'medium',
-    inputModalities: ['text'],
+    inputModalities: ['text', 'image'],
     isDefault: false,
   },
   {
@@ -280,7 +292,7 @@ const MODELS = [
       { reasoningEffort: 'high', description: 'deep' },
     ],
     defaultReasoningEffort: 'high',
-    inputModalities: ['text'],
+    inputModalities: ['text', 'image'],
     isDefault: true,
   },
   {
@@ -291,7 +303,7 @@ const MODELS = [
     hidden: false,
     supportedReasoningEfforts: [],
     defaultReasoningEffort: 'medium',
-    inputModalities: ['text'],
+    inputModalities: ['text', 'image'],
     isDefault: false,
   },
 ];
@@ -840,7 +852,8 @@ function handle(method: string, raw: unknown): unknown {
       log('model/list');
       // One page, and a null cursor: the driver stops asking on that.
       const slow = Number(process.env['CODEX_FAKE_SLOW_MODELS'] ?? '0');
-      const page = { data: MODELS, nextCursor: null };
+      const modalities = JSON.parse(process.env['CODEX_FAKE_MODALITIES'] ?? '{}') as Record<string, string[]>;
+      const page = { data: MODELS.map(model => modalities[model.id] ? { ...model, inputModalities: modalities[model.id] } : model), nextCursor: null };
       return slow > 0 ? new Promise((resolve) => setTimeout(() => resolve(page), slow)) : page;
     }
     case 'config/read': {
@@ -985,6 +998,7 @@ function handle(method: string, raw: unknown): unknown {
       if (process.env['CODEX_FAKE_LOGIN_EMAIL']) log(`turn/login ${process.env['CODEX_FAKE_LOGIN_EMAIL']}`);
       log(JSON.stringify({ serviceTier: params['serviceTier'] }));
       for (const url of imageUrlsOf(params)) log(`image ${url}`);
+      for (const path of localAudioOf(params)) log(`localAudio ${path}`);
       for (const skill of Array.isArray(params['input']) ? params['input'] : []) if (skill['type'] === 'skill') log(`skill ${skill['name']} ${skill['path']} text=${promptOf(params)}`);
       if (replay && !ephemeral) {
         setTimeout(async () => { for (const [index, notification] of replay.notifications.entries()) { await replayPause(index); send(notification); } }, 0);
@@ -1012,6 +1026,7 @@ function handle(method: string, raw: unknown): unknown {
       latencyInputs.get(active)?.push(prompt);
       const images = Array.isArray(params['input']) ? params['input'].filter((input: Record<string, unknown>) => input['type'] === 'image') : [];
       if (images.length) log(`steer-images ${images.length} ${String(images[0]['url']).slice(0, 22)}`);
+      for (const path of localAudioOf(params)) log(`localAudio ${path}`);
       return { turnId: active };
     }
     case 'turn/settings/update': {

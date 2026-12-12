@@ -57,7 +57,7 @@ the feature is for.
 ## Keeping it running
 
 - [Updates](updates.md): app updates and agent updates.
-- [News from Boite](announcements.md): messages from the Boite team, at the top of Activity.
+- [News from Boite](announcements.md): messages from the Boite team, at the bottom of Activity.
 - [Experiments](experiments.md): unfinished features you can turn on in a Nightly build, such as the animated background of a new thread.
 - [Discord rich presence](discord.md): show in Discord what your agents are doing.
 - [Privacy and network](privacy.md): what leaves your machine, and how to block it.

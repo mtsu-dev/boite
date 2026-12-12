@@ -149,6 +149,8 @@ export interface FakeClientOptions {
   readability?: boolean;
   /** Seeds a thread of twenty long Markdown answers, `t-markdown`, what `?fake=1&markdown=1` adds (`markdown-thread.ts`). */
   markdown?: boolean;
+  /** Seeds `t-reasoning`, a long finished reasoning step a page sends as a preview, what `?fake=1&reasoning=1` adds (`reasoning-thread.ts`). */
+  reasoning?: boolean;
   /** Seeds this many more threads at work, their load sampled every second: what `?fake=1&working=16` shows. */
   working?: number;
   /** Seeds this many more threads at rest, a long sidebar (`working-seed.ts`). */
@@ -457,6 +459,7 @@ export class FakeContext {
   readonly diagrams: boolean;
   readonly readability: boolean;
   readonly markdown: boolean;
+  readonly reasoning: boolean;
   readonly quotaExtras: boolean;
   /** `?quotaLimit=out|low`: every Claude account spent, or low, on its 5-hour window, for the rail's limits ring. */
   readonly quotaLimit: 'out' | 'low' | null;
@@ -626,6 +629,7 @@ export class FakeContext {
     this.diagrams = options.diagrams ?? false;
     this.readability = options.readability ?? false;
     this.markdown = options.markdown ?? false;
+    this.reasoning = options.reasoning ?? false;
     const coreId = options.coreId ?? `${secureId()}${secureId()}`;
     if (options.desktopApp) {
       this.serverUpdate = { ...this.serverUpdate, mode: 'manual', choosesChannel: false, phase: 'idle', version: null, publishedAt: null, received: 0, total: null, error: null };
@@ -661,7 +665,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,

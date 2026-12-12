@@ -589,7 +589,7 @@ test('typed confirmation supports Enter and cancellation restores focus', async 
   expect(await deletion).toBe(true);
 });
 
-test('the sidebar folded, the title bar Activity carries the news dot, opens Activity and reads one card at a time', async () => {
+test('the sidebar folded, the title bar Activity carries the news dot, opens Activity and dismisses one card at a time', async () => {
   await mountOnFake('/?fake=1&announcements=seed&contactNotice=0');
   try {
     store.sidebarCollapsed = true;
@@ -605,8 +605,8 @@ test('the sidebar folded, the title bar Activity carries the news dot, opens Act
     expect(inbox.open).toBe(true);
     expect(button.getAttribute('aria-current')).toBe('page');
     await waitFor(() => document.querySelector('[data-testid=activity-news] [data-testid=announcement]') !== null);
-    // Opening one card reads that card only.
-    query<HTMLButtonElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-open]').click();
+    // Dismissing one card clears that card only.
+    query<HTMLButtonElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-dismiss]').click();
     await waitFor(() => announcements.unread === 1);
     await waitFor(() => document.getElementById(button.getAttribute('aria-describedby')!)!.textContent === 'News from Boite, 1 unread');
 
@@ -731,6 +731,30 @@ test('a thread row menu closed with Escape hands the keyboard back to its button
   flushSync();
   expect(stop).not.toHaveBeenCalled();
 });
+
+test('a visit to Settings keeps the live page of an inline view in the open conversation', async () => {
+  await mountOnFake();
+  const threadId = store.openThread!.id;
+  const path = 'choices.html';
+  const client = store.client!;
+  await client.call('files.write', { threadId, path, text: '<button>Choose</button>' });
+  vi.spyOn(store, 'readArtifact').mockResolvedValue({
+    ok: true, value: { url: 'http://core.test/view/choices', name: path, bytes: 23, mimeType: 'text/html' },
+  });
+  await client.call('artifacts.view', { threadId, path });
+  const frame = () => document.querySelector<HTMLIFrameElement>('[data-testid=inline-view-frame]');
+  await waitFor(() => frame() !== null);
+  const page = frame()!;
+  const session = page.contentWindow;
+  window.dispatchEvent(new MessageEvent('message', { source: session, data: { boiteView: 1, type: 'ready' } }));
+  store.showSettings('general');
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null, 10_000);
+  expect(page.isConnected).toBe(true);
+  store.showChat();
+  await waitFor(() => frame() !== null);
+  expect(frame()!.contentWindow).toBe(session);
+  expect(store.readArtifact).toHaveBeenCalledTimes(1);
+}, 20_000);
 
 test('an archived thread comes back from Settings > General', async () => {
   await mountOnFake();

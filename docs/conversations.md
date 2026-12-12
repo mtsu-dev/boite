@@ -29,6 +29,10 @@ such as a compaction or a memory update; its time, tokens and buttons come when
 you point at the reply, move the keyboard into any part of it or, on a phone,
 tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
+A finished reasoning step in a reply shows as one folded line, its title.
+Opening a long one shows its first words and Loading the rest of the
+reasoning until the rest arrives, on desktop and phone. A step still being
+written shows whole as it arrives.
 The conversation header names what it is waiting on and how long the wait has
 lasted when the start time is available. In the thread list, rows waiting on
 sub-agents (including ones on another machine), pull requests, monitors or
@@ -86,7 +90,7 @@ Add a project with Add a project at the bottom of the sidebar. The sidebar
 lists threads by project or by recent activity: on a desktop, switch between
 Projects and Recent under View in the Filter menu; on a phone, in the list's
 title. On a desktop, your mochis and teams head the sidebar, above the threads
-([mochis](mochis.md)), and Activity, Contacts, machines, updates, limits and
+([mochis](mochis.md)), and Activity, Contacts, the work at hand, machines, updates, limits and
 Settings sit in a compact bar at its foot. The two arrows at the start of the
 list's head go back and forward through the conversations and pages you opened,
 as a mouse's side buttons do.
@@ -114,11 +118,16 @@ updates it when it checks again.
 
 The Threads tab on a phone shows how many threads are at work across your
 machines. When subagents are at work too, a second, lighter number beside it
-counts them.
+counts them. On a desktop, the sidebar's foot shows them after Contacts: a ring
+for the threads at work, mochis at work included, then a bot for their
+subagents. They show only while something runs; point at them to read them in
+words. When the sidebar is too narrow for them, the foot drops the limits' time
+left first, then the subagents' number; both stay in the cards you see on
+hover.
 
-Activity lists four things: News from Boite, the questions and permissions
-that wait on you, failures you have not opened, and the threads their agent put
-in Done before you read its last answer (Done by their agent). Such a thread
+Activity lists four things: the questions and permissions that wait on you,
+failures you have not opened, the threads their agent put in Done before you
+read its last answer (Done by their agent), then News from Boite. Such a thread
 stays in your list until you read it, then goes to Done. A turn that only
 finished is not listed: its row in the thread list shows it. A helper's failure
 belongs to the thread that started it, and leaves Activity once that thread is
@@ -128,7 +137,7 @@ A middle click on the Activity button sends the threads under Done by their
 agent to Done on every machine, without opening it. Failures, questions and
 permissions stay, and so does the button's number. On a phone, or without a
 middle button, Mark all as read at the top of Activity does the same and clears
-failures too.
+failures and News from Boite too.
 
 ## Find conversations and messages
 
@@ -244,7 +253,8 @@ Command Palette. Pick Markdown (.md) or HTML (.html), then Download. On desktop,
 Download saves to your Downloads folder and shows the saved path. HTML opens
 offline in a browser. When Markdown is selected, Copy Markdown puts the text on
 the clipboard. Include tool calls, Include diffs and Include thinking are optional.
-The export covers the complete conversation and lists attachments by name. Council
+The export covers the complete conversation, every reasoning step whole, and
+lists attachments by name. Council
 conversations are not exported.
 
 ## Notifications
