@@ -68,8 +68,8 @@
   /**
    * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' countdown
    * (the ring's fill stays); 2, the subagents' number; 3, the figures' padding; 4, Activity's count moves onto the
-   * glyph's shoulder; 5, the work at hand. Each stays in its name card and label. Measured, since which buttons show
-   * varies by machine.
+   * glyph's shoulder; 5, the work at hand goes altogether. Steps 1 to 4 stay in their name cards and labels. Measured,
+   * since which buttons show varies by machine.
    */
   let tight = $state(0);
   let foot = $state<HTMLElement>();

@@ -145,7 +145,8 @@ subagents. They show only while something runs; point at them to read them in
 words, or click them to see those conversations with their project, their machine and
 their subagents, and open one. When the sidebar is too narrow for them, the
 foot drops the limits' time left first, then the subagents' number; both stay
-in the cards you see on hover.
+in the cards you see on hover. At its narrowest, it hides the figures of the
+work at hand altogether.
 
 Activity lists four things: the questions and permissions that wait on you,
 failures you have not opened, the conversations their agent put in Done before you
