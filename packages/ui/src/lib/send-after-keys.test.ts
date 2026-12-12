@@ -92,3 +92,18 @@ test('behind the keyboard, a click holds through a pause longer than the page to
   vi.advanceTimersByTime(600);
   expect(send).toHaveBeenCalledOnce();
 });
+
+test('a click on Send seconds after a page behind the keyboard caught up does not wait as long as its latest key took', () => {
+  vi.useFakeTimers();
+  const keys = sendAfterKeys();
+  const send = vi.fn();
+  // Forty keys pressed 10 ms apart; the page lands one every 130 ms, so the last lands about 4.7 s after it was pressed.
+  const start = performance.now();
+  for (let index = 0; index < 40; index++) { vi.advanceTimersByTime(130); keys.pressed(start + index * 10); }
+  // The box has been still for four seconds when the click comes.
+  vi.advanceTimersByTime(4000);
+  keys.send(send, performance.now());
+  // A key pressed just before the click would land within one step of the page.
+  vi.advanceTimersByTime(130);
+  expect(send).toHaveBeenCalledOnce();
+});

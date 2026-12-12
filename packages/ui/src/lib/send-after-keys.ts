@@ -15,7 +15,9 @@
  * landed long after it was pressed says the page runs behind. A click then
  * waits for a pause longer than the slowest the page took between two keys,
  * and as long after the click as the latest key took to land: the keys pressed
- * just before the click come about that late.
+ * just before the click come about that late. A click on a box that already
+ * stayed still that long behind waits one step at most: the page caught up,
+ * so a key pressed meanwhile has nothing queued ahead of it.
  */
 
 /** How long the box must stay without a new key before a click sends. */
@@ -50,10 +52,12 @@ export function sendAfterKeys(now: () => number = () => performance.now()) {
         const time = now(), quiet = time - last;
         const need = slowest > 0 ? Math.min(slowest + KEYS_QUIET_MS, KEYS_LONGEST_MS) : KEYS_QUIET_MS;
         const longest = slowest > 0 ? KEYS_BEHIND_LONGEST_MS : KEYS_LONGEST_MS;
-        const caughtUp = slowest === 0 || time - clicked >= late;
+        // A box still for a step and a pause before the click had no keys queued: one pressed since lands within a step.
+        const after = clicked - last >= need ? slowest : late;
+        const caughtUp = slowest === 0 || time - clicked >= after;
         if ((quiet >= need && caughtUp) || time - start >= longest) { waiting = false; run(); return; }
         waiting = true;
-        setTimeout(check, Math.max(1, Math.min(Math.max(need - quiet, late - (time - clicked)), longest - (time - start))));
+        setTimeout(check, Math.max(1, Math.min(Math.max(need - quiet, after - (time - clicked)), longest - (time - start))));
       };
       check();
     }
