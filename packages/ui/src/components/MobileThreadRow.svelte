@@ -4,6 +4,9 @@
 </script>
 
 <script lang="ts">
+  import { experimentOn } from '../lib/experiments.svelte';
+  import { workEntry } from '../lib/work-entry';
+  import Deferred from './Deferred.svelte';
   import { rowAsks, rowSaysState, stateForm } from '../lib/status-order';
   import { Archive, Ellipsis, GitBranch, Pin, PinOff } from '@lucide/svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -67,7 +70,7 @@
     where?: RowPlace;
     /** The card above names the machine and says it is out of reach: the row only mutes its title. */
     placed?: boolean;
-    onopen: () => void; onverb?: (event?: MouseEvent) => void; onaction: (action: string) => void;
+    onopen: () => void | Promise<void>; onverb?: (event?: MouseEvent) => void; onaction: (action: string) => void;
   } = $props();
   const owner = $derived(machine.store);
   /** A phone this narrow keeps the title's line for the title. */
@@ -83,6 +86,7 @@
   /** A dot when the user must act or a turn failed, the arc for work, each with its word; "Done" for news; the time alone otherwise (ThreadState draws it then). */
   const form = $derived(stateForm(kind));
   const away = $derived(owner.connection !== 'ready');
+  const showWork = $derived(reason === undefined && !away && (kind === 'waiting' || form === 'work') && experimentOn('work-details') && workEntry);
   const pr = trackThreadPullRequest(() => ({ owner, thread }));
   /** A list row's pull request and branch; Activity's cards keep their own lines. */
   const pullRequest = $derived(reason === undefined ? pr.value : null);
@@ -155,7 +159,7 @@
   <!-- The row's contextmenu (a long press, Android's, a right click) opens the menu wherever it lands; the button inside stays the keyboard's target. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="body" use:swipeRow oncontextmenu={openMenu}>
-    <button class="ghost thread" class:offline={away} class:stated={kind !== null} data-testid="mobile-thread-{thread.id}" data-preload-thread={thread.id} title={[thread.title, reason, thread.branch].filter(Boolean).join('\n')} onclick={onopen} use:longPress>
+    <button class="ghost thread" class:with-work={showWork} class:offline={away} class:stated={kind !== null} data-testid="mobile-thread-{thread.id}" data-preload-thread={thread.id} title={[thread.title, reason, thread.branch].filter(Boolean).join('\n')} onclick={onopen} use:longPress>
       <!-- One line for every list (ThreadHeadline.svelte): the title, then the mark and its word in the row's one slot
            and the time after it; in Activity the decision's kind over it, its glyph the card's mark, and the place
            line under it. A card with no kind wears the row's mark in that glyph's place. -->
@@ -169,6 +173,13 @@
       {#if listLine}<span class="meta meta-room" aria-hidden="true"><span class="ui-label">&nbsp;</span></span>{/if}
       {#if narrow && branch && branchOpen}<span class="meta meta-room" aria-hidden="true"><span class="ui-label">&nbsp;</span></span>{/if}
     </button>
+    {#if showWork}
+      <Deferred part={showWork} quiet>
+        {#snippet children(ThreadWork)}
+          <div class="work-slot"><ThreadWork store={owner} {thread} {onopen} /></div>
+        {/snippet}
+      </Deferred>
+    {/if}
     <!-- A list row's place line over the room kept for it: the pull request's link cannot sit inside the row's button. -->
     {#if listLine}<div class="list-meta" class:branch-open={narrow && !!branch && branchOpen}>{@render placeLine()}
       {#if narrow && branch && branchOpen}<span class="branch-line" id="{thread.id}-branch" data-testid="thread-branch"><GitBranch size={12} aria-hidden="true" /><span class="ui-label">{branch}</span></span>{/if}
@@ -206,11 +217,13 @@
   /* Its own formatting context: the verb's bottom margin stays inside its ground instead of showing the slide's
      buttons under it. */
   .body { position: relative; display: flow-root; touch-action: pan-y; transform: translateX(var(--swipe, 0px)); transition: transform var(--dur-3) var(--ease-out-quint); background: var(--row-background, var(--color-background)); }
+  .work-slot { position: absolute; top: 0; right: 0; }
+  .thread.with-work { padding-right: var(--touch-target); }
   .body:global(.dragging) { transition: none; }
   @media (hover: hover) {
-    .thread:hover + .list-meta { --avatar-rest: none; }
+    .thread:hover ~ .list-meta { --avatar-rest: none; }
   }
-  .thread:focus-visible + .list-meta { --avatar-rest: none; }
+  .thread:focus-visible ~ .list-meta { --avatar-rest: none; }
   /* The title's line, its mark and time at its end, then where it lives: a finger's 44 px at least. */
   .thread { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; width: 100%; min-height: var(--touch-target); height: auto; padding: 10px 12px; border-radius: 0; text-align: left; font-size: var(--text-reading); color: var(--color-foreground); }
   /* The line under the title, in the list's quiet ink, from the title's edge: where the row lives, or a sub-agent

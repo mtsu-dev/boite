@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { experimentOn } from '../lib/experiments.svelte';
+  import { workEntry } from '../lib/work-entry';
+  import Deferred from './Deferred.svelte';
   import { openResident, residentOfThread } from '../lib/resident';
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { tick } from 'svelte';
@@ -306,6 +309,11 @@
             <GitPullRequest size={13} strokeWidth={1.75} /><span class="ui-label">{watches.map((watch) => `#${watch.number}`).join(' ')}</span>
           </Menu>
         </span>
+      {/if}
+      {#if thread && workEntry && experimentOn('work-details')}
+        {#key thread.id}
+          <Deferred part={workEntry} quiet>{#snippet children(ThreadWork)}<ThreadWork {store} {thread} />{/snippet}</Deferred>
+        {/key}
       {/if}
       <!-- The door to the side panel, on a phone too; with a panel open it names it and switches it. -->
       {#if thread && store === workspace.primary}<PluginSlotButtons slot="thread-header" threadId={thread.id} />{/if}

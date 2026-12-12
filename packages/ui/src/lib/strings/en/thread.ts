@@ -58,6 +58,14 @@ export const strings = {
     none: 'No thread open',
     noneBody: 'Pick one on the left, or start a new one.',
     trace: 'Trace',
+    work: 'Work details',
+    workOf: 'Work details for {title}',
+    workHint: 'Open steps, logs and results',
+    workWait: 'Wait time {time}',
+    workEnded: 'No active work',
+    workLog: 'Steps and logs',
+    workResults: 'Captures and results',
+    workMore: 'Show earlier steps',
     /** The header's button: it shows or hides the panel, whatever surface is in it. */
     panel: 'Panel',
     /** The closed door's tooltip: what a panel is, before its key. */
