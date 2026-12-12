@@ -166,6 +166,15 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     await core.drafts.release(ctx.connection.id, params.preparationId);
     return { ok: true };
   });
+  core.router.register('attachments.begin', (params, ctx) => {
+    if (params.threadId !== undefined) core.sharedAccess.assertChunkedUpload(params.threadId);
+    return core.attachmentUploads.large.begin(ctx.connection.id, params);
+  });
+  core.router.register('attachments.append', (params, ctx) => core.attachmentUploads.large.append(ctx.connection.id, params));
+  core.router.register('attachments.cancel', async (params, ctx) => {
+    await core.attachmentUploads.large.cancel(ctx.connection.id, params.id);
+    return { ok: true };
+  });
   core.router.register('attachments.upload', (params, ctx) => core.attachmentUploads.upload(ctx.connection.id, params.attachment));
   core.router.register('attachments.release', async (params, ctx) => {
     await core.attachmentUploads.release(ctx.connection.id, params.ids);

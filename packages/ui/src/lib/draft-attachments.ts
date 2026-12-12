@@ -7,7 +7,7 @@ import type { Attachment } from '@boite/contracts';
  * show at once, it is never saved or synced, and the file takes its place in
  * the list when it is ready (`composer-attachments.ts`).
  */
-export type DraftAttachment = Attachment & { pendingDraftAsset?: string; loading?: true };
+export type DraftAttachment = Attachment & { pendingDraftAsset?: string; loading?: true; transfer?: { done: number; total: number } };
 
 export function unresolvedAssetId(attachment: Attachment): string | undefined {
   return (attachment as DraftAttachment).pendingDraftAsset;

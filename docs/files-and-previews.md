@@ -11,8 +11,22 @@ page shows what each looks like and where its limits are.
 2. Remove any file you added by mistake before you send.
 3. Send the message.
 
-A file you upload weighs at most 5 MB once Boite has shrunk any image, and one
-message holds at most 50 files and 10 MB in all. Some agents take no images: the
+You can attach up to 50 files. Large files, including files over 1 GB, go
+straight to the computer running the conversation. The progress bar shows
+how much has arrived. Remove a file to cancel its transfer. If the connection
+drops, attach the file again. The receiving computer needs enough free space
+for the whole file. The agent gets the file's path. Boite cleans up unused
+uploads after ten minutes and keeps files used by a message, draft or queue.
+
+Moving a conversation leaves large files on the original computer. The
+history still shows their names and sizes. Attach a file again on the new
+computer if you need it there.
+
+Boite shrinks photos before sending them. Files sent inside the message
+are limited to 5 MB each and 10 MB together. These limits also apply on older
+hosts, in incognito conversations where drafts stay in memory, and in
+shared jobs where Boite checks file contents for secrets.
+Some agents take no images: the
 composer says so, and [supported agents](supported-agents.md) lists them.
 
 Sounds and videos reach every agent as files it can open with its tools. A

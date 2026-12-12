@@ -92,6 +92,19 @@ export async function reviveWithEnqueue(env: ComposerTarget): Promise<string> {
 }
 
 export const COMPOSER_SCENARIOS: Record<string, Scenario> = {
+  'chunked attachments publish only the final slice and refuse writes after cancellation': async env => {
+    const meta = { name: 'sample.bin', mimeType: 'application/octet-stream', bytes: 2 };
+    const { id } = await env.call('attachments.begin', meta);
+    const first = await env.call('attachments.append', { id, offset: 0, data: 'YQ==' });
+    check(first.offset === 1 && !first.file, 'partial upload published or miscounted');
+    await refused(env.call('attachments.append', { id, offset: 0, data: 'YQ==' }), RpcErrorCode.Refused);
+    const last = await env.call('attachments.append', { id, offset: 1, data: 'Yg==' });
+    check(last.offset === 2 && last.file?.data === `upload:${id}:2` && last.file.name === meta.name, 'missing file reference');
+
+    const cancelled = await env.call('attachments.begin', meta);
+    await env.call('attachments.cancel', cancelled);
+    await refused(env.call('attachments.append', { ...cancelled, offset: 0, data: 'YQ==' }), RpcErrorCode.Refused);
+  },
   'composer enqueue validates its prompt before checking conversation state': invalidEnqueue,
   'composer enqueue revives a retired child and replays its receipt': async env => { await reviveWithEnqueue(env); },
   'composer drafts on another device allow Mark done and removal, retaining input for restore': async env => {

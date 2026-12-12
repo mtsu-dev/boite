@@ -1,5 +1,8 @@
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, type Attachment } from '@boite/contracts';
 import { acceptAttachments, attachedBytes, decodedBytes, isImageMimeType, keepSource, readAttachmentFile } from './attachments';
+import { RpcFailure } from './rpc-error';
+import { uploadFile } from './large-file';
+import { isNativeFile } from './native-drop';
 import { checkpoint, replaceInHistory } from './composer-history';
 import { closeDraftUndo } from './composer-editing';
 import { insertImageReference, removeImageReferences } from './composer-images';
@@ -50,7 +53,7 @@ function admission(file: File, held: Attachment[], imageRefusal: string | null):
 async function readFile(file: File, held: () => Attachment[], images: boolean, codec?: ImageCodec): Promise<{ attachment: Attachment } | { refused: string }> {
   // Without image input nothing becomes an image: a HEIC, BMP or TIFF goes as the file it is.
   let ready = file;
-  if (images && isReducible(file)) {
+  if (images && !isNativeFile(file) && isReducible(file)) {
     const prepared = await prepareImageAway(file, codec);
     if (prepared.kind === 'tooLarge') return { refused: fill(strings.media.sourceTooLarge, { name: file.name, size: bytes(file.size), max: bytes(IMAGE_SOURCE_MAX_BYTES) }) };
     ready = prepared.file;
@@ -150,6 +153,20 @@ export function receiveFiles(
     store.error = message;
   };
   const waiting: [File, Attachment][] = [];
+  const client = store.client;
+  const threadId = store.draft ? undefined : store.openThread?.id;
+  const incognito = store.draft ? store.draft.incognito : store.openThread?.incognito;
+  const inlineLimit = (file: File, reason: 'incognito' | 'shared') => fill(
+    reason === 'incognito' ? strings.composer.attachIncognito : strings.composer.attachShared,
+    { name: file.name, max: bytes(ATTACHMENT_MAX_BYTES), total: bytes(ATTACHMENTS_TOTAL_MAX_BYTES) }
+  );
+  const stream = (file: File) => {
+    if (!client || !store.core?.features?.chunkedUploads) return false;
+    if (isNativeFile(file)) return true;
+    if (images && isReducible(file) && file.size <= IMAGE_SOURCE_MAX_BYTES) return false;
+    return file.size > ATTACHMENT_MAX_BYTES ||
+      (!isImageMimeType(file.type) && file.size + attachedBytes(receiver.attachments) > ATTACHMENTS_TOTAL_MAX_BYTES);
+  };
   // Past the cap a file waits instead: an earlier one of these refused once it is read leaves it a slot.
   const over: File[] = [];
   /** False while the box is full. */
@@ -157,7 +174,7 @@ export function receiveFiles(
     const denied = admission(file, receiver.attachments, imageRefusal);
     if (denied?.stop) return false;
     if (denied) { refuse(denied.refused); return true; }
-    const image = images && (isImageMimeType(file.type) || isReducible(file));
+    const image = !stream(file) && images && (isImageMimeType(file.type) || isReducible(file));
     // A HEIC shows as a picture before it is one: the type is the source's until the read replaces it.
     const placeholder = { kind: image ? 'image' : 'file', mimeType: file.type || 'application/octet-stream', name: file.name || null, data: '', loading: true } as DraftAttachment;
     receiver.attachments = [...receiver.attachments, placeholder];
@@ -198,6 +215,21 @@ export function receiveFiles(
     while (next < waiting.length) {
       for (; next < waiting.length; next++) {
         const [file, placeholder] = waiting[next]!;
+        if (client && stream(file)) {
+          const selected = () => store.client === client && receiver.attachments.includes(placeholder);
+          let ready: Attachment | null = null;
+          try {
+            if (incognito && selected()) refuse(inlineLimit(file, 'incognito'));
+            else ready = await uploadFile(client, file, placeholder, selected, threadId);
+          } catch (error) {
+            const reason = error instanceof RpcFailure ? (error.data as { inlineOnly?: unknown })?.inlineOnly : null;
+            if (selected()) refuse(reason === 'incognito' || reason === 'shared' ? inlineLimit(file, reason)
+              : error instanceof Error ? error.message : fill(strings.composer.attachReadError, { name: file.name }));
+          }
+          receiver.settle(placeholder, ready);
+          admitWaiting();
+          continue;
+        }
         // A read that throws still settles its placeholder: no tile waits forever.
         const result = await readFile(file, () => others(placeholder), images, codec)
           .catch(() => ({ refused: fill(strings.composer.attachReadError, { name: file.name }) }));
