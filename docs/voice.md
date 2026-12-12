@@ -1,10 +1,24 @@
-# Voice dictation
+# Voice notes and dictation
 
-The microphone beside Send turns speech into text in the message box, for any
-agent. The text waits there until you send it: dictation never sends a prompt
-by itself.
+The button beside Send follows the model you choose. A colored waveform
+records a voice note when the model accepts audio. A microphone turns your
+speech into text for other models and for answers to questions.
 
-## Set it up
+## Record a voice note
+
+1. Press Record a voice note. Speak for up to two minutes. The timer and
+   live sound level appear beside the message box.
+2. Press the square to stop and attach the recording. To discard it instead,
+   press the bin or Escape.
+3. Press Play voice note to listen. You can remove the note, type a message
+   alongside it or send it by itself.
+
+Boite saves voice notes with other attachments on the computer running
+the conversation. The model receives the audio when you send the message.
+Voice notes need no transcription setup. Switching to a model without
+audio input leaves the recording attached as a file.
+
+## Set up dictation
 
 1. Open Settings, Voice on the machine that hosts the conversation. The line
    at the top says whether dictation works now.
@@ -33,7 +47,7 @@ through the same machine but cannot change its setup.
 - If transcription fails, Retry transcription tries again with the same
   audio while the message box stays open.
 
-## Local or API
+## Dictation engines
 
 | | Local | API |
 | --- | --- | --- |
@@ -78,9 +92,9 @@ empty, it uses the language Boite is shown in.
 - In a browser, the microphone needs HTTPS or localhost. A plain HTTP address
   on your local network does not work: open the machine through its HTTPS
   address, as when you set up a phone.
-- The Linux desktop app cannot dictate, since its webview does not grant
-  the microphone. Open Boite in a browser to dictate there.
-- Boite asks for permission only when you press Dictate or Test microphone.
+- The Linux desktop app cannot access the microphone. Open Boite in a
+  browser to record voice notes or dictate.
+- Boite asks for permission only when you press Record a voice note, Dictate or Test microphone.
   If you denied it, allow it in your browser or system settings, then try
   again.
 - Microphone in Settings, Voice picks the input on this device, phones
@@ -89,12 +103,12 @@ empty, it uses the language Boite is shown in.
 
 ## Turn it off
 
-Voice dictation in Settings, Voice turns dictation off on this device. The
-microphone leaves the message bar, and the installed model stays for later.
+Turn off Voice notes and dictation in Settings, Voice on this device.
+The button disappears. Any installed dictation model stays available for later.
 
 ## Limits
 
-- Silent or very short recordings are refused before they are sent.
+- Silent dictation and very short recordings are refused before they are sent.
 - One local transcription, or two API ones, run at a time on a machine, and
   each device has one at a time. A request beyond that fails and can be
   retried.

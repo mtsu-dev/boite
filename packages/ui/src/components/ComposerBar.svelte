@@ -367,9 +367,9 @@
   <div class="tools" data-count={voice.current.enabled ? 2 : 1} data-worded={answering ? 'answer' : declines ? 'decline' : undefined}>
   {#if voice.current.enabled}
   {#key store}
-    {#key `${key}:${store.draft?.projectId ?? ''}`}
+    {#key JSON.stringify([key, store.draft?.projectId, choice?.providerId, choice?.accountId, choice?.model, answering?.id])}
       <Deferred part={parts.Dictation}>
-        {#snippet children(Dictation)}<Dictation {store} onbusy={(busy) => dictating = busy} {onpreview} ontext={ontranscript} />{/snippet}
+        {#snippet children(Dictation)}<Dictation {store} choice={answering ? null : choice} {onfiles} onbusy={(busy) => dictating = busy} {onpreview} ontext={ontranscript} />{/snippet}
         <!-- The microphone's idle face until its chunk lands (App starts it with the app): same box, same glyph, nothing to press yet. -->
         {#snippet pending()}<span class="dictation-stand-in"><button type="button" class="icon-button" title={strings.speech.start} aria-label={strings.speech.start} disabled><Mic size={16} strokeWidth={1.75} /></button></span>{/snippet}
         <!-- A chunk that failed: the same button says so and asks again. -->

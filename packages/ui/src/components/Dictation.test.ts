@@ -4,6 +4,8 @@ import { RpcErrorCode } from '@boite/contracts';
 import { RpcFailure } from '../lib/client';
 import { Store } from '../lib/store.svelte';
 import { FakeClient } from '../lib/fake-client';
+import { recordingFormat } from '../lib/voice-note';
+import VoiceNoteChip from './VoiceNoteChip.svelte';
 import Dictation from './Dictation.svelte';
 
 const recorder = vi.hoisted(() => ({ ended: () => {}, stop: vi.fn(async () => new Uint8Array(3244)), dispose: vi.fn() }));
@@ -117,4 +119,88 @@ test('HTTP capabilities boot a real Store and fake core, then finish mounted dic
     if (mounted) { await unmount(mounted); mounted = undefined; }
     store.detach(); client.close();
   }
+});
+
+const choice = { providerId: 'codex', accountId: 'voice', model: 'selected', effort: null, permissionMode: 'default' } as const;
+
+test('a native note attaches only on stop and never starts transcription', async () => {
+  const call = vi.fn(async () => ({ audio: ['wav'] }));
+  const onfiles = vi.fn(), ontext = vi.fn();
+  mounted = mount(Dictation, { target: document.body, props: {
+    store: { client: { call }, connection: 'ready', modelOf: () => undefined } as unknown as Store,
+    choice, onfiles, ontext, onbusy: vi.fn(), onpreview: vi.fn(),
+  } });
+  flushSync();
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-mode=note]:enabled')).not.toBeNull(); });
+  expect(call).toHaveBeenCalledWith('drafts.media', { providerId: 'codex', accountId: 'voice', model: 'selected' });
+  async function record() {
+    document.querySelector<HTMLButtonElement>('[data-testid=dictation-start]')!.click();
+    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-phase=recording]')).not.toBeNull(); });
+  }
+  await record();
+  document.querySelector<HTMLButtonElement>('[data-testid=dictation-cancel]')!.click();
+  flushSync();
+  expect(onfiles).not.toHaveBeenCalled();
+  expect(recorder.dispose).toHaveBeenCalled();
+  await record();
+  document.querySelector<HTMLButtonElement>('[data-testid=recording-finish]')!.click();
+  await vi.waitFor(() => { flushSync(); expect(onfiles).toHaveBeenCalledOnce(); });
+  expect(onfiles).toHaveBeenCalledWith([expect.objectContaining({ type: 'audio/wav', name: expect.stringMatching(/^voice-note-\d+\.wav$/), size: 3244 })]);
+  expect(call).toHaveBeenCalledOnce();
+  expect(ontext).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-phase=idle]')).not.toBeNull();
+});
+
+test('dictation still transcribes when the core has no native format for the model', async () => {
+  const call = vi.fn(async (method: string) => {
+    if (method === 'drafts.media') return {};
+    if (method === 'speech.status') return { ready: true, engine: 'local', revision: 'r' };
+    return { text: 'Write it here.' };
+  });
+  const onfiles = vi.fn(), ontext = vi.fn();
+  mounted = mount(Dictation, { target: document.body, props: {
+    store: { client: { call }, connection: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
+    choice, onfiles, ontext, onbusy: vi.fn(), onpreview: vi.fn(),
+  } });
+  flushSync();
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-mode=dictation]:enabled')).not.toBeNull(); });
+  document.querySelector<HTMLButtonElement>('[data-testid=dictation-start]')!.click();
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-phase=recording]')).not.toBeNull(); });
+  document.querySelector<HTMLButtonElement>('[data-testid=recording-finish]')!.click();
+  await vi.waitFor(() => expect(ontext).toHaveBeenCalledWith('Write it here.'));
+  expect(onfiles).not.toHaveBeenCalled();
+});
+
+test('voice notes use a codec the browser can record and the selected model accepts', () => {
+  vi.stubGlobal('MediaRecorder', { isTypeSupported: (mime: string) => mime === 'audio/ogg;codecs=opus' });
+  expect(recordingFormat(['webm', 'ogg', 'wav'])).toBe('ogg');
+  expect(recordingFormat(['webm', 'wav'])).toBe('wav');
+  expect(recordingFormat(['webm'])).toBeNull();
+  vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
+  expect(recordingFormat(['ogg', 'webm'])).toBe('webm');
+});
+
+test('a restored note plays through a desktop-safe blob URL and releases it on removal', async () => {
+  const create = vi.fn(() => 'blob:note');
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', class extends URL { static override createObjectURL = create; static override revokeObjectURL = revoke; });
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  try {
+    mounted = mount(VoiceNoteChip, { target: document.body, props: {
+      attachment: { kind: 'file', name: 'voice-note-123.webm', mimeType: 'audio/webm', data: 'AQ==' },
+    } });
+    flushSync();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ type: 'audio/webm', size: 1 }));
+    const player = document.querySelector('audio')!;
+    expect(player.src).toBe('blob:note');
+    document.querySelector('button')!.click();
+    expect(play).toHaveBeenCalledOnce();
+    player.dispatchEvent(new Event('playing'));
+    flushSync();
+    document.querySelector('button')!.click();
+    expect(pause).toHaveBeenCalledOnce();
+    await unmount(mounted); mounted = undefined;
+    expect(revoke).toHaveBeenCalledWith('blob:note');
+  } finally { play.mockRestore(); pause.mockRestore(); }
 });

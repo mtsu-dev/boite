@@ -167,6 +167,9 @@ function localAudioPaths(): string[] {
 
 test('a sound goes to a Codex model that hears it as localAudio, beside its file line; a model that does not gets the file only', async () => {
   const { client, threadId } = await hearingThread('fake-smart');
+  const { providerId, accountId } = harness!.core.threads.require(threadId);
+  expect((await client.call('drafts.media', { providerId, accountId, model: 'fake-smart' })).audio).toContain('webm');
+  expect(await client.call('drafts.media', { providerId, accountId, model: 'fake-fast' })).toEqual({});
   const sound = { kind: 'file' as const, mimeType: 'audio/wav', name: 'note.wav', data: WAV };
   expect(await soundTurn(client, threadId, 'what do you hear', sound)).toBe('done');
   const [path] = localAudioPaths();
