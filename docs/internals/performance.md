@@ -701,7 +701,10 @@ once the exact pass fills the page with higher-scoring matches. Very long
 threads with many matches for a common word may stop inspecting candidates
 beyond their top four BM25 hits per pass. While a response streams,
 `refreshStreamMessageSearch` updates the message's FTS rows only on flushes
-where a text part changed, skipping tool and thinking deltas.
+where searchable text or an attachment name changed, skipping tool and
+thinking deltas. The attachment index uses file names without directories.
+The `message-search:attachments` setting records the trigger replacement.
+That update also restarts the background scan for existing attachments.
 
 Migration 54 creates the empty tables and their triggers only. The messages
 already in the journal are indexed after startup by
