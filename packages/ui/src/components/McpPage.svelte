@@ -337,6 +337,8 @@
   @keyframes mcp-spin { to { transform: rotate(1turn); } }
   @media (prefers-reduced-motion: reduce) { .mcp-page :global(.mcp-spinner) { animation: none; } }
   .empty { margin: 0; color: var(--color-subtle); padding: var(--space-3) 0; }
+  /* The phone's 44 px add button already pads the heading row; with the card padding the empty line needs no more, or a wrapped label leaves a tall empty card. */
+  .mcp-page.phone .empty { padding-block: 0; }
   .add-custom, .server-actions button, .preset-actions button { display: inline-flex; align-items: center; gap: var(--space-1); }
   .add-custom { margin-inline-start: auto; }
   .server { display: grid; gap: var(--space-2); padding: var(--space-3) 0; }
