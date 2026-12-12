@@ -2127,6 +2127,19 @@ test('a picture sent with only its own mark in the box goes without the words [I
   expect(submit.mock.calls[0]![2]).toHaveLength(1);
 });
 
+test('a new conversation started with a picture alone is titled after its file, not after its mark', async ({ app: _app }) => {
+  await openDraft();
+  input().focus();
+  input().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  paste(pngFile('pic2.png'));
+  await waitFor(() => input().value === '[Image 1] ' && loaded());
+  const calls = vi.spyOn(store.client!, 'call');
+  press('Enter');
+  await waitFor(() => calls.mock.calls.some(([method]) => method === 'threads.create'));
+  const [, params] = calls.mock.calls.find(([method]) => method === 'threads.create')!;
+  expect((params as { title?: string }).title).toBe('pic2.png');
+});
+
 test('a click on an image name in a box without the focus opens its preview and leaves the caret in the box', async ({ app: _app }) => {
   await store.open('t-trace');
   paste(pngFile('pic2.png'));

@@ -424,7 +424,8 @@ export class Composer {
     if (projectId === null || !current() || s.draft !== draft) return null;
     const composer = this.composerStates[DRAFT_STASH_KEY];
     const overlap = s.core?.features?.draftPreparation === true;
-    const created = await this.createDraftThread(projectId, prompt, choice, draft, {
+    // A message of pictures alone names its thread after the first file, never "[Image 1]" or nothing.
+    const created = await this.createDraftThread(projectId, prompt.trim() ? prompt : attachments.find(attachment => attachment.name)?.name ?? '', choice, draft, {
       ...(reservation ? { preparationId: reservation.preparationId } : {}),
       ...(overlap ? { subscribe: true } : {})
     });

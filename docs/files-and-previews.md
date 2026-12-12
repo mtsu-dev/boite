@@ -13,6 +13,9 @@ page shows what each looks like and where its limits are.
 2. Remove any file you added by mistake before you send.
 3. Send the message.
 
+A picture you sent shows its file name under it in the message, and a new
+conversation you start with pictures alone is first titled after the first one.
+
 A file you upload weighs at most 5 MB once Boite has shrunk any image, and one
 message holds at most 50 files and 10 MB in all. A PDF you attached shows its
 preview in the message, as one the agent sends: click its name or Preview. Some agents take no images: the
