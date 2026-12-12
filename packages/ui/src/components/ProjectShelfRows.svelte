@@ -324,6 +324,8 @@
     padding: 0 0 2px;
   }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    /* The row's own tap, a finger's height as the buttons beside it. */
+    .main { min-height: var(--touch-target); }
     .counter {
       min-width: var(--touch-target);
       min-height: var(--touch-target);
