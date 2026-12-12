@@ -2571,6 +2571,21 @@ test('switching from audio to a text model keeps the recorded note as a playable
   expect(store.openThread!.model).toBe('pi-demo');
 });
 
+test('changing the model keeps the same microphone, so a note being recorded survives the switch', async ({ app: _app }) => {
+  await openDraft();
+  const account = store.accountsOf('codex')[0]!;
+  await store.probeModels('codex', account.id);
+  store.draftChoice = { ...store.defaultChoice()!, providerId: 'codex', accountId: account.id, model: 'codex-demo', effort: null };
+  await waitFor(() => document.querySelector('[data-mode=note]:enabled') !== null);
+  const microphone = query('[data-testid=dictation]');
+  const other = store.accountsOf('pi')[0]!;
+  await store.probeModels('pi', other.id);
+  store.draftChoice = { ...store.draftChoice!, providerId: 'pi', accountId: other.id, model: 'pi-demo', effort: null };
+  await waitFor(() => document.querySelector('[data-mode=dictation]:enabled') !== null);
+  // A remount would dispose a recording in progress without attaching it.
+  expect(query('[data-testid=dictation]')).toBe(microphone);
+});
+
 test('switching a draft to a text-only pi model blocks its image but keeps file attachments', async ({ app: _app }) => {
   await openDraft();
   const account = store.accounts.find(entry => entry.providerId === 'pi')!;
