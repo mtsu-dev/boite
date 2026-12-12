@@ -195,7 +195,8 @@ test('a subagent opens in the chat, and a step run by one subagent shows its tas
   const shown = await show({ delayMs: 0, delegationDemo: true });
   const { store } = shown;
   try {
-    document.querySelector<HTMLButtonElement>('[data-agent-id=t-team-done]')!.click();
+    // The whole row is the button: its time, at the right edge, opens the child as its title does.
+    document.querySelector<HTMLElement>('[data-agent-id=t-team-done] [data-testid=agent-elapsed]')!.click();
     await settle();
     expect(store.openThread?.id).toBe('t-team-done');
     expect(store.openThread?.parentThreadId).toBe('t-trace');
