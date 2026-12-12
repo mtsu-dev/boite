@@ -25,6 +25,9 @@
   /** The machine's home folder, where a browse with no path starts. */
   let home: string | null = null;
   let revision = 0;
+  let following: ReturnType<typeof setTimeout> | undefined;
+  const FOLLOW_MS = 350;
+  $effect(() => () => clearTimeout(following));
   let target = $state<Store>();
   const selected = $derived(target ?? store);
   const available = $derived(workspace.machinesOr(store));
@@ -47,7 +50,9 @@
     });
   });
 
-  async function browse(target?: string) {
+  /** Lists the folder; `quiet` is the list following the field: no busy state, no refusal, the field left as typed. */
+  async function browse(target?: string, quiet = false) {
+    clearTimeout(following);
     // A machine too old to take a device's project would refuse its browse too: say why, without asking it.
     if (!selected.addsProjects) { busy = false; error = strings.firstRun.deviceOlderCore; return; }
     const request = ++revision;
@@ -55,8 +60,7 @@
     const client = owner.client;
     const clientGeneration = owner.clientGeneration;
     const current = () => request === revision && selected === owner && client === owner.client && clientGeneration === owner.clientGeneration && store.projectPickerOpen;
-    busy = true;
-    error = '';
+    if (!quiet) { busy = true; error = ''; }
     const asked = path;
     try {
       const result = await owner.browseProjects(target);
@@ -64,21 +68,24 @@
       if (target === undefined) home = result.path;
       // A path typed while the folder loaded is the user's: the listing does not overwrite it.
       if (path !== asked) return;
-      path = result.path; parent = result.parent; directories = result.directories;
+      if (!quiet) path = result.path;
+      parent = result.parent; directories = result.directories;
     } catch (failure) {
-      if (current()) error = errorText(failure);
+      // A path half typed is often no folder yet: the list stays where it was until Return asks for it.
+      if (current() && !quiet) error = errorText(failure);
     } finally { if (current()) busy = false; }
   }
   $effect(() => { if (overlay.open) return mobileOverlay(close); });
   function close() {
     ++revision;
+    clearTimeout(following);
     store.projectPickerOpen = false;
   }
   async function machine(id: string) {
     if (id === 'manage') { close(); store.showSettings('machines'); return; }
     const next = available.find(m => m.id === id)?.store;
     if (!next || next === selected) return;
-    ++revision; target = next; busy = true; error = ''; directories = []; path = ''; parent = null; home = null;
+    ++revision; clearTimeout(following); target = next; busy = true; error = ''; directories = []; path = ''; parent = null; home = null;
     if (next.connection !== 'ready') { busy = false; error = strings.connection.unavailable; return; }
     await browse();
   }
@@ -127,6 +134,10 @@
   /** A refusal named the path that was there: a new path is not refused yet. Why the machine cannot add at all stays. */
   function edited() {
     if (selected.addsProjects && selected.connection === 'ready') error = '';
+    // The list follows a typed folder once typing pauses, so what Add takes is what the list shows.
+    clearTimeout(following);
+    const typed = path.trim();
+    if (typed && selected.addsProjects && selected.connection === 'ready') following = setTimeout(() => void browse(typed, true), FOLLOW_MS);
   }
   function keydown(event: KeyboardEvent) {
     // The confirm over this dialog answers its own keys.

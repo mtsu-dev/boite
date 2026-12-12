@@ -127,6 +127,8 @@ A project is the folder an agent works in.
 - Under the message box, Work in a folder of mine opens the same folder
   dialog.
 - On a phone, add a project from the project picker.
+- In the folder dialog, type a path and the list below follows it once you
+  pause; Return goes there and says why if it cannot.
 
 ## Send your first message
 

@@ -125,6 +125,26 @@ test('a path typed while the first folder loads stays when the listing arrives',
   expect(input.value).toBe('D:\\work\\typed-first');
 });
 
+test('a typed folder takes the list there once typing pauses, and a path that lists nothing keeps the list without a refusal', async ({ createStore }) => {
+  const { store, client } = createStore();
+  store.attach(client); await store.connect();
+  workspace.machines = [{ id: 'machine-a', label: 'Machine A', store }]; workspace.active = store;
+  store.projectPickerOpen = true;
+  component = mount(ProjectPicker, { target: document.body, props: { store } }); await settle();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=project-path]')!;
+  const listed = () => [...document.querySelectorAll('[data-testid=project-picker] .folders .folder')].map(row => row.textContent?.trim());
+  const alert = () => document.querySelector('[data-testid=project-picker] [role=alert]')?.textContent ?? null;
+  await vi.waitFor(() => expect(listed()).toContain('boite'));
+  input.value = '/workspace/boite'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  // No Return: the list follows the field by itself, and the field keeps what was typed.
+  await vi.waitFor(() => expect(listed()).not.toContain('boite'));
+  expect(input.value).toBe('/workspace/boite');
+  input.value = '/missing/fold'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  await new Promise(done => setTimeout(done, 600)); await settle();
+  expect(alert()).toBeNull();
+  expect(input.value).toBe('/missing/fold');
+});
+
 test('Tab returns focus to the project dialog when its container or the page has focus', async ({ createStore }) => {
   const outside = document.createElement('button');
   document.body.append(outside);
