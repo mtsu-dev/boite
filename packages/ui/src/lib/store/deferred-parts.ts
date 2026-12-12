@@ -25,8 +25,8 @@ interface ToolConsumers {
 
 /**
  * What a page leaves folded on the core until the reader opens it: a call's
- * output (its input and documents too on a core with `deferredToolParts`) and
- * an attachment's bytes. Duplicate requests share one fetch. Disclosures pin
+ * output (its input and documents too on a core with `deferredToolParts`), an
+ * attachment's bytes and the rest of a finished reasoning step. Duplicate requests share one fetch. Disclosures pin
  * fetched tool fields until their last body closes; leaving the thread also
  * invalidates pending reads from the old visit.
  */
@@ -177,6 +177,49 @@ export class DeferredParts {
       return data;
     }).finally(() => { if (this.#attachments.get(key)?.promise === promise) this.#attachments.delete(key); });
     this.#attachments.set(key, { client, visit, promise });
+    return promise;
+  }
+
+  readonly #thoughts = new Map<string, { client: NonNullable<StoreContext['client']>; generation: number; visit: number; promise: Promise<void> }>();
+
+  /**
+   * The whole text of a reasoning step its page sent as a preview
+   * (`compactThinking`), in every copy, shared by duplicate opens. It stays
+   * while the thread is open: unlike a tool's output, it is what the fold
+   * scrolls through. The page kept after leaving is cut back to its preview.
+   * A text that does not extend the preview is another step's: it is dropped.
+   */
+  thinking(threadId: ThreadId, messageId: MessageId, partIndex: number): Promise<void> {
+    const client = this.ctx.client;
+    if (!client) return Promise.reject(new Error(strings.connection.unavailable));
+    const visit = this.#visit, generation = this.ctx.clientGeneration;
+    const key = JSON.stringify([threadId, messageId, partIndex]);
+    const held = this.#thoughts.get(key);
+    if (held?.client === client && held.generation === generation && held.visit === visit) return held.promise;
+    // Every core that sends previews has the method: the history-page fallback is a net for a preview held
+    // in a cache across a core downgrade.
+    const promise = client.call('messages.thinking', { threadId, messageId, partIndex }).catch(async error => {
+      if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.MethodNotFound) throw error;
+      const message = await fullMessage(client, this.threads.threadSnapshots(threadId), threadId, messageId, () => this.ctx.client === client && visit === this.#visit);
+      if (!this.ctx.currentClient(client, generation) || visit !== this.#visit) return null;
+      const part = message?.parts[partIndex];
+      if (part?.type !== 'thinking') throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `part ${partIndex} of message ${messageId} is not reasoning` });
+      return { text: part.text };
+    }).then((full): Promise<void> | void => {
+      if (this.#visit !== visit) return;
+      // A reconnect dropped this answer while the step stays open: read it from the new client.
+      if (!full || !this.ctx.currentClient(client, generation)) return this.thinking(threadId, messageId, partIndex);
+      let drifted = false;
+      for (const message of this.threads.messages(threadId, messageId)) {
+        const part = message.parts[partIndex];
+        if (part?.type !== 'thinking' || !part.textDeferred) continue;
+        if (!full.text.startsWith(part.text)) { drifted = true; continue; }
+        part.text = full.text; delete part.textDeferred; delete part.title;
+      }
+      // The core's text no longer continues the preview: say so rather than show it as whole.
+      if (drifted) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `part ${partIndex} of message ${messageId} no longer matches its preview` });
+    }).finally(() => { if (this.#thoughts.get(key)?.promise === promise) this.#thoughts.delete(key); });
+    this.#thoughts.set(key, { client, generation, visit, promise });
     return promise;
   }
 }

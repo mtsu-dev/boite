@@ -23,9 +23,12 @@ function channelsRule<M extends 'threads.subscribe' | 'threads.get'>(params: unk
 }
 
 function checkProjectionFlags(params: unknown, allowFullText: boolean): { field: string; message: string } | null {
-  const input = (params ?? null) as { fullText?: unknown; omitThinking?: unknown; omitTools?: unknown } | null;
+  const input = (params ?? null) as { fullText?: unknown; compactThinking?: unknown; omitThinking?: unknown; omitTools?: unknown } | null;
   if (allowFullText && input?.fullText !== undefined && typeof input.fullText !== 'boolean') {
     return { field: 'fullText', message: 'fullText must be a boolean' };
+  }
+  if (input?.compactThinking !== undefined && typeof input.compactThinking !== 'boolean') {
+    return { field: 'compactThinking', message: 'compactThinking must be a boolean' };
   }
   if (input?.omitThinking !== undefined && typeof input.omitThinking !== 'boolean') {
     return { field: 'omitThinking', message: 'omitThinking must be a boolean' };
@@ -81,9 +84,24 @@ const RPC_PARAMS: { readonly [M in RpcMethodName]?: (params: unknown) => RpcPara
     const problem = presenceParamsProblem(params);
     return problem ? { ok: false, ...problem } : { ok: true, params: params as RpcMethods['presence.set']['params'] };
   },
+  'announcements.translate': params => {
+    const value = params as { version?: unknown; locale?: unknown } | null;
+    if (typeof value?.version !== 'string' || !value.version || value.version.length > 80) {
+      return { ok: false, field: 'version', message: 'announcements.translate: version must name an installed version' };
+    }
+    if (value.locale !== 'fr') return { ok: false, field: 'locale', message: 'announcements.translate: locale must be fr' };
+    return { ok: true, params: { version: value.version, locale: value.locale } };
+  },
   'announcements.markRead': params => {
     const problem = markReadProblem(params);
     return problem ? { ok: false, ...problem } : { ok: true, params: params as RpcMethods['announcements.markRead']['params'] };
+  },
+  'messages.thinking': params => {
+    const partIndex = (params as { partIndex?: unknown } | null)?.partIndex;
+    if (typeof partIndex !== 'number' || !Number.isSafeInteger(partIndex) || partIndex < 0) {
+      return { ok: false, field: 'partIndex', message: 'messages.thinking.partIndex: expected a whole number from 0 up, the index of the part in its message' };
+    }
+    return { ok: true, params: params as RpcMethods['messages.thinking']['params'] };
   },
   'messages.toolPart': params => {
     const diffsOnly = (params as { diffsOnly?: unknown } | null)?.diffsOnly;

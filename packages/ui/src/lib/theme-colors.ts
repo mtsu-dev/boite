@@ -36,7 +36,7 @@ export function readPalette(mode = colorMode()): Palette {
   return saved ? { ...saved, accent: saved.accent ?? accentHex(hue()) } : presetPalette('default', mode);
 }
 export function hasCustomColors(mode = colorMode()): boolean { return !!state()[mode]; }
-const TOKEN_NAMES = ['--color-background', '--color-frame', '--color-surface-2', '--color-foreground', '--color-on-foreground', '--color-accent', '--color-accent-ink', '--color-reasoning-on', '--accent-hue', '--color-danger-hover', '--color-on-danger', ...Object.values(detailTokens)];
+const TOKEN_NAMES = ['--color-background', '--color-frame', '--color-surface-2', '--color-foreground', '--color-on-foreground', '--color-accent', '--color-accent-ink', '--color-reasoning-on', '--accent-hue', '--color-danger-hover', '--color-on-danger', '--color-on-live', ...Object.values(detailTokens)];
 export function applyColors(mode = colorMode()): void {
   const root = document.documentElement;
   for (const name of TOKEN_NAMES) root.style.removeProperty(name);

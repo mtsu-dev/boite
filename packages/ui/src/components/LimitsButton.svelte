@@ -17,9 +17,9 @@
   /**
    * The limits in the rail's foot, above Settings: one glyph that says nothing
    * until there is something to act on or to wait for (`limitsNotice`). Quiet,
-   * the gauge. Running low, a ring of what the best account has left and an
-   * amber dot. Out, a red ring that fills as the first account's return comes
-   * near, a red dot and the time left beside it. The sentence is the rail's
+   * the gauge. Running low, a ring of what the best account has left.
+   * Out, a red ring that fills as the first account's return comes near and
+   * the time left beside it. A red dot only for use outside Douane. The sentence is the rail's
    * name card; a click opens the glance; a right click hides it, like the
    * other list controls (`sidebar.limits`).
    */
@@ -124,11 +124,10 @@
           <circle class="track" cx="12" cy="12" r={RADIUS} />
           <circle class="arc" cx="12" cy="12" r={RADIUS} stroke-dasharray={`${CIRCLE * share} ${CIRCLE}`} />
         </svg>
-        <span class="dot" aria-hidden="true"></span>
       {:else}
         <Gauge size={19} strokeWidth={1.75} aria-hidden="true" />
-        {#if leak}<span class="dot" aria-hidden="true" data-testid="limits-leak"></span>{/if}
       {/if}
+      {#if leak}<span class="dot" aria-hidden="true" data-testid="limits-leak"></span>{/if}
     </span>
     {#if left}<span class="countdown" aria-hidden="true" data-testid="limits-countdown">{left}</span>{/if}
   </Menu>
@@ -150,9 +149,7 @@
   .limits.low .arc { stroke: var(--color-caution); }
   .limits.out .arc { stroke: var(--color-danger); }
   /* On the glyph's shoulder, not the button's corner: the button's hover fill and focus ring stay clear of it. */
-  .dot { position: absolute; width: 7px; height: 7px; right: -3px; top: -2px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2px var(--color-frame); }
-  .limits.low .dot { background: var(--color-caution); }
-  .limits.out .dot, .limits.leak .dot { background: var(--color-danger); }
+  .dot { position: absolute; width: 7px; height: 7px; right: -3px; top: -2px; border-radius: 50%; background: var(--color-danger); box-shadow: 0 0 0 2px var(--color-frame); }
   /* The time left, beside the ring: the one figure worth reading without a hover. */
   .countdown { color: var(--color-danger); font-size: var(--foot-figure, var(--text-xs)); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none; }
   @media (prefers-reduced-motion: reduce) { .ring .arc { transition: none; } }

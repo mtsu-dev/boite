@@ -53,8 +53,8 @@
  * as the desktop does. It holds no secret, only what the file says and where
  * it lies; no RPC changes it, only an administrator editing the file.
  * announcements.list and announcements.markRead reach paired devices: the
- * text is the Boite team's public file, and a phone must be able to clear its
- * own unread dot. Marking read writes only the list of read ids; the fetch
+ * text comes from public news and installed release notes. A phone can clear
+ * its unread dot and undo hiding a note. Only read marks change. The fetch
  * itself follows the core's admin policy whoever asks.
  */
 

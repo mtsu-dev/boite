@@ -4,10 +4,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { LIMIT_SWITCH_NO_QUOTA, type MessagePart, type PermissionMode, type QuotaReading, type RpcEvents, type Settings } from '@boite/contracts';
+import { LIMIT_SWITCH_NO_QUOTA, type FileAttachment, type MessagePart, type PermissionMode, type QuotaReading, type RpcEvents, type Settings } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { getDriver, probedModelsOf } from '../src/drivers/index.ts';
+import { toolFreeInference } from '../src/drivers/tool-free.ts';
+import { profileFor } from '../src/providers/resolve.ts';
 import { readCodexQuota } from '../src/drivers/codex.ts';
 import { codexQuotaDetails, codexQuotaReading } from '../src/quota-details.ts';
 import { consumeCodexReset } from '../src/drivers/codex/models.ts';
@@ -33,7 +35,7 @@ import { thrown } from './settle.ts';
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_LOGIN_EMAIL', 'CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS', 'CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_COMPACT', 'CODEX_FAKE_RESUMED_MODEL'];
+const FAKE_SWITCHES = ['CODEX_FAKE_LOGIN_EMAIL', 'CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS', 'CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_COMPACT', 'CODEX_FAKE_RESUMED_MODEL', 'CODEX_FAKE_MODALITIES'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -137,6 +139,68 @@ test('coordination steers the current Codex turn without creating a user turn', 
 });
 
 let harness: TestCore | null = null;
+
+/** A short WAV header and silence: what the composer uploads for a recorded sound. */
+const WAV = Buffer.concat([Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1'), Buffer.alloc(28)]).toString('base64');
+
+/** A thread on `model`, after the probe that lists the server's models, as the picker does. */
+async function hearingThread(model: string): Promise<{ client: CoreClient; threadId: string }> {
+  process.env['CODEX_FAKE_MODALITIES'] = JSON.stringify({ 'fake-smart': ['text', 'image', 'audio'] });
+  const client = await startCore();
+  const { projectId, accountId } = await codexAccount(client);
+  const probed = await client.call('providers.probe', { providerId: 'codex-fake', accountId });
+  expect(probed.models.find(entry => entry.id === 'fake-smart')?.media).toEqual(['audio']);
+  expect(probed.models.find(entry => entry.id === 'fake-fast')?.media).toBeUndefined();
+  const thread = await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'codex sound', model });
+  await keepTitle(client, thread.id);
+  await client.call('threads.subscribe', { threadId: thread.id });
+  return { client, threadId: thread.id };
+}
+
+async function soundTurn(client: CoreClient, threadId: string, prompt: string, sound: FileAttachment): Promise<string> {
+  const finished = client.next('turn.finished', turn => turn.threadId === threadId, 20000);
+  await client.call('turns.start', { threadId, prompt, attachments: [sound] });
+  return (await finished).status;
+}
+
+function localAudioPaths(): string[] {
+  return fakeLog().split('\n').filter(line => line.startsWith('localAudio ')).map(line => line.slice('localAudio '.length));
+}
+
+test('a sound goes to a Codex model that hears it as localAudio, beside its file line; a model that does not gets the file only', async () => {
+  const { client, threadId } = await hearingThread('fake-smart');
+  const sound = { kind: 'file' as const, mimeType: 'audio/wav', name: 'note.wav', data: WAV };
+  expect(await soundTurn(client, threadId, 'what do you hear', sound)).toBe('done');
+  const [path] = localAudioPaths();
+  expect(localAudioPaths()).toHaveLength(1);
+  expect(readFileSync(path!).toString('base64')).toBe(WAV);
+  const prompt = harness!.core.journal.listMessages(threadId).filter(m => m.role === 'assistant').flatMap(m => m.parts)
+    .flatMap(part => part.type === 'text' ? [part.text] : []).join('');
+  expect(prompt).toContain(JSON.stringify({ name: 'note.wav', path, mimeType: 'audio/wav', bytes: Buffer.from(WAV, 'base64').length, sentAs: 'audio' }));
+
+  // The same sound to a model whose catalog lists no audio: a file line only, which any model reads with its tools.
+  await client.call('threads.update', { threadId, model: 'fake-fast' });
+  expect(await soundTurn(client, threadId, 'and now', sound)).toBe('done');
+  expect(localAudioPaths()).toHaveLength(1);
+  const after = harness!.core.journal.listMessages(threadId).filter(m => m.role === 'assistant').at(-1)!.parts
+    .flatMap(part => part.type === 'text' ? [part.text] : []).join('');
+  expect(after).toContain('"name":"note.wav"');
+  expect(after).not.toContain('sentAs');
+});
+
+test('a sound sent while a Codex turn runs steers it as localAudio when the model hears it', async () => {
+  const { client, threadId } = await hearingThread('fake-smart');
+  await client.call('turns.start', { threadId, prompt: '[slow] Listen for the cue' });
+  await waitFor(() => fakeLog().includes('waiting for interrupt'));
+  const turn = harness!.core.journal.listTurns(threadId)[0]!;
+  expect(await client.call('turns.steer', { threadId, turnId: turn.id, prompt: 'This is the cue',
+    attachments: [{ kind: 'file', mimeType: 'audio/wav', data: WAV, name: 'cue.wav' }], clientRequestId: 'codex_steer_sound' })).toEqual({ accepted: true });
+  expect(fakeLog()).toContain('turn/steer codex-fake-turn-1 This is the cue');
+  const [path] = localAudioPaths();
+  expect(localAudioPaths()).toHaveLength(1);
+  expect(readFileSync(path!).toString('base64')).toBe(WAV);
+  await client.call('turns.stop', { threadId });
+});
 
 test('permission changes restart the active native turn immediately inside the same Boite turn', async () => {
   const { client, threadId } = await startThread(undefined, 'bypassPermissions');
@@ -2681,6 +2745,26 @@ describe('codex driver', () => {
     expect(fakeLog()).toContain('thread/start approvalPolicy=on-request sandbox=workspace-write model=');
     expect(fakeLog()).toContain('turn/start model= effort=');
     expect(fakeLog()).not.toContain('model=default');
+  });
+
+  test('version note translation leaves out project instructions and tools even when the profile enables the shell', async () => {
+    const client = await startCore();
+    const { accountId } = await codexAccount(client);
+    const { core } = harness!;
+    const providerId = 'codex-fake';
+    profileFor(core.providers.require(providerId))!.launch!.args!.push('--enable', 'shell_tool');
+    const spawn = spyOn(core.procs, 'spawnChild');
+    try {
+      await toolFreeInference(core, { providerId, accountId, model: 'gpt-6-luna', effort: 'low' },
+        'Translate the note', AbortSignal.timeout(10_000), 'version-note');
+      const args = spawn.mock.calls.find(([id]) => id.startsWith('version-note-inference:'))?.[2];
+      expect(args).toContain('features.shell_tool=false');
+      expect(args?.join(' ')).toContain('--disable shell_tool');
+      expect(args).toContain('project_doc_max_bytes=0');
+      expect(args).toContain('web_search="disabled"');
+    } finally {
+      spawn.mockRestore();
+    }
   });
 
   test('the first turn is titled on an ephemeral read-only thread, on the small model at low effort, with no MCP server, hook or plugin', async () => {

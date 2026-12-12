@@ -270,4 +270,39 @@ live('codex app-server driver, live', () => {
     },
     TURN_TIMEOUT_MS + 30_000,
   );
+
+  // A spoken recording and a word it says: `BOITE_E2E_CODEX_AUDIO=<file.wav>` and `BOITE_E2E_CODEX_AUDIO_WORD=<word>`.
+  const recording = process.env['BOITE_E2E_CODEX_AUDIO'];
+  const word = process.env['BOITE_E2E_CODEX_AUDIO_WORD']?.toLowerCase();
+  test.skipIf(!recording || !word)(
+    'a model that hears sound answers from an attached recording',
+    async () => {
+      const client = await harness.connect();
+      await client.call('settings.set', { warmProcessMinutes: 0 });
+      const project = await client.call('projects.add', { path: projectDir, name: 'live codex sound' });
+      const account = (await client.call('accounts.list', {})).find(entry => entry.providerId === 'codex' && entry.label === 'Default');
+      if (account === undefined) throw new Error('no default codex account on this machine');
+      const probe = await client.call('providers.probe', { providerId: 'codex', accountId: account.id });
+      const model = probe.models.find(entry => entry.media?.includes('audio'));
+      if (model === undefined) throw new Error(`no model of this login hears sound: ${probe.models.map(entry => entry.id).join(', ')}`);
+      const thread = await client.call('threads.create', {
+        projectId: project.id, providerId: 'codex', accountId: account.id, title: 'live Codex sound',
+        model: model.id, ...(model.effort?.levels.some(level => level.id === 'low') ? { effort: 'low' } : {}), permissionMode: 'dontAsk',
+      });
+      await client.call('threads.subscribe', { threadId: thread.id });
+      const finished = client.next('turn.finished', turn => turn.threadId === thread.id, TURN_TIMEOUT_MS);
+      await client.call('turns.start', {
+        threadId: thread.id,
+        prompt: 'Listen to the attached recording and write down exactly what the voice says. Do not run any command.',
+        attachments: [{ kind: 'file', mimeType: 'audio/wav', name: 'recording.wav', data: readFileSync(recording!).toString('base64') }],
+      });
+      const done = await finished;
+      expect(done.error).toBeNull();
+      expect(done.status).toBe('done');
+      const answer = assistantText(harness.core.journal.listMessages(thread.id));
+      console.info('Codex sound proof:', JSON.stringify({ model: model.id, media: model.media, answer }));
+      expect(answer.toLowerCase()).toContain(word!);
+    },
+    TURN_TIMEOUT_MS + 30_000,
+  );
 });
