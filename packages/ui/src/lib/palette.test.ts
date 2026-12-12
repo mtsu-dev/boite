@@ -150,6 +150,22 @@ describe('paletteSections', () => {
     expect(sections.map((section) => section.id)).toEqual(['command', 'running']);
   });
 
+  test('at an equal match a query puts a conversation before the threads it handed work to, however recent', () => {
+    // A council's salon and its members' threads: the members' prompts came after the salon was made.
+    const row = (id: string, at: number, title: string, parent?: string): PaletteItem => ({
+      id, kind: 'thread', label: title, section: 'finished', at,
+      fields: [{ field: 'title', text: title }, ...(parent ? [{ field: 'parent' as const, text: parent }] : [])]
+    });
+    const rows = [
+      row('salon', 10, 'Council · Review the checkout flow'),
+      row('member-1', 11, 'Council · Echo · Review the checkout flow', 'Echo: hello'),
+      row('member-2', 12, 'Council · Echo 2 · Review the checkout flow', 'Echo: hello')
+    ];
+    expect(paletteSections('council', rows)[0]!.items.map((item) => item.id)).toEqual(['salon', 'member-2', 'member-1']);
+    // Nothing typed, the list stays most recent first.
+    expect(paletteSections('', rows)[0]!.items.map((item) => item.id)).toEqual(['member-2', 'member-1', 'salon']);
+  });
+
   test('a group is cut at its cap, so a long one never pushes the next out', () => {
     const many = Array.from({ length: 20 }, (_, n) => thread(`r${n}`, 'running', n));
     const sections = paletteSections('', [...many, thread('f', 'finished', 1)]);

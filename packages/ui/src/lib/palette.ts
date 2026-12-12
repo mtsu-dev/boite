@@ -181,6 +181,11 @@ export const RESTING_ROWS: Readonly<Record<string, number>> = { running: 8, fini
 /** The most rows a heading holds under a query, so no group pushes the ones after it out of reach. */
 export const MATCHED_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 8, done: 6, archived: 6, project: 6, file: 6, machine: 6, [BOTS_SECTION]: 6, [THEME_SECTION]: 8 };
 
+/** A thread row that names the conversation which started it. */
+function handedOut(item: PaletteItem): boolean {
+  return item.fields?.some((field) => field.field === 'parent') ?? false;
+}
+
 /**
  * The palette's list: threads at work, then finished, done and archived ones, then the projects, the bots and the
  * commands. A thread group runs most recent first until a query orders its threads by match quality.
@@ -202,8 +207,10 @@ export function paletteSections(query: string, items: readonly PaletteItem[]): P
   for (const id of [...SECTION_ORDER, ...[...sections.keys()].filter((key) => !SECTION_ORDER.includes(key))]) {
     const section = sections.get(id);
     if (!section) continue;
+    // At an equal match, a conversation comes before the threads it handed work to (its subagents, a council's
+    // members): their prompts are newer than it, and the row to open is the one they report to.
     if (section.kind === 'thread') section.rows.sort((a, b) =>
-      (typed && a.item.fields && b.item.fields ? b.score - a.score : 0)
+      (typed && a.item.fields && b.item.fields ? b.score - a.score || Number(handedOut(a.item)) - Number(handedOut(b.item)) : 0)
       || (b.item.at ?? 0) - (a.item.at ?? 0) || a.order - b.order);
     else section.rows.sort((a, b) => b.score - a.score || a.order - b.order);
     const rows = section.rows.slice(0, caps[id] ?? PALETTE_LIMIT).map((row) => row.item);
