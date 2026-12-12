@@ -103,9 +103,15 @@
   /** A double click opens the thread and hands the keyboard to its message box: what is typed next goes there, never into the title.
       Rename stays in the row menu, the header and F2 on the row. */
   async function openToWrite() {
-    await workspace.select(owner, thread.id);
+    const opening = workspace.select(owner, thread.id);
+    // The thread on screen, or a visit the open painted at once, takes the keys now: the open's round trip
+    // can take seconds, and what was typed meanwhile went to the row and was lost.
     await tick();
-    focusComposer();
+    if (open) focusComposer();
+    await opening;
+    await tick();
+    const at = document.activeElement;
+    if (!at || at === document.body || at === row) focusComposer();
   }
   /** When a character was last typed on the row: a space right after it is more typing (a rename just left), not a press. */
   let typedAt = Number.NEGATIVE_INFINITY;
