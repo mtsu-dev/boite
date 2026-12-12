@@ -68,10 +68,10 @@
 .agent-head.compact .agent-head-identity { flex: 0 1 auto; height: var(--control); margin-left: -6px; padding: 0 6px; border-radius: var(--radius-md); }
 .agent-head.compact .agent-head-actions { margin-left: auto; }
 .agent-head.compact .agent-head-text strong { font-size: inherit; font-weight: 550; }
-/* In the window's top bar the live line follows the name on its one row, and gives way first. */
+/* In the window's top bar the live line follows the name on its one row, and gives way first: it shrinks to nothing before the name is cut. */
 .agent-head.compact .agent-head-text { display: flex; align-items: center; gap: 10px; }
 .agent-head.compact .agent-head-name { flex: 0 1 auto; min-width: 0; }
-.agent-head.compact .agent-live { flex: 1 1 auto; font-size: var(--text-xs); }
+.agent-head.compact .agent-live { flex: 1 10000 auto; font-size: var(--text-xs); }
 /* The view menu's chevron beside the name, as a thread title's (ThreadHeader.svelte). */
 .agent-head-menu { display: flex; flex: none; }
 .agent-head-menu .trigger { min-width: 32px; min-height: 32px; justify-content: center; }
