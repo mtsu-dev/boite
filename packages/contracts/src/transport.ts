@@ -29,7 +29,7 @@ export interface TransportOptions {
   /**
    * Finished reasoning past `THINKING_INLINE_CHARS` as its first words, read
    * with `messages.thinking`. A streaming message keeps its reasoning whole:
-   * its deltas append to it.
+   * its deltas append to it. Ignored with `omitTools`, which renumbers parts.
    */
   compactThinking?: boolean;
   /** Strip thinking text so unchecked reasoning does not consume the frame budget. */
@@ -72,7 +72,10 @@ function previewThinking(message: Message): Message {
   const parts = message.parts.map(part => {
     if (part.type !== 'thinking') return part;
     const next = previewThinkingPart(part);
-    if (next !== part) changed = true;
+    if (next === part) return part;
+    // Wide characters can make the preview and its title outweigh the step: it then comes whole.
+    if (utf8Bytes(next.text) + utf8Bytes(next.title ?? '') >= utf8Bytes(part.text)) return part;
+    changed = true;
     return next;
   });
   return changed ? { ...message, parts } : message;
@@ -95,7 +98,9 @@ function toolParts(message: Message, options: { inputs: boolean; strict: boolean
 }
 
 function project(message: Message, options: TransportOptions, strict: boolean, previews?: ImagePreviews): Message {
-  const withoutThinking = options.omitThinking ? omitThinkingParts(message) : options.compactThinking ? previewThinking(message) : message;
+  const withoutThinking = options.omitThinking ? omitThinkingParts(message)
+    // Dropping tools renumbers parts, and `messages.thinking` reads a stored part by its number: reasoning then comes whole.
+    : options.compactThinking && !options.omitTools ? previewThinking(message) : message;
   const base = options.omitTools ? omitToolParts(withoutThinking, options.omitTools) : withoutThinking;
   // A page is history: its cards are drawn folded.
   const tools = options.compactTools || options.compactToolParts

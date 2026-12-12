@@ -698,7 +698,8 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveR
    * `compactThinking` sends each finished reasoning step of a page past
    * `THINKING_INLINE_CHARS` as its first words with `textDeferred` and its
    * `title`; it needs `features.deferredThinking`. A streaming message keeps
-   * its reasoning whole, and live events always carry it whole.
+   * its reasoning whole, and live events always carry it whole; so does a
+   * step whose preview would weigh as much, and every step under `omitTools`.
    *
    * `maxBytes` lowers the page's byte budget below `MESSAGE_PAGE_MAX_BYTES`,
    * counted as the client receives the messages: a first visit asks for what

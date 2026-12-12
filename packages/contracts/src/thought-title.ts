@@ -141,20 +141,25 @@ export const THINKING_PREVIEW_CHARS = 200;
  */
 export const THINKING_INLINE_CHARS = 2 * THINKING_PREVIEW_CHARS;
 
+/** `text` cut to at most `end` code units, never through a surrogate pair, flattened: a slice can retain the whole text in V8. */
+function head(text: string, end: number): string {
+  if (text.length <= end) return text;
+  if ((text.charCodeAt(end - 1) & 0xfc00) === 0xd800) end -= 1;
+  return text.slice(0, end).split('').join('');
+}
+
 /**
  * One finished reasoning step as a page sends it: its first words, cut at a
  * space when one falls in the last fifth, with `textDeferred` and the title
- * its folded line reads from the whole text. `messages.thinking` hands the
- * whole text back when the step opens. Short steps come as they are.
+ * its folded line reads from the whole text, both at most
+ * `THINKING_PREVIEW_CHARS` long. `messages.thinking` hands the whole text back
+ * when the step opens. Short steps come as they are.
  */
 export function previewThinkingPart(part: ThinkingPart): ThinkingPart {
   if (part.textDeferred || part.text.length <= THINKING_INLINE_CHARS) return part;
-  let end = THINKING_PREVIEW_CHARS;
-  const space = part.text.lastIndexOf(' ', end);
-  if (space >= end * 0.8) end = space;
-  // Never half a surrogate pair.
-  else if ((part.text.charCodeAt(end - 1) & 0xfc00) === 0xd800) end -= 1;
-  // A slice can retain the whole text in V8: flatten the preview a reading cache keeps.
-  const text = part.text.slice(0, end).split('').join('');
-  return { ...part, text, textDeferred: true, title: thoughtTitle(part.text) };
+  const space = part.text.lastIndexOf(' ', THINKING_PREVIEW_CHARS);
+  const text = head(part.text, space >= THINKING_PREVIEW_CHARS * 0.8 ? space : THINKING_PREVIEW_CHARS);
+  // A folded line shows one line: a title past the preview's length would only add weight.
+  const title = thoughtTitle(part.text);
+  return { ...part, text, textDeferred: true, title: title === null ? null : head(title, THINKING_PREVIEW_CHARS) };
 }

@@ -447,4 +447,24 @@ describe('deferred reasoning', () => {
     expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_live', partIndex: -1 }))).toThrow(/partIndex/);
     expect(await thrown(client.call('threads.get', { threadId, compactThinking: 'yes' as never }))).toThrow(/compactThinking/);
   });
+
+  test('a preview never outweighs its step, and a page that drops tools keeps reasoning whole so its part numbers hold', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    // One long sentence with no heading: its title is the whole step.
+    const sentence: MessagePart = { type: 'thinking', text: '\u601d'.repeat(700), startedAt: 1_000, finishedAt: 2_000 };
+    // Short enough that a 200-character title would make the preview heavier.
+    const tight: MessagePart = { type: 'thinking', text: `${'\u601d'.repeat(200)} ${'a'.repeat(250)}`, startedAt: 1_000, finishedAt: 2_000 };
+    const tool: MessagePart = { type: 'tool', toolId: 'tool_1', name: 'Read', input: {}, status: 'done', output: 'ok' } as MessagePart;
+    harness.core.journal.putMessage({ id: 'msg_long', threadId, turnId: 'trn_seed', role: 'assistant', parts: [sentence, tight], state: 'complete', createdAt: 5_000 });
+    harness.core.journal.putMessage({ id: 'msg_tools', threadId, turnId: 'trn_seed', role: 'assistant', parts: [tool, finished, short], state: 'complete', createdAt: 6_000 });
+    const page = (await client.call('threads.get', { threadId, compactThinking: true })).messages;
+    const [title, whole] = page.find((message) => message.id === 'msg_long')!.parts as Extract<MessagePart, { type: 'thinking' }>[];
+    expect(title!.textDeferred).toBe(true);
+    expect(title!.title!.length).toBeLessThanOrEqual(THINKING_PREVIEW_CHARS);
+    expect(Buffer.byteLength(title!.text) + Buffer.byteLength(title!.title!)).toBeLessThan(Buffer.byteLength((sentence as { text: string }).text));
+    expect(whole).toEqual(tight);
+    const dropped = (await client.call('threads.get', { threadId, compactThinking: true, omitTools: true })).messages.find((message) => message.id === 'msg_tools')!;
+    expect(dropped.parts).toEqual([finished, short]);
+  });
 });
