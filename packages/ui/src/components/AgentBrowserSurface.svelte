@@ -323,6 +323,7 @@
   .failure { color: var(--color-danger); font-size: var(--text-sm); }
   .opening { display: inline-flex; align-items: center; gap: 5px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .opening :global(.spin) { animation: spin 1s steps(60) infinite var(--loops); }
+  @media (prefers-reduced-motion: reduce) { .opening :global(.spin) { animation: none; } }
   .failure.banner { margin: 0; padding: 6px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
   .page-health { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 10px; font-size: var(--text-sm); color: var(--color-muted-foreground); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
   .page-health span { display: inline-flex; align-items: center; gap: 5px; }
