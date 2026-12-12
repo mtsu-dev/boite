@@ -170,8 +170,33 @@ test('a turn that carries on after monitoring counts from the user request, its 
   running = mount(TurnSummary, { target: document.body, props: { turn: turn(), workedBefore: 1_800_000 } });
   flushSync();
   const shown = document.querySelector('[data-testid=turn-elapsed]');
-  expect(shown?.textContent).toBe('Worked for 34m 41s');
+  expect(shown?.textContent).toBe('Worked for 34m 41s in total');
   expect(shown?.getAttribute('title')).toBe('This reply alone: 4m 41s');
+});
+
+test('a request that spans turns names its total, says this reply\'s share beside it, and keeps both under a finger', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn(), workedBefore: 1_800_000 } });
+  flushSync();
+  // The line says which duration it reads: the request's, in total; this reply's own follows it.
+  expect(text('turn-elapsed')).toBe('Worked for 34m 41s in total');
+  expect(text('turn-own-time')).toBe('this reply 4m 41s');
+  // No hover on a phone: the "i" that a finger opens says this reply's share too.
+  expect(document.querySelector('[data-testid=turn-details]')?.getAttribute('data-tip-text')).toMatch(/^This reply alone: 4m 41s · done /);
+});
+
+test('a turn that is its whole request reads one plain duration, with no share and no total', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn() } });
+  flushSync();
+  expect(text('turn-elapsed')).toBe('Worked for 4m 41s');
+  expect(document.querySelector('[data-testid=turn-own-time]')).toBeNull();
+  expect(document.querySelector('[data-testid=turn-details]')?.getAttribute('data-tip-text')).not.toMatch(/This reply/);
+});
+
+test('a running turn that carries a request on says it works in total', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn({ status: 'running', finishedAt: null }), workedBefore: 1_800_000 } });
+  flushSync();
+  expect(text('turn-elapsed')).toMatch(/^Working for .+ in total$/);
+  expect(text('turn-own-time')).toMatch(/^this reply /);
 });
 
 test('a wake on a watched pull request the next day counts the work, not the night between', () => {
@@ -186,8 +211,9 @@ test('a wake on a watched pull request the next day counts the work, not the nig
   running = mount(MessageTurnSummary, { target: document.body, props: { store, threadId: 't-1', turn: wake, turns: [user, ping, review, wake], message, messages: [message] } });
   flushSync();
   // 20 min, the 10 min the review ran in the background (the ping does not cut it), its 5 min turn, then the wake's own 6 min.
-  expect(text('turn-elapsed')).toBe('Worked for 41m 00s');
+  expect(text('turn-elapsed')).toBe('Worked for 41m 00s in total');
   expect(document.querySelector('[data-testid=turn-elapsed]')?.getAttribute('title')).toBe('This reply alone: 6m 00s');
+  expect(text('turn-own-time')).toBe('this reply 6m 00s');
 });
 
 test('another agent writing to a thread at rest the next day counts that turn alone', () => {

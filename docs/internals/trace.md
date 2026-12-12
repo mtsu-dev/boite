@@ -131,9 +131,11 @@ identify the incarnation retained by the registry.
 
 `process.started` and `process.exited` carry the available PID, parent PID,
 executable, command line, timestamps, exit code, CPU time, peak memory and I/O.
-The UI applies them only while the trace surface is on screen, which reads
-`trace.get` when it appears, and keeps the newest `TRACE_LIMIT` (200) rows,
-as many as `trace.get` returns without a `limit`.
+The owner's Trace panel and Work details share a subscription on the open
+thread's machine. The first visible reader loads `trace.get`. Both use the
+newest `TRACE_LIMIT` (200) rows, and the last reader to close stops event
+processing. Hover and keyboard previews read the thread summary locally.
+Paired devices use conversation data only, including deferred tool outputs.
 
 ## What a client sees
 

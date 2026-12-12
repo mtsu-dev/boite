@@ -1,3 +1,4 @@
+import { rowOnScreen } from './history-gaps';
 import type { ReadingPosition } from './store/reading-pages.svelte';
 import type { SlotTotals } from './message-window';
 import type { TimelineRow } from './timeline-rows';
@@ -88,6 +89,25 @@ export class ReadingAnchor {
     if (this.#frame) cancelAnimationFrame(this.#frame);
     this.#frame = 0;
     this.#dirty = false;
+  }
+
+  /** Remember the row and its offset for a cancelled Find, even if a jump unmounts the row. */
+  bookmark(viewport: HTMLElement | undefined, topOf: (id: string) => number | undefined) {
+    const row = viewport && rowOnScreen(viewport);
+    const top = viewport?.scrollTop ?? 0;
+    const message = row ? this.nodes.get(row.id)?.dataset['message'] : undefined;
+    return (view: HTMLElement): number => {
+      const start = row && topOf(row.id);
+      if (row && start != null) {
+        this.hold({ ...row, message: message ?? row.id });
+        const drift = this.drift(view, row);
+        view.scrollTop = drift === null ? start - row.offset : view.scrollTop + drift;
+      } else {
+        this.current = undefined;
+        view.scrollTop = top;
+      }
+      return view.scrollTop;
+    };
   }
 
   /** Keeps `anchor` until the reader moves it (`release`). */

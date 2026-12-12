@@ -79,6 +79,54 @@ test('a provider line says in plain words what was counted over the range, then 
   expect(document.body.textContent).not.toMatch(/\d+\/\d+/);
 });
 
+test('the total says how many turns it stands on, partial or whole, keeps the estimate apart from a bill, and never counts a missing report as zero', async () => {
+  let reported = 2;
+  let priced = 1;
+  const read = (edges: number[]): UsageHistory => {
+    const answer = history(edges, 'claude');
+    answer.rows[0] = { ...answer.rows[0]!, turns: 3, reported, priced, usage: { ...answer.rows[0]!.usage, inputTokens: 1200, costUsdEquivalent: priced > 0 ? 0.5 : null } };
+    return answer;
+  };
+  mounted = page({ store: store(vi.fn(async (_method: string, params: { edges: number[] }) => read(params.edges))) });
+  await settle();
+  const text = (id: string) => document.querySelector(`[data-testid=${id}]`)?.textContent?.replace(/\s+/g, ' ').trim();
+  const measured = () => document.querySelector<HTMLElement>('[data-testid=usage-measured]');
+  // The big number and its turns sit on one line.
+  expect(measured()?.parentElement).toBe(document.querySelector('[data-testid=usage-total]')!.parentElement);
+  expect(text('usage-measured')).toBe('Partial 2 / 3 turns measured');
+  expect(measured()?.dataset.partial).toBe('true');
+  expect(document.querySelector('[data-testid=usage-not-invoice]')).toBeNull();
+  click('[data-testid=usage-metric-cost]');
+  await settle();
+  expect(text('usage-measured')).toBe('Partial 1 / 3 turns priced');
+  expect(text('usage-not-invoice')).toBe('Not an invoice');
+  click('[data-testid=usage-metric-turns]');
+  await settle();
+  expect(measured()).toBeNull();
+
+  // Every turn counted: the same line, without Partial.
+  reported = 3;
+  priced = 3;
+  click('[data-testid=usage-metric-tokens]');
+  click('[data-testid=usage-refresh]');
+  await settle();
+  expect(text('usage-measured')).toBe('3 / 3 turns measured');
+  expect(measured()?.dataset.partial).toBeUndefined();
+
+  // No turn reported: the total says so, and no line claims 0 of them were measured.
+  reported = 0;
+  priced = 0;
+  click('[data-testid=usage-refresh]');
+  await settle();
+  expect(text('usage-total')).toBe('Not reported');
+  expect(measured()).toBeNull();
+  click('[data-testid=usage-metric-cost]');
+  await settle();
+  expect(text('usage-total')).toBe('No price');
+  expect(measured()).toBeNull();
+  expect(document.querySelector('[data-testid=usage-not-invoice]')).toBeNull();
+});
+
 test('the refresh stands in the band beside the title on a desktop, and on the title line on a phone', async () => {
   const read = () => store(vi.fn(async (_method: string, params: { edges: number[] }) => history(params.edges, 'claude')));
   mounted = page({ store: read() });

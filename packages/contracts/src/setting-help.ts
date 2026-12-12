@@ -50,4 +50,5 @@ export const SETTING_HELP: Readonly<Record<string, string>> = {
   "experiment.session-import": "Open a Claude Code or Codex session started outside Boite as a thread, from the command palette. Not ready for everyday use.",
   "experiment.background-compaction": "Automatic compactions run on a copy of the conversation while the agent keeps working, and the thread moves to it when it is ready. Applies to this machine. Not ready for everyday use.",
   "experiment.device-stream": "The Device panel plays an Android phone plugged into this machine as live video through scrcpy, and sends touches, keys, text and the clipboard through it. Applies to this machine. Not ready for everyday use.",
+  "experiment.work-details": "Preview progress from the conversation list. Open the activity button to see tasks, logs and captures.",
 };

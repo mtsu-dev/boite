@@ -47,6 +47,14 @@ export const strings = {
       turns: 'Turns, last {days} days'
     },
     summary: '{turns} turns · {tokens} tokens · {cost} at API rates',
+    /** Beside the total: how many of the range's turns it counts. `{counted}` and `{turns}` are formatted counts. */
+    measured: {
+      tokens: { one: '{counted} / {turns} turn measured', many: '{counted} / {turns} turns measured' },
+      cost: { one: '{counted} / {turns} turn priced', many: '{counted} / {turns} turns priced' }
+    },
+    partial: 'Partial',
+    /** Beside the estimate, so it never reads as a bill. */
+    notInvoice: 'Not an invoice',
     summaryNoPrice: '{turns} turns · {tokens} tokens · No price',
     summaryMissing: '{turns} turns · Usage not reported',
     overview: 'Overview',

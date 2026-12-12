@@ -1,5 +1,6 @@
 import { featureOn } from './features.svelte';
 import { prepareBlocks } from './markdown';
+import { strings } from './strings';
 import { ESTIMATE, estimateSlot, slotClasses } from './message-window';
 import { answerText, paragraphBlocks } from './message-display';
 import { rowEstimate, shownText, type TimelineRow } from './timeline-rows';
@@ -55,7 +56,7 @@ export class HistoryPrepare {
       const blocks = edges.has(message) ? near : far;
       for (let at = row.from; at < row.to; at += 1) {
         const part = message.parts[at];
-        if (part?.type !== 'text') continue;
+        if (part?.type !== 'text' || part.proof) continue;
         const shown = shownText(message, part);
         const text = row.text && at === row.from ? shown.slice(row.text.start, row.text.end) : shown;
         chars += text.length;
@@ -63,8 +64,8 @@ export class HistoryPrepare {
       }
     });
     if (chars < PREPARE_FROM) return 0;
-    if (near.length) void send(near, rich);
-    if (far.length) void send(far, rich);
+    if (near.length) void send(near, rich, strings.common.copy);
+    if (far.length) void send(far, rich, strings.common.copy);
     return chars;
   }
 }

@@ -102,8 +102,11 @@ than text. The page takes the app's theme and colors, and nothing turns it off.
 
 - Pointing at a page shows Play again, View full size and Download over its
   corner. On a phone the same actions sit in a row under it.
-- The page runs offline in a sandbox: it reaches no site, keeps nothing and
-  cannot touch the app. A link in it opens in your system browser.
+- You can open Settings and return to the same conversation without losing
+  your answers or slider positions. The page starts over if you select
+  Play again or restart Boite.
+- The page runs offline in a sandbox. It cannot reach websites or access
+  the app's data. A link in it opens in your system browser.
 - A page that fails to load shows as a plain file card.
 
 ## Diagrams and formulas

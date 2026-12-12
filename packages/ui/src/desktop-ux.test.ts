@@ -300,9 +300,10 @@ test('the Mochis category lists what needs you first, then what works, then the 
     const card = (name: string) => cards().find(item => item.querySelector('.name')?.textContent === name)!;
     expect(card('Nova').querySelector('[data-testid=sidebar-mochi-live]')?.textContent).toContain('Run the UI tests');
     expect(card('Nova').querySelector('[data-testid=sidebar-mochi-live]')?.getAttribute('data-tone')).toBe('working');
-    expect(card('Nova').querySelector('[data-testid=sidebar-mochi-chip]')?.textContent?.trim()).toBe(strings.sidebar.state.working);
+    // The state's mark sits on the picture's corner, so the line keeps the card's width for what it says.
+    expect(card('Nova').querySelector('.face [data-testid=sidebar-mochi-mark]')?.getAttribute('data-state')).toBe('working');
     expect(card('Iris').querySelector('[data-testid=sidebar-mochi-live]')?.getAttribute('data-tone')).toBe('waiting');
-    expect(card('Iris').querySelector('[data-testid=sidebar-mochi-chip]')?.textContent?.trim()).toBe(strings.sidebar.mochis.yourTurn);
+    expect(card('Iris').querySelector('.face [data-testid=sidebar-mochi-mark]')?.getAttribute('data-state')).toBe('waiting');
     // Folded, the category keeps its count and what needs you; the layout remembers it.
     const asks = cards().filter(item => rank(stateOf(item)) === 0).length;
     const toggle = query<HTMLButtonElement>('[data-testid=sidebar-mochis-toggle]');
@@ -312,7 +313,9 @@ test('the Mochis category lists what needs you first, then what works, then the 
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.inert).toBe(true);
     expect(projectThreadView.foldOpen('mochis')).toBe(false);
-    const chip = query('[data-testid=sidebar-mochis-toggle] [data-testid=sidebar-mochis-asks]');
+    // Its two ways in stay beside the folded header, out of the fold button: To do and To read.
+    expect(document.querySelector('[data-testid=sidebar-mochis-toggle] [data-testid=sidebar-mochis-asks]')).toBeNull();
+    const chip = query('[data-testid=sidebar-mochis-category] .category-head [data-testid=sidebar-mochis-asks]');
     expect(chip.dataset['count']).toBe(String(asks));
     expect(chip.getAttribute('aria-label')).toBe(fill(strings.sidebar.mochis.yourTurnMany, { count: String(asks) }));
     toggle.click();
@@ -731,6 +734,30 @@ test('a thread row menu closed with Escape hands the keyboard back to its button
   flushSync();
   expect(stop).not.toHaveBeenCalled();
 });
+
+test('a visit to Settings keeps the live page of an inline view in the open conversation', async () => {
+  await mountOnFake();
+  const threadId = store.openThread!.id;
+  const path = 'choices.html';
+  const client = store.client!;
+  await client.call('files.write', { threadId, path, text: '<button>Choose</button>' });
+  vi.spyOn(store, 'readArtifact').mockResolvedValue({
+    ok: true, value: { url: 'http://core.test/view/choices', name: path, bytes: 23, mimeType: 'text/html' },
+  });
+  await client.call('artifacts.view', { threadId, path });
+  const frame = () => document.querySelector<HTMLIFrameElement>('[data-testid=inline-view-frame]');
+  await waitFor(() => frame() !== null);
+  const page = frame()!;
+  const session = page.contentWindow;
+  window.dispatchEvent(new MessageEvent('message', { source: session, data: { boiteView: 1, type: 'ready' } }));
+  store.showSettings('general');
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null, 10_000);
+  expect(page.isConnected).toBe(true);
+  store.showChat();
+  await waitFor(() => frame() !== null);
+  expect(frame()!.contentWindow).toBe(session);
+  expect(store.readArtifact).toHaveBeenCalledTimes(1);
+}, 20_000);
 
 test('an archived thread comes back from Settings > General', async () => {
   await mountOnFake();
@@ -1234,6 +1261,10 @@ test('a page says where it applies once: one line for most of its cards, a tag o
   expect(query('[data-testid=settings-scope]').textContent?.trim()).toBe(fill(strings.settings.scopeMachine, { machine: machineName(machine) }));
   expect(document.querySelector('[data-testid=settings-scope] [data-testid=settings-machine]')).toBeNull();
   expect(document.querySelectorAll('[data-testid=card-scope]')).toHaveLength(0);
+  // The scope sits on the title's own line, the header SettingsShell pins at the top while the page scrolls.
+  const titleRow = query('[data-testid=settings-title-row]');
+  expect(titleRow.querySelector('h1')?.textContent).toContain(strings.speech.heading);
+  expect(titleRow.contains(query('[data-testid=settings-scope]'))).toBe(true);
 });
 
 test("a mochi's conversation keeps the thread list at its own width: the title bar, the right panel and the list's handle agree on every page", async () => {

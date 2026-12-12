@@ -37,10 +37,16 @@ middle of a conversation without losing it.
 
 In Settings, Providers, expand an agent's row: its Default model sets the
 model and effort for new threads, on this device. Existing threads keep their own choice. Without one,
-Claude starts on Opus 5.5 at high effort, Codex on GPT 6.1 Sol at medium and
+Claude starts on Opus 5.5 at high effort, Codex on GPT 6.3 Astra at medium and
 Grok on Grok 4.7 at high.
 
 ## Change during a conversation
+
+You can reopen the model picker while Boite saves a change. The chip shows
+your latest choice. If you pick several models before the first change
+finishes, Boite keeps only the last choice in line. Send stays unavailable
+until Boite finishes saving. If the first change fails or you leave the
+conversation, Boite drops the waiting choice.
 
 A new model or account applies to your next message. A turn that is already
 running, or a message waiting in the queue, keeps the one it started with. A
@@ -65,7 +71,7 @@ see [Permissions](permissions.md).
 
 The conversation shows the change. As soon as you pick another model, effort,
 speed or account, a dashed line under the last message says what changes, such
-as "Opus 5.5 high" to "GPT 6.1 Sol medium". Pick the previous one back and it
+as "Opus 5.5 high" to "GPT 6.3 Astra medium". Pick the previous one back and it
 goes. Once you send, the line stays above that message for good, on every
 device. A conversation with no message yet shows nothing.
 
