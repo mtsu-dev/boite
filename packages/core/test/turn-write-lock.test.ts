@@ -60,6 +60,26 @@ test('a standalone thread write waits for the journal lock before reading usage'
   expect(journal.getThread('thr_new')?.title).toBe(thread.title);
 });
 
+for (const target of ['project', 'thread'] as const) {
+  test(`removing a ${target} waits for the journal lock before reading archive state`, async () => {
+    harness = await startTestCore();
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const { core, dataDir } = harness;
+    const thread = core.threads.require(threadId);
+    const signal = join(dataDir, 'remove-entered');
+    const lock = await holdWriteLockUntil(core.journal.db.filename, signal, 300);
+    expect(lock.held()).toBe(true);
+    writeFileSync(signal, '');
+    if (target === 'project') await core.projects.remove(thread.projectId!);
+    else await core.threads.remove(threadId);
+    expect(await lock.released).toBe(0);
+    expect(core.journal.getThread(threadId)).toBeNull();
+    if (target === 'project') expect(core.journal.listRemovedProjects().some(row => row.id === thread.projectId)).toBe(true);
+    else expect(core.journal.listDeletedThreads().some(row => row.id === threadId)).toBe(true);
+  });
+}
+
 // The installed AppImage smoke answered turns.start with "database is locked"
 // in about a millisecond: the prompt's commit read before it wrote, and SQLite
 // gives a transaction that already reads no busy wait for the write lock.
