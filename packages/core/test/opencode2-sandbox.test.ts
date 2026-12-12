@@ -105,6 +105,7 @@ test('a delegated turn chooses its database from the effective model in both dir
   const direct = 'opencode-go/model';
   for (const [model, effectiveModel] of [[direct, child.model], [child.model, direct]] as const) {
     const thread = { ...child, model };
+    core.journal.putThread(thread);
     const ctx = await core.threads.contexts.makeContext(thread, provider, account, {
       id: 'trn_fixture', threadId: child.id, status: 'running', queuedAt: 1, startedAt: 1, finishedAt: null, usage: null, error: null,
       execution: { ...thread, selectionVersion: 0, sessionGeneration: 0, effectiveModel, operation: 'keepalive' },
@@ -115,6 +116,14 @@ test('a delegated turn chooses its database from the effective model in both dir
     expect(warm.thread.model).toBe(effectiveModel);
     expect(ctx.thread.model).toBe(effectiveModel);
     expect(thread.model).toBe(model);
+    ctx.context({ tokens: 100, window: 32_000 });
+    expect(core.threads.require(child.id).context).toMatchObject({ tokens: 100, window: 32_000 });
+    ctx.context({ tokens: 200, window: 64_000 });
+    expect(core.threads.require(child.id).context).toMatchObject({ tokens: 200, window: 64_000 });
+    // A real selection change during the turn still invalidates its window.
+    core.journal.putThread({ ...thread, model: effectiveModel, context: null });
+    ctx.context({ tokens: 300, window: 64_000 });
+    expect(core.threads.require(child.id).context).toMatchObject({ tokens: 300, window: null });
   }
 });
 

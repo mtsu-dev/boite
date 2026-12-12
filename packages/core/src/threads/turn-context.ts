@@ -241,6 +241,7 @@ export class TurnContexts {
     let deferred: (() => void)[] | null = [];
     const effect = (run: () => void): void => { if (deferred) deferred.push(run); else run(); };
     const hostContextMode = thread.contextMode;
+    const savedModel = thread.model;
     thread = this.#contextThread(thread, provider, turn.execution?.effectiveModel);
     const threadId = thread.id;
     const protectedExecution = this.#core.sharedAccess.execution.context(threadId);
@@ -260,10 +261,10 @@ export class TurnContexts {
     const publishContext = (use: Omit<import('@boite/contracts').ContextUse, 'at'>): void => {
       const now = this.#threads.require(threadId);
       if (now.accountId !== thread.accountId || !this.#threads.accountSessions.stillOn(now, switches)) {
-        this.#threads.accountSessions.noteLeft(threadId, thread.accountId, switches, thread.model, use);
+        this.#threads.accountSessions.noteLeft(threadId, thread.accountId, switches, savedModel, use);
         return;
       }
-      this.#threads.agentState.noteContext(threadId, now.model === thread.model ? use : { ...use, window: null });
+      this.#threads.agentState.noteContext(threadId, now.model === savedModel ? use : { ...use, window: null });
     };
     /** Compaction dividers that already moved the meter, by slot: a part sent again is no new compaction. */
     const compacted = new Set<string>();
