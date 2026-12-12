@@ -306,8 +306,18 @@ export function setLocaleSetting(setting: LocaleSetting): Promise<void> {
 export function startLocale(): Promise<void> {
   state.setting = readLocaleSetting();
   stamp();
+  // Another window of this browser picked a language: this one speaks it too, as it follows a theme.
+  if (!following && typeof window !== 'undefined') {
+    following = true;
+    window.addEventListener('storage', (event) => {
+      if (event.key !== LOCALE_STORAGE_KEY && event.key !== null) return;
+      const stored = readLocaleSetting();
+      if (stored !== state.setting) void setLocaleSetting(stored);
+    });
+  }
   return loadLocale(activeLocale()).catch(() => loadLocale(DEFAULT_LOCALE));
 }
+let following = false;
 
 /** What answers a key the active catalogue has not got: English, else the catalogue this page holds. */
 function fallback(): Translation | undefined {

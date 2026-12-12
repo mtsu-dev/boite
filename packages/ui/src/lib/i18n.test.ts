@@ -113,6 +113,20 @@ test('the stored choice comes back on boot, and system follows the machine', () 
   expect(document.documentElement.lang).toBe('en');
 });
 
+test('a language picked in another window of this browser is spoken here at once, as its theme is', () => {
+  startLocale();
+  expect(activeLocale()).toBe('en');
+  // The other window stored it: this one hears the storage event, never its own write.
+  window.localStorage.setItem(LOCALE_STORAGE_KEY, 'fr');
+  window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'fr' }));
+  expect(activeLocale()).toBe('fr');
+  expect(strings.common.yes).toBe('oui');
+  window.localStorage.setItem(LOCALE_STORAGE_KEY, 'system');
+  window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'system' }));
+  expect(localeSetting()).toBe('system');
+  expect(activeLocale()).toBe('en');
+});
+
 test('formatted update messages use the current language and preserve arguments', () => {
   setLocaleSetting('en');
   expect(strings.harnessUpdates.available('Claude', '1.2')).toBe('Claude 1.2 is available');
