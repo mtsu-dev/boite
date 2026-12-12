@@ -241,8 +241,8 @@ is `/mcp/lazy/<registration>` with no server name, served by `mcp/search.ts`:
   tools as JSON: server, tool name, title, description (cut at 1,000
   characters) and argument schema. A schema over 4,000 characters of JSON is
   shortened in steps (descriptions cut, nested ones dropped, then each
-  top-level argument cut to its type) and marked `schemaShortened`; its
-  `required` list stays. Tool name words weigh 3, server and title words 2,
+  top-level argument cut to its type, then only the arguments that fit,
+  required ones first) and marked `schemaShortened`. Tool name words weigh 3, server and title words 2,
   description words 1; camelCase and snake_case split, a word that starts a
   longer one counts half, a word many tools share counts less. When nothing
   matches, the answer lists each server's tool names instead.
