@@ -188,7 +188,7 @@ function countedReport(preview: AgentMovePreview, names: { name: string; machine
     ...(removed.length ? [fill(left.mailboxes > 0 ? stays.removedMail : stays.removed, { items: listNames(removed) })] : []),
     ...counted(left.connectors, stays.connectorsOne, stays.connectorsMany, names),
     ...counted(left.decisions, stays.decisionsOne, stays.decisionsMany),
-    ...counted(left.threads, stays.threadsOne, stays.threadsMany),
+    ...counted(left.threads, stays.threadsOne, stays.threadsMany).map(line => preview.threadTitles?.length ? `${line} (${listNames(preview.threadTitles)})` : line),
     ...counted(left.grants, stays.grantsOne, stays.grantsMany),
     ...(left.picture ? [stays.picture] : []),
     ...counted(left.messages, stays.messagesOne, stays.messagesMany),

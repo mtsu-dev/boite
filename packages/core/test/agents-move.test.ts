@@ -137,6 +137,17 @@ test('a target that never read Claude\'s models says so, reads them, and is not 
   expect(held(desk, agent).profile).not.toBeNull();
 });
 
+test('the owner can see which watched threads a move will leave behind', async () => {
+  const { desk, owner, deskProject, pcId } = await group();
+  const { agent } = await makeAgent(desk, owner, { projectIds: [deskProject.id] });
+  const accountId = desk.core.accounts.list().find(account => account.providerId === 'echo')!.id;
+  const thread = await owner.call('threads.create', { projectId: deskProject.id, providerId: 'echo', accountId, title: 'Review the budget' });
+  await owner.call('agents.watch', { agentId: agent.id, watchThreadId: thread.id, watched: true });
+  const preview = await owner.call('agents.move.preview', { agentId: agent.id, machine: pcId });
+  expect(preview.threadTitles).toEqual([thread.title]);
+  expect(preview.left.threads).toBe(1);
+});
+
 test('a move carries the mochi, its memory, routines, projects and the end of its conversation; the next prompt there says so once', async () => {
   const { desk, pc, owner, pcOwner, deskId, pcId, pcPeer, deskProject, pcProject } = await group();
   const { agent: made, threadId } = await makeAgent(desk, owner, {

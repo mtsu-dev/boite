@@ -200,7 +200,8 @@ export class BotMoves {
     let brain = empty, plain = true, problem: string | null = null;
     // Its work folder, read once for the window and the payload it checks.
     const work = this.#workFolder(agent.id);
-    let left = this.#left(agent, history, false, work);
+    const desk = this.#desk(agent);
+    let left = this.#left(agent, history, false, work, desk);
     const root = this.#store.resident.brainRoot().path;
     const folder = this.#store.resident.brainPath(agent.id);
     try {
@@ -214,7 +215,7 @@ export class BotMoves {
       // What else refuses the move before it starts: too many facts, a payload past its bound.
       left = this.#payload(agent, history, peer, 'preview', false, work).payload.left ?? left;
     } catch (error) { problem = messageOf(error); }
-    return { brain, plain, left, problem };
+    return { brain, plain, left, problem, threadTitles: [...desk.values()] };
   }
 
   /** The system of the machine a move goes to, whose names the brain must suit; unknown or none, the strictest. */
@@ -223,14 +224,19 @@ export class BotMoves {
     return this.#core.group.view('owner')?.cores.find(entry => entry.coreId === peer.coreId)?.os ?? 'windows';
   }
 
+  /** Names for the source owner. Deduplicate a thread both followed and entrusted. */
+  #desk(agent: AgentProfile): Map<string, string> {
+    const desk = new Map(this.#store.projects.watchesOf(agent.id).map(watch => [watch.threadId, watch.thread.title]));
+    for (const entry of this.#store.entrusted.list()) {
+      if (entry.agentId === agent.id && !desk.has(entry.threadId)) desk.set(entry.threadId, this.#core.journal.getThread(entry.threadId)?.title || entry.threadId);
+    }
+    for (const watch of this.#store.group.desk(agent)) desk.set(`${watch.coreId}/${watch.threadId}`, watch.title);
+    return desk;
+  }
+
   /** What stays on this machine when the bot leaves, counted for the move window and its arrival note. `work`: its work folder as `#workFolder` read it. */
-  #left(agent: AgentProfile, history: MoveHistory, picture: boolean, work: WorkFolderCount | null): MoveLeft {
+  #left(agent: AgentProfile, history: MoveHistory, picture: boolean, work: WorkFolderCount | null, desk = this.#desk(agent)): MoveLeft {
     const id = agent.id;
-    const desk = new Set([
-      ...this.#store.projects.watchesOf(id).map(watch => watch.threadId),
-      ...this.#store.entrusted.list().filter(entry => entry.agentId === id).map(entry => entry.threadId),
-      ...this.#store.group.desk(agent).map(watch => `${watch.coreId}/${watch.threadId}`),
-    ]);
     return {
       triggers: this.#store.records.list('trigger').filter(trigger => trigger.agentId === id).length,
       mailboxes: this.#store.mail.list(id).length,

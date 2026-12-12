@@ -469,12 +469,14 @@ export class FakeAgents {
       if ('refused' in found) this.refuse(found.refused);
     }
     const open = this.openItems.file(agent.id);
+    const desk = new Map(this.watches.filter(w => w.agentId === agent.id).map(w => [w.coreId ? `${w.coreId}/${w.threadId}` : w.threadId, this.watchOf(w).title]));
+    for (const entry of this.entrusted) if (entry.agentId === agent.id && !desk.has(entry.threadId)) desk.set(entry.threadId, this.runner?.thread?.(entry.threadId)?.title || entry.threadId);
     return fakeMovePreview({
       brain: this.getBrain(agent.id), open, archived: this.openItems.archived(agent.id), openItems: open === undefined ? 0 : this.openItems.list(agent.id).count,
       books: this.notebooks.list(agent.id).notebooks.map(book => this.notebooks.get(agent.id, { name: book.name }).text),
       triggers: this.triggers.list().filter(trigger => trigger.agentId === agent.id).length, mailboxes: this.mail.list(agent.id).length,
       connectors: this.runner?.connectors?.([agent.id]).length ?? 0,
-      threads: new Set([...this.watches.filter(watch => watch.agentId === agent.id).map(watch => watch.threadId), ...this.entrusted.filter(entry => entry.agentId === agent.id).map(entry => entry.threadId)]).size,
+      threadTitles: [...desk.values()],
       grants: this.grants.filter(grant => grant.agentIds?.includes(agent.id) === true).length, merge: this.merges.info(agent.id), ...this.workFolders.left(agent.id, this.routines.values()), problem: agent.status === 'archived' ? `agents.move: ${agent.name} is archived; restore it before moving it` : null,
     });
   }
