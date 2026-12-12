@@ -485,11 +485,12 @@
     <div class="palette" class:closing={overlay.closing} role="dialog" aria-modal="true" tabindex="-1" aria-label={strings.palette.placeholder} data-testid="palette" bind:this={dialog} {onkeydown}>
       <div class="field">
         <Search size={16} strokeWidth={1.75} />
+        <!-- A focused field shows no ellipsis: a phone's holds the short words whole, the full sentence stays its label. -->
         <input
           bind:this={input}
           bind:value={query}
           maxlength={MESSAGE_SEARCH_QUERY_LIMIT}
-          placeholder={strings.palette.placeholder}
+          placeholder={phoneWidth.current ? strings.palette.searchAll : strings.palette.placeholder}
           aria-label={strings.palette.placeholder}
           autocomplete="off"
           spellcheck="false"
