@@ -363,6 +363,11 @@
     return counted > 0 ? totals.turns - counted : 0;
   }
 
+  /** The turns the current measure counts: those that reported tokens, or had a price. */
+  function measuredOf(totals: UsageTotals): number {
+    return metric === 'tokens' ? totals.reported : metric === 'cost' ? totals.priced : totals.turns;
+  }
+
   /** The singular or plural form of a line for this count; `{count}` is the count, formatted. */
   function counts(forms: { one: string; many: string }, count: number, values: Record<string, string>): string {
     return fill(count === 1 ? forms.one : forms.many, { count: formatMetric('turns', count), ...values });
@@ -499,7 +504,20 @@
         {/if}
         <div class="hero">
           <span class="section-label">{fill(strings.usage.totalOf[metric], { days: String(range) })}</span>
-          <strong data-testid="usage-total">{valueOf(view.total)}</strong>
+          <!-- The total with the turns it stands on: a turn that reported nothing is left out, never counted as zero. -->
+          <span class="total-line">
+            <strong data-testid="usage-total">{valueOf(view.total)}</strong>
+            {#if metric !== 'turns' && measuredOf(view.total) > 0}
+              {@const missing = view.total.turns - measuredOf(view.total)}
+              <span class="measured" class:partial={missing > 0} data-testid="usage-measured" data-partial={missing > 0 || undefined}>
+                {#if missing > 0}<span class="partial-word">{strings.usage.partial}</span>{/if}
+                <span>{fill(view.total.turns === 1 ? strings.usage.measured[metric].one : strings.usage.measured[metric].many, { counted: formatMetric('turns', measuredOf(view.total)), turns: formatMetric('turns', view.total.turns) })}</span>
+              </span>
+            {/if}
+            {#if metric === 'cost' && view.total.priced > 0}
+              <span class="measured" data-testid="usage-not-invoice" title={strings.usage.note}>{strings.usage.notInvoice}</span>
+            {/if}
+          </span>
           <small>{@render pairs(fill(view.total.turns > 0 && view.total.reported === 0 ? strings.usage.summaryMissing : view.total.priced === 0 ? strings.usage.summaryNoPrice : strings.usage.summary, {
             turns: formatMetric('turns', view.total.turns),
             tokens: formatMetric('tokens', totalTokens(view.total.usage)),
@@ -682,6 +700,10 @@
   .scope { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -4px 0 12px; }
   .scope-name { font-weight: 600; overflow-wrap: anywhere; }
   .hero { display: grid; gap: 4px; }
+  .total-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
+  .measured { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-full); color: var(--color-muted-foreground); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .measured.partial { color: var(--color-foreground); border-color: var(--color-edge); }
+  .partial-word { font-weight: 600; }
   .hero strong { font-size: calc(var(--text-lg) * 1.9); line-height: 1.05; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
   .hero small, .aside, .muted { color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .pair { white-space: nowrap; }

@@ -46,6 +46,12 @@ export const fr: Translation = {
       turns: 'Tours, {days} derniers jours'
     },
     summary: '{turns} tours · {tokens} jetons · {cost} au tarif API',
+    measured: {
+      tokens: { one: '{counted} / {turns} tour mesuré', many: '{counted} / {turns} tours mesurés' },
+      cost: { one: '{counted} / {turns} tour chiffré', many: '{counted} / {turns} tours chiffrés' }
+    },
+    partial: 'Partiel',
+    notInvoice: 'Pas une facture',
     summaryNoPrice: '{turns} tours · {tokens} jetons · Aucun prix',
     summaryMissing: '{turns} tours · Consommation non rapportée',
     overview: "Vue d'ensemble",
