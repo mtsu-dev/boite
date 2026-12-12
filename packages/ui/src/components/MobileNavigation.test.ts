@@ -6,6 +6,7 @@ import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import MobileNavigation from './MobileNavigation.svelte';
+import { NARROW } from './MobileThreadRow.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
 import { whipEntry } from '../lib/whip-entry.svelte';
@@ -26,8 +27,9 @@ afterEach(async () => {
 
 /** A phone: every media query answers yes. `vi.restoreAllMocks` in the afterEach puts the window back. */
 function everyQueryMatches(): void {
+  // A phone of common width: a 330 px one (MobileThreadRow's NARROW) moves the row's state under its title.
   vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), {
-    media, matches: true, onchange: null, addListener() {}, removeListener() {}
+    media, matches: media !== NARROW, onchange: null, addListener() {}, removeListener() {}
   }));
 }
 

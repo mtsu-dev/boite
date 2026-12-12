@@ -4,7 +4,7 @@ import { store } from '../lib/store.svelte';
 import { work } from '../lib/work-prefs.svelte';
 import { projectThreadView } from '../lib/project-threads.svelte';
 import { sidebarRows } from '../lib/sidebar-rows.svelte';
-import { emptyCore, mountOnFake, query, test, type, unmountApp, waitFor } from '../test/app';
+import { emptyCore, mountOnFake, press, query, test, type, unmountApp, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 
@@ -53,6 +53,39 @@ test('Alt+digit reaches the history unfolded under an idle project, after the li
     projectThreadView.done = [];
     projectThreadView.archived = [];
   }
+});
+
+test('Alt held numbers the first nine rows and freezes them until let go; a row gone meanwhile keeps its key idle', async ({ app: _app }) => {
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid=thread-row], [data-testid=done-thread]')];
+  const drawn = () => rows().map(row => row.dataset.threadId);
+  const keys = () => drawn().map(id => document.querySelector(`[data-testid=row-key][data-thread-id="${id}"]`)?.textContent ?? null);
+  const alt = (type: 'keydown' | 'keyup') => { window.dispatchEvent(new KeyboardEvent(type, { key: 'Alt', altKey: type === 'keydown', bubbles: true })); flushSync(); };
+  await waitFor(() => sidebarRows.list.length === drawn().length && drawn().length >= 4);
+  const count = drawn().length;
+  expect(keys()).toEqual(Array(count).fill(null));
+  alt('keydown');
+  await waitFor(() => keys().every(key => key !== null));
+  expect(keys()).toEqual(Array.from({ length: count }, (_, at) => String(at + 1)));
+  const [first, , gone] = drawn() as string[];
+  // The third row leaves while Alt is still down: its number goes, the others keep theirs, nothing moves up.
+  await store.archive(gone as never, true);
+  await waitFor(() => !drawn().includes(gone));
+  expect(keys()).toEqual(Array.from({ length: count }, (_, at) => String(at + 1)).filter(key => key !== '3'));
+  await store.open(first as never);
+  await waitFor(() => store.openThread?.id === first);
+  press('3', { code: 'Digit3', altKey: true });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(store.openThread?.id).toBe(first);
+  // Alt+4 still opens the row that showed 4, now drawn third.
+  press('4', { code: 'Digit4', altKey: true });
+  await waitFor(() => store.openThread?.id === drawn()[2]);
+  alt('keyup');
+  expect(keys()).toEqual(Array(count - 1).fill(null));
+  // Let go, the numbers follow the rows again: Alt+3 is now the row drawn third.
+  await store.open(first as never);
+  await waitFor(() => store.openThread?.id === first);
+  press('3', { code: 'Digit3', altKey: true });
+  await waitFor(() => store.openThread?.id === drawn()[2]);
 });
 
 test('the page leaves the service worker its notification words on boot', async () => {

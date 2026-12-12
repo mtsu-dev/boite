@@ -5,15 +5,21 @@ works on its own, wakes on a schedule or when something happens in its
 projects, and tells you what matters. Teams put a few mochis and you in one
 chat.
 
-On the desktop, the mochis and teams of every machine sit in the Mochis
-category at the head of the sidebar, above your projects. It
-folds like Inactive or No threads, and stays the way you left it. Its header
-counts the mochis and, folded or not, shows "Your turn 2" in amber while some
-wait on you. Inside, each mochi has a card like a project's: its picture, its
-name and a line with what it does right now and how long it has run, what it
-asks you in amber, why it failed, or its next wake. A chip says Your turn,
-Failed, Working or Queued. The ones that need you come first, then the ones at
-work, then the rest. A mochi's threads, the ones it started, was handed or
+On desktop, Mochis lists the mochis and teams of every machine above your
+projects. Boite remembers whether you left it open or closed. Even when
+closed, its header shows To do for requests and failures and To read for
+unread replies. A mochi can appear in both. Opening either list leaves the
+replies unread. Pick a name to open the conversation.
+
+Pin a mochi from its card menu to keep it at the top. Other cards follow in
+order of what needs you, what's running and what's at rest. The mark on the
+picture shows the state. Requests and errors get up to two lines. A mochi
+at rest with no unread replies fits on one line, with its next wake time
+on the right. Focus the card with the keyboard or point at the time to see
+the full date. For a remote machine, you also see the routine's time zone
+when it differs from yours.
+
+A mochi's threads, the ones it started, was handed or
 follows and has not finished, stay folded under its card until you click it:
 its conversation opens and its threads show, each with its project's name,
 while you stay on it or on one of them. Opening another mochi folds them again.
@@ -492,11 +498,17 @@ merged mochi gets, and how many mochis you will have after.
 - The old mochis are archived, not deleted. Their conversations stay readable in
   Archived threads, in Settings, General.
 
-A built-in mochi, one at work, one waiting on your answer, one moving to
-another machine or in a team another machine holds is greyed, with the reason
-beside it. For a team another machine holds, take the mochi out of that team on
-that machine, or merge the mochis before moving them: a merged mochi moves with
-its team places.
+A greyed-out mochi shows the reason under its name. Answer opens a request
+and Open takes you to a mochi at work. Use Check again after a move finishes
+or after removing the mochi from a team on another machine. Built-in mochis
+cannot merge.
+
+To read before merging lists unread replies for the mochis you selected.
+Open a conversation to read the replies, then choose Back to the merge.
+Boite keeps your selection and checks it again before enabling Merge.
+Returning to the window also runs this check. If Boite cannot check the
+selection or unread replies, choose Try again. Only pressing Merge starts the
+merge.
 
 Undo, right after the merge or later from the merged mochi's menu with Undo the
 merge, brings the old mochis back as they were and archives the merged one.

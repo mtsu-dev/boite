@@ -258,6 +258,27 @@ export const strings = {
       afterCount: '{count} mochis',
       insteadOf: 'instead of {count}',
       why: 'Why {name} cannot be merged now',
+      /** Under a greyed mochi's name: why, in a few words; its tooltip keeps the whole reason. */
+      cause: {
+        builtin: 'Built-in mochis cannot merge',
+        busy: 'At work right now',
+        waiting: 'Waits for your answer',
+        moving: 'Moving to another machine',
+        'team-elsewhere': 'In a team on another machine',
+      },
+      /** The way out at a greyed mochi's right: its conversation, or a fresh check once time has passed. */
+      fix: {
+        busy: 'Open',
+        waiting: 'Answer',
+        moving: 'Check again',
+        'team-elsewhere': 'Check again',
+      },
+      /** Replies the checked mochis hold unread, which their archived conversations would keep. */
+      unreadTitle: 'To read before merging',
+      unreadOne: '{name}: 1 unread reply',
+      unreadMany: '{name}: {count} unread replies',
+      /** The screen stepped aside over a mochi's conversation. */
+      back: 'Back to the merge',
       blocked: {
         builtin: 'Boite ships it: a built-in mochi is never merged.',
         busy: 'It is at work. Wait until its turn and the threads it started end.',

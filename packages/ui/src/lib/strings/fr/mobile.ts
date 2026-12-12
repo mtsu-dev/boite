@@ -3,6 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
   mobile: {
     clearSearch: 'Effacer la recherche',
+    showBranch: 'Afficher la branche {branch}', hideBranch: 'Masquer la branche {branch}',
     atWork: '{count} en cours', atWorkFilter: 'Afficher seulement les fils en cours',
     draftTitle: 'Que voulez-vous faire ?', draftHint: 'Lancez une tâche, posez une question ou reprenez votre travail.',
     pairTitle: 'Votre Boite, sur votre téléphone',

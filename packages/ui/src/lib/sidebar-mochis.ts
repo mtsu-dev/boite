@@ -9,6 +9,7 @@ import { agentRows, type AgentRowData } from './agents.svelte';
 import { experimentOn } from './experiments.svelte';
 import { count } from './format';
 import { fill, strings } from './strings';
+import { formatLocale } from './i18n.svelte';
 
 /**
  * The Mochis category at the head of the desktop's list (SidebarMochis.svelte):
@@ -38,32 +39,42 @@ export function atRest(state: RailBotState): boolean {
   return state === 'idle' || state === 'paused';
 }
 
-/** Where a card sorts: what needs the user (a question, a permission, a failure), then work under way, then the rest. */
-export type MochiGroup = 'asks' | 'working' | 'other';
-export function mochiGroup(state: RailBotState): MochiGroup {
+/**
+ * Where a card sorts: the mochis the user pinned (`pinned`, a zone of their own whatever their state), then what needs
+ * the user (a question, a permission, a failure), then work under way, then the rest.
+ */
+export type MochiGroup = 'pinned' | 'asks' | 'working' | 'other';
+export function mochiGroup(state: RailBotState, pinned = false): MochiGroup {
+  if (pinned) return 'pinned';
   if (state === 'waiting' || state === 'failed') return 'asks';
   if (state === 'working' || state === 'queued') return 'working';
   return 'other';
 }
-const GROUP_RANK: Record<MochiGroup, number> = { asks: 0, working: 1, other: 2 };
+const GROUP_RANK: Record<MochiGroup, number> = { pinned: 0, asks: 1, working: 2, other: 3 };
 
 /**
- * The cards in drawn order: by group, each group keeping the order it was
- * given (the user's, from the rail order), then the cards at rest past
- * `RESTING_SHOWN` that `foldable` lets go, kept apart under the fold.
+ * The cards in drawn order: the pinned ones first, in the user's order and in
+ * place whatever they do, so a favourite is always where the user left it;
+ * then the others by group, each keeping the order it was given (the user's,
+ * from the rail order); then the cards at rest past `RESTING_SHOWN` that
+ * `foldable` lets go, kept apart under the fold. A pinned card is listed once,
+ * in its zone, and never folds; what it asks still counts in the category's
+ * head (`asksCount`), with the others'.
  */
-export function orderMochis<T>(entries: readonly T[], stateOf: (entry: T) => RailBotState, foldable: (entry: T) => boolean = () => true): { shown: T[]; folded: T[] } {
-  const sorted = entries.map((entry, index) => ({ entry, index, rank: GROUP_RANK[mochiGroup(stateOf(entry))] }))
+export function orderMochis<T>(entries: readonly T[], stateOf: (entry: T) => RailBotState, foldable: (entry: T) => boolean = () => true, pinnedOf: (entry: T) => boolean = () => false): { pinned: T[]; shown: T[]; folded: T[] } {
+  const sorted = entries.map((entry, index) => ({ entry, index, rank: GROUP_RANK[mochiGroup(stateOf(entry), pinnedOf(entry))] }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .map(item => item.entry);
+  const pinned: T[] = [];
   const shown: T[] = [];
   const folded: T[] = [];
   let resting = 0;
   for (const entry of sorted) {
+    if (pinnedOf(entry)) { pinned.push(entry); continue; }
     if (!atRest(stateOf(entry)) || !foldable(entry)) { shown.push(entry); continue; }
     (++resting > RESTING_SHOWN ? folded : shown).push(entry);
   }
-  return { shown, folded };
+  return { pinned, shown, folded };
 }
 
 /** How many cards ask something of the user: the category's count, beside its name even folded. */
@@ -124,4 +135,38 @@ export function deskInHand(watches: readonly AgentWatch[], agentId: string): Age
 /** Some machine has a mochi to list: the sidebar stays drawn for them before any project (lib/list-absent.ts). */
 export function mochisListed(stores: readonly Store[]): boolean {
   return experimentOn('resident-agents') && stores.some(store => agentRows(agentDirectory(store).snapshot).length > 0);
+}
+
+/**
+ * A card's next wake, its time at the card's right end, kept whole as the
+ * column narrows: the time alone today, the short weekday before it within a
+ * week, the date further on.
+ */
+export function wakeShort(at: number, now: number): string {
+  const locale = formatLocale();
+  const date = new Date(at);
+  const time = date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  const start = (value: number) => { const day = new Date(value); day.setHours(0, 0, 0, 0); return day.getTime(); };
+  const days = Math.round((start(at) - start(now)) / 86_400_000);
+  if (days === 0) return time;
+  if (days > 0 && days < 7) return `${date.toLocaleDateString(locale, { weekday: 'short' })} ${time}`;
+  return date.toLocaleDateString(locale, { day: 'numeric', month: 'short', ...(date.getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' } : {}) });
+}
+
+/**
+ * The whole date of a wake, as the card says it once focused or hovered: in
+ * this device's time. A mochi of another machine adds the zone, and the time
+ * in its routine's own zone when that one differs.
+ */
+export function wakeFull(at: number, remote: { zone?: string | null } | null): string {
+  const locale = formatLocale();
+  const local = new Date(at).toLocaleString(locale, { dateStyle: 'full', timeStyle: 'short' });
+  if (!remote) return local;
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zoned = new Date(at).toLocaleString(locale, { dateStyle: 'full', timeStyle: 'long' });
+  const zone = remote.zone;
+  if (!zone || zone === here) return zoned;
+  let there: string;
+  try { there = new Date(at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', timeZone: zone }); } catch { return zoned; }
+  return fill(strings.sidebar.mochis.wakeZone, { date: zoned, time: there, zone });
 }

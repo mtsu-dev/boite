@@ -6,6 +6,7 @@ import { AgentsView } from '../../lib/agents.svelte';
 import { bytes, count } from '../../lib/format';
 import { RpcFailure } from '../../lib/rpc-error';
 import { fill, strings } from '../../lib/strings';
+import { workspace } from '../../lib/workspace.svelte';
 import AgentMergeDialog from './AgentMergeDialog.svelte';
 
 const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } };
@@ -37,11 +38,12 @@ test('the merge screen checks the menu mochi, greys a built-in one with its reas
     expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(true);
     expect(find('merge-tally')!.textContent!.trim()).toBe(words.pickTwo);
     expect(find('merge-plan')).toBeNull();
-    // A built-in mochi is greyed, its box off, and the "i" beside says why.
+    // A built-in mochi is greyed, its box off, its cause written under its name, and no action: nothing makes it mergeable.
     expect(row(contacts.id).dataset.blocked).toBe('builtin');
     expect(box(contacts.id).disabled).toBe(true);
     expect(row(contacts.id).title).toBe(words.blocked.builtin);
-    expect(row(contacts.id).closest('li')!.querySelector('[data-testid="merge-why"]')).not.toBeNull();
+    expect(row(contacts.id).querySelector('[data-testid="merge-cause"]')!.textContent).toBe(words.cause.builtin);
+    expect(row(contacts.id).closest('li')!.querySelector('[data-testid="merge-fix"]')).toBeNull();
     // The name starts as the menu mochi's.
     expect(find<HTMLInputElement>('merge-name')!.value).toBe('Ada');
 
@@ -56,7 +58,8 @@ test('the merge screen checks the menu mochi, greys a built-in one with its reas
     await vi.waitFor(() => { flushSync(); expect(find('merge-plan')).toBeNull(); });
     expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(true);
     box(bea.id).click();
-    await vi.waitFor(() => { flushSync(); expect(find('merge-plan')).not.toBeNull(); });
+    // The selection matches the previous plan, but the new check still has to finish.
+    await vi.waitFor(() => { flushSync(); expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(false); });
     // No name, no merge.
     const name = find<HTMLInputElement>('merge-name')!;
     name.value = '  ';
@@ -236,5 +239,100 @@ test('a refused merge says why under the button and merges nothing', async ({ re
     vi.restoreAllMocks();
     await unmount(component);
     document.body.innerHTML = '';
+  }
+});
+
+test('a greyed mochi says why under its name with the way out at its right; replies not read come first, and going to read one steps aside, reads and merges nothing, then checks again on return', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = AgentsView.of(store);
+  await view.refresh();
+  const byName = (name: string) => view.snapshot!.profiles.find(profile => profile.name === name)!;
+  const [iris, nova, mira] = [byName('Iris'), byName('Nova'), byName('Mira')];
+  const show = vi.spyOn(workspace, 'showAgents').mockImplementation(() => {});
+  const call = client.call.bind(client);
+  const methods: string[] = [];
+  let holdSnapshot: (() => Promise<void>) | null = null;
+  let previews = 0;
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    methods.push(method);
+    if (method === 'agents.snapshot' && holdSnapshot) await holdSnapshot();
+    const result = await call(method as never, params as never);
+    if (method === 'agents.merge.preview') previews++;
+    return result;
+  }) as typeof client.call);
+  const component = mount(AgentMergeDialog, { target: document.body, props: { store, agentId: mira.id, onclose: vi.fn() } });
+  try {
+    await vi.waitFor(() => { flushSync(); expect(row(iris.id)?.dataset.blocked).toBe('waiting'); });
+    // Under each greyed name its cause, at its right what to do: answer the one that waits, open the one at work.
+    expect(row(iris.id).querySelector('[data-testid="merge-cause"]')!.textContent).toBe(words.cause.waiting);
+    const fixOf = (id: string) => row(id).closest('li')!.querySelector<HTMLButtonElement>('[data-testid="merge-fix"]')!;
+    expect(fixOf(iris.id).textContent).toBe(words.fix.waiting);
+    expect(row(nova.id).dataset.blocked).toBe('busy');
+    expect(fixOf(nova.id).textContent).toBe(words.fix.busy);
+
+    // Mira, checked, holds a reply not read: it is listed before the plan, a way to her conversation.
+    const other = { id: all('merge-row').find(item => !item.dataset.blocked && item.dataset.agentId !== mira.id)!.dataset.agentId! };
+    box(other.id).click();
+    await vi.waitFor(() => { flushSync(); expect(find('merge-plan')).not.toBeNull(); });
+    const unread = view.snapshot!.status.find(status => status.agentId === mira.id)!.unread;
+    expect(unread).toBeGreaterThan(0);
+    const link = () => document.querySelector<HTMLButtonElement>(`[data-testid="merge-unread-open"][data-agent-id="${mira.id}"]`);
+    expect(find('merge-unread')!.textContent).toContain(words.unreadTitle);
+    expect(link()!.textContent).toBe(fill(unread === 1 ? words.unreadOne : words.unreadMany, { name: 'Mira', count: count(unread) }));
+    expect(find('merge-unread')!.compareDocumentPosition(find('merge-plan')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Reading steps the screen aside behind one Back button; nothing is read or merged meanwhile.
+    const sent = methods.length;
+    link()!.click();
+    await settle();
+    expect(show).toHaveBeenCalledWith(store, mira.id);
+    expect(find('merge-dialog')).toBeNull();
+    expect(find('merge-back')).not.toBeNull();
+    expect(methods.slice(sent).filter(method => /read|merge(?!\.preview)/i.test(method))).toEqual([]);
+
+    // The reply read meanwhile in that conversation: back, the screen asks again and the list follows.
+    const thread = view.snapshot!.status.find(status => status.agentId === mira.id)!.threadId!;
+    await call('threads.markRead', { threadId: thread });
+    const asked = methods.filter(method => method === 'agents.merge.preview').length;
+    find<HTMLButtonElement>('merge-back')!.click();
+    flushSync();
+    // The old plan cannot authorize a merge while the machine checks the selection again.
+    expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(true);
+    await vi.waitFor(() => { flushSync(); expect(find('merge-dialog')).not.toBeNull(); expect(link()).toBeNull(); });
+    expect(methods.filter(method => method === 'agents.merge.preview').length).toBeGreaterThan(asked);
+    await vi.waitFor(() => { flushSync(); expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(false); });
+    expect(box(other.id).checked).toBe(true);
+
+    // Answer steps aside to the waiting mochi the same way.
+    fixOf(iris.id).click();
+    await settle();
+    expect(show).toHaveBeenLastCalledWith(store, iris.id);
+    // The preview can beat the unread counts back to the dialog.
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    holdSnapshot = () => pending;
+    const completed = previews;
+    find<HTMLButtonElement>('merge-back')!.click();
+    await vi.waitFor(() => expect(previews).toBeGreaterThan(completed));
+    await settle();
+    expect(find('merge-dialog')).not.toBeNull();
+    expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(true);
+    release();
+    await vi.waitFor(() => { flushSync(); expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(false); });
+    // An unsuccessful refresh on window focus cannot authorize the merge either.
+    const before = previews;
+    holdSnapshot = () => Promise.reject(new Error('Cannot fetch unread replies'));
+    window.dispatchEvent(new FocusEvent('focus'));
+    await vi.waitFor(() => { flushSync(); expect(find('merge-failure')?.textContent).toContain('Cannot fetch unread replies'); });
+    await vi.waitFor(() => expect(previews).toBeGreaterThan(before));
+    expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(true);
+    holdSnapshot = null;
+    find<HTMLButtonElement>('merge-retry')!.click();
+    await vi.waitFor(() => { flushSync(); expect(find<HTMLButtonElement>('merge-submit')!.disabled).toBe(false); });
+    expect(find('merge-failure')).toBeNull();
+    expect(methods.some(method => method === 'agents.merge')).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+    await unmount(component);
   }
 });

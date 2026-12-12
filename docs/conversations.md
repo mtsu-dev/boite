@@ -226,6 +226,11 @@ keeps its name. The header shows the branch.
   say, or when its last answer waits on you: a build to try, a question, a
   choice or an offer. Nothing goes to Done by itself.
 
+On desktop, open Display options in the sidebar and choose After work to
+change Ask to finish after merge and Remove settled worktrees. Check the
+project name above the switches. The back arrow or Escape takes you back to
+Display options.
+
 ## Titles
 
 A thread first takes the first line of your prompt. While the first turn runs,

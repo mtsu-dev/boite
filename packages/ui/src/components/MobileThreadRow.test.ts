@@ -5,7 +5,7 @@ import { afterEach, expect, test } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
-import MobileThreadRow from './MobileThreadRow.svelte';
+import MobileThreadRow, { NARROW } from './MobileThreadRow.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -115,4 +115,56 @@ test('an Activity row keeps the title on the row\'s width: the ask is whole unde
   expect(css).toMatch(/\.why \.text \{[^}]*white-space: nowrap[^}]*\}/);
   expect(css).toMatch(/\.why \.text \{[^}]*text-overflow: ellipsis/);
   expect(headline).toMatch(/\.lead \{[^}]*flex-direction: column/);
+});
+
+test('at 330 px a list row gives the title its line: state and time share the line under it, and the branch unfolds from its mark', async () => {
+  const original = window.matchMedia;
+  window.matchMedia = (media: string) => media === NARROW
+    ? Object.assign(new EventTarget(), { media, matches: true, onchange: null, addListener() {}, removeListener() {} }) as unknown as MediaQueryList
+    : original(media);
+  try {
+    client = new FakeClient({ delayMs: 0 });
+    store = new Store(); store.attach(client); await store.connect();
+    const thread = store.threads.find(row => !row.parentThreadId && row.projectId && row.id !== store.openThread?.id)!;
+    thread.status = 'waiting'; thread.requestSince = null; thread.runningSince = null; thread.archived = false;
+    thread.branch = 'boite/narrow-rows';
+    const project = store.projects.find(row => row.id === thread.projectId);
+    const machine = { id: 'local', label: 'Local', store };
+    mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, project, now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
+    flushSync();
+    // The title's line holds the title alone; the state, its word and the time lead the line under it, before the place.
+    const button = document.querySelector<HTMLElement>(`[data-testid="mobile-thread-${thread.id}"]`)!;
+    expect(button.querySelector('[data-testid=thread-state]')).toBeNull();
+    expect(button.querySelector('.at')).toBeNull();
+    const line = document.querySelector<HTMLElement>('[data-testid=mobile-row-state-line]')!;
+    const state = line.querySelector<HTMLElement>('[data-testid=thread-state]')!;
+    expect([state.dataset['state'], state.querySelector('.word')?.textContent]).toEqual(['waiting', 'Needs you']);
+    expect(state.nextElementSibling?.matches('time.at')).toBe(true);
+    const meta = line.parentElement!;
+    expect(line.compareDocumentPosition(meta.querySelector('[data-testid=mobile-row-where]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The branch: a mark on that line, its name folded until a tap or the keyboard opens it on a line of its own.
+    expect(document.querySelector('[data-testid=thread-branch]')).toBeNull();
+    const toggle = document.querySelector<HTMLButtonElement>('[data-testid=mobile-row-branch-toggle]')!;
+    expect(toggle.closest('button.thread')).toBeNull();
+    expect([toggle.getAttribute('aria-expanded'), toggle.getAttribute('aria-label')]).toEqual(['false', 'Show branch boite/narrow-rows']);
+    toggle.click();
+    flushSync();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('[data-testid=thread-branch]')!.textContent).toBe('boite/narrow-rows');
+    expect(toggle.getAttribute('aria-label')).toBe('Hide branch boite/narrow-rows');
+    // The row's button keeps a line of room for it, so the branch's line never covers the next row.
+    expect(button.querySelectorAll('.meta-room').length).toBe(2);
+    toggle.click();
+    flushSync();
+    expect(document.querySelector('[data-testid=thread-branch]')).toBeNull();
+    await unmount(mounted);
+    // Without a branch, no mark.
+    thread.branch = null;
+    mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, project, now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
+    flushSync();
+    expect(document.querySelector('[data-testid=mobile-row-branch-toggle]')).toBeNull();
+    expect(document.querySelector('[data-testid=mobile-row-state-line] [data-testid=thread-state]')).not.toBeNull();
+  } finally {
+    window.matchMedia = original;
+  }
 });
