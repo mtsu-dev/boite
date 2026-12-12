@@ -41,8 +41,11 @@
   let current = $derived(items.find((item) => item.id === active) ?? null);
   let Glyph = $derived(current?.icon);
   let name = $derived(current ? fill(strings.composer.chipValue, { name: strings.composer.mode, value: current.label }) : strings.composer.mode);
-  /** Auto and No limits reach the whole computer: their chip keeps the caution ink at rest, not the muted one. */
-  let caution = $derived(active === 'bypassPermissions' || active === 'yolo');
+  /**
+   * Every mode but Ask lets the agent act without asking, and a new conversation keeps the last mode picked: its
+   * chip wears the danger color at rest, ink and tint, so a mode carried over never passes unseen.
+   */
+  let caution = $derived(active !== 'default');
 
   function rows(): HTMLButtonElement[] {
     return list ? [...list.querySelectorAll<HTMLButtonElement>('[data-row]:not(:disabled)')] : [];
@@ -153,7 +156,7 @@
   .permission { position: relative; display: inline-flex; min-width: 0; }
   .trigger { cursor: pointer; height: var(--control-sm); }
   .trigger.readonly { cursor: default; }
-  .trigger.caution { color: var(--color-caution); }
+  .trigger.caution { color: var(--color-danger); background: color-mix(in oklch, var(--color-danger) 14%, transparent); }
   .trigger[aria-expanded='true'] { background: var(--control-glaze) var(--color-control-hover); color: var(--color-foreground); }
   @media (hover: hover) { .trigger:not(.readonly):hover { background: var(--control-glaze) var(--color-control-hover); color: var(--color-foreground); } }
   /* Every menu's one edge, radius, shadow and insets. Wide enough for a mode's line to stay whole, and each row a
