@@ -24,6 +24,7 @@
   import type { MenuItem } from '../lib/menu';
   import type { ThreadSummary } from '@boite/contracts';
   import Menu from './Menu.svelte';
+  import { contextMenu } from '../lib/context-menu.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
   import { experimentOn } from '../lib/experiments.svelte';
@@ -336,6 +337,15 @@
     else store.startDraft(project?.id, { fresh: true });
     show('chat');
   }
+  /** "New" offers a project too where this machine takes one, the thread first; elsewhere it starts the thread. */
+  function newMenu(anchor: HTMLElement) {
+    if (!store.addsProjects) { void newThread(); return; }
+    const rect = anchor.getBoundingClientRect();
+    contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, [
+      { id: 'thread', label: strings.sidebar.newThread, testid: 'mobile-new-thread' },
+      { id: 'project', label: strings.sidebar.addProject, testid: 'mobile-new-project' }
+    ], id => { if (id === 'project') addProject(); else void newThread(); }, anchor);
+  }
   /** The projects a project moves among: its own section as drawn, or the one list a search shows. */
   function foldOf(entry: ProjectEntry): ProjectEntry[] {
     if (query) return groups;
@@ -400,8 +410,9 @@
   <!-- One way to create per screen: a page (Bots, Contacts, Settings) owns its own. Activity answers what is
        asked, so it creates nothing; the thread list's "+" is one tab away. -->
   {#if newShown}
-    <!-- A new conversation, the list's one labelled action: "New" where the row is narrow, "New thread" past it. -->
-    <button class="primary new" data-testid="mobile-new" aria-label={strings.sidebar.newThread} disabled={draftOwner.connection !== 'ready'} onclick={() => void newThread()}><Plus size={14} aria-hidden="true" /><span class="ui-label short">{strings.sidebar.newShort}</span><span class="ui-label long">{strings.sidebar.newThread}</span></button>
+    <!-- The list's one labelled action: "New" opens its menu (a thread, a project); with no project to add, the
+         thread itself, "New thread" past a narrow row. -->
+    <button class="primary new" data-testid="mobile-new" aria-label={store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread} aria-haspopup={store.addsProjects ? 'menu' : undefined} disabled={draftOwner.connection !== 'ready'} onclick={(event) => newMenu(event.currentTarget)}><Plus size={14} aria-hidden="true" /><span class="ui-label short">{strings.sidebar.newShort}</span><span class="ui-label long">{store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread}</span></button>
   {:else if lent?.create && !(searching && searchable)}
     {@const create = lent.create}
     {#if create.items}<Menu items={create.items} onpick={id => create.onpick(id)} label={create.label} placement="bottom" align="end" variant="ghost" testid={create.testid}><Plus size={20} /></Menu>

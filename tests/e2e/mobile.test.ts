@@ -151,7 +151,7 @@ test('draft survives navigation and the light phone layout fits landscape', asyn
   // A new thread opens a draft of its own; the written one waits in the list and comes back from its row.
   const draftRow = `[...document.querySelectorAll('[data-testid=draft-row]')].find(row => row.title === 'Keep this draft')`;
   await page.waitFor(`!!${draftRow}`);
-  await page.click('[data-testid=mobile-new]');
+  await newThreadFromList(page);
   expect(await page.evaluate(`document.querySelector('[data-testid=composer-input]').value`)).toBe('');
   await navigateMobile('mobile-conversations');
   await page.waitFor(`!!${draftRow}`);
